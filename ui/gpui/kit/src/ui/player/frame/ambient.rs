@@ -116,6 +116,10 @@ impl Glow {
                     .background_executor()
                     .spawn(async move { sample(frame, poster) })
                     .await;
+                if target == color {
+                    cx.background_executor().timer(INTERVAL).await;
+                    continue;
+                }
                 let start = color;
                 for step in 1..=STEPS {
                     cx.background_executor().timer(INTERVAL / STEPS).await;
@@ -156,7 +160,7 @@ impl Render for Glow {
             .children([angle, angle + 180.].map(|direction| {
                 div().flex_1().bg(linear_gradient(
                     direction,
-                    linear_color_stop(color.opacity(0.4), 0.),
+                    linear_color_stop(color.opacity(0.70), 0.),
                     linear_color_stop(color, 0.35),
                 ))
             }))
