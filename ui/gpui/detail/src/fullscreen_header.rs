@@ -1,5 +1,5 @@
 use app_core::links::VideoId;
-use gpui_kit::{Context, Div, Window};
+use gpui_kit::{Context, Div, HoverListenerMode, Stateful, Window, prelude::*};
 
 use ui_kit::ui::player;
 use ui_core::playlist::title_with_suffix;
@@ -69,7 +69,7 @@ impl DetailView {
         opacity: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> Stateful<Div> {
         let owner = self.playback_owner();
         let back = player::vod::icon_control("fullscreen-back", "arrow-left", "退出全屏", cx)
             .tooltip(player::EXIT_FULLSCREEN_TOOLTIP)
@@ -84,6 +84,12 @@ impl DetailView {
             right_inset: layout.overlay_inset(),
         }
         .render(window, cx)
+        .id("vod-fullscreen-header")
+        .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
+        .on_hover(cx.listener(|view, hovered, window, cx| {
+            view.overlay.header_hovered = *hovered;
+            view.refresh_controls(window, cx);
+        }))
     }
 }
 

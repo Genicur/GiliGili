@@ -162,10 +162,12 @@ impl PlayerControls for LiveView {
         let held = stream_holds_controls(self.audio_only, playback)
             || self.control_menu.active().is_some()
             || self.editing_player_chat(window, cx)
+            || self.is_player_fullscreen(window) && player::input::editing_input(window)
             || self.controls_focus.contains_focused(window, cx)
             || window.last_input_was_keyboard()
                 && self.focus.contains_focused(window, cx)
-                && !self.focus.is_focused(window);
+                && !self.focus.is_focused(window)
+                && !self.chat_region().contains_focused(window, cx);
         let hide_cursor = self.expanded(window)
             && !self.expanded_chat_open()
             && !self.details_open

@@ -180,12 +180,18 @@ impl PlayerControls for DetailView {
         let held = !playing
             || self.media.audio_only
             || self.controls_focus.contains_focused(window, cx)
-            || self.player_sidebar_open()
-            || fullscreen && !self.focus.is_focused(window) && self.focus.contains_focused(window, cx)
+            || fullscreen && player::input::editing_input(window)
+            || (!fullscreen && self.player_sidebar_open())
+            || fullscreen
+                && !self.focus.is_focused(window)
+                && self.focus.contains_focused(window, cx)
+                && !self.player_sidebar_focus.contains_focused(window, cx)
             || self.control_menu.active().is_some()
             || self.tools.panel_open()
             || self.subtitle_dragging(cx);
-        let hide_cursor = (fullscreen || self.is_theater(window)) && self.shortcut_hints.is_empty();
+        let hide_cursor = (fullscreen || self.is_theater(window))
+            && !self.player_sidebar_open()
+            && self.shortcut_hints.is_empty();
         Some(ControlPolicy { held, hide_cursor })
     }
 }
