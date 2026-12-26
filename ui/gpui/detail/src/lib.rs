@@ -3465,6 +3465,18 @@ impl DetailView {
                 .flex()
                 .items_center()
                 .justify_center()
+                .when(
+                    matches!(layout, PlayerLayout::Expanded(_)) && !self.media.audio_only,
+                    |stage| {
+                        stage.children(player::frame::ambient_light(
+                            &self.frame,
+                            layout.stage(),
+                            picture,
+                            self.player_cover(),
+                            cx,
+                        ))
+                    },
+                )
                 .child(frame)
                 .children(self.overlay.brightness.shade()),
             picture,

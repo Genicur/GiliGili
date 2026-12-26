@@ -451,7 +451,7 @@ impl LiveView {
             .children(held)
             .child(div().size_full().flex().items_center().justify_center().children(
                 active.filter(|_| !self.audio_only).map(|active| {
-                    render_frame(
+                    let (frame, picture) = render_frame(
                         active.player.as_ref(),
                         fit,
                         active.status.display_size,
@@ -459,8 +459,22 @@ impl LiveView {
                         available,
                         output,
                         cx,
-                    )
-                    .0
+                    );
+                    div()
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .when(expanded, |stage| {
+                            stage.children(player::frame::ambient_light(
+                                &self.frame,
+                                available,
+                                picture,
+                                cover,
+                                cx,
+                            ))
+                        })
+                        .child(frame)
                 }),
             ))
             .children(self.overlay.brightness.shade())

@@ -166,6 +166,23 @@ impl SettingsView {
         }
         let card = Card::PlaybackBehavior;
         rows.add(self.playback_layout_row(cx), cx);
+        const AMBIENT: &str = "环境溢彩";
+        rows.add(
+            (
+                card,
+                AMBIENT,
+                "影院和全屏播放时，用画面主色轻柔填充黑边（10%）",
+                self.settings_toggle(
+                    "ambient-light",
+                    AMBIENT,
+                    self.settings.media.ambient_light,
+                    |settings| &mut settings.media.ambient_light,
+                    cx,
+                )
+                .into_any_element(),
+            ),
+            cx,
+        );
         let mini_player_row = (
             card,
             MINI_PLAYER,

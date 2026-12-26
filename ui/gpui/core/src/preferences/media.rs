@@ -272,6 +272,7 @@ pub struct MediaPrefs {
     pub mini_player_width: Option<MiniPlayerWidth>,
     #[serde(rename = "fullscreen_sidebar_width")]
     pub player_sidebar_width: PlayerSidebarWidth,
+    pub ambient_light: bool,
     pub theater_sidebar_open: bool,
     pub theater_sidebar_tab: PlayerSidebarTab,
 }
@@ -447,6 +448,7 @@ impl Default for MediaPrefs {
             screenshot: ScreenshotPrefs::default(),
             mini_player_width: None,
             player_sidebar_width: PlayerSidebarWidth::default(),
+            ambient_light: true,
             theater_sidebar_open: false,
             theater_sidebar_tab: PlayerSidebarTab::default(),
         }
@@ -770,6 +772,15 @@ mod tests {
         let restored: MediaPrefs = serde_json::from_value(saved).unwrap();
         assert_eq!(u16::from(restored.player_sidebar_width), 480);
         assert_eq!(u16::from(PlayerSidebarWidth::dragged(250., 1280.)), 320);
+    }
+
+    #[test]
+    fn ambient_light_defaults_on_and_respects_saved_opt_out() {
+        let mut prefs: MediaPrefs = serde_json::from_str("{}").unwrap();
+        assert!(prefs.ambient_light);
+        prefs.ambient_light = false;
+        let saved = serde_json::to_string(&prefs).unwrap();
+        assert!(!serde_json::from_str::<MediaPrefs>(&saved).unwrap().ambient_light);
     }
 
     #[test]

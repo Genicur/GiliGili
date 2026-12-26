@@ -1,3 +1,6 @@
+mod ambient;
+pub use ambient::ambient_light;
+
 use std::{
     cell::{Cell, RefCell},
     fs,
