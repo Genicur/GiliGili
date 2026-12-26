@@ -41,7 +41,7 @@ impl DetailView {
             && !video.detail.title.trim().is_empty()
         {
             let detail = &video.detail;
-            let part = (detail.parts().len() > 1)
+            let part = (detail.parts.len() > 1)
                 .then(|| detail.part(self.selected_part()).ok())
                 .flatten();
             return (detail.title.trim().to_owned(), part.map(|part| part.title.as_str()));

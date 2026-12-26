@@ -347,7 +347,7 @@ pub(super) fn select(b: Browser, index: usize) {
     }
 }
 
-pub(super) fn bar(b: Browser, inline: bool) -> View {
+pub(super) fn bar(b: Browser) -> View {
     let ctx = b.shell.ui_ctx;
     let secure = b.shell.secure_storage;
     let count = sections(secure);
@@ -363,17 +363,9 @@ pub(super) fn bar(b: Browser, inline: bool) -> View {
         .items_center()
         .justify_center()
         .flex_none()
-        .h(move || {
-            px(if inline {
-                ctx.get().top_bar_height() - 2.
-            } else if ctx.get().is_tv() {
-                56.
-            } else {
-                46.
-            })
-        })
+        .h(px(46.))
         .bg(tokens::CHROME)
-        .when(!inline, |v| v.border_b_1())
+        .border_b_1()
         .border_color(tokens::hairline)
         .pl(move || px(b.left_inset() + if compact() { 4. } else { 14. }))
         .pr(move || px(ctx.get().overscan_padding().right + if compact() { 4. } else { 14. }))

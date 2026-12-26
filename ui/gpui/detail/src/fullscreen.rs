@@ -346,7 +346,7 @@ impl DetailView {
             }
             _ => None,
         };
-        let private = self.private_playback;
+        let private = self.watch.is_private() || self.restart_is_private();
         let super_resolution = self.media.super_resolution;
         self.stop_for_restart(Some(window), cx);
         self.media.super_resolution = super_resolution;
@@ -358,7 +358,6 @@ impl DetailView {
                 self.update_lists(cx);
             }
         }
-        self.play(window, cx);
-        self.private_playback |= private;
+        self.play_from(super::Start::default(), false, private, window, cx);
     }
 }

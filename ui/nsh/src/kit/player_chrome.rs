@@ -76,27 +76,6 @@ pub fn transcript_row(
         )
 }
 
-pub fn more_tools_sheet(
-    ctx: Memo<UiContext>,
-    title: impl Into<SharedString>,
-    entries: Signal<Vec<ToolEntry>>,
-    focused: Signal<usize>,
-    on_dismiss: impl Fn() + Copy + 'static,
-    on_select: impl Fn(usize) + Copy + 'static,
-) -> View {
-    let empty_quick = signal(Vec::new());
-    more_tools_sheet_with_quick_actions(
-        ctx,
-        title,
-        empty_quick,
-        entries,
-        focused,
-        on_dismiss,
-        |_| {},
-        on_select,
-    )
-}
-
 #[allow(clippy::too_many_arguments)]
 pub fn more_tools_sheet_with_quick_actions(
     ctx: Memo<UiContext>,

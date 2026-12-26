@@ -18,10 +18,6 @@ pub struct Status {
     pub favorited: bool,
 }
 
-pub fn status(app: &Application, target: &VideoTarget) -> Result<Status, RequestError> {
-    relation(app, target, None)
-}
-
 pub fn relation(
     app: &Application,
     target: &VideoTarget,

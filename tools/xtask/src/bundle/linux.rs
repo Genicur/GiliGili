@@ -12,18 +12,6 @@ const XKBCOMMON_URL: &str =
     "https://codeload.github.com/xkbcommon/libxkbcommon/tar.gz/refs/tags/xkbcommon-1.13.3";
 const XKBCOMMON_SHA256: &str = "b50339154ec5351fe985cfa874cd3367e1e656b2688a1f23f3ed856fbb94d6f2";
 
-fn cache_root() -> Result<PathBuf> {
-    if let Some(dir) = std::env::var_os("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-    {
-        return Ok(dir.join("GiliGili"));
-    }
-    Ok(std::env::home_dir()
-        .context("Missing home directory for cache")?
-        .join(".cache/GiliGili"))
-}
-
 fn xkbcommon_cached(dir: &Path) -> bool {
     dir.join("libxkbcommon.so.0").is_file()
         && dir.join("libxkbcommon-x11.so.0").is_file()
@@ -31,7 +19,7 @@ fn xkbcommon_cached(dir: &Path) -> bool {
 }
 
 fn build_xkbcommon(app: &Path) -> Result<PathBuf> {
-    let parent = cache_root()?.join("xkbcommon");
+    let parent = crate::mpv::cache_root()?.join("xkbcommon");
     fs::create_dir_all(&parent)?;
     let cached = parent.join(format!("{}-{XKBCOMMON_SHA256}", std::env::consts::ARCH));
     let lock = fs::File::options()

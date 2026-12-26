@@ -1009,7 +1009,7 @@ impl Player {
         if video.interactive {
             return self.story_title(&video.title);
         }
-        if video.parts().len() > 1
+        if video.parts.len() > 1
             && let Ok(part) = video.part(Some(self.part.get()))
         {
             if self.shell.policy_untracked().is_tablet() {
@@ -1967,7 +1967,6 @@ impl Player {
             Tool::Video => self.show_menu(Menu::Video),
             Tool::Rate => self.show_menu(Menu::Speed),
             Tool::More => self.open_more_tools(),
-            Tool::Fit => self.show_menu(Menu::Fit),
             Tool::Rotate if self.is_fullscreen_untracked() && !self.audio_only() => {
                 self.reveal();
                 self.shell

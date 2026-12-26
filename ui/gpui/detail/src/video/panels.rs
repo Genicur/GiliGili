@@ -45,6 +45,7 @@ use ui_core::actions::OpenContentLink;
 use ui_core::actions::ShareMessage;
 use ui_kit::gallery::{VideoCardMenu, VideoCreator};
 use ui_kit::ui::{self, theme::Palette};
+use ui_core::detail::CoinChoice;
 
 use super::{
     ActionSite, ActiveLoad, Change, DetailView, OpenPanel, OpenRelated, VideoIdentity,
@@ -67,14 +68,6 @@ pub(super) enum Panel {
 pub(super) struct CoinPicker {
     also_like: bool,
     balance: ActiveLoad<Option<CoinBalance>>,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum CoinChoice {
-    Waiting,
-    Available,
-    Insufficient,
-    Limit { remaining: u8 },
 }
 
 impl CoinPicker {
@@ -322,7 +315,8 @@ impl DetailView {
         if matches!(panel, Panel::Details) && matches!(self.tools.tags, Read::Idle) {
             self.load_video_tags(cx);
         }
-        let has_close_button = !matches!(panel, Panel::Details | Panel::Coins(_) | Panel::Folders(_));
+        let has_close_button =
+            !matches!(panel, Panel::Details | Panel::Coins(_) | Panel::Folders(_) | Panel::Share(_));
         self.tools.panel = Some(OpenPanel { panel, origin });
         self.tools.error = None;
         let focus = if has_close_button {
@@ -477,7 +471,7 @@ impl DetailView {
                 button_row()
                     .child(div().font_weight(FontWeight::BOLD).child(title))
                     .child(
-                        self.video_button("close-video-panel", "关闭", false)
+                        ui::button("close-video-panel", "关闭", false)
                             .ml_auto()
                             .track_focus(self.tools.panel_close.get_or_init(|| cx.focus_handle()))
                             .on_click(cx.listener(|view, _, window, cx| {
@@ -634,8 +628,8 @@ impl DetailView {
         button_row()
             .children(video.owner_id.map(|uid| {
                 let name = video.owner.clone();
-                self.video_button("report-video-local-block", "本地屏蔽 UP 主", false)
-                    .on_click(cx.listener(move |view, _, window, cx| {
+                ui::button("report-video-local-block", "本地屏蔽 UP 主", false).on_click(cx.listener(
+                    move |view, _, window, cx| {
                         let result = cx.global::<LocalHistory>().store().and_then(|store| {
                             store.block_author(uid, &name).map_err(|error| error.to_string())
                         });
@@ -647,10 +641,11 @@ impl DetailView {
                             Err(error) => view.tools.error = Some(error),
                         }
                         cx.notify();
-                    }))
+                    },
+                ))
             }))
             .children(video.target().map(|target| {
-                self.video_button("report-video-web", "打开网页举报", false)
+                ui::button("report-video-web", "打开网页举报", false)
                     .on_click(move |_, _, cx| cx.open_url(&target.report_url()))
             }))
     }
@@ -1398,14 +1393,7 @@ impl DetailView {
         let options = [CoinAmount::One, CoinAmount::Two].map(|amount| {
             let count = amount.count();
             let choice = picker.choice(submitted, amount);
-            let subtitle = match (&choice, amount) {
-                (CoinChoice::Waiting, _) => "正在确认额度…",
-                (CoinChoice::Limit { remaining: 1 }, _) => "还可补投 1 枚",
-                (CoinChoice::Limit { .. }, _) => "已达投币上限",
-                (CoinChoice::Insufficient, _) => "余额不足",
-                (CoinChoice::Available, CoinAmount::One) => "小小心意",
-                (CoinChoice::Available, CoinAmount::Two) => "大力支持 · 推荐",
-            };
+            let subtitle = choice.subtitle(count);
             let enabled =
                 !self.video_busy() && matches!(choice, CoinChoice::Available | CoinChoice::Insufficient);
             SurfaceButton::new(("coin-amount", count as usize))
@@ -2098,20 +2086,14 @@ impl DetailView {
     ) {
         let part = self
             .video()
-            .and_then(|video| self.selected_part().filter(|_| video.parts().len() > 1));
+            .and_then(|video| self.selected_part().filter(|_| video.parts.len() > 1));
         let link = if let Some(season) = self.mode.season().filter(|season| season.is_course()) {
             Some(ShareLink::Lesson(season.episode().id))
         } else {
             self.share_link(part, None).map(ShareLink::Video)
         };
         if let Some(link) = link {
-            if origin.site == ActionSite::Sidebar && !self.player_sidebar_intro_visible() {
-                self.open_player_sidebar_intro(window, cx);
-            }
-            self.tools.close_panel();
-            self.tools.panel = Some(OpenPanel { panel: Panel::Share(Share::new(link)), origin });
-            window.focus(self.tools.panel_focus.get_or_init(|| cx.focus_handle()), cx);
-            cx.notify();
+            self.show_video_panel(Panel::Share(Share::new(link)), Some(origin), window, cx);
         }
     }
 
@@ -2141,7 +2123,7 @@ impl DetailView {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let palette = site.palette(self.palette);
-        let parts = video.parts();
+        let parts = &video.parts;
         let address = share.link.address();
         let (selected, current, position, message, show_parts) = match &share.link {
             ShareLink::Video(link) => (
@@ -2156,7 +2138,7 @@ impl DetailView {
                         description: video.description.clone(),
                         cover: video.cover.clone(),
                         url: address.clone(),
-                        source: ShareSource::Video(video.aid()?),
+                        source: ShareSource::Video(video.aid?),
                     })
                 }),
                 parts.len() > 1,
@@ -2200,7 +2182,7 @@ impl DetailView {
             }))
             .enumerate()
             .map(|(index, (part, title))| {
-                self.video_button(("share-part", index), &title, part == selected)
+                ui::button(("share-part", index), &title, part == selected)
                     .on_click(cx.listener(move |view, _, _, cx| view.select_share(part, None, cx)))
             });
         let content =
@@ -2361,13 +2343,13 @@ impl DetailView {
                 })
                 .children(rows)
                 .child(button_row().children(data.page_choices().map(|(label, page)| {
-                    self.video_button(label, label, false).on_click(cx.listener(
-                        move |view, _, window, cx| view.open_video_notes(page, None, window, cx),
-                    ))
+                    ui::button(label, label, false).on_click(cx.listener(move |view, _, window, cx| {
+                        view.open_video_notes(page, None, window, cx)
+                    }))
                 })))
         })
         .children(editor.map(|url| {
-            self.video_button("start-video-note", "开始记笔记", true)
+            ui::button("start-video-note", "开始记笔记", true)
                 .on_click(move |_, _, cx| cx.open_url(url.as_str()))
         }))
     }

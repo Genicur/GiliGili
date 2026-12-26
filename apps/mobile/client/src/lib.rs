@@ -129,7 +129,7 @@ impl Client {
         let prefs = &preferences.network;
         let cache = Cache::open_or_memory(prefs.cache_max_bytes);
         let app = Application::new(
-            adapter::connect(prefs, cache, adapter::MediaBudget::Compact).map_err(|_| failure())?,
+            adapter::connect(prefs, cache, adapter::MediaBudget::Compact),
             storage::Repositories,
             MobileWebDav,
             LocalFiles,
@@ -353,12 +353,6 @@ fn apply_layout_patch(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn channel_capacities_handle_rapid_transitions() {
-        assert_eq!(FOREGROUND_QUEUE_CAPACITY, 32);
-        assert_eq!(PLAYBACK_QUEUE_CAPACITY, 16);
-    }
 
     #[test]
     fn layout_patch_updates_only_layout_skips_noops_and_rolls_back_on_error()

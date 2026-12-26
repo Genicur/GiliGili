@@ -28,7 +28,11 @@ use tokio_tungstenite::{
 };
 use url::Host;
 
-use super::{Api, LIVE_API, LIVE_SITE, RequestError, USER_AGENT, danmaku::picture_url};
+use super::{
+    Api, LIVE_API, LIVE_SITE, RequestError, USER_AGENT,
+    danmaku::picture_url,
+    dynamics::read::response::{ident as positive, number, text as nonempty},
+};
 
 const AUTH: u32 = 7;
 const AUTH_REPLY: u32 = 8;
@@ -463,18 +467,6 @@ fn danmaku(info: &[&RawValue]) -> Option<LiveDanmaku> {
         reply_to,
         report,
     })
-}
-
-fn number(value: &Value) -> Option<u64> {
-    value.as_u64().or_else(|| value.as_str()?.parse().ok())
-}
-
-fn positive(value: &Value) -> Option<NonZeroU64> {
-    NonZeroU64::new(number(value)?)
-}
-
-fn nonempty(value: &Value) -> Option<&str> {
-    value.as_str().filter(|text| !text.trim().is_empty())
 }
 
 fn packet(operation: u32, body: &[u8]) -> Message {

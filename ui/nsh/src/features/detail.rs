@@ -502,7 +502,7 @@ impl Details {
                     .then(|| actions::Panel::new(shell)),
             ),
             UiFamily::LargeScreen => Workspace::LargeScreen(
-                (data.get().is_upload() && data.get().video.aid().is_some())
+                (data.get().is_upload() && data.get().video.aid.is_some())
                     .then(|| notes::Panel::new(shell)),
                 (data.get().is_upload()
                     || shell.policy_untracked().is_tablet() && data.get().series().is_some())
@@ -781,9 +781,7 @@ impl Details {
         if nav.playlist.queued() {
             this.observe_order();
         }
-        // Register departure cleanup unconditionally (fixes tvOS / non-incoming leak).
         this.bind_departure();
-        // Auto-hide TV inline player HUD when focus moves off the Player onto tabs/content.
         effect(move || {
             if this.focus.get() == Focus::Player {
                 this.player.on_focus_inline();
@@ -908,7 +906,7 @@ impl Details {
                 .collection
                 .as_ref()
                 .is_some_and(|c| c.episodes.len() > 1);
-        let has_notes = detail.is_upload() && detail.video.aid().is_some();
+        let has_notes = detail.is_upload() && detail.video.aid.is_some();
         Self::remote_tabs(
             is_series,
             has_seasons,
@@ -2182,8 +2180,6 @@ impl Details {
             ))
     }
 
-    /// Non-intrusive in-fullscreen Right Drawer on TV (`AdaptiveSheet`) with switchable
-    /// Episodes / Related / Comments tabs — 100% Siri Remote navigable over playing video!
     fn fullscreen_drawer_layer(self) -> impl IntoElement {
         let ctx = self.shell.ui_ctx;
         dynamic(move || {
@@ -2437,8 +2433,6 @@ impl Details {
             })
     }
 
-    /// Focusable list row helper — strictly guards focus ring via `ctx.shows_focus_ring()`
-    /// so touch taps never leave a stuck blue focus border (`detail.rs:1058` fix).
     fn row(self, at: Position) -> View {
         let ctx = self.shell.ui_ctx;
         let base = view()

@@ -1611,11 +1611,7 @@ impl MainView {
     }
 
     fn leave_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.leave_current_for(Departure::Other, window, cx);
-    }
-
-    fn leave_current_for(&mut self, departure: Departure, window: &mut Window, cx: &mut Context<Self>) {
-        self.prepare_route_transition(departure, window, cx);
+        self.prepare_route_transition(Departure::Other, window, cx);
     }
 
     fn prepare_route_transition(
@@ -1810,7 +1806,7 @@ impl MainView {
     }
 
     pub(crate) fn prepare_window_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.leave_current_for(Departure::Closing, window, cx);
+        self.prepare_route_transition(Departure::Closing, window, cx);
         self.stop_background_playback(Some(window), cx);
         let id = window.window_handle().window_id();
         SuspendedPlayback::release_for_window(id, cx);
@@ -2210,7 +2206,7 @@ impl Render for MainView {
         }
         if cx.reduce_motion() {
             self.reduce_live_preview_motion(window, cx);
-            self.reduce_feed_preview_motion(window, cx);
+            self.clear_feed_preview(Some(window), cx);
         }
         let image_scope = self.history.current().image_claim_scope();
         ui::begin_image_cache_frame(window, self.history.current_visit_id(), image_scope, cx);

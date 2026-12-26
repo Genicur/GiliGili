@@ -68,11 +68,6 @@ impl TabItem {
 
 type TabTouch = Stored<Box<dyn Fn(usize, &TouchEvent)>>;
 
-/// Horizontal scrollable underlined tab strip using NSH `scroll().horizontal()`.
-///
-/// Active tab renders a bold `INK` label paired with a crisp `2dp` `ACCENT` bottom
-/// indicator bar (rounded `1dp`). Inactive tabs render quiet `MUTED` text. Focus rings
-/// appear ONLY on TV/keyboard (`shows_focus_ring()`), keeping touch chrome editorial and box-free.
 #[derive(Clone, Copy)]
 pub struct ScrollableTabs {
     items: Stored<Vec<ElementRef>>,

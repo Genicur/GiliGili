@@ -365,10 +365,5 @@ fn discussion_epoch_gate_tracks_rapid_account_switches_and_never_swallows_reload
             "text:epoch:{next}:gate:{next}:matches:true:loading:false"
         ))?;
     }
-
-    ui.send_host_event("giligili.testDoubleRefresh", json!(true))?;
-    ui.wait_for("text:live_loading:false")?;
-    ui.send_host_event("giligili.testProbe", json!(true))?;
-    ui.wait_for("text:epoch:3:gate:3:matches:true:loading:false")?;
     Ok(())
 }

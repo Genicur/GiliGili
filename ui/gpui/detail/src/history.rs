@@ -295,7 +295,7 @@ impl DetailView {
 
     pub fn save_session(&self, cx: &App) -> Option<SavedPlayback> {
         let visit = self.visit(cx);
-        if self.private_playback
+        if self.watch.is_private()
             || cx.global::<Incognito>().is_enabled()
             || visit.scope != ui_core::playback::ResumeScope::read(cx)
             || visit.saved.restart.is_some_and(|restart| restart.private)
@@ -521,8 +521,7 @@ impl DetailView {
                 start.position = None;
             }
         }
-        self.play_from(start, true, window, cx);
-        self.private_playback |= resume.private;
+        self.play_from(start, true, resume.private, window, cx);
         true
     }
 
@@ -564,7 +563,7 @@ impl DetailView {
         Some(RestartPlayback {
             start,
             selection,
-            private: self.private_playback || cx.global::<Incognito>().is_enabled(),
+            private: self.watch.is_private() || cx.global::<Incognito>().is_enabled(),
         })
     }
 }

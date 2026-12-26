@@ -920,7 +920,7 @@ impl LiveView {
         match load {
             Load::Ready(data) => render(data),
             Load::Loading { .. } => self.chat_caption(format!("正在{action}…")),
-            Load::Failed(error) => self.chat_caption(error.clone()),
+            Load::Failed(error) => self.chat_caption(error.to_string()),
             Load::Idle => div(),
         }
     }

@@ -584,28 +584,8 @@ impl DetailView {
         } else {
             ("追剧", "已追剧", "取消追剧")
         };
-        let accent = rgb(palette.accent);
-        let button = |label, following: bool| {
-            ui::chip("season-follow", label, !following, palette)
-                .flex_none()
-                .h(px(24.))
-                .px_2()
-                .rounded(px(5.))
-                .text_xs()
-                .border_1()
-                .when(!following, |button| {
-                    button
-                        .bg(accent.opacity(0.14))
-                        .border_color(accent.opacity(0.32))
-                        .text_color(rgb(palette.selection_ink()))
-                })
-                .when(following, |button| {
-                    button
-                        .bg(palette.subtle_fill())
-                        .border_color(palette.panel_border().opacity(0.45))
-                        .text_color(rgb(palette.muted))
-                })
-                .icon(IconName::Heart)
+        let button = |label: String, following: bool| {
+            crate::video::follow_chip("season-follow", label, following, palette).icon(IconName::Heart)
         };
         match &season.follow.status {
             None => button(follow.to_owned(), false)

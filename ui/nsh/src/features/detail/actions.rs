@@ -6,25 +6,6 @@ use app_core::{pgc::FollowStatus, video::CoinAmount};
 use mobile_client::catalog::engagement::{self, Edit, Follow, Status};
 
 pub(super) use ui_nsh_widgets::detail::Action as Button;
-pub(super) trait Caption {
-    fn caption(self, stats: Option<&app_core::video::VideoStats>) -> String;
-}
-impl Caption for Button {
-    fn caption(self, stats: Option<&app_core::video::VideoStats>) -> String {
-        stats
-            .and_then(|s| match self {
-                Self::Like => s.likes,
-                Self::Coin => s.coins,
-                Self::Favorite => s.favorites,
-                _ => None,
-            })
-            .filter(|&v| v > 0)
-            .map_or_else(
-                || self.info().1.to_owned(),
-                ui_model::format::reaction_count,
-            )
-    }
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum State<T> {
@@ -1067,7 +1048,7 @@ impl Panel {
                         rows.push((
                             Choice::new(
                                 format!("确认投 {} 枚硬币", amount.count()),
-                                widgets::CoinChoice::Available.subtitle(amount.count()),
+                                ui_model::detail::CoinChoice::Available.subtitle(amount.count()),
                                 false,
                             ),
                             Action::Edit(status, Edit::Coin(amount)),
@@ -1076,7 +1057,8 @@ impl Panel {
                             rows.push((
                                 Choice::new(
                                     format!("投 {} 枚并点赞", amount.count()),
-                                    widgets::CoinChoice::Available.subtitle(amount.count()),
+                                    ui_model::detail::CoinChoice::Available
+                                        .subtitle(amount.count()),
                                     false,
                                 ),
                                 Action::Edit(status, Edit::CoinLike(amount)),

@@ -513,9 +513,6 @@ fn play<T, V: VideoOutput>(
                 .or(position);
             reporter.begin_attempt();
             let result = play_url(&mut playback, wake, &candidate, position, &mut stream);
-            if reporter.is_closed() || result.is_err() {
-                playback.pause.restore_cache(mpv);
-            }
             if reporter.is_closed() {
                 for command in playback.queued.take().into_iter().chain(playback.commands.try_iter()) {
                     playback.capture(command);
@@ -670,6 +667,12 @@ struct Playback<'a, V: VideoOutput> {
     pause: PlaybackPause,
     output: &'a mut OutputMode,
     hidden_disable_delay: Duration,
+}
+
+impl<V: VideoOutput> Drop for Playback<'_, V> {
+    fn drop(&mut self) {
+        self.pause.restore_cache(self.mpv);
+    }
 }
 
 const SEEK_COALESCE: Duration = Duration::from_millis(70);

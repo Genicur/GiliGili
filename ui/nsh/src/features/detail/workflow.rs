@@ -441,9 +441,7 @@ impl Details {
             {
                 let offset = self.main_offset.get().max(0.);
                 let height = self.inline.get_untracked().summary_h;
-                let end = (self.byline_height.get()
-                    - height * if self.tablet_upload() { 1. } else { 0.7 })
-                .max(0.);
+                let end = (self.byline_height.get() - height * 0.7).max(0.);
                 let delta = height * if key.starts_with("page") { 0.8 } else { 0.4 };
                 let forward = matches!(key, "down" | "pageDown");
                 if forward && offset >= end - 1. {

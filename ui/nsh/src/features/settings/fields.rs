@@ -335,8 +335,6 @@ impl Setting {
         }
     }
 
-    /// Helper description adapted to the active [`InputMode`] so touch phones
-    /// never show remote-only hints and Apple TV never shows Android-only Menu hints.
     pub(super) fn description(self, input: InputMode) -> &'static str {
         match self {
             Self::DragCaptions => "在视频中上下拖动字幕，松手后保存为默认位置。",
