@@ -457,6 +457,133 @@ pub fn change_favorites(
     app.verify_reader(Purpose::Main, Identity::Saved(uid))
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SortableResource {
+    pub id: app_core::favorites::ResourceId,
+    pub title: String,
+    pub subtitle: String,
+}
+
+pub fn folder_resources_for_sort(
+    app: &Application,
+    uid: NonZeroU64,
+    folder: NonZeroU64,
+) -> Result<Vec<SortableResource>, RequestError> {
+    use app_core::favorites::{FavoriteOrder, FavoriteScope, MANUAL_SORT_LIMIT};
+    let user = actor(app, uid)?;
+    let account = user.account();
+    let owned = app
+        .favorites()
+        .owned_favorite_folders(uid, account.cookie)?;
+    if !owned.iter().any(|f| f.id == folder) {
+        return Err(RequestError::Unavailable("收藏夹不属于当前账号".into()));
+    }
+    let limit = usize::try_from(MANUAL_SORT_LIMIT).unwrap_or(1_000);
+    let mut items = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut page = 1u64;
+    loop {
+        let fetched = app.favorites().favorite_page(
+            FavoriteScope::Folder(folder),
+            "",
+            FavoriteOrder::Added,
+            page,
+            Some(account.cookie),
+        )?;
+        let complete = fetched.complete();
+        let has_more = fetched.has_more;
+        let before = items.len();
+        for entry in fetched.items {
+            if let Some(id) = entry.id
+                && seen.insert(id)
+            {
+                items.push(SortableResource {
+                    id,
+                    title: entry.title,
+                    subtitle: entry.subtitle,
+                });
+                if items.len() >= limit {
+                    break;
+                }
+            }
+        }
+        if items.len() >= limit || complete || !has_more || items.len() == before {
+            break;
+        }
+        page += 1;
+    }
+    app.verify_reader(Purpose::Main, Identity::Saved(uid))?;
+    Ok(items)
+}
+
+pub fn sort_folders(
+    app: &Application,
+    uid: NonZeroU64,
+    order: &[NonZeroU64],
+) -> Result<(), RequestError> {
+    if order.len() < 2 {
+        return Err(RequestError::Unavailable(
+            "至少需要两个收藏夹才能排序。".into(),
+        ));
+    }
+    let mut seen = std::collections::HashSet::with_capacity(order.len());
+    if !order.iter().all(|id| seen.insert(*id)) {
+        return Err(RequestError::Unavailable("收藏夹排序包含重复项。".into()));
+    }
+    let user = actor(app, uid)?;
+    let account = user.account();
+    let owned = app
+        .favorites()
+        .owned_favorite_folders(uid, account.cookie)?;
+    if !order.iter().all(|id| owned.iter().any(|f| f.id == *id)) {
+        return Err(RequestError::Unavailable(
+            "收藏夹已变更，请刷新后重试。".into(),
+        ));
+    }
+    app.favorites().sort_favorite_folders(&account, order)?;
+    app.invalidate_folders(uid, order);
+    app.verify_reader(Purpose::Main, Identity::Saved(uid))
+}
+
+pub fn sort_folder_resources(
+    app: &Application,
+    uid: NonZeroU64,
+    folder: NonZeroU64,
+    order: &[app_core::favorites::ResourceId],
+) -> Result<(), RequestError> {
+    if order.len() < 2 {
+        return Err(RequestError::Unavailable("至少需要两项可排序内容。".into()));
+    }
+    let mut seen = std::collections::HashSet::with_capacity(order.len());
+    if !order.iter().all(|id| seen.insert(*id)) {
+        return Err(RequestError::Unavailable("收藏内容排序包含重复项。".into()));
+    }
+    let user = actor(app, uid)?;
+    let account = user.account();
+    let owned = app
+        .favorites()
+        .owned_favorite_folders(uid, account.cookie)?;
+    if !owned.iter().any(|f| f.id == folder) {
+        return Err(RequestError::Unavailable("收藏夹不属于当前账号".into()));
+    }
+    app.favorites()
+        .sort_favorite_resources(&account, folder, order)?;
+    app.invalidate_folders(uid, &[folder]);
+    app.verify_reader(Purpose::Main, Identity::Saved(uid))
+}
+
+#[cfg(test)]
+pub(crate) fn test_client() -> crate::Client {
+    static ROOT: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+    let root = ROOT.get_or_init(|| tempfile::tempdir().unwrap());
+    futures_executor::block_on(crate::Client::open(
+        root.path().join("files"),
+        root.path().join("cache"),
+        false,
+    ))
+    .unwrap()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -465,13 +592,7 @@ mod tests {
 
     #[test]
     fn watch_later_mutations_require_an_authenticated_account() {
-        let dir = tempfile::tempdir().unwrap();
-        let client = block_on(crate::Client::open(
-            dir.path().join("files"),
-            dir.path().join("cache"),
-            false,
-        ))
-        .unwrap();
+        let client = test_client();
         let id = VideoId::Av(NonZeroU64::MIN);
         let target = VideoTarget {
             bvid: Bvid::parse("BV17x411w7KC").unwrap(),
@@ -490,5 +611,47 @@ mod tests {
 
         let toggle = block_on(client.write(move |app| toggle_watch_later(app, &target, uid)));
         assert!(matches!(toggle, Err(RequestError::SignIn(_))));
+    }
+
+    #[test]
+    fn favorite_sort_validates_inputs_and_requires_authentication() {
+        let client = test_client();
+        let uid = NonZeroU64::MIN;
+        let f1 = NonZeroU64::new(11).unwrap();
+        let f2 = NonZeroU64::new(22).unwrap();
+        let r1 = app_core::favorites::ResourceId::video(NonZeroU64::new(101).unwrap());
+        let r2 = app_core::favorites::ResourceId::video(NonZeroU64::new(102).unwrap());
+
+        assert!(matches!(
+            block_on(client.write(move |app| sort_folders(app, uid, &[f1]))),
+            Err(RequestError::Unavailable(_))
+        ));
+        assert!(matches!(
+            block_on(client.write(move |app| sort_folders(app, uid, &[f1, f1]))),
+            Err(RequestError::Unavailable(_))
+        ));
+        assert!(matches!(
+            block_on(client.write(move |app| sort_folders(app, uid, &[f1, f2]))),
+            Err(RequestError::SignIn(_))
+        ));
+
+        assert!(matches!(
+            block_on(client.write(move |app| sort_folder_resources(app, uid, f1, &[r1]))),
+            Err(RequestError::Unavailable(_))
+        ));
+        assert!(matches!(
+            block_on(client.write(move |app| sort_folder_resources(app, uid, f1, &[r1, r1]))),
+            Err(RequestError::Unavailable(_))
+        ));
+        assert!(matches!(
+            block_on(client.write(move |app| sort_folder_resources(app, uid, f1, &[r1, r2]))),
+            Err(RequestError::SignIn(_))
+        ));
+        assert!(matches!(
+            block_on(client.read(crate::Priority::Interactive, move |app| {
+                folder_resources_for_sort(app, uid, f1)
+            })),
+            Err(RequestError::SignIn(_))
+        ));
     }
 }

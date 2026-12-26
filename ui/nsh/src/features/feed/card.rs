@@ -63,7 +63,20 @@ impl Browser {
             }));
         }
         if directory {
-            return social::tile(self, at, read, focused);
+            let tile = social::tile(self, at, read, focused);
+            if !ctx.get_untracked().is_tablet() {
+                return tile;
+            }
+            return view().w_full().child(tile).child(when(
+                move || {
+                    self.follows.selecting.get()
+                        && self
+                            .route
+                            .with(relations::Follows::relation_route)
+                            .is_some()
+                },
+                move || self.follows.mark(self, at),
+            ));
         }
         let geo = self.geometry;
         let cover_size = computed(move || {

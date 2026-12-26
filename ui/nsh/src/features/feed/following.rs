@@ -68,11 +68,11 @@ impl Following {
             .with(|a| a.as_ref().is_some_and(|a| a.is_empty()))
     }
 
-    pub(super) fn last(self, family: crate::policy::UiFamily) -> Option<usize> {
+    pub(super) fn last(self, family: crate::policy::UiFamily, tablet: bool) -> Option<usize> {
         self.authors.with(|a| {
             a.as_ref().and_then(|a| {
                 if family == crate::policy::UiFamily::LargeScreen {
-                    Some(a.len() + 2)
+                    Some(a.len() + if tablet { 3 } else { 2 })
                 } else {
                     (!a.is_empty()).then_some(a.len() + 1)
                 }
@@ -88,7 +88,12 @@ impl Following {
             match index {
                 0 => b.go(super::social::start(true, social::Filter::All)),
                 i if i == authors.len() + 1 => b.go(Browse::Social(Stream::Authors.into())),
-                i if i == authors.len() + 2 => self.own_posts(b),
+                i if i == authors.len() + 2 => {
+                    self.own_space(b, mobile_client::creator::Shelf::Posts)
+                }
+                i if i == authors.len() + 3 && b.shell.policy_untracked().is_tablet() => {
+                    self.own_space(b, mobile_client::creator::Shelf::Following)
+                }
                 i => {
                     if let Some(author) = authors.get(i - 1) {
                         b.go(Browse::Social(
@@ -216,9 +221,9 @@ pub(super) fn guest(b: Browser) -> View {
 }
 
 impl Following {
-    fn own_posts(self, b: Browser) {
+    fn own_space(self, b: Browser, shelf: mobile_client::creator::Shelf) {
         use app_core::accounts::{Identity, Purpose};
-        use mobile_client::creator::{Location, Shelf};
+        use mobile_client::creator::{Location, Query, Shelf};
         let epoch = b.shell.identity_epoch.get_untracked();
         let route = b.route.get_untracked();
         b.shell.load(
@@ -237,10 +242,10 @@ impl Following {
                     return;
                 }
                 match result {
-                    Ok(Identity::Saved(uid)) => b.open(Target::Creator(Location {
-                        uid,
-                        shelf: Shelf::Posts,
-                    })),
+                    Ok(Identity::Saved(uid)) if shelf == Shelf::Following => {
+                        b.go(Browse::Creator(Query::mine(uid, Shelf::Following)))
+                    }
+                    Ok(Identity::Saved(uid)) => b.open(Target::Creator(Location { uid, shelf })),
                     Ok(Identity::Guest) => b.sheet.set(Some(Sheet::Account)),
                     Err(e) => b.notify(describe(&e)),
                 }
