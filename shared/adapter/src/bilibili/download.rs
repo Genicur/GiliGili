@@ -12,15 +12,17 @@ use app_core::{
 use media_core::source::{Media, MediaCandidate, TrackVolume};
 
 use reqwest::{
+    StatusCode,
     blocking::Response,
     header::{self, HeaderValue},
 };
 use serde::{Deserialize, de::DeserializeOwned};
+use serde_json::value::RawValue;
 use url::Url;
 
 use super::{
-    API, Api, Detail, Flag, Page, RequestError, SITE, Season, SeasonEpisode, api_error, canonical_bvid,
-    cover_url, http_error, https_url,
+    API, Api, Detail, Envelope, Flag, Page, RequestError, SITE, Season, SeasonEpisode, api_error,
+    canonical_bvid, cover_url, http_error, https_url,
     links::{Bvid, VideoId, VideoLink},
     pgc::{PlaybackEpisode, SeasonCatalog, SeasonLink},
     segments::pgc_kind,
@@ -29,7 +31,7 @@ use super::{
         VideoQuality, WireTranslations,
     },
 };
-use crate::bilibili::network::ResponseRead;
+use crate::bilibili::network::{HttpError, ResponseRead};
 
 impl Downloads for Api {
     fn download_catalog(
@@ -152,12 +154,22 @@ impl OfflineDownloads for Api {
             if let Some(aid) = aid.as_deref() {
                 query.push(("pid", aid));
             }
-            let mut response =
-                self.authenticated_response(API, "/x/v2/dm/web/seg.so", &referer, &query, cookie)?;
-            let bytes = response.read_bytes(4 * 1024 * 1024).map_err(http_error)?;
-            super::danmaku::validate_segment(&bytes)
-                .map_err(|_| RequestError::InvalidResponse("哔哩哔哩返回的弹幕格式无效。".into()))?;
-            data.extend(bytes);
+            let mut request = self
+                .transport
+                .get(format!("{API}/x/v2/dm/web/seg.so"))
+                .no_redirect()
+                .query_pairs(query.iter().copied())
+                .header(header::REFERER, &referer);
+            if let Some(cookie) = cookie {
+                request = request.header(header::COOKIE, cookie);
+            }
+            let response = request.call().map_err(http_error)?;
+            let url = response.url().clone();
+            if let Some(bytes) =
+                read_danmaku_segment(response, |code| self.transport.observe_api_code(&url, code))?
+            {
+                data.extend(bytes);
+            }
         }
         Ok(data)
     }
@@ -405,9 +417,11 @@ impl Api {
         query: &[(&str, &str)],
         cookie: Option<&HeaderValue>,
     ) -> Result<AuthenticatedEnvelope<T>, RequestError> {
-        self.authenticated_response(origin, endpoint, referer, query, cookie)?
-            .read_json()
-            .map_err(http_error)
+        let response = self.authenticated_response(origin, endpoint, referer, query, cookie)?;
+        let url = response.url().clone();
+        let envelope = AuthenticatedEnvelope::read(response)?;
+        self.transport.observe_api_code(&url, envelope.code);
+        Ok(envelope)
     }
 
     pub(super) fn authenticated_response(
@@ -436,12 +450,78 @@ impl Api {
     }
 }
 
+fn is_json_response(response: &Response) -> bool {
+    response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|content_type| content_type.split(';').next())
+        .is_some_and(|media_type| media_type.trim().eq_ignore_ascii_case("application/json"))
+}
+
+fn read_danmaku_segment(
+    mut response: Response,
+    on_api_code: impl FnOnce(i32),
+) -> Result<Option<Vec<u8>>, RequestError> {
+    if response.status() == StatusCode::NOT_MODIFIED {
+        return Ok(None);
+    }
+    if response.status().is_redirection() {
+        return Err(RequestError::Retryable("哔哩哔哩重定向了数据请求。".into()));
+    }
+    if !response.status().is_success() {
+        return Err(http_error(HttpError::StatusCode(response.status().as_u16())));
+    }
+    if is_json_response(&response) {
+        let data: Envelope<serde::de::IgnoredAny> = response.read_json().map_err(http_error)?;
+        on_api_code(data.code);
+        return Err(if data.code == 0 {
+            RequestError::InvalidResponse("哔哩哔哩返回的弹幕格式无效。".into())
+        } else {
+            api_error(data.code, data.message)
+        });
+    }
+    let bytes = response.read_bytes(4 * 1024 * 1024).map_err(http_error)?;
+    super::danmaku::validate_segment(&bytes)
+        .map_err(|_| RequestError::InvalidResponse("哔哩哔哩返回的弹幕格式无效。".into()))?;
+    Ok(Some(bytes))
+}
+
 #[derive(Deserialize)]
 pub(super) struct AuthenticatedEnvelope<T> {
-    code: i32,
+    pub(super) code: i32,
     message: Option<String>,
     data: Option<T>,
     result: Option<T>,
+}
+
+impl<T: DeserializeOwned> AuthenticatedEnvelope<T> {
+    pub(super) fn read(mut response: Response) -> Result<Self, RequestError> {
+        if !response.status().is_success() {
+            return Err(http_error(HttpError::StatusCode(response.status().as_u16())));
+        }
+        Self::decode(response.read_json().map_err(http_error)?)
+    }
+
+    pub(super) fn decode(
+        AuthenticatedEnvelope { code, message, data, result }: AuthenticatedEnvelope<Box<RawValue>>,
+    ) -> Result<Self, RequestError> {
+        let (data, result) = if code == 0 {
+            let parse = |value: Option<Box<RawValue>>| {
+                value
+                    .map(|value| serde_json::from_str(value.get()))
+                    .transpose()
+                    .map_err(|error| http_error(error.into()))
+            };
+            match parse(result)? {
+                Some(result) => (None, Some(result)),
+                None => (parse(data)?, None),
+            }
+        } else {
+            (None, None)
+        };
+        Ok(Self { code, message, data, result })
+    }
 }
 
 impl<T> AuthenticatedEnvelope<T> {
@@ -1425,5 +1505,118 @@ mod tests {
         assert_eq!(offline_group.id.get(), 42);
         assert_eq!(offline_group.title, "动画合集");
         assert_eq!(offline_group.order, 2);
+    }
+
+    #[test]
+    fn authenticated_envelope_checks_error_code_before_deserializing_payload() {
+        #[derive(Debug, Deserialize, PartialEq, Eq)]
+        struct RequiredPayload {
+            id: u64,
+        }
+
+        let read = |body: &'static str| {
+            let response: Response = http::Response::new(body).into();
+            AuthenticatedEnvelope::<RequiredPayload>::read(response)
+                .and_then(|envelope| envelope.into_data(api_error))
+        };
+
+        let sign_in = read(r#"{"code":-101,"message":"账号未登录","data":[]}"#).unwrap_err();
+        assert!(sign_in.needs_sign_in(), "{sign_in:?}");
+        assert!(!sign_in.can_auto_retry());
+
+        let risk =
+            read(r#"{"code":-401,"message":"非法访问","data":{"v_voucher":"private"}}"#).unwrap_err();
+        assert!(matches!(risk, RequestError::RiskControl), "{risk:?}");
+        assert!(!risk.can_auto_retry());
+
+        let cooldown = read(r#"{"code":-352,"message":"风控校验失败","result":[]}"#).unwrap_err();
+        assert!(matches!(cooldown, RequestError::Cooldown { .. }), "{cooldown:?}");
+        assert!(!cooldown.can_auto_retry());
+
+        assert_eq!(read(r#"{"code":0,"data":{"id":7}}"#).unwrap(), RequiredPayload { id: 7 });
+        assert_eq!(
+            read(r#"{"code":0,"result":{"id":9},"data":[]}"#).unwrap(),
+            RequiredPayload { id: 9 }
+        );
+        assert_eq!(
+            read(r#"{"code":0,"result":null,"data":{"id":11}}"#).unwrap(),
+            RequiredPayload { id: 11 }
+        );
+        assert!(matches!(
+            read(r#"{"code":0,"data":[]}"#),
+            Err(RequestError::InvalidResponse(_))
+        ));
+        assert!(matches!(
+            read(r#"{"code":0,"data":null}"#),
+            Err(RequestError::InvalidResponse(_))
+        ));
+    }
+
+    #[test]
+    fn danmaku_download_segment_skips_304_and_surfaces_json_api_errors() -> Result<(), http::Error> {
+        let read = |response| read_danmaku_segment(response, |_| {});
+
+        let not_modified: Response = http::Response::builder()
+            .status(http::StatusCode::NOT_MODIFIED)
+            .body("")?
+            .into();
+        assert_eq!(read(not_modified).unwrap(), None);
+
+        let redirect: Response = http::Response::builder()
+            .status(http::StatusCode::FOUND)
+            .body("")?
+            .into();
+        assert!(matches!(read(redirect), Err(RequestError::Retryable(_))));
+
+        let sign_in: Response = http::Response::builder()
+            .header(http::header::CONTENT_TYPE, "application/json; charset=utf-8")
+            .body(r#"{"code":-101,"message":"账号未登录"}"#)?
+            .into();
+        assert!(matches!(read(sign_in), Err(RequestError::SignIn(_))));
+
+        let risk: Response = http::Response::builder()
+            .header(http::header::CONTENT_TYPE, "application/json")
+            .body(r#"{"code":-401,"message":"非法访问"}"#)?
+            .into();
+        assert!(matches!(read(risk), Err(RequestError::RiskControl)));
+
+        let cooldown: Response = http::Response::builder()
+            .header(http::header::CONTENT_TYPE, "application/json")
+            .body(r#"{"code":-352,"message":"风控校验失败"}"#)?
+            .into();
+        let mut observed = None;
+        assert!(matches!(
+            read_danmaku_segment(cooldown, |code| observed = Some(code)),
+            Err(RequestError::Cooldown { .. })
+        ));
+        assert_eq!(observed, Some(-352));
+
+        let json_ok: Response = http::Response::builder()
+            .header(http::header::CONTENT_TYPE, "application/json")
+            .body(r#"{"code":0,"data":{}}"#)?
+            .into();
+        assert!(matches!(read(json_ok), Err(RequestError::InvalidResponse(_))));
+
+        let mut oversized = br#"{"code":-101}"#.to_vec();
+        oversized.resize(4 * 1024 * 1024 + 1, b' ');
+        let oversized_json: Response = http::Response::builder()
+            .header(http::header::CONTENT_TYPE, "application/json")
+            .body(oversized)?
+            .into();
+        assert!(matches!(read(oversized_json), Err(RequestError::SignIn(_))));
+
+        let segment_bytes = b"\x0a\x07\x08\x01\x18\x01\x3a\x01a".to_vec();
+        let valid: Response = http::Response::builder()
+            .header(http::header::CONTENT_TYPE, "application/octet-stream")
+            .body(segment_bytes.clone())?
+            .into();
+        assert_eq!(read(valid).unwrap(), Some(segment_bytes));
+
+        let invalid_proto: Response = http::Response::builder()
+            .header(http::header::CONTENT_TYPE, "application/octet-stream")
+            .body(b"\x0a\x03\x08\x01".as_slice())?
+            .into();
+        assert!(matches!(read(invalid_proto), Err(RequestError::InvalidResponse(_))));
+        Ok(())
     }
 }
