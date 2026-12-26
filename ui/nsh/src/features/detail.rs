@@ -368,10 +368,7 @@ impl Details {
             if self.workspace.actions().is_some_and(|p| p.visible()) {
                 return;
             }
-            let app_action = self
-                .shell
-                .preferences
-                .with_untracked(|p| p.shortcuts.resolve_app(key));
+            let app_action = mobile_client::preferences::keyboard::resolve_app(key);
             if app_action == Some(Shortcut::ToggleSidebar)
                 && self.shell.policy_untracked().is_tablet()
                 && !untracked(|| {
@@ -388,10 +385,7 @@ impl Details {
                 self.shell.sidebars.toggle_navigation(self.shell);
                 return;
             }
-            let player_action = self
-                .shell
-                .preferences
-                .with_untracked(|p| p.shortcuts.resolve(key));
+            let player_action = mobile_client::preferences::keyboard::resolve(key);
             if player_action == Some(Shortcut::PlayerSidebar)
                 && self.player.is_fullscreen_untracked()
                 && self.player.drawer_tab_untracked().is_some()

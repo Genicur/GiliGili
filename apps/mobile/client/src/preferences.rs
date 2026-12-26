@@ -135,7 +135,6 @@ pub struct Preferences {
     pub dynamics: app_core::dynamics::Filters,
     pub feed: FeedPrefs,
     pub navigation: navigation::Navigation,
-    pub shortcuts: keyboard::Bindings,
     pub network: app_core::NetworkPrefs,
     pub appearance: appearance::Appearance,
     pub visuals: appearance::Local,
@@ -191,7 +190,6 @@ impl Default for Preferences {
             dynamics: Default::default(),
             feed: FeedPrefs::default(),
             navigation: navigation::Navigation::default(),
-            shortcuts: Default::default(),
             network: app_core::NetworkPrefs {
                 cache_max_bytes: crate::maintenance::DEFAULT_CACHE_LIMIT,
                 ..Default::default()
@@ -385,7 +383,6 @@ impl Preferences {
             .min(app_core::NetworkPrefs::MAX_CACHE_BYTES);
         self.appearance.normalize(self.visuals);
         self.navigation.normalize();
-        self.shortcuts.normalize();
         self.comments.normalize();
         self.sidebars.normalize();
         self.split_sidebar.normalize();
@@ -432,7 +429,6 @@ impl Preferences {
             dynamics: field(&map, "dynamics", default.dynamics),
             feed: field(&map, "feed", default.feed),
             navigation: field(&map, "navigation", default.navigation),
-            shortcuts: field(&map, "shortcuts", default.shortcuts),
             network: match map.get("network").and_then(Value::as_object) {
                 None => default.network,
                 Some(network) => app_core::NetworkPrefs {
@@ -786,6 +782,30 @@ mod tests {
             Preferences::decode(Value::Null).unwrap(),
             Preferences::default()
         );
+    }
+
+    #[test]
+    fn legacy_shortcuts_fields_are_ignored_on_decode_and_deserialize() {
+        let legacy = json!({
+            "muted": true,
+            "shortcuts": {
+                "mute": "shift-x",
+                "search": null,
+                "unknown_action": "z"
+            }
+        });
+        let decoded = Preferences::decode(legacy.clone()).unwrap();
+        assert!(decoded.muted);
+        let deserialized: Preferences = serde_json::from_value(legacy).unwrap();
+        assert!(deserialized.muted);
+        let malformed = Preferences::decode(json!({
+            "muted": true,
+            "shortcuts": ["invalid"]
+        }))
+        .unwrap();
+        assert!(malformed.muted);
+        let saved = decoded.encode(Value::Null).unwrap();
+        assert!(saved.get("shortcuts").is_none());
     }
 
     #[test]

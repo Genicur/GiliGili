@@ -761,9 +761,7 @@ pub(super) fn page(
             return;
         }
         let Some(key) = event.as_str() else { return };
-        let action = shell
-            .preferences
-            .with_untracked(|p| p.shortcuts.resolve(key));
+        let action = mobile_client::preferences::keyboard::resolve(key);
         if current_overlay == LiveOverlay::Locked
             && !action.is_some_and(Shortcut::allowed_while_locked)
         {

@@ -311,7 +311,6 @@ enum Overlay {
     Folders,
     Cloud,
     Messages(messages::Item),
-    Keyboard(ui_model::shortcuts::Shortcut),
     Shortcuts,
     Account,
     Text(Setting),
@@ -330,7 +329,6 @@ impl Overlay {
             | Self::Folders
             | Self::Cloud
             | Self::Messages(_)
-            | Self::Keyboard(_)
             | Self::Text(_)
             | Self::Search
             | Self::Rules
@@ -373,7 +371,6 @@ struct Editor {
     network: network::Panel,
     cdn: cdn::Panel,
     messages: messages::Panel,
-    keyboard: keyboard::Panel,
     effects: Signal<bool>,
     visuals: Memo<mobile_client::preferences::appearance::Local>,
     colors: Memo<mobile_client::preferences::appearance::Source>,
@@ -415,7 +412,6 @@ fn editor(shell: Shell, browser: Option<Browser>) -> Editor {
         network: network::Panel::new(),
         cdn: cdn::Panel::new(shell),
         messages: messages::Panel::new(shell),
-        keyboard: keyboard::Panel::new(shell),
         effects: signal(true),
         visuals: computed(move || shell.preferences.with(|p| p.visuals)),
         colors: computed(move || shell.preferences.with(|p| p.appearance.source)),
@@ -533,11 +529,6 @@ pub(super) fn page_for(
         true
     });
 
-    on_host_event("giligili.shortcut", move |event| {
-        if let Some(key) = event.as_str() {
-            editor.capture(key);
-        }
-    });
     editor.observe_messages();
     let ctx = shell.ui_ctx;
 
@@ -662,7 +653,6 @@ impl Editor {
             Some(Overlay::Confirm(_)) => self.backup.clear_candidate(),
             Some(
                 Overlay::Picker(_)
-                | Overlay::Keyboard(_)
                 | Overlay::Shortcuts
                 | Overlay::Account
                 | Overlay::Rules
@@ -688,7 +678,6 @@ impl Editor {
             Overlay::Folders => self.folder_view().into_element(),
             Overlay::Cloud => self.cloud_view().into_element(),
             Overlay::Messages(_) => self.message_picker().into_element(),
-            Overlay::Keyboard(_) => self.binding_picker().into_element(),
             Overlay::Shortcuts => {
                 super::shortcuts::help(self.shell, move || self.close_overlay()).into_element()
             }
@@ -748,12 +737,8 @@ impl Editor {
                 self.shell.system_media && self.system_controls.get()
             }
             Setting::OfflineMedia => self.shell.offline,
-            Setting::Binding(action, _) => {
-                !self.shell.tv && super::shortcuts::available(self.shell, action)
-            }
             Setting::Blocked(blocks::Kind::Platform)
             | Setting::AddBlock(blocks::Kind::Platform) => self.shell.secure_storage,
-            Setting::ResetKeys => !self.shell.tv,
             Setting::DayTheme | Setting::NightTheme | Setting::AccentColor => {
                 self.shell.tv
                     || self.colors.get() == mobile_client::preferences::appearance::Source::Preset
@@ -1098,7 +1083,7 @@ impl Editor {
         match route_surface(self.overlay.get_untracked(), self.busy.get_untracked()) {
             SurfaceAction::Delegated | SurfaceAction::BlockedByBusy => {}
             SurfaceAction::Overlay(overlay) => match overlay {
-                Overlay::Keyboard(_) | Overlay::Picker(_) => self.close_overlay(),
+                Overlay::Picker(_) => self.close_overlay(),
                 Overlay::Messages(_) => self.message_back(),
                 Overlay::Cloud => self.cloud_back(),
                 Overlay::Confirm(_) => self.confirm_action(false),
@@ -1170,7 +1155,6 @@ impl Editor {
                             | Overlay::Folders
                             | Overlay::Cloud
                             | Overlay::Messages(_)
-                            | Overlay::Keyboard(_)
                             | Overlay::Shortcuts
                             | Overlay::Account
                             | Overlay::Search
@@ -1211,8 +1195,6 @@ impl Editor {
             Setting::LocalHistory => return self.rail.open_history(),
             Setting::OfflineMedia => return self.rail.select(Primary::Downloads),
             Setting::Reset => return self.ask(Confirm::Reset),
-            Setting::ResetKeys => return self.ask(Confirm::Bindings),
-            Setting::Binding(action, _) => return self.bind(action, None),
             Setting::Import | Setting::Export => return self.document(setting),
             Setting::WebCheck | Setting::WebUpload | Setting::WebRestore => {
                 return self.transfer(setting);
@@ -1331,7 +1313,6 @@ impl Editor {
         match route_surface(self.overlay.get_untracked(), self.busy.get_untracked()) {
             SurfaceAction::Delegated | SurfaceAction::BlockedByBusy => {}
             SurfaceAction::Overlay(overlay) => match overlay {
-                Overlay::Keyboard(_) => self.binding_key(key),
                 Overlay::Messages(_) => self.message_key(key),
                 Overlay::Cloud => self.cloud_key(key),
                 Overlay::Confirm(_) => {
@@ -1567,7 +1548,6 @@ mod tests {
             Overlay::Folders,
             Overlay::Cloud,
             Overlay::Messages(messages::Item::Words),
-            Overlay::Keyboard(ui_model::shortcuts::Shortcut::Mute),
             Overlay::Text(Setting::Proxy),
             Overlay::Search,
             Overlay::Rules,

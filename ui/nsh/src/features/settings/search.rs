@@ -2,14 +2,12 @@ use super::*;
 use crate::kit::search::{search_field, search_surface};
 use crate::kit::sheet::option_row;
 use large_screen::Section;
-use ui_model::shortcuts::{KeyMatch, ShortcutQuery};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Hit {
     page: Category,
     group: &'static str,
     setting: Setting,
-    key_match: Option<KeyMatch>,
 }
 
 impl Hit {
@@ -74,6 +72,7 @@ impl Hit {
             Setting::AccentColor => "主题色 颜色 配色",
             Setting::FontSize => "字号 缩放 字体",
             Setting::CardWidth(_) => "自定义 密度 列数 布局 网格",
+            Setting::Shortcuts => "快捷键 速查 键盘 键位 帮助",
             _ => "",
         };
         let keys = format!(
@@ -120,8 +119,6 @@ impl Editor {
     fn find(self, term: &str) {
         let q = term.trim().to_lowercase();
         let ctx = self.shell.policy_untracked();
-        let shortcuts = (ctx.is_tablet() && !q.is_empty())
-            .then(|| ShortcutQuery::new(&q, crate::features::shortcuts::secondary_modifier()));
         let mut hits = Vec::new();
         let mut seen = std::collections::HashSet::new();
         let mut pages = Vec::new();
@@ -149,40 +146,19 @@ impl Editor {
                     {
                         pages.push(Category::Detail(detail));
                     }
-                    let key_match = if let (Setting::Binding(action, _), Some(query)) =
-                        (setting, &shortcuts)
-                    {
-                        mobile_client::preferences::keyboard::spec(action).and_then(
-                            |(_, _, defaults)| {
-                                self.shell.preferences.with_untracked(|p| {
-                                    query.key_match(p.shortcuts.keys(action, defaults), defaults)
-                                })
-                            },
-                        )
-                    } else {
-                        None
-                    };
                     let hit = Hit {
                         page,
                         group,
                         setting,
-                        key_match,
                     };
-                    if (q.is_empty() || key_match.is_some() || hit.matches(&q, ctx.input))
-                        && seen.insert(setting.id())
-                    {
+                    if (q.is_empty() || hit.matches(&q, ctx.input)) && seen.insert(setting.id()) {
                         hits.push(hit);
                     }
                 }
             }
         }
         if !q.is_empty() {
-            hits.sort_by_key(|h| {
-                (
-                    h.key_match.unwrap_or(KeyMatch::Partial),
-                    !h.setting.title().to_lowercase().contains(&q),
-                )
-            });
+            hits.sort_by_key(|h| !h.setting.title().to_lowercase().contains(&q));
         }
         self.search.query.set(term.to_owned());
         self.search.results.set(hits);
@@ -297,16 +273,7 @@ impl Editor {
                 ctx,
                 None,
                 move || item().map_or("", |v| v.setting.title()),
-                move || match item() {
-                    Some(Hit {
-                        setting: Setting::Binding(action, _),
-                        ..
-                    }) if ctx.get().is_tablet() => {
-                        self.shell.preferences.with(|p| keyboard::value(p, action))
-                    }
-                    Some(hit) => hit.location(),
-                    None => String::new(),
-                },
+                move || item().map_or_else(String::new, Hit::location),
                 move || search.selected.get() == Some(at.index()),
                 || false,
                 true,

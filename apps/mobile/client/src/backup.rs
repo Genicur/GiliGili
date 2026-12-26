@@ -8,7 +8,6 @@ pub use app_core::backup::MAX_MOBILE_SETTINGS_BYTES as MAX_BYTES;
 const PORTABLE: &[&str] = &[
     "appearance",
     "navigation",
-    "shortcuts",
     "card_density",
     "card_widths",
     "sidebars",
@@ -278,6 +277,7 @@ mod tests {
             "watch_sync",
             "remember",
             "search",
+            "shortcuts",
         ] {
             assert!(!doc.settings.contains_key(key), "{key}");
             assert!(doc.settings["comments"].get(key).is_none());
@@ -312,6 +312,7 @@ mod tests {
         doc["settings"]["watch_sync"] = false.into();
         doc["settings"]["system_media"] = serde_json::json!({"hide_metadata": false});
         doc["settings"]["video"] = serde_json::json!({});
+        doc["settings"]["shortcuts"] = serde_json::json!({"mute": "shift-x", "search": null});
         let next = restore(doc.to_string().as_bytes(), &current).unwrap();
         assert_eq!(next.network, current.network);
         for p in [next, reset(&current)] {
