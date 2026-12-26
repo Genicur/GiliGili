@@ -32,6 +32,8 @@ pub(super) enum Setting {
     AudioQualityChoice,
     LiveQualityChoice,
     PreferredCodec,
+    HardwareDecode,
+    SuperResolution,
     Hold,
     Quality,
     Remember,
@@ -252,6 +254,8 @@ impl Setting {
             Self::AudioQualityChoice => ("settings-audio-quality", "默认音质"),
             Self::LiveQualityChoice => ("settings-live-quality", "直播清晰度"),
             Self::PreferredCodec => ("settings-codec", "首选视频编码"),
+            Self::HardwareDecode => ("settings-hardware-decode", "硬件解码"),
+            Self::SuperResolution => ("settings-super-resolution", "超分辨率"),
             Self::Hold => ("settings-hold", "长按临时倍速"),
             Self::Quality => ("settings-quality", "默认清晰度"),
             Self::Proxy => ("settings-proxy", "代理服务器"),
@@ -373,6 +377,12 @@ impl Setting {
             },
             Self::Rates => "播放器和快捷键共用。移除当前默认倍速后恢复为 1×。",
             Self::PreferredCodec => "仅使用设备支持的编码。首选编码不可用时按设备顺序回退。",
+            Self::HardwareDecode => {
+                "自动模式优先使用硬件解码，遇到画面异常可切换为兼容硬解或软件解码。"
+            }
+            Self::SuperResolution => {
+                "番剧与国创自动使用 Anime4K，其余视频使用通用增强。开启会增加 GPU 功耗。"
+            }
             Self::LiveQualityChoice => "自动模式下遇到持续卡顿会尝试降低清晰度。",
             Self::AudioQualityChoice => "不提供该音轨时选择接近的音质。",
             Self::Quality => "可用清晰度取决于片源和账号权限。",
@@ -879,6 +889,20 @@ impl Setting {
                 std::iter::once((None, "跟随设备"))
                     .chain(Codec::ALL.iter().map(|&v| (Some(v), v.label()))),
                 |p, v| p.preferred_codec = v,
+            ),
+            Self::HardwareDecode => {
+                use media_core::playback::HardwareDecode as Mode;
+                choices(
+                    p.hardware_decode,
+                    [Mode::Auto, Mode::AutoCopy, Mode::Off]
+                        .map(|v| (v, mobile_client::preferences::hardware_decode_label(v))),
+                    |p, v| p.hardware_decode = v,
+                )
+            }
+            Self::SuperResolution => choices(
+                p.super_resolution,
+                mobile_client::preferences::SuperResolutionMode::ALL.map(|v| (v, v.label())),
+                |p, v| p.super_resolution = v,
             ),
             Self::SubtitlePolicy => choices(p.subtitle_policy, SubtitlePolicy::ALL, |p, v| {
                 p.subtitle_policy = v

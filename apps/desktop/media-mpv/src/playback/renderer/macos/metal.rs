@@ -650,9 +650,9 @@ impl LumaNetwork {
 
 fn luma_weights(quality: bool) -> Option<Vec<Vec<half::f16>>> {
     let source = if quality {
-        include_str!("../shaders/ArtCNN_C4F16_Fragment.glsl")
+        media_mpv::shaders::ART_FRAGMENT_SOURCE
     } else {
-        include_str!("../shaders/fsrcnnx/FSRCNNX_x2_8-0-4-1.glsl")
+        media_mpv::shaders::FSRCNNX_SOURCE
     };
     let n = if quality { 4 } else { 2 };
     let mut layers = Vec::new();

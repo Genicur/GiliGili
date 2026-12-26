@@ -52,6 +52,8 @@ impl Hit {
             Setting::Quality => "分辨率 HDR 4K 8K 杜比",
             Setting::AudioQualityChoice => "Hi-Res 杜比 声音 比特率 kbps",
             Setting::PreferredCodec => "解码 HEVC AVC AV1 H264 H265",
+            Setting::HardwareDecode => "硬解 软解 兼容硬解 解码方式 GPU CPU 硬件加速",
+            Setting::SuperResolution => "超分 Anime4K 番剧 通用增强 画质 FSRCNNX ArtCNN",
             Setting::CheckVisibility => "评论 回复 发布后防吞检测",
             Setting::VolumeBalance => "响度 音量增益",
             Setting::DragCaptions => "拖拽字幕 字幕位置",

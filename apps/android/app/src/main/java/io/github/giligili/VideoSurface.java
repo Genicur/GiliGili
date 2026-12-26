@@ -17,6 +17,8 @@ import android.view.View;
 import android.widget.FrameLayout;
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
+import androidx.media3.common.ColorInfo;
+import androidx.media3.common.Format;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
@@ -26,10 +28,13 @@ import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.exoplayer.DefaultLoadControl;
+import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlaybackException;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.analytics.AnalyticsListener;
 import androidx.media3.exoplayer.hls.HlsManifest;
+import androidx.media3.exoplayer.mediacodec.MediaCodecInfo;
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector;
 import androidx.media3.exoplayer.source.ClippingMediaSource;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.exoplayer.source.MediaSource;
@@ -642,6 +647,7 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
             if (hostVisibility != HostVisibility.BACKGROUND_LISTENING) {
                 hostVisibility = HostVisibility.BACKGROUND_LISTENING;
                 releaseLight();
+                output.restoreColorMode();
                 updateSystem(false);
                 emit();
                 schedule();
@@ -692,6 +698,7 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
             }
             case ACTIVE -> {
                 refreshLight();
+                updateHdrColorMode();
                 updateSystem(false);
                 emit();
                 if (!retained) schedule();
@@ -800,7 +807,7 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
         int bufferMs = source.output().customBuffer() ? source.output().seconds() * 1000 : 16000;
         Player current = nativePlayback
                 ? new MpvPlayer(application, source, session.candidate, session.positionMs, session.desiredPlaying, session.rate, session.muted ? 0 : volume)
-                : new ExoPlayer.Builder(context)
+                : new ExoPlayer.Builder(context, renderersFactory(context, source.output().hardwareDecode()))
                 .setWakeMode(C.WAKE_MODE_NONE)
                 .setAudioAttributes(MEDIA_AUDIO, !session.muted && volume > 0)
                 .setHandleAudioBecomingNoisy(source.pauseOnDisconnect)
@@ -813,6 +820,7 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
         PlaybackState.Active active = new PlaybackState.Active(current, token, activeStats);
         playback = active;
         refreshLight();
+        updateHdrColorMode();
         if (current instanceof ExoPlayer exo) exo.addAnalyticsListener(activeStats);
         overlay.attach(source.audioOnly() ? null : current);
         overlay.setActive(!source.audioOnly());
@@ -824,6 +832,7 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
                     session.decoder = mpv.decoder();
                     session.audioDecoder = mpv.audioDecoder();
                 }
+                updateHdrColorMode();
                 session.desiredPlaying = playRequested(current);
                 if (session.heldRate == 0) session.rate = current.getPlaybackParameters().speed;
                 if (changes.contains(Player.EVENT_TIMELINE_CHANGED)) session.durationEstimated = LocalMedia.estimated(current.getCurrentTimeline());
@@ -869,6 +878,7 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
                 session.firstFrame = true;
                 cancelFirstFrame(active);
                 if (session.firstFrameMs < 0) session.firstFrameMs = SystemClock.elapsedRealtime() - session.openedAt;
+                updateHdrColorMode();
                 emit();
             }
             @Override public void onPlayerError(PlaybackException error) {
@@ -981,6 +991,50 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
         }
     }
 
+    private static DefaultRenderersFactory renderersFactory(Context context, String hardwareDecode) {
+        return new DefaultRenderersFactory(context).setMediaCodecSelector(codecSelector(hardwareDecode));
+    }
+
+    static MediaCodecSelector codecSelector(String hardwareDecode) {
+        if (!"software".equals(hardwareDecode)) {
+            return MediaCodecSelector.DEFAULT;
+        }
+        return (mimeType, requiresSecureDecoder, requiresTunnelingDecoder) -> {
+            List<MediaCodecInfo> all = MediaCodecSelector.DEFAULT.getDecoderInfos(
+                    mimeType, requiresSecureDecoder, requiresTunnelingDecoder);
+            if (mimeType == null || !mimeType.startsWith("video/") || all.size() <= 1) {
+                return all;
+            }
+            List<MediaCodecInfo> software = new ArrayList<>();
+            List<MediaCodecInfo> others = new ArrayList<>();
+            for (MediaCodecInfo info : all) {
+                if (info.softwareOnly || !info.hardwareAccelerated) {
+                    software.add(info);
+                } else {
+                    others.add(info);
+                }
+            }
+            if (software.isEmpty()) return all;
+            software.addAll(others);
+            return software;
+        };
+    }
+
+    private static boolean isExoHdr(ExoPlayer exo) {
+        Format video = exo.getVideoFormat();
+        return video != null && ColorInfo.isTransferHdr(video.colorInfo);
+    }
+
+    private void updateHdrColorMode() {
+        Player current = activePlayer();
+        boolean activeHdr = !destroyed() && attached && inForeground(hostVisibility)
+                && media != null && !media.source.audioOnly() && media.source.output().hdr()
+                && (media.source.output().hdrContent()
+                        || (current instanceof MpvPlayer mpv && mpv.isHdr())
+                        || (current instanceof ExoPlayer exo && isExoHdr(exo)));
+        output.updateColorMode(activity(), activeHdr);
+    }
+
     private static boolean supportedUri(Uri uri) {
         return "file".equals(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme());
     }
@@ -1075,6 +1129,7 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
 
     private void release(boolean pauseLive, boolean destroying) {
         releaseLight();
+        output.restoreColorMode();
         if (media != null) media.heldRate = 0;
         handler.removeCallbacks(progress);
         handler.removeCallbacks(releasePaused);
@@ -1175,8 +1230,10 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
             else PlaybackSnapshot.read((ExoPlayer) current, data);
             if (!session.source.audioOnly()) {
                 data.put("videoOutput", output.transformed() ? "texture" : "surface");
-                String kind = VideoCodecs.kind(session.decoder);
-                if (kind != null) data.put("decoderKind", kind);
+                if (!data.containsKey("decoderKind")) {
+                    String kind = VideoCodecs.kind(session.decoder);
+                    if (kind != null) data.put("decoderKind", kind);
+                }
             }
             if (session.width > 0 && session.height > 0) {
                 data.put("width", session.width);
@@ -1376,13 +1433,35 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
         }
     }
 
-    record PlaybackOutput(int mib, int seconds, boolean customBuffer, double gainDb) {
+    record PlaybackOutput(int mib, int seconds, boolean customBuffer, double gainDb,
+            String hardwareDecode, String superResolution, boolean hdr, boolean hdrContent) {
         static PlaybackOutput parse(Map<?, ?> source, boolean live) {
             Map<?, ?> buffer = source.get("buffer") instanceof Map<?, ?> value ? value : Map.of();
             int mib = bounded(buffer.get("mib"), 8, 128, 32);
             int seconds = bounded(buffer.get("seconds"), 3, 90, live ? 5 : 16);
             double gain = !live && source.get("volumeGainDb") instanceof Number db ? db.doubleValue() : 0;
-            return new PlaybackOutput(mib, seconds, !buffer.isEmpty(), Double.isFinite(gain) ? Math.min(12, Math.max(-96, gain)) : 0);
+            String hardware = switch (text(source.get("hardwareDecode"), "auto")) {
+                case "compatible", "auto_copy" -> "compatible";
+                case "software", "off" -> "software";
+                default -> "auto";
+            };
+            String superResolution = live ? "off" : switch (text(source.get("superResolution"), "off")) {
+                case "anime4k_s", "anime4kS" -> "anime4k_s";
+                case "anime4k_m", "anime4kM" -> "anime4k_m";
+                case "fsrcnnx" -> "fsrcnnx";
+                case "art_cnn_c4f16", "artCnnC4F16", "art_cnn_c4_f16" -> "art_cnn_c4f16";
+                case "fsr" -> "fsr";
+                default -> "off";
+            };
+            Object rawHdr = source.get("hdr");
+            boolean hdr = rawHdr instanceof Boolean flag
+                    ? flag
+                    : rawHdr instanceof String mode && ("auto".equalsIgnoreCase(mode)
+                            || "on".equalsIgnoreCase(mode) || "expand".equalsIgnoreCase(mode));
+            boolean hdrContent = Boolean.TRUE.equals(source.get("hdrContent"));
+            return new PlaybackOutput(mib, seconds, !buffer.isEmpty(),
+                    Double.isFinite(gain) ? Math.min(12, Math.max(-96, gain)) : 0,
+                    hardware, superResolution, hdr, hdrContent);
         }
 
         private static int bounded(Object raw, int min, int max, int fallback) {

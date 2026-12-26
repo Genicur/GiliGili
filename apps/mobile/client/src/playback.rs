@@ -57,6 +57,7 @@ pub struct Source {
     volume: Option<TrackVolume>,
     pub access: PlaybackAccess,
     pub position: Duration,
+    pub hdr: bool,
 }
 
 impl Source {
@@ -116,6 +117,7 @@ impl Source {
             volume,
             access: PlaybackAccess::Full,
             position,
+            hdr: false,
         })
     }
 }
@@ -357,6 +359,17 @@ impl Playback {
                 self.catalog.video[plan.tracks.video].label.clone(),
             )
         };
+        let hdr = !plan.audio_only
+            && matches!(
+                app_core::streams::VideoQuality::from_code(
+                    self.catalog.video[plan.tracks.video].quality
+                ),
+                Some(
+                    app_core::streams::VideoQuality::Hdr
+                        | app_core::streams::VideoQuality::DolbyVision
+                        | app_core::streams::VideoQuality::HdrVivid
+                )
+            );
         let source = Source {
             segments: vec![],
             video,
@@ -370,6 +383,7 @@ impl Playback {
                 .access
                 .start_position(Some(position))
                 .unwrap_or_default(),
+            hdr,
         };
         self.routes = Routes::from_source(&source, &self.catalog.video[plan.tracks.video]);
         self.plan = plan;

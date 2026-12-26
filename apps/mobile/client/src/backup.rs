@@ -40,6 +40,8 @@ const PORTABLE: &[&str] = &[
     "audio_quality",
     "live_quality",
     "preferred_codec",
+    "hardware_decode",
+    "super_resolution",
     "skip_seconds",
     "opening",
     "ending",
@@ -261,6 +263,8 @@ mod tests {
         source.playback_layouts.video = crate::preferences::PlaybackLayout::Theater;
         source.theater_sidebar_open = true;
         source.wifi_only_download = true;
+        source.hardware_decode = media_core::playback::HardwareDecode::Off;
+        source.super_resolution = crate::preferences::SuperResolutionMode::Quality;
         let tabs = [
             ui_model::split_sidebar::Tab::Related,
             ui_model::split_sidebar::Tab::Comments,
@@ -297,6 +301,22 @@ mod tests {
         assert_eq!(copy.theater_sidebar_open, source.theater_sidebar_open);
         assert!(copy.wifi_only_download);
         assert!(!reset(&copy).wifi_only_download);
+        assert_eq!(
+            copy.hardware_decode,
+            media_core::playback::HardwareDecode::Off
+        );
+        assert_eq!(
+            copy.super_resolution,
+            crate::preferences::SuperResolutionMode::Quality
+        );
+        assert_eq!(
+            reset(&copy).hardware_decode,
+            media_core::playback::HardwareDecode::Auto
+        );
+        assert_eq!(
+            reset(&copy).super_resolution,
+            crate::preferences::SuperResolutionMode::Off
+        );
         assert_eq!(copy.split_sidebar, source.split_sidebar);
         assert_eq!(copy.dynamics, source.dynamics);
         assert_eq!(copy.video, current.video);

@@ -118,6 +118,7 @@ impl Category {
                         VolumeBalance,
                     ],
                 ),
+                ("解码设置", &[HardwareDecode, SuperResolution]),
                 (
                     "连播与跳过",
                     &[
@@ -726,6 +727,8 @@ impl Editor {
             Setting::DragCaptions => {
                 self.shell.caption_drag && self.shell.policy_untracked().is_tablet()
             }
+            Setting::HardwareDecode => !self.shell.policy_untracked().is_phone(),
+            Setting::SuperResolution => self.shell.policy_untracked().is_tablet(),
             Setting::VolumeBalance
             | Setting::VodSize
             | Setting::VodDuration
@@ -1071,6 +1074,8 @@ impl Editor {
                     | Setting::Remember
                     | Setting::ProgressStyle
                     | Setting::PreferredCodec
+                    | Setting::HardwareDecode
+                    | Setting::SuperResolution
             )
     }
 

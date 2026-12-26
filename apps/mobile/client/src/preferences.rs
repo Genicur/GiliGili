@@ -18,8 +18,9 @@ use app_core::{
 };
 use media_core::{
     playback::{
-        Buffer, DEFAULT_RATES, HoldRate, PlayerOptions, ProgressStyle, SubtitlePolicy, Volume,
-        normalize_rates, parse_rates,
+        Buffer, DEFAULT_RATES, EnhancementPreset, EnhancementTier, HardwareDecode, HoldRate,
+        PlayerOptions, ProgressStyle, SubtitlePolicy, SuperResolution, Volume, normalize_rates,
+        parse_rates,
     },
     playlist::EndBehavior,
 };
@@ -31,6 +32,68 @@ pub const BUFFER_MIB: [u16; 6] = [8, 16, 32, 64, 96, 128];
 pub const BUFFER_SECONDS: [u16; 11] = [3, 5, 8, 10, 12, 16, 20, 30, 45, 60, 90];
 pub const SKIP_SECONDS: [u16; 4] = [5, 10, 15, 30];
 pub const CAPTION_SCALES: [u16; 4] = [80, 100, 120, 140];
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SuperResolutionMode {
+    #[default]
+    Off,
+    Performance,
+    Quality,
+}
+
+impl SuperResolutionMode {
+    pub const ALL: [Self; 3] = [Self::Off, Self::Performance, Self::Quality];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "关闭",
+            Self::Performance => "性能",
+            Self::Quality => "质量",
+        }
+    }
+
+    pub fn preset(self, anime: bool) -> EnhancementPreset {
+        match (self, anime) {
+            (Self::Off, _) => EnhancementPreset::Original,
+            (Self::Performance, true) => EnhancementPreset::Anime(EnhancementTier::Performance),
+            (Self::Quality, true) => EnhancementPreset::Anime(EnhancementTier::Quality),
+            (Self::Performance, false) => EnhancementPreset::General(EnhancementTier::Performance),
+            (Self::Quality, false) => EnhancementPreset::General(EnhancementTier::Quality),
+        }
+    }
+
+    pub fn resolve(self, anime: bool) -> SuperResolution {
+        self.preset(anime).mode()
+    }
+}
+
+pub fn hardware_decode_label(mode: HardwareDecode) -> &'static str {
+    match mode {
+        HardwareDecode::Auto => "自动硬解",
+        HardwareDecode::AutoCopy => "兼容硬解",
+        HardwareDecode::Off => "软件解码",
+    }
+}
+
+pub fn hardware_decode_wire(mode: HardwareDecode) -> &'static str {
+    match mode {
+        HardwareDecode::Auto => "auto",
+        HardwareDecode::AutoCopy => "compatible",
+        HardwareDecode::Off => "software",
+    }
+}
+
+pub fn super_resolution_wire(mode: SuperResolution) -> &'static str {
+    match mode {
+        SuperResolution::Anime4kS => "anime4k_s",
+        SuperResolution::Anime4kM => "anime4k_m",
+        SuperResolution::Fsrcnnx => "fsrcnnx",
+        SuperResolution::ArtCnnC4F16 => "art_cnn_c4f16",
+        SuperResolution::Fsr => "fsr",
+        _ => "off",
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -168,6 +231,8 @@ pub struct Preferences {
     pub audio_quality: AudioQualityPreference,
     pub live_quality: LiveQualityPreference,
     pub preferred_codec: Option<Codec>,
+    pub hardware_decode: HardwareDecode,
+    pub super_resolution: SuperResolutionMode,
     #[serde(rename = "remember")]
     pub history_mode: HistoryMode,
     pub watch_sync: bool,
@@ -227,6 +292,8 @@ impl Default for Preferences {
             audio_quality: AudioQualityPreference::Fixed(AudioQuality::Kbps192.code()),
             live_quality: LiveQualityPreference::Automatic,
             preferred_codec: None,
+            hardware_decode: HardwareDecode::Auto,
+            super_resolution: SuperResolutionMode::Off,
             history_mode: HistoryMode::default(),
             watch_sync: false,
             skip_seconds: 10,
@@ -482,6 +549,8 @@ impl Preferences {
             audio_quality: field(&map, "audio_quality", default.audio_quality),
             live_quality: field(&map, "live_quality", default.live_quality),
             preferred_codec: field(&map, "preferred_codec", default.preferred_codec),
+            hardware_decode: field(&map, "hardware_decode", default.hardware_decode),
+            super_resolution: field(&map, "super_resolution", default.super_resolution),
             watch_sync: field(&map, "watch_sync", false),
             history_mode: if map.contains_key("remember") {
                 field(&map, "remember", HistoryMode::Disabled)
@@ -785,6 +854,57 @@ mod tests {
             Preferences::decode(Value::Null).unwrap(),
             Preferences::default()
         );
+    }
+
+    #[test]
+    fn decode_and_super_resolution_preferences_round_trip_and_resolve_by_content_kind() {
+        let defaults = Preferences::default();
+        assert_eq!(defaults.hardware_decode, HardwareDecode::Auto);
+        assert_eq!(defaults.super_resolution, SuperResolutionMode::Off);
+        assert_eq!(
+            SuperResolutionMode::Performance.resolve(true),
+            SuperResolution::Anime4kS
+        );
+        assert_eq!(
+            SuperResolutionMode::Quality.resolve(true),
+            SuperResolution::Anime4kM
+        );
+        assert_eq!(
+            SuperResolutionMode::Performance.resolve(false),
+            SuperResolution::Fsrcnnx
+        );
+        assert_eq!(
+            SuperResolutionMode::Quality.resolve(false),
+            SuperResolution::ArtCnnC4F16
+        );
+        assert_eq!(
+            super_resolution_wire(SuperResolutionMode::Quality.resolve(true)),
+            "anime4k_m"
+        );
+        assert_eq!(
+            super_resolution_wire(SuperResolutionMode::Quality.resolve(false)),
+            "art_cnn_c4f16"
+        );
+        assert_eq!(hardware_decode_wire(HardwareDecode::Off), "software");
+        assert_eq!(hardware_decode_wire(HardwareDecode::AutoCopy), "compatible");
+
+        let stored = Preferences::decode(json!({
+            "hardware_decode": "off",
+            "super_resolution": "quality"
+        }))
+        .unwrap();
+        assert_eq!(stored.hardware_decode, HardwareDecode::Off);
+        assert_eq!(stored.super_resolution, SuperResolutionMode::Quality);
+        let saved = stored.encode(Value::Null).unwrap();
+        assert_eq!(Preferences::decode(saved).unwrap(), stored);
+
+        let fallback = Preferences::decode(json!({
+            "hardware_decode": "invalid",
+            "super_resolution": "invalid"
+        }))
+        .unwrap();
+        assert_eq!(fallback.hardware_decode, HardwareDecode::Auto);
+        assert_eq!(fallback.super_resolution, SuperResolutionMode::Off);
     }
 
     #[test]

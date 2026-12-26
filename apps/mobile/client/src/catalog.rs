@@ -618,6 +618,11 @@ impl Detail {
         }
     }
 
+    pub fn is_anime(&self) -> bool {
+        self.series()
+            .is_some_and(|series| series.info.kind == app_core::pgc::SeasonKind::Anime)
+    }
+
     pub(crate) fn stream_catalog(
         &self,
         app: &Application,
