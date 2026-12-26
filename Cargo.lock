@@ -5035,7 +5035,6 @@ dependencies = [
  "block2 0.6.2",
  "cc",
  "dirs 5.0.1",
- "drm-fourcc",
  "gpui_video_frame",
  "half",
  "image",
