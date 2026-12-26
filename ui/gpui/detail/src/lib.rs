@@ -794,6 +794,7 @@ pub struct DetailView {
     sidebar_anchor: ScrollAnchor,
     sidebar_panel: player::CachedPanel<Self>,
     player_sidebar_panel: player::CachedPanel<Self>,
+    lower_sidebar_panel: player::CachedPanel<Self>,
     sidebar_scroll: ScrollHandle,
     sidebar_scroll_latch: ScrollLatch<ElementId>,
     episodes_focus: FocusHandle,
@@ -1121,7 +1122,14 @@ impl DetailView {
             episodes_anchor: ScrollAnchor::for_handle(scroll.clone()),
             sidebar_anchor: ScrollAnchor::for_handle(sidebar_scroll.clone()),
             sidebar_panel: player::CachedPanel::new(cx, Self::page_sidebar),
-            player_sidebar_panel: player::CachedPanel::new(cx, Self::player_sidebar_content),
+            player_sidebar_panel: player::CachedPanel::new(cx, |view, window, cx| {
+                view.player_sidebar_content(view.player_sidebar.top, window, cx)
+            }),
+            lower_sidebar_panel: player::CachedPanel::new(cx, |view, window, cx| {
+                view.player_sidebar
+                    .lower
+                    .map_or_else(div, |pane| view.player_sidebar_content(pane, window, cx))
+            }),
             sidebar_scroll,
             sidebar_scroll_latch: ScrollLatch::default(),
             episodes_focus: cx.focus_handle().tab_stop(true),

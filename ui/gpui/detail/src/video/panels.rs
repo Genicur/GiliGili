@@ -811,6 +811,9 @@ impl DetailView {
             content = content.children(self.sidebar_online_intro(palette, cx));
         }
 
+        if !self.player_episodes_visible() {
+            content = content.children(self.episode_card(window, cx));
+        }
         if self.playback_kind().supports_related_videos() {
             let site = RelatedCardSite::PlayerSidebar;
             let related = self.related_content(site, window, cx).unwrap_or_else(|| {

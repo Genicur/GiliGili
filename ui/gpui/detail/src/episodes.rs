@@ -368,6 +368,32 @@ impl QueueRows {
     }
 }
 
+struct EpisodeContext<'a> {
+    title: &'a str,
+    position: Option<usize>,
+    len: usize,
+    queue: Option<QueueRows>,
+}
+
+impl EpisodeContext<'_> {
+    fn progress(&self) -> String {
+        match self.position {
+            Some(index) => format!("{}/{}", index + 1, self.len),
+            None => format!("共 {} 集", self.len),
+        }
+    }
+
+    fn range(&self) -> std::ops::Range<usize> {
+        let count = self.len.min(SEASON_VISIBLE_ROWS);
+        let start = self
+            .position
+            .unwrap_or_default()
+            .saturating_sub(count / 2)
+            .min(self.len - count);
+        start..start + count
+    }
+}
+
 struct EpisodeRow {
     cover: Option<String>,
     number: String,
@@ -1333,7 +1359,8 @@ impl DetailView {
                 .filter(|episode| episode.bvid.is_some())
                 .take(2)
                 .count();
-            return (episodes > 1).then_some((SidebarTab::Season, "选集"));
+            return (episodes > 1 || season.work.seasons.len() > 1)
+                .then_some((SidebarTab::Season, "选集"));
         }
         self.current_episode_list()
             .into_iter()
@@ -1351,6 +1378,137 @@ impl DetailView {
                 };
                 (SidebarTab::Episodes(source), label)
             })
+    }
+
+    fn episode_context(&self) -> Option<EpisodeContext<'_>> {
+        let (tab, label) = self.player_sidebar_episode_tab()?;
+        if let Some(season) = self.mode.season() {
+            let section = &season.work.sections[season.section];
+            let len = section.episodes.len();
+            let title = if section.title.is_empty() {
+                &season.work.title
+            } else {
+                &section.title
+            };
+            return Some(EpisodeContext {
+                title,
+                position: Some(playback_position(*season.queue.current(), len, season.queue.order())),
+                len,
+                queue: None,
+            });
+        }
+        let SidebarTab::Episodes(source) = tab else {
+            return None;
+        };
+        let (queue, index) = if let Some(cached) = self.mode.cached() {
+            (QueueRows::offline(cached), cached.current_row())
+        } else {
+            let list = self.episode_queue.list(source)?;
+            let queue = QueueRows::online(source, list, self.is_current_episode(&list.current().link));
+            (queue, queue.current)
+        };
+        let title = match source {
+            EpisodeList::Collection => self
+                .episode_queue
+                .collection
+                .as_ref()
+                .map(|collection| collection.title.as_str()),
+            EpisodeList::Parts => Some("分 P 选集"),
+            EpisodeList::Playlist => Some("播放列表"),
+        }
+        .filter(|title| !title.is_empty())
+        .unwrap_or(label);
+        Some(EpisodeContext {
+            title,
+            position: index.map(|index| playback_position(index, queue.len, queue.order)),
+            len: queue.len,
+            queue: Some(queue),
+        })
+    }
+
+    pub(super) fn episode_summary(&self) -> Option<String> {
+        let context = self.episode_context()?;
+        Some(format!("{} · {}", context.progress(), context.title))
+    }
+
+    pub(super) fn episode_card(&self, window: &Window, cx: &Context<Self>) -> Option<Div> {
+        let context = self.episode_context()?;
+        let palette = self.palette.player();
+        let header = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .pl_2()
+            .min_w_0()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_sm()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(context.title.to_owned()),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_xs()
+                    .text_color(rgb(palette.muted))
+                    .child(context.progress()),
+            )
+            .child(
+                ui::chip("expand-episodes", "展开全部", false, palette)
+                    .flex_none()
+                    .on_click(cx.listener(|view, _, window, cx| view.open_player_episodes(window, cx))),
+            );
+        let rows = context.range().filter_map(|position| {
+            let selected = context.position == Some(position);
+            let button = |row| {
+                Self::episode_button_styled(
+                    palette,
+                    ("compact-episode", position),
+                    row,
+                    selected,
+                    RowStyle::Text,
+                    window,
+                )
+            };
+            if let Some(queue) = context.queue {
+                let (index, row) = queue.row(self, position)?;
+                return Some(button(row).on_click(cx.listener(move |view, _, window, cx| {
+                    queue.choose(view, index, window, cx);
+                })));
+            }
+            let season = self.mode.season()?;
+            let group = season.section;
+            let index = playback_position(position, context.len, season.queue.order());
+            let item = &season.work.sections[group].episodes[index];
+            Some(
+                button(EpisodeRow {
+                    cover: None,
+                    number: format!("{:02}", position + 1),
+                    title: item.title.clone(),
+                    duration: (item.duration_ms > 0).then(|| Duration::from_millis(item.duration_ms)),
+                    watch: RowWatch::default(),
+                })
+                .disabled(item.bvid.is_none())
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    view.pick_season_episode(group, index, window, cx);
+                })),
+            )
+        });
+        Some(
+            div()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .min_w_0()
+                .p_1()
+                .rounded_md()
+                .bg(rgb(palette.ink).opacity(0.045))
+                .child(self.split_source(super::player_sidebar::Pane::Episodes, header, cx))
+                .children(rows),
+        )
     }
 
     pub(super) fn audio_episode_label(&self) -> Option<&'static str> {
@@ -2687,6 +2845,16 @@ fn episode_index(episodes: &[Episode], detail: &VideoDetail, number: NonZeroU32)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_episode_window_centers_current_and_keeps_five_at_edges() {
+        let context = |index, len| EpisodeContext { title: "", position: Some(index), len, queue: None };
+        assert_eq!(context(0, 8).range(), 0..5);
+        assert_eq!(context(4, 8).range(), 2..7);
+        assert_eq!(context(7, 8).range(), 3..8);
+        assert_eq!(context(1, 3).range(), 0..3);
+        assert_eq!(context(1, 8).progress(), "2/8");
+    }
 
     #[test]
     fn episode_rows_distinguish_resume_time_from_duration_and_completion() {

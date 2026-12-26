@@ -1,6 +1,8 @@
 use gpui_kit::{
-    AnyElement, BoxShadow, Context, MouseButton, MouseUpEvent, Pixels, Window,
+    AnyElement, BoxShadow, Context, Div, ElementId, MouseButton, MouseUpEvent, MouseMoveEvent, Pixels,
+    Window,
     assets::IconName,
+    base::motion::{transition, Transition},
     black,
     component::{Selectable, button::Button},
     div, point,
@@ -16,7 +18,7 @@ use ui_core::shortcuts::{Shortcut, SidebarCommand};
 use ui_kit::ui::{
     self,
     player::overlay::ExpandedSidebar,
-    split::{HandleEdge, horizontal_split_handle, resize_rail_available},
+    split::{HandleEdge, horizontal_split_handle, vertical_split_handle, resize_rail_available},
     theme::PlayerTheme,
 };
 
@@ -28,19 +30,59 @@ use super::{
 const INSET: f32 = 10.;
 const SEPARATOR: f32 = 1.;
 
-fn tab_id(tab: PlayerSidebarTab) -> &'static str {
-    match tab {
-        PlayerSidebarTab::Intro => "player-sidebar-intro",
-        PlayerSidebarTab::Comments => "player-sidebar-comments",
-        PlayerSidebarTab::Episodes => "player-sidebar-episodes",
-        PlayerSidebarTab::Subtitles => "player-sidebar-subtitles",
+use PlayerSidebarTab::{Intro, Comments, Subtitles};
+use Pane::{Tab, Episodes};
+
+const SPLIT_MIN: f32 = 480.;
+const PANE_MIN: f32 = 200.;
+const SNAP_HEIGHT: f32 = 64.;
+const DRAG_DISTANCE: f32 = 16.;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Pane {
+    Tab(PlayerSidebarTab),
+    Episodes,
+}
+
+impl Pane {
+    fn tab(self) -> PlayerSidebarTab {
+        match self {
+            Tab(tab) => tab,
+            Episodes => Intro,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Tab(Intro) => "简介",
+            Tab(Comments) => "评论",
+            Tab(Subtitles) => "字幕",
+            Episodes => "选集",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Press {
+    pane: Pane,
+    y: Pixels,
+    preview: bool,
+}
+
+impl Press {
+    fn moved(self, y: Pixels, scale: f32) -> bool {
+        y - self.y >= px(DRAG_DISTANCE * scale)
     }
 }
 
 #[derive(Clone, Copy)]
 pub(super) struct Sidebar {
     open: bool,
-    tab: PlayerSidebarTab,
+    pub(super) top: Pane,
+    pub(super) lower: Option<Pane>,
+    collapsed: bool,
+    ratio: f32,
+    press: Option<Press>,
     preview_width: Option<PlayerSidebarWidth>,
     pending_theater_restore: bool,
 }
@@ -49,7 +91,11 @@ impl Default for Sidebar {
     fn default() -> Self {
         Self {
             open: false,
-            tab: PlayerSidebarTab::Intro,
+            top: Tab(Intro),
+            lower: None,
+            collapsed: false,
+            ratio: 0.5,
+            press: None,
             preview_width: None,
             pending_theater_restore: true,
         }
@@ -58,7 +104,48 @@ impl Default for Sidebar {
 
 impl Sidebar {
     pub(super) fn from_tab(tab: PlayerSidebarTab) -> Self {
-        Self { tab, ..Self::default() }
+        Self { top: Tab(tab), ..Self::default() }
+    }
+
+    fn visible(self, pane: Pane) -> bool {
+        self.open && (self.top == pane || self.lower == Some(pane) && !self.collapsed)
+    }
+
+    fn select(&mut self, pane: Pane) {
+        if self.lower == Some(pane) {
+            self.lower = None;
+        }
+        self.top = pane;
+    }
+
+    fn split(&mut self, pane: Pane, alternative: Option<Pane>) {
+        if self.top == pane {
+            let Some(top) = self.lower.or(alternative) else {
+                return;
+            };
+            self.top = top;
+        }
+        self.lower = Some(pane);
+        self.collapsed = false;
+    }
+
+    fn reconcile(&mut self, height: f32, available: impl Fn(Pane) -> bool) {
+        if !available(self.top) {
+            self.top = Tab(Intro);
+        }
+        if height < SPLIT_MIN || self.lower.is_some_and(|pane| pane == self.top || !available(pane)) {
+            self.lower = None;
+        }
+        if height < SPLIT_MIN || self.press.is_some_and(|press| !available(press.pane)) {
+            self.press = None;
+        }
+    }
+
+    fn resize(&mut self, top: f32, height: f32) {
+        self.collapsed = height - top <= SNAP_HEIGHT;
+        if !self.collapsed {
+            self.ratio = top.clamp(PANE_MIN, height - PANE_MIN) / height;
+        }
     }
 
     pub(super) fn request_theater_restore(&mut self) {
@@ -66,18 +153,19 @@ impl Sidebar {
     }
 
     pub(super) fn show_episodes(&mut self) {
-        self.tab = PlayerSidebarTab::Episodes;
+        self.select(Episodes);
         self.open = true;
         self.pending_theater_restore = false;
     }
 
     pub(super) fn show_intro(&mut self) {
-        self.tab = PlayerSidebarTab::Intro;
+        self.select(Tab(Intro));
         self.open = true;
         self.pending_theater_restore = false;
     }
 
     pub(super) fn close(&mut self) -> bool {
+        self.press = None;
         self.preview_width = None;
         self.pending_theater_restore = false;
         std::mem::take(&mut self.open)
@@ -85,6 +173,7 @@ impl Sidebar {
 
     pub(super) fn continuation(self) -> Self {
         Self {
+            press: None,
             preview_width: None,
             pending_theater_restore: false,
             ..self
@@ -96,7 +185,7 @@ impl Sidebar {
             return;
         }
         self.pending_theater_restore = false;
-        self.tab = saved_tab;
+        self.select(Tab(saved_tab));
         self.open = saved_open && can_push;
     }
 }
@@ -150,31 +239,33 @@ impl DetailView {
         self.player_sidebar.open
     }
 
-    pub(super) fn player_sidebar_shows_comments(&self) -> bool {
-        self.player_sidebar.tab == PlayerSidebarTab::Comments
-    }
-
     pub(super) fn player_sidebar_comments_visible(&self) -> bool {
-        self.player_sidebar_open() && self.player_sidebar_shows_comments()
+        self.player_sidebar.visible(Tab(Comments))
     }
 
     pub(super) fn player_sidebar_intro_visible(&self) -> bool {
-        self.player_sidebar_open() && self.player_sidebar.tab == PlayerSidebarTab::Intro
+        self.player_sidebar.visible(Tab(Intro))
     }
 
     pub(super) fn player_subtitles_visible(&self) -> bool {
-        self.player_sidebar_open() && self.player_sidebar.tab == PlayerSidebarTab::Subtitles
+        self.player_sidebar.visible(Tab(Subtitles))
     }
 
-    fn player_sidebar_tabs(&self) -> [(PlayerSidebarTab, bool); 4] {
+    pub(super) fn player_sidebar_has_subtitles(&self) -> bool {
+        self.player_subtitles_visible()
+            || self.player_sidebar.open && self.player_sidebar.lower == Some(Tab(Subtitles))
+    }
+
+    fn player_sidebar_tabs(&self) -> impl Iterator<Item = PlayerSidebarTab> + use<> {
         let comments = self.video_comment_target().is_some()
             || matches!(self.detail, Load::Loading) && self.comments_enabled();
         [
-            (PlayerSidebarTab::Intro, true),
-            (PlayerSidebarTab::Comments, comments),
-            (PlayerSidebarTab::Episodes, self.player_sidebar_episode_tab().is_some()),
-            (PlayerSidebarTab::Subtitles, self.captions_available()),
+            Some(Intro),
+            comments.then_some(Comments),
+            self.captions_available().then_some(Subtitles),
         ]
+        .into_iter()
+        .flatten()
     }
 
     pub(super) fn player_sidebar_available(&self) -> bool {
@@ -214,21 +305,24 @@ impl DetailView {
     }
 
     pub(super) fn player_episodes_visible(&self) -> bool {
-        self.player_sidebar.open && self.player_sidebar.tab == PlayerSidebarTab::Episodes
+        self.player_sidebar.visible(Episodes)
     }
 
     pub(super) fn open_player_episodes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(season) = self.mode.season_mut() {
+            season.shown_section = season.section;
+        }
         self.reveal_playing_episode(None);
         self.player_sidebar.show_episodes();
         self.open_player_sidebar(window, cx);
         if self.is_theater(window) {
-            cx.emit(MediaChange::TheaterSidebarTab(PlayerSidebarTab::Episodes));
+            cx.emit(MediaChange::TheaterSidebarTab(Intro));
         }
     }
 
     pub(super) fn open_player_sidebar_intro(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let was_open = self.player_sidebar_open();
-        let tab_changed = self.player_sidebar.tab != PlayerSidebarTab::Intro;
+        let tab_changed = self.player_sidebar.top != Tab(Intro);
         self.player_sidebar.show_intro();
         if !was_open {
             self.cancel_player_input(cx);
@@ -263,7 +357,7 @@ impl DetailView {
     }
 
     pub(super) fn focus_player_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.player_sidebar_comments_visible()
+        if self.player_sidebar.top == Tab(Comments)
             && let Some(comments) = self.video_comments(ContentAccess::Requested, window, cx)
         {
             let focus = comments.read(cx).keyboard_focus().clone();
@@ -296,6 +390,7 @@ impl DetailView {
         cx: &mut Context<Self>,
     ) {
         if mode.is_none() || self.controls_locked(window) || !self.player_sidebar_available() {
+            self.player_sidebar.press = None;
             self.player_sidebar.preview_width = None;
             if std::mem::take(&mut self.player_sidebar.open) {
                 window.focus(&self.focus, cx);
@@ -303,6 +398,7 @@ impl DetailView {
             return;
         }
         if !window.is_window_active() {
+            self.player_sidebar.press = None;
             self.player_sidebar.preview_width = None;
         }
         if mode == Some(ExpandedPlayerMode::Theater)
@@ -317,35 +413,54 @@ impl DetailView {
                 can_push,
             );
         }
-        if !self.player_sidebar_open() || matches!(self.detail, Load::Loading) {
+        if !self.player_sidebar_open() {
             return;
         }
-        let tabs = self.player_sidebar_tabs();
-        if !tabs
-            .into_iter()
-            .any(|(tab, available)| available && tab == self.player_sidebar.tab)
-            && let Some((tab, _)) = tabs.into_iter().find(|(_, available)| *available)
-        {
-            self.player_sidebar.tab = tab;
+        let scale = ui::scale(window);
+        let height = if mode == Some(ExpandedPlayerMode::Fullscreen) {
+            f32::from(gpui_kit::component::window_content_size(window).height)
+        } else {
+            self.content_height
+                - if ExpandedSidebar::can_push_theater(self.content_width, scale) {
+                    0.
+                } else {
+                    ui::player::vod_strip_height(scale)
+                }
+        };
+        let loading = matches!(self.detail, Load::Loading);
+        let subtitles_pending = self.captions_loading() || self.playback.is_resolving();
+        let episodes = self.player_sidebar_episode_tab().is_some();
+        let top = self.player_sidebar.top;
+        let tabs = self.player_sidebar_tabs().collect::<smallvec::SmallVec<[_; 3]>>();
+        self.player_sidebar.reconcile((height - 2. * INSET) / scale, |pane| {
+            loading
+                || match pane {
+                    Tab(Subtitles) if subtitles_pending => true,
+                    Tab(tab) => tabs.contains(&tab),
+                    Episodes => episodes,
+                }
+        });
+        if top != self.player_sidebar.top {
             window.focus(&self.player_sidebar_focus, cx);
         }
     }
 
     pub(super) fn player_sidebar_content(
         &mut self,
+        pane: Pane,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> gpui_kit::Div {
-        let content = match self.player_sidebar.tab {
-            PlayerSidebarTab::Intro => Some(self.player_sidebar_intro(window, cx).into_any_element()),
-            PlayerSidebarTab::Episodes => self.player_sidebar_episode_tab().and_then(|(tab, _)| {
+    ) -> Div {
+        let content = match pane {
+            Tab(Intro) => Some(self.player_sidebar_intro(window, cx).into_any_element()),
+            Episodes => self.player_sidebar_episode_tab().and_then(|(tab, _)| {
                 self.player_episode_list(tab, super::episodes::EpisodeListLayout::PlayerSidebar, cx)
             }),
-            PlayerSidebarTab::Subtitles => {
+            Tab(Subtitles) => {
                 self.prepare_subtitle_list(window, cx);
                 Some(self.subtitle_list(None, None, cx).into_any_element())
             }
-            PlayerSidebarTab::Comments => None,
+            Tab(Comments) => None,
         };
         div().size_full().min_h_0().flex().flex_col().child(
             content.unwrap_or_else(|| {
@@ -354,13 +469,80 @@ impl DetailView {
         )
     }
 
+    pub(super) fn split_source(&self, pane: Pane, header: Div, cx: &Context<Self>) -> Div {
+        header.capture_any_mouse_down(cx.listener(
+            move |view, event: &gpui_kit::MouseDownEvent, _, _| {
+                if event.button == MouseButton::Left {
+                    view.player_sidebar.press =
+                        Some(Press { pane, y: event.position.y, preview: false });
+                }
+            },
+        ))
+    }
+
+    fn alternative(&self, pane: Pane) -> Option<Pane> {
+        self.player_sidebar_tabs()
+            .map(Tab)
+            .find(|&other| other != pane)
+            .or_else(|| {
+                self.player_sidebar_episode_tab()
+                    .map(|_| Episodes)
+                    .filter(|other| *other != pane)
+            })
+    }
+
+    fn preview_split(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(press) = self.player_sidebar.press else {
+            return;
+        };
+        let preview = event.pressed_button == Some(MouseButton::Left)
+            && press.moved(event.position.y, ui::scale(window))
+            && self.alternative(press.pane).is_some();
+        if press.preview != preview {
+            self.player_sidebar.press = Some(Press { preview, ..press });
+            cx.notify();
+        }
+    }
+
+    fn finish_split(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if event.button != MouseButton::Left {
+            return;
+        }
+        let Some(press) = self.player_sidebar.press.take() else {
+            return;
+        };
+        if press.preview {
+            if press.moved(event.position.y, ui::scale(window)) {
+                self.player_sidebar.split(press.pane, self.alternative(press.pane));
+                if press.pane == Episodes {
+                    self.reveal_playing_episode(None);
+                }
+                self.focus_player_sidebar(window, cx);
+                cx.stop_propagation();
+            }
+            cx.notify();
+        }
+    }
+
+    fn lower_preview(&self, pane: Pane, cx: &Context<Self>) -> String {
+        match pane {
+            Tab(Intro) => self.playback_title(),
+            Tab(Comments) => self
+                .video_comment_count(cx)
+                .map(|n| format!("共 {} 条评论", ui::grouped_count(n)))
+                .unwrap_or_default(),
+            Tab(Subtitles) => self.subtitle_preview().unwrap_or("暂无台词").to_owned(),
+            Episodes => self.episode_summary().unwrap_or_default(),
+        }
+    }
+
     pub(super) fn render_player_sidebar(
         &mut self,
         layout: SidebarLayout,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let selected = self.player_sidebar.tab;
+        let selected = self.player_sidebar.top;
         let palette = self.palette.player();
         let resizable = self.player_sidebar_open()
             && PlayerSidebarWidth::can_resize(
@@ -379,7 +561,7 @@ impl DetailView {
             )
         });
         let content_width = (layout.width - 2. * INSET - SEPARATOR).max(1.);
-        let comments = if self.player_sidebar_shows_comments() {
+        let comments = if self.player_sidebar_comments_visible() {
             self.video_comments(ContentAccess::Requested, window, cx)
         } else {
             None
@@ -391,7 +573,15 @@ impl DetailView {
             });
         }
         let count = self.video_comment_count(cx);
-        let episode_tab = self.player_sidebar_episode_tab();
+        let scale = ui::scale(window);
+        let height = (layout.height - layout.bottom_inset() - 2. * INSET) / scale;
+        let split = self.player_sidebar.lower;
+        let collapsed = self.player_sidebar.collapsed;
+        let top_height = if split.is_some() && height >= SPLIT_MIN {
+            (height * self.player_sidebar.ratio).clamp(PANE_MIN, height - PANE_MIN)
+        } else {
+            height
+        };
         let tabs = ui::player::sidebar_tabs(palette)
             .flex_nowrap()
             .child(
@@ -403,44 +593,30 @@ impl DetailView {
                     .items_center()
                     .gap_1()
                     .overflow_x_scroll()
-                    .children(self.player_sidebar_tabs().into_iter().filter_map(|(tab, available)| {
-                        if !available && tab != selected {
-                            return None;
-                        }
-                        let label = match tab {
-                            PlayerSidebarTab::Intro => "简介",
-                            PlayerSidebarTab::Comments => "评论",
-                            PlayerSidebarTab::Subtitles => "字幕",
-                            PlayerSidebarTab::Episodes => {
-                                episode_tab.map_or("选集", |(_, label)| label)
-                            }
-                        };
-                        let tooltip = (tab == PlayerSidebarTab::Comments)
+                    .children(self.player_sidebar_tabs().map(|tab| {
+                        let tooltip = (tab == Comments)
                             .then_some(count)
                             .flatten()
                             .map(|count| format!("评论 · {} 条", ui::grouped_count(count)));
-                        Some(
-                            ui::chip(tab_id(tab), label, tab == selected, palette)
-                                .flex_none()
-                                .when_some(tooltip, |chip, tip| chip.tooltip(tip))
-                                .on_click(cx.listener(
-                                    move |view, event: &gpui_kit::ClickEvent, window, cx| {
-                                        view.player_sidebar.tab = tab;
-                                        if tab == PlayerSidebarTab::Subtitles
-                                            && (!matches!(event, gpui_kit::ClickEvent::Mouse(_))
-                                                || view
-                                                    .player_sidebar_focus
-                                                    .contains_focused(window, cx))
-                                        {
-                                            window.focus(&view.player_sidebar_focus, cx);
-                                        }
-                                        if view.is_theater(window) {
-                                            cx.emit(MediaChange::TheaterSidebarTab(tab));
-                                        }
-                                        cx.notify();
-                                    },
-                                )),
+                        let chip = ui::chip(
+                            ("player-sidebar-tab", tab as usize),
+                            Tab(tab).label(),
+                            tab == selected.tab(),
+                            palette,
                         )
+                        .flex_none()
+                        .when_some(tooltip, |chip, tip| chip.tooltip(tip))
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            view.player_sidebar.select(Tab(tab));
+                            if tab == Subtitles {
+                                window.focus(&view.player_sidebar_focus, cx);
+                            }
+                            if view.is_theater(window) {
+                                cx.emit(MediaChange::TheaterSidebarTab(tab));
+                            }
+                            cx.notify();
+                        }));
+                        self.split_source(Tab(tab), div().flex_none().child(chip), cx)
                     })),
             )
             .child(
@@ -450,20 +626,135 @@ impl DetailView {
                         view.close_player_sidebar(window, cx);
                     })),
             );
-        let body = match selected {
-            PlayerSidebarTab::Comments => comments
-                .map(|comments| {
-                    comments
-                        .cached(gpui_kit::StyleRefinement::default().min_h_0().flex_1().w_full())
-                        .into_any_element()
-                })
-                .unwrap_or_else(|| ui::notice(palette, "加载中…", None).into_any_element()),
-            PlayerSidebarTab::Intro | PlayerSidebarTab::Episodes | PlayerSidebarTab::Subtitles => div()
-                .flex_1()
-                .min_h_0()
-                .child(self.player_sidebar_panel.element())
-                .into_any_element(),
+        let body = |pane, panel: &ui_kit::ui::player::CachedPanel<Self>| {
+            let content = if pane == Tab(Comments) {
+                comments
+                    .clone()
+                    .map(|comments| {
+                        comments
+                            .cached(gpui_kit::StyleRefinement::default().size_full().min_h_0())
+                            .into_any_element()
+                    })
+                    .unwrap_or_else(|| ui::notice(palette, "加载中…", None).into_any_element())
+            } else {
+                panel.element().into_any_element()
+            };
+            div().min_h_0().flex_1().overflow_hidden().child(content)
         };
+        let upper =
+            div()
+                .relative()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(tabs)
+                .when(selected == Episodes, |upper| {
+                    upper.child(
+                        ui::chip("back-to-intro", "返回简介", false, palette)
+                            .flex_none()
+                            .self_start()
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                view.open_player_sidebar_intro(window, cx)
+                            })),
+                    )
+                })
+                .child(body(selected, &self.player_sidebar_panel));
+        let upper = if split.is_some() && !collapsed && height >= SPLIT_MIN {
+            upper.h(px(top_height * scale)).flex_none().child(vertical_split_handle(
+                "player-sidebar-split",
+                px(top_height * scale),
+                palette,
+                window,
+                cx,
+                move |view, top, window, cx| {
+                    let top = top.map_or(height / 2., |value| f32::from(value) / ui::scale(window));
+                    view.player_sidebar.resize(top, height);
+                    cx.notify();
+                },
+            ))
+        } else {
+            upper.flex_1()
+        };
+        if split == Some(Tab(Subtitles)) && collapsed {
+            self.prepare_subtitle_list(window, cx);
+        }
+        let lower = split.map(|pane| {
+            let label = if collapsed { "展开下区" } else { "折叠下区" };
+            let toggle = cx.listener(|view, _: &gpui_kit::ClickEvent, _, cx| {
+                view.player_sidebar.collapsed = !view.player_sidebar.collapsed;
+                cx.notify();
+            });
+            let header = div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .flex_none()
+                .child(
+                    div()
+                        .id("lower-title")
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .cursor_pointer()
+                        .on_click(toggle)
+                        .child(div().flex_none().text_sm().child(pane.label()))
+                        .when(collapsed, |title| {
+                            title.child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_xs()
+                                    .text_color(rgb(palette.muted))
+                                    .child(self.lower_preview(pane, cx)),
+                            )
+                        }),
+                )
+                .child(
+                    ui::page::icon_button(
+                        "lower-toggle",
+                        if collapsed {
+                            IconName::ChevronUp
+                        } else {
+                            IconName::ChevronDown
+                        },
+                        label,
+                    )
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.player_sidebar.collapsed = !view.player_sidebar.collapsed;
+                        cx.notify();
+                    })),
+                )
+                .child(ui::page::icon_button("lower-close", IconName::X, "关闭下区").on_click(
+                    cx.listener(|view, _, window, cx| {
+                        view.player_sidebar.lower = None;
+                        view.focus_player_sidebar(window, cx);
+                        cx.notify();
+                    }),
+                ));
+            div()
+                .flex()
+                .flex_col()
+                .min_h_0()
+                .gap_1()
+                .when(collapsed, |lower| {
+                    lower.flex_none().border_t_1().border_color(palette.panel_border())
+                })
+                .child(header)
+                .when(!collapsed, |lower| {
+                    lower.flex_1().child(body(pane, &self.lower_sidebar_panel))
+                })
+        });
+        let preview = self.player_sidebar.press.is_some_and(|press| press.preview);
+        let opacity = transition(
+            (ElementId::View(cx.entity_id()), "split-preview"),
+            if preview { 1. } else { 0. },
+            Transition::new(ui::motion::MENU),
+            window,
+            cx,
+        );
         PlayerTheme::sidebar_scope(
             div()
                 .id("player-sidebar")
@@ -473,7 +764,7 @@ impl DetailView {
                         self.focus.clone(),
                     ))
                 })
-                .when(selected == PlayerSidebarTab::Subtitles, |sidebar| {
+                .when(self.player_subtitles_visible(), |sidebar| {
                     sidebar.key_context("RightSidebar PlayerLists").on_action(cx.listener(
                         |view, command: &SidebarCommand, window, cx| {
                             if view.sidebar_command_available(*command, window, cx) {
@@ -509,8 +800,36 @@ impl DetailView {
                 .on_scroll(|_, _, cx| cx.stop_propagation())
                 .capture_any_mouse_up(cx.listener(Self::commit_player_sidebar_width))
                 .on_mouse_up_out(MouseButton::Left, cx.listener(Self::commit_player_sidebar_width))
-                .child(tabs)
-                .child(body)
+                .when(height >= SPLIT_MIN, |sidebar| {
+                    sidebar
+                        .on_mouse_move(cx.listener(Self::preview_split))
+                        .capture_any_mouse_up(cx.listener(Self::finish_split))
+                })
+                .on_mouse_up_out(
+                    MouseButton::Left,
+                    cx.listener(|view, _, _, cx| {
+                        if view.player_sidebar.press.take().is_some_and(|press| press.preview) {
+                            cx.notify();
+                        }
+                    }),
+                )
+                .child(upper)
+                .children(lower)
+                .when(opacity > 0., |sidebar| {
+                    sidebar.child(
+                        div()
+                            .absolute()
+                            .left_2()
+                            .right_2()
+                            .bottom_2()
+                            .h(px(height * 0.5 * scale))
+                            .rounded_md()
+                            .border_1()
+                            .border_color(rgb(palette.accent).opacity(0.6))
+                            .bg(palette.accent_fill(0.12))
+                            .opacity(opacity),
+                    )
+                })
                 .children(resize)
                 .when(!resizable, |sidebar| {
                     sidebar.child(
@@ -537,18 +856,18 @@ mod tests {
         let mut narrow = Sidebar::from_tab(PlayerSidebarTab::Intro);
         narrow.apply_theater_restore(true, PlayerSidebarTab::Comments, false);
         assert!(!narrow.open);
-        assert_eq!(narrow.tab, PlayerSidebarTab::Comments);
+        assert_eq!(narrow.top, Tab(Comments));
         assert!(!narrow.pending_theater_restore);
 
         let mut wide = Sidebar::from_tab(PlayerSidebarTab::Intro);
         wide.apply_theater_restore(true, PlayerSidebarTab::Comments, true);
         assert!(wide.open);
-        assert_eq!(wide.tab, PlayerSidebarTab::Comments);
+        assert_eq!(wide.top, Tab(Comments));
 
         let mut closed_pref = Sidebar::from_tab(PlayerSidebarTab::Intro);
         closed_pref.apply_theater_restore(false, PlayerSidebarTab::Comments, true);
         assert!(!closed_pref.open);
-        assert_eq!(closed_pref.tab, PlayerSidebarTab::Comments);
+        assert_eq!(closed_pref.top, Tab(Comments));
     }
 
     #[test]
@@ -557,7 +876,7 @@ mod tests {
         sidebar.show_episodes();
         let continued = sidebar.continuation();
         assert!(continued.open);
-        assert_eq!(continued.tab, PlayerSidebarTab::Episodes);
+        assert_eq!(continued.top, Episodes);
         assert!(!continued.pending_theater_restore);
     }
 
@@ -571,6 +890,6 @@ mod tests {
         sidebar.request_theater_restore();
         sidebar.apply_theater_restore(true, PlayerSidebarTab::Comments, true);
         assert!(sidebar.open);
-        assert_eq!(sidebar.tab, PlayerSidebarTab::Comments);
+        assert_eq!(sidebar.top, Tab(Comments));
     }
 }

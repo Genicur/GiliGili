@@ -77,6 +77,7 @@ pub(super) struct ExpandedLayout {
 #[derive(Clone, Copy)]
 pub(super) struct SidebarLayout {
     pub(super) width: f32,
+    pub(super) height: f32,
     geometry: ExpandedSidebar,
     bottom_inset: f32,
 }
@@ -109,6 +110,7 @@ impl ExpandedLayout {
                 ExpandedSidebar::new(width, preferred.fits(width / scale), reveal, theater, scale);
             SidebarLayout {
                 width: geometry.width,
+                height: f32::from(viewport.height),
                 geometry,
                 bottom_inset: if theater && !geometry.pushes_stage() {
                     player::vod_strip_height(scale)

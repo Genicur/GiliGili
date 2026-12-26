@@ -357,6 +357,15 @@ impl SubtitleList {
 }
 
 impl DetailView {
+    pub(crate) fn subtitle_preview(&self) -> Option<&str> {
+        let list = self.subtitles.list.as_ref()?;
+        let Read::Ready(data) = &list.data else {
+            return None;
+        };
+        let line = list.position?;
+        line.active.then(|| data.cues()[line.index].text())
+    }
+
     pub(crate) fn prepare_subtitle_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.subtitles.list.is_none()
             && let Some(index) = self.subtitle_target().or_else(|| self.subtitles.preferred_track())
@@ -374,7 +383,7 @@ impl DetailView {
     pub(crate) fn follow_subtitle_position(&mut self) -> bool {
         if self.subtitles.list.is_none()
             || !(self.sidebar_tab == Some(SidebarTab::Subtitles)
-                || self.player_subtitles_visible()
+                || self.player_sidebar_has_subtitles()
                 || self.control_menu.active() == Some(ControlPanel::SubtitleList)
                 || self.playback_kind().is_offline() && self.sidebar_tab.is_none())
         {
