@@ -221,6 +221,44 @@ impl Browser {
                 )
             }),
         );
+        let card = card.child(when(
+            move || {
+                !ctx.get().is_tv()
+                    && self.shell.secure_storage
+                    && self.route.with(library::watch_later)
+                    && read().is_some_and(|c| matches!(c.target, Target::Online(_)))
+            },
+            move || {
+                let pending = move || {
+                    read().is_some_and(|c| {
+                        let key = c.target.key();
+                        self.watch_later_removing.with(|keys| keys.contains(&key))
+                    })
+                };
+                view()
+                    .absolute()
+                    .top(px(8.))
+                    .right(px(8.))
+                    .size(px(28.))
+                    .rounded_full()
+                    .items_center()
+                    .justify_center()
+                    .bg(move || rgb(tokens::player::COVER_BADGE).opacity(0.76))
+                    .hover(|s| s.bg(tokens::status::DANGER))
+                    .active(|s| s.opacity(0.75))
+                    .opacity(move || if pending() { 0.45_f32 } else { 1_f32 })
+                    .disabled(pending)
+                    .role(AccessibilityRole::Button)
+                    .label("移出稍后再看")
+                    .tooltip(crate::kit::controls::icon_hint("移出稍后再看"))
+                    .bind_test_id(move || format!("watch-later-remove-{}", at.index()))
+                    .on_press(move || {
+                        self.shell.note_touch_input();
+                        self.remove_watch_later(at.index());
+                    })
+                    .child(icon(CLOSE, 15., || rgb(tokens::player::INK)))
+            },
+        ));
         if !ctx.get_untracked().is_tablet() {
             return card;
         }
