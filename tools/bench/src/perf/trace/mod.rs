@@ -250,7 +250,6 @@ fn capture(
         .parse::<u32>()
         .ok();
     report["target"] = json!({"kind":"avd","model":label,"sdk":sdk});
-    device.verify()?;
     ensure!(device.pid().is_some(), "app_not_running");
     let config = format!("duration_ms: {:.0}\n{}", duration * 1000., include_str!("capture.pbtxt"));
     let mut raw = tempfile::NamedTempFile::new_in(dir)?;

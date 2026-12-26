@@ -1,10 +1,10 @@
 use super::{Macos, Session, Targets, sample, wait_for_window_matching, perf};
 use crate::{
-    adapters::{TargetName, presets::TargetAdapter},
+    adapters::TargetName,
     benchmark::Usage,
     metrics::median,
     online::Video,
-    platform::{WindowObserver, EnvironmentProbe, macos::observation::wait_until},
+    platform::wait_until,
 };
 use anyhow::{Context, Result, ensure};
 use clap::Args;

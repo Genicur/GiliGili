@@ -8,13 +8,13 @@ mod trace;
 mod report;
 mod scenes;
 
-#[cfg(any(target_os = "macos", windows))]
-use crate::platform::EnvironmentProbe;
 use crate::{
     adapters::TargetName,
     install,
     metrics::{self, Phase, ProcessIdentity},
-    platform::{AppController, Environment, ProcessTreeSampler},
+    platform::{
+        Environment, ProcessTreeSampler, check_interrupted, install_interrupt_handler, wait_until,
+    },
 };
 use anyhow::{Context, Result, bail, ensure};
 use chrono::Local;
@@ -416,11 +416,21 @@ fn host_environment_preview(display: DisplayMode) -> Environment {
     }
 }
 
-fn run_baseline(store: &PerfStore, profile: &str) -> Result<()> {
-    let profile = validate_profile(profile)?;
-    let mut prior = store.load_baseline(profile)?;
-    let current = store.load_latest(profile)?;
-    validate_report(&current)?;
+fn show_report(profile: &str, current: &Report, prior: &Report) -> Result<()> {
+    let first = ordered_scenes(current).into_iter().next().context("采样报告为空")?.1;
+    println!("GiliGili {} · {} · {}", first.version, profile, first.time);
+    for (name, record) in ordered_scenes(current) {
+        report::show(name, record, prior.get(name))?;
+    }
+    Ok(())
+}
+
+fn update_baseline(
+    store: &PerfStore,
+    profile: &str,
+    mut prior: Report,
+    current: Report,
+) -> Result<()> {
     let names = ordered_scenes(&current)
         .into_iter()
         .map(|(name, _)| name)
@@ -433,6 +443,14 @@ fn run_baseline(store: &PerfStore, profile: &str) -> Result<()> {
     Ok(())
 }
 
+fn run_baseline(store: &PerfStore, profile: &str) -> Result<()> {
+    let profile = validate_profile(profile)?;
+    let prior = store.load_baseline(profile)?;
+    let current = store.load_latest(profile)?;
+    validate_report(&current)?;
+    update_baseline(store, profile, prior, current)
+}
+
 fn run_import(store: &PerfStore, path: &Path, profile: &str, update_baseline: bool) -> Result<()> {
     import_report(store, read_report(path)?, profile, update_baseline)
 }
@@ -441,32 +459,20 @@ fn import_report(
     store: &PerfStore,
     current: Report,
     profile: &str,
-    update_baseline: bool,
+    should_update_baseline: bool,
 ) -> Result<()> {
     let profile = validate_profile(profile)?;
     validate_report(&current)?;
-    let mut prior = store.load_baseline(profile)?;
-    let first = ordered_scenes(&current).into_iter().next().context("采样报告为空")?.1;
-    println!("GiliGili {} · {} · {}", first.version, profile, first.time);
-    for (name, record) in ordered_scenes(&current) {
-        report::show(name, record, prior.get(name))?;
-    }
+    let prior = store.load_baseline(profile)?;
+    show_report(profile, &current, &prior)?;
     let stamp = now_timestamp();
     let history = store.history_path(profile, &stamp, metrics::unix_micros());
     let latest = store.latest_path(profile);
     report::save(&history, &current)?;
     report::save(&latest, &current)?;
     println!("已导入 {}", latest.display());
-    if update_baseline {
-        let names = ordered_scenes(&current)
-            .into_iter()
-            .map(|(name, _)| name)
-            .collect::<Vec<_>>()
-            .join(", ");
-        prior.extend(current);
-        let baseline = store.baseline_path(profile);
-        report::save(&baseline, &prior)?;
-        println!("已更新 {} · {names}", baseline.display());
+    if should_update_baseline {
+        update_baseline(store, profile, prior, current)?;
     }
     Ok(())
 }
@@ -479,12 +485,7 @@ fn run_compare(store: &PerfStore, profile: &str, candidate: Option<&Path>) -> Re
         None => store.load_latest(profile)?,
     };
     validate_report(&current)?;
-    let first = ordered_scenes(&current).into_iter().next().context("采样报告为空")?.1;
-    println!("GiliGili {} · {} · {}", first.version, profile, first.time);
-    for (name, record) in ordered_scenes(&current) {
-        report::show(name, record, prior.get(name))?;
-    }
-    Ok(())
+    show_report(profile, &current, &prior)
 }
 
 pub fn run(options: Options) -> Result<()> {
@@ -590,75 +591,11 @@ fn bundle_package(_bin: &Path, _resources: &Path) -> Result<Round> {
     bail!("当前平台不支持本地打包，请使用 --package <path> 直接测量现有安装包")
 }
 
-fn check_interrupted() -> Result<()> {
-    #[cfg(target_os = "macos")]
-    {
-        crate::platform::macos::observation::check_interrupted()
-    }
-    #[cfg(target_os = "linux")]
-    {
-        crate::platform::linux::check_interrupted()
-    }
-    #[cfg(windows)]
-    {
-        crate::platform::windows::check_interrupted()
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
-    {
-        Ok(())
-    }
-}
-
-fn wait_until(deadline: Instant) -> Result<()> {
-    #[cfg(target_os = "macos")]
-    {
-        crate::platform::macos::observation::wait_until(deadline)
-    }
-    #[cfg(target_os = "linux")]
-    {
-        crate::platform::linux::wait_until(deadline)
-    }
-    #[cfg(windows)]
-    {
-        crate::platform::windows::wait_until(deadline)
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
-    {
-        while Instant::now() < deadline {
-            std::thread::sleep(
-                deadline
-                    .saturating_duration_since(Instant::now())
-                    .min(Duration::from_millis(50)),
-            );
-        }
-        Ok(())
-    }
-}
-
-fn install_interrupt_handler() -> Result<()> {
-    #[cfg(target_os = "macos")]
-    {
-        crate::platform::macos::install_interrupt_handler()
-    }
-    #[cfg(target_os = "linux")]
-    {
-        crate::platform::linux::install_interrupt_handler()
-    }
-    #[cfg(windows)]
-    {
-        crate::platform::windows::install_interrupt_handler()
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
-    {
-        Ok(())
-    }
-}
-
-fn sample_usage(
-    session: &mut impl ProcessTreeSampler,
+pub(crate) fn sample_usage<S: ProcessTreeSampler>(
+    session: &mut S,
     root: ProcessIdentity,
     seconds: u64,
-    mut check: impl FnMut() -> Result<()>,
+    mut check: impl FnMut(&mut S) -> Result<()>,
 ) -> Result<(f64, f64, Vec<metrics::Sample>)> {
     let mut next_check = Instant::now() + Duration::from_secs(1);
     let mut samples = Vec::new();
@@ -677,22 +614,24 @@ fn sample_usage(
             samples.last(),
         ));
         if Instant::now() >= next_check {
-            check()?;
+            check(session)?;
             next_check += Duration::from_secs(1);
         }
         wait_until(next.min(end))?;
     }
-    let memory = metrics::median(
-        samples
-            .iter()
-            .filter_map(|s| s.tree_footprint_bytes.map(metrics::megabytes)),
-    )
-    .context("缺少完整的进程树内存样本")?;
+    let memory = memory_mb(&samples).context("缺少完整的进程树内存样本")?;
     let cpu = metrics::median(samples.iter().filter_map(|s| s.cpu_percent)).context("缺少 CPU 样本")?;
     Ok((cpu, memory, samples))
 }
 
-#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
+fn memory_mb(samples: &[metrics::Sample]) -> Option<f64> {
+    metrics::median(
+        samples
+            .iter()
+            .filter_map(|s| s.tree_footprint_bytes.map(metrics::megabytes)),
+    )
+}
+
 fn window_presented_us(trace: &str) -> Option<u64> {
     trace.lines().find_map(|line| {
         let rest = line.strip_prefix("giligili.startup ")?;
@@ -733,7 +672,6 @@ fn run_local(store: &PerfStore, options: Options) -> Result<()> {
 
     #[cfg(target_os = "macos")]
     let (env, window_label) = {
-        use crate::platform::WindowObserver;
         if need_window {
             check_desktop()?;
             crate::platform::macos::Macos.verify_window_session()?;
@@ -937,7 +875,7 @@ fn measure_macos(
 
 #[cfg(target_os = "macos")]
 fn measure_macos_session(
-    session: &mut <crate::platform::macos::Macos as AppController>::Session,
+    session: &mut crate::platform::macos::Session,
     home: &Path,
     spec: &SceneSpec,
     url: Option<&str>,
@@ -1174,7 +1112,7 @@ fn measure_windows_session(
     url: Option<&str>,
     conditions: &mut Value,
 ) -> Result<Round> {
-    use crate::platform::{WindowObserver, windows::Windows};
+    use crate::platform::windows::Windows;
     let log = home.join("events");
     let trace = home.join("trace");
     let appdata = home.join("AppData").join("Roaming");
@@ -1253,7 +1191,7 @@ trait LauncherAccess {
 }
 
 #[cfg(target_os = "macos")]
-impl LauncherAccess for <crate::platform::macos::Macos as AppController>::Session {
+impl LauncherAccess for crate::platform::macos::Session {
     fn launcher_mut(&mut self) -> Option<&mut std::process::Child> {
         self.launcher.as_mut()
     }
@@ -1420,7 +1358,7 @@ where
             .or_else(|| tree.roots.first().copied())
             .context("未找到采样目标进程")?;
         check(root)?;
-        let (cpu, memory_mb, samples) = sample_usage(session, root, secs, || check(root))?;
+        let (cpu, memory_mb, samples) = sample_usage(session, root, secs, |_| check(root))?;
         if let Some(metric) = spec.cpu_metric {
             round.add(metric, cpu);
         }
@@ -1465,7 +1403,7 @@ fn finish_measure(
     log: &Path,
     trace: &Path,
     conditions: &mut Value,
-    check: impl FnMut() -> Result<()>,
+    mut check: impl FnMut() -> Result<()>,
 ) -> Result<Round> {
     if let Some(size) = spec.fixture_size {
         let (_, stream) = progress(events)?;
@@ -1488,7 +1426,7 @@ fn finish_measure(
     conditions["sample_s"] = json!(seconds);
     wait_until(Instant::now() + Duration::from_secs(warmup))?;
     let before = fs::read_to_string(log)?;
-    let (cpu, memory_mb, samples) = sample_usage(session, root, seconds, check)?;
+    let (cpu, memory_mb, samples) = sample_usage(session, root, seconds, |_| check())?;
     if url.is_some() {
         let (position, stream) = progress(&before)?;
         let after = fs::read_to_string(log)?;
@@ -2032,5 +1970,22 @@ giligili.startup attempt=2 stage=FirstFramePaintPass elapsed_us=35000
         assert_eq!(fs::read(bin_dir.join("libmpv-2.dll"))?, b"mpv-new");
         assert_eq!(fs::read(bin_dir.join("vulkan-1.dll"))?, b"vk-new");
         Ok(())
+    }
+
+    #[test]
+    fn steady_memory_uses_decimal_mb_and_excludes_missing_readings() {
+        let sample = |bytes| {
+            let mut sample = metrics::sample(Duration::ZERO, 0, Phase::Steady, Vec::new(), None);
+            sample.tree_footprint_bytes = bytes;
+            sample
+        };
+        let samples = [
+            sample(Some(100_000_000)),
+            sample(None),
+            sample(Some(300_000_000)),
+            sample(Some(110_000_000)),
+        ];
+        assert_eq!(memory_mb(&samples), Some(110.0));
+        assert_eq!(memory_mb(&[sample(None)]), None);
     }
 }

@@ -161,18 +161,14 @@ fn cool_down(device: &Device, limit: u8, timeout: f64) -> Result<()> {
 
 fn playback(d: &Device, args: &Options, url: &str, opening: bool) -> Result<Option<f64>> {
     let mut logs = Logs::default();
+    if let Some(pid) = d.pid() {
+        logs.advance(&d.logs(pid));
+    }
+    d.stop()?;
     if let Some(link) = &args.playback_url {
-        if opening {
-            d.stop()?;
-        }
         d.start_url(link)?;
     } else {
-        if d.pid().is_none() {
-            d.start(false)?;
-        }
-        if let Some(pid) = d.pid() {
-            logs.consume(&d.logs(pid), true);
-        }
+        d.start(false)?;
         let prompt = format!("{PLAYBACK_PROMPT}{url}");
         if args.perf.out.as_deref() == Some(Path::new("-")) {
             eprintln!("{prompt}");
