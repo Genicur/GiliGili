@@ -80,7 +80,7 @@ fn hot_request<'a>(
             .no_redirect()
             .header(header::ACCEPT, "application/json")
             .header(header::REFERER, LIVE_SITE)
-            .header(header::USER_AGENT, "Mozilla/5.0 BiliDroid/8.43.0 (bbcallen@gmail.com) os/android model/android mobi_app/android build/8430300 channel/master innerVer/8430300 osVer/15 network/2")
+            .header(header::USER_AGENT, super::ANDROID_USER_AGENT)
             .header("app-key", "android")
             .header("env", "prod")
             .query_pairs(query);

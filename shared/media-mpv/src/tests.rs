@@ -200,61 +200,48 @@ fn load_test_libmpv() {
     panic!("failed to load libmpv (last tried {}): {error}", path.display());
 }
 
+struct NullOutput;
+
+impl VideoOutput for NullOutput {
+    type Frame = ();
+    type Capture = std::convert::Infallible;
+    fn command(
+        &mut self,
+        _: media_core::playback::VideoCommand,
+        _: &Phase,
+        _: &mut Measurements,
+    ) -> Changes {
+        Changes::default()
+    }
+    fn capture(&self, request: std::convert::Infallible) {
+        match request {}
+    }
+    fn can_fallback(&self) -> bool {
+        false
+    }
+    fn fallback(&mut self) -> Result<(), String> {
+        Err("null".into())
+    }
+    fn render(&mut self, _: &mut Render<()>) -> Result<Option<()>, String> {
+        Ok(None)
+    }
+}
+
 #[test]
 fn seek_during_opening_defers_until_file_loaded_without_failing() {
     use std::{
-        convert::Infallible,
         future::Future,
         pin::pin,
         task::{Context, Poll, Waker},
     };
     use media_core::{
-        playback::{Buffer, OutputOptions, Start, VideoCommand, VideoOptions, Volume, session::Updates},
+        playback::{Buffer, OutputOptions, Start, VideoOptions, Volume, session::Updates},
         source::LocalMedia,
     };
 
-    struct NullOutput;
-    impl VideoOutput for NullOutput {
-        type Frame = ();
-        type Capture = Infallible;
-        fn command(&mut self, _: VideoCommand, _: &Phase, _: &mut Measurements) -> Changes {
-            Changes::default()
-        }
-        fn capture(&self, request: Infallible) {
-            match request {}
-        }
-        fn can_fallback(&self) -> bool {
-            false
-        }
-        fn fallback(&mut self) -> Result<(), String> {
-            Err("null".into())
-        }
-        fn render(&mut self, _: &mut Render<()>) -> Result<Option<()>, String> {
-            Ok(None)
-        }
-    }
-
-    let sample_rate: u32 = 8000;
-    let seconds: u32 = 6;
-    let data_len = sample_rate * seconds * 2;
-    let mut wav = Vec::with_capacity(44 + data_len as usize);
-    wav.extend_from_slice(b"RIFF");
-    wav.extend_from_slice(&(36 + data_len).to_le_bytes());
-    wav.extend_from_slice(b"WAVEfmt ");
-    wav.extend_from_slice(&16u32.to_le_bytes());
-    wav.extend_from_slice(&1u16.to_le_bytes());
-    wav.extend_from_slice(&1u16.to_le_bytes());
-    wav.extend_from_slice(&sample_rate.to_le_bytes());
-    wav.extend_from_slice(&(sample_rate * 2).to_le_bytes());
-    wav.extend_from_slice(&2u16.to_le_bytes());
-    wav.extend_from_slice(&16u16.to_le_bytes());
-    wav.extend_from_slice(b"data");
-    wav.extend_from_slice(&data_len.to_le_bytes());
-    wav.resize(44 + data_len as usize, 0);
-
     let path =
         std::env::temp_dir().join(format!("giligili-mpv-opening-seek-{}.wav", std::process::id()));
-    std::fs::write(&path, &wav).unwrap();
+    write_test_wav(&path, 6);
 
     load_test_libmpv();
 
@@ -376,36 +363,14 @@ fn write_test_y4m(path: &Path, frames: usize) {
 #[test]
 fn session_reuses_mpv_across_jobs_with_different_gains_and_supports_labeled_af() {
     use std::{
-        convert::Infallible,
         future::Future,
         pin::pin,
         task::{Context, Poll, Waker},
     };
     use media_core::{
-        playback::{Buffer, OutputOptions, Start, VideoCommand, VideoOptions, Volume, session::Updates},
+        playback::{Buffer, OutputOptions, Start, VideoOptions, Volume, session::Updates},
         source::LocalMedia,
     };
-
-    struct NullOutput;
-    impl VideoOutput for NullOutput {
-        type Frame = ();
-        type Capture = Infallible;
-        fn command(&mut self, _: VideoCommand, _: &Phase, _: &mut Measurements) -> Changes {
-            Changes::default()
-        }
-        fn capture(&self, request: Infallible) {
-            match request {}
-        }
-        fn can_fallback(&self) -> bool {
-            false
-        }
-        fn fallback(&mut self) -> Result<(), String> {
-            Err("null".into())
-        }
-        fn render(&mut self, _: &mut Render<()>) -> Result<Option<()>, String> {
-            Ok(None)
-        }
-    }
 
     let path =
         std::env::temp_dir().join(format!("giligili-mpv-session-gain-{}.wav", std::process::id()));
@@ -765,36 +730,14 @@ fn hidden_video_transitions_cover_grace_pause_seek_audio_only_and_suspend() {
 #[test]
 fn non_error_and_early_play_exits_restore_capped_cache_limits() {
     use std::{
-        convert::Infallible,
         future::Future,
         pin::pin,
         task::{Context, Poll, Waker},
     };
     use media_core::{
-        playback::{Buffer, OutputOptions, Start, VideoCommand, VideoOptions, Volume, session::Updates},
+        playback::{Buffer, OutputOptions, Start, VideoOptions, Volume, session::Updates},
         source::{LocalMedia, Media},
     };
-
-    struct NullOutput;
-    impl VideoOutput for NullOutput {
-        type Frame = ();
-        type Capture = Infallible;
-        fn command(&mut self, _: VideoCommand, _: &Phase, _: &mut Measurements) -> Changes {
-            Changes::default()
-        }
-        fn capture(&self, request: Infallible) {
-            match request {}
-        }
-        fn can_fallback(&self) -> bool {
-            false
-        }
-        fn fallback(&mut self) -> Result<(), String> {
-            Err("null".into())
-        }
-        fn render(&mut self, _: &mut Render<()>) -> Result<Option<()>, String> {
-            Ok(None)
-        }
-    }
 
     let path =
         std::env::temp_dir().join(format!("giligili-mpv-cache-restore-{}.wav", std::process::id()));

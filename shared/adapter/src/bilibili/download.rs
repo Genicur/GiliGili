@@ -22,7 +22,7 @@ use url::Url;
 
 use super::{
     API, Api, Detail, Envelope, Flag, Page, RequestError, SITE, Season, SeasonEpisode, api_error,
-    canonical_bvid, cover_url, http_error, https_url,
+    canonical_bvid, cover_url, http_error, image_url,
     links::{Bvid, VideoId, VideoLink},
     pgc::{PlaybackEpisode, SeasonCatalog, SeasonLink},
     segments::pgc_kind,
@@ -880,9 +880,9 @@ impl Playback {
         let limit = preview.then(|| self.preview_duration()).flatten();
         let restriction = if episode.is_none() {
             PlaybackRestriction::Unspecified
-        } else if enabled_flag(self.area_limit) {
+        } else if self.area_limit.is_some_and(Flag::enabled) {
             PlaybackRestriction::Region
-        } else if enabled_flag(self.need_pay) {
+        } else if self.need_pay.is_some_and(Flag::enabled) {
             PlaybackRestriction::Purchase
         } else {
             PlaybackRestriction::Unspecified
@@ -892,7 +892,7 @@ impl Playback {
                 && matches!(episode, Some(PlaybackEpisode::Bangumi(_)))
                 && self.error_codes().all(|code| code == PGC_ACCESS_DENIED)
                 && restriction == PlaybackRestriction::Unspecified
-                && enabled_flag(self.is_preview)
+                && self.is_preview.is_some_and(Flag::enabled)
                 && matches!(self.is_drm, Some(Flag::Boolean(false) | Flag::Number(0)))
                 && let Some(limit) = limit
                 && self
@@ -992,7 +992,7 @@ impl Playback {
                 .url
                 .iter()
                 .chain(segment.backup_url.iter().flatten())
-                .any(|url| public_https_url(url).is_some())
+                .any(|url| image_url(url).is_some())
                 .then_some(())?;
             total.checked_add(length)
         })?;
@@ -1214,10 +1214,6 @@ fn dash_qualities(
         .collect()
 }
 
-fn enabled_flag(flag: Option<Flag>) -> bool {
-    matches!(flag, Some(Flag::Boolean(true) | Flag::Number(1)))
-}
-
 #[derive(Clone, Deserialize)]
 pub(super) struct WireQuality {
     pub(super) quality: u32,
@@ -1234,11 +1230,11 @@ impl WireQuality {
     }
 
     pub(super) fn need_vip(&self) -> Option<bool> {
-        self.need_vip.map(|flag| enabled_flag(Some(flag)))
+        self.need_vip.map(Flag::enabled)
     }
 
     pub(super) fn need_login(&self) -> bool {
-        enabled_flag(self.need_login)
+        self.need_login.is_some_and(Flag::enabled)
     }
 }
 
@@ -1297,7 +1293,7 @@ impl ProgressiveQuality {
 fn stream_urls(urls: impl IntoIterator<Item = String>) -> Vec<String> {
     let mut valid = Vec::new();
     for url in urls {
-        if let Some(url) = public_https_url(&url).map(String::from)
+        if let Some(url) = image_url(&url).map(String::from)
             && !valid.contains(&url)
         {
             valid.push(url);
@@ -1359,16 +1355,6 @@ fn sorted_markers(markers: impl IntoIterator<Item = Marker>) -> Vec<Marker> {
 
 fn normalized_cover(url: &str) -> Option<String> {
     cover_url(url).map(Into::into)
-}
-
-pub(super) fn public_https_url(url: &str) -> Option<Url> {
-    if url.starts_with("//") {
-        https_url(&format!("https:{url}"))
-    } else if let Some(path) = url.strip_prefix("http://") {
-        https_url(&format!("https://{path}"))
-    } else {
-        https_url(url)
-    }
 }
 
 fn missing_data() -> RequestError {

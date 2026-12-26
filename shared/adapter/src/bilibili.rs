@@ -7,6 +7,7 @@ pub mod download;
 pub mod dynamics;
 pub mod favorites;
 pub mod feed;
+mod grpc;
 pub mod interactive;
 pub mod links;
 pub mod list;
@@ -59,6 +60,7 @@ use self::video::{WireStaff, WireVideoStats};
 use app_core::cache::{CacheStats, Kind, ResponseCache};
 
 pub const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+const ANDROID_USER_AGENT: &str = "Mozilla/5.0 BiliDroid/8.43.0 (bbcallen@gmail.com) os/android model/android mobi_app/android build/8430300 channel/master innerVer/8430300 osVer/15 network/2";
 
 /// The value after the numeric reference marker. Search and legacy replies
 /// differ in how they recognize markup and handle control characters.
@@ -400,7 +402,7 @@ impl app_core::Catalog for Api {
         authenticated: bool,
     ) -> Result<VideoDetail, RequestError> {
         self.video_detail(id, cookie, authenticated)?
-            .into_video(id, authenticated)
+            .into_video(authenticated)
     }
 }
 
@@ -592,7 +594,7 @@ impl Detail {
             .ok_or_else(|| RequestError::InvalidResponse("哔哩哔哩返回了其他视频的详情。".into()))
     }
 
-    fn into_video(self, id: &VideoId, authenticated: bool) -> Result<VideoDetail, RequestError> {
+    fn into_video(self, authenticated: bool) -> Result<VideoDetail, RequestError> {
         let bvid = canonical_bvid(&self.bvid)
             .ok_or_else(|| RequestError::Retryable("哔哩哔哩未返回有效的 BV 号。".into()))?;
         let interactive = self.rights.as_ref().is_some_and(|rights| rights.is_stein_gate != 0);
@@ -626,7 +628,7 @@ impl Detail {
             .collect();
         let preview = self.is_upower_preview == Some(true)
             || self.rights.as_ref().is_some_and(|rights| rights.ugc_pay_preview != 0);
-        let detail = VideoDetail {
+        Ok(VideoDetail {
             bvid,
             aid: self.aid.and_then(NonZeroU64::new),
             title: self.title,
@@ -648,11 +650,7 @@ impl Detail {
             redirected_episode,
             parts,
             playback: access,
-        };
-        if !detail.matches_id(id) {
-            return Err(RequestError::Retryable("哔哩哔哩返回了其他视频的详情。".into()));
-        }
-        Ok(detail)
+        })
     }
 
     fn check_redirect(&self) -> Result<(), &'static str> {
@@ -1194,7 +1192,7 @@ mod tests {
         for (link, number, cid) in examples {
             let link = VideoLink::parse(link).unwrap();
             let data: Detail = serde_json::from_value(detail()).unwrap();
-            let video = data.into_video(&link.id, false).unwrap();
+            let video = data.checked_id(&link.id).unwrap().into_video(false).unwrap();
             assert_eq!(video.bvid.as_str(), "BV1B7411m7LV");
             let part = video.part(link.part).unwrap();
             assert_eq!(part.number.get(), number);
@@ -1205,8 +1203,8 @@ mod tests {
             let link = VideoLink::parse(link).unwrap();
             let data: Detail = serde_json::from_value(detail()).unwrap();
             assert!(matches!(
-                data.into_video(&link.id, false),
-                Err(RequestError::Retryable(message)) if message.contains("其他视频")
+                data.checked_id(&link.id),
+                Err(RequestError::InvalidResponse(message)) if message.contains("其他视频")
             ));
         }
     }
@@ -1217,7 +1215,7 @@ mod tests {
         let mut data = detail();
         data["rights"] = serde_json::json!({"is_stein_gate": 1});
         let data: Detail = serde_json::from_value(data).unwrap();
-        let video = data.into_video(&link.id, false).unwrap();
+        let video = data.into_video(false).unwrap();
         assert!(video.interactive);
         assert_eq!(video.part(link.part).unwrap().cid.get(), 11);
         assert_eq!(video.parts().len(), 1);
@@ -1229,7 +1227,7 @@ mod tests {
         let mut data = detail();
         data["rights"] = serde_json::json!({"ugc_pay": 1});
         let data: Detail = serde_json::from_value(data).unwrap();
-        let video = data.into_video(&link.id, false).unwrap();
+        let video = data.into_video(false).unwrap();
         assert!(matches!(video.part(link.part), Err(message) if message.contains("购买")));
         assert_eq!(video.parts().iter().map(|part| part.cid.get()).collect::<Vec<_>>(), [11, 22]);
     }
@@ -1238,7 +1236,7 @@ mod tests {
     fn unavailable_parts_do_not_fall_back_to_the_first_part() {
         let link = VideoLink::parse("https://www.bilibili.com/video/BV1B7411m7LV?p=3").unwrap();
         let data: Detail = serde_json::from_value(detail()).unwrap();
-        let video = data.into_video(&link.id, false).unwrap();
+        let video = data.into_video(false).unwrap();
         assert!(matches!(
             video.part(link.part),
             Err(message) if message.contains("第 3 P")
@@ -1247,7 +1245,6 @@ mod tests {
 
     #[test]
     fn keeps_only_unambiguous_parts_in_part_number_order() {
-        let link = VideoLink::parse("BV1B7411m7LV").unwrap();
         let mut data = detail();
         data["pages"] = serde_json::json!([
             {"page": 4, "cid": 44, "part": "结尾"},
@@ -1257,7 +1254,7 @@ mod tests {
             {"page": 3, "cid": 33}
         ]);
         let data: Detail = serde_json::from_value(data).unwrap();
-        let video = data.into_video(&link.id, false).unwrap();
+        let video = data.into_video(false).unwrap();
 
         assert!(video.part(None).is_err());
         assert_eq!(
@@ -1273,7 +1270,6 @@ mod tests {
 
     #[test]
     fn flattens_collection_sections_and_preserves_the_target_part() {
-        let link = VideoLink::parse("BV1B7411m7LV").unwrap();
         let mut data = detail();
         data["ugc_season"] = serde_json::json!({
             "title": "实况合集",
@@ -1291,7 +1287,7 @@ mod tests {
             ]
         });
         let data: Detail = serde_json::from_value(data).unwrap();
-        let collection = data.into_video(&link.id, false).unwrap().collection.unwrap();
+        let collection = data.into_video(false).unwrap().collection.unwrap();
 
         assert_eq!(collection.title, "实况合集");
         let episodes = collection.episodes;
