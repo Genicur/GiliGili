@@ -14,6 +14,7 @@ uint64_t giligili_picture_size(uint32_t fit, uint32_t width, uint32_t height, ui
 
 // Worker threads only. Values are exclusively borrowed until return.
 int32_t giligili_plan_comments(double *values, size_t count);
+int32_t giligili_next_motion(double elapsed_ms, int64_t position_ms, float rate, int32_t active, double *state, size_t count);
 
 int64_t giligili_mpv_open(int64_t layer, const char *request);
 void giligili_mpv_control(int64_t id, int32_t command, int64_t value);

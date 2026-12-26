@@ -36,7 +36,7 @@ pub use output::{Changes, Render, VideoOutput};
 use wake::{ClientWake, Wake};
 
 const POSITION_INTERVAL: Duration = Duration::from_millis(100);
-const POSITION_SLACK: Duration = Duration::from_millis(32);
+const POSITION_SLACK: Duration = Duration::from_millis(16);
 const VIDEO_RESTORE_TIMEOUT: Duration = Duration::from_millis(250);
 const HIDDEN_VIDEO_DISABLE_DELAY: Duration = Duration::from_millis(1500);
 const STATUS_INTERVAL: Duration = Duration::from_secs(1);

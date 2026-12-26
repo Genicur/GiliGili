@@ -45,8 +45,9 @@ public final class VideoOverlay extends ViewGroup {
         void reset() { anchored = false; }
 
         double project(long ns, long position, float speed) {
-            boolean active = anchored && ns >= sampledNs;
-            double age = active ? (ns - sampledNs) / 1_000_000.0 : 0;
+            long sampleNs = anchored ? Math.max(ns, sampledNs) : ns;
+            boolean active = anchored;
+            double age = active ? (sampleNs - sampledNs) / 1_000_000.0 : 0;
             double at = active ? Math.min(state[2], state[0] + age * state[1]) : position;
             if (active && state[4] == speed && (age < 50 || position <= state[3])) return at;
             int status = nextMotion(age, position, speed, active, state);
@@ -56,7 +57,7 @@ public final class VideoOverlay extends ViewGroup {
             }
             if (status > 0) {
                 anchored = true;
-                sampledNs = ns;
+                sampledNs = sampleNs;
                 return state[0];
             }
             return at;
