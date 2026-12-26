@@ -27,6 +27,8 @@ jobs:
     outputs:
       version: ${{ steps.plan.outputs.version }}
       stable: ${{ steps.plan.outputs.stable }}
+      base: ${{ steps.plan.outputs.base }}
+      base_sha: ${{ steps.plan.outputs.base_sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -51,7 +53,8 @@ jobs:
           (( GITHUB_RUN_NUMBER > previous ))
           base=$stable
           if (( previous > 0 )); then base="$prefix$previous"; fi
-          git merge-base --is-ancestor "$base" HEAD
+          base_sha=$(git rev-parse "$base^{commit}")
+          git merge-base --is-ancestor "$base_sha" HEAD
           scope=$(BEFORE="$base" scripts/ci scope)
           if ! grep -qx 'preview=true' <<< "$scope"; then
             echo "No desktop changes since $base."
@@ -73,6 +76,8 @@ jobs:
           done
           {
             echo "stable=$stable"
+            echo "base=$base"
+            echo "base_sha=$base_sha"
             echo "version=${prefix#v}$GITHUB_RUN_NUMBER"
           } >> "$GITHUB_OUTPUT"
 
@@ -95,6 +100,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       TAG: v${{ needs.plan.outputs.version }}
       STABLE: ${{ needs.plan.outputs.stable }}
+      PREVIEW_BASE: ${{ needs.plan.outputs.base }}
+      PREVIEW_BASE_SHA: ${{ needs.plan.outputs.base_sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
