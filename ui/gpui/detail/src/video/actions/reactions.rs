@@ -28,7 +28,7 @@ use ui_kit::ui::{
     player::{input::focus_after_pointer, vod},
 };
 
-use super::super::{button_row, video_icon};
+use super::super::{button_row, sidebar_action_button, video_icon};
 use super::{
     ActionSite, ActiveLoad, Change, DetailView, Panel, PanelOrigin, PendingReaction, Viewer,
     adjusted_count,
@@ -57,6 +57,20 @@ struct PreparedReactions {
     notice: Option<(Reaction, String, f32)>,
     charging_fill: Option<Div>,
     animate: bool,
+}
+
+impl ReactionVisual {
+    fn tint(&self) -> f32 {
+        if self.selected { 1. } else { self.effect.fade }
+    }
+
+    fn foreground(&self, idle: u32, accent: Hsla) -> Hsla {
+        Hsla::from(rgb(idle)).blend(accent.opacity(self.tint()))
+    }
+
+    fn sidebar_overlay(&self, accent: Hsla) -> Option<Div> {
+        self.overlay(accent).map(|layer| layer.w_full())
+    }
 }
 
 impl PreparedReactions {
@@ -299,7 +313,7 @@ impl DetailView {
         let video = self.video()?;
         self.video_target()?;
         let state = &self.tools.actions;
-        let palette = site.palette(self.palette);
+        let palette = site.palette(self);
         let accent: Hsla = rgb(palette.accent).into();
         let confirmed = self.relation().unwrap_or_default();
         let displayed = Relation {
@@ -332,7 +346,8 @@ impl DetailView {
                     EffectFrame::sample(reaction, effect, elapsed)
                 })
             };
-            let charging = charge.filter(|_| !selected);
+            let charging = charge
+                .filter(|_| !selected || site == ActionSite::Sidebar && reaction == Reaction::Like);
             ReactionVisual {
                 reaction,
                 selected: selected && !effect.before_wave,
@@ -340,7 +355,7 @@ impl DetailView {
                 effect,
             }
         };
-        let charging_fill = charge.map(|frame| {
+        let charging_fill = charge.filter(|_| site != ActionSite::Sidebar).map(|frame| {
             div().absolute().inset_0().rounded(px(RADIUS)).overflow_hidden().child(
                 div()
                     .w(gpui_kit::relative(frame.progress))
@@ -490,7 +505,7 @@ impl DetailView {
         cx: &Context<Self>,
     ) -> Option<([AnyElement; 3], bool)> {
         let site = ActionSite::Sidebar;
-        let mut prepared = self.prepare_reactions(site, cx)?;
+        let prepared = self.prepare_reactions(site, cx)?;
         let buttons = self.action_buttons(site, cx);
         let offset = px(6.);
         let palette = prepared.palette;
@@ -513,8 +528,7 @@ impl DetailView {
             .relative()
             .left(px(prepared.like.effect.shake))
             .child(like_button)
-            .children(prepared.charging_fill.take())
-            .children(prepared.like.overlay(accent))
+            .children(prepared.like.sidebar_overlay(accent))
             .children(prepared.hint(Reaction::Like, offset))
             .children(self.hold_bounds(site, cx))
             .into_any_element();
@@ -523,20 +537,17 @@ impl DetailView {
             .min_w_0()
             .relative()
             .left(px(prepared.coin.effect.shake))
-            .child(
-                self.coin_popover(
-                    site,
-                    self.sidebar_reaction_button(
-                        &prepared.coin,
-                        prepared.coins,
-                        prepared.show_tooltip(Reaction::Coin),
-                        cx,
-                    )
-                    .track_focus(&buttons.coin),
+            .child(self.coin_popover(
+                site,
+                self.sidebar_reaction_button(
+                    &prepared.coin,
+                    prepared.coins,
+                    prepared.show_tooltip(Reaction::Coin),
                     cx,
                 ),
-            )
-            .children(prepared.coin.overlay(accent))
+                cx,
+            ))
+            .children(prepared.coin.sidebar_overlay(accent))
             .children(prepared.hint(Reaction::Coin, offset))
             .into_any_element();
         let folders_open = matches!(self.video_panel_at(site), Some(Panel::Folders(_)));
@@ -551,7 +562,6 @@ impl DetailView {
             )
             .toggled(self.relation().is_some_and(|relation| relation.favorited))
             .aria_expanded(folders_open)
-            .track_focus(&buttons.favorite)
             .on_click(cx.listener(move |view, event: &gpui_kit::ClickEvent, window, cx| {
                 if matches!(view.video_panel_at(site), Some(Panel::Folders(_))) {
                     view.dismiss_video_panel(window, cx);
@@ -571,7 +581,7 @@ impl DetailView {
                 .rounded(px(4.))
                 .text_color(rgb(palette.muted))
                 .opacity(if folders_open { 1. } else { 0.72 })
-                .when(folders_open, |arrow| arrow.bg(hover).text_color(accent))
+                .when(folders_open, |arrow| arrow.text_color(accent))
                 .hover(move |style| style.opacity(1.).bg(hover))
                 .active(move |style| style.opacity(1.).bg(pressed))
                 .focus_visible(move |style| style.opacity(1.).bg(pressed).text_color(accent))
@@ -609,7 +619,7 @@ impl DetailView {
             .child(fav_button)
             .children(folders_trigger)
             .children(self.folders_popover(site, cx))
-            .children(prepared.favorite.overlay(accent))
+            .children(prepared.favorite.sidebar_overlay(accent))
             .children(prepared.hint(Reaction::Favorite, offset))
             .into_any_element();
         Some(([like_tile, coin_tile, fav_tile], prepared.animate))
@@ -637,12 +647,11 @@ impl DetailView {
             Reaction::Favorite => Shortcut::Favorite,
         };
         let label = reaction.label();
-        let palette = site.palette(self.palette);
-        let ink: Hsla = rgb(palette.ink).into();
+        let palette = site.palette(self);
         let accent: Hsla = rgb(palette.accent).into();
         let hover = cx.theme().tokens.button_hover;
-        let tint = if visual.selected { 1. } else { visual.effect.fade };
-        let color = ink.blend(accent.opacity(tint));
+        let tint = visual.tint();
+        let color = visual.foreground(palette.ink, accent);
         let accessible_label = count
             .map_or_else(|| label.to_owned(), |count| format!("{label} {}", ui::grouped_count(count)));
         let coin_at_limit = reaction == Reaction::Coin && self.coins_at_limit();
@@ -662,23 +671,29 @@ impl DetailView {
             ICON_SIZE,
             cx,
         );
+        let style = ButtonCustomVariant::new(cx).foreground(color);
+        let style = if site == ActionSite::Sidebar {
+            style
+        } else {
+            style
+                .color(accent.opacity(0.6 * tint))
+                .hover(hover.blend(accent.opacity(0.12 * tint)))
+                .active(cx.theme().tokens.button_active.blend(accent.opacity(0.12 * tint)))
+        };
         let button = Button::new(id)
             .small()
             .rounded(px(RADIUS))
-            .custom(
-                ButtonCustomVariant::new(cx)
-                    .color(accent.opacity(0.6 * tint))
-                    .foreground(color)
-                    .hover(hover.blend(accent.opacity(0.12 * tint)))
-                    .active(cx.theme().tokens.button_active.blend(accent.opacity(0.12 * tint))),
-            )
+            .custom(style)
             .when(show_tooltip, |button| match self.shortcut_label(shortcut, cx) {
                 Some(key) => button.tooltip(format!("{tooltip}  [{key}]")),
                 None => button.tooltip(tooltip),
             })
             .accessibility_label(accessible_label);
         layout(button, icon, palette, accent).when(self.video_busy() && !coin_at_limit, |button| {
-            button.disabled(true).bg(accent.opacity(0.12 * tint)).text_color(color)
+            button
+                .disabled(true)
+                .text_color(color)
+                .when(site != ActionSite::Sidebar, |button| button.bg(accent.opacity(0.12 * tint)))
         })
     }
 
@@ -697,32 +712,18 @@ impl DetailView {
             show_tooltip,
             cx,
             |button, icon, palette, accent| {
-                let subtitle = count.map_or_else(
-                    || {
-                        div()
-                            .text_xs()
-                            .text_color(rgb(palette.muted))
-                            .truncate()
-                            .child(label)
-                            .into_any_element()
-                    },
-                    |count| {
-                        reaction_count(count, &visual.effect, rgb(palette.muted).into(), accent)
-                            .text_xs()
-                            .into_any_element()
-                    },
+                let buttons = self.action_buttons(ActionSite::Sidebar, cx);
+                let focus = match visual.reaction {
+                    Reaction::Like => &buttons.like,
+                    Reaction::Coin => &buttons.coin,
+                    Reaction::Favorite => &buttons.favorite,
+                };
+                let color = visual.foreground(palette.muted, accent);
+                let caption = count.map_or_else(
+                    || div().text_color(color).truncate().child(label),
+                    |count| reaction_count(count, &visual.effect, color, accent),
                 );
-                button.w_full().h(px(48.)).px_1().child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .justify_center()
-                        .gap_0p5()
-                        .min_w_0()
-                        .child(icon)
-                        .child(subtitle),
-                )
+                sidebar_action_button(button, focus, palette, icon, caption)
             },
         )
     }
@@ -842,5 +843,37 @@ impl DetailView {
             .child(arrow)
             .children(self.folders_popover(site, cx))
             .children(visual.overlay(accent))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn triple_activation_keeps_icons_and_captions_in_the_same_accent() {
+        let triple = Relation {
+            vote: Vote::Like,
+            coins: 2,
+            favorited: true,
+            ..Default::default()
+        };
+        for reaction in [Reaction::Like, Reaction::Coin, Reaction::Favorite] {
+            for page in [ui::Palette::LIGHT, ui::Palette::DARK] {
+                for palette in [page, page.player()] {
+                    let accent = rgb(palette.accent).into();
+                    let mut visual = ReactionVisual {
+                        reaction,
+                        selected: reaction.selected(triple),
+                        charging: None,
+                        effect: EffectFrame::default(),
+                    };
+                    assert_eq!(visual.foreground(palette.ink, accent), accent);
+                    assert_eq!(visual.foreground(palette.muted, accent), accent);
+                    visual.selected = false;
+                    assert_eq!(visual.foreground(palette.muted, accent), Hsla::from(rgb(palette.muted)));
+                }
+            }
+        }
     }
 }

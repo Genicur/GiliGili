@@ -108,6 +108,9 @@ impl Render for LiveView {
                 [self.width, self.height]
             };
             let chat = self.expanded_chat_layout(available[0], theater, window, cx);
+            if let Some(layout) = chat {
+                self.expanded_chat.mode = layout.mode;
+            }
             let stage = [ExpandedSidebar::stage_width(available[0], chat), available[1]];
             let player = ui::theme::PlayerTheme::scope(
                 div()
@@ -175,7 +178,8 @@ impl Render for LiveView {
                 ))
             })
             .child(self.room_information(player_width / scale, cx));
-        let chat = self.keyboard_chat_region();
+        self.expanded_chat.mode = player::shell::TheaterDrawerMode::Push;
+        let chat = self.keyboard_chat_region(false);
         let related = self.related_room_row(player_width, scale, cx);
         let root = root.px(px(inset)).py(px(inset));
         if let Some(width) = sidebar {
@@ -242,7 +246,7 @@ impl LiveView {
         )
     }
 
-    pub(super) fn keyboard_chat_region(&self) -> Stateful<Div> {
+    pub(super) fn keyboard_chat_region(&self, expanded: bool) -> Stateful<Div> {
         div()
             .id("live-chat-region")
             .track_focus(self.chat_region())
@@ -250,12 +254,15 @@ impl LiveView {
                 region.on_any_mouse_down(player::input::keep_player_focus_on_pointer(self.focus.clone()))
             })
             .key_context("LiveChat")
-            .bg(self.palette.surface_fill())
-            .border_1()
-            .border_color(self.palette.panel_border())
-            .rounded(px(6.))
+            .when(!expanded, |region| {
+                region
+                    .bg(self.palette.surface_fill())
+                    .border_1()
+                    .border_color(self.palette.panel_border())
+                    .rounded(px(6.))
+            })
             .overflow_hidden()
-            .focus_visible(|region| region.border_color(rgb(self.palette.accent)))
+            .focus_visible(|region| region.border_1().border_color(rgb(self.chat_palette().accent)))
             .size_full()
             .min_h_0()
             .child(self.chat_panel.element())
@@ -451,7 +458,7 @@ impl LiveView {
             .children(held)
             .child(div().size_full().flex().items_center().justify_center().children(
                 active.filter(|_| !self.audio_only).map(|active| {
-                    let (frame, picture) = render_frame(
+                    render_frame(
                         active.player.as_ref(),
                         fit,
                         active.status.display_size,
@@ -459,22 +466,8 @@ impl LiveView {
                         available,
                         output,
                         cx,
-                    );
-                    div()
-                        .size_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .when(expanded, |stage| {
-                            stage.children(player::frame::ambient_light(
-                                &self.frame,
-                                available,
-                                picture,
-                                cover,
-                                cx,
-                            ))
-                        })
-                        .child(frame)
+                    )
+                    .0
                 }),
             ))
             .children(self.overlay.brightness.shade())

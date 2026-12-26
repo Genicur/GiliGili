@@ -734,7 +734,7 @@ impl DetailView {
             Order::Reverse => ("倒序", Order::Shuffle),
             Order::Shuffle => ("随机", Order::Forward),
         };
-        let palette = layout.palette(self.palette);
+        let palette = layout.palette(self);
         let group = season.shown_section;
         let episodes = work.clone();
         let selected = (season.section == group).then_some(*season.queue.current());
@@ -760,6 +760,7 @@ impl DetailView {
             .iter()
             .map(|section| section.episodes.len())
             .sum();
+        let columns = layout.columns();
         let rows = uniform_list("season-episode-list", len, move |range, _, cx| {
             range
                 .map(|position| {
@@ -865,6 +866,11 @@ impl DetailView {
                 })
                 .collect()
         });
+        let rows = if columns > 1 {
+            self.episode_grid(columns, len, None, cx)
+        } else {
+            rows
+        };
         let picker = (work.seasons.len() > 1).then(|| {
             let current = work.id;
             let remote = self.episode_queue.remote_history();
@@ -970,7 +976,10 @@ impl DetailView {
                             .on_click(cx.listener(move |view, _, _, cx| {
                                 if let Some(season) = view.mode.season_mut() {
                                     season.shown_section = section;
-                                    scroll.scroll_to_item(position, gpui_kit::ScrollStrategy::Nearest);
+                                    scroll.scroll_to_item(
+                                        position / columns,
+                                        gpui_kit::ScrollStrategy::Nearest,
+                                    );
                                     cx.notify();
                                 }
                             }))

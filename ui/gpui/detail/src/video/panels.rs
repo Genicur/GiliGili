@@ -24,7 +24,7 @@ use gpui_kit::{
     canvas,
     component::{
         ActiveTheme, Disableable, Icon, Sizable, ThemeStyled, WindowExt,
-        button::{Button, ButtonVariants},
+        button::{Button, ButtonCustomVariant, ButtonVariants},
         checkbox::Checkbox,
         input::{Input, InputEvent, InputState},
         menu::{DropdownMenu, PopupMenuItem},
@@ -49,12 +49,33 @@ use ui_core::detail::CoinChoice;
 
 use super::{
     ActionSite, ActiveLoad, Change, DetailView, OpenPanel, OpenRelated, VideoIdentity,
-    actions::Reaction, button_row, fade_in, finished::MAX_FINISHED_RECOMMENDATIONS, video_icon,
+    actions::Reaction, button_row, fade_in, finished::MAX_FINISHED_RECOMMENDATIONS,
+    sidebar_action_button, video_icon,
 };
 use crate::{
     Progress, RelatedAction, SeasonEvent, episodes::SidebarRow, join_metadata,
     pgc::SeasonRecommendations, timestamp,
 };
+
+fn sidebar_tool_action(
+    button: Button,
+    focus: &gpui_kit::FocusHandle,
+    icons: (&'static str, &'static str),
+    label: &'static str,
+    selected: bool,
+    palette: Palette,
+    cx: &gpui_kit::App,
+) -> Button {
+    let ink = if selected { palette.accent } else { palette.ink };
+    let caption = if selected { palette.accent } else { palette.muted };
+    sidebar_action_button(
+        button.custom(ButtonCustomVariant::new(cx).foreground(rgb(ink).into())),
+        focus,
+        palette,
+        video_icon(if selected { icons.1 } else { icons.0 }, 18.).into_any_element(),
+        div().text_color(rgb(caption)).child(label),
+    )
+}
 
 pub(super) enum Panel {
     Details,
@@ -119,10 +140,10 @@ enum RelatedCardSite {
 }
 
 impl RelatedCardSite {
-    fn palette(self, page: Palette) -> Palette {
+    fn palette(self, view: &DetailView) -> Palette {
         match self {
-            Self::PlayerSidebar => page.player(),
-            _ => page,
+            Self::PlayerSidebar => view.sidebar_palette(),
+            _ => view.palette,
         }
     }
 
@@ -443,7 +464,7 @@ impl DetailView {
     ) -> Option<AnyElement> {
         let video = self.video()?;
         let panel = self.video_panel_at(site).filter(|panel| predicate(panel))?;
-        let palette = site.palette(self.palette);
+        let palette = site.palette(self);
         let (title, body) = match panel {
             Panel::Details => {
                 (None, self.video_details(video, site == ActionSite::Sidebar, palette, cx))
@@ -513,7 +534,7 @@ impl DetailView {
 
     pub(super) fn video_more_button(&self, site: ActionSite, cx: &Context<Self>) -> impl IntoElement {
         let focus = &self.action_buttons(site, cx).more;
-        let palette = site.palette(self.palette);
+        let palette = site.palette(self);
         let anchor = if site == ActionSite::Sidebar {
             Anchor::TopRight
         } else {
@@ -789,11 +810,11 @@ impl DetailView {
         }
     }
 
-    pub(crate) fn player_sidebar_intro(&self, window: &Window, cx: &Context<Self>) -> Div {
-        let palette = self.palette.player();
+    pub(crate) fn player_sidebar_intro(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let palette = self.sidebar_palette();
         let mut content = div()
             .id("player-sidebar-intro-scroll")
-            .pr_1()
+            .pr(px(ui::theme::SCROLLBAR_TRACK_WIDTH))
             .flex()
             .flex_col()
             .gap_3()
@@ -811,8 +832,9 @@ impl DetailView {
             content = content.children(self.sidebar_online_intro(palette, cx));
         }
 
-        if !self.player_episodes_visible() {
-            content = content.children(self.episode_card(window, cx));
+        let frame = self.player_intro_latch.frame();
+        if !self.player_sidebar.episodes_detached() {
+            content = content.children(self.episode_card(&frame, window, cx));
         }
         if self.playback_kind().supports_related_videos() {
             let site = RelatedCardSite::PlayerSidebar;
@@ -843,7 +865,7 @@ impl DetailView {
             );
         }
 
-        ui::scroll_area(&self.player_related_scroll, content)
+        frame.scroll_area(&self.player_related_scroll, content, true)
     }
 
     fn sidebar_intro_title(&self, title: String, palette: Palette) -> Div {
@@ -961,33 +983,21 @@ impl DetailView {
                 "缓存视频"
             };
             div().flex_1().min_w_0().child(
-                Button::new("sidebar-cache-video")
-                    .small()
-                    .ghost()
-                    .w_full()
-                    .h(px(48.))
-                    .px_1()
-                    .rounded(px(6.))
-                    .tooltip(tooltip)
-                    .accessibility_label(tooltip)
-                    .when(selected, |button| {
-                        button
-                            .bg(palette.selection_fill())
-                            .text_color(rgb(palette.selection_ink()))
-                    })
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .items_center()
-                            .justify_center()
-                            .gap_0p5()
-                            .child(video_icon("download", 18.))
-                            .child(div().text_xs().text_color(rgb(palette.muted)).child("缓存")),
-                    )
-                    .on_click(cx.listener(|view, _, window, cx| {
-                        view.toggle_download_panel(window, cx);
-                    })),
+                sidebar_tool_action(
+                    Button::new("sidebar-cache-video")
+                        .tooltip(tooltip)
+                        .accessibility_label(tooltip)
+                        .aria_expanded(selected),
+                    &self.action_buttons(site, cx).cache,
+                    ("download", "download-solid"),
+                    "缓存",
+                    selected,
+                    palette,
+                    cx,
+                )
+                .on_click(cx.listener(|view, _, window, cx| {
+                    view.toggle_download_panel(window, cx);
+                })),
             )
         });
         let share_tile = self.video_share_trigger(site, true, video, cx);
@@ -997,9 +1007,6 @@ impl DetailView {
             .flex()
             .items_center()
             .gap_1()
-            .pt_2()
-            .border_t_1()
-            .border_color(palette.panel_border())
             .children(reaction_tiles.into_iter().flatten())
             .children(download_tile)
             .child(share_tile)
@@ -1101,7 +1108,7 @@ impl DetailView {
             Read::Loading { .. } => related_loading(site, || ui::related_cover(None, window), cx),
             Read::Ready(cards) => self.related_video_cards(cards, site, window, cx),
             Read::Failed(error) => ui::request_notice(
-                site.palette(self.palette),
+                site.palette(self),
                 "相关推荐加载失败",
                 error,
                 ui::button("retry-page-recommendations", "重试", false)
@@ -1112,7 +1119,7 @@ impl DetailView {
 
     fn season_related(&self, site: RelatedCardSite, window: &Window, cx: &Context<Self>) -> Option<Div> {
         let season = self.mode.season().filter(|season| !season.is_course())?;
-        let palette = site.palette(self.palette);
+        let palette = site.palette(self);
         let caption = |text: &str| self.video_caption(text).text_color(rgb(palette.meta));
         let columns = site.columns();
         let cover_width = ui::rem(48.).to_pixels(window.rem_size());
@@ -1185,7 +1192,7 @@ impl DetailView {
         window: &Window,
         cx: &Context<Self>,
     ) -> Div {
-        let palette = site.palette(self.palette);
+        let palette = site.palette(self);
         if cards.is_empty() {
             return match site {
                 RelatedCardSite::PageSidebar | RelatedCardSite::PageContent(_) => {
@@ -1388,7 +1395,7 @@ impl DetailView {
     }
 
     fn coin_options(&self, picker: &CoinPicker, site: ActionSite, cx: &Context<Self>) -> Stateful<Div> {
-        let palette = site.palette(self.palette);
+        let palette = site.palette(self);
         let relation = self.relation();
         let submitted = relation.map(|relation| relation.coins);
         let liked = relation.is_some_and(|relation| relation.vote == Vote::Like);
@@ -1636,7 +1643,7 @@ impl DetailView {
         site: ActionSite,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        let palette = site.palette(self.palette);
+        let palette = site.palette(self);
         let busy = self.video_busy();
         let searchable =
             matches!(&picker.selection, ActiveLoad::Ready(selection) if selection.searchable());
@@ -2026,41 +2033,28 @@ impl DetailView {
         video: &VideoDetail,
         cx: &Context<Self>,
     ) -> Div {
-        let palette = site.palette(self.palette);
+        let palette = site.palette(self);
         let share = match self.video_panel_at(site) {
             Some(Panel::Share(share)) => Some(share),
             _ => None,
         };
         let selected = share.is_some();
         let trigger = if stacked {
-            Button::new("sidebar-share-video")
-                .small()
-                .ghost()
-                .w_full()
-                .h(px(48.))
-                .px_1()
-                .rounded(px(6.))
-                .tooltip("分享")
-                .accessibility_label("分享")
-                .when(selected, |button| {
-                    button
-                        .bg(palette.selection_fill())
-                        .text_color(rgb(palette.selection_ink()))
-                })
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .justify_center()
-                        .gap_0p5()
-                        .child(video_icon("share-ios", 18.))
-                        .child(div().text_xs().text_color(rgb(palette.muted)).child("分享")),
-                )
+            sidebar_tool_action(
+                Button::new("sidebar-share-video")
+                    .tooltip("分享")
+                    .accessibility_label("分享"),
+                &self.action_buttons(site, cx).share,
+                ("share-ios", "share-ios-solid"),
+                "分享",
+                selected,
+                palette,
+                cx,
+            )
         } else {
             self.tool_button_for("share-video", "share-ios", "分享", selected, palette)
+                .track_focus(&self.action_buttons(site, cx).share)
         }
-        .track_focus(&self.action_buttons(site, cx).share)
         .aria_expanded(selected)
         .on_click(cx.listener(move |view, _, window, cx| {
             if matches!(view.video_panel_at(site), Some(Panel::Share(_))) {
@@ -2125,7 +2119,7 @@ impl DetailView {
         site: ActionSite,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        let palette = site.palette(self.palette);
+        let palette = site.palette(self);
         let parts = &video.parts;
         let address = share.link.address();
         let (selected, current, position, message, show_parts) = match &share.link {

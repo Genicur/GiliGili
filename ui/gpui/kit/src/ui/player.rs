@@ -284,11 +284,7 @@ pub fn stage(height: f32, embedded: bool) -> Div {
         .h(px(height))
         .flex_none()
         .overflow_hidden()
-        .bg(if embedded {
-            rgb(color::CANVAS)
-        } else {
-            gpui_kit::rgb(0)
-        })
+        .bg(rgb(color::CANVAS))
         .when(embedded, |stage| stage.rounded_t(px(FRAME_RADIUS - 1.)))
 }
 

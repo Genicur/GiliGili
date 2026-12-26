@@ -19,9 +19,9 @@ use app_core::{
 use chrono::{DateTime, Local};
 use gpui_kit::{
     Animation, AnimationExt, AnyElement, App, AvailableSpace, ClipboardItem, Context, Div, FocusHandle,
-    FontWeight, Task, Window,
+    FontWeight, IntoElement, RenderOnce, Task, Window,
     component::{
-        ActiveTheme, Disableable, Icon, WindowExt,
+        ActiveTheme, Disableable, FocusableExt, Icon, Sizable, WindowExt,
         button::{Button, ButtonVariants},
     },
     canvas, div, size,
@@ -171,10 +171,11 @@ pub(super) enum ActionSite {
 }
 
 impl ActionSite {
-    pub(super) fn palette(self, page: ui::Palette) -> ui::Palette {
+    pub(super) fn palette(self, view: &DetailView) -> ui::Palette {
         match self {
-            Self::Video => page,
-            Self::Sidebar | Self::Fullscreen => page.player(),
+            Self::Video => view.palette,
+            Self::Sidebar => view.sidebar_palette(),
+            Self::Fullscreen => view.palette.player(),
         }
     }
 }
@@ -183,6 +184,7 @@ struct ActionButtons {
     more: FocusHandle,
     details: FocusHandle,
     share: FocusHandle,
+    cache: FocusHandle,
     like: FocusHandle,
     coin: FocusHandle,
     favorite: FocusHandle,
@@ -200,6 +202,7 @@ impl DetailView {
             more: cx.focus_handle(),
             details: cx.focus_handle(),
             share: cx.focus_handle(),
+            cache: cx.focus_handle(),
             like: cx.focus_handle(),
             coin: cx.focus_handle(),
             favorite: cx.focus_handle(),
@@ -1153,6 +1156,61 @@ pub(super) fn follow_chip(
 
 fn button_row() -> Div {
     div().flex().flex_wrap().items_center().gap_2()
+}
+
+const SIDEBAR_ACTION: &str = "sidebar-video-action";
+
+#[derive(IntoElement)]
+struct SidebarActionContent {
+    focus: FocusHandle,
+    palette: ui::Palette,
+    icon: AnyElement,
+    caption: Div,
+}
+
+impl RenderOnce for SidebarActionContent {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        let hover = self.palette.hover_fill().opacity(0.7);
+        let focused = self.focus.is_focused(window) && window.last_input_was_keyboard();
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_0p5()
+            .min_w_0()
+            .px(px(5.))
+            .py(px(3.))
+            .rounded(px(6.))
+            .group_hover(SIDEBAR_ACTION, |style| style.bg(hover))
+            .when(focused, |content| {
+                content.bg(hover).shadow(vec![
+                    gpui_kit::BoxShadow::new(px(0.), px(0.), rgb(self.palette.focus_ring()).into())
+                        .spread_radius(px(1.))
+                        .inset(),
+                ])
+            })
+            .child(self.icon)
+            .child(self.caption.text_xs())
+    }
+}
+
+fn sidebar_action_button(
+    button: Button,
+    focus: &FocusHandle,
+    palette: ui::Palette,
+    icon: AnyElement,
+    caption: Div,
+) -> Button {
+    button
+        .small()
+        .group(SIDEBAR_ACTION)
+        .track_focus(focus)
+        .focus_ring(false)
+        .w_full()
+        .h(px(48.))
+        .px_1()
+        .child(SidebarActionContent { focus: focus.clone(), palette, icon, caption })
 }
 
 fn video_icon(name: &str, size: f32) -> Icon {

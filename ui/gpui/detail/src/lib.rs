@@ -852,6 +852,7 @@ pub struct DetailView {
     player_sidebar: player_sidebar::Sidebar,
     player_sidebar_focus: FocusHandle,
     player_related_scroll: ScrollHandle,
+    player_intro_latch: ScrollLatch<ElementId>,
     control_picker_focus: FocusHandle,
     timer: Entity<shutdown::Timer>,
     seek_input: SeekInput,
@@ -1060,6 +1061,9 @@ impl DetailView {
                     view.sync_online_viewers(window.is_visible() && window.is_window_active(), cx);
                 }
                 if !window.is_window_active() {
+                    if view.player_sidebar.cancel_drag() {
+                        cx.notify();
+                    }
                     if view.keyboard_picker.is_some()
                         || view.control_menu.active() == Some(chrome::ControlPanel::DanmakuStyle)
                     {
@@ -1191,6 +1195,7 @@ impl DetailView {
             player_sidebar: player_sidebar::Sidebar::from_tab(sidebar_tab),
             player_sidebar_focus: cx.focus_handle(),
             player_related_scroll: ScrollHandle::new(),
+            player_intro_latch: ScrollLatch::default(),
             control_picker_focus,
             timer,
             seek_input: SeekInput::new(window, cx),
@@ -2246,6 +2251,9 @@ impl DetailView {
 
     pub fn activate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.surface = PlaybackSurface::Page;
+        if self.layout.is_theater() {
+            self.player_sidebar.request_theater_restore();
+        }
         if let Some(active) = self.playback.active() {
             active.media_track.set_on_playback_page(true);
         }
@@ -3477,18 +3485,6 @@ impl DetailView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .when(
-                    matches!(layout, PlayerLayout::Expanded(_)) && !self.media.audio_only,
-                    |stage| {
-                        stage.children(player::frame::ambient_light(
-                            &self.frame,
-                            layout.stage(),
-                            picture,
-                            self.player_cover(),
-                            cx,
-                        ))
-                    },
-                )
                 .child(frame)
                 .children(self.overlay.brightness.shade()),
             picture,

@@ -7,31 +7,29 @@ use gpui_kit::{
     component::{Selectable, button::Button},
     div, point,
     prelude::*,
-    px, rgb, rgba,
+    px, rgb,
 };
 
-use ui_core::services::CurrentSettings;
 use ui_comments::CommentsPresentation;
+use ui_core::services::CurrentSettings;
 use ui_core::preferences::media::{MediaChange, PlayerSidebarTab, PlayerSidebarWidth};
 use ui_core::shortcuts::{Shortcut, SidebarCommand};
 use ui_kit::ui::{
     self,
-    player::overlay::ExpandedSidebar,
+    player::{overlay::ExpandedSidebar, shell::TheaterDrawerMode},
     split::{HandleEdge, horizontal_split_handle, vertical_split_handle, resize_rail_available},
-    theme::PlayerTheme,
 };
 
 use super::{
     ContentAccess, DetailView,
-    overlay::{ExpandedPlayerMode, FULLSCREEN_SURFACE, SidebarLayout},
+    overlay::{ExpandedPlayerMode, SidebarLayout},
 };
-
-const INSET: f32 = 10.;
-const SEPARATOR: f32 = 1.;
 
 use PlayerSidebarTab::{Intro, Comments, Subtitles};
 use Pane::{Tab, Episodes};
 
+const INSET: f32 = 10.;
+const SEPARATOR: f32 = 1.;
 const SPLIT_MIN: f32 = 480.;
 const PANE_MIN: f32 = 200.;
 const SNAP_HEIGHT: f32 = 64.;
@@ -64,22 +62,27 @@ impl Pane {
 #[derive(Clone, Copy)]
 struct Press {
     pane: Pane,
+    returning: bool,
     y: Pixels,
     preview: bool,
 }
 
 impl Press {
     fn moved(self, y: Pixels, scale: f32) -> bool {
-        y - self.y >= px(DRAG_DISTANCE * scale)
+        let distance = if self.returning { self.y - y } else { y - self.y };
+        distance >= px(DRAG_DISTANCE * scale)
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) struct Sidebar {
+    mode: TheaterDrawerMode,
+    lower_tabs: smallvec::SmallVec<[Pane; 3]>,
     open: bool,
     pub(super) top: Pane,
     pub(super) lower: Option<Pane>,
     collapsed: bool,
+    pub(super) episode_columns: usize,
     ratio: f32,
     press: Option<Press>,
     preview_width: Option<PlayerSidebarWidth>,
@@ -89,10 +92,13 @@ pub(super) struct Sidebar {
 impl Default for Sidebar {
     fn default() -> Self {
         Self {
+            mode: TheaterDrawerMode::Overlay,
+            lower_tabs: Default::default(),
             open: false,
             top: Tab(Intro),
             lower: None,
             collapsed: false,
+            episode_columns: 1,
             ratio: 0.5,
             press: None,
             preview_width: None,
@@ -106,41 +112,114 @@ impl Sidebar {
         Self { top: Tab(tab), ..Self::default() }
     }
 
-    fn visible(self, pane: Pane) -> bool {
+    fn visible(&self, pane: Pane) -> bool {
         self.open && (self.top == pane || self.lower == Some(pane) && !self.collapsed)
     }
 
-    fn select(&mut self, pane: Pane) {
-        if self.lower == Some(pane) {
-            self.lower = None;
-        }
-        self.top = pane;
+    pub(super) fn episodes_detached(&self) -> bool {
+        self.lower_tabs.contains(&Episodes)
     }
 
-    fn split(&mut self, pane: Pane, alternative: Option<Pane>) {
-        if self.top == pane {
-            let Some(top) = self.lower.or(alternative) else {
-                return;
-            };
-            self.top = top;
+    fn owner(&self, pane: Pane) -> Pane {
+        if pane == Episodes && !self.episodes_detached() {
+            Tab(Intro)
+        } else {
+            pane
         }
-        self.lower = Some(pane);
+    }
+
+    fn select(&mut self, pane: Pane) {
+        if self.lower_tabs.contains(&self.owner(pane)) {
+            self.lower = Some(pane);
+            self.collapsed = false;
+        } else {
+            self.top = pane;
+        }
+    }
+
+    fn merge(&mut self) {
+        self.lower_tabs.clear();
+        self.lower = None;
         self.collapsed = false;
+        self.press = None;
+    }
+
+    fn can_move(&self, pane: Pane, tabs: &[PlayerSidebarTab]) -> bool {
+        if self.lower_tabs.contains(&pane) {
+            return true;
+        }
+        match pane {
+            Episodes => self.top == Tab(Intro),
+            Tab(tab) => {
+                tabs.contains(&tab)
+                    && tabs
+                        .iter()
+                        .any(|&other| other != tab && !self.lower_tabs.contains(&Tab(other)))
+            }
+        }
+    }
+
+    fn move_tab(&mut self, pane: Pane, tabs: &[PlayerSidebarTab]) {
+        if !self.can_move(pane, tabs) {
+            return;
+        }
+        if self.lower_tabs.contains(&pane) {
+            let target = Tab(pane.tab());
+            self.lower_tabs.retain(|item| *item != pane && *item != target);
+            if self
+                .lower
+                .is_some_and(|active| !self.lower_tabs.contains(&self.owner(active)))
+            {
+                self.lower = self.lower_tabs.first().copied();
+            }
+            self.top = target;
+            if self.lower_tabs.is_empty() {
+                self.merge();
+            }
+        } else {
+            if self.owner(self.top) == pane {
+                let Some(next) = tabs
+                    .iter()
+                    .copied()
+                    .map(Tab)
+                    .find(|other| *other != pane && !self.lower_tabs.contains(other))
+                else {
+                    return;
+                };
+                self.top = next;
+            }
+            self.lower_tabs.push(pane);
+            self.select(pane);
+        }
     }
 
     fn fit_height(&mut self, height: f32) {
         if height < SPLIT_MIN {
-            self.lower = None;
-            self.press = None;
+            self.merge();
         }
     }
 
     fn reconcile(&mut self, available: impl Fn(Pane) -> bool) {
-        if !available(self.top) {
-            self.top = Tab(Intro);
+        self.lower_tabs.retain(|pane| available(*pane));
+        if self
+            .lower
+            .is_some_and(|pane| !available(pane) || !self.lower_tabs.contains(&self.owner(pane)))
+        {
+            self.lower = self.lower_tabs.first().copied();
         }
-        if self.lower.is_some_and(|pane| pane == self.top || !available(pane)) {
-            self.lower = None;
+        if !available(self.top) || self.lower_tabs.contains(&self.owner(self.top)) {
+            if let Some(top) = [Intro, Comments, Subtitles]
+                .into_iter()
+                .map(Tab)
+                .find(|pane| available(*pane) && !self.lower_tabs.contains(pane))
+            {
+                self.top = top;
+            } else {
+                self.move_tab(Tab(Intro), &[]);
+            }
+        }
+        if self.lower_tabs.is_empty() {
+            self.collapsed = false;
         }
         if self.press.is_some_and(|press| !available(press.pane)) {
             self.press = None;
@@ -170,19 +249,23 @@ impl Sidebar {
         self.pending_theater_restore = false;
     }
 
+    pub(super) fn cancel_drag(&mut self) -> bool {
+        let preview = self.press.take().is_some_and(|press| press.preview);
+        self.preview_width.take().is_some() || preview
+    }
+
     pub(super) fn close(&mut self) -> bool {
-        self.press = None;
-        self.preview_width = None;
+        self.cancel_drag();
         self.pending_theater_restore = false;
         std::mem::take(&mut self.open)
     }
 
-    pub(super) fn continuation(self) -> Self {
+    pub(super) fn continuation(&self) -> Self {
         Self {
             press: None,
             preview_width: None,
             pending_theater_restore: false,
-            ..self
+            ..self.clone()
         }
     }
 
@@ -197,6 +280,10 @@ impl Sidebar {
 }
 
 impl DetailView {
+    pub(super) fn sidebar_palette(&self) -> ui::Palette {
+        self.player_sidebar.mode.palette(self.palette)
+    }
+
     pub(super) fn player_sidebar_width(&self, cx: &Context<Self>) -> PlayerSidebarWidth {
         self.player_sidebar
             .preview_width
@@ -262,7 +349,7 @@ impl DetailView {
             || self.player_sidebar.open && self.player_sidebar.lower == Some(Tab(Subtitles))
     }
 
-    fn player_sidebar_tabs(&self) -> impl Iterator<Item = PlayerSidebarTab> + Clone + use<> {
+    fn player_sidebar_tabs(&self) -> smallvec::SmallVec<[PlayerSidebarTab; 3]> {
         let comments =
             self.video_comment_target().is_some() || self.detail_loading() && self.comments_enabled();
         [
@@ -272,6 +359,7 @@ impl DetailView {
         ]
         .into_iter()
         .flatten()
+        .collect()
     }
 
     pub(super) fn player_sidebar_available(&self) -> bool {
@@ -314,14 +402,18 @@ impl DetailView {
         self.player_sidebar.visible(Episodes)
     }
 
-    pub(super) fn open_player_episodes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn reveal_sidebar_episode(&mut self) {
         if let Some(season) = self.mode.season_mut() {
             season.shown_section = season.section;
         }
         self.reveal_playing_episode(None);
+    }
+
+    pub(super) fn open_player_episodes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.player_sidebar.show_episodes();
+        self.reveal_sidebar_episode();
         self.open_player_sidebar(window, cx);
-        if self.is_theater(window) {
+        if self.player_sidebar.top == Episodes && self.is_theater(window) {
             cx.emit(MediaChange::TheaterSidebarTab(Intro));
         }
     }
@@ -339,7 +431,7 @@ impl DetailView {
                 cx.emit(MediaChange::TheaterSidebarOpen(true));
             }
         }
-        if tab_changed && self.is_theater(window) {
+        if tab_changed && self.player_sidebar.top == Tab(Intro) && self.is_theater(window) {
             cx.emit(MediaChange::TheaterSidebarTab(PlayerSidebarTab::Intro));
         }
         cx.notify();
@@ -396,16 +488,14 @@ impl DetailView {
         cx: &mut Context<Self>,
     ) {
         if mode.is_none() || self.controls_locked(window) || !self.player_sidebar_available() {
-            self.player_sidebar.press = None;
-            self.player_sidebar.preview_width = None;
+            self.player_sidebar.cancel_drag();
             if std::mem::take(&mut self.player_sidebar.open) {
+                if self.layout.is_theater() {
+                    self.player_sidebar.request_theater_restore();
+                }
                 window.focus(&self.focus, cx);
             }
             return;
-        }
-        if !window.is_window_active() {
-            self.player_sidebar.press = None;
-            self.player_sidebar.preview_width = None;
         }
         if mode == Some(ExpandedPlayerMode::Theater)
             && self.player_sidebar.pending_theater_restore
@@ -431,7 +521,7 @@ impl DetailView {
             loading
                 || match pane {
                     Tab(Subtitles) if subtitles_pending => true,
-                    Tab(tab) => tabs.clone().any(|available| available == tab),
+                    Tab(tab) => tabs.contains(&tab),
                     Episodes => episodes,
                 }
         });
@@ -449,7 +539,13 @@ impl DetailView {
         let content = match pane {
             Tab(Intro) => Some(self.player_sidebar_intro(window, cx).into_any_element()),
             Episodes => self.player_sidebar_episode_tab().and_then(|(tab, _)| {
-                self.player_episode_list(tab, super::episodes::EpisodeListLayout::PlayerSidebar, cx)
+                self.player_episode_list(
+                    tab,
+                    super::episodes::EpisodeListLayout::PlayerSidebar(
+                        self.player_sidebar.episode_columns,
+                    ),
+                    cx,
+                )
             }),
             Tab(Subtitles) => {
                 self.prepare_subtitle_list(window, cx);
@@ -459,7 +555,7 @@ impl DetailView {
         };
         div().size_full().min_h_0().flex().flex_col().child(
             content.unwrap_or_else(|| {
-                ui::notice(self.palette.player(), "加载中…", None).into_any_element()
+                ui::notice(self.sidebar_palette(), "加载中…", None).into_any_element()
             }),
         )
     }
@@ -467,23 +563,18 @@ impl DetailView {
     pub(super) fn split_source(&self, pane: Pane, header: Div, cx: &Context<Self>) -> Div {
         header.capture_any_mouse_down(cx.listener(
             move |view, event: &gpui_kit::MouseDownEvent, _, _| {
-                if event.button == MouseButton::Left {
-                    view.player_sidebar.press =
-                        Some(Press { pane, y: event.position.y, preview: false });
+                if event.button == MouseButton::Left
+                    && view.player_sidebar.can_move(pane, &view.player_sidebar_tabs())
+                {
+                    view.player_sidebar.press = Some(Press {
+                        pane,
+                        returning: view.player_sidebar.lower_tabs.contains(&pane),
+                        y: event.position.y,
+                        preview: false,
+                    });
                 }
             },
         ))
-    }
-
-    fn alternative(&self, pane: Pane) -> Option<Pane> {
-        self.player_sidebar_tabs()
-            .map(Tab)
-            .find(|&other| other != pane)
-            .or_else(|| {
-                self.player_sidebar_episode_tab()
-                    .map(|_| Episodes)
-                    .filter(|other| *other != pane)
-            })
     }
 
     fn preview_split(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -492,7 +583,7 @@ impl DetailView {
         };
         let preview = event.pressed_button == Some(MouseButton::Left)
             && press.moved(event.position.y, ui::scale(window))
-            && self.alternative(press.pane).is_some();
+            && self.player_sidebar.can_move(press.pane, &self.player_sidebar_tabs());
         if press.preview != preview {
             self.player_sidebar.press = Some(Press { preview, ..press });
             cx.notify();
@@ -508,9 +599,9 @@ impl DetailView {
         };
         if press.preview {
             if press.moved(event.position.y, ui::scale(window)) {
-                self.player_sidebar.split(press.pane, self.alternative(press.pane));
-                if press.pane == Episodes {
-                    self.reveal_playing_episode(None);
+                self.player_sidebar.move_tab(press.pane, &self.player_sidebar_tabs());
+                if press.pane == Episodes && !press.returning {
+                    self.reveal_sidebar_episode();
                 }
                 self.focus_player_sidebar(window, cx);
                 cx.stop_propagation();
@@ -531,6 +622,118 @@ impl DetailView {
         }
     }
 
+    fn sidebar_tabs_row(
+        &self,
+        lower: bool,
+        selected: Pane,
+        count: Option<u64>,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let palette = self.sidebar_palette();
+        let tabs = if lower {
+            self.player_sidebar.lower_tabs.clone()
+        } else {
+            let mut tabs = self.player_sidebar_tabs();
+            if !tabs.contains(&selected.tab()) {
+                tabs.push(selected.tab());
+            }
+            tabs.into_iter()
+                .map(Tab)
+                .filter(|pane| !self.player_sidebar.lower_tabs.contains(pane))
+                .collect()
+        };
+        div()
+            .id(if lower {
+                "lower-sidebar-tabs"
+            } else {
+                "player-sidebar-tabs"
+            })
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .gap_1()
+            .overflow_x_scroll()
+            .children(tabs.into_iter().map(|pane| {
+                let tip = (pane == Tab(Comments))
+                    .then_some(count)
+                    .flatten()
+                    .map(|count| format!("评论 · {} 条", ui::grouped_count(count)));
+                let id = match pane {
+                    Tab(tab) => ElementId::from(("player-sidebar-tab", tab as usize)),
+                    Episodes => "lower-episodes-tab".into(),
+                };
+                let chip =
+                    ui::chip(id, pane.label(), self.player_sidebar.owner(selected) == pane, palette)
+                        .flex_none()
+                        .when_some(tip, |chip, tip| chip.tooltip(tip))
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            view.player_sidebar.select(pane);
+                            if pane == Tab(Subtitles) {
+                                window.focus(&view.player_sidebar_focus, cx);
+                            }
+                            if !lower && view.is_theater(window) {
+                                cx.emit(MediaChange::TheaterSidebarTab(pane.tab()));
+                            }
+                            cx.notify();
+                        }));
+                self.split_source(pane, div().flex_none().child(chip), cx)
+            }))
+    }
+
+    fn episode_navigation(&self, columns: usize, cx: &Context<Self>) -> Div {
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_1()
+            .when(!self.player_sidebar.episodes_detached(), |header| {
+                header.child(
+                    ui::page::icon_button("back-to-intro", IconName::ArrowLeft, "返回简介").on_click(
+                        cx.listener(|view, _, window, cx| view.open_player_sidebar_intro(window, cx)),
+                    ),
+                )
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_sm()
+                    .child(self.episode_summary().unwrap_or_default()),
+            )
+            .child(self.episode_tools(columns, cx))
+    }
+
+    fn episode_tools(&self, columns: usize, cx: &Context<Self>) -> Div {
+        let grid = self.player_sidebar.episode_columns > 1;
+        let (icon, label) = if grid {
+            (IconName::Menu, "列表视图")
+        } else {
+            (IconName::LayoutDashboard, "网格视图")
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .flex_none()
+            .child(
+                ui::player::sidebar_tool_button("reveal-current", "list-video", "定位当前集").on_click(
+                    cx.listener(|view, _, _, cx| {
+                        view.reveal_sidebar_episode();
+                        cx.notify();
+                    }),
+                ),
+            )
+            .child(ui::page::icon_button("episode-layout", icon, label).on_click(cx.listener(
+                move |view, _, _, cx| {
+                    view.player_sidebar.episode_columns = if grid { 1 } else { columns };
+                    view.reveal_playing_episode(None);
+                    cx.notify();
+                },
+            )))
+    }
+
     pub(super) fn render_player_sidebar(
         &mut self,
         layout: SidebarLayout,
@@ -540,8 +743,9 @@ impl DetailView {
         let scale = ui::scale(window);
         let height = (layout.height - layout.bottom_inset() - 2. * INSET) / scale;
         self.player_sidebar.fit_height(height);
+        self.player_sidebar.mode = layout.geometry.mode;
         let selected = self.player_sidebar.top;
-        let palette = self.palette.player();
+        let palette = self.sidebar_palette();
         let resizable = self.player_sidebar_open()
             && PlayerSidebarWidth::can_resize(
                 self.player_sidebar_viewport_width(window) / ui::scale(window),
@@ -558,7 +762,14 @@ impl DetailView {
                 Self::preview_player_sidebar_width,
             )
         });
-        let content_width = (layout.width - 2. * INSET - SEPARATOR).max(1.);
+        let viewport_width = (layout.width - INSET - SEPARATOR).max(1.);
+        let columns = (((viewport_width - INSET) / scale / 56.).floor() as usize).max(2);
+        if self.player_sidebar.episode_columns > 1 && self.player_sidebar.episode_columns != columns {
+            self.player_sidebar.episode_columns = columns;
+            if self.player_episodes_visible() {
+                self.reveal_playing_episode(None);
+            }
+        }
         let comments = if self.player_sidebar_comments_visible() {
             self.video_comments(ContentAccess::Requested, window, cx)
         } else {
@@ -567,7 +778,7 @@ impl DetailView {
         if let Some(comments) = &comments {
             comments.update(cx, |comments, cx| {
                 comments.set_presentation(CommentsPresentation::PlayerSidebar, cx);
-                comments.set_layout(content_width, palette, &self.comment_prefs, self.interactions, cx);
+                comments.set_layout(viewport_width, palette, &self.comment_prefs, self.interactions, cx);
             });
         }
         let count = self.video_comment_count(cx);
@@ -578,43 +789,10 @@ impl DetailView {
         } else {
             height
         };
-        let tabs = ui::player::sidebar_tabs(palette)
+        let inset = |row: Div| row.ml(px(INSET + SEPARATOR)).mr(px(INSET));
+        let tabs = inset(ui::player::sidebar_tabs(palette))
             .flex_nowrap()
-            .child(
-                div()
-                    .id("player-sidebar-tabs")
-                    .flex()
-                    .flex_1()
-                    .min_w_0()
-                    .items_center()
-                    .gap_1()
-                    .overflow_x_scroll()
-                    .children(self.player_sidebar_tabs().map(|tab| {
-                        let tooltip = (tab == Comments)
-                            .then_some(count)
-                            .flatten()
-                            .map(|count| format!("评论 · {} 条", ui::grouped_count(count)));
-                        let chip = ui::chip(
-                            ("player-sidebar-tab", tab as usize),
-                            Tab(tab).label(),
-                            tab == selected.tab(),
-                            palette,
-                        )
-                        .flex_none()
-                        .when_some(tooltip, |chip, tip| chip.tooltip(tip))
-                        .on_click(cx.listener(move |view, _, window, cx| {
-                            view.player_sidebar.select(Tab(tab));
-                            if tab == Subtitles {
-                                window.focus(&view.player_sidebar_focus, cx);
-                            }
-                            if view.is_theater(window) {
-                                cx.emit(MediaChange::TheaterSidebarTab(tab));
-                            }
-                            cx.notify();
-                        }));
-                        self.split_source(Tab(tab), div().flex_none().child(chip), cx)
-                    })),
-            )
+            .child(self.sidebar_tabs_row(false, selected, count, cx))
             .child(
                 ui::page::icon_button("player-sidebar-close", IconName::X, "收起侧栏")
                     .flex_none()
@@ -635,27 +813,25 @@ impl DetailView {
             } else {
                 panel.element().into_any_element()
             };
-            div().min_h_0().flex_1().overflow_hidden().child(content)
-        };
-        let upper =
             div()
-                .relative()
                 .min_h_0()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(tabs)
-                .when(selected == Episodes, |upper| {
-                    upper.child(
-                        ui::chip("back-to-intro", "返回简介", false, palette)
-                            .flex_none()
-                            .self_start()
-                            .on_click(cx.listener(|view, _, window, cx| {
-                                view.open_player_sidebar_intro(window, cx)
-                            })),
-                    )
-                })
-                .child(body(selected, &self.player_sidebar_panel));
+                .flex_1()
+                .overflow_hidden()
+                .ml(px(INSET + SEPARATOR))
+                .when(pane == Episodes, |body| body.mr(px(INSET)))
+                .child(content)
+        };
+        let upper = div()
+            .relative()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(tabs)
+            .when(selected == Episodes, |upper| {
+                upper.child(inset(self.episode_navigation(columns, cx)))
+            })
+            .child(body(selected, &self.player_sidebar_panel));
         let upper = if split.is_some() && !collapsed {
             upper.h(px(top_height * scale)).flex_none().child(vertical_split_handle(
                 "player-sidebar-split",
@@ -683,31 +859,37 @@ impl DetailView {
                     cx.notify();
                 };
             let header = div()
+                .h(ui::rem(28.))
                 .flex()
                 .items_center()
                 .gap_1()
                 .flex_none()
-                .child(
-                    div()
-                        .id("lower-title")
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .cursor_pointer()
-                        .on_click(cx.listener(toggle))
-                        .child(div().flex_none().text_sm().child(pane.label()))
-                        .when(collapsed, |title| {
-                            title.child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_xs()
-                                    .text_color(rgb(palette.muted))
-                                    .child(self.lower_preview(pane, cx)),
-                            )
-                        }),
+                .when_else(
+                    collapsed,
+                    |header| {
+                        header.child(
+                            div()
+                                .id("lower-title")
+                                .h_full()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .cursor_pointer()
+                                .on_click(cx.listener(toggle))
+                                .child(div().flex_none().text_sm().child(pane.label()))
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_xs()
+                                        .text_color(rgb(palette.muted))
+                                        .child(self.lower_preview(pane, cx)),
+                                ),
+                        )
+                    },
+                    |header| header.child(self.sidebar_tabs_row(true, pane, count, cx)),
                 )
                 .child(
                     ui::page::icon_button(
@@ -723,7 +905,7 @@ impl DetailView {
                 )
                 .child(ui::page::icon_button("lower-close", IconName::X, "关闭下区").on_click(
                     cx.listener(|view, _, window, cx| {
-                        view.player_sidebar.lower = None;
+                        view.player_sidebar.merge();
                         view.focus_player_sidebar(window, cx);
                         cx.notify();
                     }),
@@ -736,20 +918,29 @@ impl DetailView {
                 .when(collapsed, |lower| {
                     lower.flex_none().border_t_1().border_color(palette.panel_border())
                 })
-                .child(header)
+                .child(inset(header))
                 .when(!collapsed, |lower| {
-                    lower.flex_1().child(body(pane, &self.lower_sidebar_panel))
+                    lower
+                        .flex_1()
+                        .when(pane == Episodes, |lower| {
+                            lower.child(inset(self.episode_navigation(columns, cx)))
+                        })
+                        .child(body(pane, &self.lower_sidebar_panel))
                 })
         });
-        let preview = self.player_sidebar.press.is_some_and(|press| press.preview);
-        let opacity = transition(
+        let target = match self.player_sidebar.press.filter(|press| press.preview) {
+            Some(press) if press.returning => -1_f32,
+            Some(_) => 1.,
+            None => 0.,
+        };
+        let preview = transition(
             (ElementId::View(cx.entity_id()), "split-preview"),
-            if preview { 1. } else { 0. },
+            target,
             Transition::new(ui::motion::MENU),
             window,
             cx,
         );
-        PlayerTheme::sidebar_scope(
+        layout.geometry.mode.scope(
             div()
                 .id("player-sidebar")
                 .track_focus(&self.player_sidebar_focus)
@@ -778,16 +969,17 @@ impl DetailView {
                 .flex()
                 .flex_col()
                 .gap_2()
-                .p(px(INSET))
-                .pl(px(INSET + SEPARATOR))
-                .bg(rgba(FULLSCREEN_SURFACE))
-                .shadow(vec![BoxShadow {
-                    color: black().opacity(0.25),
-                    offset: point(px(-3.), px(0.)),
-                    blur_radius: px(8.),
-                    spread_radius: px(0.),
-                    inset: false,
-                }])
+                .py(px(INSET))
+                .bg(layout.geometry.mode.background(self.palette))
+                .when(!layout.pushes_stage(), |drawer| {
+                    drawer.shadow(vec![BoxShadow {
+                        color: black().opacity(0.25),
+                        offset: point(px(-3.), px(0.)),
+                        blur_radius: px(8.),
+                        spread_radius: px(0.),
+                        inset: false,
+                    }])
+                })
                 .text_color(rgb(palette.ink))
                 .overflow_hidden()
                 .occlude()
@@ -809,19 +1001,30 @@ impl DetailView {
                 )
                 .child(upper)
                 .children(lower)
-                .when(opacity > 0., |sidebar| {
+                .when(preview != 0., |sidebar| {
                     sidebar.child(
                         div()
                             .absolute()
                             .left_2()
                             .right_2()
-                            .bottom_2()
-                            .h(px(height * 0.5 * scale))
+                            .when_else(
+                                preview < 0.,
+                                |preview| preview.top_2(),
+                                |preview| preview.bottom_2(),
+                            )
+                            .h(px(scale
+                                * if split.is_none() || collapsed {
+                                    height * 0.5
+                                } else if preview < 0. {
+                                    top_height
+                                } else {
+                                    height - top_height
+                                }))
                             .rounded_md()
                             .border_1()
                             .border_color(rgb(palette.accent).opacity(0.6))
                             .bg(palette.accent_fill(0.12))
-                            .opacity(opacity),
+                            .opacity(preview.abs()),
                     )
                 })
                 .children(resize)
@@ -847,33 +1050,92 @@ mod tests {
 
     #[test]
     fn tab_press_requires_downward_motion_at_the_current_scale() {
-        let press = Press { pane: Tab(Comments), y: px(40.), preview: false };
+        let press = Press {
+            pane: Tab(Comments),
+            returning: false,
+            y: px(40.),
+            preview: false,
+        };
         assert!(!press.moved(px(0.), 1.));
         assert!(!press.moved(px(43.), 1.));
         assert!(!press.moved(px(63.), 1.5));
         assert!(press.moved(px(64.), 1.5));
+        let returning = Press { returning: true, ..press };
+        assert!(!returning.moved(px(64.), 1.5));
+        assert!(!returning.moved(px(17.), 1.5));
+        assert!(returning.moved(px(16.), 1.5));
     }
 
     #[test]
-    fn dragging_the_active_tab_swaps_panes_and_clicking_the_lower_tab_merges() {
+    fn moving_tabs_preserves_one_upper_tab_and_returns_the_last_lower_tab() {
+        let mut sidebar = Sidebar::default();
+        let tabs = [Intro, Comments, Subtitles];
+        sidebar.show_intro();
+        sidebar.move_tab(Tab(Comments), &tabs);
+        sidebar.move_tab(Tab(Subtitles), &tabs);
+        assert_eq!(&sidebar.lower_tabs[..], &[Tab(Comments), Tab(Subtitles)]);
+        sidebar.move_tab(Tab(Intro), &tabs);
+        assert_eq!(sidebar.top, Tab(Intro));
+        assert_eq!(sidebar.lower, Some(Tab(Subtitles)));
+        sidebar.select(Tab(Comments));
+        assert!(sidebar.visible(Tab(Comments)));
+        assert!(!sidebar.visible(Tab(Subtitles)));
+        sidebar.move_tab(Tab(Comments), &tabs);
+        assert_eq!(sidebar.top, Tab(Comments));
+        assert_eq!(sidebar.lower, Some(Tab(Subtitles)));
+        sidebar.move_tab(Tab(Subtitles), &tabs);
+        assert_eq!(sidebar.top, Tab(Subtitles));
+        assert!(sidebar.lower.is_none() && sidebar.lower_tabs.is_empty());
+    }
+
+    #[test]
+    fn detached_episodes_stay_out_of_intro_until_merged() {
         let mut sidebar = Sidebar::default();
         sidebar.show_intro();
-        sidebar.split(Tab(Intro), Some(Tab(Comments)));
-        assert_eq!((sidebar.top, sidebar.lower), (Tab(Comments), Some(Tab(Intro))));
-        sidebar.split(Tab(Comments), None);
-        assert_eq!((sidebar.top, sidebar.lower), (Tab(Intro), Some(Tab(Comments))));
-        sidebar.split(Tab(Subtitles), None);
-        assert_eq!(sidebar.lower, Some(Tab(Subtitles)));
-        sidebar.select(Tab(Subtitles));
-        assert_eq!(sidebar.lower, None);
-        assert!(sidebar.visible(Tab(Subtitles)));
+        sidebar.move_tab(Episodes, &[Intro]);
+        sidebar.move_tab(Tab(Comments), &[Intro, Comments]);
+        assert!(sidebar.episodes_detached());
+        sidebar.show_episodes();
+        assert_eq!(sidebar.lower, Some(Episodes));
+        assert_eq!(sidebar.top, Tab(Intro));
+        sidebar.merge();
+        assert!(!sidebar.episodes_detached());
+        assert!(sidebar.lower_tabs.is_empty());
+    }
+
+    #[test]
+    fn returning_episodes_brings_their_intro_card_back_to_the_top() {
+        let mut sidebar = Sidebar::default();
+        let tabs = [Intro, Comments, Subtitles];
+        sidebar.move_tab(Episodes, &tabs);
+        sidebar.move_tab(Tab(Intro), &tabs);
+        sidebar.move_tab(Episodes, &tabs);
+        assert_eq!(sidebar.top, Tab(Intro));
+        assert!(sidebar.lower_tabs.is_empty());
+        assert!(sidebar.lower.is_none());
+    }
+
+    #[test]
+    fn unavailable_selection_falls_back_within_its_group() {
+        let mut sidebar = Sidebar::default();
+        let tabs = [Intro, Comments, Subtitles];
+        sidebar.move_tab(Tab(Comments), &tabs);
+        sidebar.move_tab(Tab(Subtitles), &tabs);
+        sidebar.reconcile(|pane| pane != Tab(Subtitles));
+        assert_eq!(sidebar.lower, Some(Tab(Comments)));
+        assert_eq!(&sidebar.lower_tabs[..], &[Tab(Comments)]);
+        sidebar.merge();
+        sidebar.move_tab(Tab(Intro), &tabs);
+        sidebar.reconcile(|pane| pane != Tab(Comments));
+        assert_eq!(sidebar.top, Tab(Subtitles));
+        assert_eq!(sidebar.lower, Some(Tab(Intro)));
     }
 
     #[test]
     fn resizing_snaps_to_a_preview_and_short_windows_merge() {
         let mut sidebar = Sidebar::default();
         sidebar.show_intro();
-        sidebar.split(Episodes, None);
+        sidebar.move_tab(Episodes, &[Intro]);
         sidebar.resize(350., 600.);
         let ratio = sidebar.ratio;
         sidebar.resize(536., 600.);
@@ -891,13 +1153,13 @@ mod tests {
     fn switching_videos_removes_only_unavailable_modules() {
         let mut sidebar = Sidebar::default();
         sidebar.show_episodes();
-        sidebar.split(Tab(Subtitles), None);
+        sidebar.move_tab(Tab(Subtitles), &[Intro, Comments, Subtitles]);
         let mut next = sidebar.continuation();
         next.reconcile(|pane| pane != Tab(Subtitles));
         assert!(next.visible(Episodes));
         assert_eq!(next.lower, None);
-        next.split(Tab(Intro), None);
-        next.reconcile(|pane| pane != Episodes);
+        next.move_tab(Tab(Intro), &[Intro, Comments]);
+        next.reconcile(|pane| pane == Tab(Intro));
         assert!(next.visible(Tab(Intro)));
         assert_eq!(next.lower, None);
     }
@@ -942,5 +1204,24 @@ mod tests {
         sidebar.apply_theater_restore(true, PlayerSidebarTab::Comments, true);
         assert!(sidebar.open);
         assert_eq!(sidebar.top, Tab(Comments));
+    }
+
+    #[test]
+    fn theater_restore_preserves_split_tabs_after_close_and_reactivate() {
+        let mut sidebar = Sidebar::from_tab(PlayerSidebarTab::Intro);
+        sidebar.apply_theater_restore(true, PlayerSidebarTab::Intro, true);
+        sidebar.move_tab(Tab(Comments), &[Intro, Comments, Subtitles]);
+        assert!(sidebar.open);
+        assert_eq!(sidebar.top, Tab(Intro));
+        assert_eq!(sidebar.lower, Some(Tab(Comments)));
+
+        assert!(sidebar.close());
+        assert!(!sidebar.open);
+
+        sidebar.request_theater_restore();
+        sidebar.apply_theater_restore(true, PlayerSidebarTab::Intro, true);
+        assert!(sidebar.open);
+        assert_eq!(sidebar.top, Tab(Intro));
+        assert_eq!(sidebar.lower, Some(Tab(Comments)));
     }
 }

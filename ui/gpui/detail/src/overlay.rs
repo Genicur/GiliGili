@@ -13,6 +13,7 @@ use ui_core::preferences::media::PlayerSidebarWidth;
 use ui_kit::ui::player::{
     self,
     overlay::{ControlPolicy, ExpandedSidebar, ControlsOverlay, PlayerControls, bottom_scrim},
+    shell::FULLSCREEN_SURFACE,
 };
 
 use super::{DetailView, PlaybackSurface, Progress, video::ActionSite};
@@ -20,7 +21,6 @@ use super::{DetailView, PlaybackSurface, Progress, video::ActionSite};
 const SCRIM_HEIGHT: f32 = 96.;
 const DOCK_MAX_WIDTH: f32 = 960.;
 const DOCK_RADIUS: Pixels = px(6.);
-pub(super) const FULLSCREEN_SURFACE: u32 = 0x16181deb;
 pub(super) const DOCK_SIDE_INSET: f32 = 24.;
 pub(super) const DOCK_BOTTOM: f32 = 8.;
 
@@ -78,7 +78,7 @@ pub(super) struct ExpandedLayout {
 pub(super) struct SidebarLayout {
     pub(super) width: f32,
     pub(super) height: f32,
-    geometry: ExpandedSidebar,
+    pub(super) geometry: ExpandedSidebar,
     bottom_inset: f32,
 }
 

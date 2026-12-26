@@ -683,13 +683,15 @@ impl DetailView {
         frame: Option<&ScrollFrame<ElementId>>,
         cx: &Context<Self>,
     ) -> Div {
-        let Some(state) = &self.subtitles.list else {
-            return ui::caption(self.palette.player()).text_sm().child("暂无字幕");
-        };
-        let palette = if frame.is_some() {
+        let palette = if height.is_none() {
+            self.sidebar_palette()
+        } else if frame.is_some() {
             self.palette
         } else {
             self.palette.player()
+        };
+        let Some(state) = &self.subtitles.list else {
+            return ui::caption(palette).text_sm().child("暂无字幕");
         };
         let panel = div()
             .when(height.is_none(), |panel| panel.flex_1().min_h_0())
@@ -699,7 +701,12 @@ impl DetailView {
             .min_w_0()
             .text_sm()
             .text_color(rgb(palette.ink));
-        let panel = panel.child(self.subtitle_toolbar(state, palette, cx));
+        let sidebar = height.is_none();
+        let track = px(ui::theme::SCROLLBAR_TRACK_WIDTH);
+        let toolbar = self
+            .subtitle_toolbar(state, palette, cx)
+            .when(sidebar, |toolbar| toolbar.pr(track));
+        let panel = panel.child(toolbar);
         let track_load = self.subtitles.track(state.track).map(|track| &track.load);
         let data = match &state.data {
             Read::Ready(data) if !data.cues().is_empty() => data.clone(),
@@ -780,6 +787,7 @@ impl DetailView {
                 .items_center()
                 .gap(SIDEBAR_COLUMN_GAP)
                 .px_2()
+                .when(sidebar, |row| row.pr(track))
                 .py_1()
                 .text_sm()
                 .border_1()

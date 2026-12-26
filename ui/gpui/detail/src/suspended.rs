@@ -75,5 +75,8 @@ impl DetailView {
         active.player.send(Command::Resume { paused: restart.start.paused });
         self.playback = PlaybackSession::Active { active, visibility: ActiveVisibility::Normal };
         self.surface = PlaybackSurface::Page;
+        if self.layout.is_theater() {
+            self.player_sidebar.request_theater_restore();
+        }
     }
 }
