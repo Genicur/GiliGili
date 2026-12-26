@@ -249,10 +249,13 @@ pub fn looks_like_url(value: &str) -> bool {
                 || part.starts_with("b23.tv/")
                 || part.contains("bilibili.com/")
                 || part.split_once('/').is_some_and(|(host, _)| {
-                    host.contains('.')
-                        && host
-                            .bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.'))
+                    host.parse::<std::net::Ipv4Addr>().is_ok()
+                        || host
+                            .rsplit_once('.')
+                            .is_some_and(|(_, suffix)| suffix.bytes().any(|b| b.is_ascii_alphabetic()))
+                            && host
+                                .bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.'))
                 })
         })
 }
@@ -462,10 +465,18 @@ mod tests {
             "b23.tv/abc123",
             "bilibili.com/video/BV1xx411c7mD",
             "example.invalid/a?b=c",
+            "127.0.0.1/video",
         ] {
             assert!(looks_like_url(value), "{value}");
         }
-        for keyword in ["rust", "2.5 周年", "c++ 教程", "foo/bar"] {
+        for keyword in [
+            "rust",
+            "2.5 周年",
+            "c++ 教程",
+            "foo/bar",
+            "H.264/H.265 对比",
+            "USB 3.0/3.1",
+        ] {
             assert!(!looks_like_url(keyword), "{keyword}");
         }
     }

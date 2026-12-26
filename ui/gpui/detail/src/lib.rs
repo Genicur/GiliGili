@@ -475,6 +475,10 @@ enum ContentAccess {
 }
 
 impl PlaybackSession {
+    fn load_failed(error: RequestError, retry: Option<Start>, start: Start, private: bool) -> Self {
+        Self::Failed { error, retry: retry.or(private.then_some(start)) }
+    }
+
     pub(crate) fn failed(error: RequestError) -> Self {
         Self::Failed { error, retry: None }
     }
@@ -1836,7 +1840,8 @@ impl DetailView {
                         {
                             *message = "无法获取播放地址，请稍后刷新。".into();
                         }
-                        view.playback = PlaybackSession::Failed { error, retry };
+                        view.playback =
+                            PlaybackSession::load_failed(error, retry, start, view.watch.is_private());
                     }
                 };
                 cx.notify();
@@ -4104,6 +4109,26 @@ mod tests {
             .resolve(None, false, false);
         assert!(restore.private);
         assert!(restore.merge_resume);
+
+        for load in [reload, restore] {
+            let failure = super::PlaybackSession::load_failed(
+                super::RequestError::Retryable(String::new()),
+                load.retry,
+                load.start,
+                load.private,
+            );
+            let super::PlaybackSession::Failed { retry, .. } = failure else {
+                unreachable!()
+            };
+            let next = PlaybackLoad::New {
+                start: Start::default(),
+                merge_resume: true,
+                private: false,
+            }
+            .resolve(retry, load.private, false);
+            assert!(next.private);
+            assert_eq!(next.start.position, start.position);
+        }
 
         let retry = PlaybackLoad::New {
             start: Start::default(),
