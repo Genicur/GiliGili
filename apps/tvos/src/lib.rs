@@ -31,6 +31,8 @@ static PIP_ID: AtomicU64 = AtomicU64::new(1);
 static PIP_CALLS: Mutex<Option<HashMap<u64, HostCall>>> = Mutex::new(None);
 static CLEAR_ID: AtomicU64 = AtomicU64::new(1);
 static CLEAR_CALLS: Mutex<Option<HashMap<u64, HostCall>>> = Mutex::new(None);
+static SAVE_MEDIA_ID: AtomicU64 = AtomicU64::new(1);
+static SAVE_MEDIA_CALLS: Mutex<Option<HashMap<u64, HostCall>>> = Mutex::new(None);
 
 struct Log;
 impl log::Log for Log {
@@ -247,6 +249,34 @@ pub unsafe extern "C" fn giligili_install(
         }
         unsafe { giligili_clear_app_data(id, files_c.as_ptr(), cache_c.as_ptr()) };
     });
+    host.handle("giligili.saveMedia", move |call| {
+        if TV {
+            call.resolve(json!({"ok": false, "message": "当前设备不支持保存到相册"}));
+            return;
+        }
+        let Some(path) = call.data().get("path").and_then(Value::as_str) else {
+            call.resolve(json!({"ok": false, "message": "导出参数无效"}));
+            return;
+        };
+        let Ok(path_c) = std::ffi::CString::new(path.as_bytes()) else {
+            call.resolve(json!({"ok": false, "message": "导出路径无效"}));
+            return;
+        };
+        let is_video = call
+            .data()
+            .get("video")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let id = SAVE_MEDIA_ID.fetch_add(1, Ordering::Relaxed);
+        {
+            let mut pending = SAVE_MEDIA_CALLS.lock().unwrap_or_else(|e| e.into_inner());
+            pending.get_or_insert_with(HashMap::new).insert(id, call);
+        }
+        unsafe extern "C" {
+            fn giligili_save_media(id: u64, path: *const c_char, is_video: bool);
+        }
+        unsafe { giligili_save_media(id, path_c.as_ptr(), is_video) };
+    });
     host.handle("giligili.finish", |call| call.resolve(Value::Null));
     view.set_ui_scale(UI_SCALE as f32);
     view.set_font_scale(Some(1.0));
@@ -268,6 +298,7 @@ pub unsafe extern "C" fn giligili_install(
             "giligili.finish",
             "giligili.secure",
             "giligili.exportSettings",
+            "giligili.saveMedia",
             "giligili.clearAppData",
             "giligili.canBack"
         ],
@@ -368,6 +399,31 @@ pub extern "C" fn giligili_rotate_result(request: u64, ok: bool) {
         .and_then(|pending| pending.remove(&request));
     if let Some(call) = call {
         call.resolve(Value::Bool(ok));
+    }
+}
+
+/// # Safety
+/// `message` must be either null or a valid NUL-terminated UTF-8 string for the duration of this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn giligili_save_media_result(
+    request: u64,
+    ok: bool,
+    message: *const c_char,
+) {
+    let text = if message.is_null() {
+        String::new()
+    } else {
+        unsafe { CStr::from_ptr(message) }
+            .to_string_lossy()
+            .into_owned()
+    };
+    let call = SAVE_MEDIA_CALLS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_mut()
+        .and_then(|pending| pending.remove(&request));
+    if let Some(call) = call {
+        call.resolve(json!({"ok": ok, "message": text}));
     }
 }
 

@@ -278,6 +278,9 @@ impl Reader {
             reservation_busy: signal(false),
             forwards: signal(meta.as_ref().map_or(0, |d| d.forwards)),
         };
+        if let Some(comments) = document.get().comments {
+            this.discussion.total.set(Some(comments));
+        }
         if !shell.tv && shell.secure_storage && document.get().author.is_some() {
             effect(move || {
                 shell.identity_epoch.get();
@@ -786,8 +789,12 @@ impl Reader {
         } else {
             0.61
         };
-        let hidden =
-            move || self.links.visible() || self.menu.get().is_some() || self.modal.get().is_some();
+        let hidden = move || {
+            self.links.visible()
+                || self.menu.get().is_some()
+                || self.modal.get().is_some()
+                || self.discussion.has_modal()
+        };
         view()
             .absolute()
             .inset_0()

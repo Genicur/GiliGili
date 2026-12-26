@@ -22,6 +22,7 @@ import io.github.giligili.VideoCodecs;
 import io.github.giligili.ListeningService;
 import io.github.giligili.WindowRotation;
 import io.github.giligili.CredentialStore;
+import io.github.giligili.MediaExport;
 import io.github.giligili.PlayerPictureInPicture;
 import java.io.File;
 import java.util.HashMap;
@@ -177,6 +178,7 @@ public final class MainActivity extends Activity {
             if (launchTiming != null && app != null) launchTiming.visible(this, app, value);
         });
         app.handle("giligili.exportSettings", (value, reply) -> documents.create(this, value, reply));
+        app.handle("giligili.saveMedia", (value, reply) -> MediaExport.save(getApplication(), value, reply::resolve));
         app.handle("giligili.codecs", (ignored, reply) -> {
             Thread t = new Thread(() -> reply.resolve(VideoCodecs.discover()), "giligili-codecs");
             t.start();

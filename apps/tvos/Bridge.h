@@ -12,6 +12,7 @@ void giligili_rotate_result(uint64_t request, bool ok);
 void giligili_pip_mode(void *host, bool active);
 void giligili_pip_result(uint64_t request, bool ok);
 void giligili_clear_app_data_result(uint64_t request, bool ok);
+void giligili_save_media_result(uint64_t request, bool ok, const char *message);
 void giligili_open_url(void *host, const char *url);
 void giligili_key(void *host, const char *key);
 void giligili_video_event(uint64_t id, const char *name, const uint8_t *json, size_t count);

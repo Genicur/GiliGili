@@ -276,7 +276,7 @@ pub fn read_filtered(
     let topic = article
         .subject
         .filter(|_| !article.comments_closed)
-        .map(|subject| Topic::main(subject, identity));
+        .map(|subject| Topic::main(subject, identity, article.author.as_ref().map(|a| a.id)));
     let body = Body::prepare(article.blocks)?;
     Ok(Arc::new(Document {
         source,
@@ -327,7 +327,11 @@ impl Body {
                 ArticleBlock::Rule => doc.blocks.push(Block::Rule),
                 ArticleBlock::Image(image) => {
                     if let Some(url) = image_source(&image.still) {
-                        bytes += url.len();
+                        let motion = image
+                            .motion
+                            .as_ref()
+                            .and_then(|m| crate::rich::register_motion(&url, m));
+                        bytes += url.len() + motion.as_ref().map_or(0, String::len);
                         let i = doc.images.len();
                         match doc.blocks.last_mut() {
                             Some(last @ Block::Image(_)) if group_photos => {

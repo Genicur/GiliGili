@@ -113,7 +113,7 @@ impl Parts {
         for image in post.pictures {
             self.blocks.push(ArticleBlock::Image(ArticleImage {
                 still: image.url,
-                motion: None,
+                motion: image.motion,
                 size: Some((image.width, image.height)),
             }));
         }
@@ -222,7 +222,7 @@ pub(super) fn document(
     let topic = post
         .comment_subject
         .filter(|_| !post.comments_closed)
-        .map(|subject| Topic::main(subject, identity));
+        .map(|subject| Topic::main(subject, identity, author.as_ref().map(|a| a.id)));
     let published = (!post.published.is_empty()).then(|| std::mem::take(&mut post.published));
     let comments = Some(post.stats.comments);
     let interactions = Interactions {
@@ -686,6 +686,17 @@ mod tests {
         );
         assert_eq!(visible.pictures[0].url, "https://i0.hdslb.com/1.jpg");
         assert_eq!(visible.pictures[0].size, Some((720, 480)));
+        entry.pictures[1].motion = Some("https://i0.hdslb.com/1.mp4".parse().unwrap());
+        let with_live = preview(&entry, true, Identity::Guest);
+        assert_eq!(
+            with_live.pictures[0].motion().as_deref(),
+            Some("https://i0.hdslb.com/1.mp4")
+        );
+        let live_doc = document(with_live.source, entry.clone(), Identity::Guest).unwrap();
+        assert_eq!(
+            live_doc.body.images[0].motion().as_deref(),
+            Some("https://i0.hdslb.com/1.mp4")
+        );
         entry.folded = Some("已折叠".into());
         let hidden = preview(&entry, true, Identity::Guest);
         assert!(hidden.text.is_empty() && hidden.pictures.is_empty());
