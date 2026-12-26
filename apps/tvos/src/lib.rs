@@ -123,6 +123,7 @@ pub unsafe extern "C" fn giligili_install(
         "cache": cache,
         "secure_storage": credentials::install(),
         "offline": !TV,
+        "background_download": !TV,
         "online_audio": !TV,
         "background_audio": !TV,
         "system_media": !TV,
@@ -277,6 +278,23 @@ pub unsafe extern "C" fn giligili_install(
         }
         unsafe { giligili_save_media(id, path_c.as_ptr(), is_video) };
     });
+    host.handle("giligili.backgroundDownload", |call| {
+        let active = call
+            .data()
+            .get("active")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let waiting = call
+            .data()
+            .get("waitingForWifi")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        unsafe extern "C" {
+            fn giligili_background_download_state(active: bool, waiting_for_wifi: bool);
+        }
+        unsafe { giligili_background_download_state(active, waiting) };
+        call.resolve(Value::Bool(true));
+    });
     host.handle("giligili.finish", |call| call.resolve(Value::Null));
     view.set_ui_scale(UI_SCALE as f32);
     view.set_font_scale(Some(1.0));
@@ -300,6 +318,8 @@ pub unsafe extern "C" fn giligili_install(
             "giligili.exportSettings",
             "giligili.saveMedia",
             "giligili.clearAppData",
+            "giligili.backgroundDownload",
+            "giligili.backgroundDownloadControl",
             "giligili.canBack"
         ],
         "picker": true,
@@ -351,6 +371,11 @@ pub extern "C" fn giligili_clear_app_data_result(request: u64, ok: bool) {
     if let Some(call) = call {
         call.resolve(Value::Bool(ok));
     }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn giligili_suspend_background_downloads() {
+    ui_nsh::suspend_background_downloads();
 }
 
 #[unsafe(no_mangle)]

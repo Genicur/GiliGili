@@ -55,6 +55,8 @@ struct Platform {
     #[serde(default)]
     offline: bool,
     #[serde(default)]
+    background_download: bool,
+    #[serde(default)]
     online_audio: bool,
     #[serde(default)]
     background_audio: bool,
@@ -120,6 +122,7 @@ struct Shell {
     client: Stored<Client>,
     initial_page: Stored<Option<&'static str>>,
     offline: bool,
+    background_download: bool,
     online_audio: bool,
     background_audio: bool,
     system_media: bool,
@@ -462,6 +465,10 @@ async fn bootstrap(params: Value) -> Result<(Client, Platform), String> {
     Ok((client, launch.platform))
 }
 
+pub fn suspend_background_downloads() {
+    mobile_client::suspend_background_downloads();
+}
+
 /// HTTPS host claims shared by the Android root and headless input tests.
 pub fn incoming_links() -> nsh_core::url_scheme::AppLinks {
     use nsh_core::url_scheme::{AppLinks, WebLink};
@@ -593,6 +600,7 @@ fn with_shell(page: fn(Shell) -> View) -> impl IntoElement {
                     report_home,
                     secure_storage,
                     offline,
+                    background_download,
                     online_audio,
                     background_audio,
                     system_media,
@@ -649,6 +657,33 @@ fn with_shell(page: fn(Shell) -> View) -> impl IntoElement {
                         }
                     });
                 }
+                let background_download = background_download && offline && !tv;
+                if background_download {
+                    client.set_background_downloads(true);
+                    let updates = client.background_download_stream();
+                    spawn(async move {
+                        while let Some(progress) = updates.next().await {
+                            host_post(
+                                "giligili.backgroundDownload",
+                                serde_json::json!({
+                                    "active": progress.active,
+                                    "backgroundRunning": progress.background_running,
+                                    "waitingForWifi": progress.waiting_for_wifi,
+                                    "activeCount": progress.active_count,
+                                    "title": progress.current_title,
+                                    "bytes": progress.bytes,
+                                    "total": progress.total,
+                                }),
+                            );
+                        }
+                    });
+                    let control_client = client.clone();
+                    on_host_event("giligili.backgroundDownloadControl", move |value| {
+                        if matches!(value.as_str(), Some("pause" | "expire")) {
+                            control_client.suspend_background_downloads();
+                        }
+                    });
+                }
                 let guard = stored(VisibleClient(client.clone()));
                 let route = computed(|| map_network(network()));
                 effect(move || guard.with(|client| client.0.set_network(route.get())));
@@ -661,6 +696,7 @@ fn with_shell(page: fn(Shell) -> View) -> impl IntoElement {
                     sidebars,
                     sleep: sleep_timer::Clock::new(),
                     offline,
+                    background_download,
                     online_audio,
                     background_audio: background_audio && !tv,
                     system_media,

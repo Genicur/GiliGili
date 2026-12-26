@@ -22,6 +22,7 @@ enum Action {
     Retry,
     Later(NonZeroU64),
     RemoveLater(NonZeroU64),
+    DeleteCloudHistory,
     Login,
     Cancel,
     Confirm,
@@ -46,6 +47,12 @@ struct Menu {
 impl Browser {
     pub(super) fn options(self, i: usize) {
         if self.favorites.toggle(self, i) {
+            return;
+        }
+        if self.watch_later_batch.toggle(self, i) {
+            return;
+        }
+        if self.cloud_history.toggle(self, i) {
             return;
         }
         if self
@@ -229,6 +236,14 @@ impl Menu {
         if watch_later && let Some(entry) = later_entry.clone() {
             rows.push(entry);
         }
+        if self.browser.route.with_untracked(library::cloud_history)
+            && self.source.with(|c| c.history_key.is_some())
+        {
+            rows.push((
+                Action::DeleteCloudHistory,
+                Choice::new("删除此条云端历史", "", false),
+            ));
+        }
         if card.owner_id.is_some() {
             rows.push((
                 Action::Author,
@@ -339,6 +354,12 @@ impl Menu {
             Action::Login => b.sheet.set(Some(Sheet::Account)),
             Action::Later(uid) => self.later(uid, false),
             Action::RemoveLater(uid) => self.later(uid, true),
+            Action::DeleteCloudHistory => {
+                if let Some(key) = self.source.with(|c| c.history_key.clone()) {
+                    b.sheet.set(None);
+                    b.cloud_history.delete_single(b, key);
+                }
+            }
             Action::CopyLink => {
                 if let Target::Online(link) = self.source.with(|c| c.target.clone()) {
                     b.sheet.set(None);

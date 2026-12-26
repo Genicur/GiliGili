@@ -45,9 +45,17 @@ pub extern "system" fn Java_com_longbridge_nsh_MainActivity_prepareStorage(
     }
 }
 
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_longbridge_nsh_MainActivity_suspendBackgroundDownloads(
+    _env: JNIEnv<'_>,
+    _: JClass<'_>,
+) {
+    mobile_client::suspend_background_downloads();
+}
+
 fn root() -> nsh_core::element::Root {
     let mut capabilities = serde_json::json!({
-        "host": ["giligili.environment", "giligili.getEnvironment", "giligili.homeVisible", "giligili.codecs", "giligili.key", "giligili.keyUp", "giligili.shortcut", "giligili.fullscreen", "giligili.rotate", "giligili.canRotate", "giligili.secure", "giligili.exportSettings", "giligili.saveMedia", "giligili.clearAppData", "giligili.finish", "giligili.pip", "giligili.pipMode"],
+        "host": ["giligili.environment", "giligili.getEnvironment", "giligili.homeVisible", "giligili.codecs", "giligili.key", "giligili.keyUp", "giligili.shortcut", "giligili.fullscreen", "giligili.rotate", "giligili.canRotate", "giligili.secure", "giligili.exportSettings", "giligili.saveMedia", "giligili.clearAppData", "giligili.finish", "giligili.pip", "giligili.pipMode", "giligili.backgroundDownload", "giligili.backgroundDownloadControl"],
         "picker": true,
         "clipboard": true,
         "notifications": true,

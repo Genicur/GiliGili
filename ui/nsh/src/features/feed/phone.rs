@@ -53,6 +53,17 @@ impl Browser {
                             ))
                             .child(when(
                                 move || {
+                                    route.with(library::watch_later)
+                                        && b.watch_later_batch.selecting.get()
+                                },
+                                move || b.watch_later_batch.phone_bar(b),
+                            ))
+                            .child(when(
+                                move || route.with(library::cloud_history),
+                                move || b.cloud_history.phone_strip(b),
+                            ))
+                            .child(when(
+                                move || {
                                     !in_chart.get()
                                         && route.with(|r| channels::controls(r).is_some())
                                 },

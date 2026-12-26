@@ -32,7 +32,7 @@ pub mod timeline;
 pub mod watch;
 pub mod watched;
 
-pub use downloads::{NetworkKind, NetworkState};
+pub use downloads::{BackgroundProgress, NetworkKind, NetworkState};
 use preferences::Preferences;
 use std::{
     path::PathBuf,
@@ -163,6 +163,26 @@ pub fn set_roots(files: PathBuf, cache: PathBuf) -> std::io::Result<()> {
     storage::set_roots(files.join("giligili"), cache.join("giligili"))
 }
 
+static PROCESS: Mutex<Option<Client>> = Mutex::new(None);
+
+pub fn suspend_background_downloads() {
+    let downloads = PROCESS
+        .lock()
+        .ok()
+        .and_then(|guard| guard.as_ref().and_then(Client::downloads));
+    if let Some(queue) = downloads {
+        let _ = queue.suspend_background();
+    }
+}
+
+pub struct BackgroundDownloadStream(async_channel::Receiver<BackgroundProgress>);
+
+impl BackgroundDownloadStream {
+    pub async fn next(&self) -> Option<BackgroundProgress> {
+        self.0.recv().await.ok()
+    }
+}
+
 impl Client {
     pub async fn open(files: PathBuf, cache: PathBuf, offline: bool) -> Result<Self, RequestError> {
         let (tx, rx) = bounded(1);
@@ -178,9 +198,6 @@ impl Client {
     fn connect(files: PathBuf, cache: PathBuf, offline: bool) -> Result<Self, RequestError> {
         set_roots(files, cache)
             .map_err(|_| RequestError::Unavailable("无法打开应用私有目录。".to_owned()))?;
-        // Android can recreate the Activity while the process and queue lock survive.
-        // Keep one set of worker pools and a single writer for the private store.
-        static PROCESS: Mutex<Option<Client>> = Mutex::new(None);
         let mut process = PROCESS.lock().map_err(|_| failure())?;
         if let Some(client) = process.as_ref() {
             return Ok(client.clone());
@@ -393,6 +410,54 @@ impl Client {
 
     pub fn downloads(&self) -> Option<downloads::Downloads> {
         self.downloads.clone()
+    }
+
+    pub fn set_background_downloads(&self, supported: bool) {
+        if let Some(queue) = &self.downloads
+            && let Err(error) = queue.set_background_supported(supported)
+        {
+            maintenance::warn(
+                "mobile_client::downloads",
+                format!("offline background policy ({})", error.diagnostic()),
+            );
+        }
+    }
+
+    pub fn suspend_background_downloads(&self) {
+        if let Some(queue) = &self.downloads
+            && let Err(error) = queue.suspend_background()
+        {
+            maintenance::warn(
+                "mobile_client::downloads",
+                format!("offline background suspend ({})", error.diagnostic()),
+            );
+        }
+    }
+
+    pub fn sponsor_endpoint(&self) -> Option<url::Url> {
+        self.preferences().sponsor.settings().configured_server()
+    }
+
+    pub fn set_background_download_observer(
+        &self,
+        observer: Arc<dyn Fn(BackgroundProgress) + Send + Sync>,
+    ) {
+        if let Some(queue) = &self.downloads
+            && let Err(error) = queue.set_background_observer(observer)
+        {
+            maintenance::warn(
+                "mobile_client::downloads",
+                format!("offline background observer ({})", error.diagnostic()),
+            );
+        }
+    }
+
+    pub fn background_download_stream(&self) -> BackgroundDownloadStream {
+        let (tx, rx) = bounded(8);
+        self.set_background_download_observer(Arc::new(move |progress| {
+            let _ = tx.try_send(progress);
+        }));
+        BackgroundDownloadStream(rx)
     }
 
     pub fn set_visible(&self, visible: bool) {

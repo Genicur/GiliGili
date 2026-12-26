@@ -1,5 +1,6 @@
 mod batch;
 mod editor;
+mod manage;
 mod reorder;
 use super::*;
 use crate::kit::paging::{LoadPhase, TailState};
@@ -94,6 +95,8 @@ pub(in crate::features::feed) struct Directory {
     pub(in crate::features::feed) list_mode: Signal<bool>,
     pub(in crate::features::feed) selecting: Signal<bool>,
     selected: Signal<HashSet<app_core::favorites::ResourceId>>,
+    unsubscribed: Signal<HashSet<SubscriptionId>>,
+    resubscribed: Signal<HashSet<SubscriptionId>>,
 }
 
 impl Directory {
@@ -171,6 +174,8 @@ impl Directory {
             list_mode: signal(false),
             selecting: signal(false),
             selected: signal(HashSet::new()),
+            unsubscribed: signal(HashSet::new()),
+            resubscribed: signal(HashSet::new()),
         }
     }
 
@@ -184,6 +189,8 @@ impl Directory {
         self.data.replace(Data::default());
         self.open.set([true, false, true]);
         self.expanded.set(false);
+        self.unsubscribed.set(HashSet::new());
+        self.resubscribed.set(HashSet::new());
         self.changed();
     }
 
@@ -526,6 +533,8 @@ enum Control {
     Batch,
     Done,
     Edit(NonZeroU64),
+    Subscribe(SubscriptionId),
+    FolderActions(SubscriptionId),
     Category(Category, &'static str),
 }
 
@@ -573,6 +582,10 @@ impl Directory {
                         controls.push(Control::Reorder(id));
                     }
                     controls.push(Control::Edit(id));
+                    controls.push(Control::FolderActions(SubscriptionId::Folder(id)));
+                } else if c.search_all.is_none() && self.data.with(|d| d.account.is_some()) {
+                    controls.push(Control::Subscribe(c.id));
+                    controls.push(Control::FolderActions(c.id));
                 }
             }
             Browse::Library(Query::Category(Category::Pgc(kind, _)), _) => {
@@ -648,6 +661,8 @@ impl Directory {
                 b.focus.set(Focus::Filter(0));
             }
             Control::Edit(id) => b.sheet.set(Some(Sheet::FavoriteFolder(Some(id)))),
+            Control::Subscribe(id) => self.toggle_subscription(b, id, name),
+            Control::FolderActions(id) => b.sheet.set(Some(Sheet::FavoriteFolderActions(id))),
             Control::Play => b.offer_queue(None),
             Control::Layout => self.list_mode.update(|value| *value = !*value),
             Control::Category(tab, _) => {
@@ -847,6 +862,34 @@ impl Directory {
                             )
                             .test_id("edit-folder"),
                         ),
+                        Control::Subscribe(id) => {
+                            let subscribed = self.is_subscribed(id);
+                            line.child(
+                                button(
+                                    if subscribed { "已订阅" } else { "订阅" },
+                                    "favorite-subscribe",
+                                )
+                                .tooltip(
+                                    crate::kit::controls::icon_hint(if subscribed {
+                                        "取消订阅"
+                                    } else {
+                                        "订阅此收藏夹或合集"
+                                    }),
+                                ),
+                            )
+                        }
+                        Control::FolderActions(_) => line.child(
+                            crate::kit::controls::sized_icon_button(
+                                ctx,
+                                MORE,
+                                "收藏夹操作",
+                                36.,
+                                focused,
+                                || false,
+                                press,
+                            )
+                            .test_id("favorite-folder-actions"),
+                        ),
                         Control::Layout => {
                             let list = self.list_mode.get();
                             line.child(
@@ -1008,6 +1051,13 @@ mod tests {
                 .child(b.large_workspace())
                 .child(dynamic(move || match b.sheet.get()? {
                     Sheet::FavoriteFolder(id) => Some(untracked(|| b.favorites.editor(b, id))),
+                    Sheet::FavoriteFolderActions(id) => {
+                        Some(untracked(|| b.favorites.folder_actions(b, id)))
+                    }
+                    Sheet::FavoriteShare(id) => Some(untracked(|| b.favorites.share_sheet(b, id))),
+                    Sheet::FavoriteDeleteConfirm(id) => {
+                        Some(untracked(|| b.favorites.delete_confirm(b, id)))
+                    }
                     Sheet::FavoriteFolderOrder => {
                         Some(untracked(|| b.favorites.folder_order_sheet(b)))
                     }
@@ -1234,6 +1284,63 @@ mod tests {
         assert!(ui.screen().id("id:favorite-resource-order").is_ok());
         ui.press("id:favorite-reorder-cancel")?;
         assert!(ui.screen().id("id:favorite-resource-order").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn favorite_folder_actions_cover_clean_share_delete_and_subscriptions() -> Result<(), String> {
+        let private = tempfile::tempdir().unwrap();
+        let root = windowed_root::<FavoritesPage>()
+            .app_id("io.github.giligili.favorites.manage")
+            .capabilities_json(
+                r#"{"clipboard":true,"host":["giligili.environment","giligili.getEnvironment","giligili.key","giligili.codecs"]}"#,
+            );
+        let mut cfg = EngineConfig::new(root);
+        cfg.environment.os = Os::Android;
+        cfg.viewport = Size {
+            width: px(1280.),
+            height: px(800.),
+        };
+        cfg.support_dir = Some(private.path().join("runtime"));
+        cfg.data_dir = Some(private.path().join("state"));
+        cfg.host
+            .send(
+                "giligili.environment",
+                json!({"tv":false,"smallest_width_dp":800,"clipboard":true,"secure_storage":false,
+                    "files":crate::fixture_storage().join("files"),
+                    "cache":crate::fixture_storage().join("cache")}),
+            )
+            .unwrap();
+        cfg.host
+            .handle("giligili.codecs", |call| call.resolve(json!(["video/avc"])));
+        let mut ui = Headless::start(cfg).unwrap();
+        ui.first_render()?;
+
+        ui.wait_for("id:favorite-folder-actions")?;
+        ui.press("id:favorite-folder-actions")?;
+        ui.wait_for("text:清理失效内容")?;
+        assert!(ui.shows("分享收藏夹"));
+        assert!(ui.shows("复制收藏夹链接"));
+        assert!(!ui.shows("删除收藏夹"));
+        ui.press("text:分享收藏夹")?;
+        ui.wait_for("id:favorite-share-sheet")?;
+        assert!(ui.shows("分享到动态"));
+        assert!(ui.shows("复制链接"));
+        ui.send_host_event("giligili.key", json!("back"))?;
+
+        ui.press("id:favorites-entry-2")?;
+        ui.wait_for("id:favorite-folder-actions")?;
+        ui.press("id:favorite-folder-actions")?;
+        ui.wait_for("text:删除收藏夹")?;
+        ui.press("text:删除收藏夹")?;
+        ui.wait_for("text:删除收藏夹「目标收藏夹」？")?;
+        ui.send_host_event("giligili.key", json!("back"))?;
+
+        ui.press("id:favorites-entry-4")?;
+        ui.wait_for("text:测试合集")?;
+        ui.press("id:favorites-entry-5")?;
+        ui.wait_for("id:favorite-subscribe")?;
+        assert!(ui.shows("已订阅"));
         Ok(())
     }
 }
