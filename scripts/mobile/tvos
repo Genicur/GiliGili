@@ -123,10 +123,13 @@ build() {
         plutil -insert 'UISupportedInterfaceOrientations~ipad' -json '["UIInterfaceOrientationPortrait","UIInterfaceOrientationPortraitUpsideDown","UIInterfaceOrientationLandscapeLeft","UIInterfaceOrientationLandscapeRight"]' "$bundle/Info.plist"
         plutil -insert UIBackgroundModes -json '["audio"]' "$bundle/Info.plist"
         plutil -insert CFBundleURLTypes -json '[{"CFBundleURLName":"io.github.giligili.ios","CFBundleURLSchemes":["giligili"]}]' "$bundle/Info.plist"
+        plutil -insert NSPhotoLibraryAddUsageDescription -string "保存视频截图到系统相册" "$bundle/Info.plist"
+        plutil -insert NSLocalNetworkUsageDescription -string "在局域网内发现并连接 DLNA 与 Chromecast 投屏设备" "$bundle/Info.plist"
+        plutil -insert NSBonjourServices -json '["_googlecast._tcp"]' "$bundle/Info.plist"
     fi
     local -a extra_frameworks=()
     if [[ $OS == ios ]]; then
-        extra_frameworks=(-framework MediaPlayer -framework AVKit)
+        extra_frameworks=(-framework MediaPlayer -framework AVKit -framework Photos)
     fi
     xcrun --sdk "$sdk" swiftc -target "$swift" -swift-version 5 "${opts[@]}" -parse-as-library \
         -import-objc-header apps/tvos/Bridge.h apps/tvos/Sources/*.swift apps/tvos/Tests/MpvTest.swift "$CARGO_TARGET_DIR/$triple/$variant/libgili_tv.a" \

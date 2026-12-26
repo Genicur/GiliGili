@@ -1,5 +1,9 @@
 import UIKit
 @preconcurrency import AVFoundation
+import CoreImage
+#if os(iOS)
+import Photos
+#endif
 import Foundation
 
 private final class ManagedTask: Sendable {
@@ -137,6 +141,7 @@ private final class AVPlayerSession {
     let token: Int
     let relay: GiliGiliMediaRelay?
     let player: AVPlayer
+    let videoOutput: AVPlayerItemVideoOutput?
     let openedAt: TimeInterval
     let indexedDuration: Double?
     var assets: [AVURLAsset]
@@ -148,11 +153,12 @@ private final class AVPlayerSession {
     var observations: [NSKeyValueObservation] = []
     var itemNotifications: [NSObjectProtocol] = []
 
-    init(token: Int, relay: GiliGiliMediaRelay?, player: AVPlayer, assets: [AVURLAsset],
-         openedAt: TimeInterval, indexedDuration: Double?, watchdog: ManagedTask?) {
+    init(token: Int, relay: GiliGiliMediaRelay?, player: AVPlayer, videoOutput: AVPlayerItemVideoOutput?,
+         assets: [AVURLAsset], openedAt: TimeInterval, indexedDuration: Double?, watchdog: ManagedTask?) {
         self.token = token
         self.relay = relay
         self.player = player
+        self.videoOutput = videoOutput
         self.assets = assets
         self.openedAt = openedAt
         self.indexedDuration = indexedDuration
@@ -585,6 +591,8 @@ final class GiliGiliVideoSurface: UIView {
             emitEvent("skip", ["id": source.id, "direction": name])
         case "statistics":
             if let request = value as? NSNumber { statistics(request) }
+        case "captureFrame":
+            captureFrame(value)
         case "play":
             backgroundPauseTimer = nil
             desiredPlaying = allowsPlayback
@@ -1160,6 +1168,103 @@ final class GiliGiliVideoSurface: UIView {
         emitStatus()
     }
 
+    private func captureFrame(_ value: Any?) {
+        guard let source else { return }
+        if let dict = value as? [String: Any], let id = GiliGiliVideoSource.number(dict["id"]), Int64(id) != source.id {
+            return
+        }
+        #if os(iOS)
+        guard !source.audioOnly, foreground, window != nil else {
+            emitEvent("screenshot", ["id": source.id, "ok": false, "message": "当前画面不可截图"])
+            return
+        }
+        let image: UIImage?
+        switch state {
+        case .active(.avPlayer(let session)):
+            image = captureAVPlayerImage(session: session)
+        case .active(.mpv(let session)):
+            image = session.mpv.captureImage(in: self)
+        case .idle, .preparing, .retryBackoff, .failed, .disposed:
+            image = nil
+        }
+        guard let image else {
+            emitEvent("screenshot", ["id": source.id, "ok": false, "message": "当前画面暂未就绪"])
+            return
+        }
+        let sessionId = source.id
+        let title = (value as? [String: Any])?["title"] as? String ?? ""
+        saveScreenshotImage(image, title: title, sessionId: sessionId)
+        #else
+        emitEvent("screenshot", ["id": source.id, "ok": false, "message": "当前设备不支持截图"])
+        #endif
+    }
+
+    #if os(iOS)
+    private func captureAVPlayerImage(session: AVPlayerSession) -> UIImage? {
+        if let output = session.videoOutput, let item = session.player.currentItem {
+            let time = item.currentTime()
+            if let buffer = output.copyPixelBuffer(forItemTime: time, itemTimeForDisplay: nil) {
+                let ci = CIImage(cvPixelBuffer: buffer)
+                let context = CIContext()
+                if let cg = context.createCGImage(ci, from: ci.extent) {
+                    return UIImage(cgImage: cg)
+                }
+            }
+        }
+        guard !bounds.isEmpty else { return nil }
+        let renderer = UIGraphicsImageRenderer(bounds: bounds)
+        return renderer.image { ctx in
+            if !drawHierarchy(in: bounds, afterScreenUpdates: false) {
+                layer.render(in: ctx.cgContext)
+            }
+        }
+    }
+
+    private func saveScreenshotImage(_ image: UIImage, title: String, sessionId: Int64) {
+        let saveFallback: @Sendable () -> (Bool, String) = {
+            guard let data = image.pngData(),
+                  let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
+                return (false, "无法导出截图")
+            }
+            let dir = docs.appendingPathComponent("Screenshots", isDirectory: true)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let safe = title.replacingOccurrences(of: "[^\\w\\u{4e00}-\\u{9fff}-]+", with: "_", options: .regularExpression)
+            let prefix = safe.isEmpty ? "GiliGili" : String(safe.prefix(32))
+            let stamp = Int(Date().timeIntervalSince1970)
+            let file = dir.appendingPathComponent("\(prefix)_\(stamp).png")
+            do {
+                try data.write(to: file, options: .atomic)
+                return (true, "截图已保存到应用文档")
+            } catch {
+                return (false, "保存截图失败")
+            }
+        }
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { [weak self] status in
+            if status == .authorized || status == .limited {
+                PHPhotoLibrary.shared().performChanges({
+                    PHAssetChangeRequest.creationRequestForAsset(from: image)
+                }) { success, _ in
+                    Task { @MainActor [weak self] in
+                        guard let self, !self.isDisposed else { return }
+                        if success {
+                            self.emitEvent("screenshot", ["id": sessionId, "ok": true, "message": "截图已保存到相册"])
+                        } else {
+                            let (ok, message) = saveFallback()
+                            self.emitEvent("screenshot", ["id": sessionId, "ok": ok, "message": message])
+                        }
+                    }
+                }
+            } else {
+                let (ok, message) = saveFallback()
+                Task { @MainActor [weak self] in
+                    guard let self, !self.isDisposed else { return }
+                    self.emitEvent("screenshot", ["id": sessionId, "ok": ok, "message": message])
+                }
+            }
+        }
+    }
+    #endif
+
     private func installAVPlayer(from prep: PreparationSession, item: AVPlayerItem, indexedDuration: Double?) {
         guard let source else { return }
         let token = prep.token
@@ -1170,11 +1275,21 @@ final class GiliGiliVideoSurface: UIView {
         prep.task = nil
         if source.limit > 0 { item.forwardPlaybackEndTime = CMTime(value: source.limit, timescale: 1000) }
         item.preferredForwardBufferDuration = Double(source.buffer?["seconds"] ?? 8)
+        let videoOutput: AVPlayerItemVideoOutput?
+        if source.audioOnly {
+            videoOutput = nil
+        } else {
+            let output = AVPlayerItemVideoOutput(pixelBufferAttributes: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
+            ])
+            item.add(output)
+            videoOutput = output
+        }
         let player = AVPlayer(playerItem: item)
         player.automaticallyWaitsToMinimizeStalling = true
         player.allowsExternalPlayback = false
-        let session = AVPlayerSession(token: token, relay: prep.relay, player: player, assets: assets,
-                                      openedAt: prep.openedAt, indexedDuration: indexedDuration, watchdog: watchdog)
+        let session = AVPlayerSession(token: token, relay: prep.relay, player: player, videoOutput: videoOutput,
+                                      assets: assets, openedAt: prep.openedAt, indexedDuration: indexedDuration, watchdog: watchdog)
         state = .active(.avPlayer(session))
         videoLayer.player = source.audioOnly ? nil : player
         if !source.audioOnly {

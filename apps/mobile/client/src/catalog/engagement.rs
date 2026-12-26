@@ -131,7 +131,7 @@ pub fn send(
     cid: NonZeroU64,
     draft: &app_core::danmaku::Draft,
     expected: NonZeroU64,
-) -> Result<(), RequestError> {
+) -> Result<app_core::danmaku::SentDanmaku, RequestError> {
     if draft.text.trim().is_empty() || draft.text.chars().count() > 100 {
         return Err(RequestError::Unavailable("请输入 1 至 100 个字符".into()));
     }
@@ -139,9 +139,11 @@ pub fn send(
     let session = session
         .filter(|s| s.account().mid == expected && s.csrf().is_some())
         .ok_or_else(|| RequestError::SignIn("请重新登录主账号".into()))?;
-    app.danmaku()
+    let sent = app
+        .danmaku()
         .send_danmaku(bvid, cid, draft, &session, buvid.as_ref())?;
-    app.verify_reader(Purpose::Main, Identity::Saved(expected))
+    app.verify_reader(Purpose::Main, Identity::Saved(expected))?;
+    Ok(sent)
 }
 
 pub fn tags(app: &Application, bvid: &Bvid) -> Result<Vec<String>, RequestError> {

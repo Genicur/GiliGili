@@ -1,5 +1,6 @@
 import Metal
 import QuartzCore
+import UIKit
 import Foundation
 
 @MainActor
@@ -268,6 +269,21 @@ final class MpvPlayback {
         lifecycle = .running(handle: handle, poll: poll, seekRevision: seekRevision + 1, inFlightSeek: true, paused: paused)
         giligili_mpv_control(handle, 2, target)
     }
+
+    #if os(iOS)
+    func captureImage(in view: UIView) -> UIImage? {
+        guard !audioOnly, firstFrame, !view.bounds.isEmpty else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = view.traitCollection.displayScale > 0 ? view.traitCollection.displayScale : 1
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(bounds: view.bounds, format: format)
+        return renderer.image { context in
+            if !view.drawHierarchy(in: view.bounds, afterScreenUpdates: false) {
+                layer.render(in: context.cgContext)
+            }
+        }
+    }
+    #endif
 
     func close() {
         switch lifecycle {

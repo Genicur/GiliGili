@@ -228,6 +228,7 @@ pub struct Preferences {
     pub rate_percent: u16,
     pub hold_rate: HoldRate,
     pub quality: VideoQualityPreference,
+    pub cellular_quality: VideoQualityPreference,
     pub audio_quality: AudioQualityPreference,
     pub live_quality: LiveQualityPreference,
     pub preferred_codec: Option<Codec>,
@@ -289,6 +290,7 @@ impl Default for Preferences {
             rate_percent: player.video.rate,
             hold_rate: player.hold_rate,
             quality: VideoQualityPreference::Automatic,
+            cellular_quality: VideoQualityPreference::Automatic,
             audio_quality: AudioQualityPreference::Fixed(AudioQuality::Kbps192.code()),
             live_quality: LiveQualityPreference::Automatic,
             preferred_codec: None,
@@ -394,9 +396,25 @@ impl Preferences {
         order_codecs(supported, self.preferred_codec)
     }
 
+    pub fn video_quality(&self, network: crate::NetworkState) -> VideoQualityPreference {
+        if network.allows_wifi_only() {
+            self.quality
+        } else {
+            self.cellular_quality
+        }
+    }
+
     pub fn streams(&self, supported: &[Codec]) -> crate::playback::StreamOptions {
+        self.streams_for(supported, crate::NetworkState::default())
+    }
+
+    pub fn streams_for(
+        &self,
+        supported: &[Codec],
+        network: crate::NetworkState,
+    ) -> crate::playback::StreamOptions {
         crate::playback::StreamOptions {
-            video: self.quality,
+            video: self.video_quality(network),
             audio: self.audio_quality,
             codecs: self.codecs(supported),
         }
@@ -546,6 +564,7 @@ impl Preferences {
             rate_percent: field(&map, "rate_percent", default.rate_percent),
             hold_rate: field(&map, "hold_rate", default.hold_rate),
             quality: field(&map, "quality", default.quality),
+            cellular_quality: field(&map, "cellular_quality", default.cellular_quality),
             audio_quality: field(&map, "audio_quality", default.audio_quality),
             live_quality: field(&map, "live_quality", default.live_quality),
             preferred_codec: field(&map, "preferred_codec", default.preferred_codec),
@@ -610,6 +629,44 @@ mod tests {
     use super::*;
     use app_core::streams::VideoQuality;
     use serde_json::json;
+
+    #[test]
+    fn cellular_quality_persists_and_selects_by_network_state() {
+        use crate::{NetworkKind, NetworkState};
+
+        let prefs = Preferences {
+            quality: VideoQualityPreference::Fixed(VideoQuality::P1080),
+            cellular_quality: VideoQualityPreference::Fixed(VideoQuality::P480),
+            ..Preferences::default()
+        };
+
+        let encoded = prefs.encode(json!({})).unwrap();
+        let decoded = Preferences::decode(encoded).unwrap();
+        assert_eq!(
+            decoded.quality,
+            VideoQualityPreference::Fixed(VideoQuality::P1080)
+        );
+        assert_eq!(
+            decoded.cellular_quality,
+            VideoQualityPreference::Fixed(VideoQuality::P480)
+        );
+        assert_eq!(
+            decoded.video_quality(NetworkState::new(NetworkKind::Wifi, false)),
+            VideoQualityPreference::Fixed(VideoQuality::P1080)
+        );
+        assert_eq!(
+            decoded.video_quality(NetworkState::new(NetworkKind::Cellular, true)),
+            VideoQualityPreference::Fixed(VideoQuality::P480)
+        );
+        assert_eq!(
+            decoded.video_quality(NetworkState::new(NetworkKind::Wifi, true)),
+            VideoQualityPreference::Fixed(VideoQuality::P480)
+        );
+        assert_eq!(
+            decoded.video_quality(NetworkState::default()),
+            VideoQualityPreference::Fixed(VideoQuality::P1080)
+        );
+    }
 
     #[test]
     fn output_defaults_and_invalid_buffer_dimensions_are_isolated() {

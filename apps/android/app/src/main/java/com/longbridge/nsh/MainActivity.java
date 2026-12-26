@@ -145,6 +145,7 @@ public final class MainActivity extends Activity {
         boolean tv = mode == Configuration.UI_MODE_TYPE_TELEVISION
                 || getPackageManager().hasSystemFeature(PackageManager.FEATURE_LEANBACK);
         launch.put("tv", tv);
+        launch.put("screenshot", !tv);
         launch.put("device_kind", tv ? "android_tv" : "handheld");
         int smallestWidth = config.smallestScreenWidthDp;
         if (!tv && (isInMultiWindowMode() || isInPictureInPictureMode() || smallestWidth <= 0)) {

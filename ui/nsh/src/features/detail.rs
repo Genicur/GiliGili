@@ -1319,10 +1319,9 @@ impl Details {
         if self.comments_enabled() {
             list.push(FullscreenDrawerTab::Comments);
         }
-        if self.shell.family == UiFamily::LargeScreen
-            && data
-                .local()
-                .is_none_or(|local| local.key.kind != app_core::offline::Kind::Audio)
+        if data
+            .local()
+            .is_none_or(|local| local.key.kind != app_core::offline::Kind::Audio)
         {
             list.push(FullscreenDrawerTab::Danmaku);
         }

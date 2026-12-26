@@ -550,6 +550,31 @@ impl Player {
         ))
     }
 
+    pub(super) fn capture_screenshot(self) {
+        if !self.shell.screenshot || self.audio_only() {
+            return;
+        }
+        let Some(id) = self.session_id() else {
+            self.message("开始播放后可截图");
+            return;
+        };
+        let ready = self.with_native_untracked(|s| {
+            s.is_some_and(|s| s.first_frame && !s.is_released() && !s.is_error())
+        });
+        if !ready {
+            self.message("画面加载完成后可截图");
+            return;
+        }
+        self.message("正在截图…");
+        self.video.command(
+            "captureFrame",
+            json!({
+                "id": id,
+                "title": self.playback_title(),
+            }),
+        );
+    }
+
     pub(super) fn played_fraction(self) -> f32 {
         self.session.with(|state| {
             let duration = state.duration_ms();
@@ -593,6 +618,7 @@ impl Player {
             .child(
                 self.progress_track()
                     .h(px(3.))
+                    .child(self.watched_marks())
                     .child(self.credit_marks())
                     .child(self.chapter_ticks())
                     .child(

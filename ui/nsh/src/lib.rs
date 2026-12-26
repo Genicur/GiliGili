@@ -79,6 +79,8 @@ struct Platform {
     #[serde(default)]
     clipboard: bool,
     #[serde(default)]
+    screenshot: bool,
+    #[serde(default)]
     fullscreen_input: bool,
 }
 
@@ -133,7 +135,9 @@ struct Shell {
     orientation_epoch: Stored<u64>,
     incoming: bool,
     clipboard: bool,
+    screenshot: bool,
     fullscreen_input: bool,
+    watched_epoch: Signal<u64>,
     in_pip: Signal<bool>,
     tv: bool,
     family: UiFamily,
@@ -601,6 +605,7 @@ fn with_shell(page: fn(Shell) -> View) -> impl IntoElement {
                     can_rotate: initial_rotation,
                     incoming,
                     clipboard,
+                    screenshot,
                     fullscreen_input,
                 } = platform;
                 let tv = device_kind.is_tv();
@@ -670,7 +675,9 @@ fn with_shell(page: fn(Shell) -> View) -> impl IntoElement {
                     orientation_epoch,
                     incoming,
                     clipboard,
+                    screenshot: screenshot && !tv,
                     fullscreen_input,
+                    watched_epoch: signal(0u64),
                     in_pip,
                     client: stored(client),
                     tv,

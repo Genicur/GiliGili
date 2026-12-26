@@ -107,7 +107,7 @@ impl Category {
         match self {
             Self::Detail(page) => page.groups(),
             Self::Playback => &[
-                ("播放与画质", &[Autoplay, Muted, Quality]),
+                ("播放与画质", &[Autoplay, Muted, Quality, CellularQuality]),
                 ("播放与交互", &[Rate, Hold, Skip, Rates]),
                 (
                     "音画偏好",
@@ -780,6 +780,7 @@ impl Editor {
             Setting::DragCaptions => {
                 self.shell.caption_drag && self.shell.policy_untracked().is_tablet()
             }
+            Setting::CellularQuality => !self.shell.tv,
             Setting::HardwareDecode => !self.shell.policy_untracked().is_phone(),
             Setting::SuperResolution => self.shell.policy_untracked().is_tablet(),
             Setting::VolumeBalance
