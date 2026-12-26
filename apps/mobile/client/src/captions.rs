@@ -233,6 +233,7 @@ mod tests {
                     settings: crate::comments::Comments::default(),
                     cloud: None,
                     fullscreen: false,
+                    advanced: true,
                     offset_ms: 0,
                     caption_scale: 120,
                     caption_style: crate::preferences::subtitles::CaptionStyle {

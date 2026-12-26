@@ -24,7 +24,7 @@ fn remote_moves_between_the_toolbar_groups_and_an_anchored_choice() -> Result<()
     for _ in 0..5 {
         key(&mut ui, "pageDown")?;
     }
-    let last = "id:settings-dm-colored";
+    let last = "id:settings-dm-advanced";
     ui.wait_until(
         "last visible switch",
         std::time::Duration::from_secs(3),

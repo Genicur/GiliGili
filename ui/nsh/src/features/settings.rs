@@ -149,6 +149,48 @@ impl Category {
                 ),
             ],
             Self::Appearance => personal::GROUPS,
+            Self::Danmaku if experience == Experience::Phone => &[
+                (
+                    "弹幕与屏蔽",
+                    &[Comment(Control::Enabled), Rules, More(Detail::Cloud)],
+                ),
+                (
+                    "显示效果",
+                    &[
+                        Comment(Control::Style),
+                        More(Detail::Typeface),
+                        Comment(Control::Opacity),
+                        Comment(Control::Area),
+                        Comment(Control::Subjects),
+                    ],
+                ),
+                (
+                    "速度与时长",
+                    &[
+                        Comment(Control::Duration),
+                        Comment(Control::FixedDuration),
+                        Comment(Control::FixedSpeed),
+                    ],
+                ),
+                (
+                    "过滤与处理",
+                    &[
+                        Comment(Control::Merge),
+                        Comment(Control::Convert),
+                        Comment(Control::Massive),
+                        Comment(Control::Weight),
+                    ],
+                ),
+                (
+                    "弹幕类型",
+                    &[
+                        Comment(Control::Scroll),
+                        Comment(Control::Top),
+                        Comment(Control::Bottom),
+                        Comment(Control::Colored),
+                    ],
+                ),
+            ],
             Self::Danmaku => &[
                 (
                     "弹幕与屏蔽",
@@ -188,6 +230,7 @@ impl Category {
                         Comment(Control::Top),
                         Comment(Control::Bottom),
                         Comment(Control::Colored),
+                        Comment(Control::Advanced),
                     ],
                 ),
             ],

@@ -1099,6 +1099,7 @@ fn comment_setting(control: Control) -> (&'static str, &'static str) {
         Control::Top => ("settings-dm-top", ""),
         Control::Bottom => ("settings-dm-bottom", ""),
         Control::Colored => ("settings-dm-colored", ""),
+        Control::Advanced => ("settings-dm-advanced", ""),
     }
 }
 
