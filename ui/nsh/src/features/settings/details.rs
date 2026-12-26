@@ -82,7 +82,10 @@ impl Detail {
                 ("管理规则", &[CloudCopy, CloudUpload, CloudRemove]),
             ],
             Self::Sponsor => sponsor::GROUPS,
-            Self::Diagnostics => &[("反馈问题", &[CopyInfo])],
+            Self::Diagnostics => &[
+                ("运行日志", &[ErrorLog, ClearErrorLog]),
+                ("反馈问题", &[CopyInfo]),
+            ],
             Self::Backup => &[
                 ("本地文件", &[Export, Import]),
                 (
@@ -96,7 +99,7 @@ impl Detail {
                         WebRestore,
                     ],
                 ),
-                ("重置", &[Reset]),
+                ("重置", &[Reset, ClearAllData]),
             ],
             Self::Network => &[
                 ("接口请求", &[Proxy, Http2]),

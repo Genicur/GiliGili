@@ -361,6 +361,7 @@ enum Overlay {
     Search,
     Rules,
     Feed,
+    ErrorLog,
 }
 
 impl Overlay {
@@ -376,7 +377,8 @@ impl Overlay {
             | Self::Text(_)
             | Self::Search
             | Self::Rules
-            | Self::Feed => false,
+            | Self::Feed
+            | Self::ErrorLog => false,
         }
     }
 }
@@ -413,6 +415,7 @@ struct Editor {
     picker_refresh: Signal<()>,
     accounts: accounts::Panel,
     network: network::Panel,
+    diagnostics: diagnostics::Panel,
     cdn: cdn::Panel,
     messages: messages::Panel,
     effects: Signal<bool>,
@@ -454,6 +457,7 @@ fn editor(shell: Shell, browser: Option<Browser>) -> Editor {
         picker_refresh: signal_with((), SignalEquals::Never),
         accounts: accounts::Panel::new(shell),
         network: network::Panel::new(),
+        diagnostics: diagnostics::Panel::new(),
         cdn: cdn::Panel::new(shell),
         messages: messages::Panel::new(shell),
         effects: signal(true),
@@ -695,6 +699,7 @@ impl Editor {
             Some(Overlay::Messages(_)) => self.messages.reset(),
             Some(Overlay::Navigation) => self.navigation.reset(),
             Some(Overlay::Confirm(_)) => self.backup.clear_candidate(),
+            Some(Overlay::ErrorLog) => self.diagnostics.reset_viewer(),
             Some(
                 Overlay::Picker(_)
                 | Overlay::Shortcuts
@@ -733,6 +738,7 @@ impl Editor {
             Overlay::Search => self.search_view().into_element(),
             Overlay::Rules => self.rules.view().into_element(),
             Overlay::Feed => self.feed.view(move || self.close_overlay()).into_element(),
+            Overlay::ErrorLog => self.error_log_view().into_element(),
         }
     }
     fn visible(self, setting: Setting) -> bool {
@@ -752,7 +758,11 @@ impl Editor {
             | Setting::LiveStart
             | Setting::AnimeStart
             | Setting::FilmStart => self.shell.policy_untracked().is_tablet(),
-            Setting::Export | Setting::Import => !self.shell.tv,
+            Setting::Export
+            | Setting::Import
+            | Setting::ErrorLog
+            | Setting::ClearErrorLog
+            | Setting::ClearAllData => !self.shell.tv,
             Setting::QuickFavorite
             | Setting::FavoriteFolder
             | Setting::RecordSent
@@ -909,6 +919,7 @@ impl Editor {
                     Setting::CdnStart => self.cdn.label().into(),
                     Setting::More(Detail::Backup) if self.shell.tv => "WebDAV".into(),
                     Setting::CacheUsage => self.network.summary(),
+                    Setting::ErrorLog => self.diagnostics.size_summary(),
                     Setting::OfflineMedia => self.network.media_summary(),
                     Setting::CloudRefresh | Setting::More(Detail::Cloud) => {
                         self.shell.cloud.summary()
@@ -1141,6 +1152,7 @@ impl Editor {
                 Overlay::Navigation => self.navigation_back(),
                 Overlay::Feed => self.feed.back(|| self.close_overlay()),
                 Overlay::Rules => self.rules.back(),
+                Overlay::ErrorLog => self.dismiss_overlay(),
                 Overlay::Account | Overlay::Shortcuts => {}
             },
             SurfaceAction::Base => {
@@ -1207,7 +1219,8 @@ impl Editor {
                             | Overlay::Account
                             | Overlay::Search
                             | Overlay::Rules
-                            | Overlay::Feed,
+                            | Overlay::Feed
+                            | Overlay::ErrorLog,
                         )
                         | None => {}
                     }
@@ -1235,6 +1248,8 @@ impl Editor {
             | Setting::CloudUpload => return self.open_cloud(setting),
             Setting::Visual(item) if self.visual_action(item) => return,
             Setting::CopyInfo => return self.copy_info(),
+            Setting::ErrorLog => return self.open_error_log(),
+            Setting::ClearErrorLog => return self.clear_error_log(),
             Setting::Repository | Setting::Feedback => return self.open_project(setting),
             Setting::SponsorCheck => return self.check_sponsor(),
             Setting::SponsorCopyUserId => return self.copy_sponsor_user_id(),
@@ -1247,6 +1262,7 @@ impl Editor {
             Setting::LocalHistory => return self.rail.open_history(),
             Setting::OfflineMedia => return self.rail.select(Primary::Downloads),
             Setting::Reset => return self.ask(Confirm::Reset),
+            Setting::ClearAllData => return self.ask(Confirm::ClearAllData),
             Setting::Import | Setting::Export => return self.document(setting),
             Setting::WebCheck | Setting::WebUpload | Setting::WebRestore => {
                 return self.transfer(setting);
@@ -1378,6 +1394,7 @@ impl Editor {
                 Overlay::Navigation => self.navigation_key(key),
                 Overlay::Feed => self.feed.key(key, || self.close_overlay()),
                 Overlay::Rules => self.rules.key(key),
+                Overlay::ErrorLog => self.error_log_key(key),
                 Overlay::Picker(setting) => {
                     if key == "back" {
                         self.close_overlay();
@@ -1604,6 +1621,7 @@ mod tests {
             Overlay::Search,
             Overlay::Rules,
             Overlay::Feed,
+            Overlay::ErrorLog,
         ];
         for overlay in managed {
             assert!(!overlay.delegates_events(), "{overlay:?}");

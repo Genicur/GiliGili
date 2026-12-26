@@ -88,6 +88,7 @@ impl Editor {
         self.category.set(cat);
         self.cdn.clear();
         self.network.enter(self.shell, cat);
+        self.diagnostics.enter(self.shell, cat);
         self.message.set(String::new());
         if let Some(first) = cat
             .items(self.shell.policy_untracked().experience)

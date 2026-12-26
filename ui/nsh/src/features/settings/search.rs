@@ -31,7 +31,13 @@ impl Hit {
             Setting::More(Detail::Blacklist) => "本机 仅在搜索中屏蔽 平台 黑名单 UID UP 主",
             Setting::AddBlock(_) => "添加 UID 用户",
             Setting::More(Detail::Cloud) => "哔哩哔哩 B站 弹幕屏蔽 同步 云端",
-            Setting::More(Detail::Diagnostics) => "关于 系统 环境 设备 版本 解码器",
+            Setting::More(Detail::Diagnostics) => {
+                "关于 系统 环境 设备 版本 解码器 运行日志 错误日志"
+            }
+            Setting::ErrorLog | Setting::ClearErrorLog => {
+                "运行日志 错误日志 诊断 排查 查看 复制 清理"
+            }
+            Setting::ClearAllData => "清除全部数据 重置全部 清空 账号 历史 偏好 壁纸 字体 离线下载",
             Setting::Feedback | Setting::Repository => "GitHub 项目主页 仓库 问题反馈",
             Setting::Proxy => "SOCKS5 SOCKS5H HTTP 直连",
             Setting::More(Detail::Cdn) => "播放线路 CDN 网络 速度 节点 延迟 速率",

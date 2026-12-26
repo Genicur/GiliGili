@@ -29,23 +29,37 @@ static ROTATE_ID: AtomicU64 = AtomicU64::new(1);
 static ROTATE_CALLS: Mutex<Option<HashMap<u64, HostCall>>> = Mutex::new(None);
 static PIP_ID: AtomicU64 = AtomicU64::new(1);
 static PIP_CALLS: Mutex<Option<HashMap<u64, HostCall>>> = Mutex::new(None);
+static CLEAR_ID: AtomicU64 = AtomicU64::new(1);
+static CLEAR_CALLS: Mutex<Option<HashMap<u64, HostCall>>> = Mutex::new(None);
 
 struct Log;
 impl log::Log for Log {
     fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
-        matches!(
-            metadata.target(),
-            "ui_nsh::features::player::session"
-                | "ui_nsh::features::player::layers"
-                | "ui_nsh::features::detail"
-                | "ui_nsh::features::feed"
-                | "ui_nsh::features::live"
-        )
+        metadata.level() <= log::Level::Warn
+            || matches!(
+                metadata.target(),
+                "ui_nsh::features::player::session"
+                    | "ui_nsh::features::player::layers"
+                    | "ui_nsh::features::detail"
+                    | "ui_nsh::features::feed"
+                    | "ui_nsh::features::live"
+            )
     }
     fn log(&self, record: &log::Record<'_>) {
-        if self.enabled(record.metadata()) {
-            eprintln!("[giligili] {}", record.args());
+        if !self.enabled(record.metadata()) {
+            return;
         }
+        let message = record.args().to_string();
+        if record.level() <= log::Level::Warn {
+            storage::error_log::record(
+                &format!("[{}] {}", record.level(), record.target()),
+                &message,
+            );
+        }
+        eprintln!(
+            "[giligili] {}",
+            storage::error_log::sanitize_detail(&message)
+        );
     }
     fn flush(&self) {}
 }
@@ -76,8 +90,13 @@ pub unsafe extern "C" fn giligili_install(
         return ptr::null_mut();
     }
     let _ = storage::set_roots(files.join("giligili"), cache.join("giligili"));
+    storage::error_log::install_panic_hook();
+    if let Err(error) = storage::reset::run_pending() {
+        storage::error_log::record("应用数据重置未完成", &error);
+    }
     if log::set_logger(&Log).is_ok() {
         log::set_max_level(log::LevelFilter::Info);
+        storage::error_log::mark_logger_persisting();
     }
     let mut options = SurfaceOptions::default();
     options.support_dir = Some(cache.join("giligili").join("runtime"));
@@ -206,6 +225,27 @@ pub unsafe extern "C" fn giligili_install(
         }
         unsafe { giligili_pip_request(id, parent_id, active) };
     });
+    let clear_files = files.clone();
+    let clear_cache = cache.clone();
+    host.handle("giligili.clearAppData", move |call| {
+        let Ok(files_c) = std::ffi::CString::new(clear_files.to_string_lossy().as_bytes()) else {
+            call.resolve(Value::Bool(false));
+            return;
+        };
+        let Ok(cache_c) = std::ffi::CString::new(clear_cache.to_string_lossy().as_bytes()) else {
+            call.resolve(Value::Bool(false));
+            return;
+        };
+        let id = CLEAR_ID.fetch_add(1, Ordering::Relaxed);
+        {
+            let mut pending = CLEAR_CALLS.lock().unwrap_or_else(|e| e.into_inner());
+            pending.get_or_insert_with(HashMap::new).insert(id, call);
+        }
+        unsafe extern "C" {
+            fn giligili_clear_app_data(id: u64, files: *const c_char, cache: *const c_char);
+        }
+        unsafe { giligili_clear_app_data(id, files_c.as_ptr(), cache_c.as_ptr()) };
+    });
     host.handle("giligili.finish", |call| call.resolve(Value::Null));
     view.set_ui_scale(UI_SCALE as f32);
     view.set_font_scale(Some(1.0));
@@ -227,6 +267,7 @@ pub unsafe extern "C" fn giligili_install(
             "giligili.finish",
             "giligili.secure",
             "giligili.exportSettings",
+            "giligili.clearAppData",
             "giligili.canBack"
         ],
         "picker": true,
@@ -265,6 +306,18 @@ pub unsafe extern "C" fn giligili_pip_mode(host: *mut AppView, active: bool) {
     }
     let view = unsafe { &*host };
     let _ = view.host().send("giligili.pipMode", Value::Bool(active));
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn giligili_clear_app_data_result(request: u64, ok: bool) {
+    let call = CLEAR_CALLS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_mut()
+        .and_then(|pending| pending.remove(&request));
+    if let Some(call) = call {
+        call.resolve(Value::Bool(ok));
+    }
 }
 
 #[unsafe(no_mangle)]
