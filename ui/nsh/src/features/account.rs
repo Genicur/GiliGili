@@ -2,6 +2,7 @@ mod login;
 
 use login::Form;
 use std::{
+    collections::HashMap,
     num::NonZeroU64,
     time::{Duration, Instant},
 };
@@ -142,6 +143,8 @@ struct AccountPage<C: Fn() + Copy + 'static> {
     focus: Signal<usize>,
     message: Signal<String>,
     reading: Signal<bool>,
+    session_health: Stored<HashMap<NonZeroU64, String>>,
+    check_request: Task,
     form: Form,
     image: Signal<Option<Matrix>>,
     flow: Stored<Option<QrLogin>>,
@@ -188,6 +191,8 @@ pub(super) fn scoped_page(
         focus: signal(2),
         message: signal(String::new()),
         reading: signal(true),
+        session_health: stored(HashMap::new()),
+        check_request: Task::new(),
         image: signal_with(None, SignalEquals::Never),
         flow: stored(None),
         foreground: stored(None),
@@ -481,7 +486,7 @@ impl<C: Fn() + Copy + 'static> AccountPage<C> {
                 if self.rail.key("back", false) {
                     return;
                 }
-                if self.shell.family == UiFamily::LargeScreen && remove.is_some() {
+                if remove.is_some() {
                     self.mode.set(AccountMode::Directory { remove: None });
                     self.rebuild();
                     return;
@@ -524,7 +529,12 @@ impl<C: Fn() + Copy + 'static> AccountPage<C> {
                 .map(|s| {
                     s.accounts
                         .iter()
-                        .map(|p| Profile::new(p.mid, p.name.clone()))
+                        .map(|p| {
+                            let status = self
+                                .session_health
+                                .with(|health| health.get(&p.mid).cloned());
+                            Profile::new(p.mid, p.name.clone()).with_status(status)
+                        })
                         .collect()
                 })
                 .unwrap_or_default();
@@ -612,24 +622,110 @@ impl<C: Fn() + Copy + 'static> AccountPage<C> {
                         .map_err(account_error)
                 });
             }
+            Command::CheckSession(mid) => self.check_session(mid),
             Command::Remove(mid) => {
                 self.stop_qr();
                 self.mode.set(AccountMode::Directory { remove: Some(mid) });
                 self.rebuild();
             }
-            Command::ConfirmRemove(mid) => {
-                self.write(move |app| account::forget_local(app, mid).map_err(account_error))
+            Command::ConfirmLocalRemove(mid) => {
+                self.session_health.with(|health| {
+                    health.remove(&mid);
+                });
+                self.write_with(
+                    "正在移除本机凭据…",
+                    "已移除本机凭据。",
+                    move |app| account::forget_local(app, mid).map_err(account_error),
+                );
+            }
+            Command::ConfirmCloudLogout(mid) => {
+                self.logout_cloud(mid);
             }
         }
+    }
+
+    fn check_session(self, mid: NonZeroU64) {
+        self.session_health.with(|health| {
+            health.insert(mid, "正在检查会话…".into());
+        });
+        self.message.set("正在检查登录会话…".into());
+        self.rebuild();
+        self.shell.load(
+            self.check_request,
+            Priority::Interactive,
+            move |app| account::recheck_session(app, mid).map_err(account_error),
+            move |result| {
+                let status = match result {
+                    Ok(checked) => format!("登录会话有效（{}）", checked.name),
+                    Err(error) => format!("会话检查失败：{}", message(&error)),
+                };
+                self.session_health.with(|health| {
+                    health.insert(mid, status.clone());
+                });
+                self.message.set(status);
+                self.rebuild();
+            },
+        );
+    }
+
+    fn logout_cloud(self, mid: NonZeroU64) {
+        self.stop_qr();
+        self.mode.set(AccountMode::Saving);
+        self.message.set("正在同步云端登出…".into());
+        let client = self.shell.client.get();
+        Owner::detached().run(|| {
+            spawn(async move {
+                let result = client
+                    .write(move |app| account::logout_cloud(app, mid))
+                    .await;
+                if let Some(epoch) = self.shell.identity_epoch.try_get() {
+                    self.shell.identity_epoch.try_set(epoch.wrapping_add(1));
+                }
+                if self.owner.is_live() {
+                    self.mode.set(AccountMode::Directory { remove: None });
+                    match &result {
+                        Ok(true) => {
+                            self.session_health.with(|health| {
+                                health.remove(&mid);
+                            });
+                            self.message.set("已同步云端登出并移除本机凭据。".into());
+                        }
+                        Ok(false) => {
+                            self.session_health.with(|health| {
+                                health.remove(&mid);
+                            });
+                            self.message.set("之前的登录会话已退出。".into());
+                        }
+                        Err(error) => {
+                            let text = message(error);
+                            self.session_health.with(|health| {
+                                health.insert(mid, format!("云端登出失败：{text}"));
+                            });
+                            self.message.set(text);
+                        }
+                    }
+                    self.reload();
+                }
+            });
+        });
     }
 
     fn write(
         self,
         write: impl FnOnce(&app_core::Application) -> Result<(), RequestError> + Send + 'static,
     ) {
+        self.write_with("正在保存账号选择…", "账号选择已保存。", write);
+    }
+
+    fn write_with(
+        self,
+        pending: &'static str,
+        done: &'static str,
+        write: impl FnOnce(&app_core::Application) -> Result<(), RequestError> + Send + 'static,
+    ) {
         self.stop_qr();
         self.mode.set(AccountMode::Saving);
-        self.message.set("正在保存账号选择…".into());
+        self.message.set(pending.into());
         let client = self.shell.client.get();
         Owner::detached().run(|| {
             spawn(async move {
@@ -639,11 +735,8 @@ impl<C: Fn() + Copy + 'static> AccountPage<C> {
                 }
                 if self.owner.is_live() {
                     self.mode.set(AccountMode::Directory { remove: None });
-                    self.message.set(
-                        result
-                            .as_ref()
-                            .map_or_else(message, |_| "账号选择已保存。".into()),
-                    );
+                    self.message
+                        .set(result.as_ref().map_or_else(message, |_| done.into()));
                     self.reload();
                 }
             });

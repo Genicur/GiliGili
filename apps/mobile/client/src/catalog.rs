@@ -2,7 +2,7 @@ pub mod channels;
 mod clip;
 pub mod engagement;
 pub use clip::Clip;
-mod feed;
+pub mod feed;
 mod local_history;
 pub(crate) use feed::home_page;
 pub use local_history::{HistoryChanges, history, history_changes};
@@ -254,10 +254,7 @@ impl Card {
                 part: None,
                 start: None,
             }),
-            CardTarget::Season(url) => Target::series_at(
-                SeasonLink::from_url(&url).filter(|link| !link.is_course())?,
-                &url,
-            )?,
+            CardTarget::Season(url) => Target::series_at(SeasonLink::from_url(&url)?, &url)?,
             CardTarget::Dynamic(url) => {
                 Target::Reading(crate::article::Source::from_url(&url)?.as_post())
             }
@@ -623,6 +620,11 @@ impl Detail {
             .is_some_and(|series| series.info.kind == app_core::pgc::SeasonKind::Anime)
     }
 
+    pub fn is_course(&self) -> bool {
+        self.series()
+            .is_some_and(|series| series.info.kind == app_core::pgc::SeasonKind::Course)
+    }
+
     pub(crate) fn stream_catalog(
         &self,
         app: &Application,
@@ -750,7 +752,7 @@ fn season_detail(
     remember: bool,
 ) -> Result<Detail, RequestError> {
     let episode = match target {
-        SeasonLink::Episode(id) => series::episode(&info, id)?,
+        SeasonLink::Episode(id) | SeasonLink::Lesson(id) => series::episode(&info, id)?,
         _ => series::selected(&info)
             .ok_or_else(|| RequestError::Unavailable("作品暂无可选分集。".into()))?,
     };
@@ -773,6 +775,16 @@ fn season_detail(
         order,
     }));
     Detail::online(app, content, video, requested, remember, false)
+}
+
+pub fn online_total(
+    app: &Application,
+    bvid: &app_core::links::Bvid,
+    cid: NonZeroU64,
+) -> Result<String, RequestError> {
+    let account = app.playback_account()?;
+    app.video_actions()
+        .video_online_total(bvid, cid, account.cookie.as_ref())
 }
 
 pub fn related(
@@ -1240,5 +1252,73 @@ mod tests {
         assert!(switch_audio(&catalog, stale_video, Some(0)).is_err());
         assert!(switch_audio(&catalog, valid, Some(usize::MAX)).is_err());
         assert!(switch_video(&catalog, stale_audio, 64, Some(Codec::Avc), &[Codec::Avc]).is_err());
+    }
+
+    #[test]
+    fn course_cards_and_details_use_lesson_identity_and_share_links() -> Result<(), &'static str> {
+        let url =
+            url::Url::parse("https://www.bilibili.com/cheese/play/ep123").map_err(|_| "url")?;
+        let lesson = NonZeroU64::new(123).ok_or("lesson")?;
+        let course = NonZeroU64::new(9).ok_or("course")?;
+        let card = Card::feed(app_core::feed::Card {
+            target: CardTarget::Season(url),
+            title: "Rust 实战课".into(),
+            cover: None,
+            owner: "讲师".into(),
+            owner_id: None,
+            aid: None,
+            cid: None,
+            duration: None,
+            views: None,
+            danmaku: None,
+            likes: None,
+            published: None,
+            categories: vec![],
+            reason: None,
+            badge: Some("课堂".into()),
+            followed: false,
+            app_feedback: None,
+        })
+        .ok_or("course card")?;
+        assert_eq!(card.target, Target::Series(SeasonLink::Lesson(lesson)));
+
+        let mut detail = fixture_detail();
+        detail.content = Content::Series(Box::new(Series {
+            info: Season {
+                id: course,
+                kind: app_core::pgc::SeasonKind::Course,
+                category: None,
+                media_id: None,
+                title: "Rust 实战课".into(),
+                subtitle: None,
+                description: String::new(),
+                cover: None,
+                areas: vec![],
+                styles: vec![],
+                rating: None,
+                stats: Default::default(),
+                update: None,
+                published: None,
+                seasons: vec![],
+                sections: vec![],
+                selected: None,
+                viewing: Default::default(),
+                resume: None,
+                owner: None,
+            },
+            selected: lesson,
+            order: vec![],
+        }));
+        assert!(detail.is_course());
+        assert_eq!(
+            detail.share_address(NonZeroU32::MIN, None).as_deref(),
+            Some("https://www.bilibili.com/cheese/play/ep123")
+        );
+        assert!(
+            detail
+                .share_address(NonZeroU32::MIN, Some(Duration::from_secs(10)))
+                .is_none()
+        );
+        Ok(())
     }
 }

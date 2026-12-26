@@ -3,7 +3,7 @@ use crate::kit::focus::focus_chrome;
 #[cfg(test)]
 use actions::Caption;
 use actions::{Button, Panel};
-use widgets::{statistics, title_row};
+use widgets::{statistics_with_online, title_row};
 
 pub(super) const TABS: [Tab; 2] = [Tab::About, Tab::Comments];
 
@@ -92,6 +92,31 @@ impl Details {
         .collect()
     }
 
+    fn phone_actions(self) -> Vec<Button> {
+        let data = self.data.get();
+        if data.is_upload() {
+            return ACTIONS.to_vec();
+        }
+        if data.is_course() {
+            return vec![Button::Share];
+        }
+        if let Some(series) = data.series() {
+            let mut list = vec![Button::Subscribe];
+            if series.info.media_id.is_some() {
+                list.push(Button::Reviews);
+            }
+            if self.can_download() {
+                list.push(Button::Download);
+            }
+            list.push(Button::Share);
+            return list;
+        }
+        ACTIONS
+            .into_iter()
+            .filter(|b| matches!(b, Button::Download | Button::Share))
+            .collect()
+    }
+
     fn overview_items(self, panel: Panel) -> Vec<Item> {
         let mut items = Vec::new();
         if self.author().is_some() {
@@ -104,14 +129,7 @@ impl Details {
             items.push(Item::Button(Button::More));
         }
         items.push(Item::Title);
-        items.extend(
-            ACTIONS
-                .into_iter()
-                .filter(|b| {
-                    self.data.get().is_upload() || matches!(b, Button::Download | Button::Share)
-                })
-                .map(Item::Button),
-        );
+        items.extend(self.phone_actions().into_iter().map(Item::Button));
         if self.about_expanded.get() && !self.data.get().description.choices.is_empty() {
             items.push(Item::Links)
         }
@@ -316,7 +334,7 @@ impl Details {
                 .child(self.bvid(v.bvid.to_string(), 12.))
                 .children(
                     (!v.description.trim().is_empty())
-                        .then(|| self.links.prose(&data.description, 14.)),
+                        .then(|| self.description_body(&data.description, 14.)),
                 )
                 .children((!data.description.choices.is_empty()).then(|| {
                     view()
@@ -440,7 +458,11 @@ impl Details {
                             tokens::radius::SM,
                         )),
                     )
-                    .child(statistics(line, v.warning.clone()))
+                    .child(statistics_with_online(
+                        line,
+                        Some(self.online_viewers),
+                        v.warning.clone(),
+                    ))
                     .child(if sidebar { description.take() } else { None })
                     .child(
                         view()
@@ -448,12 +470,8 @@ impl Details {
                             .flex_row()
                             .items_center()
                             .children(
-                                ACTIONS
+                                self.phone_actions()
                                     .into_iter()
-                                    .filter(|button| {
-                                        data.is_upload()
-                                            || matches!(button, Button::Download | Button::Share)
-                                    })
                                     .map(|button| self.action_button(panel, button)),
                             ),
                     )
@@ -524,7 +542,27 @@ impl Details {
         let base = widgets::reaction(
             button,
             move || panel.active(button),
-            move || panel.adjusted_count(button, self.data.get().video.stats.as_ref()),
+            move || match button {
+                Button::Subscribe => {
+                    let kind = if self.data.get().is_anime() {
+                        "追番"
+                    } else {
+                        "追剧"
+                    };
+                    if panel.active(Button::Subscribe) {
+                        format!("已{kind}")
+                    } else {
+                        kind.into()
+                    }
+                }
+                Button::Reviews => self
+                    .data
+                    .get()
+                    .series()
+                    .and_then(|s| s.info.rating)
+                    .map_or_else(|| "评价".into(), |r| format!("{:.1} 评价", r.score)),
+                _ => panel.adjusted_count(button, self.data.get().video.stats.as_ref()),
+            },
             self.tablet_upload(),
         )
         .on_press(move || {

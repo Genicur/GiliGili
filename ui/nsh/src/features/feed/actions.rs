@@ -1,13 +1,18 @@
 use super::*;
 use crate::picker::{Choice, Picker};
 use app_core::VideoCard;
-use mobile_client::catalog::engagement;
+use mobile_client::catalog::{
+    engagement,
+    feed::{self as feed_api, FeedbackReceipt, FeedbackTarget},
+};
 use nsh_core::element::{ClipboardWrite, set_clipboard_text};
 use std::num::NonZeroU64;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Action {
     Author,
+    NotInterested,
+    FeedbackReason(usize),
     Hide,
     Queue,
     WithoutProgress,
@@ -31,6 +36,7 @@ struct Menu {
     source: Stored<Rc<Card>>,
     request: Task,
     options: Stored<Vec<Action>>,
+    reasons: Stored<Vec<(String, FeedbackTarget)>>,
     confirm: Stored<Option<usize>>,
     busy: Stored<bool>,
     later: Stored<Option<Action>>,
@@ -48,13 +54,54 @@ impl Browser {
         {
             self.ask_remove(i);
         } else if self.rows.with(|r| {
-            r.items
-                .get(i)
-                .is_some_and(|c| matches!(c.target, Target::Online(_)))
+            r.items.get(i).is_some_and(|c| {
+                matches!(c.target, Target::Online(_))
+                    && !self
+                        .dismissed
+                        .with_untracked(|map| map.contains_key(&c.target.key()))
+            })
         }) {
             self.focus.set(Focus::Card(i));
             self.sheet.set(Some(Sheet::Card(i)));
         }
+    }
+
+    pub(super) fn dismiss_recommendation(self, key: String, receipt: Option<FeedbackReceipt>) {
+        self.dismissed.update(|map| {
+            map.insert(key, receipt);
+        });
+    }
+
+    pub(super) fn undo_dismiss(self, key: String) {
+        let Some(receipt) = self.dismissed.with_untracked(|map| map.get(&key).cloned()) else {
+            return;
+        };
+        let Some(receipt) = receipt else {
+            self.dismissed.update(|map| {
+                map.remove(&key);
+            });
+            self.notify("已恢复推荐");
+            return;
+        };
+        let client = self.shell.client.get();
+        let owner = self.shell.owner;
+        self.undo_request.start(async move {
+            let result = client
+                .write(move |app| feed_api::undo_feedback(app, &receipt))
+                .await;
+            if !owner.is_live() {
+                return;
+            }
+            match result {
+                Ok(()) => {
+                    self.dismissed.update(|map| {
+                        map.remove(&key);
+                    });
+                    self.notify("已撤销反馈");
+                }
+                Err(error) => self.notify(error.to_string()),
+            }
+        });
     }
 
     pub(super) fn copy(self, value: String) {
@@ -95,6 +142,7 @@ pub(super) fn card_menu(b: Browser, source: Rc<Card>, card: VideoCard) -> View {
         card: stored(card),
         source: stored(source),
         options: stored(Vec::new()),
+        reasons: stored(Vec::new()),
         confirm: stored(None),
         request: Task::new(),
         busy: stored(false),
@@ -196,6 +244,26 @@ impl Menu {
         if card.owner_id.is_some() && self.browser.route.with_untracked(Browse::filters_creators) {
             rows.push((Action::Hide, Choice::new("屏蔽这位 UP 主", "仅本机", false)));
         }
+        if !self.browser.shell.policy_untracked().is_tv()
+            && self.browser.route.with_untracked(Browse::tab) == Some(Home::Recommended)
+            && !matches!(
+                self.browser.sheet.get_untracked(),
+                Some(Sheet::MineCard(..))
+            )
+        {
+            let detail = if feed_api::card_feedback(&self.source.get())
+                .app
+                .is_some_and(|menu| !menu.reasons.is_empty())
+            {
+                "选择减少推荐原因"
+            } else {
+                "减少此类推荐"
+            };
+            rows.push((
+                Action::NotInterested,
+                Choice::new("不感兴趣", detail, false),
+            ));
+        }
         if self
             .browser
             .shell
@@ -261,6 +329,12 @@ impl Menu {
                     ],
                     0,
                 );
+            }
+            Action::NotInterested => self.choose_not_interested(i),
+            Action::FeedbackReason(idx) => {
+                if let Some((_, target)) = self.reasons.with(|list| list.get(idx).cloned()) {
+                    self.submit_not_interested(Some(target));
+                }
             }
             Action::Login => b.sheet.set(Some(Sheet::Account)),
             Action::Later(uid) => self.later(uid, false),
@@ -351,6 +425,76 @@ impl Menu {
             }));
         });
     }
+    fn choose_not_interested(self, menu_index: usize) {
+        let meta = feed_api::card_feedback(&self.source.get());
+        if let Some(app_menu) = meta.app
+            && !app_menu.reasons.is_empty()
+        {
+            let entries: Vec<_> = app_menu
+                .reasons
+                .iter()
+                .cloned()
+                .map(|reason| {
+                    let label = reason.label.clone();
+                    (label, FeedbackTarget::App(app_menu.clone(), reason))
+                })
+                .collect();
+            let rows: Vec<_> = entries
+                .iter()
+                .enumerate()
+                .map(|(idx, (label, _))| {
+                    (
+                        Action::FeedbackReason(idx),
+                        Choice::new(label.clone(), "", false),
+                    )
+                })
+                .collect();
+            self.reasons.replace(entries);
+            self.confirm.replace(Some(menu_index));
+            self.set("选择不感兴趣的原因", rows, 0);
+            return;
+        }
+        self.submit_not_interested(meta.aid.map(FeedbackTarget::WebDislike));
+    }
+
+    fn submit_not_interested(self, target: Option<FeedbackTarget>) {
+        let shell = self.browser.shell;
+        if shell.identity_epoch.get_untracked() != self.epoch {
+            self.finish(Err(RequestError::Unavailable(
+                "账号已切换，请重新选择".into(),
+            )));
+            return;
+        }
+        let key = self.source.with(|card| card.target.key());
+        let Some(target) = target else {
+            self.browser.dismiss_recommendation(key, None);
+            self.finish(Ok("已减少类似推荐"));
+            return;
+        };
+        let allow_local_fallback = matches!(target, FeedbackTarget::WebDislike(_));
+        self.busy.replace(true);
+        let client = shell.client.get();
+        self.request.start(async move {
+            let result = client
+                .write(move |app| feed_api::submit_feedback(app, &target))
+                .await;
+            if shell.identity_epoch.get_untracked() != self.epoch {
+                return;
+            }
+            match result {
+                Ok(receipt) => {
+                    self.browser.dismiss_recommendation(key, Some(receipt));
+                    self.finish(Ok("已减少类似推荐"));
+                }
+                Err(RequestError::SignIn(_)) if allow_local_fallback => {
+                    self.browser.dismiss_recommendation(key, None);
+                    self.finish(Ok("已减少类似推荐"));
+                }
+                Err(error) => self.finish(Err(error)),
+            }
+        });
+    }
+
     fn hide(self) {
         let b = self.browser;
         let card = self.card.get();
@@ -635,6 +779,77 @@ mod tests {
         assert!(tv_ui.screen().id("id:watch-later-remove-0").is_err());
         tv_ui.long_press("id:video-card-0")?;
         tv_ui.wait_for("text:移出稍后再看")?;
+        Ok(())
+    }
+
+    #[test]
+    fn recommendation_dislike_offers_app_reasons_and_inline_undo_on_phone_and_tablet()
+    -> Result<(), String> {
+        use app_core::feed::{AppFeedback, FeedbackKind, FeedbackReason};
+
+        let first_link = catalog::direct(LINK).ok_or("first link")?;
+        let first_key = Target::Online(first_link).key();
+        let aid = NonZeroU64::new(170001).ok_or("aid")?;
+        let second_reason = NonZeroU64::new(2).ok_or("reason id")?;
+        feed_api::remember_feedback(
+            first_key,
+            feed_api::CardFeedback {
+                app: Some(AppFeedback {
+                    goto: "av".into(),
+                    id: aid,
+                    reasons: vec![
+                        FeedbackReason {
+                            label: "不感兴趣".into(),
+                            kind: FeedbackKind::Dislike,
+                            id: NonZeroU64::MIN,
+                            extend: None,
+                        },
+                        FeedbackReason {
+                            label: "UP 主不感兴趣".into(),
+                            kind: FeedbackKind::Dislike,
+                            id: second_reason,
+                            extend: None,
+                        },
+                    ],
+                }),
+                aid: Some(aid),
+            },
+        );
+
+        for width in [800u16, 390] {
+            let (_dir, mut ui) = open_watch_later(false, width)?;
+            ui.press("id:card-more-0")?;
+            ui.wait_for("text:不感兴趣")?;
+            ui.press("text:不感兴趣")?;
+            ui.wait_for("text:选择不感兴趣的原因")?;
+            ui.wait_for("text:UP 主不感兴趣")?;
+            ui.send_host_event("giligili.key", json!("back"))?;
+            ui.wait_for("text:播放列表")?;
+            ui.send_host_event("giligili.key", json!("back"))?;
+            ui.wait_for_gone("id:card-actions", std::time::Duration::from_secs(2))?;
+
+            ui.press("id:card-more-1")?;
+            ui.wait_for("text:不感兴趣")?;
+            ui.press("text:不感兴趣")?;
+            ui.wait_for("id:feed-dismissed-1")?;
+            assert!(ui.shows("已减少类似推荐 ·"));
+            assert!(ui.shows("撤销"));
+            assert!(ui.screen().id("id:video-card-1").is_err());
+
+            ui.press("id:feed-undo-1")?;
+            ui.wait_for("id:video-card-1")?;
+            assert!(ui.screen().id("id:feed-dismissed-1").is_err());
+
+            ui.send_host_event("giligili.testWatchLaterRoute", json!(true))?;
+            ui.press("id:card-more-0")?;
+            ui.wait_for("text:移出稍后再看")?;
+            assert!(!ui.shows("不感兴趣"));
+        }
+
+        let (_dir, mut tv_ui) = open_watch_later(true, 1280)?;
+        tv_ui.long_press("id:video-card-0")?;
+        tv_ui.wait_for("text:播放列表")?;
+        assert!(!tv_ui.shows("不感兴趣"));
         Ok(())
     }
 }

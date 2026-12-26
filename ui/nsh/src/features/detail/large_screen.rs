@@ -350,15 +350,27 @@ impl Details {
                     .child(author)
                     .child(actions),
             )
-            .child(when(move || !compact() && has_stats, {
+            .child(when(
+                move || !compact() && (has_stats || self.online_viewers.get().is_some()),
                 move || {
-                    text(stats.clone())
-                        .test_id("detail-stats-line")
-                        .text_size(px(scale.meta))
-                        .text_color(tokens::MUTED)
-                        .number_of_lines(1)
-                }
-            }))
+                    let stats = stats.clone();
+                    text(move || {
+                        let online = self
+                            .online_viewers
+                            .get()
+                            .map(|count| format!("{count} 人正在看"));
+                        match (stats.is_empty(), online) {
+                            (false, Some(viewers)) => format!("{stats}  ·  {viewers}"),
+                            (true, Some(viewers)) => viewers,
+                            _ => stats.clone(),
+                        }
+                    })
+                    .test_id("detail-stats-line")
+                    .text_size(px(scale.meta))
+                    .text_color(tokens::MUTED)
+                    .number_of_lines(1)
+                },
+            ))
             .child((!preview.is_empty()).then(|| {
                 when(
                     move || g.get().summary_h >= 190.,
@@ -434,11 +446,17 @@ impl Details {
             }))
             .child(widgets::metadata(
                 move || {
-                    if multi {
-                        format!("{metadata}  ·  第 {} P", self.player.part.get())
-                    } else {
-                        metadata.clone()
+                    let mut parts = Vec::with_capacity(3);
+                    if !metadata.is_empty() {
+                        parts.push(metadata.clone());
                     }
+                    if let Some(count) = self.online_viewers.get() {
+                        parts.push(format!("{count} 人正在看"));
+                    }
+                    if multi {
+                        parts.push(format!("第 {} P", self.player.part.get()));
+                    }
+                    parts.join("  ·  ")
                 },
                 warning,
                 scale.meta,
@@ -574,9 +592,45 @@ impl Details {
         )
     }
 
+    fn wide_byline(self) -> View {
+        let scale = TypeScale::for_distance(self.shell.ui_ctx.get_untracked().distance);
+        self.byline().child(when(
+            move || self.about_expanded.get(),
+            move || {
+                let current = self.data.get();
+                view()
+                    .test_id("detail-inline-description")
+                    .w_full()
+                    .gap(px(6.))
+                    .py(px(8.))
+                    .child(
+                        text(move || self.player.display_title())
+                            .text_size(px(scale.section))
+                            .text_color(tokens::INK),
+                    )
+                    .child(self.bvid(current.video.bvid.to_string(), scale.meta))
+                    .child(self.description_body(&current.description, scale.body))
+                    .child(self.credits(&current, scale.body))
+                    .child(
+                        current
+                            .video
+                            .stats
+                            .as_ref()
+                            .and_then(|v| v.shares)
+                            .map(|n| {
+                                label(
+                                    format!("分享 {}", ui_model::format::grouped_count(n)),
+                                    scale.meta,
+                                    tokens::MUTED,
+                                )
+                            }),
+                    )
+            },
+        ))
+    }
+
     fn wide_summary(self) -> View {
         let ctx = self.shell.ui_ctx;
-        let scale = TypeScale::for_distance(ctx.get_untracked().distance);
         let titlebar = self.titlebar();
         let chrome = view()
             .absolute()
@@ -594,49 +648,53 @@ impl Details {
         if self.tablet_upload() {
             return chrome;
         }
-        let byline = self.byline().child(when(
-            move || self.about_expanded.get(),
-            move || {
-                let current = self.data.get();
-                view()
-                    .test_id("detail-inline-description")
-                    .w_full()
-                    .gap(px(6.))
-                    .py(px(8.))
-                    .child(
-                        text(move || self.player.display_title())
-                            .text_size(px(scale.section))
-                            .text_color(tokens::INK),
-                    )
-                    .child(self.bvid(current.video.bvid.to_string(), scale.meta))
-                    .child(self.links.prose(&current.description, scale.body))
-                    .child(self.credits(&current, scale.body))
-                    .child(
-                        current
-                            .video
-                            .stats
-                            .as_ref()
-                            .and_then(|v| v.shares)
-                            .map(|n| {
-                                label(
-                                    format!("分享 {}", ui_model::format::grouped_count(n)),
-                                    scale.meta,
-                                    tokens::MUTED,
-                                )
-                            }),
-                    )
-            },
-        ));
         let summary =
             self.summary_frame()
                 .child(if !self.tablet_upload() && self.comments_enabled() {
-                    view().flex_1().items_center().child(
-                        view()
-                            .flex_1()
-                            .w_full()
-                            .max_w(move || px(ctx.get().comment_width()))
-                            .child(self.main_conversation(byline)),
-                    )
+                    if self.data.get().is_course() {
+                        view().flex_1().items_center().child(
+                            view()
+                                .flex_1()
+                                .w_full()
+                                .max_w(move || px(ctx.get().comment_width()))
+                                .child(
+                                    when(self.course_comments_opened, move || {
+                                        self.main_conversation(self.wide_byline())
+                                    })
+                                    .otherwise(move || {
+                                        scroll()
+                                            .element_ref(&self.main_comments)
+                                            .flex_1()
+                                            .child(self.wide_byline())
+                                            .child(
+                                                view().pt(px(12.)).flex_row().child(
+                                                    action_pill(
+                                                        ctx,
+                                                        CHAT,
+                                                        "加载课程评论",
+                                                        || false,
+                                                        || false,
+                                                        move || {
+                                                            self.shell.note_touch_input();
+                                                            self.course_comments_opened.set(true);
+                                                            self.discussion.show();
+                                                        },
+                                                    )
+                                                    .test_id("course-load-comments"),
+                                                ),
+                                            )
+                                    }),
+                                ),
+                        )
+                    } else {
+                        view().flex_1().items_center().child(
+                            view()
+                                .flex_1()
+                                .w_full()
+                                .max_w(move || px(ctx.get().comment_width()))
+                                .child(self.main_conversation(self.wide_byline())),
+                        )
+                    }
                 } else {
                     view().flex_1().child(
                         scroll()
@@ -648,7 +706,7 @@ impl Details {
                             .on_scroll(move |e: &ScrollEvent| {
                                 self.main_offset.replace(e.offset.y.0);
                             })
-                            .child(byline),
+                            .child(self.wide_byline()),
                     )
                 });
         chrome.child(summary)

@@ -29,7 +29,7 @@ mod social;
 mod social_card;
 
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     rc::Rc,
 };
 
@@ -483,6 +483,8 @@ pub(in crate::features) struct Browser {
     restore: Task,
     history: history::Manager,
     watch_later_removing: Signal<HashSet<String>>,
+    dismissed: Signal<HashMap<String, Option<mobile_client::catalog::feed::FeedbackReceipt>>>,
+    undo_request: Task,
     confirm: confirm::Confirm,
     count: Signal<usize>,
     revision: Signal<u64>,
@@ -566,6 +568,8 @@ fn browser(shell: Shell) -> Browser {
         restore: Task::new(),
         history,
         watch_later_removing: signal(HashSet::new()),
+        dismissed: signal(HashMap::new()),
+        undo_request: Task::new(),
         confirm: confirm::Confirm::new(),
         count: signal(0),
         revision: signal(0),
@@ -1412,6 +1416,9 @@ impl Browser {
             rows.items.len()
         });
         if !append {
+            if !retain {
+                self.dismissed.update(|map| map.clear());
+            }
             self.revision.update(|n| *n += 1);
             self.list.scroll_to_offset(px(0.), false);
             self.anchor.replace(0);
@@ -1761,6 +1768,12 @@ impl Browser {
             .rows
             .with(|rows| rows.items.get(index).map(|item| item.target.clone()))
         {
+            if self
+                .dismissed
+                .with_untracked(|map| map.contains_key(&target.key()))
+            {
+                return;
+            }
             self.focus.set(Focus::Card(index));
             if matches!(target, Target::Note(_)) {
                 self.sheet.set(Some(Sheet::FavoriteNote(index)));

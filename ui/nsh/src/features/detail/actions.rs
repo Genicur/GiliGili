@@ -1,7 +1,10 @@
 use super::*;
 use crate::picker::{Choice, Picker};
 use app_core::danmaku::{Draft, SendColor, SendMode, SendSize};
-use app_core::pgc_reviews::{ReviewCursor, ReviewKind, ReviewSort};
+use app_core::pgc_reviews::{
+    OwnShortReview, ReviewCursor, ReviewKind, ReviewScore, ReviewSort, SHORT_REVIEW_LIMIT,
+    ShortReviewAction,
+};
 use app_core::{pgc::FollowStatus, video::CoinAmount};
 use mobile_client::catalog::engagement::{self, Edit, Follow, Status};
 
@@ -74,6 +77,7 @@ enum Action {
     Web(String),
     Subscribe(engagement::Subscription, FollowStatus),
     Reviews(ReviewKind, ReviewSort, Option<ReviewCursor>),
+    EditMyReview,
     ReadReview(String),
     Edit(Status, Edit),
     Author(std::num::NonZeroU64),
@@ -99,6 +103,16 @@ pub(in crate::features::detail) struct Panel {
     actions: Stored<Vec<Action>>,
     open: Signal<bool>,
     review: Signal<Option<String>>,
+    own_review: Signal<Option<OwnShortReview>>,
+    own_review_loaded: Signal<bool>,
+    review_signed_in: Signal<bool>,
+    review_editor: Signal<bool>,
+    review_score: Signal<Option<ReviewScore>>,
+    review_text: Signal<String>,
+    review_share: Signal<bool>,
+    review_notice: Signal<String>,
+    review_field: ElementRef,
+    review_context: Stored<(ReviewKind, ReviewSort)>,
     report: Signal<Option<DanmakuKey>>,
     reason: Signal<String>,
     pub(super) composing: Signal<bool>,
@@ -128,6 +142,16 @@ impl Panel {
             actions: stored(Vec::new()),
             open: signal(false),
             review: signal(None),
+            own_review: signal_with(None, SignalEquals::Never),
+            own_review_loaded: signal(false),
+            review_signed_in: signal(false),
+            review_editor: signal(false),
+            review_score: signal(None),
+            review_text: signal(String::new()),
+            review_share: signal(false),
+            review_notice: signal(String::new()),
+            review_field: element_ref(),
+            review_context: stored((ReviewKind::Short, ReviewSort::Default)),
             report: signal(None),
             reason: signal(String::new()),
             composing: signal(false),
@@ -146,6 +170,14 @@ impl Panel {
             untracked(|| {
                 self.folders.cancel();
                 self.review.set(None);
+                self.own_review.set(None);
+                self.own_review_loaded.set(false);
+                self.review_signed_in.set(false);
+                self.review_editor.set(false);
+                self.review_score.set(None);
+                self.review_text.set(String::new());
+                self.review_share.set(false);
+                self.review_notice.set(String::new());
                 self.report.set(None);
                 self.reason.set(String::new());
                 self.composing.set(false);
@@ -173,7 +205,12 @@ impl Panel {
                         },
                     );
                 }
-                if d.data.get().is_upload() || d.shell.policy_untracked().is_tablet() {
+                if d.data.get().is_upload()
+                    || d.data
+                        .get()
+                        .series()
+                        .is_some_and(|s| s.info.kind != app_core::pgc::SeasonKind::Course)
+                {
                     self.read_status(d);
                 }
             });
@@ -990,19 +1027,52 @@ impl Panel {
         let Some(media) = d.data.get().series().and_then(|s| s.info.media_id) else {
             return;
         };
+        self.review_context.replace((kind, sort));
+        let load_own = cursor.is_none() && !self.own_review_loaded.get_untracked();
         let epoch = d.shell.identity_epoch.get_untracked();
         self.busy.set(true);
         d.shell.load(
             self.folders,
             Priority::Interactive,
-            move |app| mobile_client::series::reviews(app, media, kind, sort, cursor),
+            move |app| {
+                let page = mobile_client::series::reviews(app, media, kind, sort, cursor)?;
+                let viewer = app_core::video::VideoIdentity::selected(app)?;
+                let viewer_mid = viewer.as_ref().map(|v| v.mid());
+                let own = if load_own && viewer_mid.is_some() {
+                    mobile_client::series::own_short_review(app, media)
+                        .ok()
+                        .flatten()
+                } else {
+                    None
+                };
+                Ok((page, viewer_mid, own, load_own))
+            },
             move |result| {
                 if epoch != d.shell.identity_epoch.get_untracked() {
                     return;
                 }
                 self.busy.set(false);
                 match result {
-                    Ok(page) => {
+                    Ok((page, viewer_mid, loaded_own, fetched_own)) => {
+                        self.review_signed_in.set(viewer_mid.is_some());
+                        if fetched_own {
+                            let matched = loaded_own.or_else(|| {
+                                let owner = viewer_mid?;
+                                (kind == ReviewKind::Short).then(|| {
+                                    page.items.iter().find_map(|row| {
+                                        (row.author_id == Some(owner)).then(|| {
+                                            Some(OwnShortReview {
+                                                id: row.id?,
+                                                score: row.score,
+                                                content: row.content.clone(),
+                                            })
+                                        })?
+                                    })
+                                })?
+                            });
+                            self.own_review.set(matched);
+                            self.own_review_loaded.set(true);
+                        }
                         let (name, switch, other) = match kind {
                             ReviewKind::Long => ("长评", "查看短评", ReviewKind::Short),
                             ReviewKind::Short => ("短评", "查看长评", ReviewKind::Long),
@@ -1011,7 +1081,24 @@ impl Panel {
                             ReviewSort::Default => ("默认", "按最新排序", ReviewSort::Newest),
                             ReviewSort::Newest => ("最新", "恢复默认排序", ReviewSort::Default),
                         };
+                        let own_choice = match self.own_review.get_untracked() {
+                            Some(existing) => {
+                                let score = existing.score.map_or_else(
+                                    || "未评分".to_owned(),
+                                    |s| format!("{} 星 ({} 分)", s.stars(), s.stars() * 2),
+                                );
+                                let excerpt: String = existing.content.chars().take(36).collect();
+                                let detail = if excerpt.is_empty() {
+                                    score
+                                } else {
+                                    format!("{score} · {excerpt}")
+                                };
+                                Choice::new("修改我的短评与评分", detail, true)
+                            }
+                            None => Choice::new("写短评 / 评分", "1-5 星评分并发布短评", false),
+                        };
                         let mut rows = vec![
+                            (own_choice, Action::EditMyReview),
                             (
                                 Choice::new(switch, "", false),
                                 Action::Reviews(other, sort, None),
@@ -1071,7 +1158,7 @@ impl Panel {
         match button {
             Button::More => return self.video_menu(d),
             Button::Reviews => {
-                return self.review_page(d, ReviewKind::Long, ReviewSort::Default, None);
+                return self.review_page(d, ReviewKind::Short, ReviewSort::Default, None);
             }
             Button::Subscribe => {
                 return match self.subscription.get_untracked() {
@@ -1391,6 +1478,7 @@ impl Panel {
                 });
             }
             Some(Action::Reviews(kind, sort, cursor)) => self.review_page(d, kind, sort, cursor),
+            Some(Action::EditMyReview) => self.open_review_editor(d),
             Some(Action::ReadReview(content)) => {
                 self.open.set(true);
                 self.review.set(Some(content));
@@ -1451,9 +1539,20 @@ impl Panel {
     }
 
     pub(in crate::features::detail) fn visible(self) -> bool {
-        self.open.get() || self.report.get().is_some() || self.login.get() || self.composing.get()
+        self.open.get()
+            || self.report.get().is_some()
+            || self.login.get()
+            || self.composing.get()
+            || self.review_editor.get()
     }
     pub(in crate::features::detail) fn key(self, d: Details, key: &str) -> bool {
+        if self.review_editor.get_untracked() {
+            if key == "back" {
+                self.review_editor.set(false);
+                dismiss_keyboard();
+            }
+            return true;
+        }
         if self.report.get_untracked().is_some() {
             if key == "back" {
                 self.report.set(None);
@@ -1516,6 +1615,9 @@ impl Panel {
                     )
                 },
             ))
+            .child(when(self.review_editor, move || {
+                self.review_editor_sheet(d)
+            }))
             .child(when(
                 move || self.report.get().is_some(),
                 move || {
@@ -1566,6 +1668,356 @@ impl Panel {
                         self.login.set(false)
                     }))
             }))
+    }
+
+    fn open_review_editor(self, d: Details) {
+        if !self.review_signed_in.get_untracked() {
+            self.account_needed(d);
+            return;
+        }
+        let own = self.own_review.get_untracked();
+        self.review_score
+            .set(own.as_ref().and_then(|review| review.score));
+        self.review_text
+            .set(own.as_ref().map_or_else(String::new, |r| r.content.clone()));
+        self.review_share.set(false);
+        self.review_notice.set(String::new());
+        self.review_editor.set(true);
+    }
+
+    fn submit_short_review(self, d: Details) {
+        if self.busy.get_untracked() {
+            return;
+        }
+        let Some(media) = d.data.get().series().and_then(|s| s.info.media_id) else {
+            return;
+        };
+        let Some(score) = self.review_score.get_untracked() else {
+            self.review_notice.set("请先选择 1-5 星评分。".into());
+            return;
+        };
+        let content = self.review_text.get_untracked();
+        if content.chars().count() > SHORT_REVIEW_LIMIT {
+            self.review_notice
+                .set(format!("短评不能超过 {SHORT_REVIEW_LIMIT} 个字。"));
+            return;
+        }
+        let own = self.own_review.get_untracked();
+        let edited = own.is_some();
+        let action = match own {
+            Some(existing) => ShortReviewAction::Edit(existing.id),
+            None => ShortReviewAction::Publish {
+                share_to_dynamics: self.review_share.get_untracked(),
+            },
+        };
+        let epoch = d.shell.identity_epoch.get_untracked();
+        let client = d.shell.client.get();
+        self.review_notice.set(String::new());
+        self.busy.set(true);
+        self.write.start(async move {
+            let result = client
+                .write(move |app| {
+                    mobile_client::series::submit_short_review(app, media, action, score, content)
+                })
+                .await;
+            if epoch != d.shell.identity_epoch.get_untracked() {
+                return;
+            }
+            self.busy.set(false);
+            match result {
+                Ok(saved) => {
+                    if let Some(review) = saved {
+                        self.own_review.set(Some(review));
+                        self.own_review_loaded.set(true);
+                    } else {
+                        self.own_review_loaded.set(false);
+                    }
+                    self.review_editor.set(false);
+                    dismiss_keyboard();
+                    d.player.message(if edited {
+                        "短评已更新"
+                    } else {
+                        "短评已发布"
+                    });
+                    let (_, sort) = self.review_context.get();
+                    self.review_page(d, ReviewKind::Short, sort, None);
+                }
+                Err(RequestError::SignIn(_)) => {
+                    self.review_editor.set(false);
+                    dismiss_keyboard();
+                    self.account_needed(d);
+                }
+                Err(error) => self.review_notice.set(describe(&error)),
+            }
+        });
+    }
+
+    fn review_editor_sheet(self, d: Details) -> impl IntoElement {
+        let editing = self.own_review.with_untracked(Option::is_some);
+        let title = if editing {
+            "修改我的短评"
+        } else {
+            "写短评 / 评分"
+        };
+        let hairline = move || px(1. / pixel_ratio().max(1.));
+        let focused = signal(false);
+        let body = scroll().flex_1().child(
+            view()
+                .w_full()
+                .flex_col()
+                .p(px(16.))
+                .gap(px(14.))
+                .child(
+                    view()
+                        .w_full()
+                        .flex_col()
+                        .gap(px(8.))
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    label("评分", 14., tokens::INK).font_weight(FontWeight::MEDIUM),
+                                )
+                                .child(
+                                    text(move || match self.review_score.get() {
+                                        Some(score) => {
+                                            format!(
+                                                "{} 星 · {} 分",
+                                                score.stars(),
+                                                score.stars() * 2
+                                            )
+                                        }
+                                        None => "请选择评分".to_owned(),
+                                    })
+                                    .test_id("review-score-label")
+                                    .text_size(px(13.))
+                                    .text_color(tokens::ACCENT),
+                                ),
+                        )
+                        .child(view().flex_row().items_center().gap(px(8.)).children(
+                            ReviewScore::ALL.into_iter().map(move |score| {
+                                let active = move || {
+                                    self.review_score
+                                        .get()
+                                        .is_some_and(|current| current >= score)
+                                };
+                                view()
+                                    .test_id(&format!("review-star-{}", score.stars()))
+                                    .flex_1()
+                                    .h(px(40.))
+                                    .rounded(px(tokens::radius::SM))
+                                    .items_center()
+                                    .justify_center()
+                                    .flex_row()
+                                    .gap(px(4.))
+                                    .bg(move || {
+                                        if active() {
+                                            tokens::active_fill_rgba()
+                                        } else {
+                                            tokens::RAISED.rgba()
+                                        }
+                                    })
+                                    .role(AccessibilityRole::Button)
+                                    .label(format!("{} 星", score.stars()))
+                                    .accessibility_state(move || selection(active()))
+                                    .on_press(move || {
+                                        d.shell.note_touch_input();
+                                        self.review_score.set(Some(score));
+                                        self.review_notice.set(String::new());
+                                    })
+                                    .child(icon(STAR, 16., move || {
+                                        if active() {
+                                            tokens::ACCENT.rgba()
+                                        } else {
+                                            tokens::MUTED.rgba()
+                                        }
+                                    }))
+                                    .child(
+                                        text(format!("{}", score.stars() * 2))
+                                            .text_size(px(12.))
+                                            .text_color(move || {
+                                                if active() {
+                                                    tokens::ACCENT.rgba()
+                                                } else {
+                                                    tokens::MUTED.rgba()
+                                                }
+                                            }),
+                                    )
+                            }),
+                        )),
+                )
+                .child(
+                    view()
+                        .w_full()
+                        .flex_col()
+                        .gap(px(6.))
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    label("短评内容", 14., tokens::INK)
+                                        .font_weight(FontWeight::MEDIUM),
+                                )
+                                .child(
+                                    text(move || {
+                                        format!(
+                                            "{}/{SHORT_REVIEW_LIMIT}",
+                                            self.review_text.with(|s| s.chars().count())
+                                        )
+                                    })
+                                    .test_id("review-char-count")
+                                    .text_size(px(12.))
+                                    .text_color(move || {
+                                        if self.review_text.with(|s| s.chars().count())
+                                            > SHORT_REVIEW_LIMIT
+                                        {
+                                            tokens::status::DANGER.rgba()
+                                        } else {
+                                            tokens::MUTED.rgba()
+                                        }
+                                    }),
+                                ),
+                        )
+                        .child(
+                            nsh_core::element::input()
+                                .element_ref(&self.review_field)
+                                .test_id("review-text-input")
+                                .w_full()
+                                .h(px(44.))
+                                .px(px(12.))
+                                .rounded(px(tokens::radius::SM))
+                                .bg(tokens::CHROME)
+                                .border(hairline)
+                                .border_color(move || {
+                                    if focused.get() {
+                                        tokens::ACCENT.rgba()
+                                    } else {
+                                        tokens::hairline_strong()
+                                    }
+                                })
+                                .on_focus(move || focused.set(true))
+                                .on_blur(move || focused.set(false))
+                                .text_color(tokens::INK)
+                                .text_size(px(14.))
+                                .max_length(SHORT_REVIEW_LIMIT as u32)
+                                .placeholder("写下你的短评（可选，最多 100 字）")
+                                .placeholder_color(Hsla::from(tokens::MUTED.rgba()))
+                                .return_key_type(ReturnKeyType::Done)
+                                .value(move || self.review_text.get())
+                                .on_change(move |s: &str| {
+                                    self.review_text.set(s.to_owned());
+                                    self.review_notice.set(String::new());
+                                })
+                                .on_submit(move |_: &str| self.submit_short_review(d)),
+                        ),
+                )
+                .child((!editing).then(|| {
+                    view()
+                        .test_id("review-share-toggle")
+                        .w_full()
+                        .h(px(40.))
+                        .px(px(10.))
+                        .rounded(px(tokens::radius::SM))
+                        .bg(tokens::SURFACE)
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .role(AccessibilityRole::Button)
+                        .label("同步分享到动态")
+                        .accessibility_state(move || selection(self.review_share.get()))
+                        .on_press(move || {
+                            d.shell.note_touch_input();
+                            self.review_share.update(|v| *v = !*v);
+                        })
+                        .child(label("同步分享到动态", 13., tokens::INK))
+                        .child(
+                            text(move || {
+                                if self.review_share.get() {
+                                    "开启"
+                                } else {
+                                    "关闭"
+                                }
+                            })
+                            .text_size(px(13.))
+                            .text_color(move || {
+                                if self.review_share.get() {
+                                    tokens::ACCENT.rgba()
+                                } else {
+                                    tokens::MUTED.rgba()
+                                }
+                            }),
+                        )
+                }))
+                .child(when(
+                    move || !self.review_notice.with(String::is_empty),
+                    move || {
+                        text(move || self.review_notice.get())
+                            .test_id("review-editor-notice")
+                            .text_size(px(13.))
+                            .text_color(tokens::status::DANGER)
+                    },
+                ))
+                .child(
+                    view()
+                        .test_id("review-submit")
+                        .w_full()
+                        .h(px(44.))
+                        .rounded(px(tokens::radius::SM))
+                        .items_center()
+                        .justify_center()
+                        .bg(move || {
+                            if self.review_score.get().is_some() && !self.busy.get() {
+                                tokens::ACCENT.rgba()
+                            } else {
+                                tokens::RAISED.rgba()
+                            }
+                        })
+                        .role(AccessibilityRole::Button)
+                        .label(if editing {
+                            "保存修改"
+                        } else {
+                            "发布短评"
+                        })
+                        .disabled(move || self.busy.get())
+                        .on_press(move || {
+                            d.shell.note_touch_input();
+                            self.submit_short_review(d);
+                        })
+                        .child(
+                            text(move || {
+                                if self.busy.get() {
+                                    "正在提交…".to_owned()
+                                } else if editing {
+                                    "保存修改".to_owned()
+                                } else {
+                                    "发布短评".to_owned()
+                                }
+                            })
+                            .text_size(px(14.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(move || {
+                                if self.review_score.get().is_some() && !self.busy.get() {
+                                    tokens::ON_ACCENT.rgba()
+                                } else {
+                                    tokens::MUTED.rgba()
+                                }
+                            }),
+                        ),
+                ),
+        );
+        crate::kit::sheet::adaptive_sheet(
+            d.shell.ui_ctx,
+            crate::kit::sheet::SheetConfig::new("review-editor", title).with_back(),
+            move || {
+                self.review_editor.set(false);
+                dismiss_keyboard();
+            },
+            body,
+        )
     }
 }
 
@@ -1630,5 +2082,16 @@ mod tests {
         assert!(url.contains("oid=42"));
         assert!(Panel::note_editor_choice_for_video(false, true, &video).is_none());
         assert!(Panel::note_editor_choice_for_video(true, false, &video).is_none());
+    }
+
+    #[test]
+    fn short_review_score_and_length_bounds_match_pgc_rules() {
+        assert_eq!(ReviewScore::ALL.len(), 5);
+        assert_eq!(ReviewScore::One.stars() * 2, 2);
+        assert_eq!(ReviewScore::Five.stars() * 2, 10);
+        assert_eq!(ReviewScore::from_points(Some(10)), Some(ReviewScore::Five));
+        assert_eq!(ReviewScore::from_points(Some(2)), Some(ReviewScore::One));
+        assert_eq!(ReviewScore::from_points(Some(1)), None);
+        assert_eq!(SHORT_REVIEW_LIMIT, 100);
     }
 }
