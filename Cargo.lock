@@ -6426,6 +6426,7 @@ dependencies = [
  "gpui-kit",
  "interprocess",
  "ksni",
+ "libloading",
  "md-5 0.10.6",
  "media-core",
  "mpris-server",

@@ -98,7 +98,7 @@ impl Details {
                 items.push(Item::Button(Button::Follow));
             }
         }
-        if self.tablet_upload() {
+        if self.data.get().is_upload() {
             items.push(Item::Button(Button::More));
         }
         items.push(Item::Title);
@@ -411,7 +411,7 @@ impl Details {
                                     })
                                 })
                             }))
-                            .child(tablet.then(|| {
+                            .child(data.is_upload().then(|| {
                                 icon_button(
                                     ctx,
                                     MORE_HORIZ,

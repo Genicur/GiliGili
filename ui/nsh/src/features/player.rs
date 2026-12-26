@@ -863,6 +863,8 @@ pub(in crate::features) enum MoreToolAction {
     Markers,
     Timer,
     Statistics,
+    RotateScreen,
+    OrientationLock,
     Lock,
     ExitFullscreen,
 }
@@ -890,11 +892,12 @@ enum Tool {
     Statistics,
     Timer,
     Rotate,
+    OrientationLock,
     Lock,
 }
 
 impl Tool {
-    const ALL: [Tool; 22] = [
+    const ALL: [Tool; 23] = [
         Self::Play,
         Self::Next,
         Self::Rewind,
@@ -916,6 +919,7 @@ impl Tool {
         Self::Statistics,
         Self::Timer,
         Self::Rotate,
+        Self::OrientationLock,
         Self::Lock,
     ];
 }
@@ -967,7 +971,9 @@ impl Toolbar {
             Tool::Subtitles => !self.audio_only && !self.compact,
             Tool::Picture => !self.tv && self.pip && !self.audio_only,
             Tool::Background => !self.tv && self.background_audio && self.audio_only,
-            Tool::Rotate => !self.tv && self.rotate && self.full && !self.audio_only,
+            Tool::Rotate | Tool::OrientationLock => {
+                !self.tv && self.rotate && self.full && !self.audio_only
+            }
             Tool::Lock => !self.tv && self.full && !self.audio_only,
             _ => false,
         }
@@ -1737,8 +1743,37 @@ mod tests {
             ..Toolbar::default()
         };
         assert_eq!(tablet_full.step(Some(Expand), true), Some(Rotate));
-        assert_eq!(tablet_full.step(Some(Rotate), true), Some(Lock));
+        assert_eq!(tablet_full.step(Some(Rotate), true), Some(OrientationLock));
+        assert_eq!(tablet_full.step(Some(OrientationLock), true), Some(Lock));
         assert_eq!(tablet_full.step(None, false), Some(Lock));
+        assert!(
+            !Toolbar {
+                rotate: false,
+                ..tablet_full
+            }
+            .visible(OrientationLock)
+        );
+        assert!(
+            !Toolbar {
+                full: false,
+                ..tablet_full
+            }
+            .visible(OrientationLock)
+        );
+        assert!(
+            !Toolbar {
+                tv: true,
+                ..tablet_full
+            }
+            .visible(OrientationLock)
+        );
+        assert!(
+            !Toolbar {
+                audio_only: true,
+                ..tablet_full
+            }
+            .visible(OrientationLock)
+        );
 
         let audio = Toolbar {
             offline: true,

@@ -111,6 +111,7 @@ build() {
         plutil -replace CFBundleIdentifier -string "$APP" "$bundle/Info.plist"
         plutil -replace UIDeviceFamily -json '[1,2]' "$bundle/Info.plist"
         plutil -insert UISupportedInterfaceOrientations -json '["UIInterfaceOrientationPortrait","UIInterfaceOrientationLandscapeRight","UIInterfaceOrientationLandscapeLeft"]' "$bundle/Info.plist"
+        plutil -insert 'UISupportedInterfaceOrientations~ipad' -json '["UIInterfaceOrientationPortrait","UIInterfaceOrientationPortraitUpsideDown","UIInterfaceOrientationLandscapeLeft","UIInterfaceOrientationLandscapeRight"]' "$bundle/Info.plist"
     fi
     xcrun --sdk "$sdk" swiftc -target "$swift" -swift-version 5 "${opts[@]}" -parse-as-library \
         -import-objc-header apps/tvos/Bridge.h apps/tvos/Sources/*.swift apps/tvos/Tests/MpvTest.swift "$CARGO_TARGET_DIR/$triple/$variant/libgili_tv.a" \

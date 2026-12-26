@@ -630,6 +630,10 @@ impl UiContext {
         self.is_phone() && can_rotate && source_aspect.is_finite() && source_aspect >= 1.15
     }
 
+    pub const fn supports_orientation_controls(&self, can_rotate: bool) -> bool {
+        !self.is_tv() && can_rotate
+    }
+
     /// Whether the inline/fullscreen HUD has room for +/-15s skip buttons.
     pub fn player_shows_skip_buttons(&self, stage_width: f32) -> bool {
         !self.is_phone() && stage_width >= 680.
@@ -1111,5 +1115,44 @@ mod tests {
             WindowClass::classify(915., 412., Some(0.)),
             WindowClass::ShortWide
         );
+    }
+
+    #[test]
+    fn orientation_controls_and_auto_landscape_policy() {
+        let phone = ctx(
+            DeviceKind::Handheld,
+            InputMode::Touch,
+            390.,
+            844.,
+            Inset::ZERO,
+            Some(390.),
+        );
+        let tablet = ctx(
+            DeviceKind::Handheld,
+            InputMode::Touch,
+            800.,
+            1280.,
+            Inset::ZERO,
+            Some(800.),
+        );
+        let tv = ctx(
+            DeviceKind::AndroidTv,
+            InputMode::DpadRemote,
+            960.,
+            540.,
+            Inset::ZERO,
+            Some(540.),
+        );
+        assert!(phone.supports_orientation_controls(true));
+        assert!(!phone.supports_orientation_controls(false));
+        assert!(phone.auto_landscape_fullscreen(true, 16. / 9.));
+        assert!(!phone.auto_landscape_fullscreen(true, 9. / 16.));
+
+        assert!(tablet.supports_orientation_controls(true));
+        assert!(!tablet.supports_orientation_controls(false));
+        assert!(!tablet.auto_landscape_fullscreen(true, 16. / 9.));
+
+        assert!(!tv.supports_orientation_controls(true));
+        assert!(!tv.auto_landscape_fullscreen(true, 16. / 9.));
     }
 }

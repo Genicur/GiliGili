@@ -203,7 +203,8 @@ public final class MainActivity extends Activity {
         app.handle("giligili.fullscreen", (value, reply) -> setFullscreen(Boolean.TRUE.equals(value)));
         app.handle("giligili.rotate", (value, reply) -> {
             String mode = Boolean.TRUE.equals(value) ? "toggle" : value instanceof String s ? s : null;
-            reply.resolve(fullscreen && mode != null && rotation.request(mode));
+            boolean releasing = WindowRotation.isReleaseMode(mode);
+            reply.resolve(mode != null && (releasing || fullscreen) && rotation.request(mode));
         });
         app.handle("giligili.pip", (value, reply) -> reply.resolve(Boolean.TRUE.equals(value) && pip.request()));
         app.handle("giligili.finish", (ignored, reply) -> finish());

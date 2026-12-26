@@ -101,6 +101,7 @@ impl Detail {
             Self::Network => &[
                 ("接口请求", &[Proxy, Http2]),
                 ("网络重试", &[RetryCount, RetryDelay]),
+                ("离线下载", &[WifiOnlyDownload]),
             ],
             Self::Cdn => &[("测速目标", &[CdnVideo, CdnStart])],
             Self::Cache => &[
