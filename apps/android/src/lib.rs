@@ -50,6 +50,7 @@ fn root() -> nsh_core::element::Root {
         "host": ["giligili.environment", "giligili.getEnvironment", "giligili.homeVisible", "giligili.codecs", "giligili.key", "giligili.keyUp", "giligili.shortcut", "giligili.fullscreen", "giligili.rotate", "giligili.canRotate", "giligili.secure", "giligili.exportSettings", "giligili.saveMedia", "giligili.clearAppData", "giligili.finish", "giligili.pip", "giligili.pipMode"],
         "picker": true,
         "clipboard": true,
+        "notifications": true,
         "webview": {"hosts": []},
         "openUrl": {"schemes": ["https"]},
         "network": {"hosts": ["hdslb.com", "*.hdslb.com"]}

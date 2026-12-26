@@ -57,6 +57,7 @@ enum Entry {
     Scale(usize),
     Author,
     Copy,
+    ShareDm,
     Web,
     Post,
     Reactions,
@@ -142,6 +143,7 @@ struct Reader {
     discussion: Discussion,
     panel: ElementRef,
     modal: Signal<Option<DynamicModal>>,
+    share_dm: Signal<bool>,
     pinned: Signal<bool>,
     reservation: Signal<Option<Reservation>>,
     reservation_busy: Signal<bool>,
@@ -270,6 +272,7 @@ impl Reader {
             discussion: Discussion::new(shell, document.get().topic, links),
             panel: element_ref(),
             modal: signal_with(None, SignalEquals::Never),
+            share_dm: signal(false),
             pinned: signal(meta.as_ref().is_some_and(|d| d.pinned)),
             reservation: signal_with(
                 meta.as_ref().and_then(|d| d.reservation.clone()),
@@ -402,6 +405,9 @@ impl Reader {
                             add(Entry::Report, "举报动态".into(), "", false);
                         }
                     }
+                    if self.shell.secure_storage && doc.share_card.is_some() {
+                        add(Entry::ShareDm, "通过私信分享".into(), "", false);
+                    }
                     if self.shell.clipboard {
                         add(Entry::Copy, "复制链接".into(), "", false);
                     }
@@ -466,6 +472,7 @@ impl Reader {
             }
             Entry::Report => self.open_report(),
             Entry::Copy => self.copy_link(),
+            Entry::ShareDm => self.share_dm.set(true),
             Entry::Web => {
                 let url = self.document.get().source.url();
                 spawn(async move {
@@ -552,7 +559,7 @@ impl Reader {
     }
 
     fn key(self, key: &str) {
-        if self.modal.get_untracked().is_some() {
+        if self.share_dm.get_untracked() || self.modal.get_untracked().is_some() {
             return;
         }
         if self.links.key(key) {
@@ -794,6 +801,7 @@ impl Reader {
                 || self.menu.get().is_some()
                 || self.modal.get().is_some()
                 || self.discussion.has_modal()
+                || self.share_dm.get()
         };
         view()
             .absolute()
@@ -849,6 +857,20 @@ impl Reader {
                     on_deleted: Rc::new(move |_| self.nav.pop()),
                 };
                 Some(untracked(|| modals::render_modal(self.shell, modal, cb)))
+            }))
+            .child(dynamic(move || {
+                if !self.share_dm.get() {
+                    return None;
+                }
+                let card = self.document.get().share_card.clone()?;
+                Some(untracked(move || {
+                    crate::features::feed::notifications::share_modal(
+                        self.shell,
+                        card,
+                        move || self.share_dm.set(false),
+                        move |msg| self.feedback.set(msg.to_owned()),
+                    )
+                }))
             }))
             .child(self.links.layer())
     }
@@ -1300,6 +1322,7 @@ impl Reader {
             Reactions,
             ExportImage,
             Copy,
+            ShareDm,
             Comments,
             More,
         }
@@ -1380,6 +1403,9 @@ impl Reader {
                     items
                         .push(Tool::new("保存长图", Command::ExportImage).icon(MEDIA_IMAGE, false));
                 }
+                if !self.shell.tv && self.shell.secure_storage && doc.share_card.is_some() {
+                    items.push(Tool::new("私信分享", Command::ShareDm).icon(CHAT, false));
+                }
                 if self.shell.clipboard {
                     items.push(Action::Share.tool(None, false, Command::Copy));
                 }
@@ -1395,6 +1421,7 @@ impl Reader {
                 }
                 reader::actions(&items, move |command| match command {
                     Command::Copy => self.copy_link(),
+                    Command::ShareDm => self.share_dm.set(true),
                     Command::Update(update) => self.update(update),
                     Command::Repost => self.open_repost(),
                     Command::Reactions => self.open_reactions(),

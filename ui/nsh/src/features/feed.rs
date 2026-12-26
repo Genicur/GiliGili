@@ -17,7 +17,7 @@ mod library;
 mod listen_test;
 mod mine;
 mod navigation;
-mod notifications;
+pub(in crate::features) mod notifications;
 mod phone;
 mod phone_tabs;
 mod travel;
@@ -75,6 +75,9 @@ enum Sheet {
         std::num::NonZeroU64,
         ui_nsh_widgets::relations::RelationBatchAction,
     ),
+    RelationUser(std::num::NonZeroU64, mobile_client::creator::Shelf),
+    RemoveFan(std::num::NonZeroU64),
+    ReportUser(std::num::NonZeroU64),
     Space,
     Unfollow(std::num::NonZeroU64),
     Social,
@@ -92,6 +95,7 @@ enum Sheet {
     Account,
     AccountFor(app_core::accounts::Purpose),
     Notifications,
+    NotificationsFor(app_core::messages::NoticeKind),
     Chat(std::num::NonZeroU64),
     Settings,
     Feed,
@@ -707,7 +711,25 @@ pub(crate) fn page(shell: Shell) -> View {
     }
     if shell.policy_untracked().is_tablet() {
         b.anime.listen(b);
+    }
+    if !shell.tv {
         b.follows.observe(b);
+        spawn(async move {
+            loop {
+                let id = next_notification_press().await;
+                let Some(target) = mobile_client::messages::NotificationTarget::decode(&id) else {
+                    continue;
+                };
+                match target {
+                    mobile_client::messages::NotificationTarget::Direct(uid) => {
+                        b.sheet.set(Some(Sheet::Chat(uid)));
+                    }
+                    mobile_client::messages::NotificationTarget::Notice(kind) => {
+                        b.sheet.set(Some(Sheet::NotificationsFor(kind)));
+                    }
+                }
+            }
+        });
     }
     b.confirm.listen(b);
     b.history.listen(b);
@@ -958,6 +980,15 @@ pub(crate) fn page(shell: Shell) -> View {
                         Sheet::RelationBatchConfirm(uid, action) => {
                             b.follows.confirm_batch_sheet(b, uid, action).into_element()
                         }
+                        Sheet::RelationUser(uid, shelf) => {
+                            b.follows.user_menu(b, uid, shelf).into_element()
+                        }
+                        Sheet::RemoveFan(uid) => {
+                            b.follows.confirm_remove_fan(b, uid).into_element()
+                        }
+                        Sheet::ReportUser(uid) => {
+                            b.follows.report_user_sheet(b, uid).into_element()
+                        }
                         Sheet::Space if b.route.with(mine::space::own) => {
                             b.space.menu(b).into_element()
                         }
@@ -978,8 +1009,15 @@ pub(crate) fn page(shell: Shell) -> View {
                         }
                         Sheet::Recording => settings::recording(shell, close).into_element(),
                         Sheet::Feed => settings::feed::page(shell, close).into_element(),
-                        Sheet::Notifications => notifications::page(b, None, close).into_element(),
-                        Sheet::Chat(uid) => notifications::page(b, Some(uid), close).into_element(),
+                        Sheet::Notifications => {
+                            notifications::page(b, None, None, close).into_element()
+                        }
+                        Sheet::NotificationsFor(kind) => {
+                            notifications::page(b, None, Some(kind), close).into_element()
+                        }
+                        Sheet::Chat(uid) => {
+                            notifications::page(b, Some(uid), None, close).into_element()
+                        }
                         Sheet::Settings => settings::page(shell, b, close).into_element(),
                         Sheet::Shortcuts => super::shortcuts::help(shell, close).into_element(),
                         Sheet::AccountFor(purpose) => {
@@ -1845,6 +1883,7 @@ impl Browser {
                     | Sheet::Account
                     | Sheet::AccountFor(_)
                     | Sheet::Notifications
+                    | Sheet::NotificationsFor(_)
                     | Sheet::Chat(_)
             )
         )

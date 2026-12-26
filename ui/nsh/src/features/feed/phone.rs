@@ -59,8 +59,12 @@ impl Browser {
                                 move || channels::bar(b),
                             ))
                             .child(when(
-                                move || matches!(route.get(), Browse::Creator(_)),
+                                move || matches!(route.get(), Browse::Creator(q) if !q.mine),
                                 move || b.creator.view(b),
+                            ))
+                            .child(when(
+                                move || route.with(relations::Follows::relation_route).is_some(),
+                                move || view().px(px(12.)).child(b.follows.toolbar(b)),
                             ))
                             .child(when(
                                 move || {

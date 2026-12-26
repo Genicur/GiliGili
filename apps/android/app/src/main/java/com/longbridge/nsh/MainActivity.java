@@ -81,13 +81,17 @@ public final class MainActivity extends Activity {
         setContentView(app);
         // The engine fixes the local media roots before mounting the Rust UI.
         prepareStorage(getFilesDir().getAbsolutePath(), getCacheDir().getAbsolutePath());
-        if (state == null) receive(getIntent());
+        if (state == null) {
+            app.handleNotificationIntent(getIntent());
+            receive(getIntent());
+        }
         app.runRustApp("nsh");
         if (launchTiming != null) launchTiming.started();
     }
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        if (app != null) app.handleNotificationIntent(intent);
         receive(intent);
     }
 

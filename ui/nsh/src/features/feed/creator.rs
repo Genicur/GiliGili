@@ -539,6 +539,45 @@ impl Header {
                             ),
                     )
                     .child(when(
+                        move || {
+                            !desktop
+                                && !ctx.get().is_tv()
+                                && matches!(browser.route.get(), Browse::Creator(q) if !q.mine)
+                        },
+                        move || {
+                            dynamic(move || {
+                                let Browse::Creator(q) = browser.route.get() else {
+                                    return None;
+                                };
+                                Some(
+                                    view()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(4.))
+                                        .child(browser.follows.button(browser, q.at.uid))
+                                        .child(
+                                            (browser.shell.clipboard
+                                                || browser.shell.secure_storage)
+                                                .then(|| {
+                                                    crate::kit::controls::icon_button(
+                                                        ctx,
+                                                        MORE_HORIZ,
+                                                        "空间操作",
+                                                        || false,
+                                                        || false,
+                                                        move || {
+                                                            browser.shell.note_touch_input();
+                                                            browser.sheet.set(Some(Sheet::Space));
+                                                        },
+                                                    )
+                                                    .test_id("creator-actions")
+                                                }),
+                                        ),
+                                )
+                            })
+                        },
+                    ))
+                    .child(when(
                         move || shelf().playable(),
                         move || playlist::button(browser, count),
                     ))
@@ -726,62 +765,36 @@ impl Browser {
 }
 
 pub(super) fn more(b: Browser) -> View {
-    if b.shell.policy_untracked().is_tablet()
-        && let Browse::Creator(q) = b.route.get_untracked()
-    {
-        let uid = q.at.uid;
-        let picker = Picker::for_shell(b.shell);
-        let can_chat = b.shell.secure_storage && b.main_uid() != Some(uid);
-        let mut items = if b.shell.clipboard {
-            vec![
-                Choice::new("分享主页", "复制链接", false),
-                Choice::new("复制 UID", uid.to_string(), false),
-            ]
-        } else {
-            Vec::new()
-        };
-        let chat_index = items.len();
-        if can_chat {
-            items.push(Choice::new("发私信", "", false));
-        }
-        picker.set("空间操作", items, None);
-        let close = move || b.sheet.set(None);
-        let choose = move |index| {
-            if index == chat_index && can_chat {
-                b.sheet.set(Some(Sheet::Chat(uid)));
-                return;
-            }
-            close();
-            b.copy(if index == 0 {
-                app_core::links::LinkTarget::user_home(uid).into()
-            } else {
-                uid.to_string()
-            });
-        };
-        on_back_press(move || {
-            close();
-            true
-        });
-        on_host_event("giligili.key", move |event| {
-            if let Some(key) = event.as_str() {
-                picker.key(key, close, choose)
-            }
-        });
-        return picker.view(close, choose);
+    #[derive(Clone, Copy)]
+    enum SpaceChoice {
+        Shelf(Shelf),
+        MineShelf(Shelf),
+        Mutual,
+        ToggleSpecial,
+        Chat,
+        Report,
+        CopyHome,
+        CopyUid,
     }
-    let current = b.route.with_untracked(|r| {
-        if let Browse::Creator(q) = r {
-            q.at.shelf.parent()
-        } else {
-            Shelf::Videos
-        }
-    });
-    let picker = Picker::for_shell(b.shell);
-    picker.set(
-        "空间栏目",
-        Shelf::EXTRA
-            .into_iter()
-            .map(|s| {
+    let Browse::Creator(q) = b.route.get_untracked() else {
+        return view();
+    };
+    let uid = q.at.uid;
+    let tablet = b.shell.policy_untracked().is_tablet();
+    let tv = b.shell.policy_untracked().is_tv();
+    let main_uid = b.main_uid();
+    let is_self = main_uid == Some(uid);
+    let signed_in = main_uid.is_some();
+    let mut items = Vec::new();
+    let mut actions = Vec::new();
+    let mut push = |choice: Choice, action: SpaceChoice| {
+        items.push(choice);
+        actions.push(action);
+    };
+    if !tablet {
+        let current = q.at.shelf.parent();
+        for s in Shelf::EXTRA {
+            push(
                 Choice::new(
                     s.label(),
                     match s {
@@ -792,16 +805,117 @@ pub(super) fn more(b: Browser) -> View {
                         _ => "",
                     },
                     s == current,
-                )
-            })
-            .collect(),
+                ),
+                SpaceChoice::Shelf(s),
+            );
+        }
+    }
+    if !tv {
+        if !is_self {
+            if signed_in {
+                push(
+                    Choice::new(
+                        "共同关注",
+                        "查看你们共同关注的 UP 主",
+                        q.at.shelf == Shelf::Mutual,
+                    ),
+                    SpaceChoice::Mutual,
+                );
+                if b.follows.is_following(uid) {
+                    let special = b.follows.is_special(uid);
+                    push(
+                        Choice::new(
+                            if special {
+                                "取消特别关注"
+                            } else {
+                                "设为特别关注"
+                            },
+                            "",
+                            special,
+                        ),
+                        SpaceChoice::ToggleSpecial,
+                    );
+                }
+            }
+            if b.shell.secure_storage {
+                push(Choice::new("发私信", "", false), SpaceChoice::Chat);
+            }
+            if signed_in {
+                push(Choice::new("举报用户", "", false), SpaceChoice::Report);
+            }
+        } else if !tablet {
+            push(
+                Choice::new("关注管理", "关注分组与特别关注", false),
+                SpaceChoice::MineShelf(Shelf::Following),
+            );
+            push(
+                Choice::new("我的粉丝", "粉丝列表与移除粉丝", false),
+                SpaceChoice::MineShelf(Shelf::Fans),
+            );
+            push(
+                Choice::new("互相关注", "", false),
+                SpaceChoice::MineShelf(Shelf::MutualFans),
+            );
+            push(
+                Choice::new("平台黑名单", "", false),
+                SpaceChoice::MineShelf(Shelf::Blacklist),
+            );
+        }
+        if b.shell.clipboard {
+            push(
+                Choice::new("分享主页", "复制链接", false),
+                SpaceChoice::CopyHome,
+            );
+            push(
+                Choice::new("复制 UID", uid.to_string(), false),
+                SpaceChoice::CopyUid,
+            );
+        }
+    }
+    let picker = Picker::for_shell(b.shell);
+    picker.set(
+        if tablet {
+            "空间操作"
+        } else {
+            "空间栏目与操作"
+        },
+        items,
         None,
     );
+    let actions = stored(actions);
     let close = move || b.sheet.set(None);
-    let choose = move |i| {
-        close();
-        if let Some(s) = Shelf::EXTRA.get(i).copied() {
-            b.change_shelf(s);
+    let choose = move |index| {
+        let Some(action) = actions.with(|list| list.get(index).copied()) else {
+            close();
+            return;
+        };
+        match action {
+            SpaceChoice::Shelf(s) => {
+                close();
+                b.change_shelf(s);
+            }
+            SpaceChoice::MineShelf(s) => {
+                close();
+                b.go(Browse::Creator(Query::mine(uid, s)));
+            }
+            SpaceChoice::Mutual => {
+                close();
+                b.change_shelf(Shelf::Mutual);
+            }
+            SpaceChoice::ToggleSpecial => {
+                close();
+                b.follows.toggle_special(b, uid);
+            }
+            SpaceChoice::Chat => b.sheet.set(Some(Sheet::Chat(uid))),
+            SpaceChoice::Report => b.sheet.set(Some(Sheet::ReportUser(uid))),
+            SpaceChoice::CopyHome => {
+                close();
+                b.copy(app_core::links::LinkTarget::user_home(uid).into());
+            }
+            SpaceChoice::CopyUid => {
+                close();
+                b.copy(uid.to_string());
+            }
         }
     };
     on_back_press(move || {
@@ -810,7 +924,7 @@ pub(super) fn more(b: Browser) -> View {
     });
     on_host_event("giligili.key", move |event| {
         if let Some(key) = event.as_str() {
-            picker.key(key, close, choose)
+            picker.key(key, close, choose);
         }
     });
     picker.view(close, choose)

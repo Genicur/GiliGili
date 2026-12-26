@@ -64,9 +64,22 @@ impl Browser {
         }
         if directory {
             let tile = social::tile(self, at, read, focused);
-            if !ctx.get_untracked().is_tablet() {
+            if ctx.get_untracked().is_tv() {
                 return tile;
             }
+            let tile = tile.on_long_press(move || {
+                if self.follows.selecting.get_untracked() {
+                    return;
+                }
+                if let Some((_, shelf)) = self
+                    .route
+                    .with_untracked(relations::Follows::relation_route)
+                    && let Some(uid) = read().and_then(|c| c.owner_id)
+                {
+                    self.shell.note_touch_input();
+                    self.sheet.set(Some(Sheet::RelationUser(uid, shelf)));
+                }
+            });
             return view().w_full().child(tile).child(when(
                 move || {
                     self.follows.selecting.get()

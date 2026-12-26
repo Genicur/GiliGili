@@ -660,7 +660,11 @@ impl Setting {
                     *badge.flag(&mut p.badges) = enabled
                 })
             }
-            Self::Message(messages::Item::Toggle(_)) => Switch(false, None),
+            Self::Message(
+                messages::Item::Toggle(_)
+                | messages::Item::SystemNotifications
+                | messages::Item::NotificationPreview,
+            ) => Switch(false, None),
             Self::Message(_) | Self::Space(_) => Link(String::new()),
             Self::SponsorMinimum => Link(format!("{} 秒", p.sponsor.minimum())),
             Self::SponsorServer => Link(sponsor::address(p).into()),

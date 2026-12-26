@@ -181,6 +181,7 @@ pub struct Document {
     pub comments: Option<u64>,
     pub topic: Option<Topic>,
     pub dynamic: Option<DynamicMeta>,
+    pub share_card: Option<app_core::messages::ShareCard>,
     pub body: Body,
 }
 
@@ -273,6 +274,7 @@ pub fn read_filtered(
     };
     app.verify_reader(Purpose::Main, identity)?;
     let title = article.display_title();
+    let share_card = article.share_card();
     let topic = article
         .subject
         .filter(|_| !article.comments_closed)
@@ -294,6 +296,7 @@ pub fn read_filtered(
         .into(),
         topic,
         dynamic: None,
+        share_card,
         body,
     }))
 }

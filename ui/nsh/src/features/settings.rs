@@ -805,7 +805,7 @@ impl Editor {
             }
 
             Setting::Visual(item) => !self.shell.tv && item.available(self.visuals.get()),
-            Setting::Message(item) => self.messages.available(item),
+            Setting::Message(item) => self.messages.available(item, self.shell.tv),
             Setting::Space(_) => {
                 self.shell.secure_storage && self.shell.policy_untracked().is_tablet()
             }
@@ -1081,12 +1081,19 @@ impl Editor {
     }
 
     fn checked(self, setting: Setting) -> bool {
-        if let Setting::Message(messages::Item::Toggle(key)) = setting {
-            self.messages.checked(key)
-        } else {
-            self.shell
+        match setting {
+            Setting::Message(messages::Item::Toggle(key)) => self.messages.checked(key),
+            Setting::Message(messages::Item::SystemNotifications) => {
+                self.shell.preferences.with(|p| p.system_notifications)
+            }
+            Setting::Message(messages::Item::NotificationPreview) => self
+                .shell
                 .preferences
-                .with(|prefs| setting.field(prefs).selected() == 1)
+                .with(|p| p.badges.notification_preview),
+            _ => self
+                .shell
+                .preferences
+                .with(|prefs| setting.field(prefs).selected() == 1),
         }
     }
 

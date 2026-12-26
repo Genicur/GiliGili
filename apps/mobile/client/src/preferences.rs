@@ -195,6 +195,7 @@ pub struct Preferences {
     pub comments: app_core::comments::Preferences,
     pub interactions: app_core::comments::InteractionPrefs,
     pub badges: ui_model::messages::badge::MessagePrefs,
+    pub system_notifications: bool,
     pub dynamics: app_core::dynamics::Filters,
     pub feed: FeedPrefs,
     pub navigation: navigation::Navigation,
@@ -254,6 +255,7 @@ impl Default for Preferences {
             comments: Default::default(),
             interactions: Default::default(),
             badges: Default::default(),
+            system_notifications: false,
             dynamics: Default::default(),
             feed: FeedPrefs::default(),
             navigation: navigation::Navigation::default(),
@@ -552,6 +554,7 @@ impl Preferences {
             live_buffer: field(&map, "live_buffer", default.live_buffer),
             muted: field(&map, "muted", default.muted),
             badges: field(&map, "badges", default.badges),
+            system_notifications: field(&map, "system_notifications", default.system_notifications),
             system_media: field(&map, "system_media", default.system_media),
             danmaku: field(&map, "danmaku", default.danmaku),
             subtitle_policy: field(&map, "subtitle_policy", default.subtitle_policy),
@@ -629,6 +632,20 @@ mod tests {
     use super::*;
     use app_core::streams::VideoQuality;
     use serde_json::json;
+
+    #[test]
+    fn system_notification_preferences_default_private_and_round_trip() {
+        let defaults = Preferences::default();
+        assert!(!defaults.system_notifications);
+        assert!(!defaults.badges.notification_preview);
+        let mut prefs = defaults;
+        prefs.system_notifications = true;
+        prefs.badges.notification_preview = true;
+        let encoded = prefs.encode(json!({})).unwrap();
+        let decoded = Preferences::decode(encoded).unwrap();
+        assert!(decoded.system_notifications);
+        assert!(decoded.badges.notification_preview);
+    }
 
     #[test]
     fn cellular_quality_persists_and_selects_by_network_state() {

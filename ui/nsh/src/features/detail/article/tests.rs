@@ -75,6 +75,7 @@ fn Fixture() -> impl IntoElement {
             comments: None,
             topic: None,
             dynamic: None,
+            share_card: None,
             body,
         });
         view()
@@ -301,6 +302,7 @@ fn DynamicDetailFixture() -> impl IntoElement {
                 forwards: 4,
                 post,
             }),
+            share_card: None,
             body: Body {
                 blocks: vec![Block::Paragraph(
                     TextKind::Paragraph,

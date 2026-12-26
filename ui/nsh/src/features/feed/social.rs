@@ -181,13 +181,36 @@ pub(super) fn tile(
                 .min_w_0()
                 .gap(px(3.))
                 .child(
-                    text(title)
-                        .text_color(tokens::INK)
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_size(move || {
-                            px(TypeScale::for_distance(ctx.get().distance).card_title)
-                        })
-                        .number_of_lines(2),
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(6.))
+                        .min_w_0()
+                        .child(
+                            text(title)
+                                .text_color(tokens::INK)
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_size(move || {
+                                    px(TypeScale::for_distance(ctx.get().distance).card_title)
+                                })
+                                .number_of_lines(2)
+                                .flex_shrink(1.)
+                                .min_w_0(),
+                        )
+                        .child(dynamic(move || {
+                            let badge = read()?.badge.clone()?;
+                            Some(
+                                view()
+                                    .flex_none()
+                                    .px(px(6.))
+                                    .py(px(2.))
+                                    .rounded(px(tokens::radius::SM))
+                                    .bg(tokens::ACCENT.rgba().opacity(0.16))
+                                    .child(
+                                        text(badge).text_size(px(11.)).text_color(tokens::ACCENT),
+                                    ),
+                            )
+                        })),
                 )
                 .child(when(person, move || {
                     text(move || read().map_or_else(String::new, |c| c.owner.clone()))

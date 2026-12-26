@@ -1059,6 +1059,20 @@ impl Chat {
                 )
                 .test_id("live-shields-open"),
             )
+            .children((!r.shell.tv && r.shell.secure_storage).then(|| {
+                crate::kit::controls::pill_button(
+                    ctx,
+                    Some(SHARE),
+                    "私信分享",
+                    || false,
+                    || false,
+                    move || {
+                        r.shell.note_touch_input();
+                        r.set_overlay(LiveOverlay::ShareDm);
+                    },
+                )
+                .test_id("live-share-dm")
+            }))
     }
 }
 

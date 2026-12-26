@@ -304,6 +304,7 @@ pub unsafe extern "C" fn giligili_install(
         ],
         "picker": true,
         "clipboard": true,
+        "notifications": !TV,
         "webview": {"hosts": []},
         "openUrl": {"schemes": ["https"]},
         "network": {"hosts": ["hdslb.com", "*.hdslb.com"]}

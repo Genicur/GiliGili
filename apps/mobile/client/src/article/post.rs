@@ -217,6 +217,35 @@ pub(super) fn document(
         forwards: post.stats.forwards,
         post: snapshot,
     };
+    let share_card = Some(app_core::messages::ShareCard {
+        title: if post.title.is_empty() {
+            post.author
+                .as_ref()
+                .map_or_else(|| "动态".into(), |author| format!("{} 的动态", author.name))
+        } else {
+            post.title.clone()
+        },
+        description: post
+            .body
+            .iter()
+            .map(|seg| match seg {
+                Segment::Text(s) | Segment::Emoji { token: s, .. } => s.as_str(),
+                Segment::Mention(p) => p.name.as_str(),
+                Segment::Topic(t) => t.name.as_str(),
+                Segment::Link { label, .. } | Segment::Lottery { label, .. } => label.as_str(),
+            })
+            .collect::<String>()
+            .chars()
+            .take(160)
+            .collect(),
+        cover: post
+            .pictures
+            .first()
+            .map(|picture| picture.url.clone())
+            .or_else(|| post.media.as_ref().and_then(|media| media.cover.clone())),
+        url: post.id.url().to_string(),
+        source: app_core::messages::ShareSource::Dynamic,
+    });
     let author = post.author.take();
     let title = std::mem::take(&mut post.title);
     let topic = post
@@ -248,6 +277,7 @@ pub(super) fn document(
         interactions,
         topic,
         dynamic: Some(dynamic_meta),
+        share_card,
         body,
     })
 }
@@ -564,6 +594,7 @@ mod tests {
             interactions: Default::default(),
             comments: None,
             dynamic: None,
+            share_card: None,
             body: Body::default(),
         })
     }

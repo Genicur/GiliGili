@@ -21,8 +21,9 @@ use url::Url;
 
 pub use app_core::space::content::{CollectionId, Profile};
 pub use app_core::space::relations::{
-    ConnectionEdit as RelationConnectionEdit, FollowGroup as CreatorFollowGroup,
-    GroupId as FollowGroupId, RelationshipChange as RelationChange,
+    ConnectionEdit as RelationConnectionEdit, FollowGroup as CreatorFollowGroup, FollowState,
+    GroupId as FollowGroupId, Relationship, RelationshipChange as RelationChange, ReportContent,
+    ReportReason,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,6 +61,8 @@ pub enum Shelf {
     Following,
     FollowingGroup(i64),
     Fans,
+    MutualFans,
+    Mutual,
     Blacklist,
     Medals,
     Account(Section),
@@ -98,6 +101,8 @@ impl Shelf {
             Self::Following => "关注",
             Self::FollowingGroup(_) => "关注分组",
             Self::Fans => "粉丝",
+            Self::MutualFans => "互相关注",
+            Self::Mutual => "共同关注",
             Self::Blacklist => "平台黑名单",
             Self::Medals => "粉丝勋章",
             Self::Account(section) => section.label(),
@@ -142,12 +147,22 @@ impl Shelf {
     pub fn directory(self) -> bool {
         matches!(
             self,
-            Self::Following | Self::FollowingGroup(_) | Self::Fans | Self::Blacklist | Self::Medals
+            Self::Following
+                | Self::FollowingGroup(_)
+                | Self::Fans
+                | Self::MutualFans
+                | Self::Mutual
+                | Self::Blacklist
+                | Self::Medals
         )
     }
 
     pub fn is_following(self) -> bool {
         matches!(self, Self::Following | Self::FollowingGroup(_))
+    }
+
+    pub fn is_fans(self) -> bool {
+        matches!(self, Self::Fans | Self::MutualFans)
     }
 
     pub fn follow_group(self) -> Option<GroupId> {
@@ -160,7 +175,11 @@ impl Shelf {
     pub fn supports_relation_batch(self) -> bool {
         matches!(
             self,
-            Self::Following | Self::FollowingGroup(_) | Self::Fans | Self::Blacklist
+            Self::Following
+                | Self::FollowingGroup(_)
+                | Self::Fans
+                | Self::MutualFans
+                | Self::Blacklist
         )
     }
 
@@ -488,11 +507,24 @@ pub(crate) fn filtered_page(
     if (query.mine
         || matches!(
             shelf,
-            Shelf::Following | Shelf::FollowingGroup(_) | Shelf::Fans | Shelf::Blacklist
+            Shelf::Following
+                | Shelf::FollowingGroup(_)
+                | Shelf::Fans
+                | Shelf::MutualFans
+                | Shelf::Blacklist
         ))
         && reader != Some(uid)
     {
         return Err(RequestError::Unavailable("主账号已变更".into()));
+    }
+    if shelf == Shelf::Mutual {
+        match reader {
+            None => return Err(RequestError::SignIn("登录主账号后可查看共同关注".into())),
+            Some(current) if current == uid => {
+                return Err(RequestError::Unavailable("无法查看自己的共同关注".into()));
+            }
+            Some(_) => {}
+        }
     }
     let get = |kind| space.content(uid, kind, &query.keyword, cursor);
     let result = match shelf {
@@ -512,6 +544,8 @@ pub(crate) fn filtered_page(
         Shelf::Comics => get(ContentKind::Comics),
         Shelf::Account(_) => return Err(RequestError::Unavailable("账号资料没有投稿列表".into())),
         Shelf::Fans
+        | Shelf::MutualFans
+        | Shelf::Mutual
         | Shelf::Following
         | Shelf::FollowingGroup(_)
         | Shelf::Blacklist
@@ -563,6 +597,8 @@ pub(crate) fn filtered_page(
                         order: FollowOrder::default(),
                     },
                     Shelf::Fans => RelationList::Fans(uid),
+                    Shelf::MutualFans => RelationList::MutualFans(uid),
+                    Shelf::Mutual => RelationList::Mutual(uid),
                     Shelf::Blacklist => RelationList::Blacklist,
                     _ => unreachable!(),
                 };
@@ -574,7 +610,13 @@ pub(crate) fn filtered_page(
                     .users
                     .into_iter()
                     .map(|user| {
-                        let badge = user.relationship.special().then(|| "特别关注".to_owned());
+                        let badge = if user.relationship.special() {
+                            Some("特别关注".to_owned())
+                        } else if user.relationship.state == FollowState::Mutual {
+                            Some("互相关注".to_owned())
+                        } else {
+                            None
+                        };
                         person(
                             user.uid,
                             user.name,
@@ -907,6 +949,75 @@ pub fn batch_unblock(
     )
 }
 
+pub fn relationship(
+    app: &Application,
+    owner: NonZeroU64,
+    target: NonZeroU64,
+) -> Result<Relationship, RequestError> {
+    if target == owner {
+        return Ok(Relationship::default());
+    }
+    let space = require_owner_space(app, owner)?;
+    let relation = space.relationship(owner, target)?;
+    app.verify_reader(Purpose::Main, Identity::Saved(owner))?;
+    Ok(relation)
+}
+
+pub fn set_special_follow(
+    app: &Application,
+    owner: NonZeroU64,
+    target: NonZeroU64,
+    special: bool,
+) -> Result<(), RequestError> {
+    if target == owner {
+        return Err(RequestError::Unavailable("不能对自己执行此操作。".into()));
+    }
+    let space = require_owner_space(app, owner)?;
+    space.edit_relations(owner, RelationEdit::Special(target, special))?;
+    app.verify_reader(Purpose::Main, Identity::Saved(owner))
+}
+
+pub fn remove_fan(
+    app: &Application,
+    owner: NonZeroU64,
+    target: NonZeroU64,
+) -> Result<(), RequestError> {
+    if target == owner {
+        return Err(RequestError::Unavailable("不能对自己执行此操作。".into()));
+    }
+    let space = require_owner_space(app, owner)?;
+    space.edit_relations(
+        owner,
+        RelationEdit::Relationship(target, RelationshipChange::RemoveFan),
+    )?;
+    app.verify_reader(Purpose::Main, Identity::Saved(owner))
+}
+
+pub fn report_user(
+    app: &Application,
+    owner: NonZeroU64,
+    target: NonZeroU64,
+    content: BTreeSet<ReportContent>,
+    reason: Option<ReportReason>,
+) -> Result<(), RequestError> {
+    if target == owner {
+        return Err(RequestError::Unavailable("不能举报自己。".into()));
+    }
+    if content.is_empty() {
+        return Err(RequestError::Unavailable("请至少选择一项违规内容。".into()));
+    }
+    let space = require_owner_space(app, owner)?;
+    space.edit_relations(
+        owner,
+        RelationEdit::Report {
+            target,
+            content,
+            reason,
+        },
+    )?;
+    app.verify_reader(Purpose::Main, Identity::Saved(owner))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1189,5 +1300,60 @@ mod tests {
             ))),
             Err(RequestError::SignIn(_))
         ));
+        assert!(matches!(
+            futures_executor::block_on(
+                client.write(move |app| set_special_follow(app, owner, owner, true))
+            ),
+            Err(RequestError::Unavailable(_))
+        ));
+        assert!(matches!(
+            futures_executor::block_on(
+                client.write(move |app| set_special_follow(app, owner, other, true))
+            ),
+            Err(RequestError::SignIn(_))
+        ));
+        assert!(matches!(
+            futures_executor::block_on(client.write(move |app| remove_fan(app, owner, owner))),
+            Err(RequestError::Unavailable(_))
+        ));
+        assert!(matches!(
+            futures_executor::block_on(client.write(move |app| remove_fan(app, owner, other))),
+            Err(RequestError::SignIn(_))
+        ));
+        assert!(matches!(
+            futures_executor::block_on(client.write(move |app| report_user(
+                app,
+                owner,
+                other,
+                BTreeSet::new(),
+                None
+            ))),
+            Err(RequestError::Unavailable(_))
+        ));
+        assert!(matches!(
+            futures_executor::block_on(client.write(move |app| report_user(
+                app,
+                owner,
+                owner,
+                BTreeSet::from([ReportContent::Name]),
+                Some(ReportReason::Harassment)
+            ))),
+            Err(RequestError::Unavailable(_))
+        ));
+        assert!(matches!(
+            futures_executor::block_on(client.write(move |app| report_user(
+                app,
+                owner,
+                other,
+                BTreeSet::from([ReportContent::Avatar]),
+                Some(ReportReason::Explicit)
+            ))),
+            Err(RequestError::SignIn(_))
+        ));
+        assert!(Shelf::Mutual.directory());
+        assert!(!Shelf::Mutual.supports_relation_batch());
+        assert!(Shelf::MutualFans.directory());
+        assert!(Shelf::MutualFans.is_fans());
+        assert!(Shelf::MutualFans.supports_relation_batch());
     }
 }
