@@ -1,6 +1,6 @@
 use gpui_kit::{
-    AnyElement, App, Context, Div, ElementId, Entity, FontWeight, Hsla, IntoElement, Rems,
-    RenderOnce, SharedString, Subscription, Window,
+    AnyElement, App, Context, Div, ElementId, Entity, FontWeight, Hsla, IntoElement, Rems, RenderOnce,
+    SharedString, Subscription, Window,
     assets::IconName,
     base::{Tab, Tabs, input::InputState},
     component::{

@@ -7,10 +7,7 @@ use url::Url;
 
 use super::{Api, network::HttpError};
 
-pub fn connect(
-    prefs: &NetworkPrefs,
-    cache: Arc<dyn ResponseCache>,
-) -> impl Remote + use<> {
+pub fn connect(prefs: &NetworkPrefs, cache: Arc<dyn ResponseCache>) -> impl Remote + use<> {
     let mut api = Api::with_network(prefs, cache, crate::MediaBudget::Standard);
     api.transport.replay = true;
     api

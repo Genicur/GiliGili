@@ -13,10 +13,7 @@ use http::header;
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::value::RawValue;
 
-use super::{
-    API, Api, Envelope, Flag, RequestError, SITE, http_error,
-    links::Bvid,
-};
+use super::{API, Api, Envelope, Flag, RequestError, SITE, http_error, links::Bvid};
 
 #[derive(Deserialize)]
 pub(super) struct WireVideoStats {

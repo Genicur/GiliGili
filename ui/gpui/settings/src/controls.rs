@@ -91,22 +91,19 @@ impl SettingsView {
             multiple: false,
             prompt: Some(prompt.into()),
         });
-        cx.spawn_in(window, async move |view, cx| {
-            match result.await {
-                Ok(Ok(Some(paths))) => {
-                    if let Some(path) = paths.into_iter().next() {
-                        let _ =
-                            view.update_in(cx, |view, window, cx| on_pick(view, path, window, cx));
-                    }
+        cx.spawn_in(window, async move |view, cx| match result.await {
+            Ok(Ok(Some(paths))) => {
+                if let Some(path) = paths.into_iter().next() {
+                    let _ = view.update_in(cx, |view, window, cx| on_pick(view, path, window, cx));
                 }
-                Ok(Err(error)) => {
-                    let _ = view.update_in(cx, |view, _, cx| {
-                        on_error(view, error.to_string());
-                        cx.notify();
-                    });
-                }
-                _ => {}
             }
+            Ok(Err(error)) => {
+                let _ = view.update_in(cx, |view, _, cx| {
+                    on_error(view, error.to_string());
+                    cx.notify();
+                });
+            }
+            _ => {}
         })
         .detach();
     }
@@ -124,9 +121,7 @@ impl SettingsView {
                 is_default: height == WindowPrefs::DEFAULT_TOOLBAR_HEIGHT,
             },
             palette,
-            |view, window, cx| {
-                view.set_toolbar_height(WindowPrefs::DEFAULT_TOOLBAR_HEIGHT, window, cx)
-            },
+            |view, window, cx| view.set_toolbar_height(WindowPrefs::DEFAULT_TOOLBAR_HEIGHT, window, cx),
             cx,
         )
     }

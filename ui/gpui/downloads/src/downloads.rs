@@ -696,7 +696,9 @@ mod tests {
                 entries: vec![entry],
                 removed: Vec::new(),
             })));
-            state.media.insert(key.clone(), MediaAvailability::Available { bytes: 1024 });
+            state
+                .media
+                .insert(key.clone(), MediaAvailability::Available { bytes: 1024 });
             state.refresh = Some(Refresh {
                 source: RefreshSource::CachePage,
                 notice: "正在更新缓存资料 · 0 / 1".into(),

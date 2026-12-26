@@ -600,43 +600,38 @@ impl RelationsView {
                             .map(|signature| self.muted(signature).line_clamp(1).text_ellipsis()),
                     ),
             );
-        let action = |id, label| ui::button((id, uid.get()), label, false).disabled(self.edit.is_editing());
+        let action =
+            |id, label| ui::button((id, uid.get()), label, false).disabled(self.edit.is_editing());
         let actions = match panel {
-            Panel::Following if self.is_own() => Some(
-                action("space-assign-user", "设置分组").on_click(cx.listener(
-                    move |view, _, _, cx| {
-                        view.open_assignment(uid, name.clone(), cx);
-                    },
-                )),
-            ),
-            Panel::Fans if self.is_own() => Some(
-                action("space-remove-fan-user", "移除粉丝").on_click(
-                    cx.listener(move |view, _, _, cx| {
-                        view.open_editor(
-                            Editor::Confirm {
-                                action: "移除粉丝",
-                                subject: name.clone(),
-                                change: RelationEdit::Relationship(uid, RelationshipChange::RemoveFan),
-                            },
-                            cx,
-                        );
-                    }),
-                ),
-            ),
-            Panel::Blacklist => {
-                Some(action("space-unblock-user", "解除拉黑").on_click(
-                    cx.listener(move |view, _, _, cx| {
-                        view.open_editor(
-                            Editor::Confirm {
-                                action: "解除拉黑",
-                                subject: name.clone(),
-                                change: RelationEdit::Relationship(uid, RelationshipChange::Unblock),
-                            },
-                            cx,
-                        );
-                    }),
-                ))
-            }
+            Panel::Following if self.is_own() => Some(action("space-assign-user", "设置分组").on_click(
+                cx.listener(move |view, _, _, cx| {
+                    view.open_assignment(uid, name.clone(), cx);
+                }),
+            )),
+            Panel::Fans if self.is_own() => Some(action("space-remove-fan-user", "移除粉丝").on_click(
+                cx.listener(move |view, _, _, cx| {
+                    view.open_editor(
+                        Editor::Confirm {
+                            action: "移除粉丝",
+                            subject: name.clone(),
+                            change: RelationEdit::Relationship(uid, RelationshipChange::RemoveFan),
+                        },
+                        cx,
+                    );
+                }),
+            )),
+            Panel::Blacklist => Some(action("space-unblock-user", "解除拉黑").on_click(cx.listener(
+                move |view, _, _, cx| {
+                    view.open_editor(
+                        Editor::Confirm {
+                            action: "解除拉黑",
+                            subject: name.clone(),
+                            change: RelationEdit::Relationship(uid, RelationshipChange::Unblock),
+                        },
+                        cx,
+                    );
+                },
+            ))),
             _ => None,
         };
         column()

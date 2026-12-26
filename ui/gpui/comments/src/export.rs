@@ -272,9 +272,8 @@ impl ExportRequest {
         .map_err(|error| error.to_string())?;
 
         let replies = self.replies.into_rows(self.sort, |reply| {
-            self.prefs.allows(reply, self.description.as_deref(), |id| {
-                self.blocked.contains(&id)
-            })
+            self.prefs
+                .allows(reply, self.description.as_deref(), |id| self.blocked.contains(&id))
         });
         let reply_count = replies.len();
         let comments = std::iter::once((self.root, 0)).chain(replies.into_iter().map(|row| (row, 1)));

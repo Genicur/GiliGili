@@ -1609,11 +1609,7 @@ mod tests {
             assert!(!loaded_post.needs_refresh(bumped, bumped));
 
             let query = cx.new(|cx| InputState::new(window, cx));
-            let mut topics = Body::Topics {
-                query,
-                keyword: String::new(),
-                results: Read::Idle,
-            };
+            let mut topics = Body::Topics { query, keyword: String::new(), results: Read::Idle };
             assert!(topics.needs_refresh(bumped, bumped));
             if let Body::Topics { results, .. } = &mut topics {
                 *results = Read::Ready(Vec::new());
@@ -1623,7 +1619,11 @@ mod tests {
             assert!(topics.needs_refresh(bumped, bumped));
 
             let mut user = Body::User(
-                Person { id: NonZeroU64::MIN, name: "u".into(), avatar: None },
+                Person {
+                    id: NonZeroU64::MIN,
+                    name: "u".into(),
+                    avatar: None,
+                },
                 Listing::new(Source::User(NonZeroU64::MIN)),
             );
             assert!(user.needs_refresh(bumped, bumped));

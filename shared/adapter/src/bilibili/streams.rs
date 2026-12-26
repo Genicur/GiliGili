@@ -16,8 +16,7 @@ use serde::Deserialize;
 use super::{
     Api, LIVE_API, LIVE_SITE, RequestError,
     download::{
-        Playback, PlaybackFormat, PlaybackId, WireQuality, audio_label, playback_referer,
-        video_label,
+        Playback, PlaybackFormat, PlaybackId, WireQuality, audio_label, playback_referer, video_label,
     },
     http_error, image_url,
     links::Bvid,

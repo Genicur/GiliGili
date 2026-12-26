@@ -432,8 +432,11 @@ impl Application {
             library.delete_watch_later(account.cookie, csrf, &[target.aid])?;
             WatchLaterChange::Removed
         } else {
-            self.feed_actions()
-                .watch_later(account.cookie, csrf, &crate::links::VideoId::Av(target.aid))?;
+            self.feed_actions().watch_later(
+                account.cookie,
+                csrf,
+                &crate::links::VideoId::Av(target.aid),
+            )?;
             WatchLaterChange::Added
         };
         self.invalidate_watch_later(account.mid);

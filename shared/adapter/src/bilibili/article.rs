@@ -17,7 +17,9 @@ use super::{
     comments::{Subject, SubjectKind},
     dynamics::{
         DynamicId,
-        read::response::{array, asset, comment_subject, flag, ident, matching_item, number, person, text},
+        read::response::{
+            array, asset, comment_subject, flag, ident, matching_item, number, person, text,
+        },
     },
     video::VideoAccount,
 };

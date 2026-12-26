@@ -45,10 +45,7 @@ pub(super) fn visible_windows(accept: impl Fn(i32) -> bool) -> Result<Vec<(i32, 
     windows_at_level(0, accept)
 }
 
-fn entry<'a, T: ConcreteType>(
-    window: &'a CFDictionary,
-    key: &'static CFString,
-) -> Option<&'a T> {
+fn entry<'a, T: ConcreteType>(window: &'a CFDictionary, key: &'static CFString) -> Option<&'a T> {
     let ptr = unsafe { window.value((key as *const CFString).cast()) };
     if ptr.is_null() {
         return None;
@@ -67,7 +64,8 @@ fn windows_at_level(level: i32, accept: impl Fn(i32) -> bool) -> Result<Vec<(i32
         else {
             continue;
         };
-        let Some(pid) = entry::<CFNumber>(window, unsafe { kCGWindowOwnerPID }).and_then(CFNumber::as_i32)
+        let Some(pid) =
+            entry::<CFNumber>(window, unsafe { kCGWindowOwnerPID }).and_then(CFNumber::as_i32)
         else {
             continue;
         };

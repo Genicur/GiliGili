@@ -191,14 +191,8 @@ impl<T: PipSource> MiniPlayer<T> {
         );
 
         let close = capsule().absolute().top(CONTROL_INSET).left(CONTROL_INSET).child(
-            Self::control(
-                cx,
-                "close-pip",
-                ui::player::control_glyph("xmark"),
-                "关闭画中画",
-                false,
-            )
-            .on_click(cx.listener(|view, _, window, cx| view.exit(PipExit::Close, window, cx))),
+            Self::control(cx, "close-pip", ui::player::control_glyph("xmark"), "关闭画中画", false)
+                .on_click(cx.listener(|view, _, window, cx| view.exit(PipExit::Close, window, cx))),
         );
         let bottom = (!self.locked && (content.playback.is_some() || content.can_refresh)).then(|| {
             let skip = |id, icon, direction, delta: i32| {

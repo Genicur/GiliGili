@@ -1395,13 +1395,11 @@ impl MainView {
             .items_center()
             .justify_between()
             .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(title))
-            .child(
-                section_more_link(id, link, palette, cx).on_click(Self::select_browse_tab(
-                    page,
-                    BrowseSubpage::Anime(Mode::Cards(list)),
-                    cx,
-                )),
-            )
+            .child(section_more_link(id, link, palette, cx).on_click(Self::select_browse_tab(
+                page,
+                BrowseSubpage::Anime(Mode::Cards(list)),
+                cx,
+            )))
     }
 
     fn pgc_card_list(

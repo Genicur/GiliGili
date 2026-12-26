@@ -1057,7 +1057,8 @@ impl Panel {
                             rows.push((
                                 Choice::new(
                                     format!("投 {} 枚并点赞", amount.count()),
-                                    ui_model::detail::CoinChoice::Available.subtitle(amount.count()),
+                                    ui_model::detail::CoinChoice::Available
+                                        .subtitle(amount.count()),
                                     false,
                                 ),
                                 Action::Edit(status, Edit::CoinLike(amount)),

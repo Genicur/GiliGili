@@ -79,7 +79,8 @@ impl SpaceClient {
         referer: &str,
         query: &[(&str, &str)],
     ) -> Result<T, RequestError> {
-        self.get_response::<Envelope<T>>(endpoint, referer, query, false)?.into_data()
+        self.get_response::<Envelope<T>>(endpoint, referer, query, false)?
+            .into_data()
     }
 
     fn get_app<T: DeserializeOwned>(
@@ -87,7 +88,8 @@ impl SpaceClient {
         endpoint: &str,
         query: &[(&str, &str)],
     ) -> Result<T, RequestError> {
-        self.get_response::<Envelope<T>>(endpoint, SITE, query, true)?.into_data()
+        self.get_response::<Envelope<T>>(endpoint, SITE, query, true)?
+            .into_data()
     }
 
     fn get_response<T: DeserializeOwned>(

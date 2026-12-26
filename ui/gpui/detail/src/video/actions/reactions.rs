@@ -235,11 +235,12 @@ impl DetailView {
             button_row()
                 .child(self.video_caption_for(&error.to_string(), palette))
                 .child(
-                    ui::button("retry-video-relation", "重试互动状态", false)
-                        .on_click(cx.listener(|view, event, window, cx| {
+                    ui::button("retry-video-relation", "重试互动状态", false).on_click(cx.listener(
+                        |view, event, window, cx| {
                             focus_after_pointer(event, &view.focus, window, cx);
                             view.refresh_video_relation(cx);
-                        })),
+                        },
+                    )),
                 ),
         )
     }
@@ -382,16 +383,15 @@ impl DetailView {
         cx: &Context<Self>,
     ) -> Button {
         self.hold_button(
-            button
-                .toggled(toggled)
-                .track_focus(focus)
-                .on_click(cx.listener(|view, event: &gpui_kit::ClickEvent, window, cx| {
+            button.toggled(toggled).track_focus(focus).on_click(cx.listener(
+                |view, event: &gpui_kit::ClickEvent, window, cx| {
                     if !matches!(event, gpui_kit::ClickEvent::Mouse(_))
                         && !view.tools.actions.reactions.hold.has_key()
                     {
                         view.run_video_change(Change::ToggleLike, window, cx);
                     }
-                })),
+                },
+            )),
             site,
             cx,
         )
@@ -738,34 +738,22 @@ impl DetailView {
     ) -> Button {
         let label = visual.reaction.label();
         let fullscreen = site == ActionSite::Fullscreen;
-        self.styled_reaction_button(
-            site,
-            visual,
-            count,
-            show_tooltip,
-            cx,
-            |button, icon, _, accent| {
-                button
-                    .h(px(BUTTON_HEIGHT))
-                    .px(px(BUTTON_PAD))
-                    .flex_none()
-                    .child(icon)
-                    .when(!compact, |button| button.child(label))
-                    .when(!compact || !fullscreen, |button| {
-                        button.children(count.map(|count| {
-                            reaction_count(
-                                count,
-                                &visual.effect,
-                                rgb(self.palette.muted).into(),
-                                accent,
-                            )
+        self.styled_reaction_button(site, visual, count, show_tooltip, cx, |button, icon, _, accent| {
+            button
+                .h(px(BUTTON_HEIGHT))
+                .px(px(BUTTON_PAD))
+                .flex_none()
+                .child(icon)
+                .when(!compact, |button| button.child(label))
+                .when(!compact || !fullscreen, |button| {
+                    button.children(count.map(|count| {
+                        reaction_count(count, &visual.effect, rgb(self.palette.muted).into(), accent)
                             .when(self.palette.has_wallpaper(), |count| {
                                 count.font_weight(gpui_kit::FontWeight::MEDIUM)
                             })
-                        }))
-                    })
-            },
-        )
+                    }))
+                })
+        })
     }
 
     fn favorite_buttons(

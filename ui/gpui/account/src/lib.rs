@@ -943,12 +943,14 @@ impl AccountView {
                                 .child(Input::new(&self.device_input).disabled(busy)),
                         )
                         .child(
-                            button("generate-buvid", "随机生成", false, busy)
-                                .on_click(cx.listener(|this, _, window, cx| this.random_device(window, cx))),
+                            button("generate-buvid", "随机生成", false, busy).on_click(
+                                cx.listener(|this, _, window, cx| this.random_device(window, cx)),
+                            ),
                         )
-                        .child(button("save-buvid", "保存", true, busy).on_click(
-                            cx.listener(move |this, _, _, cx| this.save_device(uid, cx)),
-                        )),
+                        .child(
+                            button("save-buvid", "保存", true, busy)
+                                .on_click(cx.listener(move |this, _, _, cx| this.save_device(uid, cx))),
+                        ),
                 )
             })
     }

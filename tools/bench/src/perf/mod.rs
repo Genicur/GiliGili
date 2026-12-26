@@ -425,12 +425,7 @@ fn show_report(profile: &str, current: &Report, prior: &Report) -> Result<()> {
     Ok(())
 }
 
-fn update_baseline(
-    store: &PerfStore,
-    profile: &str,
-    mut prior: Report,
-    current: Report,
-) -> Result<()> {
+fn update_baseline(store: &PerfStore, profile: &str, mut prior: Report, current: Report) -> Result<()> {
     let names = ordered_scenes(&current)
         .into_iter()
         .map(|(name, _)| name)

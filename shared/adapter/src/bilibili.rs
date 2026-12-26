@@ -401,8 +401,7 @@ impl app_core::Catalog for Api {
         cookie: Option<&HeaderValue>,
         authenticated: bool,
     ) -> Result<VideoDetail, RequestError> {
-        self.video_detail(id, cookie, authenticated)?
-            .into_video(authenticated)
+        self.video_detail(id, cookie, authenticated)?.into_video(authenticated)
     }
 }
 

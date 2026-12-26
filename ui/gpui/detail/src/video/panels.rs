@@ -628,8 +628,8 @@ impl DetailView {
         button_row()
             .children(video.owner_id.map(|uid| {
                 let name = video.owner.clone();
-                ui::button("report-video-local-block", "本地屏蔽 UP 主", false)
-                    .on_click(cx.listener(move |view, _, window, cx| {
+                ui::button("report-video-local-block", "本地屏蔽 UP 主", false).on_click(cx.listener(
+                    move |view, _, window, cx| {
                         let result = cx.global::<LocalHistory>().store().and_then(|store| {
                             store.block_author(uid, &name).map_err(|error| error.to_string())
                         });
@@ -641,7 +641,8 @@ impl DetailView {
                             Err(error) => view.tools.error = Some(error),
                         }
                         cx.notify();
-                    }))
+                    },
+                ))
             }))
             .children(video.target().map(|target| {
                 ui::button("report-video-web", "打开网页举报", false)
@@ -2342,9 +2343,9 @@ impl DetailView {
                 })
                 .children(rows)
                 .child(button_row().children(data.page_choices().map(|(label, page)| {
-                    ui::button(label, label, false).on_click(cx.listener(
-                        move |view, _, window, cx| view.open_video_notes(page, None, window, cx),
-                    ))
+                    ui::button(label, label, false).on_click(cx.listener(move |view, _, window, cx| {
+                        view.open_video_notes(page, None, window, cx)
+                    }))
                 })))
         })
         .children(editor.map(|url| {

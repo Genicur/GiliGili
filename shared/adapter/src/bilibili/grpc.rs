@@ -57,10 +57,7 @@ pub(super) fn decode_frame<T: Message + Default>(bytes: &[u8], limit: u64) -> Op
         0 => T::decode(data).ok(),
         1 => {
             let mut decoded = Vec::new();
-            GzDecoder::new(data)
-                .take(limit + 1)
-                .read_to_end(&mut decoded)
-                .ok()?;
+            GzDecoder::new(data).take(limit + 1).read_to_end(&mut decoded).ok()?;
             if decoded.len() as u64 > limit {
                 return None;
             }
@@ -88,7 +85,8 @@ pub(super) fn android_rpc<T: Message + Default>(
         .header("app-key", "android64")
         .header("x-bili-aurora-zone", "sh001");
     if let Some(key) = access_key {
-        request = request.header(header::AUTHORIZATION, sensitive_header(&format!("identify_v1 {key}"))?);
+        request =
+            request.header(header::AUTHORIZATION, sensitive_header(&format!("identify_v1 {key}"))?);
     }
     let mut response = request.send(frame).map_err(http_error)?;
     if let Err((code, message)) = check_status(response.headers()) {

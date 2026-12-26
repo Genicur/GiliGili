@@ -223,7 +223,12 @@ mod tests {
                 .collect::<Vec<_>>(),
             [(1, 3, false), (9, 1, true), (5, 1, false)]
         );
-        assert_eq!(Filter::default().select_with_cloud(&rows, &Prefs::default(), None, None).len(), 5);
+        assert_eq!(
+            Filter::default()
+                .select_with_cloud(&rows, &Prefs::default(), None, None)
+                .len(),
+            5
+        );
     }
 
     #[test]

@@ -1425,7 +1425,8 @@ impl DetailView {
             return;
         }
         self.playback_scope = Some(ResumeScope::read(cx));
-        if matches!(self.playback, PlaybackSession::Failed { retry: None, .. }) && self.watch.is_private()
+        if matches!(self.playback, PlaybackSession::Failed { retry: None, .. })
+            && self.watch.is_private()
             || matches!(&self.detail, Load::Ready(video)
                 if video.saved_revision != AccountChanges::revision(cx, Purpose::History))
         {
@@ -1551,11 +1552,8 @@ impl DetailView {
             | PlaybackSession::Active { .. }
             | PlaybackSession::SuspendedHot { .. } => None,
         };
-        let resolved = load.resolve(
-            failed_retry,
-            self.watch.is_private(),
-            cx.global::<Incognito>().is_enabled(),
-        );
+        let resolved =
+            load.resolve(failed_retry, self.watch.is_private(), cx.global::<Incognito>().is_enabled());
         let (start, retry, merge_resume) = (resolved.start, resolved.retry, resolved.merge_resume);
         let watch_plan = (self.playback_kind().supports_online_history_sync()
             && !video.detail.interactive
@@ -4091,10 +4089,13 @@ mod tests {
     fn private_reload_and_history_restore_stay_private_when_global_incognito_is_off() {
         use super::{Duration, PlaybackLoad, Start};
 
-        let start = Start { position: Some(Duration::from_secs(42)), paused: false };
+        let start = Start {
+            position: Some(Duration::from_secs(42)),
+            paused: false,
+        };
 
-        let reload = PlaybackLoad::New { start, merge_resume: false, private: true }
-            .resolve(None, false, false);
+        let reload =
+            PlaybackLoad::New { start, merge_resume: false, private: true }.resolve(None, false, false);
         assert!(reload.private);
         assert_eq!(reload.start.position, start.position);
         assert_eq!(reload.start.paused, start.paused);
@@ -4104,8 +4105,12 @@ mod tests {
         assert!(restore.private);
         assert!(restore.merge_resume);
 
-        let retry = PlaybackLoad::New { start: Start::default(), merge_resume: true, private: false }
-            .resolve(Some(start), true, false);
+        let retry = PlaybackLoad::New {
+            start: Start::default(),
+            merge_resume: true,
+            private: false,
+        }
+        .resolve(Some(start), true, false);
         assert!(retry.private);
         assert!(!retry.merge_resume);
         assert_eq!(retry.start.position, start.position);
@@ -4117,8 +4122,8 @@ mod tests {
         let refresh = PlaybackLoad::Refresh(start).resolve(None, true, false);
         assert!(refresh.private);
 
-        let standard = PlaybackLoad::New { start, merge_resume: true, private: false }
-            .resolve(None, true, false);
+        let standard =
+            PlaybackLoad::New { start, merge_resume: true, private: false }.resolve(None, true, false);
         assert!(!standard.private);
         assert!(standard.merge_resume);
     }
