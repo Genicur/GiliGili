@@ -653,7 +653,6 @@ impl LiveView {
     fn media_command(&mut self, command: TrackCommand, window: &mut Window, cx: &mut Context<Self>) {
         let command = match command {
             TrackCommand::System(command) => command,
-            #[cfg(any(target_os = "macos", target_os = "windows"))]
             TrackCommand::OutputDisconnected => {
                 self.set_paused(true, cx);
                 return;
