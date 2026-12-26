@@ -3,7 +3,7 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$0")/../.."
 ROOT=$PWD
-MOBILE="$ROOT/.mobile"
+MOBILE="$ROOT/outputs/mobile"
 TOOLCHAINS="${GILIGILI_TOOLCHAINS_DIR:-$MOBILE/toolchains}"
 NSH=$(cat scripts/mobile/nsh.rev)
 NSH_DIR="${GILIGILI_NSH_SOURCE:-$MOBILE/build/sources/nsh}"

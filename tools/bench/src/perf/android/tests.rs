@@ -241,7 +241,9 @@ fn only_test_devices_and_sanctioned_playback_links_are_accepted() {
     let emulator = Device::new(&target(Some("emulator-5588"), false)).unwrap();
     assert!(emulator.command().get_args().any(|s| s == "-s"));
     assert!(emulator.command().get_envs().any(|(k, v)| k == "ANDROID_USER_HOME"
-        && v.is_some_and(|path| std::path::Path::new(path).ends_with(".mobile/runtime/android"))));
+        && v.is_some_and(|path| {
+            std::path::Path::new(path).ends_with("outputs/mobile/runtime/android")
+        })));
     assert!(adb::allowed_url("https://www.bilibili.com/video/BV1GJ411x7h7"));
     for url in [
         "http://127.0.0.1:8080/video.mp4",

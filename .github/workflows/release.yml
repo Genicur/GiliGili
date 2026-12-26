@@ -132,10 +132,10 @@ jobs:
       - name: Prepare isolated Android SDK and JDK 21
         if: runner.environment == 'github-hosted'
         run: |
-          mkdir -p .mobile/toolchains/sdk
-          cp -R "$ANDROID_HOME/licenses" .mobile/toolchains/sdk/
+          mkdir -p outputs/mobile/toolchains/sdk
+          cp -R "$ANDROID_HOME/licenses" outputs/mobile/toolchains/sdk/
           echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$PWD/.mobile/toolchains/sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$PWD/outputs/mobile/toolchains/sdk" >> "$GITHUB_ENV"
 
       - name: Install Android build tools and NSH
         run: scripts/mobile/dev setup

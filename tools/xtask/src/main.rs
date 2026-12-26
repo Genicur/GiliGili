@@ -39,7 +39,7 @@ fn main() -> Result<()> {
                     "--",
                     "mobile",
                     "mpv-apple",
-                    ".mobile/build/mpv",
+                    "outputs/mobile/build/mpv",
                 ])
                 .arg(arch),
         ),

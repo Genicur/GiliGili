@@ -23,7 +23,7 @@ pub(super) struct Options {
     #[arg(
         long,
         global = true,
-        default_value = ".mobile/toolchains/tools/trace_processor_shell"
+        default_value = "outputs/mobile/toolchains/tools/trace_processor_shell"
     )]
     processor: PathBuf,
     #[arg(long,global=true,default_value="0",value_parser=mobile::nonnegative)]
