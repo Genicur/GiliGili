@@ -79,7 +79,12 @@ impl Tail {
     }
 }
 
-fn feed(style: Style, rows: Memo<Rows>, tail: Signal<Tail>) -> View {
+fn feed(
+    style: Style,
+    rows: Memo<Rows>,
+    tail: Signal<Tail>,
+    send: impl Fn(Action) + Copy + 'static,
+) -> View {
     let visible = computed(move || tail.with(|t| t.visible(|| rows.get())));
     let scroll = element_ref();
     effect(move || {
@@ -96,9 +101,16 @@ fn feed(style: Style, rows: Memo<Rows>, tail: Signal<Tail>) -> View {
             });
             dynamic(move || {
                 let row = current.get()?;
+                let key = row.key;
                 Some(
                     line()
                         .items_start()
+                        .rounded(px(4.))
+                        .role(AccessibilityRole::Button)
+                        .bind_test_id(move || format!("live-row-{key}"))
+                        .on_press(move || send(Action::Message(key)))
+                        .on_long_press(move || send(Action::Message(key)))
+                        .on_context_menu(move |_: &ContextMenuEvent| send(Action::Message(key)))
                         .child(message(&row, style.get().typography.body)),
                 )
             })
@@ -524,7 +536,7 @@ pub fn chat_panel(
                             )
                         },
                     )
-                    .otherwise(move || feed(style, rows, tail)),
+                    .otherwise(move || feed(style, rows, tail, send)),
                 )
                 .child(composer(style, compose, draft, send)),
             Tab::Online | Tab::Rank => view().flex_1().min_h_0().child(dynamic(move || {
