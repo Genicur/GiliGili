@@ -791,7 +791,12 @@ impl DetailView {
     }
 
     pub fn refreshing(&self) -> bool {
-        matches!(self.detail, ui_core::snapshot::Load::Loading) || self.playback.is_resolving()
+        matches!(self.detail, ui_core::snapshot::Load::Loading)
+            || self.playback.is_resolving()
+            || self
+                .playback
+                .active()
+                .is_some_and(|active| active.status.phase == media_core::playback::Phase::Loading)
     }
 
     pub fn refresh_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
