@@ -199,6 +199,24 @@ pub(super) fn document(
     {
         return Err(unavailable());
     }
+    let snapshot = Arc::new(post.clone());
+    let owned = post
+        .author
+        .as_ref()
+        .is_some_and(|author| identity == Identity::Saved(author.id));
+    let dynamic_meta = DynamicMeta {
+        id: post.id,
+        owned,
+        pinned: post.pinned,
+        private: post.private,
+        topic: post.topic.clone(),
+        vote: post.vote.map(|id| (id, post.vote_title.clone())),
+        reservation: post.reservation.clone(),
+        comments_closed: post.comments_closed,
+        comments_selected: post.comments_selected,
+        forwards: post.stats.forwards,
+        post: snapshot,
+    };
     let author = post.author.take();
     let title = std::mem::take(&mut post.title);
     let topic = post
@@ -229,6 +247,7 @@ pub(super) fn document(
         comments,
         interactions,
         topic,
+        dynamic: Some(dynamic_meta),
         body,
     })
 }
@@ -385,10 +404,14 @@ fn preview_spans(post: &Post) -> Vec<ArticleSpan> {
     spans
 }
 
-fn preview(post: &Post, include_original: bool) -> PostPreview {
+fn preview(post: &Post, include_original: bool, identity: Identity) -> PostPreview {
     let folded = post.folded.as_deref().filter(|s| !s.is_empty());
     let hidden = folded.is_some();
     let spans = if hidden { vec![] } else { preview_spans(post) };
+    let owned = post
+        .author
+        .as_ref()
+        .is_some_and(|author| identity == Identity::Saved(author.id));
     PostPreview {
         source: Source::post(post.id),
         author: post.author.as_ref().map(|p| Person {
@@ -423,15 +446,24 @@ fn preview(post: &Post, include_original: bool) -> PostPreview {
             .original
             .as_deref()
             .filter(|_| include_original && !hidden)
-            .map(|source| Box::new(preview(source, false))),
+            .map(|source| Box::new(preview(source, false, identity))),
         stats: post.stats,
         commercial: post.commercial,
         folded: folded.map(|s| s.chars().take(128).collect()),
+        pinned: post.pinned,
+        private: post.private,
+        owned,
+        topic: post.topic.clone(),
+        vote: (!hidden)
+            .then(|| post.vote.map(|id| (id, post.vote_title.clone())))
+            .flatten(),
+        reservation: (!hidden).then(|| post.reservation.clone()).flatten(),
+        post: Some(Arc::new(post.clone())),
     }
 }
 
 pub(crate) fn social_card(post: Post, identity: Identity) -> crate::catalog::Card {
-    let preview = Arc::new(preview(&post, true));
+    let preview = Arc::new(preview(&post, true, identity));
     let mut card = post_card(post, identity, true);
     card.post = Some(preview);
     card
@@ -531,6 +563,7 @@ mod tests {
             topic: None,
             interactions: Default::default(),
             comments: None,
+            dynamic: None,
             body: Body::default(),
         })
     }
@@ -642,7 +675,7 @@ mod tests {
             .collect();
         entry.pictures[0].url = "file:///private".into();
         entry.original = Some(Box::new(post(2)));
-        let visible = preview(&entry, true);
+        let visible = preview(&entry, true, Identity::Guest);
         assert_eq!(visible.pictures.len(), 14);
         let doc = document(visible.source, entry.clone(), Identity::Guest).unwrap();
         assert!(
@@ -654,7 +687,7 @@ mod tests {
         assert_eq!(visible.pictures[0].url, "https://i0.hdslb.com/1.jpg");
         assert_eq!(visible.pictures[0].size, Some((720, 480)));
         entry.folded = Some("已折叠".into());
-        let hidden = preview(&entry, true);
+        let hidden = preview(&entry, true, Identity::Guest);
         assert!(hidden.text.is_empty() && hidden.pictures.is_empty());
         assert!(hidden.media.is_none() && hidden.original.is_none());
     }

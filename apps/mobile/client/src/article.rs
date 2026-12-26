@@ -1,5 +1,6 @@
 //! Read-only columns and Opus posts. Turn the desktop parser's blocks into
 //! bounded paragraphs on the worker. No HTML or arbitrary URL reaches a webview.
+pub mod export;
 mod post;
 pub(crate) use post::social_card;
 pub use post::{PostCache, post_card};
@@ -108,6 +109,14 @@ impl Source {
         }
     }
 
+    pub fn dynamic_id(self) -> Option<DynamicId> {
+        match self.kind {
+            Kind::Post(DetailTarget::Dynamic(id)) => Some(id),
+            Kind::Article(ArticleSource::Opus(id)) => Some(DynamicId(id)),
+            _ => None,
+        }
+    }
+
     pub fn key(self) -> String {
         match self.kind {
             Kind::Article(ArticleSource::Read(id)) => format!("cv{id}"),
@@ -148,6 +157,21 @@ impl Interactions {
     }
 }
 
+#[derive(Clone, Debug)]
+pub struct DynamicMeta {
+    pub id: DynamicId,
+    pub owned: bool,
+    pub pinned: bool,
+    pub private: bool,
+    pub topic: Option<app_core::dynamics::Topic>,
+    pub vote: Option<(std::num::NonZeroU64, Option<String>)>,
+    pub reservation: Option<app_core::dynamics::Reservation>,
+    pub comments_closed: bool,
+    pub comments_selected: bool,
+    pub forwards: u64,
+    pub post: Arc<app_core::dynamics::Post>,
+}
+
 pub struct Document {
     pub source: Source,
     pub title: String,
@@ -156,6 +180,7 @@ pub struct Document {
     pub interactions: std::sync::Mutex<Interactions>,
     pub comments: Option<u64>,
     pub topic: Option<Topic>,
+    pub dynamic: Option<DynamicMeta>,
     pub body: Body,
 }
 
@@ -268,6 +293,7 @@ pub fn read_filtered(
         }
         .into(),
         topic,
+        dynamic: None,
         body,
     }))
 }

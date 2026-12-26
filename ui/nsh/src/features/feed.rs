@@ -25,7 +25,7 @@ use navigation::Chrome;
 pub(super) use navigation::PageRail;
 mod playlist;
 mod relations;
-mod social;
+pub(super) mod social;
 mod social_card;
 
 use std::{
