@@ -129,14 +129,21 @@ impl Sidebar {
         self.collapsed = false;
     }
 
-    fn reconcile(&mut self, height: f32, available: impl Fn(Pane) -> bool) {
+    fn fit_height(&mut self, height: f32) {
+        if height < SPLIT_MIN {
+            self.lower = None;
+            self.press = None;
+        }
+    }
+
+    fn reconcile(&mut self, available: impl Fn(Pane) -> bool) {
         if !available(self.top) {
             self.top = Tab(Intro);
         }
-        if height < SPLIT_MIN || self.lower.is_some_and(|pane| pane == self.top || !available(pane)) {
+        if self.lower.is_some_and(|pane| pane == self.top || !available(pane)) {
             self.lower = None;
         }
-        if height < SPLIT_MIN || self.press.is_some_and(|press| !available(press.pane)) {
+        if self.press.is_some_and(|press| !available(press.pane)) {
             self.press = None;
         }
     }
@@ -256,7 +263,7 @@ impl DetailView {
             || self.player_sidebar.open && self.player_sidebar.lower == Some(Tab(Subtitles))
     }
 
-    fn player_sidebar_tabs(&self) -> impl Iterator<Item = PlayerSidebarTab> + use<> {
+    fn player_sidebar_tabs(&self) -> impl Iterator<Item = PlayerSidebarTab> + Clone + use<> {
         let comments = self.video_comment_target().is_some()
             || matches!(self.detail, Load::Loading) && self.comments_enabled();
         [
@@ -416,27 +423,16 @@ impl DetailView {
         if !self.player_sidebar_open() {
             return;
         }
-        let scale = ui::scale(window);
-        let height = if mode == Some(ExpandedPlayerMode::Fullscreen) {
-            f32::from(gpui_kit::component::window_content_size(window).height)
-        } else {
-            self.content_height
-                - if ExpandedSidebar::can_push_theater(self.content_width, scale) {
-                    0.
-                } else {
-                    ui::player::vod_strip_height(scale)
-                }
-        };
         let loading = matches!(self.detail, Load::Loading);
         let subtitles_pending = self.captions_loading() || self.playback.is_resolving();
         let episodes = self.player_sidebar_episode_tab().is_some();
         let top = self.player_sidebar.top;
-        let tabs = self.player_sidebar_tabs().collect::<smallvec::SmallVec<[_; 3]>>();
-        self.player_sidebar.reconcile((height - 2. * INSET) / scale, |pane| {
+        let tabs = self.player_sidebar_tabs();
+        self.player_sidebar.reconcile(|pane| {
             loading
                 || match pane {
                     Tab(Subtitles) if subtitles_pending => true,
-                    Tab(tab) => tabs.contains(&tab),
+                    Tab(tab) => tabs.clone().any(|available| available == tab),
                     Episodes => episodes,
                 }
         });
@@ -542,6 +538,9 @@ impl DetailView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let scale = ui::scale(window);
+        let height = (layout.height - layout.bottom_inset() - 2. * INSET) / scale;
+        self.player_sidebar.fit_height(height);
         let selected = self.player_sidebar.top;
         let palette = self.palette.player();
         let resizable = self.player_sidebar_open()
@@ -573,11 +572,9 @@ impl DetailView {
             });
         }
         let count = self.video_comment_count(cx);
-        let scale = ui::scale(window);
-        let height = (layout.height - layout.bottom_inset() - 2. * INSET) / scale;
         let split = self.player_sidebar.lower;
         let collapsed = self.player_sidebar.collapsed;
-        let top_height = if split.is_some() && height >= SPLIT_MIN {
+        let top_height = if split.is_some() {
             (height * self.player_sidebar.ratio).clamp(PANE_MIN, height - PANE_MIN)
         } else {
             height
@@ -660,7 +657,7 @@ impl DetailView {
                     )
                 })
                 .child(body(selected, &self.player_sidebar_panel));
-        let upper = if split.is_some() && !collapsed && height >= SPLIT_MIN {
+        let upper = if split.is_some() && !collapsed {
             upper.h(px(top_height * scale)).flex_none().child(vertical_split_handle(
                 "player-sidebar-split",
                 px(top_height * scale),
@@ -681,10 +678,11 @@ impl DetailView {
         }
         let lower = split.map(|pane| {
             let label = if collapsed { "展开下区" } else { "折叠下区" };
-            let toggle = cx.listener(|view, _: &gpui_kit::ClickEvent, _, cx| {
-                view.player_sidebar.collapsed = !view.player_sidebar.collapsed;
-                cx.notify();
-            });
+            let toggle =
+                |view: &mut Self, _: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
+                    view.player_sidebar.collapsed = !view.player_sidebar.collapsed;
+                    cx.notify();
+                };
             let header = div()
                 .flex()
                 .items_center()
@@ -699,7 +697,7 @@ impl DetailView {
                         .items_center()
                         .gap_2()
                         .cursor_pointer()
-                        .on_click(toggle)
+                        .on_click(cx.listener(toggle))
                         .child(div().flex_none().text_sm().child(pane.label()))
                         .when(collapsed, |title| {
                             title.child(
@@ -722,10 +720,7 @@ impl DetailView {
                         },
                         label,
                     )
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.player_sidebar.collapsed = !view.player_sidebar.collapsed;
-                        cx.notify();
-                    })),
+                    .on_click(cx.listener(toggle)),
                 )
                 .child(ui::page::icon_button("lower-close", IconName::X, "关闭下区").on_click(
                     cx.listener(|view, _, window, cx| {
@@ -850,6 +845,63 @@ impl DetailView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tab_press_requires_downward_motion_at_the_current_scale() {
+        let press = Press { pane: Tab(Comments), y: px(40.), preview: false };
+        assert!(!press.moved(px(0.), 1.));
+        assert!(!press.moved(px(43.), 1.));
+        assert!(!press.moved(px(63.), 1.5));
+        assert!(press.moved(px(64.), 1.5));
+    }
+
+    #[test]
+    fn dragging_the_active_tab_swaps_panes_and_clicking_the_lower_tab_merges() {
+        let mut sidebar = Sidebar::default();
+        sidebar.show_intro();
+        sidebar.split(Tab(Intro), Some(Tab(Comments)));
+        assert_eq!((sidebar.top, sidebar.lower), (Tab(Comments), Some(Tab(Intro))));
+        sidebar.split(Tab(Comments), None);
+        assert_eq!((sidebar.top, sidebar.lower), (Tab(Intro), Some(Tab(Comments))));
+        sidebar.split(Tab(Subtitles), None);
+        assert_eq!(sidebar.lower, Some(Tab(Subtitles)));
+        sidebar.select(Tab(Subtitles));
+        assert_eq!(sidebar.lower, None);
+        assert!(sidebar.visible(Tab(Subtitles)));
+    }
+
+    #[test]
+    fn resizing_snaps_to_a_preview_and_short_windows_merge() {
+        let mut sidebar = Sidebar::default();
+        sidebar.show_intro();
+        sidebar.split(Episodes, None);
+        sidebar.resize(350., 600.);
+        let ratio = sidebar.ratio;
+        sidebar.resize(536., 600.);
+        assert!(sidebar.collapsed);
+        assert!(!sidebar.visible(Episodes));
+        assert_eq!(sidebar.ratio, ratio);
+        sidebar.fit_height(480.);
+        assert_eq!(sidebar.lower, Some(Episodes));
+        sidebar.fit_height(479.);
+        assert_eq!(sidebar.lower, None);
+        assert!(sidebar.visible(Tab(Intro)));
+    }
+
+    #[test]
+    fn switching_videos_removes_only_unavailable_modules() {
+        let mut sidebar = Sidebar::default();
+        sidebar.show_episodes();
+        sidebar.split(Tab(Subtitles), None);
+        let mut next = sidebar.continuation();
+        next.reconcile(|pane| pane != Tab(Subtitles));
+        assert!(next.visible(Episodes));
+        assert_eq!(next.lower, None);
+        next.split(Tab(Intro), None);
+        next.reconcile(|pane| pane != Episodes);
+        assert!(next.visible(Tab(Intro)));
+        assert_eq!(next.lower, None);
+    }
 
     #[test]
     fn theater_restore_opens_saved_tab_only_when_viewport_can_push() {
