@@ -795,6 +795,10 @@ impl LiveView {
         }
     }
 
+    pub fn refreshing(&self) -> bool {
+        matches!(self.state, State::Loading { .. })
+    }
+
     pub fn refresh_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.awaits_history_activation() {
             self.activate(self.prefs.clone(), window, cx);

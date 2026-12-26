@@ -790,6 +790,10 @@ impl DetailView {
         })
     }
 
+    pub fn refreshing(&self) -> bool {
+        matches!(self.detail, ui_core::snapshot::Load::Loading) || self.playback.is_resolving()
+    }
+
     pub fn refresh_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(
             self.detail,
