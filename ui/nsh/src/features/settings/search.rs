@@ -24,6 +24,9 @@ impl Hit {
         let aliases = match self.setting {
             Setting::More(Detail::Navigation) => "启动页 首页 导航栏 侧栏宽度",
             Setting::More(Detail::Sponsor) => "社区 片段 空降助手 赞助 推广 跳过 标记",
+            Setting::SponsorUserId
+            | Setting::SponsorCopyUserId
+            | Setting::SponsorRegenerateUserId => "空降助手 SponsorBlock 私人用户 ID 提交 投票",
             Setting::Rules => "正则 关键词 UID 用户 黑名单",
             Setting::More(Detail::Blacklist) => "本机 仅在搜索中屏蔽 平台 黑名单 UID UP 主",
             Setting::AddBlock(_) => "添加 UID 用户",

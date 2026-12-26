@@ -75,6 +75,9 @@ pub(super) enum Setting {
     SponsorMinimum,
     SponsorServer,
     SponsorCheck,
+    SponsorUserId,
+    SponsorCopyUserId,
+    SponsorRegenerateUserId,
     Community(app_core::segments::Category),
     SubtitlePolicy,
     CaptionPosition,
@@ -300,6 +303,11 @@ impl Setting {
             Self::SponsorMinimum => ("settings-sponsor-minimum", "最短片段时长"),
             Self::SponsorServer => ("settings-sponsor-address", "空降助手服务器"),
             Self::SponsorCheck => ("settings-sponsor-check", "测试服务器连接"),
+            Self::SponsorUserId => ("settings-sponsor-user-id", "私人用户 ID"),
+            Self::SponsorCopyUserId => ("settings-sponsor-copy-user-id", "复制私人用户 ID"),
+            Self::SponsorRegenerateUserId => {
+                ("settings-sponsor-regenerate-user-id", "重新生成私人用户 ID")
+            }
             Self::Community(kind) => (sponsor::id(kind), kind.label()),
             Self::Credits(kind) => (
                 match kind {
@@ -403,6 +411,13 @@ impl Setting {
                 "播放普通视频时向社区服务器发送视频和分 P 标识，按标记跳过或静音。番剧使用官方标记。"
             }
             Self::SponsorMinimum => "更短的片段仅在进度条上标记。",
+            Self::SponsorUserId => {
+                "提交片段或投票时自动生成，也可填写已有 ID。仅保存在本机，不随设置备份导出。"
+            }
+            Self::SponsorCopyUserId => "复制当前私人用户 ID 到剪贴板，用于在其他设备恢复同一身份。",
+            Self::SponsorRegenerateUserId => {
+                "生成新的随机私人用户 ID。替换后原有投票和提交记录归属不会迁移。"
+            }
             Self::Community(app_core::segments::Category::Jumpscare) => {
                 "按社区标记临时静音，结束后恢复原音量。"
             }
@@ -626,6 +641,23 @@ impl Setting {
             Self::SponsorMinimum => Link(format!("{} 秒", p.sponsor.minimum())),
             Self::SponsorServer => Link(sponsor::address(p).into()),
             Self::SponsorCheck => Link(String::new()),
+            Self::SponsorUserId => Link(sponsor::user_id_summary(p)),
+            Self::SponsorCopyUserId => Link(
+                if p.sponsor.has_valid_user_id() {
+                    "复制"
+                } else {
+                    "未生成"
+                }
+                .into(),
+            ),
+            Self::SponsorRegenerateUserId => Link(
+                if p.sponsor.has_valid_user_id() {
+                    "重新生成"
+                } else {
+                    "立即生成"
+                }
+                .into(),
+            ),
             Self::Community(kind) => choices(
                 kind.visible_policy(kind.policy(&p.sponsor.categories)),
                 kind.policies()

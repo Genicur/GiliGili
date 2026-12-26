@@ -717,7 +717,7 @@ impl Editor {
             | Setting::More(Detail::Cloud)
             | Setting::ManageAccounts => self.shell.secure_storage,
             Setting::Feedback | Setting::Repository => !self.shell.tv,
-            Setting::CopyInfo => self.shell.clipboard,
+            Setting::CopyInfo | Setting::SponsorCopyUserId => self.shell.clipboard,
             Setting::CardWidth(_)
             | Setting::FoldDepth
             | Setting::EnterFullscreen
@@ -1189,7 +1189,11 @@ impl Editor {
             Setting::CopyInfo => return self.copy_info(),
             Setting::Repository | Setting::Feedback => return self.open_project(setting),
             Setting::SponsorCheck => return self.check_sponsor(),
-            Setting::SponsorMinimum | Setting::SponsorServer => return self.edit_text(setting),
+            Setting::SponsorCopyUserId => return self.copy_sponsor_user_id(),
+            Setting::SponsorRegenerateUserId => return self.regenerate_sponsor_user_id(),
+            Setting::SponsorMinimum | Setting::SponsorServer | Setting::SponsorUserId => {
+                return self.edit_text(setting);
+            }
             Setting::ClearCache => return self.ask(Confirm::Cache),
             Setting::ClearSearch => return self.ask(Confirm::SearchHistory),
             Setting::LocalHistory => return self.rail.open_history(),

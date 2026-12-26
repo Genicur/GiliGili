@@ -1594,6 +1594,11 @@ impl Player {
                     {
                         return Some(layer);
                     }
+                    if menu == Menu::Markers
+                        && let Some(layer) = self.markers_panel()
+                    {
+                        return Some(layer);
+                    }
                     let tool = self.popover_tool(menu);
                     Some(untracked(|| self.popup_sheet(menu, tool)))
                 }
