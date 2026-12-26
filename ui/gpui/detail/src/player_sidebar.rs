@@ -10,7 +10,6 @@ use gpui_kit::{
     px, rgb, rgba,
 };
 
-use ui_core::snapshot::Load;
 use ui_core::services::CurrentSettings;
 use ui_comments::CommentsPresentation;
 use ui_core::preferences::media::{MediaChange, PlayerSidebarTab, PlayerSidebarWidth};
@@ -264,8 +263,8 @@ impl DetailView {
     }
 
     fn player_sidebar_tabs(&self) -> impl Iterator<Item = PlayerSidebarTab> + Clone + use<> {
-        let comments = self.video_comment_target().is_some()
-            || matches!(self.detail, Load::Loading) && self.comments_enabled();
+        let comments =
+            self.video_comment_target().is_some() || self.detail_loading() && self.comments_enabled();
         [
             Some(Intro),
             comments.then_some(Comments),
@@ -423,7 +422,7 @@ impl DetailView {
         if !self.player_sidebar_open() {
             return;
         }
-        let loading = matches!(self.detail, Load::Loading);
+        let loading = self.detail_loading();
         let subtitles_pending = self.captions_loading() || self.playback.is_resolving();
         let episodes = self.player_sidebar_episode_tab().is_some();
         let top = self.player_sidebar.top;

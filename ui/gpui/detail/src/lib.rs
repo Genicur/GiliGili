@@ -3173,6 +3173,10 @@ impl DetailView {
             }
     }
 
+    fn detail_loading(&self) -> bool {
+        !self.playback_kind().is_local_file() && matches!(self.detail, Load::Loading)
+    }
+
     fn starting_video(&self, cx: &App) -> bool {
         !self.media.audio_only
             && match &self.playback {

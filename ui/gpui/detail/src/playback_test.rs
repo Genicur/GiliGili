@@ -123,6 +123,9 @@ impl DetailView {
                 jump.to
             }
             Step::Refresh => {
+                if self.refreshing() {
+                    return Err(io::Error::other("正在播放时刷新按钮仍在加载"));
+                }
                 let Some(active) = self.playback.active() else {
                     return Err(io::Error::other("刷新时未在播放"));
                 };

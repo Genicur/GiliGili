@@ -791,7 +791,7 @@ impl DetailView {
     }
 
     pub fn refreshing(&self) -> bool {
-        matches!(self.detail, ui_core::snapshot::Load::Loading)
+        self.detail_loading()
             || self.playback.is_resolving()
             || self
                 .playback
