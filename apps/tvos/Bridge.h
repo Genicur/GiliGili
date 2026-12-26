@@ -1,4 +1,5 @@
 #pragma once
+#include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
 
@@ -6,6 +7,8 @@
 void *giligili_install(void *parent, const char *cache);
 void giligili_close(void *host);
 void giligili_export_result(int32_t result);
+void giligili_can_rotate(void *host, bool allowed);
+void giligili_rotate_result(uint64_t request, bool ok);
 void giligili_key(void *host, const char *key);
 void giligili_video_event(uint64_t id, const char *name, const uint8_t *json, size_t count);
 

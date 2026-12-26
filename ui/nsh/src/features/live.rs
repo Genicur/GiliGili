@@ -485,12 +485,16 @@ pub(super) enum Tool {
     Timer,
     Picture,
     Rotate,
+    OrientationLock,
     Lock,
 }
 
 impl Tool {
     fn in_bar(self) -> bool {
-        !matches!(self, Self::Picture | Self::Rotate | Self::Lock)
+        !matches!(
+            self,
+            Self::Picture | Self::Rotate | Self::OrientationLock | Self::Lock
+        )
     }
 }
 
@@ -701,6 +705,7 @@ pub(super) fn page(
                 }
                 if shell.can_rotate.get() {
                     list.push(Tool::Rotate);
+                    list.push(Tool::OrientationLock);
                 }
                 list.push(Tool::Lock);
             }
@@ -724,7 +729,12 @@ pub(super) fn page(
     };
     shell.sleep.bind(move |_| r.pause_for_timer());
     effect(move || {
-        if !shell.can_rotate.get() && r.focus.get_untracked() == Tool::Rotate {
+        if !shell.can_rotate.get()
+            && matches!(
+                r.focus.get_untracked(),
+                Tool::Rotate | Tool::OrientationLock
+            )
+        {
             r.focus.set(Tool::Play);
         }
     });
@@ -1492,10 +1502,24 @@ impl Room {
             }
         }
         if !shell.tv && shell.can_rotate.get_untracked() {
+            let locked = shell.orientation_locked_untracked();
             push(
-                ToolEntry::action("live-more-rotate", ROTATE, "旋转屏幕"),
+                ToolEntry::action("live-more-rotate", ROTATE, "切换横竖屏"),
                 Some(MoreAction::Navigate(Tool::Rotate)),
-            )
+            );
+            push(
+                ToolEntry::toggle(
+                    "live-more-orientation-lock",
+                    if locked {
+                        tokens::icons::LOCK
+                    } else {
+                        tokens::icons::UNLOCK
+                    },
+                    "锁定屏幕方向",
+                    locked,
+                ),
+                Some(MoreAction::Navigate(Tool::OrientationLock)),
+            );
         }
         let first = focus_action
             .and_then(|parent| actions.iter().position(|action| *action == Some(parent)))
@@ -1657,6 +1681,7 @@ impl Room {
         self.set_overlay(LiveOverlay::None);
         self.video.command("stop", Value::Null);
         self.source.set(Value::Null);
+        self.shell.release_orientation();
         host_post("giligili.fullscreen", Value::Bool(false));
     }
 
@@ -1666,6 +1691,21 @@ impl Room {
             Tool::Rotate => self
                 .shell
                 .rotate_screen(move || self.notify("当前窗口无法旋转".into())),
+            Tool::OrientationLock => self.shell.toggle_orientation_lock(
+                move |locked| {
+                    let msg = if locked {
+                        if self.shell.policy_untracked().is_landscape() {
+                            "已锁定横屏"
+                        } else {
+                            "已锁定竖屏"
+                        }
+                    } else {
+                        "已解除方向锁定"
+                    };
+                    self.notify(msg.into());
+                },
+                move || self.notify("当前窗口无法锁定方向".into()),
+            ),
             Tool::Lock => self.set_locked(self.overlay.get_untracked() != LiveOverlay::Locked),
             Tool::Previous => self.change.with(|change| change(false)),
             Tool::Next => self.change.with(|change| change(true)),
@@ -1893,9 +1933,16 @@ impl Room {
                     .test_id("lock-controls")
                     .into_element()
             }
-            Tool::Rotate => floating_pill_button(ctx, ROTATE, "旋转屏幕", focused, press)
+            Tool::Rotate => floating_pill_button(ctx, ROTATE, "切换横竖屏", focused, press)
                 .test_id("rotate-screen")
                 .into_element(),
+            Tool::OrientationLock => crate::kit::player_chrome::orientation_lock_button(
+                ctx,
+                focused,
+                move || self.shell.orientation_locked(),
+                press,
+            )
+            .into_element(),
             Tool::Previous => {
                 hud_icon_button(ctx, PREV, "上一个直播间", focused, || false, press).into_element()
             }
@@ -2512,7 +2559,12 @@ impl Room {
             ))
             .child(when(
                 move || self.expanded() && self.visible.get() && self.shell.can_rotate.get(),
-                move || stage_side(false).child(self.control(Tool::Rotate)),
+                move || {
+                    stage_side(false)
+                        .gap(px(tokens::space::SM))
+                        .child(self.control(Tool::Rotate))
+                        .child(self.control(Tool::OrientationLock))
+                },
             ))
             .child(dynamic(move || self.levels.indicator()))
     }
