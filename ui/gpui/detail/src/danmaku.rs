@@ -295,6 +295,7 @@ impl DanmakuState {
         }
     }
 
+    #[cfg(target_os = "macos")]
     pub(super) fn is_enabled(&self) -> bool {
         self.prefs.enabled
     }

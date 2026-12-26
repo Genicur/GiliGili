@@ -23,7 +23,7 @@ use crate::{MainView, application};
 pub(super) struct Preview {
     pub(super) id: VideoId,
     pub(super) frame: Entity<VideoFrame>,
-    request: Option<Task<()>>,
+    _request: Task<()>,
     player: Option<Box<dyn Player>>,
     updates: Option<Task<()>>,
 }
@@ -47,24 +47,24 @@ impl MainView {
             .is_some_and(|preview| preview.id == *id);
         if !hovered {
             if matches {
-                self.stop_feed_preview(window, cx);
+                self.clear_feed_preview(Some(window), cx);
             }
             return;
         }
         if matches
+            || cx.reduce_motion()
             || !window.is_window_active()
             || self.background_playback().is_some()
             || SuspendedPlayback::has_entry(cx)
         {
             return;
         }
-        self.stop_feed_preview(window, cx);
+        self.clear_feed_preview(Some(window), cx);
         let api = application(cx);
         let identity = ui_core::feed::BrowseIdentity::playback(cx);
         let frame = cx.new(|_| VideoFrame::default());
-        let request = (!cx.reduce_motion()).then(|| {
-            let card = card.clone();
-            cx.spawn_in(window, async move |view, cx| {
+        let card = card.clone();
+        let request = cx.spawn_in(window, async move |view, cx| {
                 cx.background_executor().timer(Duration::from_millis(400)).await;
                 let Ok((true, prepared)) = view.update_in(cx, |_, window, cx| {
                     let detail = match &card.target {
@@ -143,30 +143,15 @@ impl MainView {
                         }
                     }));
                 });
-            })
-        });
+            });
         self.home_feeds.preview = Some(Preview {
             id: id.clone(),
             frame,
-            request,
+            _request: request,
             player: None,
             updates: None,
         });
         cx.notify();
-    }
-
-    pub(crate) fn reduce_feed_preview_motion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(preview) = &mut self.home_feeds.preview
-            && preview.request.take().is_some()
-        {
-            preview.updates.take();
-            preview.player.take();
-            preview.frame.update(cx, |frame, cx| frame.clear(Some(window), cx));
-        }
-    }
-
-    pub(crate) fn stop_feed_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.clear_feed_preview(Some(window), cx);
     }
 
     pub(crate) fn clear_feed_preview(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {

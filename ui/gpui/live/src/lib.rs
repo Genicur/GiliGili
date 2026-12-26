@@ -1128,12 +1128,20 @@ impl LiveView {
                     pip,
                     #[cfg(target_os = "macos")]
                     theater,
+                    #[cfg(target_os = "macos")]
                     danmaku: (!self.audio_only).then_some(self.prefs.live_display.danmaku),
+                    #[cfg(target_os = "macos")]
+                    captions: None,
+                    #[cfg(target_os = "macos")]
+                    rate: None,
                     #[cfg(target_os = "macos")]
                     pinned: self.player_window.is_pinned(),
                     #[cfg(target_os = "macos")]
+                    repeat: None,
+                    #[cfg(target_os = "macos")]
+                    copy_time_link: false,
+                    #[cfg(target_os = "macos")]
                     video,
-                    ..Default::default()
                 }),
                 None,
             );

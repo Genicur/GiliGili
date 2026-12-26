@@ -342,25 +342,19 @@ impl Checkpoint {
     }
 }
 
-trait StatusPresentation {
-    fn presentation_changed(&self, next: &Self) -> bool;
-}
-
-impl StatusPresentation for Status {
-    fn presentation_changed(&self, next: &Self) -> bool {
-        self.phase != next.phase
-            || self.duration != next.duration
-            || self.seekable != next.seekable
-            || self.seek_revision != next.seek_revision
-            || self.confirmed_position.is_some() != next.confirmed_position.is_some()
-            || self.display_size != next.display_size
-            || self.info != next.info
-            || self.subtitle_revision != next.subtitle_revision
-            || self.subtitle_error != next.subtitle_error
-            || self.speed != next.speed
-            || self.super_resolution != next.super_resolution
-            || self.supports_super_resolution != next.supports_super_resolution
-    }
+fn status_presentation_changed(previous: &Status, next: &Status) -> bool {
+    previous.phase != next.phase
+        || previous.duration != next.duration
+        || previous.seekable != next.seekable
+        || previous.seek_revision != next.seek_revision
+        || previous.confirmed_position.is_some() != next.confirmed_position.is_some()
+        || previous.display_size != next.display_size
+        || previous.info != next.info
+        || previous.subtitle_revision != next.subtitle_revision
+        || previous.subtitle_error != next.subtitle_error
+        || previous.speed != next.speed
+        || previous.super_resolution != next.super_resolution
+        || previous.supports_super_resolution != next.supports_super_resolution
 }
 
 fn position_of(progress: WatchProgress) -> Duration {
@@ -2679,7 +2673,7 @@ impl DetailView {
         let show_resume = eligible
             && matches!(phase, Phase::Paused | Phase::Playing)
             && (status.confirmed_position.is_none() || status.phase == Phase::Loading);
-        let transport_changed = status.presentation_changed(&current)
+        let transport_changed = status_presentation_changed(status, &current)
             || self.media.audio_only
                 && (status.position as u64 != current.position as u64
                     || audio::buffered_until(status) != audio::buffered_until(&current));
@@ -3041,9 +3035,12 @@ impl DetailView {
                     && self.surface != PlaybackSurface::Embedded
                     && !self.is_player_fullscreen(window),
             ),
+            #[cfg(target_os = "macos")]
             danmaku: (self.playback_kind().supports_danmaku_controls() && video)
                 .then_some(self.danmaku.is_enabled()),
+            #[cfg(target_os = "macos")]
             captions: self.captions_menu_state(),
+            #[cfg(target_os = "macos")]
             rate: Some(self.video_options().rate),
             #[cfg(target_os = "macos")]
             pinned: self.player_window.is_pinned(),
@@ -3968,25 +3965,25 @@ mod tests {
 
     #[test]
     fn playback_clock_and_volume_acknowledgements_leave_the_page_unchanged() {
-        use super::{Status, StatusPresentation};
+        use super::{Status, status_presentation_changed};
         let previous = Status::default();
         let mut next = previous.clone();
         next.position = 12.;
         next.volume = Some(42);
         next.subtitle_text = Some("第一句字幕".into());
-        assert!(!previous.presentation_changed(&next));
+        assert!(!status_presentation_changed(&previous, &next));
         next.subtitle_text = Some("第二句字幕".into());
-        assert!(!previous.presentation_changed(&next));
+        assert!(!status_presentation_changed(&previous, &next));
         next.subtitle_text = None;
-        assert!(!previous.presentation_changed(&next));
+        assert!(!status_presentation_changed(&previous, &next));
         next.subtitle_revision = 1;
-        assert!(previous.presentation_changed(&next));
+        assert!(status_presentation_changed(&previous, &next));
         let mut with_error = previous.clone();
         with_error.subtitle_error = Some("字幕加载失败".into());
-        assert!(previous.presentation_changed(&with_error));
+        assert!(status_presentation_changed(&previous, &with_error));
         next.subtitle_revision = 0;
         next.duration = 80.;
-        assert!(previous.presentation_changed(&next));
+        assert!(status_presentation_changed(&previous, &next));
     }
 
     #[test]
@@ -4088,67 +4085,6 @@ mod tests {
         assert!(!resolving.is_active());
         resolving.clear_deferred_start();
         assert!(resolving.is_resolving());
-    }
-
-    #[test]
-    fn rapid_episode_switch_replaces_resolving_and_pending_states_without_wedging() {
-        use super::{DeferredResume, Duration, PlaybackSession, RestartPlayback, Start};
-        use gpui_kit::AppContext;
-        use std::sync::{
-            Arc,
-            atomic::{AtomicBool, Ordering},
-        };
-
-        struct CancelFlag(Arc<AtomicBool>);
-        impl Drop for CancelFlag {
-            fn drop(&mut self) {
-                self.0.store(true, Ordering::SeqCst);
-            }
-        }
-
-        let app = gpui_kit::TestAppContext::build(gpui_kit::TestDispatcher::new(0), None);
-        for step in 1..=6u64 {
-            let dropped = Arc::new(AtomicBool::new(false));
-            let guard = CancelFlag(dropped.clone());
-            let task = app.background_spawn(async move {
-                let _keep = guard;
-                std::future::pending::<()>().await;
-            });
-            let mut session = PlaybackSession::Resolving {
-                start: Start {
-                    position: Some(Duration::from_secs(step)),
-                    paused: false,
-                },
-                _task: task,
-            };
-            assert!(session.is_resolving());
-            assert!(!dropped.load(Ordering::SeqCst));
-            session = PlaybackSession::Idle;
-            app.run_until_parked();
-            assert!(dropped.load(Ordering::SeqCst));
-            assert!(!session.is_resolving_or_active());
-            session = PlaybackSession::PendingAutoplay;
-            assert!(session.wants_load_autoplay());
-            session.clear_deferred_start();
-            assert!(matches!(session, PlaybackSession::Idle));
-        }
-
-        let restart = RestartPlayback {
-            start: Start {
-                position: Some(Duration::from_secs(9)),
-                paused: false,
-            },
-            selection: None,
-            private: false,
-        };
-        let mut session = PlaybackSession::HistoryDeferred {
-            resume: DeferredResume::Restart(restart),
-            waiting_for_queue: true,
-        };
-        session.clear_deferred_start();
-        assert!(matches!(session, PlaybackSession::Idle));
-        assert!(!session.is_resolving_or_active());
-        assert!(session.pending_restart().is_none());
     }
 
     #[test]

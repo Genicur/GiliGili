@@ -20,6 +20,7 @@ use crate::{
     incognito::Incognito,
     live_view::RoomStatus,
     navigation::{Destination, HomeTab, MineTab, Page, Route},
+    pgc_browse::BrowseKind,
     ui::{self, Palette},
 };
 
@@ -274,8 +275,8 @@ impl MainView {
                                 spec.refresh.refreshed = Self::home_refresh_unchanged(state, tab, cx);
                                 self.home_toolbar_tabs(tab, cx)
                             }
-                            BrowseTitleBar::Anime => self.anime_shortcut_tabs(cx),
-                            BrowseTitleBar::Film => self.film_shortcut_tabs(cx),
+                            BrowseTitleBar::Anime => self.pgc_shortcut_tabs(BrowseKind::Anime, cx),
+                            BrowseTitleBar::Film => self.pgc_shortcut_tabs(BrowseKind::Film, cx),
                             BrowseTitleBar::Live => self.live_toolbar_tabs(cx),
                         };
                         browse.configure(&mut spec.actions, tabs, || {

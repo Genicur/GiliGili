@@ -178,7 +178,7 @@ impl DetailView {
     }
 
     pub(super) fn player_sidebar_available(&self) -> bool {
-        !self.media.audio_only && self.player_sidebar_tabs().into_iter().any(|(_, available)| available)
+        !self.media.audio_only
     }
 
     pub(super) fn player_sidebar_toggle_available(&self, window: &Window) -> bool {

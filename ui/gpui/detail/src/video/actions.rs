@@ -686,7 +686,7 @@ impl DetailView {
     pub(crate) fn collection_subscription(&self, cx: &Context<Self>) -> Option<Button> {
         let (season, subscribed, label) = self.collection_subscription_option()?;
         Some(
-            self.video_button("subscribe-video-collection", label, subscribed)
+            ui_kit::ui::button("subscribe-video-collection", label, subscribed)
                 .disabled(self.video_busy())
                 .on_click(cx.listener(move |view, event, window, cx| {
                     ui_kit::ui::player::input::focus_after_pointer(event, &view.focus, window, cx);

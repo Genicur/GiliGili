@@ -528,33 +528,18 @@ impl DetailView {
         video.owner_id.filter(|&owner| self.can_follow_owner(owner)).map(|_| {
             let following = self.owner_following();
             let busy = self.owner_follow_pending();
-            let accent = rgb(palette.accent);
-            let button =
-                ui::chip("follow-owner", if following { "已关注" } else { "关注" }, !following, palette)
-                    .flex_none()
-                    .h(px(24.))
-                    .px_2()
-                    .rounded(px(5.))
-                    .text_xs()
-                    .border_1()
-                    .when(!following, |button| {
-                        button
-                            .bg(accent.opacity(0.14))
-                            .border_color(accent.opacity(0.32))
-                            .text_color(rgb(palette.selection_ink()))
-                    })
-                    .when(following, |button| {
-                        button
-                            .bg(palette.subtle_fill())
-                            .border_color(palette.panel_border().opacity(0.45))
-                            .text_color(rgb(palette.muted))
-                    })
-                    .disabled(busy)
-                    .toggled(following)
-                    .on_click(cx.listener(|view, event, window, cx| {
-                        ui_kit::ui::player::input::focus_after_pointer(event, &view.focus, window, cx);
-                        view.toggle_owner_follow(window, cx);
-                    }));
+            let button = follow_chip(
+                "follow-owner",
+                if following { "已关注" } else { "关注" },
+                following,
+                palette,
+            )
+            .disabled(busy)
+            .toggled(following)
+            .on_click(cx.listener(|view, event, window, cx| {
+                ui_kit::ui::player::input::focus_after_pointer(event, &view.focus, window, cx);
+                view.toggle_owner_follow(window, cx);
+            }));
             self.shortcut_hints.beside(Shortcut::ToggleOwnerFollow, button, cx)
         })
     }
@@ -664,7 +649,7 @@ impl DetailView {
                                 .when(compact, |caption| caption.text_xs()),
                         )
                         .child(
-                            self.video_button("retry-tags", "重试标签", false)
+                            ui::button("retry-tags", "重试标签", false)
                                 .on_click(cx.listener(|view, _, _, cx| view.load_video_tags(cx))),
                         ),
                 ),
@@ -1071,10 +1056,6 @@ impl DetailView {
             .flatten()
     }
 
-    fn video_button(&self, id: impl Into<gpui_kit::ElementId>, label: &str, selected: bool) -> Button {
-        ui::button(id, label, selected)
-    }
-
     pub(super) fn tool_button(
         &self,
         id: impl Into<gpui_kit::ElementId>,
@@ -1140,6 +1121,34 @@ fn fade_in<E: IntoElement + Styled + 'static>(
             |element, opacity| element.opacity(opacity),
         )
         .into_any_element()
+}
+
+pub(super) fn follow_chip(
+    id: &'static str,
+    label: impl Into<gpui_kit::SharedString>,
+    following: bool,
+    palette: ui::Palette,
+) -> Button {
+    let accent = rgb(palette.accent);
+    ui::chip(id, label, !following, palette)
+        .flex_none()
+        .h(px(24.))
+        .px_2()
+        .rounded(px(5.))
+        .text_xs()
+        .border_1()
+        .when(!following, |button| {
+            button
+                .bg(accent.opacity(0.14))
+                .border_color(accent.opacity(0.32))
+                .text_color(rgb(palette.selection_ink()))
+        })
+        .when(following, |button| {
+            button
+                .bg(palette.subtle_fill())
+                .border_color(palette.panel_border().opacity(0.45))
+                .text_color(rgb(palette.muted))
+        })
 }
 
 fn button_row() -> Div {

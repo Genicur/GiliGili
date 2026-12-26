@@ -678,10 +678,7 @@ impl Lightbox {
         }
         self.saving = SaveStatus::Pending;
         self.notice = None;
-        save.start(window, cx, |view, status, cx| {
-            if matches!(status, SaveStatus::Saved(_)) {
-                view.confirm("已保存", cx);
-            }
+        save.start(window, cx, |view, status, _| {
             view.saving = status;
         });
         cx.notify();

@@ -8907,7 +8907,6 @@ name = "ui-comments"
 version = "0.1.24"
 dependencies = [
  "app-core",
- "dirs 5.0.1",
  "gpui-kit",
  "http",
  "image",
@@ -8932,7 +8931,6 @@ dependencies = [
  "media-core",
  "media-output",
  "platform",
- "regex",
  "serde",
  "serde_json",
  "tokio",
@@ -8947,7 +8945,6 @@ dependencies = [
  "app-core",
  "chrono",
  "danmaku-core",
- "dirs 5.0.1",
  "gpui",
  "gpui-kit",
  "http",
@@ -8984,7 +8981,6 @@ version = "0.1.24"
 dependencies = [
  "app-core",
  "chrono",
- "dirs 5.0.1",
  "gpui",
  "gpui-kit",
  "http",
@@ -9049,7 +9045,6 @@ version = "0.1.24"
 dependencies = [
  "app-core",
  "async-channel",
- "dirs 5.0.1",
  "gpui-kit",
  "http",
  "media-core",

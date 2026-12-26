@@ -1161,7 +1161,7 @@ impl SearchView {
     }
 }
 
-pub use ui_core::accounts::numeric_uid;
+use ui_core::accounts::numeric_uid;
 
 fn looks_like_url(term: &str) -> bool {
     term.contains("://") || term.starts_with("//") || term.starts_with("www.")
