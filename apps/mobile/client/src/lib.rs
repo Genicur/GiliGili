@@ -355,12 +355,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn channel_capacities_handle_rapid_transitions() {
-        assert_eq!(FOREGROUND_QUEUE_CAPACITY, 32);
-        assert_eq!(PLAYBACK_QUEUE_CAPACITY, 16);
-    }
-
-    #[test]
     fn layout_patch_updates_only_layout_skips_noops_and_rolls_back_on_error()
     -> Result<(), RequestError> {
         use preferences::{HistoryMode, PlaybackSurface, SidebarWidths};

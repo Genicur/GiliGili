@@ -567,7 +567,11 @@ pub fn page(
             .next
             .filter(|next| Some(next) != before)
             .map(Position::List);
-        let items = raw.items.into_iter().filter_map(list_card).collect();
+        let items = raw
+            .items
+            .into_iter()
+            .filter_map(Card::from_list_item)
+            .collect();
         (items, next)
     } else if let Query::Category(category) = query {
         let number = match cursor.map(|c| &c.position) {
@@ -657,31 +661,6 @@ pub fn page(
                 position,
                 pages,
             }),
-    })
-}
-
-fn list_card(item: app_core::list::ListItem) -> Option<Card> {
-    Some(Card {
-        target: Target::from_link(item.target?)?,
-        title: item.title,
-        owner: item.subtitle,
-        cover: item.cover,
-        duration: item.duration,
-        views: None,
-        document: None,
-        post: None,
-        published: None,
-        owner_id: None,
-        danmaku: None,
-        history_key: None,
-        progress: item.progress,
-        badge: item.viewed_at.map(|at| {
-            ui_model::format::history_viewed(
-                at.with_timezone(&chrono::Local),
-                chrono::Local::now().date_naive(),
-                true,
-            )
-        }),
     })
 }
 

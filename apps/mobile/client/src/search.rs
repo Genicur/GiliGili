@@ -239,10 +239,6 @@ fn card(item: SearchItem) -> Option<Card> {
     })
 }
 
-pub fn results(app: &Application, query: &Query, number: NonZeroU32) -> Result<Page, RequestError> {
-    results_with_bios(app, query, number, &mut Default::default())
-}
-
 pub type Bios = std::collections::HashMap<std::num::NonZeroU64, String>;
 
 pub(crate) fn results_with_bios(
