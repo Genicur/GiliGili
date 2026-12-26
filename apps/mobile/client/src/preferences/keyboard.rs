@@ -85,17 +85,7 @@ mod tests {
             }
         }
         for key in [
-            "left",
-            "right",
-            "up",
-            "down",
-            "back",
-            "toggle",
-            "space",
-            "enter",
-            "s",
-            "1",
-            "M",
+            "left", "right", "up", "down", "back", "toggle", "space", "enter", "s", "1", "M",
             "shift-x",
         ] {
             assert_eq!(resolve(key), None, "{key}");
