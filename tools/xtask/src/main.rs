@@ -27,22 +27,6 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
-        [operation, platform, arch] if operation == "mpv" && platform == "apple" => process::execute(
-            std::process::Command::new(env!("CARGO"))
-                .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
-                .args([
-                    "run",
-                    "--quiet",
-                    "--locked",
-                    "--manifest-path",
-                    "tools/ci/Cargo.toml",
-                    "--",
-                    "mobile",
-                    "mpv-apple",
-                    ".mobile/build/mpv",
-                ])
-                .arg(arch),
-        ),
         [operation, rest @ ..] if operation == "aur" => aur::run(rest),
         [operation, rest @ ..] if operation == "bundle" => bundle::run(rest),
         [operation, dir] if operation == "build-libmpv" => build_mpv(Path::new(dir)),
@@ -59,7 +43,7 @@ fn main() -> Result<()> {
             github::stage(repository, branch, commit, Path::new(destination))
         }
         _ => bail!(
-            "Usage: xtask perf ... | xtask mpv apple <arch> | xtask stage <repository> <branch> <commit> <destination> | xtask store | xtask aur ... | xtask bundle ... | xtask build-libmpv <directory>"
+            "Usage: xtask perf ... | xtask stage <repository> <branch> <commit> <destination> | xtask store | xtask aur ... | xtask bundle ... | xtask build-libmpv <directory> | xtask pack-rife <binary> <source> <target>"
         ),
     }
 }

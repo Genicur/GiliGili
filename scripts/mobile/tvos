@@ -36,17 +36,7 @@ verify() {
 setup() {
     xcodebuild -version
     xcrun --sdk appletvsimulator --show-sdk-version
-    if [[ ! -d "$NSH_DIR/.git" ]]; then
-        git init -q "$NSH_DIR"
-        git -C "$NSH_DIR" remote add origin https://github.com/longbridge/nsh.git
-    fi
-    if [[ $(git -C "$NSH_DIR" rev-parse --verify -q HEAD) != "$NSH" ]]; then
-        [[ -z $(git -C "$NSH_DIR" status --porcelain) ]] || fail "NSH checkout has local changes: $NSH_DIR"
-        if ! git -C "$NSH_DIR" cat-file -e "$NSH^{commit}" 2>/dev/null; then
-            git -C "$NSH_DIR" fetch --depth=1 origin "$NSH"
-        fi
-        git -C "$NSH_DIR" checkout -q --detach "$NSH"
-    fi
+    scripts/mobile/nsh-checkout "$NSH_DIR" "$NSH"
     verify
     if [[ ! -x "$BIN/cargo" ]]; then
         rustup toolchain install "$RUST" --profile minimal --component clippy,rustfmt
