@@ -22,7 +22,7 @@ pub fn set_roots(files: PathBuf, cache: PathBuf) -> io::Result<()> {
 }
 
 fn roots() -> io::Result<Option<&'static Roots>> {
-    if cfg!(any(target_os = "android", target_os = "tvos")) {
+    if cfg!(any(target_os = "android", target_os = "ios", target_os = "tvos")) {
         return ROOTS
             .get()
             .and_then(Option::as_ref)
