@@ -60,6 +60,7 @@ pub struct Transfer {
     pub total: Option<u64>,
     pub speed: Option<u64>,
     pub playback: Option<(u64, u64)>,
+    pub waiting_for_wifi: bool,
 }
 
 impl Transfer {
@@ -78,6 +79,7 @@ impl Transfer {
 
     pub fn status(self, format: fn(u64) -> String) -> String {
         let label = match self.phase {
+            Phase::Queued if self.waiting_for_wifi => "等待 Wi-Fi",
             Phase::Queued => "等待下载",
             Phase::Downloading => "正在下载",
             Phase::Paused => "已暂停",
@@ -148,7 +150,7 @@ pub fn filters(
 pub fn summary(
     ctx: Memo<impl ControlContext>,
     label: impl IntoReactive<SharedString>,
-    running: impl Fn() -> bool + Copy + 'static,
+    notice: impl Fn() -> Option<&'static str> + Copy + 'static,
     available: impl Fn(QueueAction) -> bool + Copy + 'static,
     press: impl Fn(QueueAction) + Copy + 'static,
 ) -> View {
@@ -170,11 +172,14 @@ pub fn summary(
                         .flex_1()
                         .min_w_0(),
                 )
-                .child(when(running, move || {
-                    text("离开应用会暂停下载")
-                        .text_size(size)
-                        .text_color(tokens::MUTED)
-                        .number_of_lines(1)
+                .child(dynamic(move || {
+                    notice().map(|message| {
+                        text(message)
+                            .test_id("downloads-summary-note")
+                            .text_size(size)
+                            .text_color(tokens::MUTED)
+                            .number_of_lines(1)
+                    })
                 })),
         )
         .child(
@@ -485,5 +490,11 @@ mod tests {
         assert_eq!(task.fraction(), 0.);
         task.playback = Some((20, 80));
         assert_eq!(task.fraction(), 0.25);
+        task.phase = Phase::Queued;
+        task.bytes = 0;
+        task.total = None;
+        assert_eq!(task.status(|n| format!("{n} B")), "等待下载");
+        task.waiting_for_wifi = true;
+        assert_eq!(task.status(|n| format!("{n} B")), "等待 Wi-Fi");
     }
 }

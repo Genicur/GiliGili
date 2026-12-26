@@ -345,6 +345,20 @@ fn describe(error: &RequestError) -> String {
     }
 }
 
+fn map_network(net: nsh_core::platform::Network) -> mobile_client::NetworkState {
+    use mobile_client::NetworkKind as Kind;
+    use nsh_core::platform::NetworkKind as NshKind;
+    let kind = match net.kind {
+        NshKind::None => Kind::Offline,
+        NshKind::Wifi => Kind::Wifi,
+        NshKind::Cellular => Kind::Cellular,
+        NshKind::Wired => Kind::Wired,
+        NshKind::Other => Kind::Other,
+        _ => Kind::Unknown,
+    };
+    mobile_client::NetworkState::new(kind, net.expensive)
+}
+
 struct VisibleClient(Client);
 
 impl Drop for VisibleClient {
@@ -537,6 +551,8 @@ fn with_shell(page: fn(Shell) -> View) -> impl IntoElement {
                     });
                 }
                 let guard = stored(VisibleClient(client.clone()));
+                let route = computed(|| map_network(network()));
+                effect(move || guard.with(|client| client.0.set_network(route.get())));
                 let visible = computed(|| lifecycle() != Lifecycle::Background);
                 effect(move || guard.with(|client| client.0.set_visible(visible.get())));
                 let shell = Shell {

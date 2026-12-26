@@ -736,7 +736,7 @@ impl Editor {
             Setting::PrivateTitle | Setting::TrackButtons => {
                 self.shell.system_media && self.system_controls.get()
             }
-            Setting::OfflineMedia => self.shell.offline,
+            Setting::OfflineMedia | Setting::WifiOnlyDownload => self.shell.offline,
             Setting::Blocked(blocks::Kind::Platform)
             | Setting::AddBlock(blocks::Kind::Platform) => self.shell.secure_storage,
             Setting::DayTheme | Setting::NightTheme | Setting::AccentColor => {

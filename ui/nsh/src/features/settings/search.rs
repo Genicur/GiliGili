@@ -34,6 +34,7 @@ impl Hit {
             Setting::More(Detail::Cdn) => "播放线路 CDN 网络 速度 节点 延迟 速率",
             Setting::CacheUsage => "缓存用量 占用 大小 空间",
             Setting::OfflineMedia => "离线缓存 占用 大小 空间 下载管理 清空播放进度",
+            Setting::WifiOnlyDownload => "无线 流量 移动网络 蜂窝 离线下载 WiFi 仅Wi-Fi",
             Setting::LocalHistory => "管理 清空观看记录 历史 续播进度",
             Setting::ClearSearch => "清空搜索历史 删除记录",
             Setting::Remember => "启动 开启 无痕模式 隐私 本次不记 始终不记",

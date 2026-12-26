@@ -45,6 +45,7 @@ pub(super) enum Setting {
     CacheLimit,
     ClearCache,
     OfflineMedia,
+    WifiOnlyDownload,
     LocalHistory,
     ClearSearch,
     CopyInfo,
@@ -260,6 +261,7 @@ impl Setting {
             Self::CacheLimit => ("settings-cache-limit", "HTTP 缓存上限"),
             Self::ClearCache => ("settings-clear-cache", "清理缓存"),
             Self::OfflineMedia => ("settings-offline-media", "离线下载"),
+            Self::WifiOnlyDownload => ("settings-wifi-only-download", "仅 Wi-Fi 下载"),
             Self::LocalHistory => ("settings-local-history", "本机观看历史"),
             Self::ClearSearch => ("settings-clear-search", "本机搜索记录"),
             Self::CopyInfo => ("settings-copy-info", "复制诊断信息"),
@@ -373,6 +375,7 @@ impl Setting {
             Self::CdnStart => "最多测试 4 条线路，每条读取不超过 256 KiB 的视频数据。",
             Self::CacheUsage => "不含离线下载和系统图片缓存。",
             Self::ClearCache => "清理请求与页面缓存，保留下载和个人数据。",
+            Self::WifiOnlyDownload => "开启后仅在 Wi-Fi 或有线网络下下载，使用移动网络时自动暂停。",
             Self::CopyInfo => "仅复制上方环境信息，不含账号、播放记录或网络地址。",
             Self::Export => {
                 "包含外观、导航、播放和屏蔽规则。文件为明文，不含账号、历史和网络配置。"
@@ -705,6 +708,7 @@ impl Setting {
                 }
             }
             Self::Http2 => toggle(p.network.http2, |p, b| p.network.http2 = b),
+            Self::WifiOnlyDownload => toggle(p.wifi_only_download, |p, b| p.wifi_only_download = b),
             Self::RetryCount => choices(
                 p.network.retry_count,
                 (0..=app_core::NetworkPrefs::MAX_RETRY_COUNT).map(|v| {

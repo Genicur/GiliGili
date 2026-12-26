@@ -44,6 +44,7 @@ const PORTABLE: &[&str] = &[
     "opening",
     "ending",
     "end_behavior",
+    "wifi_only_download",
 ];
 
 #[derive(Serialize, Deserialize)]
@@ -259,6 +260,7 @@ mod tests {
         source.live_buffer.mib = 16;
         source.playback_layouts.video = crate::preferences::PlaybackLayout::Theater;
         source.theater_sidebar_open = true;
+        source.wifi_only_download = true;
         let tabs = [
             ui_model::split_sidebar::Tab::Related,
             ui_model::split_sidebar::Tab::Comments,
@@ -293,6 +295,8 @@ mod tests {
         assert_eq!(copy.live_buffer, source.live_buffer);
         assert_eq!(copy.playback_layouts, source.playback_layouts);
         assert_eq!(copy.theater_sidebar_open, source.theater_sidebar_open);
+        assert!(copy.wifi_only_download);
+        assert!(!reset(&copy).wifi_only_download);
         assert_eq!(copy.split_sidebar, source.split_sidebar);
         assert_eq!(copy.dynamics, source.dynamics);
         assert_eq!(copy.video, current.video);

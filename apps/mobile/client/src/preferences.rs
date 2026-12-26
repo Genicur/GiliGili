@@ -176,6 +176,7 @@ pub struct Preferences {
     pub opening: Policy,
     pub ending: Policy,
     pub end_behavior: Option<EndBehavior>,
+    pub wifi_only_download: bool,
 }
 
 impl Default for Preferences {
@@ -233,6 +234,7 @@ impl Default for Preferences {
             opening: Policy::Manual,
             ending: Policy::Manual,
             end_behavior: player.end_behavior,
+            wifi_only_download: false,
         }
     }
 }
@@ -495,6 +497,7 @@ impl Preferences {
             } else {
                 field(&map, "continuous", false).then_some(EndBehavior::Advance)
             },
+            wifi_only_download: field(&map, "wifi_only_download", default.wifi_only_download),
         }
         .normalized())
     }
@@ -898,6 +901,27 @@ mod tests {
         assert!(Preferences::default().encode(future).is_err());
         assert!(Preferences::decode(json!({"version":"invalid"})).is_err());
         assert!(Preferences::default().encode(json!([1, 2])).is_err());
+    }
+
+    #[test]
+    fn wifi_only_download_defaults_false_and_preserves_backward_compatibility()
+    -> Result<(), RequestError> {
+        assert!(!Preferences::default().wifi_only_download);
+
+        let legacy = Preferences::decode(json!({"muted": true}))?;
+        assert!(legacy.muted);
+        assert!(!legacy.wifi_only_download);
+
+        let malformed = Preferences::decode(json!({"wifi_only_download": "yes", "muted": true}))?;
+        assert!(malformed.muted);
+        assert!(!malformed.wifi_only_download);
+
+        let enabled = Preferences::decode(json!({"wifi_only_download": true}))?;
+        assert!(enabled.wifi_only_download);
+        let encoded = enabled.encode(Value::Null)?;
+        assert_eq!(encoded["wifi_only_download"], true);
+        assert!(Preferences::decode(encoded)?.wifi_only_download);
+        Ok(())
     }
 
     #[test]
