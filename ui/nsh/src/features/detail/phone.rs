@@ -1,7 +1,5 @@
 use super::*;
 use crate::kit::focus::focus_chrome;
-#[cfg(test)]
-use actions::Caption;
 use actions::{Button, Panel};
 use widgets::{statistics, title_row};
 
@@ -694,8 +692,5 @@ mod tests {
             stats(Some(&values), Some(0)),
             [Some("1.1万".into()), Some("52".into()), None]
         );
-        assert_eq!(Button::Coin.caption(Some(&values)), "投币");
-        assert_eq!(Button::Like.caption(Some(&values)), "69");
-        assert_eq!(Button::Favorite.caption(None), "收藏");
     }
 }

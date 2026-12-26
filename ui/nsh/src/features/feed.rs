@@ -572,7 +572,7 @@ fn browser(shell: Shell) -> Browser {
             } else {
                 shell.preferences.with(|p| p.card_density)
             };
-            let (layout, primary_count) = chrome.with(|nav| (nav.layout, nav.primary.len()));
+            let primary_count = chrome.with(|nav| nav.primary.len());
             let kind = route.with(|r| {
                 use ui_model::grid::GridKind;
                 if ctx.is_tablet() && matches!(r, Browse::Live(..)) {
@@ -594,7 +594,6 @@ fn browser(shell: Shell) -> Browser {
                 },
                 ctx,
                 kind,
-                layout,
                 if in_chart.get() { 0 } else { primary_count },
                 density,
                 previous,
@@ -709,15 +708,6 @@ pub(crate) fn page(shell: Shell) -> View {
                     && !b.favorites.expanded.get_untracked() =>
             {
                 b.focus.set(Focus::Filter(0));
-            }
-            Focus::Tool(REFRESH_TOOL)
-                if b.route.with(Browse::tab).is_some() && !ctx.shows_top_bar_refresh() =>
-            {
-                let tab = b
-                    .route
-                    .with_untracked(Tab::of)
-                    .unwrap_or(Tab::Feed(nav.start));
-                b.focus.set(Focus::Tool(navigation::tool(tab)));
             }
             Focus::Rail(item) => {
                 let resolved = nav.focus(ctx, item);
@@ -1933,15 +1923,12 @@ impl Browser {
         }
     }
 
-    fn home_tools(self, ctx: UiContext, nav: &Chrome, route: &Browse) -> Vec<usize> {
+    fn home_tools(self, nav: &Chrome, route: &Browse) -> Vec<usize> {
         let mut list: Vec<usize> = nav.tabs.iter().copied().map(navigation::tool).collect();
         if matches!(route, Browse::Live(..)) {
             list.push(AREAS_TOOL);
         }
         list.push(SEARCH_TOOL);
-        if ctx.shows_top_bar_refresh() {
-            list.push(REFRESH_TOOL);
-        }
         list
     }
 
@@ -2040,21 +2027,13 @@ impl Browser {
         let mut tools: Vec<usize> = if timeline_tab.is_some() {
             vec![SEARCH_TOOL]
         } else if matches!(route, Browse::History(_)) && !self.history.editing.get_untracked() {
-            let mut list = vec![BACK_TOOL, FIND_TOOL, SEARCH_TOOL];
-            if ctx.shows_top_bar_refresh() {
-                list.push(REFRESH_TOOL);
-            }
-            list
+            vec![BACK_TOOL, FIND_TOOL, SEARCH_TOOL]
         } else if active_rail != Primary::Home
             && (self.shell.family == UiFamily::LargeScreen || active_rail != Primary::Live)
         {
-            let mut list = vec![BACK_TOOL, SEARCH_TOOL];
-            if ctx.shows_top_bar_refresh() {
-                list.push(REFRESH_TOOL);
-            }
-            list
+            vec![BACK_TOOL, SEARCH_TOOL]
         } else {
-            self.home_tools(ctx, &nav, &route)
+            self.home_tools(&nav, &route)
         };
         let desktop = self.shell.family == UiFamily::LargeScreen;
         if desktop {
@@ -2132,16 +2111,9 @@ impl Browser {
             (_, "tab" | "shiftTab") if !had_keys => restore(),
             (_, "tab" | "shiftTab") => {
                 let mut chrome: Vec<_> = if is_search_results && !desktop {
-                    let mut row = if ctx.is_tv() {
-                        vec![Focus::Tool(SEARCH_TOOL)]
-                    } else {
-                        vec![Focus::Tool(BACK_TOOL), Focus::Tool(SEARCH_TOOL)]
-                    };
+                    let mut row = vec![Focus::Tool(BACK_TOOL), Focus::Tool(SEARCH_TOOL)];
                     if let Some((_, last)) = filter {
                         row.extend((0..=last).map(Focus::Filter));
-                    }
-                    if ctx.shows_top_bar_refresh() {
-                        row.push(Focus::Tool(REFRESH_TOOL));
                     }
                     row
                 } else {
@@ -2251,8 +2223,8 @@ impl Browser {
                 Focus::Popular(popular.unwrap_or_default())
             }
             (Focus::Rail(i), "ok") => return self.select_rail(i),
-            (Focus::Rail(_), "left") if geo.bottom => nav.adjacent(ctx, current, false),
-            (Focus::Rail(_), "right") if geo.bottom => nav.adjacent(ctx, current, true),
+            (Focus::Rail(_), "left") if geo.bottom => nav.adjacent(current, false),
+            (Focus::Rail(_), "right") if geo.bottom => nav.adjacent(current, true),
             (Focus::Rail(_), "up") if geo.bottom => restore(),
             (Focus::Rail(item), "up") if nav.primary.first() == Some(&item) => {
                 if is_search_results {
@@ -2263,8 +2235,8 @@ impl Browser {
                     Focus::Tool(top)
                 }
             }
-            (Focus::Rail(_), "up") => nav.adjacent(ctx, current, false),
-            (Focus::Rail(_), "down") if !geo.bottom => nav.adjacent(ctx, current, true),
+            (Focus::Rail(_), "up") => nav.adjacent(current, false),
+            (Focus::Rail(_), "down") if !geo.bottom => nav.adjacent(current, true),
             (Focus::Rail(_), "right") => restore(),
             (Focus::Tool(_) | Focus::Filter(_), "left" | "right") if inline => {
                 let row = toolbar();
@@ -2279,31 +2251,16 @@ impl Browser {
             }
             (Focus::Tool(_), "down") if inline => restore(),
             (Focus::Filter(_), "up") if inline => current,
-            // Single-row Search Results header: Back -> Query Pill -> Categories..Filter -> Refresh
             (Focus::Tool(BACK_TOOL), "left") if is_search_results => rail_focus,
             (Focus::Tool(BACK_TOOL), "right") if is_search_results => Focus::Tool(SEARCH_TOOL),
-            (Focus::Tool(SEARCH_TOOL), "left") if is_search_results => {
-                if ctx.is_tv() {
-                    rail_focus
-                } else {
-                    Focus::Tool(BACK_TOOL)
-                }
-            }
+            (Focus::Tool(SEARCH_TOOL), "left") if is_search_results => Focus::Tool(BACK_TOOL),
             (Focus::Tool(SEARCH_TOOL), "right") if is_search_results => Focus::Filter(0),
-            (Focus::Tool(REFRESH_TOOL), "left") if is_search_results => {
-                filter.map_or(Focus::Tool(SEARCH_TOOL), |(_, last)| Focus::Filter(last))
-            }
-            (Focus::Tool(REFRESH_TOOL), "right") if is_search_results => Focus::Tool(REFRESH_TOOL),
             (Focus::Tool(_), "down") if is_search_results => restore(),
             (Focus::Filter(0), "left") if is_search_results => Focus::Tool(SEARCH_TOOL),
             (Focus::Filter(i), "right")
                 if is_search_results && Some(i) == filter.map(|(_, last)| last) =>
             {
-                if ctx.shows_top_bar_refresh() {
-                    Focus::Tool(REFRESH_TOOL)
-                } else {
-                    Focus::Filter(i)
-                }
+                Focus::Filter(i)
             }
             (Focus::Filter(_), "up") if is_search_results => current,
             // Standard two-row (toolbar + optional sub-bar) header traversal
@@ -2984,7 +2941,6 @@ fn grid_move(index: usize, count: usize, columns: usize, key: &str) -> usize {
 mod tests {
     use super::*;
     use crate::policy::{DeviceKind, Inset};
-    use ui_model::navigation::NavigationLayout;
 
     fn test_ctx(width: f32, height: f32, tv: bool) -> UiContext {
         let device = if tv {
@@ -3083,7 +3039,6 @@ mod tests {
                 geometry: Geometry::from_policy(
                     test_ctx(1280., 800., false),
                     false,
-                    NavigationLayout::Sidebar,
                     9,
                     CardDensity::ALL[1],
                 ),
@@ -3145,8 +3100,7 @@ mod tests {
     fn density_adapts_to_the_available_content_width() {
         let columns = |width, height, tv| {
             let c = test_ctx(width, height, tv);
-            CardDensity::ALL
-                .map(|d| Geometry::from_policy(c, false, NavigationLayout::Sidebar, 7, d).columns)
+            CardDensity::ALL.map(|d| Geometry::from_policy(c, false, 7, d).columns)
         };
         assert_eq!(columns(412., 915., false), [3, 2, 1]);
         assert_eq!(columns(1280., 800., false), [5, 4, 3]);
@@ -3156,9 +3110,8 @@ mod tests {
             for tv in [false, true] {
                 for portrait in [false, true] {
                     let c = test_ctx(width as f32, 800., tv);
-                    let [dense, normal, wide] = CardDensity::ALL.map(|d| {
-                        Geometry::from_policy(c, portrait, NavigationLayout::Sidebar, 7, d)
-                    });
+                    let [dense, normal, wide] =
+                        CardDensity::ALL.map(|d| Geometry::from_policy(c, portrait, 7, d));
                     assert!(dense.columns >= normal.columns && normal.columns >= wide.columns);
                     assert!(
                         dense.width > 0.
@@ -3229,7 +3182,6 @@ mod tests {
             geometry: Geometry::from_policy(
                 test_ctx(1080., 608., true),
                 false,
-                NavigationLayout::Sidebar,
                 7,
                 CardDensity::Standard,
             ),
@@ -3261,7 +3213,6 @@ mod tests {
                 geometry: Geometry::from_policy(
                     test_ctx(960., 540., true),
                     false,
-                    NavigationLayout::Sidebar,
                     7,
                     CardDensity::Standard,
                 ),

@@ -288,17 +288,12 @@ pub fn description_preview(preview: String, expand: impl Fn() + 'static) -> Opti
             .label("展开简介")
             .on_press(expand)
             .child(
-                crate::rich_text::paragraph(
-                    [crate::rich_text::Run::<()>::Plain(preview)],
-                    13.,
-                    false,
-                    |()| {},
-                )
-                .test_id("detail-intro-preview")
-                .number_of_lines(2)
-                .text_size(px(13.))
-                .line_height(px(19.))
-                .text_color(tokens::MUTED),
+                text(preview)
+                    .test_id("detail-intro-preview")
+                    .number_of_lines(2)
+                    .text_size(px(13.))
+                    .line_height(px(19.))
+                    .text_color(tokens::MUTED),
             )
     })
 }

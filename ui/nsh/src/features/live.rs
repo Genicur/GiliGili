@@ -1916,19 +1916,7 @@ impl Room {
             )
             .test_id("live-chat-toggle")
             .into_element(),
-            Tool::Timer => hud_icon_button(
-                ctx,
-                CLOCK,
-                "定时暂停",
-                focused,
-                move || self.shell.sleep.active(),
-                press,
-            )
-            .test_id("live-timer")
-            .into_element(),
-            Tool::Statistics => hud_icon_button(ctx, STATS, "播放统计", focused, || false, press)
-                .test_id("live-statistics")
-                .into_element(),
+            Tool::Timer | Tool::Statistics => view().into_element(),
             Tool::Picture => hud_icon_button(ctx, PICTURE, "画中画", focused, || false, press)
                 .test_id("live-pip")
                 .into_element(),

@@ -301,35 +301,23 @@ pub fn task_row(
         ))
         .child(when(
             move || !duration.get().is_empty(),
-            move || cover_scrim(28.),
-        ))
-        .child(when(
-            move || !duration.get().is_empty(),
             move || {
                 view()
                     .absolute()
-                    .bottom(px(5.))
-                    .right(px(5.))
-                    .rounded(px(tokens::radius::XS))
-                    .px(px(4.))
-                    .py(px(1.))
-                    .bg(rgb(0x080a0d).opacity(0.68))
-                    .child(
-                        text(move || duration.get())
-                            .text_size(move || px(ctx.get().controls().typography.badge))
-                            .text_color(rgb(0xffffff))
-                            .number_of_lines(1),
-                    )
+                    .inset_0()
+                    .pointer_events(PointerEvents::None)
+                    .child(cover_scrim(28.))
+                    .child(crate::VideoCard::duration(
+                        move || duration.get(),
+                        move || ctx.get().controls().typography.badge / 11.,
+                        rgb(tokens::player::SCRIM).opacity(tokens::player::COVER_SCRIM_ALPHA),
+                        rgb(0xffffff),
+                    ))
             },
         ))
         .child(
-            view()
-                .absolute()
-                .left(px(0.))
-                .bottom(px(0.))
-                .h(move || px(if tv() { 4. } else { 3. }))
-                .w(move || relative(data.with(|r| r.transfer.fraction())))
-                .bg(tokens::ACCENT),
+            crate::VideoCard::progress(move || data.with(|r| r.transfer.fraction()), 3.)
+                .h(move || px(if tv() { 4. } else { 3. })),
         );
     let main_row = focus_chrome(
         view()

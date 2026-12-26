@@ -123,7 +123,6 @@ struct Shell {
     in_pip: Signal<bool>,
     tv: bool,
     family: UiFamily,
-    device_kind: policy::DeviceKind,
     ui_ctx: Memo<policy::UiContext>,
     sidebars: sidebar::Sidebars,
     keys: Signal<bool>,
@@ -178,22 +177,14 @@ impl From<Shell> for kit::InputContext {
 }
 
 impl Shell {
-    #[allow(dead_code)]
     fn policy(self) -> policy::UiContext {
         self.ui_ctx.get()
     }
 
-    #[allow(dead_code)]
     fn policy_untracked(self) -> policy::UiContext {
         self.ui_ctx.get_untracked()
     }
 
-    #[allow(dead_code)]
-    fn input_mode(self) -> policy::InputMode {
-        self.device_kind.input_mode(self.keys.get())
-    }
-
-    #[allow(dead_code)]
     fn note_key_input(self) {
         self.keys.set(true);
     }
@@ -206,7 +197,6 @@ impl Shell {
         }
     }
 
-    #[allow(dead_code)]
     fn note_touch_input(self) {
         kit::InputContext::from(self).note_touch();
     }
@@ -563,7 +553,6 @@ fn with_shell(page: fn(Shell) -> View) -> impl IntoElement {
                     client: stored(client),
                     tv,
                     family: ui_ctx.get_untracked().family(),
-                    device_kind,
                     ui_ctx,
                     keys,
                     codecs: stored(vec![Codec::Avc]),
