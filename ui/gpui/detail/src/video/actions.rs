@@ -243,7 +243,11 @@ impl Change {
                 Some(Feedback::Favorite(summary))
             }
             Self::AddToWatchLater => {
-                api.video_actions().watch_video_later(target, account)?;
+                api.feed_actions().watch_later(
+                    account.cookie,
+                    account.csrf()?,
+                    &app_core::links::VideoId::Av(target.aid),
+                )?;
                 api.invalidate_watch_later(account.mid);
                 Some(Feedback::WatchLater(WatchLaterChange::Added))
             }

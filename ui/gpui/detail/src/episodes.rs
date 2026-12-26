@@ -692,7 +692,7 @@ impl DetailView {
             sync_playlist(list, detail, number);
         } else {
             queue.history.parts = EpisodeHistory::default();
-            let parts = detail.parts();
+            let parts = &detail.parts;
             let index = parts.iter().position(|part| part.number == number).unwrap_or(0);
             let entries = parts
                 .iter()

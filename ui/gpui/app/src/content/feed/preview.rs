@@ -180,7 +180,7 @@ fn preview_source(
                 account.cookie.as_ref(),
                 account.authenticated,
             )?
-            .parts()
+            .parts
             .first()
             .map(|part| part.cid)
             .ok_or_else(|| RequestError::Unavailable("该视频没有可用的分 P。".into()))?,

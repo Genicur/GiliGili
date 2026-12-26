@@ -388,7 +388,7 @@ impl SpaceClient {
                 for &id in &ids {
                     require_custom(id)?;
                 }
-                if self.relationship(owner, target)?.special() {
+                if self.relationship(owner, target)?.special {
                     ids.insert(GroupId::SPECIAL);
                 }
                 let tags = if ids.is_empty() {
@@ -660,8 +660,8 @@ mod tests {
         assert!(!page.users[0].relationship.follows());
         let mutual = &page.users[1];
         assert_eq!(mutual.relationship.state, FollowState::Mutual);
-        assert!(mutual.relationship.special());
-        assert!(mutual.relationship.groups().contains(&GroupId(45)));
+        assert!(mutual.relationship.special);
+        assert!(mutual.relationship.groups.contains(&GroupId(45)));
         assert!(mutual.live);
         Ok(())
     }

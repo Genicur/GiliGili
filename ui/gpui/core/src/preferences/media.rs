@@ -16,6 +16,7 @@ use media_core::playback::{
     Buffer, HdrOutput, Interpolation, HardwareDecode, OutputOptions, SuperResolution, Volume,
 };
 pub use ui_model::export::{ScreenshotFormat, ScreenshotPrefs};
+pub use ui_model::layout::{PlaybackLayout, PlaybackLayouts};
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(from = "StoredStreamPrefs")]
@@ -138,22 +139,6 @@ impl StreamPrefs {
             true
         });
     }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PlaybackLayout {
-    #[default]
-    Standard,
-    Theater,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(default)]
-pub struct PlaybackLayouts {
-    pub video: PlaybackLayout,
-    pub bangumi: PlaybackLayout,
-    pub live: PlaybackLayout,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]

@@ -502,7 +502,7 @@ impl Details {
                     .then(|| actions::Panel::new(shell)),
             ),
             UiFamily::LargeScreen => Workspace::LargeScreen(
-                (data.get().is_upload() && data.get().video.aid().is_some())
+                (data.get().is_upload() && data.get().video.aid.is_some())
                     .then(|| notes::Panel::new(shell)),
                 (data.get().is_upload()
                     || shell.policy_untracked().is_tablet() && data.get().series().is_some())
@@ -906,7 +906,7 @@ impl Details {
                 .collection
                 .as_ref()
                 .is_some_and(|c| c.episodes.len() > 1);
-        let has_notes = detail.is_upload() && detail.video.aid().is_some();
+        let has_notes = detail.is_upload() && detail.video.aid.is_some();
         Self::remote_tabs(
             is_series,
             has_seasons,

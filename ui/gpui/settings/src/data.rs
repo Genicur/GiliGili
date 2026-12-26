@@ -462,7 +462,7 @@ impl SettingsView {
             async move {
                 let result = worker
                     .spawn(async move {
-                        match application.check_webdav(&prefs) {
+                        match application.settings_transfer().check(&prefs) {
                             Ok(()) => WebDavFeedback::Connected,
                             Err(error) => {
                                 local.record_error("检查 WebDAV 连接失败", &error);

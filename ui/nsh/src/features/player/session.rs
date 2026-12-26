@@ -1009,7 +1009,7 @@ impl Player {
         if video.interactive {
             return self.story_title(&video.title);
         }
-        if video.parts().len() > 1
+        if video.parts.len() > 1
             && let Ok(part) = video.part(Some(self.part.get()))
         {
             if self.shell.policy_untracked().is_tablet() {

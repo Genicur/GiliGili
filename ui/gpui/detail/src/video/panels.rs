@@ -45,6 +45,7 @@ use ui_core::actions::OpenContentLink;
 use ui_core::actions::ShareMessage;
 use ui_kit::gallery::{VideoCardMenu, VideoCreator};
 use ui_kit::ui::{self, theme::Palette};
+use ui_core::detail::CoinChoice;
 
 use super::{
     ActionSite, ActiveLoad, Change, DetailView, OpenPanel, OpenRelated, VideoIdentity,
@@ -67,14 +68,6 @@ pub(super) enum Panel {
 pub(super) struct CoinPicker {
     also_like: bool,
     balance: ActiveLoad<Option<CoinBalance>>,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum CoinChoice {
-    Waiting,
-    Available,
-    Insufficient,
-    Limit { remaining: u8 },
 }
 
 impl CoinPicker {
@@ -1399,14 +1392,7 @@ impl DetailView {
         let options = [CoinAmount::One, CoinAmount::Two].map(|amount| {
             let count = amount.count();
             let choice = picker.choice(submitted, amount);
-            let subtitle = match (&choice, amount) {
-                (CoinChoice::Waiting, _) => "正在确认额度…",
-                (CoinChoice::Limit { remaining: 1 }, _) => "还可补投 1 枚",
-                (CoinChoice::Limit { .. }, _) => "已达投币上限",
-                (CoinChoice::Insufficient, _) => "余额不足",
-                (CoinChoice::Available, CoinAmount::One) => "小小心意",
-                (CoinChoice::Available, CoinAmount::Two) => "大力支持 · 推荐",
-            };
+            let subtitle = choice.subtitle(count);
             let enabled =
                 !self.video_busy() && matches!(choice, CoinChoice::Available | CoinChoice::Insufficient);
             SurfaceButton::new(("coin-amount", count as usize))
@@ -2099,7 +2085,7 @@ impl DetailView {
     ) {
         let part = self
             .video()
-            .and_then(|video| self.selected_part().filter(|_| video.parts().len() > 1));
+            .and_then(|video| self.selected_part().filter(|_| video.parts.len() > 1));
         let link = if let Some(season) = self.mode.season().filter(|season| season.is_course()) {
             Some(ShareLink::Lesson(season.episode().id))
         } else {
@@ -2136,7 +2122,7 @@ impl DetailView {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let palette = site.palette(self.palette);
-        let parts = video.parts();
+        let parts = &video.parts;
         let address = share.link.address();
         let (selected, current, position, message, show_parts) = match &share.link {
             ShareLink::Video(link) => (
@@ -2151,7 +2137,7 @@ impl DetailView {
                         description: video.description.clone(),
                         cover: video.cover.clone(),
                         url: address.clone(),
-                        source: ShareSource::Video(video.aid()?),
+                        source: ShareSource::Video(video.aid?),
                     })
                 }),
                 parts.len() > 1,

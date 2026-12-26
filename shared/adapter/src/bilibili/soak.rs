@@ -10,10 +10,10 @@ use super::{Api, network::HttpError};
 pub fn connect(
     prefs: &NetworkPrefs,
     cache: Arc<dyn ResponseCache>,
-) -> Result<impl Remote + use<>, String> {
+) -> impl Remote + use<> {
     let mut api = Api::with_network(prefs, cache, crate::MediaBudget::Standard);
     api.transport.replay = true;
-    Ok(api)
+    api
 }
 
 pub(super) fn response(url: &Url) -> Result<(Response, Arc<[u8]>), HttpError> {

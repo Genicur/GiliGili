@@ -1525,7 +1525,7 @@ impl DetailView {
             return;
         };
         let title = video.detail.title.clone();
-        let aid = video.detail.aid();
+        let aid = video.detail.aid;
         let episode = self.mode.season().and_then(SeasonPlayback::playback_episode);
         let episode_restriction = self.mode.season().and_then(|season| season.episode().restriction);
         let local = if self.playback_kind().is_offline() {
@@ -1575,7 +1575,7 @@ impl DetailView {
             && cx.global::<Incognito>().is_enabled()
             && !video.detail.interactive
             && start.position.is_none();
-        let parts = video.detail.parts();
+        let parts = &video.detail.parts;
         let part_candidates = if resume_online
             && episode.is_none()
             && self.mode.video_link().is_some_and(|link| link.part.is_none())
@@ -3214,7 +3214,7 @@ impl DetailView {
         let Load::Ready(video) = &self.detail else {
             return None;
         };
-        let subject = Subject { kind: SubjectKind::Video, oid: video.detail.aid()? };
+        let subject = Subject { kind: SubjectKind::Video, oid: video.detail.aid? };
         Some((subject, anchor))
     }
 

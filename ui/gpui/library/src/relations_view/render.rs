@@ -229,7 +229,7 @@ impl RelationsView {
         if let Read::Ready(status) = &self.status {
             let relation = &status.relationship;
             if !relation.blocked() && relation.follows() {
-                let special = relation.special();
+                let special = relation.special;
                 menu = menu
                     .separator()
                     .item(

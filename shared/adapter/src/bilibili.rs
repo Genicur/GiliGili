@@ -1218,7 +1218,7 @@ mod tests {
         let video = data.into_video(false).unwrap();
         assert!(video.interactive);
         assert_eq!(video.part(link.part).unwrap().cid.get(), 11);
-        assert_eq!(video.parts().len(), 1);
+        assert_eq!(video.parts.len(), 1);
     }
 
     #[test]
@@ -1229,7 +1229,7 @@ mod tests {
         let data: Detail = serde_json::from_value(data).unwrap();
         let video = data.into_video(false).unwrap();
         assert!(matches!(video.part(link.part), Err(message) if message.contains("购买")));
-        assert_eq!(video.parts().iter().map(|part| part.cid.get()).collect::<Vec<_>>(), [11, 22]);
+        assert_eq!(video.parts.iter().map(|part| part.cid.get()).collect::<Vec<_>>(), [11, 22]);
     }
 
     #[test]
@@ -1259,13 +1259,13 @@ mod tests {
         assert!(video.part(None).is_err());
         assert_eq!(
             video
-                .parts()
+                .parts
                 .iter()
                 .map(|part| (part.number.get(), part.cid.get()))
                 .collect::<Vec<_>>(),
             [(2, 22), (4, 44)]
         );
-        assert_eq!(video.parts()[1].title, "结尾");
+        assert_eq!(video.parts[1].title, "结尾");
     }
 
     #[test]

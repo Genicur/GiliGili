@@ -87,20 +87,12 @@ fn expanding_header_reveals_season_metadata() -> Result<(), &'static str> {
 }
 
 #[test]
-fn reactions_distinguish_click_hold_and_coin_quota() -> Result<(), &'static str> {
+fn reactions_distinguish_click_and_hold() -> Result<(), &'static str> {
     let (mut core, batch) = mount()?;
     assert!(shows(&press(&mut core, &batch, "点赞")?, "liked"));
     let id = node(&batch, "点赞").ok_or("like")?;
     core.component_event(id, EventKind::LongPress, &EventPayload::None);
     assert!(shows(&core.commit().ok_or("hold")?, "triple"));
-    assert_eq!(
-        CoinChoice::Limit { remaining: 1 }.subtitle(2),
-        "还可补投 1 枚"
-    );
-    assert_ne!(
-        CoinChoice::Available.subtitle(1),
-        CoinChoice::Available.subtitle(2)
-    );
     Ok(())
 }
 

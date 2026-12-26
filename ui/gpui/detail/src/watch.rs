@@ -5,11 +5,14 @@ use std::{
 };
 
 use app_core::{
-    Application, VideoDetail,
+    Application, VideoDetail, VideoPart,
     accounts::{Identity, Purpose},
     history::{LocalWatch, ResumePoint, WatchPoint, WatchProgress},
     links::Bvid,
-    watch_sync::{SeasonWatch, ResumeMerge, WatchReport, WatchSession, merge_resume},
+    watch_sync::{
+        RESUME_TIMEOUT, ResumeMerge, SeasonWatch, WatchReport, WatchSession, merge_resume,
+        resolve_resume,
+    },
 };
 use gpui_kit::{App, BackgroundExecutor};
 use media_core::playback::Status;
@@ -17,8 +20,6 @@ use media_core::playback::Status;
 use ui_core::{accounts::AccountChanges, incognito::Incognito, services::LocalHistory, watch_sync};
 
 use super::{PlaybackStart, StartPosition};
-
-const RESUME_TIMEOUT: Duration = Duration::from_millis(1200);
 
 pub(super) fn local_position(bvid: &Bvid, cx: &App) -> Result<Option<ResumePoint>, String> {
     let store = cx.global::<LocalHistory>().store()?;
@@ -29,18 +30,11 @@ pub(super) fn local_position(bvid: &Bvid, cx: &App) -> Result<Option<ResumePoint
         .map_err(|error| error.to_string())
 }
 
-#[derive(Clone, Copy)]
-struct Part {
-    number: NonZeroU32,
-    cid: NonZeroU64,
-    duration: Option<Duration>,
-}
-
 pub(super) struct Plan {
     season: Option<SeasonWatch>,
     bvid: Bvid,
     aid: Option<NonZeroU64>,
-    parts: Vec<Part>,
+    parts: Vec<VideoPart>,
     cid: NonZeroU64,
     fixed_part: bool,
     resume: bool,
@@ -71,16 +65,8 @@ impl Plan {
                 duration: Duration::from_millis(playback.episode().duration_ms),
             }),
             bvid: video.bvid.clone(),
-            aid: video.aid(),
-            parts: video
-                .parts()
-                .iter()
-                .map(|part| Part {
-                    number: part.number,
-                    cid: part.cid,
-                    duration: part.duration,
-                })
-                .collect(),
+            aid: video.aid,
+            parts: video.parts.clone(),
             cid,
             fixed_part,
             resume,
@@ -150,23 +136,13 @@ impl Plan {
     }
 
     fn selection(&self, point: WatchPoint) -> Option<PlaybackStart> {
-        if self.fixed_part && point.cid != self.cid {
-            return None;
-        }
-        let index = self.parts.iter().position(|part| part.cid == point.cid)?;
-        let part = if !self.fixed_part && point.progress == WatchProgress::Completed {
-            self.parts.get(index + 1).or_else(|| self.parts.first())?
+        let resolved = resolve_resume(&self.parts, self.fixed_part.then_some(self.cid), point)?;
+        let position = if !resolved.position.is_zero() {
+            StartPosition::Resume(resolved.position)
         } else {
-            &self.parts[index]
+            StartPosition::Beginning
         };
-        let position = match point.progress {
-            WatchProgress::At(position) if part.duration.is_some_and(|duration| position > duration) => {
-                return None;
-            }
-            WatchProgress::At(position) if !position.is_zero() => StartPosition::Resume(position),
-            _ => StartPosition::Beginning,
-        };
-        Some(PlaybackStart { cid: part.cid, part: part.number, position })
+        Some(PlaybackStart { cid: resolved.cid, part: resolved.part, position })
     }
 
     async fn fetch(

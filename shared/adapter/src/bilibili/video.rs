@@ -15,7 +15,7 @@ use serde_json::value::RawValue;
 
 use super::{
     API, Api, Envelope, Flag, RequestError, SITE, http_error,
-    links::{Bvid, VideoId},
+    links::Bvid,
 };
 
 #[derive(Deserialize)]
@@ -399,14 +399,6 @@ impl VideoActions for Api {
         remove: &[NonZeroU64],
     ) -> Result<(), RequestError> {
         self.set_favorite_resources(account, &[ResourceId::video(target.aid)], add, remove)
-    }
-
-    fn watch_video_later(
-        &self,
-        target: &VideoTarget,
-        account: &VideoAccount<'_>,
-    ) -> Result<(), RequestError> {
-        self.watch_later(account.cookie, account.csrf()?, &VideoId::Av(target.aid))
     }
 }
 

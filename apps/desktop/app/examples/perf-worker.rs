@@ -72,7 +72,7 @@ fn main() {
             media_mpv_desktop::MpvBackend::default(),
             |prefs| {
                 let cache = Cache::open_or_memory(prefs.cache_max_bytes);
-                let remote = adapter::connect(prefs, cache, adapter::MediaBudget::Standard)?;
+                let remote = adapter::connect(prefs, cache, adapter::MediaBudget::Standard);
                 let profile = PlaybackProfile::load(&remote).inspect_err(|_| {
                     println!("account-error");
                     let _ = std::io::Write::flush(&mut std::io::stdout());
@@ -103,7 +103,7 @@ fn main() {
             |prefs| {
                 let cache = Cache::open_or_memory(prefs.cache_max_bytes);
                 Ok(app_core::Application::new(
-                    adapter::memory_soak(prefs, cache)?,
+                    adapter::memory_soak(prefs, cache),
                     storage::Repositories,
                     backup::WebDav,
                     offline::LocalFiles,
@@ -119,7 +119,7 @@ fn main() {
         |prefs| {
             let cache = Cache::open_or_memory(prefs.cache_max_bytes);
             Ok(app_core::Application::new(
-                adapter::memory_soak(prefs, cache)?,
+                adapter::memory_soak(prefs, cache),
                 storage::Repositories,
                 backup::WebDav,
                 offline::LocalFiles,

@@ -464,7 +464,7 @@ fn resources(
         (page, fetch(page)?)
     };
     let (SubscriptionId::Folder(media_id) | SubscriptionId::Season(media_id)) = collection.source();
-    let next = if raw.complete() || raw.items.is_empty() {
+    let next = if raw.complete || raw.items.is_empty() {
         None
     } else if reverse {
         number.checked_sub(1).filter(|n| *n > 0)

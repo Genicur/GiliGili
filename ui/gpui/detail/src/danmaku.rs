@@ -606,7 +606,7 @@ impl DetailView {
         let start = video.start.as_ref().ok()?;
         let video = Video {
             bvid: video.detail.bvid.clone(),
-            aid: video.detail.aid(),
+            aid: video.detail.aid,
             cid: self.interaction.active_cid().unwrap_or(start.cid),
         };
         let cached = self.playback_kind().uses_cached_danmaku();

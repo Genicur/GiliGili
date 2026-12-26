@@ -414,7 +414,7 @@ impl DetailView {
                     .map(|date| date.with_timezone(&Local).format("%Y-%m-%d %H:%M").to_string());
                 let part = self.interaction.active_title().map(str::to_owned).or_else(|| {
                     self.selected_part()
-                        .filter(|_| video.parts().len() > 1)
+                        .filter(|_| video.parts.len() > 1)
                         .map(|part| format!("第 {part} P"))
                 });
                 let stats = video.stats.as_ref();
@@ -578,7 +578,7 @@ impl DetailView {
                 palette,
                 cx,
             ));
-        if let Some(aid) = video.aid() {
+        if let Some(aid) = video.aid {
             ids = ids.child(self.copy_video_button(
                 "copy-av",
                 "av",
