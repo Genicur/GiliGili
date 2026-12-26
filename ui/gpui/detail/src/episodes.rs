@@ -741,7 +741,7 @@ impl DetailView {
     }
 
     pub(super) fn episode_progress(&self, cx: &gpui_kit::App) -> Option<Progress> {
-        if self.private_playback
+        if self.watch.is_private()
             || cx.global::<Incognito>().is_enabled()
             || self.media.access().is_limited()
         {
@@ -876,7 +876,7 @@ impl DetailView {
         let same_video = self.same_video(&link);
         let changing_episode = !self.is_current_episode(&link);
         let start = match &self.detail {
-            Load::Ready(video) if same_video && changing_episode && !self.private_playback => {
+            Load::Ready(video) if same_video && changing_episode && !self.watch.is_private() => {
                 Some(video.start_for(&link))
             }
             _ => None,
@@ -1161,7 +1161,7 @@ impl DetailView {
         let remaining = status.duration - status.position;
         if !(0. ..=15.).contains(&remaining)
             || status.duration <= 0.
-            || self.private_playback
+            || self.watch.is_private()
             || cx.global::<Incognito>().is_enabled()
             || ui_core::services::CachePolicy::constrained(cx)
             || self.timer.read(cx).waiting_for_end()
