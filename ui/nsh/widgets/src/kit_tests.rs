@@ -9,8 +9,8 @@ use crate::{
     tokens::{self, ControlStyle, UiPalette},
 };
 use nsh_core::{
-    ApproxTextEngine, Core, EventKind, EventPayload, MountBatch, MountItem, element::Root,
-    prelude::*,
+    ApproxTextEngine, Core, EventKind, EventPayload, MountBatch, MountItem, ViewProps,
+    element::Root, prelude::*,
 };
 
 #[component]

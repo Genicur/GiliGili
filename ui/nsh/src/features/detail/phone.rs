@@ -195,8 +195,8 @@ impl Details {
     fn overview_items(self, panel: Panel) -> Vec<Item> {
         let data = self.data.get();
         let mut items = Vec::new();
-        let has_creator_row =
-            data.series().is_none() && (self.author().is_some() || !data.video.owner.trim().is_empty());
+        let has_creator_row = data.series().is_none()
+            && (self.author().is_some() || !data.video.owner.trim().is_empty());
         if let Some(series) = data.series() {
             items.push(Item::Button(Button::Subscribe));
             if series.info.media_id.is_some() {
@@ -305,10 +305,7 @@ impl Details {
                         Item::Title
                             | Item::Author
                             | Item::Button(
-                                Button::Follow
-                                    | Button::More
-                                    | Button::Subscribe
-                                    | Button::Reviews,
+                                Button::Follow | Button::More | Button::Subscribe | Button::Reviews,
                             )
                     ) {
                         0.
@@ -618,80 +615,71 @@ impl Details {
                                 )
                             }))
                     }))
-                    .children(
-                        has_creator_row.then(|| {
-                                view()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap(px(10.))
-                                    .child(focus_ring_only(
-                                        owner,
-                                        ctx,
-                                        move || self.phone_focused(Item::Author),
-                                        tokens::radius::SM,
-                                    ))
-                                    .children(has_owner.then(|| {
-                                        dynamic(move || {
-                                            panel.following().map(|following| {
-                                                let title =
-                                                    if following { "已关注" } else { "关注" };
-                                                let base = view()
-                                                    .test_id("detail-follow")
-                                                    .h(px(44.))
-                                                    .justify_center()
-                                                    .role(AccessibilityRole::Button)
-                                                    .label(title)
-                                                    .accessibility_state(move || {
-                                                        selection(following)
-                                                    })
-                                                    .on_press(move || {
-                                                        self.shell.note_touch_input();
-                                                        panel.tap(self, Button::Follow)
-                                                    })
-                                                    .child(
-                                                        view()
-                                                            .h(px(30.))
-                                                            .px(px(12.))
-                                                            .rounded(px(tokens::radius::SM))
-                                                            .flex_row()
-                                                            .items_center()
-                                                            .gap(px(4.))
-                                                            .bg(if following {
-                                                                tokens::RAISED.rgba()
-                                                            } else {
-                                                                tokens::active_fill_rgba()
-                                                            })
-                                                            .children((!following).then(|| {
-                                                                icon(PLUS, 15., || {
-                                                                    tokens::ACCENT.rgba()
-                                                                })
-                                                            }))
-                                                            .child(label(
-                                                                title,
-                                                                13.,
-                                                                if following {
-                                                                    tokens::MUTED
-                                                                } else {
-                                                                    tokens::ACCENT
-                                                                },
-                                                            )),
-                                                    );
-                                                focus_ring_only(
-                                                    base,
-                                                    ctx,
-                                                    move || {
-                                                        self.phone_focused(Item::Button(
-                                                            Button::Follow,
-                                                        ))
-                                                    },
-                                                    tokens::radius::SM,
-                                                )
+                    .children(has_creator_row.then(|| {
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(10.))
+                            .child(focus_ring_only(
+                                owner,
+                                ctx,
+                                move || self.phone_focused(Item::Author),
+                                tokens::radius::SM,
+                            ))
+                            .children(has_owner.then(|| {
+                                dynamic(move || {
+                                    panel.following().map(|following| {
+                                        let title = if following { "已关注" } else { "关注" };
+                                        let base = view()
+                                            .test_id("detail-follow")
+                                            .h(px(44.))
+                                            .justify_center()
+                                            .role(AccessibilityRole::Button)
+                                            .label(title)
+                                            .accessibility_state(move || selection(following))
+                                            .on_press(move || {
+                                                self.shell.note_touch_input();
+                                                panel.tap(self, Button::Follow)
                                             })
-                                        })
-                                    }))
-                                    .child(data.is_upload().then(more_button))
-                            }),
-                    )
+                                            .child(
+                                                view()
+                                                    .h(px(30.))
+                                                    .px(px(12.))
+                                                    .rounded(px(tokens::radius::SM))
+                                                    .flex_row()
+                                                    .items_center()
+                                                    .gap(px(4.))
+                                                    .bg(if following {
+                                                        tokens::RAISED.rgba()
+                                                    } else {
+                                                        tokens::active_fill_rgba()
+                                                    })
+                                                    .children((!following).then(|| {
+                                                        icon(PLUS, 15., || tokens::ACCENT.rgba())
+                                                    }))
+                                                    .child(label(
+                                                        title,
+                                                        13.,
+                                                        if following {
+                                                            tokens::MUTED
+                                                        } else {
+                                                            tokens::ACCENT
+                                                        },
+                                                    )),
+                                            );
+                                        focus_ring_only(
+                                            base,
+                                            ctx,
+                                            move || {
+                                                self.phone_focused(Item::Button(Button::Follow))
+                                            },
+                                            tokens::radius::SM,
+                                        )
+                                    })
+                                })
+                            }))
+                            .child(data.is_upload().then(more_button))
+                    }))
                     .child(
                         view()
                             .flex_row()

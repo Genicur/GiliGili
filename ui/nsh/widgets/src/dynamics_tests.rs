@@ -3,7 +3,9 @@ use crate::{
     rich_text::Run,
     test_support::{has_text as shows, node},
 };
-use nsh_core::{ApproxTextEngine, Core, EventKind, EventPayload, element::Root, prelude::*};
+use nsh_core::{
+    ApproxTextEngine, Core, EventKind, EventPayload, MountItem, element::Root, prelude::*,
+};
 
 #[component]
 fn Family() -> impl IntoElement {

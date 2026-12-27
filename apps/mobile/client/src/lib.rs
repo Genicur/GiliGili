@@ -47,6 +47,13 @@ use storage::{backup::MobileWebDav, cache::Cache, offline::LocalFiles, snapshots
 
 type Job = Box<dyn FnOnce(&Application) + Send>;
 
+#[cfg(feature = "test-fixtures")]
+const FOREGROUND_WORKERS: usize = 8;
+#[cfg(not(feature = "test-fixtures"))]
+const FOREGROUND_WORKERS: usize = 2;
+#[cfg(feature = "test-fixtures")]
+const FOREGROUND_QUEUE_CAPACITY: usize = 256;
+#[cfg(not(feature = "test-fixtures"))]
 const FOREGROUND_QUEUE_CAPACITY: usize = 32;
 const PLAYBACK_QUEUE_CAPACITY: usize = 16;
 
@@ -249,7 +256,12 @@ impl Client {
             downloads,
             network: Arc::new(Mutex::new(NetworkState::default())),
             queue_control,
-            foreground: workers(&app, "giligili-browse", 2, FOREGROUND_QUEUE_CAPACITY)?,
+            foreground: workers(
+                &app,
+                "giligili-browse",
+                FOREGROUND_WORKERS,
+                FOREGROUND_QUEUE_CAPACITY,
+            )?,
             playback: workers(&app, "giligili-playback", 1, PLAYBACK_QUEUE_CAPACITY)?,
             background: workers(&app, "giligili-prefetch", 1, 6)?,
             writes: workers(&app, "giligili-save", 1, 32)?,

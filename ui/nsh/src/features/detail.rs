@@ -494,7 +494,7 @@ impl Details {
         );
         let workspace = match shell.family {
             UiFamily::Phone => Workspace::Phone(
-                (data.get().is_upload() && data.get().video.aid().is_some())
+                (data.get().is_upload() && data.get().video.aid.is_some())
                     .then(|| notes::Panel::new(shell)),
                 data.get()
                     .local()
