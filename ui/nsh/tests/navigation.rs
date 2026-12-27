@@ -221,6 +221,10 @@ fn handheld_navigation_survives_rotation_split_screen_and_settings() -> Result<(
     })?;
 
     ui.wait_for("id:mine-history")?;
+    ui.set_environment("landscape cutout", |env| {
+        env.safe_area.left = px(36.);
+        env.safe_area.bottom = px(24.);
+    })?;
     ui.set_viewport(Size {
         width: px(915.),
         height: px(412.),
@@ -229,6 +233,12 @@ fn handheld_navigation_survives_rotation_split_screen_and_settings() -> Result<(
     assert!(ui.screen().id("id:bottom-nav").is_err());
     assert!(ui.screen().id("id:rail-brand").is_err());
     assert!(selected(ui.screen(), "id:nav-mine"));
+    for id in ["id:rail-home", "id:rail-social", "id:nav-mine"] {
+        let button = ui.screen().layout(id)?.ok_or(id)?.bounds;
+        assert!(button.origin.x.0 >= 36. && button.bottom().0 <= 412. - 24.);
+        assert!(button.size.width.0 >= ui_nsh::tokens::MIN_TOUCH_TARGET);
+        assert_eq!(button.size.width, button.size.height);
+    }
     ui.press("id:rail-home")?;
     assert!(selected(ui.screen(), "id:home-tab-1"));
     assert!(ui.screen().id("id:rail-search").is_err());

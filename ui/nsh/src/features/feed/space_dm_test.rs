@@ -1321,9 +1321,24 @@ fn subfilter_bar_styles_match_light_phone_and_dark_tablet_tokens() -> Result<(),
     );
     assert_eq!(frame_of(&tbatch, t_trough)?.size.height, px(32.));
     let tab_dyn0 = find_id(&tbatch, "tab-dyn-0")?;
-    assert_eq!(props_of(&tbatch, tab_dyn0)?.hit_slop.top, px(0.));
+    let hit = props_of(&tbatch, tab_dyn0)?.hit_slop;
+    assert_eq!(hit.top, hit.bottom);
+    assert!(
+        frame_of(&tbatch, t_trough)?.origin.y + frame_of(&tbatch, tab_dyn0)?.origin.y >= hit.top
+    );
+    assert_eq!(
+        frame_of(&tbatch, tab_dyn0)?.size.height + hit.top + hit.bottom,
+        px(tokens::MIN_TOUCH_TARGET)
+    );
     let tab_up0 = find_id(&tbatch, "tab-up-0")?;
-    assert_eq!(frame_of(&tbatch, tab_up0)?.size.height, px(34.));
+    assert_eq!(
+        frame_of(&tbatch, tab_up0)?.size.height,
+        px(tokens::MIN_TOUCH_TARGET)
+    );
+    let visual = *children_of(&tbatch, tab_up0)
+        .first()
+        .ok_or("missing tablet chip")?;
+    assert_eq!(frame_of(&tbatch, visual)?.size.height, px(28.));
     Ok(())
 }
 

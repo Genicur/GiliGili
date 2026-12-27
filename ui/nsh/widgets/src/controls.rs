@@ -116,6 +116,28 @@ pub fn grouped_row(
     row.children(show_divider.then(|| inset_divider(divider_inset).absolute().left_0().bottom_0()))
 }
 
+pub(crate) fn touch_insets(
+    ctx: impl ControlContext,
+    height: f32,
+    horizontal: Option<f32>,
+) -> EdgeInsets {
+    if ctx.controls().layout == ControlLayout::Tv {
+        return EdgeInsets::default();
+    }
+    touch_insets_for_height(height, horizontal)
+}
+
+pub(crate) fn touch_insets_for_height(height: f32, horizontal: Option<f32>) -> EdgeInsets {
+    let vertical = px(((tokens::MIN_TOUCH_TARGET - height) * 0.5).max(0.));
+    let horizontal = horizontal.map_or(vertical, px);
+    EdgeInsets {
+        top: vertical,
+        bottom: vertical,
+        left: horizontal,
+        right: horizontal,
+    }
+}
+
 pub fn switch_state(checked: bool, focused: bool, enabled: bool) -> AccessibilityState {
     AccessibilityState {
         checked: Some(if checked {
@@ -231,7 +253,7 @@ pub fn switch_indicator(
         .h(move || px(height()))
         .rounded(px(tokens::radius::PILL))
         .bg(move || colors().0)
-        .border(move || px(if checked() { 0. } else { 1. }))
+        .border_1()
         .border_color(move || {
             if checked() {
                 tokens::transparent()
@@ -239,7 +261,7 @@ pub fn switch_indicator(
                 tokens::INK.rgba().opacity(0.08)
             }
         })
-        .p(px(2.))
+        .p(px(1.))
         .child(
             view()
                 .flex_none()
@@ -247,7 +269,7 @@ pub fn switch_indicator(
                 .ml(move || px(if checked() { travel() } else { 0. }))
                 .rounded(px(tokens::radius::PILL))
                 .bg(move || colors().1)
-                .border(move || px(if checked() { 0. } else { 0.5 }))
+                .border(px(0.5))
                 .border_color(move || {
                     if checked() {
                         tokens::transparent()
@@ -303,6 +325,9 @@ fn help_button(ctx: Memo<impl ControlContext>, id: &'static str, help: &'static 
         .element_ref(&anchor)
         .flex_none()
         .size(px(26.))
+        .hit_slop(move || touch_insets(ctx.get(), 26., None))
+        .rounded(px(tokens::radius::PILL))
+        .active(|s| s.bg(tokens::PRESSED))
         .items_center()
         .justify_center()
         .tooltip(panel())
@@ -530,7 +555,7 @@ pub fn speed_chip_grid(
                 .gap(px(tokens::space::SM))
                 .children(row.into_iter().map(move |(index, caption)| {
                     let is_selected = move || selected(index);
-                    let is_focused = move || shows_focus(ctx.get(), focused(index));
+                    let is_focused = move || enabled() && shows_focus(ctx.get(), focused(index));
                     view()
                         .test_id(&format!("{id_prefix}-{index}"))
                         .flex_1()
@@ -542,18 +567,7 @@ pub fn speed_chip_grid(
                                 34.
                             })
                         })
-                        .hit_slop(move || {
-                            if ctx.get().controls().layout == ControlLayout::Phone {
-                                EdgeInsets {
-                                    top: px(5.),
-                                    bottom: px(5.),
-                                    left: px(2.),
-                                    right: px(2.),
-                                }
-                            } else {
-                                EdgeInsets::default()
-                            }
-                        })
+                        .hit_slop(move || touch_insets(ctx.get(), 34., Some(2.)))
                         .rounded(px(tokens::radius::SM))
                         .items_center()
                         .justify_center()
@@ -574,10 +588,10 @@ pub fn speed_chip_grid(
                             }
                         })
                         .bg(move || {
-                            if is_focused() {
-                                tokens::FOCUS_SURFACE.rgba()
-                            } else if is_selected() {
+                            if is_selected() {
                                 tokens::active_fill_rgba()
+                            } else if is_focused() {
+                                tokens::FOCUS_SURFACE.rgba()
                             } else {
                                 tokens::SURFACE.rgba()
                             }

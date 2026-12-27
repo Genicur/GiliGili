@@ -983,7 +983,8 @@ pub(in crate::features::feed) fn subfilter_bar(
                 view()
                     .flex_row()
                     .items_center()
-                    .py(move || px(if ctx.get().is_phone() { 5. } else { 4. }))
+                    .min_h(px(tokens::MIN_TOUCH_TARGET))
+                    .py(px(tokens::space::XS))
                     .child(
                         crate::kit::controls::SegmentedControl::new()
                             .role(AccessibilityRole::Tab)

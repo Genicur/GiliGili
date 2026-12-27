@@ -315,6 +315,9 @@ pub fn destinations<T: Copy + 'static>(
     };
     let ideal = move || padding() + ctx.get().gap * gaps as f32;
     let button = computed(move || {
+        if policy.is_phone() {
+            return tokens::MIN_TOUCH_TARGET;
+        }
         ((measured.get() - 2. - ideal() * 0.25) / count.max(1.))
             .floor()
             .clamp(
@@ -395,6 +398,17 @@ pub fn destinations<T: Copy + 'static>(
             .element_ref(&focus::reveal_focused(ctx, focused))
             .h(move || px(button.get()))
             .w(move || px(item_width()))
+            .when(policy.is_tablet(), |row| {
+                row.hit_slop(move || {
+                    let gap = ctx.get().gap * spacing.get();
+                    let extra = px((tokens::MIN_TOUCH_TARGET - button.get()).clamp(0., gap) * 0.5);
+                    EdgeInsets {
+                        top: extra,
+                        bottom: extra,
+                        ..EdgeInsets::default()
+                    }
+                })
+            })
             .flex_row()
             .gap(px(tokens::space::SM))
             .flex_none()
@@ -445,6 +459,7 @@ pub fn destinations<T: Copy + 'static>(
             rail.mr(move || px(-preview.get()))
                 .z_index(move || if preview.get() > 0. { 1 } else { 0 })
         })
+        .when(policy.is_tablet(), |rail| rail.z_index(1))
         .when(!desktop, |rail| {
             rail.border_r_1().border_color(tokens::hairline)
         })
@@ -593,21 +608,14 @@ pub fn toolbar_action(
     press: impl Fn() + 'static,
 ) -> View {
     let policy = ctx.get_untracked().controls();
-    let size =
-        (policy.layout != ControlLayout::Phone).then_some(if policy.layout == ControlLayout::Tv {
-            40.
-        } else {
-            32.
-        });
+    let size = (policy.layout != ControlLayout::Phone).then_some(40.);
     let button = icon_button_base(ctx, glyph, label, size, focused, active, enabled, press);
     let focused = move || enabled() && focused();
     if policy.layout != ControlLayout::Phone {
         navigation_button(button, ctx, focused, active)
     } else {
-        focus_chrome(button, ctx, focused, active, tokens::radius::MD).size(move || {
-            let policy = ctx.get();
-            px(policy.controls().scale.button.min(height() - 6.))
-        })
+        focus_chrome(button, ctx, focused, active, tokens::radius::MD)
+            .size(move || px(ctx.get().controls().scale.button.min(height())))
     }
 }
 

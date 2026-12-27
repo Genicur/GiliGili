@@ -168,30 +168,28 @@ impl SegmentedControl {
             && items.len() > 1
             && ctx.get_untracked().controls().layout == ControlLayout::Phone;
 
+        let height = move || match ctx.get().controls().layout {
+            ControlLayout::Tv => 42.,
+            ControlLayout::Desktop if compact => 26.,
+            ControlLayout::Desktop => 32.,
+            ControlLayout::Phone if compact => 30.,
+            ControlLayout::Phone => 34.,
+        };
+        let padding = move || {
+            if compact && ctx.get().controls().layout != ControlLayout::Tv {
+                2.
+            } else {
+                3.
+            }
+        };
         view()
             .flex_row()
             .items_center()
             .when(self.full_width, |v| v.w_full())
             .when(!self.full_width, |v| v.flex_none())
-            .h(move || {
-                let layout = ctx.get().controls().layout;
-                px(match layout {
-                    ControlLayout::Tv => 42.,
-                    ControlLayout::Desktop if compact => 26.,
-                    ControlLayout::Desktop => 32.,
-                    ControlLayout::Phone if compact => 30.,
-                    ControlLayout::Phone => 34.,
-                })
-            })
-            .p(move || {
-                px(
-                    if compact && ctx.get().controls().layout != ControlLayout::Tv {
-                        2.
-                    } else {
-                        3.
-                    },
-                )
-            })
+            .h(move || px(height()))
+            .p(move || px(padding()))
+            .hit_slop(move || touch_insets(ctx.get(), height(), Some(0.)))
             .gap(move || {
                 px(if ctx.get().controls().layout == ControlLayout::Tv {
                     3.
@@ -213,7 +211,14 @@ impl SegmentedControl {
             .child(slide.then(|| sliding_thumb(ctx, items.len(), selected)))
             .children(items.into_iter().enumerate().map(move |(index, item)| {
                 let is_selected = move || selected() == Some(index);
-                let is_focused = move || shows_focus(ctx.get(), focused(index));
+                let is_focused = move || enabled() && shows_focus(ctx.get(), focused(index));
+                let border = move || {
+                    if is_focused() {
+                        focus_border_width(ctx.get())
+                    } else {
+                        0.
+                    }
+                };
                 let a11y_label = item.accessible_label.clone();
                 let label_for_a11y = item.label.clone();
                 let mut option = view()
@@ -232,16 +237,10 @@ impl SegmentedControl {
                             _ if equal_width => 6.,
                             _ if compact => 8.,
                             _ => 10.,
-                        })
+                        } - border())
                     })
                     .rounded(move || px(ctx.get().controls().radii.small))
-                    .border(move || {
-                        px(if is_focused() {
-                            focus_border_width(ctx.get())
-                        } else {
-                            0.
-                        })
-                    })
+                    .border(move || px(border()))
                     .border_color(move || {
                         if is_focused() {
                             tokens::FOCUS_RING.rgba()
@@ -266,19 +265,7 @@ impl SegmentedControl {
                         })
                     })
                     .active(|s| s.opacity(0.76))
-                    .hit_slop(move || {
-                        if ctx.get().controls().layout == ControlLayout::Phone {
-                            let vertical = if compact { 9. } else { 8. };
-                            EdgeInsets {
-                                top: px(vertical),
-                                bottom: px(vertical),
-                                left: px(2.),
-                                right: px(2.),
-                            }
-                        } else {
-                            EdgeInsets::default()
-                        }
-                    })
+                    .hit_slop(move || touch_insets(ctx.get(), height() - 2. * padding(), Some(1.)))
                     .role(role)
                     .label(move || a11y_label.clone().unwrap_or_else(|| label_for_a11y.get()))
                     .disabled(move || !enabled())
