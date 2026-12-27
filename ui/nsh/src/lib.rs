@@ -10,7 +10,7 @@ use features::{library, sleep_timer};
 use kit::{picker, status::Notice, style};
 pub use theme::tokens;
 
-use std::{future::Future, path::PathBuf};
+use std::{future::Future, path::PathBuf, pin::Pin};
 
 use app_core::{RequestError, network::Priority, streams::Codec};
 use mobile_client::{Client, preferences::navigation::Primary};
@@ -194,6 +194,10 @@ impl Task {
 
     fn start(self, job: impl Future<Output = ()> + 'static) {
         self.cancel();
+        self.start_inner(Box::pin(job));
+    }
+
+    fn start_inner(self, job: Pin<Box<dyn Future<Output = ()>>>) {
         let running = self.owner.run(|| spawn(job));
         self.current.replace(Some(running));
     }
