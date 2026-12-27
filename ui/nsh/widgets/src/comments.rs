@@ -154,6 +154,8 @@ pub fn toolbar(
             move |index| tap(tool_for(index)),
         )
     });
+    let count = count.into_reactive();
+    let has_count = count.clone();
     view()
         .flex_none()
         .flex_row()
@@ -167,21 +169,24 @@ pub fn toolbar(
         })
         .gap(px(space::XS))
         .child(sort_control)
-        .child(
-            label(
-                count,
-                if desktop {
-                    style.typography.meta
-                } else if compact {
-                    12.
-                } else {
-                    16.
-                },
-                MUTED,
-            )
-            .min_w_0()
-            .when(!desktop, |v| v.flex_1()),
-        )
+        .child(when(
+            move || compact || !has_count.get().is_empty(),
+            move || {
+                label(
+                    count.clone(),
+                    if desktop {
+                        style.typography.meta
+                    } else if compact {
+                        12.
+                    } else {
+                        16.
+                    },
+                    MUTED,
+                )
+                .min_w_0()
+                .when(!desktop, |v| v.flex_1())
+            },
+        ))
         .child(desktop.then(|| view().w(px(1.)).h(px(14. * scale)).bg(BORDER)))
         .child(
             render_icon_button(

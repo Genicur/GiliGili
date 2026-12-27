@@ -193,10 +193,16 @@ impl Details {
     }
 
     fn overview_items(self, panel: Panel) -> Vec<Item> {
-        let mut items = Vec::new();
         let data = self.data.get();
-        let has_creator_row = self.author().is_some() || !data.video.owner.trim().is_empty();
-        if self.author().is_some() {
+        let mut items = Vec::new();
+        let has_creator_row =
+            data.series().is_none() && (self.author().is_some() || !data.video.owner.trim().is_empty());
+        if let Some(series) = data.series() {
+            items.push(Item::Button(Button::Subscribe));
+            if series.info.media_id.is_some() {
+                items.push(Item::Button(Button::Reviews));
+            }
+        } else if self.author().is_some() {
             items.push(Item::Author);
             if panel.following().is_some() {
                 items.push(Item::Button(Button::Follow));
@@ -212,7 +218,9 @@ impl Details {
         items.extend(
             ACTIONS
                 .into_iter()
-                .filter(|b| data.is_upload() || matches!(b, Button::Download | Button::Share))
+                .filter(|b| {
+                    data.video.target().is_some() || matches!(b, Button::Download | Button::Share)
+                })
                 .map(Item::Button),
         );
         if self.about_expanded.get() && !data.description.choices.is_empty() {
@@ -294,7 +302,14 @@ impl Details {
                     self.focus.set(Focus::Phone(item));
                     let offset = if matches!(
                         item,
-                        Item::Title | Item::Author | Item::Button(Button::Follow | Button::More)
+                        Item::Title
+                            | Item::Author
+                            | Item::Button(
+                                Button::Follow
+                                    | Button::More
+                                    | Button::Subscribe
+                                    | Button::Reviews,
+                            )
                     ) {
                         0.
                     } else {
@@ -356,8 +371,16 @@ impl Details {
         let v = &data.video;
         let ctx = self.shell.ui_ctx;
         let has_owner = self.author().is_some();
-        let has_creator_row = has_owner || !v.owner.trim().is_empty();
-        let line = stats(v.stats.as_ref(), v.published_at);
+        let has_creator_row = data.series().is_none() && (has_owner || !v.owner.trim().is_empty());
+        let line = if let Some(series) = data.series() {
+            [
+                series.info.stats.views.map(number),
+                series.info.stats.danmakus.map(number),
+                series.info.update.clone().filter(|s| !s.trim().is_empty()),
+            ]
+        } else {
+            stats(v.stats.as_ref(), v.published_at)
+        };
         let owner = view()
             .test_id("detail-creator")
             .flex_1()
@@ -469,71 +492,206 @@ impl Details {
                     .px(px(14.))
                     .pt(px(if tablet { 4. } else { 8. }))
                     .gap(px(if tablet { 2. } else { 4. }))
-                    .children(has_creator_row.then(|| {
+                    .children(data.series().map(|series| {
+                        let verb = actions::season_verb(&data);
+                        let has_reviews = series.info.media_id.is_some();
+                        let rating_label = series.info.rating.map_or_else(
+                            || "作品评价".to_owned(),
+                            |rating| format!("{:.1} 评价", rating.score),
+                        );
+                        let rated = series.info.rating.is_some();
                         view()
+                            .w_full()
                             .flex_row()
                             .items_center()
-                            .gap(px(10.))
-                            .child(focus_ring_only(
-                                owner,
-                                ctx,
-                                move || self.phone_focused(Item::Author),
-                                tokens::radius::SM,
-                            ))
-                            .children(has_owner.then(|| {
-                                dynamic(move || {
-                                    panel.following().map(|following| {
-                                        let title = if following { "已关注" } else { "关注" };
-                                        let base = view()
-                                            .test_id("detail-follow")
-                                            .h(px(44.))
-                                            .justify_center()
-                                            .role(AccessibilityRole::Button)
-                                            .label(title)
-                                            .accessibility_state(move || selection(following))
-                                            .on_press(move || {
-                                                self.shell.note_touch_input();
-                                                panel.tap(self, Button::Follow)
-                                            })
-                                            .child(
-                                                view()
-                                                    .h(px(30.))
-                                                    .px(px(12.))
-                                                    .rounded(px(tokens::radius::SM))
-                                                    .flex_row()
-                                                    .items_center()
-                                                    .gap(px(4.))
-                                                    .bg(if following {
-                                                        tokens::RAISED.rgba()
-                                                    } else {
-                                                        tokens::active_fill_rgba()
-                                                    })
-                                                    .children((!following).then(|| {
-                                                        icon(PLUS, 15., || tokens::ACCENT.rgba())
-                                                    }))
-                                                    .child(label(
-                                                        title,
+                            .justify_between()
+                            .gap(px(8.))
+                            .child(dynamic(move || {
+                                let status = panel.follow_status();
+                                let loading = panel.subscription_loading();
+                                let subscribed = status
+                                    .is_some_and(|s| s != app_core::pgc::FollowStatus::Unfollowed);
+                                let caption = match status {
+                                    Some(s) if s != app_core::pgc::FollowStatus::Unfollowed => {
+                                        format!("已{verb} · {}", s.label())
+                                    }
+                                    _ => verb.to_owned(),
+                                };
+                                let base =
+                                    view()
+                                        .test_id("detail-subscribe")
+                                        .h(px(44.))
+                                        .justify_center()
+                                        .role(AccessibilityRole::Button)
+                                        .label(caption.clone())
+                                        .accessibility_state(move || selection(subscribed))
+                                        .opacity(if loading { 0.65 } else { 1. })
+                                        .active(|s| s.opacity(0.76))
+                                        .on_press(move || {
+                                            self.shell.note_touch_input();
+                                            panel.tap(self, Button::Subscribe);
+                                        })
+                                        .child(
+                                            view()
+                                                .h(px(32.))
+                                                .px(px(12.))
+                                                .rounded(px(tokens::radius::SM))
+                                                .border(move || px(1. / pixel_ratio().max(1.)))
+                                                .border_color(if subscribed {
+                                                    tokens::BORDER.rgba()
+                                                } else {
+                                                    tokens::ACCENT.rgba().opacity(0.28)
+                                                })
+                                                .flex_row()
+                                                .items_center()
+                                                .gap(px(4.))
+                                                .bg(if subscribed {
+                                                    tokens::SURFACE.rgba()
+                                                } else {
+                                                    tokens::active_fill_rgba()
+                                                })
+                                                .hover(|s| s.bg(tokens::HOVER))
+                                                .children((!subscribed).then(|| {
+                                                    icon(PLUS, 15., || tokens::ACCENT.rgba())
+                                                }))
+                                                .child(
+                                                    label(
+                                                        caption,
                                                         13.,
-                                                        if following {
-                                                            tokens::MUTED
+                                                        if subscribed {
+                                                            tokens::INK
                                                         } else {
                                                             tokens::ACCENT
                                                         },
-                                                    )),
-                                            );
-                                        focus_ring_only(
-                                            base,
-                                            ctx,
-                                            move || {
-                                                self.phone_focused(Item::Button(Button::Follow))
-                                            },
-                                            tokens::radius::SM,
-                                        )
-                                    })
-                                })
+                                                    )
+                                                    .font_weight(FontWeight::MEDIUM),
+                                                )
+                                                .children(subscribed.then(|| {
+                                                    icon(CHEVRON_DOWN, 14., || tokens::MUTED.rgba())
+                                                })),
+                                        );
+                                focus_ring_only(
+                                    base,
+                                    ctx,
+                                    move || self.phone_focused(Item::Button(Button::Subscribe)),
+                                    tokens::radius::SM,
+                                )
                             }))
-                            .child(data.is_upload().then(more_button))
+                            .children(has_reviews.then(move || {
+                                let base = view()
+                                    .test_id("detail-reviews")
+                                    .h(px(44.))
+                                    .justify_center()
+                                    .role(AccessibilityRole::Button)
+                                    .label(rating_label.clone())
+                                    .active(|s| s.opacity(0.76))
+                                    .on_press(move || {
+                                        self.shell.note_touch_input();
+                                        panel.tap(self, Button::Reviews);
+                                    })
+                                    .child(
+                                        view()
+                                            .h(px(32.))
+                                            .px(px(10.))
+                                            .rounded(px(tokens::radius::SM))
+                                            .border(move || px(1. / pixel_ratio().max(1.)))
+                                            .border_color(tokens::BORDER)
+                                            .flex_row()
+                                            .items_center()
+                                            .gap(px(4.))
+                                            .bg(tokens::SURFACE)
+                                            .hover(|s| s.bg(tokens::HOVER))
+                                            .child(icon(STAR, 14., move || {
+                                                (if rated { tokens::ACCENT } else { tokens::MUTED })
+                                                    .rgba()
+                                            }))
+                                            .child(label(rating_label, 13., tokens::INK))
+                                            .child(icon(CHEVRON_RIGHT, 14., || {
+                                                tokens::MUTED.rgba()
+                                            })),
+                                    );
+                                focus_ring_only(
+                                    base,
+                                    ctx,
+                                    move || self.phone_focused(Item::Button(Button::Reviews)),
+                                    tokens::radius::SM,
+                                )
+                            }))
                     }))
+                    .children(
+                        has_creator_row.then(|| {
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(10.))
+                                    .child(focus_ring_only(
+                                        owner,
+                                        ctx,
+                                        move || self.phone_focused(Item::Author),
+                                        tokens::radius::SM,
+                                    ))
+                                    .children(has_owner.then(|| {
+                                        dynamic(move || {
+                                            panel.following().map(|following| {
+                                                let title =
+                                                    if following { "已关注" } else { "关注" };
+                                                let base = view()
+                                                    .test_id("detail-follow")
+                                                    .h(px(44.))
+                                                    .justify_center()
+                                                    .role(AccessibilityRole::Button)
+                                                    .label(title)
+                                                    .accessibility_state(move || {
+                                                        selection(following)
+                                                    })
+                                                    .on_press(move || {
+                                                        self.shell.note_touch_input();
+                                                        panel.tap(self, Button::Follow)
+                                                    })
+                                                    .child(
+                                                        view()
+                                                            .h(px(30.))
+                                                            .px(px(12.))
+                                                            .rounded(px(tokens::radius::SM))
+                                                            .flex_row()
+                                                            .items_center()
+                                                            .gap(px(4.))
+                                                            .bg(if following {
+                                                                tokens::RAISED.rgba()
+                                                            } else {
+                                                                tokens::active_fill_rgba()
+                                                            })
+                                                            .children((!following).then(|| {
+                                                                icon(PLUS, 15., || {
+                                                                    tokens::ACCENT.rgba()
+                                                                })
+                                                            }))
+                                                            .child(label(
+                                                                title,
+                                                                13.,
+                                                                if following {
+                                                                    tokens::MUTED
+                                                                } else {
+                                                                    tokens::ACCENT
+                                                                },
+                                                            )),
+                                                    );
+                                                focus_ring_only(
+                                                    base,
+                                                    ctx,
+                                                    move || {
+                                                        self.phone_focused(Item::Button(
+                                                            Button::Follow,
+                                                        ))
+                                                    },
+                                                    tokens::radius::SM,
+                                                )
+                                            })
+                                        })
+                                    }))
+                                    .child(data.is_upload().then(more_button))
+                            }),
+                    )
                     .child(
                         view()
                             .flex_row()
@@ -561,7 +719,7 @@ impl Details {
                                 ACTIONS
                                     .into_iter()
                                     .filter(|button| {
-                                        data.is_upload()
+                                        data.video.target().is_some()
                                             || matches!(button, Button::Download | Button::Share)
                                     })
                                     .map(|button| self.action_button(panel, button)),

@@ -64,6 +64,15 @@ impl Browser {
         }
     }
 
+    pub(in crate::features) fn follows_changed(self) {
+        let affected = |route: &Browse| matches!(route, Browse::Channel(Channel::Following(_)));
+        self.invalidate_creators(affected);
+        if self.route.with_untracked(affected) {
+            self.reset_grid();
+            self.fetch(Load::Open);
+        }
+    }
+
     pub(super) fn creator_changed(self, change: crate::library::CreatorChange) {
         use mobile_client::blocks::Scope;
         if matches!(change.scope, Scope::Platform(_)) {
@@ -722,6 +731,13 @@ impl SheetState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use app_core::pgc_browse::BrowseKind;
+    use mobile_client::catalog::channels::FollowQuery;
+    use nsh_core::platform::Os;
+    use nsh_engine::EngineConfig;
+    use nsh_testing::{Headless, windowed_root};
+    use serde_json::json;
+
     #[test]
     fn local_only_hosts_offer_local_sections_and_online_filters_do_not_change_scope() {
         assert_eq!(controls(&section(0), false), Some((0, 1)));
@@ -734,5 +750,138 @@ mod tests {
         assert!(reset_account(&searched) == Some(section(2)));
         assert_eq!(controls(&section(3), true), Some((3, 4)));
         assert!(keyword(&Browse::default()).is_none());
+    }
+
+    #[component]
+    fn FollowsInvalidationFixture() -> impl IntoElement {
+        crate::with_shell(|shell| {
+            let b = browser(shell);
+            let follow_anime = Browse::Channel(Channel::Following(FollowQuery {
+                kind: BrowseKind::Anime,
+                status: Some(app_core::pgc::FollowStatus::Watching),
+            }));
+            let follow_film = Browse::Channel(Channel::Following(FollowQuery {
+                kind: BrowseKind::Film,
+                status: None,
+            }));
+            let home_anime = Browse::Home(Home::Anime);
+            let make_rows = |id: &str| {
+                let mut rows = Rows::default();
+                rows.items.push(std::rc::Rc::new(Card {
+                    target: Target::Series(app_core::pgc::SeasonLink::Season(
+                        std::num::NonZeroU64::MIN,
+                    )),
+                    title: id.to_owned(),
+                    owner: String::new(),
+                    owner_id: None,
+                    cover: None,
+                    danmaku: None,
+                    views: None,
+                    badge: None,
+                    document: None,
+                    post: None,
+                    published: None,
+                    history_key: None,
+                    duration: None,
+                    progress: None,
+                }));
+                rows
+            };
+            let geo = b.geometry.get_untracked();
+            let make_saved = |route: Browse, name: &str| SavedTab {
+                identity: None,
+                route,
+                rows: make_rows(name),
+                geometry: geo,
+                first: 0,
+                offset: 0.,
+                anchor: 0,
+            };
+            b.tabs.with(|tabs| {
+                tabs.stash(make_saved(follow_anime.clone(), "saved-follow"));
+                tabs.stash(make_saved(home_anime.clone(), "saved-home"));
+                tabs.workspaces[1] = Some(make_saved(follow_anime.clone(), "ws-anime"));
+                tabs.workspaces[2] = Some(make_saved(follow_film.clone(), "ws-film"));
+            });
+            b.previous.with(|prev| {
+                prev.push_back(Origin {
+                    grid: make_saved(follow_anime.clone(), "prev-follow"),
+                    video: None,
+                });
+                prev.push_back(Origin {
+                    grid: make_saved(home_anime.clone(), "prev-home"),
+                    video: None,
+                });
+            });
+            b.forward.with(|fwd| {
+                fwd.push_back(Origin {
+                    grid: make_saved(follow_film.clone(), "fwd-follow"),
+                    video: None,
+                });
+            });
+            b.route.set(follow_anime.clone());
+            b.rows.replace(make_rows("active-follow"));
+            b.count.set(1);
+
+            let checked = signal(false);
+            on_host_event("test.invalidate", move |_| {
+                b.follows_changed();
+                let tabs_clean = b.tabs.with(|tabs| {
+                    tabs.saved
+                        .iter()
+                        .all(|t| !matches!(t.route, Browse::Channel(Channel::Following(_))))
+                        && tabs.saved.iter().any(|t| t.route == home_anime)
+                        && tabs.workspaces[1].is_none()
+                        && tabs.workspaces[2].is_none()
+                });
+                let prev_clean = b.previous.with(|prev| {
+                    prev[0].grid.rows.items.is_empty() && prev[1].grid.rows.items.len() == 1
+                });
+                let fwd_clean = b.forward.with(|fwd| fwd[0].grid.rows.items.is_empty());
+                let active_reset = b.count.get_untracked() == 0;
+                checked.set(tabs_clean && prev_clean && fwd_clean && active_reset);
+            });
+            view().size_full().child(when(checked, || {
+                text("invalidated").test_id("follows-invalidated")
+            }))
+        })
+    }
+
+    #[test]
+    fn follows_changed_purges_cached_following_tabs_and_reloads_active_route() -> Result<(), String>
+    {
+        let private = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let root = windowed_root::<FollowsInvalidationFixture>()
+            .app_id("io.github.giligili.follows")
+            .capabilities_json(
+                r#"{"host":["giligili.environment","giligili.getEnvironment","giligili.codecs","test.invalidate"]}"#,
+            );
+        let mut cfg = EngineConfig::new(root);
+        cfg.environment.os = Os::Android;
+        cfg.viewport = Size {
+            width: px(360.),
+            height: px(740.),
+        };
+        cfg.support_dir = Some(private.path().join("runtime"));
+        cfg.data_dir = Some(private.path().join("state"));
+        cfg.host
+            .send(
+                "giligili.environment",
+                json!({
+                    "tv": false,
+                    "smallest_width_dp": 360,
+                    "secure_storage": true,
+                    "files": crate::fixture_storage().join("files"),
+                    "cache": crate::fixture_storage().join("cache")
+                }),
+            )
+            .map_err(|e| e.to_string())?;
+        cfg.host
+            .handle("giligili.codecs", |call| call.resolve(json!(["video/avc"])));
+        let mut ui = Headless::start(cfg).map_err(|e| e.to_string())?;
+        ui.first_render()?;
+        ui.send_host_event("test.invalidate", json!(null))?;
+        ui.wait_for("id:follows-invalidated")?;
+        Ok(())
     }
 }

@@ -136,7 +136,12 @@ impl Details {
                                     ))
                             },
                         )
-                        .otherwise(move || self.detail_tabs()),
+                        .otherwise(move || {
+                            when(
+                                move || !self.tabs.get().is_empty(),
+                                move || self.detail_tabs(),
+                            )
+                        }),
                     ),
                     self.sidebar_body(),
                     when(
@@ -193,13 +198,30 @@ impl Details {
                 self.section(tab)
             }
         })
+        .test_id("detail-sidebar-body")
+        .overflow_hidden()
         .max_h(move || {
             if collapsed.get() {
                 return px(0.);
             }
             let height = self.inline.get().h;
-            if self.shell.tv || !self.split_recommendations() {
+            if !self.split_recommendations() {
                 return px(height);
+            }
+            if self.shell.tv {
+                let rows = self.count().clamp(1, 3) as f32;
+                let preferred = match self.tab.get() {
+                    Tab::Parts => {
+                        rows * TV_PART_HEIGHT + (rows - 1.).max(0.) * tokens::space::XS + 12.
+                    }
+                    Tab::Seasons => rows * 56. + (rows - 1.).max(0.) * tokens::space::XS + 12.,
+                    Tab::Collection | Tab::Queue => {
+                        rows * 60. + (rows - 1.).max(0.) * tokens::space::XS + 12.
+                    }
+                    Tab::Notes => height * 0.55,
+                    _ => height * 0.45,
+                };
+                return px(preferred.min(height * 0.48));
             }
             let preferred = match self.tab.get() {
                 Tab::Parts => self.count().min(4) as f32 * PART_HEIGHT + design::GUTTER,
@@ -637,6 +659,7 @@ impl Details {
         } else {
             view().flex_1().child(
                 scroll()
+                    .scrollable(move || !self.modal_open())
                     .element_ref(&self.main_comments)
                     .on_scroll_drag_start(move |_: &Point<Points>| self.shell.note_touch_input())
                     .flex_1()
@@ -823,10 +846,11 @@ impl Details {
             .child(is_follow.then(|| {
                 text(move || {
                     if subscribe {
-                        if active() {
-                            format!("已{season_name}")
-                        } else {
-                            season_name.into()
+                        match panel.and_then(actions::Panel::follow_status) {
+                            Some(status) if status != app_core::pgc::FollowStatus::Unfollowed => {
+                                format!("已{season_name} · {}", status.label())
+                            }
+                            _ => season_name.into(),
                         }
                     } else if active() {
                         "已关注".to_owned()
@@ -897,7 +921,7 @@ impl Details {
                         || false,
                         tokens::radius::SM,
                     ))
-                    .child(self.discussion.toolbar(
+                    .child(self.discussion.toolbar_without_count(
                         move || match self.focus.get() {
                             Focus::CommentTool(tool) => Some(tool),
                             _ => None,
@@ -952,9 +976,12 @@ impl Details {
     pub(super) fn sidebar_recommendations(self) -> View {
         let scale = TypeScale::for_distance(self.shell.policy_untracked().distance);
         view()
+            .test_id("detail-sidebar-recommendations")
             .flex_grow(if self.shell.tv { 1.6 } else { 1. })
             .basis(px(0.))
             .min_h_0()
+            .bg(tokens::BG)
+            .overflow_hidden()
             .border_t(move || px(if self.sidebar_collapsed() { 0. } else { 1. }))
             .border_color(tokens::hairline)
             .child(

@@ -1,9 +1,20 @@
 use super::*;
 use crate::picker::{Choice, Picker};
 use app_core::danmaku::{Draft, SendColor, SendMode, SendSize};
-use app_core::pgc_reviews::{ReviewCursor, ReviewKind, ReviewSort};
 use app_core::{pgc::FollowStatus, video::CoinAmount};
 use mobile_client::catalog::engagement::{self, Edit, Follow, Status};
+use reviews::Reviews;
+
+pub(super) fn season_verb(data: &Detail) -> &'static str {
+    if data
+        .series()
+        .is_some_and(|s| s.info.kind == app_core::pgc::SeasonKind::Anime)
+    {
+        "追番"
+    } else {
+        "追剧"
+    }
+}
 
 pub(super) use ui_nsh_widgets::detail::Action as Button;
 
@@ -55,8 +66,6 @@ enum Action {
     Notes,
     Web(String),
     Subscribe(engagement::Subscription, FollowStatus),
-    Reviews(ReviewKind, ReviewSort, Option<ReviewCursor>),
-    ReadReview(String),
     Edit(Status, Edit),
     Author(std::num::NonZeroU64),
     Play(Target),
@@ -80,7 +89,7 @@ pub(in crate::features::detail) struct Panel {
     menu: Picker,
     actions: Stored<Vec<Action>>,
     open: Signal<bool>,
-    review: Signal<Option<String>>,
+    reviews: Reviews,
     report: Signal<Option<DanmakuKey>>,
     reason: Signal<String>,
     pub(super) composing: Signal<bool>,
@@ -110,7 +119,7 @@ impl Panel {
             menu: Picker::for_shell(shell),
             actions: stored(Vec::new()),
             open: signal(false),
-            review: signal(None),
+            reviews: Reviews::new(),
             report: signal(None),
             reason: signal(String::new()),
             composing: signal(false),
@@ -129,7 +138,7 @@ impl Panel {
             let epoch = d.shell.identity_epoch.get();
             untracked(|| {
                 self.folders.cancel();
-                self.review.set(None);
+                self.reviews.reset();
                 self.report.set(None);
                 self.reason.set(String::new());
                 self.composing.set(false);
@@ -158,7 +167,7 @@ impl Panel {
                         },
                     );
                 }
-                if d.data.get().is_upload() || d.shell.policy_untracked().is_tablet() {
+                if d.data.get().local().is_none() {
                     self.read_status(d);
                 }
             });
@@ -299,6 +308,17 @@ impl Panel {
                 },
             );
         }
+    }
+
+    pub(super) fn follow_status(self) -> Option<FollowStatus> {
+        match self.subscription.get() {
+            State::Ready(s) => Some(s.status),
+            _ => None,
+        }
+    }
+
+    pub(super) fn subscription_loading(self) -> bool {
+        matches!(self.subscription.get(), State::Loading)
     }
 
     pub(super) fn active(self, button: Button) -> bool {
@@ -992,87 +1012,26 @@ impl Panel {
         }
     }
 
-    fn review_page(
-        self,
-        d: Details,
-        kind: ReviewKind,
-        sort: ReviewSort,
-        cursor: Option<ReviewCursor>,
-    ) {
-        let Some(media) = d.data.get().series().and_then(|s| s.info.media_id) else {
-            return;
-        };
-        let epoch = d.shell.identity_epoch.get_untracked();
-        self.busy.set(true);
-        d.shell.load(
-            self.folders,
-            Priority::Interactive,
-            move |app| mobile_client::series::reviews(app, media, kind, sort, cursor),
-            move |result| {
-                if epoch != d.shell.identity_epoch.get_untracked() {
-                    return;
-                }
-                self.busy.set(false);
-                match result {
-                    Ok(page) => {
-                        let (name, switch, other) = match kind {
-                            ReviewKind::Long => ("长评", "查看短评", ReviewKind::Short),
-                            ReviewKind::Short => ("短评", "查看长评", ReviewKind::Long),
-                        };
-                        let (order, sort_label, next_sort) = match sort {
-                            ReviewSort::Default => ("默认", "按最新排序", ReviewSort::Newest),
-                            ReviewSort::Newest => ("最新", "恢复默认排序", ReviewSort::Default),
-                        };
-                        let mut rows = vec![
-                            (
-                                Choice::new(switch, "", false),
-                                Action::Reviews(other, sort, None),
-                            ),
-                            (
-                                Choice::new(sort_label, "", false),
-                                Action::Reviews(kind, next_sort, None),
-                            ),
-                        ];
-                        let count = if page.items.is_empty() {
-                            format!("暂无{name}")
-                        } else {
-                            page.total
-                                .map_or_else(|| name.into(), |total| format!("{name} ({total})"))
-                        };
-                        for r in page.items {
-                            let score = r
-                                .score
-                                .map_or_else(String::new, |s| format!(" · {} 星", s.stars()));
-                            let author = format!("{}{score}", r.author);
-                            let title = r.title.filter(|v| !v.is_empty());
-                            let choice = if let Some(title) = title {
-                                Choice::new(title, author, false)
-                            } else {
-                                Choice::new(
-                                    author,
-                                    r.content.chars().take(80).collect::<String>(),
-                                    false,
-                                )
-                            };
-                            let action = match r.article {
-                                Some(source) if kind == ReviewKind::Long => {
-                                    Action::Play(Target::Reading(source.into()))
-                                }
-                                _ => Action::ReadReview(r.content),
-                            };
-                            rows.push((choice, action));
-                        }
-                        if let Some(next) = page.next {
-                            rows.push((
-                                Choice::new("下一页", "", false),
-                                Action::Reviews(kind, sort, Some(next)),
-                            ));
-                        }
-                        self.present(&format!("{count} · {order}"), rows);
-                    }
-                    Err(error) => d.player.message(describe(&error)),
-                }
-            },
+    fn apply_subscription(self, d: Details, old: FollowStatus, updated: engagement::Subscription) {
+        let verb = season_verb(&d.data.get());
+        self.subscription.set(State::Ready(updated));
+        if let Some(browser) = d.browser {
+            browser.follows_changed();
+        }
+        d.player.message(match updated.status {
+            FollowStatus::Unfollowed => "已取消追更".to_owned(),
+            FollowStatus::Watching if old == FollowStatus::Unfollowed => {
+                format!("已{verb} · {}", updated.status.label())
+            }
+            _ => "已更新追更状态".to_owned(),
+        });
+    }
+
+    fn submit_subscribe(self, d: Details, old: engagement::Subscription, next: FollowStatus) {
+        self.commit(
+            d,
+            move |app| engagement::subscribe(app, old, next),
+            move |updated| self.apply_subscription(d, old.status, updated),
         );
     }
 
@@ -1082,12 +1041,14 @@ impl Panel {
         }
         match button {
             Button::More => return self.video_menu(d),
-            Button::Reviews => {
-                return self.review_page(d, ReviewKind::Long, ReviewSort::Default, None);
-            }
+            Button::Reviews => return self.reviews.open(d),
             Button::Subscribe => {
                 return match self.subscription.get_untracked() {
+                    State::Ready(s) if s.status == FollowStatus::Unfollowed => {
+                        self.submit_subscribe(d, s, FollowStatus::Watching);
+                    }
                     State::Ready(s) => {
+                        let verb = season_verb(&d.data.get());
                         let mut choices: Vec<_> = FollowStatus::FOLLOWING
                             .into_iter()
                             .map(|next| {
@@ -1097,12 +1058,10 @@ impl Panel {
                                 )
                             })
                             .collect();
-                        if s.status != FollowStatus::Unfollowed {
-                            choices.push((
-                                Choice::new("取消追更", "", false),
-                                Action::Subscribe(s, FollowStatus::Unfollowed),
-                            ));
-                        }
+                        choices.push((
+                            Choice::new(format!("取消{verb}"), "", false),
+                            Action::Subscribe(s, FollowStatus::Unfollowed),
+                        ));
                         self.present("追更状态", choices)
                     }
                     State::Guest => self.account_needed(d),
@@ -1414,23 +1373,9 @@ impl Panel {
                     });
                 });
             }
-            Some(Action::Reviews(kind, sort, cursor)) => self.review_page(d, kind, sort, cursor),
-            Some(Action::ReadReview(content)) => {
-                self.open.set(true);
-                self.review.set(Some(content));
+            Some(Action::Subscribe(old, next)) if old.status != next => {
+                self.submit_subscribe(d, old, next);
             }
-            Some(Action::Subscribe(old, next)) if old.status != next => self.commit(
-                d,
-                move |app| engagement::subscribe(app, old, next),
-                move |updated| {
-                    self.subscription.set(State::Ready(updated));
-                    d.player.message(if next == FollowStatus::Unfollowed {
-                        "已取消追更"
-                    } else {
-                        "已更新追更状态"
-                    });
-                },
-            ),
             Some(Action::Folders) => self.manage_folders(d),
             Some(Action::Triple(s)) => {
                 let data = d.data.get();
@@ -1474,8 +1419,68 @@ impl Panel {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn test_set_subscription(
+        self,
+        value: Option<engagement::Subscription>,
+        guest: bool,
+    ) {
+        self.owner_read.cancel();
+        self.subscription.set(match value {
+            Some(v) => State::Ready(v),
+            None if guest => State::Guest,
+            None => State::Failed,
+        });
+    }
+
+    #[cfg(test)]
+    pub(super) fn test_set_status(self, value: Option<Status>, guest: bool) {
+        self.read.cancel();
+        self.status.set(match value {
+            Some(v) => State::Ready(v),
+            None if guest => State::Guest,
+            None => State::Failed,
+        });
+    }
+
+    #[cfg(test)]
+    pub(super) fn test_apply_subscription(
+        self,
+        d: Details,
+        old: FollowStatus,
+        updated: engagement::Subscription,
+    ) {
+        self.apply_subscription(d, old, updated);
+    }
+
+    #[cfg(test)]
+    pub(super) fn test_reviews(self) -> Reviews {
+        self.reviews
+    }
+
+    #[cfg(test)]
+    pub(super) fn test_busy(self) -> bool {
+        self.busy.get_untracked()
+    }
+
+    #[cfg(test)]
+    pub(super) fn test_menu_open(self) -> bool {
+        self.open.get_untracked()
+    }
+
+    #[cfg(test)]
+    pub(super) fn test_clear_busy(self) {
+        self.write.cancel();
+        self.busy.set(false);
+        self.open.set(false);
+    }
+
     pub(in crate::features::detail) fn visible(self) -> bool {
-        self.open.get() || self.report.get().is_some() || self.login.get() || self.composing.get()
+        self.open.get()
+            || self.reviews.visible()
+            || self.report.get().is_some()
+            || self.login.get()
+            || self.composing.get()
     }
     pub(in crate::features::detail) fn key(self, d: Details, key: &str) -> bool {
         if self.report.get_untracked().is_some() {
@@ -1485,10 +1490,7 @@ impl Panel {
             }
             return true;
         }
-        if self.review.get_untracked().is_some() {
-            if key == "back" {
-                self.review.set(None);
-            }
+        if self.reviews.key(d, key) {
             return true;
         }
         if self.composing.get_untracked() {
@@ -1523,23 +1525,7 @@ impl Panel {
                     .view(move || self.open.set(false), move |i| self.choose(d, i))
                     .test_id("detail-actions-menu")
             }))
-            .child(when(
-                move || self.review.get().is_some(),
-                move || {
-                    crate::kit::sheet::adaptive_sheet(
-                        d.shell.ui_ctx,
-                        crate::kit::sheet::SheetConfig::new("review-content", "作品评价")
-                            .with_back(),
-                        move || self.review.set(None),
-                        scroll().flex_1().child(
-                            text(move || self.review.get().unwrap_or_default())
-                                .p(px(16.))
-                                .text_size(px(16.))
-                                .text_color(tokens::INK),
-                        ),
-                    )
-                },
-            ))
+            .child(self.reviews.layer(d))
             .child(when(
                 move || self.report.get().is_some(),
                 move || {

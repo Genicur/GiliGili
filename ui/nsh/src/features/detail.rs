@@ -1,6 +1,8 @@
 use ui_nsh_widgets::detail::{self as widgets, intro_preview};
 mod actions;
 mod article;
+#[cfg(test)]
+mod bangumi_tests;
 mod collections;
 mod download;
 mod large_screen;
@@ -11,6 +13,7 @@ mod phone;
 #[cfg(test)]
 mod phone_tests;
 mod queue;
+mod reviews;
 mod timeline;
 mod workflow;
 
@@ -37,6 +40,7 @@ use player::{FullscreenDrawerTab, Player};
 use tokens::{ControlScale, TypeScale};
 
 const PART_HEIGHT: f32 = 40.;
+const TV_PART_HEIGHT: f32 = 48.;
 
 mod split;
 use ui_model::split_sidebar::{SplitSidebar, Tab};
@@ -500,9 +504,10 @@ impl Details {
             UiFamily::LargeScreen => Workspace::LargeScreen(
                 (data.get().is_upload() && data.get().video.aid.is_some())
                     .then(|| notes::Panel::new(shell)),
-                (data.get().is_upload()
-                    || shell.policy_untracked().is_tablet() && data.get().series().is_some())
-                .then(|| actions::Panel::new(shell)),
+                data.get()
+                    .local()
+                    .is_none()
+                    .then(|| actions::Panel::new(shell)),
             ),
         };
         let phone = workspace.phone();
@@ -680,7 +685,7 @@ impl Details {
                     .filter(|t| {
                         !matches!(t, Tab::Comments | Tab::About | Tab::Related | Tab::Notes)
                     })
-                    .chain([Tab::Danmaku])
+                    .chain((!shell.tv).then_some(Tab::Danmaku))
                     .collect()
             } else if data.get().local().is_none() && shell.policy().is_tablet() {
                 tabs.iter()
@@ -703,9 +708,10 @@ impl Details {
                 .iter()
                 .copied()
                 .find(|tab| matches!(tab, Tab::Queue | Tab::Parts | Tab::Collection))
-                .unwrap_or(tabs.get_untracked()[0])
+                .or_else(|| tabs.get_untracked().first().copied())
+                .unwrap_or(Tab::Related)
         } else {
-            tabs.get_untracked()[0]
+            tabs.get_untracked().first().copied().unwrap_or(Tab::About)
         };
         let scroll = stored(ScrollEvent::default());
         let split = split::Panes::new(initial_tab, scroll);
@@ -1214,7 +1220,8 @@ impl Details {
     }
 
     fn can_download(self) -> bool {
-        self.shell.offline
+        !self.shell.tv
+            && self.shell.offline
             && self
                 .data
                 .with(|data| data.local().is_none() && !data.video.interactive)
@@ -1242,9 +1249,10 @@ impl Details {
         if self.comments_enabled() {
             list.push(FullscreenDrawerTab::Comments);
         }
-        if data
-            .local()
-            .is_none_or(|local| local.key.kind != app_core::offline::Kind::Audio)
+        if !self.shell.tv
+            && data
+                .local()
+                .is_none_or(|local| local.key.kind != app_core::offline::Kind::Audio)
         {
             list.push(FullscreenDrawerTab::Danmaku);
         }
@@ -1505,7 +1513,7 @@ impl Details {
             }
             (Focus::Tab(_), "up") if g_cur.two_pane => Focus::Player,
             (Focus::Tab(_), "up") if tv_action_bar => Focus::Fullscreen,
-            (Focus::Tab(_), "up") if self.shell.offline && self.data.get().series().is_some() => {
+            (Focus::Tab(_), "up") if self.can_download() && self.data.get().series().is_some() => {
                 Focus::Download
             }
             (Focus::Row(_), "down" | "up" | "pageUp" | "pageDown")
@@ -1732,7 +1740,10 @@ impl Details {
     }
 
     fn sidebar_collapsed(self) -> bool {
-        self.tab.get() == Tab::Danmaku && self.collapsible_timeline() && !self.timeline_open.get()
+        (self.tabs.get().is_empty() && self.tab.get() != Tab::Notes)
+            || (self.tab.get() == Tab::Danmaku
+                && self.collapsible_timeline()
+                && !self.timeline_open.get())
     }
 
     fn select_tab(self, index: usize) {
@@ -2694,6 +2705,7 @@ impl Details {
     fn parts_list(self) -> impl IntoElement {
         let ctx = self.shell.ui_ctx;
         let compact = move || !self.shell.tv && self.inline.get().two_pane;
+        let tv_two_pane = move || self.shell.tv && self.inline.get().two_pane;
         let items = self.data;
         let selected = items.get().series().map(|s| s.active_index());
         let start = untracked(|| self.active_episode(Tab::Parts)).unwrap_or_default();
@@ -2741,7 +2753,10 @@ impl Details {
                 move || part().map_or_else(String::new, |p| format!("{} {}", p.0, p.1)),
                 playing,
             )
-            .min_h(move || px(if compact() { PART_HEIGHT } else { 56. }))
+            .when(tv_two_pane(), |v| v.h(px(TV_PART_HEIGHT)))
+            .when(!tv_two_pane(), |v| {
+                v.min_h(move || px(if compact() { PART_HEIGHT } else { 56. }))
+            })
             .justify_center()
             .bg(move || {
                 if shows_focus(ctx.get(), self.focus.get() == Focus::Row(at.index())) {
@@ -2760,7 +2775,7 @@ impl Details {
                         title,
                         duration: (seconds > 0).then(|| clock(seconds)),
                         selected: playing(),
-                        lines: if compact() { 1 } else { 2 },
+                        lines: if compact() || tv_two_pane() { 1 } else { 2 },
                         font: if compact() {
                             14.
                         } else {
@@ -2774,7 +2789,15 @@ impl Details {
         })
         .flex_1()
         .scrollable(move || !self.modal_open())
-        .estimated_item_size(move || px(if compact() { PART_HEIGHT } else { 60. }))
+        .estimated_item_size(move || {
+            px(if compact() {
+                PART_HEIGHT
+            } else if tv_two_pane() {
+                TV_PART_HEIGHT
+            } else {
+                60.
+            })
+        })
         .initial_scroll_index(start)
         .on_scroll(move |event: &ScrollEvent| {
             self.scroll.replace(*event);
@@ -2783,6 +2806,8 @@ impl Details {
         .content_padding(move || {
             px(if compact() {
                 4.
+            } else if tv_two_pane() {
+                6.
             } else {
                 tokens::space::SM + 2.
             })

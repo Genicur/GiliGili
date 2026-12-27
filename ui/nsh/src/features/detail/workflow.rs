@@ -233,7 +233,7 @@ impl Details {
             && self.workspace.actions().is_some()
         {
             actions.push(Focus::Action(Button::Subscribe));
-            if series.info.media_id.is_some() {
+            if !self.shell.tv && series.info.media_id.is_some() {
                 actions.push(Focus::Action(Button::Reviews));
             }
         }
@@ -284,7 +284,11 @@ impl Details {
         if self.tab.get_untracked() == Tab::Notes {
             let tabs = self.tabs.get_untracked();
             let prev = self.before_notes.get();
-            self.switch(if tabs.contains(&prev) { prev } else { tabs[0] });
+            self.switch(if tabs.contains(&prev) {
+                prev
+            } else {
+                tabs.first().copied().unwrap_or(Tab::Related)
+            });
             self.focus.set(Focus::Notes);
         } else {
             self.before_notes.replace(self.tab.get_untracked());
@@ -297,13 +301,16 @@ impl Details {
         let focus = self.focus.get_untracked();
         let key = step_key(key, false);
         let tab = self.tab.get_untracked();
-        let active = self
-            .tabs
-            .get_untracked()
-            .iter()
-            .position(|t| *t == tab)
-            .unwrap_or(0);
-        let side = Focus::Tab(active);
+        let tabs = self.tabs.get_untracked();
+        let active = tabs.iter().position(|t| *t == tab).unwrap_or(0);
+        let related = self.count_for(Tab::Related);
+        let side = if !tabs.is_empty() {
+            Focus::Tab(active)
+        } else if related > 0 {
+            Focus::Recommendation(0)
+        } else {
+            Focus::Player
+        };
         let actions = self.workspace_actions();
         let Some(&first) = actions.first() else {
             return false;
@@ -328,7 +335,6 @@ impl Details {
             return true;
         }
         let comments = self.discussion.len();
-        let related = self.count_for(Tab::Related);
         let next = match (focus, key) {
             (Focus::Player, "down") => first,
             (Focus::Player, "right") => side,

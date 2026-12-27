@@ -59,6 +59,14 @@ impl Browser {
                                 move || channels::bar(b),
                             ))
                             .child(when(
+                                move || {
+                                    route.with(|r| {
+                                        matches!(r, Browse::Channel(Channel::Following(_)))
+                                    })
+                                },
+                                move || b.sections.bar(b),
+                            ))
+                            .child(when(
                                 move || matches!(route.get(), Browse::Creator(_)),
                                 move || {
                                     view()

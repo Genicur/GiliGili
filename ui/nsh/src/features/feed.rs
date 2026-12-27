@@ -2031,9 +2031,10 @@ impl Browser {
             }
             _ => library::focus_range(self, &route).or_else(|| channels::focus_range(self, &route)),
         };
-        let section = (self.shell.family == UiFamily::LargeScreen)
-            .then(|| self.sections.range(&route))
-            .flatten();
+        let section = (self.shell.family == UiFamily::LargeScreen
+            || matches!(route, Browse::Channel(Channel::Following(_))))
+        .then(|| self.sections.range(&route))
+        .flatten();
         let has_related = self.rows.with(|r| r.related.is_some());
         let anime = ctx.is_tablet() && route == Browse::Home(Home::Anime);
         let active_rail = navigation::destination(&route, self.shell.family);
@@ -2197,7 +2198,9 @@ impl Browser {
             {
                 return self.sheet.set(Some(Sheet::Feed));
             }
-            (_, "menu") if section.is_some() => Focus::Section(section.map_or(0, |s| s.0)),
+            (_, "menu") if desktop && section.is_some() => {
+                Focus::Section(section.map_or(0, |s| s.0))
+            }
             (_, "menu") if channels::controls(&route).is_some() && !desktop => {
                 return channels::open(self);
             }
@@ -2214,7 +2217,10 @@ impl Browser {
             (Focus::Anime(entry), _) => self.anime.step(entry, key, rail_focus),
             (Focus::Tool(_) | Focus::Filter(_), "down") if anime => self.anime.entries()[0],
             (Focus::Card(i), "up") if i < columns && anime => Focus::Anime(anime::Entry::Index),
-            (Focus::Tool(_) | Focus::Filter(_), "down") if section.is_some() => {
+            (Focus::Tool(_), "down") if desktop && section.is_some() => {
+                Focus::Section(section.map_or(0, |s| s.0))
+            }
+            (Focus::Filter(_), "down") if section.is_some() => {
                 Focus::Section(section.map_or(0, |s| s.0))
             }
             (Focus::Card(i), "menu") if matches!(route, Browse::History(_)) && n > 0 => {
@@ -2828,6 +2834,17 @@ impl Browser {
                                 return following::guest(self).into_element();
                             }
                             if let Some((title, caption)) = self.route.with(|route| match route {
+                                Browse::Channel(Channel::Following(query)) => Some((
+                                    match query.kind {
+                                        app_core::pgc_browse::BrowseKind::Anime => {
+                                            "登录后查看我的追番"
+                                        }
+                                        app_core::pgc_browse::BrowseKind::Film => {
+                                            "登录后查看我的追剧"
+                                        }
+                                    },
+                                    "登录主账号",
+                                )),
                                 Browse::Social(_)
                                     if ctx.get().is_tablet() && social::timeline(route) =>
                                 {
@@ -2944,6 +2961,18 @@ impl Browser {
                                 Browse::Creator(q) if q.mine => "暂无内容".into(),
                                 Browse::Creator(q) => {
                                     format!("{}中暂无可查看的内容", q.at.shelf.label())
+                                }
+                                Browse::Channel(Channel::Following(query)) => {
+                                    let kind = match query.kind {
+                                        app_core::pgc_browse::BrowseKind::Anime => "追番",
+                                        app_core::pgc_browse::BrowseKind::Film => "追剧",
+                                    };
+                                    match query.status {
+                                        Some(status) => {
+                                            format!("「{}」中暂无{kind}", status.label())
+                                        }
+                                        None => format!("暂无{kind}"),
+                                    }
                                 }
                                 Browse::Home(_) | Browse::Channel(_)
                                     if self.shell.preferences.with(|p| p.feed.filters.active())

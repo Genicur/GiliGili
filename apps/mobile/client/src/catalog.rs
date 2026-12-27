@@ -712,6 +712,37 @@ impl Detail {
             recording: None,
         }
     }
+
+    #[cfg(feature = "test-fixtures")]
+    pub fn for_series_test(
+        info: Season,
+        selected: NonZeroU64,
+        video: VideoDetail,
+        requested: VideoLink,
+    ) -> Self {
+        let order = info
+            .sections
+            .iter()
+            .enumerate()
+            .flat_map(|(s, section)| (0..section.episodes.len()).map(move |i| (s, i)))
+            .collect();
+        let description = crate::rich::Prose::description(&video, false);
+        Self {
+            content: Content::Series(Box::new(Series {
+                info,
+                selected,
+                order,
+            })),
+            video,
+            description,
+            requested,
+            resume: None,
+            collection_history: Default::default(),
+            part_history: Default::default(),
+            history: None,
+            recording: None,
+        }
+    }
 }
 
 pub fn detail(app: &Application, link: VideoLink, remember: bool) -> Result<Detail, RequestError> {
