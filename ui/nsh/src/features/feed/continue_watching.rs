@@ -251,14 +251,6 @@ impl ContinueWatching {
                 return None;
             }
             let geo = b.geometry;
-            let single = computed({
-                let items = items.clone();
-                move || {
-                    items
-                        .iter()
-                        .all(|item| geo.get().metrics.fits_title(&item.title))
-                }
-            });
             let cards = items.iter().enumerate().map(|(i, _)| {
                 let focused = move || b.focused(Focus::Continue(i));
                 let items = items.clone();
@@ -284,7 +276,7 @@ impl ContinueWatching {
                     move || MAX_CARDS + 100 + i,
                     move || TileState {
                         focused: focused(),
-                        single_line: single.get(),
+                        single_line: true,
                         ..Default::default()
                     },
                     move || {
@@ -303,8 +295,8 @@ impl ContinueWatching {
             Some(
                 view()
                     .w_full()
-                    .gap(px(tokens::space::SM))
-                    .pb(px(tokens::space::SM))
+                    .gap(px(tokens::space::XS))
+                    .pb(px(tokens::space::XS))
                     .child(
                         text("继续观看")
                             .test_id("continue-watching-heading")
@@ -322,7 +314,7 @@ impl ContinueWatching {
                             .scrollbar(false)
                             .test_id("continue-watching")
                             .w_full()
-                            .h(move || px(geo.get().estimated))
+                            .h(move || px(geo.get().estimated - geo.get().metrics.title_line()))
                             .on_scroll_drag_start(move |_: &Point<Points>| {
                                 b.shell.note_touch_input()
                             })
@@ -431,8 +423,16 @@ mod tests {
             b.route.set(Browse::Home(Home::Recommended));
             b.display(
                 catalog::Page {
-                    items: (1..=8)
-                        .map(|id| super::super::tests::sample_page(id).items.remove(0))
+                    items: (1..=16)
+                        .map(|id| {
+                            let mut card = super::super::tests::sample_page(id).items.remove(0);
+                            card.title = format!(
+                                "第{id}个视频的长标题，用于验证两行文字和播放信息能否完整显示"
+                            );
+                            card.owner = "测试作者".into();
+                            card.views = Some(123456);
+                            card
+                        })
                         .collect(),
                     next: None,
                 }
@@ -505,6 +505,50 @@ mod tests {
         let mut ui = Headless::start(cfg).unwrap();
         ui.first_render()?;
         Ok((private, ui))
+    }
+
+    #[test]
+    fn tv_home_fits_four_cards_across_and_two_complete_rows() -> Result<(), String> {
+        for (device_kind, os) in [("android_tv", Os::Android), ("apple_tv", Os::Ios)] {
+            let (_dir, mut ui) = start_tv(device_kind, os)?;
+            ui.wait_for("id:continue-watching-0")?;
+            let fourth = ui.screen().layout("id:continue-watching-3")?.unwrap();
+            let below = ui.screen().layout("id:video-card-3")?.unwrap();
+            assert!(
+                !fourth.clipped && !below.clipped,
+                "{device_kind}: {fourth:?} {below:?}"
+            );
+            assert_eq!(fourth.bounds.origin.x, below.bounds.origin.x);
+
+            ui.send_host_event("giligili.key", json!("clear"))?;
+            let first = ui.screen().layout("id:video-card-0")?.unwrap();
+            let fourth = ui.screen().layout("id:video-card-3")?.unwrap();
+            let eighth = ui.screen().layout("id:video-card-7")?.unwrap();
+            assert_eq!(first.bounds.origin.y, fourth.bounds.origin.y);
+            assert_eq!(fourth.bounds.origin.x, eighth.bounds.origin.x);
+            assert!(
+                !first.clipped && !eighth.clipped,
+                "{device_kind}: {first:?} {eighth:?}"
+            );
+            for key in ["right", "right", "right", "down"] {
+                ui.send_host_event("giligili.key", json!(key))?;
+            }
+            assert!(ui.screen().accessibility_state("id:video-card-7")?.selected);
+            ui.send_host_event("giligili.key", json!("down"))?;
+            assert!(
+                ui.screen()
+                    .accessibility_state("id:video-card-11")?
+                    .selected
+            );
+            for index in [4, 11] {
+                let card = ui
+                    .screen()
+                    .layout(&format!("id:video-card-{index}"))?
+                    .unwrap();
+                assert!(!card.clipped, "{device_kind}: {index} {card:?}");
+            }
+        }
+        Ok(())
     }
 
     #[test]

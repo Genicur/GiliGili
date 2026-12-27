@@ -289,7 +289,6 @@ impl VideoTile {
     ) -> View {
         let geo = self.metrics;
         let data = self.cover.data;
-        let line = move || geo.get().title * design::TITLE_LINE / design::CARD_TITLE;
         let meta_height = move || design::METADATA_HEIGHT * geo.get().scale;
         let menu = move || {
             if state.get().has_menu {
@@ -346,7 +345,7 @@ impl VideoTile {
             move || data.get().title.clone(),
             move || ui_nsh_widgets::TitleMetrics {
                 size: geo.get().title,
-                line_height: line(),
+                line_height: geo.get().title_line(),
                 single_line: state.get().single_line,
             },
             FontWeight(design::CARD_WEIGHT),

@@ -254,6 +254,10 @@ fn chart(route: &Browse) -> bool {
     route.tab().is_some_and(|tab| CHARTS.contains(&tab))
 }
 
+fn tv_home_grid(ctx: UiContext, route: &Browse) -> bool {
+    ctx.is_tv() && route.tab().is_some() && !route.portrait()
+}
+
 impl Tab {
     fn label(self) -> &'static str {
         match self {
@@ -616,7 +620,9 @@ fn browser(shell: Shell) -> Browser {
             let ctx = shell.policy();
             let favorite = route.with(|r| library::favorites::active(ctx, r));
             let directory = route.with(social::directory);
-            let density = if directory || ctx.is_tv() {
+            let density = if route.with(|r| tv_home_grid(ctx, r)) {
+                CardDensity::Compact
+            } else if directory || ctx.is_tv() {
                 CardDensity::Standard
             } else {
                 shell.preferences.with(|p| p.card_density)
@@ -2659,13 +2665,19 @@ impl Browser {
         }
         if let Focus::Card(index) = next {
             let (first, last) = self.visible.get().unwrap_or((0, 0));
-            if index < first + columns && first > 0 || index + columns > last {
-                self.list.scroll_to_index(
-                    index as u32,
-                    Percentage(if index < first + columns { 0.12 } else { 0.82 }),
-                    px(0.),
-                    false,
-                );
+            let leading = first > 0 && index < first + columns;
+            if leading || index + columns > last {
+                let (position, offset) = if tv_home_grid(ctx, &route) {
+                    if leading {
+                        (0., TileMetrics::INSET)
+                    } else {
+                        (1., -TileMetrics::INSET)
+                    }
+                } else {
+                    (if index < first + columns { 0.12 } else { 0.82 }, 0.)
+                };
+                self.list
+                    .scroll_to_index(index as u32, Percentage(position), px(offset), false);
             }
             if index + columns * 2 >= n && self.load.with_untracked(|l| l.error().is_none()) {
                 self.fetch(Load::More);
@@ -2922,6 +2934,7 @@ impl Browser {
         let ctx = self.shell.ui_ctx;
         let focused = move || self.focused(Focus::Card(0));
         let geo = self.geometry;
+        let tv_home = computed(move || self.route.with(|r| tv_home_grid(ctx.get(), r)));
         let items = ui_nsh_widgets::browse::grid(
             self.list,
             move || {
@@ -2931,7 +2944,10 @@ impl Browser {
                     estimated_height: g.estimated,
                     margin: g.margin,
                     gap: g.spacing,
-                    row_gap: if self.shell.family == UiFamily::LargeScreen && !posts {
+                    row_gap: if self.shell.family == UiFamily::LargeScreen
+                        && !posts
+                        && !tv_home.get()
+                    {
                         g.metrics.row_gap()
                     } else {
                         g.spacing
@@ -2955,7 +2971,8 @@ impl Browser {
                 0.
             } else if self.shell.family == UiFamily::LargeScreen {
                 if self.route.with(|route| {
-                    matches!(route.tab(), Some(Home::Ranking | Home::Weekly))
+                    tv_home.get()
+                        || matches!(route.tab(), Some(Home::Ranking | Home::Weekly))
                         || matches!(route, Browse::Channel(_))
                 }) {
                     9.
