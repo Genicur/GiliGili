@@ -71,10 +71,16 @@ enum Sheet {
     Library(library::Mode),
     FavoriteDirectory,
     FavoriteFolder(Option<std::num::NonZeroU64>),
+    FavoriteFolderActions(app_core::favorites::SubscriptionId),
+    FavoriteShare(std::num::NonZeroU64),
+    FavoriteDeleteConfirm(std::num::NonZeroU64),
     FavoriteFolderOrder,
     FavoriteResourceOrder(std::num::NonZeroU64),
     FavoriteNote(usize),
     FavoriteBatch,
+    WatchLaterBatch,
+    WatchLaterCleanup(Option<library::CleanupMode>),
+    CloudHistoryConfirm(bool),
     FollowGroups(std::num::NonZeroU64),
     AssignFollowGroups(std::num::NonZeroU64),
     RelationBatchConfirm(
@@ -129,6 +135,7 @@ enum Focus {
 struct Rows {
     bios: mobile_client::search::Bios,
     favorite_ids: mobile_client::library::ResourceIds,
+    watch_later_aids: mobile_client::library::WatchLaterIds,
     favorite_overlap_until: Option<std::num::NonZeroU32>,
     issue: Option<app_core::feed::WeeklyIssue>,
     order: Option<mobile_client::social::Order>,
@@ -504,6 +511,8 @@ pub(in crate::features) struct Browser {
     history: history::Manager,
     watch_later_removing: Signal<HashSet<String>>,
     watch_later_pref: Task,
+    watch_later_batch: library::WatchLaterBatch,
+    cloud_history: library::CloudHistory,
     dismissed: Signal<HashMap<String, Option<mobile_client::catalog::feed::FeedbackReceipt>>>,
     undo_request: Task,
     confirm: confirm::Confirm,
@@ -592,6 +601,8 @@ fn browser(shell: Shell) -> Browser {
         history,
         watch_later_removing: signal(HashSet::new()),
         watch_later_pref: Task::new(),
+        watch_later_batch: library::WatchLaterBatch::new(),
+        cloud_history: library::CloudHistory::new(),
         dismissed: signal(HashMap::new()),
         undo_request: Task::new(),
         confirm: confirm::Confirm::new(),
@@ -886,6 +897,8 @@ pub(crate) fn page(shell: Shell) -> View {
                 b.anime.clear();
                 b.continue_watching.clear();
                 b.favorites.clear();
+                b.watch_later_batch.finish();
+                b.cloud_history.clear();
                 b.previous.with(VecDeque::clear);
                 b.forward.with(VecDeque::clear);
                 if let Some(reset) = b.route.with_untracked(|r| {
@@ -985,6 +998,13 @@ pub(crate) fn page(shell: Shell) -> View {
                         Sheet::FavoriteDirectory => b.favorites.sheet(b).into_element(),
                         Sheet::FavoriteBatch => b.favorites.batch(b).into_element(),
                         Sheet::FavoriteFolder(id) => b.favorites.editor(b, id).into_element(),
+                        Sheet::FavoriteFolderActions(id) => {
+                            b.favorites.folder_actions(b, id).into_element()
+                        }
+                        Sheet::FavoriteShare(id) => b.favorites.share_sheet(b, id).into_element(),
+                        Sheet::FavoriteDeleteConfirm(id) => {
+                            b.favorites.delete_confirm(b, id).into_element()
+                        }
                         Sheet::FavoriteFolderOrder => {
                             b.favorites.folder_order_sheet(b).into_element()
                         }
@@ -993,6 +1013,13 @@ pub(crate) fn page(shell: Shell) -> View {
                         }
                         Sheet::FavoriteNote(index) => {
                             library::favorites::note(b, index).into_element()
+                        }
+                        Sheet::WatchLaterBatch => b.watch_later_batch.batch_sheet(b).into_element(),
+                        Sheet::WatchLaterCleanup(mode) => {
+                            b.watch_later_batch.cleanup_sheet(b, mode).into_element()
+                        }
+                        Sheet::CloudHistoryConfirm(clear_all) => {
+                            b.cloud_history.confirm_sheet(b, clear_all).into_element()
                         }
                         Sheet::FollowGroups(uid) => b.follows.groups_sheet(b, uid).into_element(),
                         Sheet::AssignFollowGroups(uid) => {
@@ -1156,6 +1183,8 @@ impl Browser {
     fn reset_grid(self) {
         self.collection_request.cancel();
         self.favorites.finish_batch();
+        self.watch_later_batch.finish();
+        self.cloud_history.finish();
         self.follows.clear_selection_for_route();
         self.confirm.cancel();
         self.history.reset();
@@ -1212,6 +1241,9 @@ impl Browser {
         if library::favorites::active(self.shell.policy_untracked(), route) {
             self.favorites.load(self, refresh);
         }
+        if library::cloud_history(route) {
+            self.cloud_history.load_status(self);
+        }
         match route {
             Browse::Home(Home::Recommended) => self.continue_watching.load(self, refresh),
             Browse::Home(Home::Anime) => self.anime.load(self, refresh),
@@ -1255,6 +1287,8 @@ impl Browser {
         let route = self.route.get_untracked();
         if !append {
             self.favorites.finish_batch();
+            self.watch_later_batch.finish();
+            self.cloud_history.finish();
             self.history.cancel_update();
             if let Browse::Creator(query) = &route
                 && !self.shell.tv
@@ -1504,6 +1538,11 @@ impl Browser {
             for (key,id) in loaded.favorite_ids {
                 if rows.keys.contains(&key) {
                     rows.favorite_ids.entry(key).or_insert(id);
+                }
+            }
+            for (key, aid) in loaded.watch_later_aids {
+                if rows.keys.contains(&key) {
+                    rows.watch_later_aids.entry(key).or_insert(aid);
                 }
             }
             if !append && self.shell.family==UiFamily::LargeScreen && self.route.with_untracked(|r|matches!(r,Browse::Search(q) if q.category==app_core::search::Category::All)) {
@@ -1862,6 +1901,12 @@ impl Browser {
         if self.favorites.toggle(self, index) {
             return;
         }
+        if self.watch_later_batch.toggle(self, index) {
+            return;
+        }
+        if self.cloud_history.toggle(self, index) {
+            return;
+        }
         if self.follows.toggle(self, index) {
             return;
         }
@@ -1990,7 +2035,11 @@ impl Browser {
         } else if self.favorites.expanded.get_untracked() {
             self.favorites.expanded.set(false);
             self.focus.set(Focus::Filter(0));
-        } else if self.favorites.finish_batch() || self.follows.finish_batch() {
+        } else if self.favorites.finish_batch()
+            || self.watch_later_batch.finish()
+            || self.cloud_history.finish()
+            || self.follows.finish_batch()
+        {
             self.focus.set(Focus::Filter(0));
         } else if self.history.back()
             || (self.shell.family == UiFamily::LargeScreen && self.travel(false))

@@ -271,44 +271,91 @@ impl Browser {
                 })
             }),
         );
-        let card = card.child(when(
-            move || {
-                !ctx.get().is_tv()
-                    && self.shell.secure_storage
-                    && self.route.with(library::watch_later)
-                    && read().is_some_and(|c| matches!(c.target, Target::Online(_)))
-            },
-            move || {
-                let pending = move || {
-                    read().is_some_and(|c| {
-                        let key = c.target.key();
-                        self.watch_later_removing.with(|keys| keys.contains(&key))
-                    })
-                };
-                view()
-                    .absolute()
-                    .top(px(8.))
-                    .right(px(8.))
-                    .size(px(28.))
-                    .rounded_full()
-                    .items_center()
-                    .justify_center()
-                    .bg(move || rgb(tokens::player::COVER_BADGE).opacity(0.76))
-                    .hover(|s| s.bg(tokens::status::DANGER))
-                    .active(|s| s.opacity(0.75))
-                    .opacity(move || if pending() { 0.45_f32 } else { 1_f32 })
-                    .disabled(pending)
-                    .role(AccessibilityRole::Button)
-                    .label("移出稍后再看")
-                    .tooltip(crate::kit::controls::icon_hint("移出稍后再看"))
-                    .bind_test_id(move || format!("watch-later-remove-{}", at.index()))
-                    .on_press(move || {
-                        self.shell.note_touch_input();
-                        self.remove_watch_later(at.index());
-                    })
-                    .child(icon(CLOSE, 15., || rgb(tokens::player::INK)))
-            },
-        ));
+        let card = card
+            .child(when(
+                move || {
+                    !ctx.get().is_tv()
+                        && self.shell.secure_storage
+                        && self.route.with(library::watch_later)
+                        && !self.watch_later_batch.selecting.get()
+                        && read().is_some_and(|c| matches!(c.target, Target::Online(_)))
+                },
+                move || {
+                    let pending = move || {
+                        read().is_some_and(|c| {
+                            let key = c.target.key();
+                            self.watch_later_removing.with(|keys| keys.contains(&key))
+                        })
+                    };
+                    view()
+                        .absolute()
+                        .top(px(8.))
+                        .right(px(8.))
+                        .size(px(28.))
+                        .rounded_full()
+                        .items_center()
+                        .justify_center()
+                        .bg(move || rgb(tokens::player::COVER_BADGE).opacity(0.76))
+                        .hover(|s| s.bg(tokens::status::DANGER))
+                        .active(|s| s.opacity(0.75))
+                        .opacity(move || if pending() { 0.45_f32 } else { 1_f32 })
+                        .disabled(pending)
+                        .role(AccessibilityRole::Button)
+                        .label("移出稍后再看")
+                        .tooltip(crate::kit::controls::icon_hint("移出稍后再看"))
+                        .bind_test_id(move || format!("watch-later-remove-{}", at.index()))
+                        .on_press(move || {
+                            self.shell.note_touch_input();
+                            self.remove_watch_later(at.index());
+                        })
+                        .child(icon(CLOSE, 15., || rgb(tokens::player::INK)))
+                },
+            ))
+            .child(when(
+                move || {
+                    !ctx.get().is_tv()
+                        && self.shell.secure_storage
+                        && self.route.with(library::cloud_history)
+                        && !self.cloud_history.selecting.get()
+                        && read().is_some_and(|c| c.history_key.is_some())
+                },
+                move || {
+                    view()
+                        .absolute()
+                        .top(px(8.))
+                        .right(px(8.))
+                        .size(px(28.))
+                        .rounded_full()
+                        .items_center()
+                        .justify_center()
+                        .bg(move || rgb(tokens::player::COVER_BADGE).opacity(0.76))
+                        .hover(|s| s.bg(tokens::status::DANGER))
+                        .active(|s| s.opacity(0.75))
+                        .role(AccessibilityRole::Button)
+                        .label("删除观看记录")
+                        .tooltip(crate::kit::controls::icon_hint("删除观看记录"))
+                        .bind_test_id(move || format!("cloud-history-remove-{}", at.index()))
+                        .on_press(move || {
+                            self.shell.note_touch_input();
+                            if let Some(key) = read().and_then(|c| c.history_key.clone()) {
+                                self.cloud_history.delete_single(self, key);
+                            }
+                        })
+                        .child(icon(CLOSE, 15., || rgb(tokens::player::INK)))
+                },
+            ))
+            .child(when(
+                move || {
+                    self.route.with(library::watch_later) && self.watch_later_batch.selecting.get()
+                },
+                move || self.watch_later_batch.mark(self, at),
+            ))
+            .child(when(
+                move || {
+                    self.route.with(library::cloud_history) && self.cloud_history.selecting.get()
+                },
+                move || self.cloud_history.mark(self, at),
+            ));
         if ctx.get_untracked().is_tv() {
             return card;
         }

@@ -883,6 +883,7 @@ pub fn load(
     Ok(Loaded {
         bios: Default::default(),
         favorite_ids: Default::default(),
+        watch_later_aids: Default::default(),
         issue: None,
         weekly_issues: Vec::new(),
         page: Page { items, next },

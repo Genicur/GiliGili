@@ -392,6 +392,67 @@ pub fn remove_watch_later(
     app.verify_reader(Purpose::Main, Identity::Saved(expected))
 }
 
+pub fn delete_watch_later_batch(
+    app: &Application,
+    uid: NonZeroU64,
+    aids: &[NonZeroU64],
+) -> Result<(), RequestError> {
+    if aids.is_empty() {
+        return Err(RequestError::Unavailable("请先选择要移除的视频。".into()));
+    }
+    let user = actor(app, uid)?;
+    let account = user.account();
+    let csrf = account.csrf()?;
+    app.library()
+        .delete_watch_later(account.cookie, csrf, aids)?;
+    app.invalidate_watch_later(uid);
+    app.verify_reader(Purpose::Main, Identity::Saved(uid))
+}
+
+pub fn clear_watch_later(
+    app: &Application,
+    uid: NonZeroU64,
+    cleanup: app_core::list::WatchLaterCleanup,
+) -> Result<(), RequestError> {
+    let user = actor(app, uid)?;
+    let account = user.account();
+    let csrf = account.csrf()?;
+    app.library()
+        .clear_watch_later(account.cookie, csrf, cleanup)?;
+    app.invalidate_watch_later(uid);
+    app.verify_reader(Purpose::Main, Identity::Saved(uid))
+}
+
+pub fn transfer_watch_later(
+    app: &Application,
+    uid: NonZeroU64,
+    aids: &[NonZeroU64],
+    destination: NonZeroU64,
+    transfer: app_core::list::WatchLaterTransfer,
+) -> Result<(), RequestError> {
+    if aids.is_empty() {
+        return Err(RequestError::Unavailable("请先选择要整理的视频。".into()));
+    }
+    let user = actor(app, uid)?;
+    let account = user.account();
+    let csrf = account.csrf()?;
+    let owned = app
+        .favorites()
+        .owned_favorite_folders(uid, account.cookie)?;
+    if !owned.iter().any(|f| f.id == destination) {
+        return Err(RequestError::Unavailable(
+            "目标收藏夹不属于当前账号。".into(),
+        ));
+    }
+    app.library()
+        .transfer_watch_later(account.cookie, csrf, aids, destination, transfer, uid)?;
+    app.invalidate_folders(uid, &[destination]);
+    if matches!(transfer, app_core::list::WatchLaterTransfer::Move) {
+        app.invalidate_watch_later(uid);
+    }
+    app.verify_reader(Purpose::Main, Identity::Saved(uid))
+}
+
 pub fn save_folder(
     app: &Application,
     uid: NonZeroU64,
@@ -408,6 +469,88 @@ pub fn save_folder(
     app.invalidate_folders(uid, &[saved.id]);
     app.verify_reader(Purpose::Main, Identity::Saved(uid))?;
     Ok(saved)
+}
+
+pub fn delete_folder(
+    app: &Application,
+    uid: NonZeroU64,
+    folder: NonZeroU64,
+) -> Result<(), RequestError> {
+    let user = actor(app, uid)?;
+    let account = user.account();
+    let owned = app
+        .favorites()
+        .owned_favorite_folders(uid, account.cookie)?;
+    let Some(target) = owned.iter().find(|f| f.id == folder) else {
+        return Err(RequestError::Unavailable("收藏夹不属于当前账号".into()));
+    };
+    if target.default_folder {
+        return Err(RequestError::Unavailable("默认收藏夹无法删除".into()));
+    }
+    app.favorites().delete_favorite_folder(&account, folder)?;
+    app.invalidate_folders(uid, &[folder]);
+    app.verify_reader(Purpose::Main, Identity::Saved(uid))
+}
+
+pub fn clean_folder(
+    app: &Application,
+    uid: NonZeroU64,
+    folder: NonZeroU64,
+) -> Result<(), RequestError> {
+    let user = actor(app, uid)?;
+    let account = user.account();
+    let owned = app
+        .favorites()
+        .owned_favorite_folders(uid, account.cookie)?;
+    if !owned.iter().any(|f| f.id == folder) {
+        return Err(RequestError::Unavailable("收藏夹不属于当前账号".into()));
+    }
+    app.favorites().clean_favorite_folder(&account, folder)?;
+    app.invalidate_folders(uid, &[folder]);
+    app.verify_reader(Purpose::Main, Identity::Saved(uid))
+}
+
+pub fn share_folder(
+    app: &Application,
+    uid: NonZeroU64,
+    folder: NonZeroU64,
+    text: &str,
+) -> Result<(), RequestError> {
+    let trimmed = text.trim();
+    if trimmed.chars().count() > 500 {
+        return Err(RequestError::Unavailable(
+            "分享内容不能超过 500 个字符。".into(),
+        ));
+    }
+    let user = actor(app, uid)?;
+    app.favorites()
+        .share_favorite_folder(&user.account(), folder, trimmed)?;
+    app.verify_reader(Purpose::Main, Identity::Saved(uid))
+}
+
+pub fn is_favorite_subscribed(
+    app: &Application,
+    uid: NonZeroU64,
+    id: app_core::favorites::SubscriptionId,
+) -> Result<bool, RequestError> {
+    let user = actor(app, uid)?;
+    let subscribed = app
+        .favorites()
+        .is_favorite_subscription(&user.account(), id)?;
+    app.verify_reader(Purpose::Main, Identity::Saved(uid))?;
+    Ok(subscribed)
+}
+
+pub fn set_favorite_subscription(
+    app: &Application,
+    uid: NonZeroU64,
+    id: app_core::favorites::SubscriptionId,
+    subscribed: bool,
+) -> Result<(), RequestError> {
+    let user = actor(app, uid)?;
+    app.favorites()
+        .set_favorite_subscription(&user.account(), id, subscribed)?;
+    app.verify_reader(Purpose::Main, Identity::Saved(uid))
 }
 
 #[derive(Clone, Copy)]
@@ -648,6 +791,92 @@ mod tests {
         assert!(matches!(
             block_on(client.read(crate::Priority::Interactive, move |app| {
                 folder_resources_for_sort(app, uid, f1)
+            })),
+            Err(RequestError::SignIn(_))
+        ));
+    }
+
+    #[test]
+    fn favorite_management_and_watch_later_batch_validate_inputs_and_auth() {
+        let client = test_client();
+        let uid = NonZeroU64::MIN;
+        let folder = NonZeroU64::new(11).unwrap();
+        let aid = NonZeroU64::new(42).unwrap();
+        let long_text = "a".repeat(501);
+
+        assert!(matches!(
+            block_on(client.write(move |app| delete_watch_later_batch(app, uid, &[]))),
+            Err(RequestError::Unavailable(_))
+        ));
+        assert!(matches!(
+            block_on(client.write(move |app| delete_watch_later_batch(app, uid, &[aid]))),
+            Err(RequestError::SignIn(_))
+        ));
+        assert!(matches!(
+            block_on(client.write(move |app| {
+                clear_watch_later(app, uid, app_core::list::WatchLaterCleanup::Completed)
+            })),
+            Err(RequestError::SignIn(_))
+        ));
+        assert!(matches!(
+            block_on(client.write(move |app| {
+                transfer_watch_later(
+                    app,
+                    uid,
+                    &[],
+                    folder,
+                    app_core::list::WatchLaterTransfer::Copy,
+                )
+            })),
+            Err(RequestError::Unavailable(_))
+        ));
+        assert!(matches!(
+            block_on(client.write(move |app| {
+                transfer_watch_later(
+                    app,
+                    uid,
+                    &[aid],
+                    folder,
+                    app_core::list::WatchLaterTransfer::Move,
+                )
+            })),
+            Err(RequestError::SignIn(_))
+        ));
+
+        assert!(matches!(
+            block_on(client.write(move |app| delete_folder(app, uid, folder))),
+            Err(RequestError::SignIn(_))
+        ));
+        assert!(matches!(
+            block_on(client.write(move |app| clean_folder(app, uid, folder))),
+            Err(RequestError::SignIn(_))
+        ));
+        assert!(matches!(
+            block_on(client.write(move |app| share_folder(app, uid, folder, &long_text))),
+            Err(RequestError::Unavailable(_))
+        ));
+        assert!(matches!(
+            block_on(client.write(move |app| share_folder(app, uid, folder, "推荐收藏"))),
+            Err(RequestError::SignIn(_))
+        ));
+        assert!(matches!(
+            block_on(client.write(move |app| {
+                set_favorite_subscription(
+                    app,
+                    uid,
+                    app_core::favorites::SubscriptionId::Folder(folder),
+                    false,
+                )
+            })),
+            Err(RequestError::SignIn(_))
+        ));
+        assert!(matches!(
+            block_on(client.read(crate::Priority::Interactive, move |app| {
+                is_favorite_subscribed(
+                    app,
+                    uid,
+                    app_core::favorites::SubscriptionId::Season(folder),
+                )
             })),
             Err(RequestError::SignIn(_))
         ));

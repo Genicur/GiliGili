@@ -1110,7 +1110,7 @@ pub(super) fn more(b: Browser) -> View {
         items.push(choice);
         actions.push(action);
     };
-    if !tablet {
+    if tv {
         let current = q.at.shelf.parent();
         for s in Shelf::EXTRA {
             push(
@@ -1192,15 +1192,7 @@ pub(super) fn more(b: Browser) -> View {
         }
     }
     let picker = Picker::for_shell(b.shell);
-    picker.set(
-        if tablet {
-            "空间操作"
-        } else {
-            "空间栏目与操作"
-        },
-        items,
-        None,
-    );
+    picker.set(if tv { "空间栏目" } else { "空间操作" }, items, None);
     let actions = stored(actions);
     let close = move || b.sheet.set(None);
     let choose = move |index| {

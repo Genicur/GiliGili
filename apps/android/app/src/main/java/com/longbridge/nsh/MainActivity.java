@@ -17,6 +17,7 @@ import android.view.WindowInsetsController;
 import android.widget.EditText;
 import io.github.giligili.BuildConfig;
 import io.github.giligili.HostDevice;
+import io.github.giligili.DownloadService;
 import io.github.giligili.VideoSurface;
 import io.github.giligili.VideoCodecs;
 import io.github.giligili.ListeningService;
@@ -30,6 +31,7 @@ import java.util.Map;
 
 public final class MainActivity extends Activity {
     private static native void prepareStorage(String files, String cache);
+    private static native void suspendBackgroundDownloads();
     private record Retained(NshView app, SettingsDocument documents, QrScanBridge qrScan, VoiceSearchBridge voiceSearch, boolean keyboardNavigation) {}
     private NshView app;
     private SettingsDocument documents;
@@ -142,6 +144,7 @@ public final class MainActivity extends Activity {
         launch.put("secure_storage", CredentialStore.initialize());
         launch.put("offline", !tv);
         launch.put("online_audio", !tv);
+        launch.put("background_download", !tv && DownloadService.supported(this));
         launch.put("system_media", true);
         launch.put("audio_disconnect", true);
         launch.put("playback_tuning", true);
@@ -234,6 +237,13 @@ public final class MainActivity extends Activity {
             reply.resolve(mode != null && (releasing || fullscreen) && rotation.request(mode));
         });
         app.handle("giligili.pip", (value, reply) -> reply.resolve(Boolean.TRUE.equals(value) && pip.request()));
+        app.handle("giligili.backgroundDownload", (value, reply) -> {
+            DownloadService.update(
+                    getApplicationContext(),
+                    DownloadService.Snapshot.fromMap(value),
+                    MainActivity::suspendBackgroundDownloads);
+            reply.resolve(true);
+        });
         app.handle("giligili.clearAppData", (ignored, reply) -> {
             File cacheDir = getCacheDir();
             Thread t = new Thread(() -> {
@@ -295,8 +305,16 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        DownloadService.onForeground(getApplicationContext());
         if (pip != null) pip.onResumed();
         nudgeLaunchFrame("resume", true);
+    }
+
+    @Override protected void onPause() {
+        if (!isChangingConfigurations() && !isFinishing()) {
+            DownloadService.onBackground(getApplicationContext(), MainActivity::suspendBackgroundDownloads);
+        }
+        super.onPause();
     }
 
     private void updateRotation() {

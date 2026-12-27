@@ -172,18 +172,8 @@ fn selectable_description_searches_selected_text_and_online_viewers_toggle_clean
     let cleared = press(&mut core, &batch, "clear-online")?;
     assert!(!shows(&cleared, "1.2万+ 人正在看"));
 
-    let selectable_id = batch
-        .items
-        .iter()
-        .find_map(|item| match item {
-            MountItem::ViewProps { id, props }
-                if props.test_id.as_deref() == Some("detail-description-selectable") =>
-            {
-                Some(*id)
-            }
-            _ => None,
-        })
-        .ok_or("selectable container")?;
+    let selectable_id =
+        node(&batch, "detail-description-selectable").ok_or("selectable container")?;
     core.component_event(
         selectable_id,
         EventKind::SelectionChange,

@@ -354,6 +354,7 @@ impl Browse {
 pub struct Loaded {
     pub bios: search::Bios,
     pub favorite_ids: library::ResourceIds,
+    pub watch_later_aids: library::WatchLaterIds,
     pub issue: Option<app_core::feed::WeeklyIssue>,
     pub weekly_issues: Vec<app_core::feed::WeeklyIssue>,
     pub page: Page,
@@ -366,6 +367,7 @@ impl From<Page> for Loaded {
         Self {
             bios: Default::default(),
             favorite_ids: Default::default(),
+            watch_later_aids: Default::default(),
             page,
             identity: None,
             issue: None,
@@ -505,6 +507,7 @@ fn browse_content(
             let page = library::page(app, query, cursor)?;
             return Ok(Loaded {
                 favorite_ids: page.resources,
+                watch_later_aids: page.watch_later_aids,
                 ..Loaded::owned(
                     Page {
                         items: page.items,

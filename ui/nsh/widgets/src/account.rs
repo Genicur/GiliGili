@@ -377,7 +377,7 @@ mod tests {
             }],
         };
 
-        let normal = manager.rows(None, None, false, true, None);
+        let normal = manager.rows(None, None, false, true, None, false);
         let check = normal
             .iter()
             .find(|r| r.command == Command::CheckSession(uid))
@@ -394,7 +394,7 @@ mod tests {
             Command::ConfirmLocalRemove(_) | Command::ConfirmCloudLogout(_)
         )));
 
-        let expanded = manager.rows(None, Some(uid), false, true, None);
+        let expanded = manager.rows(None, Some(uid), false, true, None, false);
         let local = expanded
             .iter()
             .find(|r| r.command == Command::ConfirmLocalRemove(uid))

@@ -11,6 +11,14 @@ final class GiliGiliApplication: UIResponder, UIApplicationDelegate {
     }
     #endif
 
+    func application(
+        _ application: UIApplication,
+        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+    ) -> Bool {
+        BackgroundDownloads.shared.register()
+        return true
+    }
+
     func application(_ application: UIApplication,
         configurationForConnecting session: UISceneSession,
         options: UIScene.ConnectionOptions) -> UISceneConfiguration {
@@ -423,6 +431,9 @@ final class GiliGiliController: UIViewController {
 
     func beginBackgroundGrace() {
         endBackgroundGrace()
+        if BackgroundDownloads.shared.enterBackground() {
+            return
+        }
         let id = UIApplication.shared.beginBackgroundTask(withName: "giligili.background.grace") { [weak self] in
             Task { @MainActor in
                 self?.endBackgroundGrace()
@@ -438,6 +449,7 @@ final class GiliGiliController: UIViewController {
     }
 
     func endBackgroundGrace() {
+        BackgroundDownloads.shared.enterForeground()
         backgroundGraceTimer?.cancel()
         backgroundGraceTimer = nil
         if backgroundTask != .invalid {

@@ -302,14 +302,7 @@ fn pressing_chat_row_emits_message_action() -> Result<(), &'static str> {
     );
     core.mount_root(&Root::of::<ChatFixture>());
     let batch = core.commit().ok_or("chat")?;
-    let row = control(&batch, "live-row-7")?;
-    core.component_event(row, EventKind::Press, &EventPayload::None);
-    let updated = core.commit().ok_or("selected")?;
-    assert!(
-        updated
-            .items
-            .iter()
-            .any(|i| matches!(i, MountItem::Text { text, .. } if text.text == "selected:7"))
-    );
+    let updated = crate::test_support::press(&mut core, &batch, "live-row-7")?;
+    assert!(has_text(&updated, "selected:7"));
     Ok(())
 }

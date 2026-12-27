@@ -3,7 +3,7 @@ use crate::{
         ButtonVariant, SegmentedControl, SegmentedItem, button, cover_scrim, icon_button, selection,
     },
     focus::{focus_chrome, shows_focus},
-    icons::{DOWNLOAD, ERASE, icon},
+    icons::{DONE, DOWNLOAD, ERASE, icon},
     tokens::{self, ControlContext, ControlLayout},
 };
 use nsh_core::{element::ImageSrc, prelude::*};
@@ -231,6 +231,7 @@ pub struct TaskRow {
     pub duration: String,
     pub badges: Vec<String>,
     pub transfer: Transfer,
+    pub selected: Option<bool>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -336,6 +337,8 @@ pub fn task_row(
             crate::VideoCard::progress(move || data.with(|r| r.transfer.fraction()), 3.)
                 .h(move || px(if tv() { 4. } else { 3. })),
         );
+    let selecting = move || data.with(|r| r.selected.is_some());
+    let checked = move || data.with(|r| r.selected == Some(true));
     let main_row = focus_chrome(
         view()
             .test_id(&format!("download-{}", at.index()))
@@ -347,17 +350,57 @@ pub fn task_row(
             .gap(move || px(if narrow() { 10. } else { 16. }))
             .role(AccessibilityRole::Button)
             .label(move || {
-                format!(
-                    "{}，{}，{}",
-                    caption(),
-                    data.with(|row| row.title.clone()),
-                    details()
-                )
+                if selecting() {
+                    format!(
+                        "{}，{}",
+                        if checked() { "已选中" } else { "选择" },
+                        data.with(|row| row.title.clone()),
+                    )
+                } else {
+                    format!(
+                        "{}，{}，{}",
+                        caption(),
+                        data.with(|row| row.title.clone()),
+                        details()
+                    )
+                }
             })
-            .accessibility_state(move || selection(shows_focus(ctx.get(), selected())))
+            .accessibility_state(move || {
+                selection(if selecting() {
+                    checked()
+                } else {
+                    shows_focus(ctx.get(), selected())
+                })
+            })
             .on_press(move || press(RowAction::Primary))
             .on_long_press(move || press(RowAction::Menu))
             .on_context_menu(move |_: &nsh_core::ContextMenuEvent| press(RowAction::Menu))
+            .child(when(selecting, move || {
+                view()
+                    .flex_none()
+                    .size(px(22.))
+                    .rounded(px(tokens::radius::SM))
+                    .border_1()
+                    .border_color(move || {
+                        if checked() {
+                            tokens::ACCENT.rgba()
+                        } else {
+                            tokens::MUTED.rgba()
+                        }
+                    })
+                    .bg(move || {
+                        if checked() {
+                            tokens::ACCENT.rgba()
+                        } else {
+                            tokens::transparent()
+                        }
+                    })
+                    .items_center()
+                    .justify_center()
+                    .child(when(checked, move || {
+                        icon(DONE, 15., || tokens::ON_ACCENT.rgba())
+                    }))
+            }))
             .child(poster)
             .child(
                 view()
@@ -447,13 +490,18 @@ pub fn task_row(
         .py(move || px(if tv() { 8. } else { 5. }))
         .gap(move || px(if tv() { 10. } else { 4. }))
         .child(main_row)
-        .child(icon_button(
-            ctx,
-            ERASE,
-            "删除离线任务",
-            deleting,
-            || false,
-            move || press(RowAction::Delete),
+        .child(when(
+            move || !selecting(),
+            move || {
+                icon_button(
+                    ctx,
+                    ERASE,
+                    "删除离线任务",
+                    deleting,
+                    || false,
+                    move || press(RowAction::Delete),
+                )
+            },
         ))
 }
 

@@ -118,7 +118,8 @@ build() {
         plutil -insert NSCameraUsageDescription -string '用于扫描哔哩哔哩登录二维码以授权其他设备登录。' "$bundle/Info.plist"
         plutil -insert UISupportedInterfaceOrientations -json '["UIInterfaceOrientationPortrait","UIInterfaceOrientationLandscapeRight","UIInterfaceOrientationLandscapeLeft"]' "$bundle/Info.plist"
         plutil -insert 'UISupportedInterfaceOrientations~ipad' -json '["UIInterfaceOrientationPortrait","UIInterfaceOrientationPortraitUpsideDown","UIInterfaceOrientationLandscapeLeft","UIInterfaceOrientationLandscapeRight"]' "$bundle/Info.plist"
-        plutil -insert UIBackgroundModes -json '["audio"]' "$bundle/Info.plist"
+        plutil -insert UIBackgroundModes -json '["audio","processing"]' "$bundle/Info.plist"
+        plutil -insert BGTaskSchedulerPermittedIdentifiers -json '["io.github.giligili.ios.downloads"]' "$bundle/Info.plist"
         plutil -insert CFBundleURLTypes -json '[{"CFBundleURLName":"io.github.giligili.ios","CFBundleURLSchemes":["giligili"]}]' "$bundle/Info.plist"
         plutil -insert NSPhotoLibraryAddUsageDescription -string "保存视频截图到系统相册" "$bundle/Info.plist"
         plutil -insert NSLocalNetworkUsageDescription -string "在局域网内发现并连接 DLNA 与 Chromecast 投屏设备" "$bundle/Info.plist"
@@ -126,7 +127,7 @@ build() {
     fi
     local -a extra_frameworks=()
     if [[ $OS == ios ]]; then
-        extra_frameworks+=(-framework MediaPlayer -framework AVKit -framework Photos -framework PhotosUI -framework Vision -framework UniformTypeIdentifiers)
+        extra_frameworks+=(-framework MediaPlayer -framework AVKit -framework Photos -framework BackgroundTasks -framework PhotosUI -framework Vision -framework UniformTypeIdentifiers)
     else
         extra_frameworks+=(-framework MediaPlayer -Xlinker -needed_framework -Xlinker AVKit)
     fi
