@@ -116,17 +116,30 @@ build() {
     bundle=$(bundle_path "$variant" "$target")
     mkdir -p "$bundle"
     plutil -replace CFBundleSupportedPlatforms.0 -string "$platform" -o "$bundle/Info.plist" apps/tvos/Info.plist
+    local build_number=${GILIGILI_APPLE_BUILD_NUMBER:-${GILIGILI_BUILD_NUMBER:-}}
+    if [[ -n "$build_number" ]]; then
+        [[ "$build_number" =~ ^[1-9][0-9]*$ ]] || fail "Invalid Apple build number: $build_number"
+        plutil -replace CFBundleVersion -string "$build_number" "$bundle/Info.plist"
+    fi
     if [[ $OS == ios ]]; then
         plutil -replace CFBundleIdentifier -string "$APP" "$bundle/Info.plist"
         plutil -replace UIDeviceFamily -json '[1,2]' "$bundle/Info.plist"
+        plutil -insert NSCameraUsageDescription -string '用于扫描哔哩哔哩登录二维码以授权其他设备登录。' "$bundle/Info.plist"
         plutil -insert UISupportedInterfaceOrientations -json '["UIInterfaceOrientationPortrait","UIInterfaceOrientationLandscapeRight","UIInterfaceOrientationLandscapeLeft"]' "$bundle/Info.plist"
         plutil -insert 'UISupportedInterfaceOrientations~ipad' -json '["UIInterfaceOrientationPortrait","UIInterfaceOrientationPortraitUpsideDown","UIInterfaceOrientationLandscapeLeft","UIInterfaceOrientationLandscapeRight"]' "$bundle/Info.plist"
+    fi
+    local -a extra_frameworks=()
+    if [[ $OS == ios ]]; then
+        extra_frameworks+=(-framework PhotosUI -framework Vision -framework UniformTypeIdentifiers)
+    else
+        extra_frameworks+=(-framework MediaPlayer -Xlinker -needed_framework -Xlinker AVKit)
     fi
     xcrun --sdk "$sdk" swiftc -target "$swift" -swift-version 5 "${opts[@]}" -parse-as-library \
         -import-objc-header apps/tvos/Bridge.h apps/tvos/Sources/*.swift apps/tvos/Tests/MpvTest.swift "$CARGO_TARGET_DIR/$triple/$variant/libgili_tv.a" \
         "$CARGO_TARGET_DIR/$triple/$variant/libgili_mpv.a" "${media[@]}" \
         -framework Metal -framework MetalKit -framework AVFoundation -framework AudioToolbox -framework CoreAudio \
         -framework CoreVideo -framework CoreMedia -framework VideoToolbox -framework OpenGLES -framework Accelerate \
+        -framework CoreImage "${extra_frameworks[@]}" \
         -lbz2 -lexpat -lresolv -lxml2 -lz -lc++ \
         -framework SystemConfiguration -framework Security -framework CoreFoundation -framework Network \
         -framework CoreText -framework ImageIO -framework IOSurface -framework UIKit -framework QuartzCore \
@@ -223,7 +236,7 @@ media_tests() {
     local out
     out=$(mktemp -d "$TMPDIR/media.XXXXXX")
     xcrun --sdk macosx swiftc -swift-version 5 -warnings-as-errors -parse-as-library \
-        apps/tvos/Sources/MediaRelay.swift apps/tvos/Sources/Playlist.swift apps/tvos/Sources/IndexedVideo.swift apps/tvos/Sources/PlaybackAudio.swift \
+        apps/tvos/Sources/MediaRelay.swift apps/tvos/Sources/Playlist.swift apps/tvos/Sources/IndexedVideo.swift apps/tvos/Sources/PlaybackAudio.swift apps/tvos/Sources/SystemPlayback.swift apps/tvos/Sources/DisplayMatch.swift \
         apps/tvos/Tests/MediaTests.swift -o "$out/MediaTests"
     "$out/MediaTests"
     unlink "$out/MediaTests"

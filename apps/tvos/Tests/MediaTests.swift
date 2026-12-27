@@ -5,12 +5,30 @@ struct MediaTests {
     @MainActor
     static func main() async throws {
         testAudioHandoff()
+        testIdleTimer()
+        testSystemPlayback()
+        testDisplayMatch()
         let source = try GiliGiliVideoSource([
             "id": 2, "positionMs": 1234, "muted": true, "speed": 1.5,
             "video": ["https://video.bilivideo.com/a", "https://another.bilivideo.com/a"],
             "audio": ["https://audio.bilivideo.com/b", "https://another.bilivideo.com/b"]
         ])
         precondition(source.position == 1234 && source.muted && source.speed == 1.5)
+        precondition(source.systemMedia && source.title == "GiliGili" && !source.hasPrevious && !source.hasNext && !source.seekTrackKeys)
+        let labeled = try GiliGiliVideoSource([
+            "id": 2, "positionMs": 1234, "muted": true, "speed": 1.5,
+            "title": "  测试标题\u{0007}  ", "systemMedia": true,
+            "hasPrevious": true, "hasNext": true, "seekTrackKeys": true,
+            "video": ["https://video.bilivideo.com/a", "https://another.bilivideo.com/a"],
+            "audio": ["https://audio.bilivideo.com/b", "https://another.bilivideo.com/b"]
+        ])
+        precondition(source.sameMedia(labeled) && labeled.title == "测试标题" && labeled.hasPrevious && labeled.hasNext && labeled.seekTrackKeys)
+        let privateSource = try GiliGiliVideoSource([
+            "id": 2, "title": "不应显示", "systemMedia": false,
+            "video": ["https://video.bilivideo.com/a", "https://another.bilivideo.com/a"],
+            "audio": ["https://audio.bilivideo.com/b", "https://another.bilivideo.com/b"]
+        ])
+        precondition(source.sameMedia(privateSource) && !privateSource.systemMedia && privateSource.title == "GiliGili")
         precondition(source.indexable && source.acceptsDuration(0.1) && !source.acceptsDuration(.nan))
         let params: [String: Any] = ["id": 5, "expectedMs": 294000,
                                      "video": ["https://media.invalid/a"], "audio": ["https://media.invalid/b"]]
@@ -270,6 +288,250 @@ struct MediaTests {
         precondition(!PlaybackAudio.isAudioOutputError(urlErr))
         precondition(!PlaybackAudio.isAudioOutputError(otherErr))
         precondition(!PlaybackAudio.isAudioOutputError(nil))
+    }
+
+    @MainActor
+    private static func testIdleTimer() {
+        var states: [Bool] = []
+        let timer = PlaybackIdleTimer { states.append($0) }
+        let a = NSObject()
+        let b = NSObject()
+        precondition(!timer.isDisabled && states.isEmpty)
+        timer.setAwake(a, active: true)
+        precondition(timer.isDisabled && states == [true])
+        timer.setAwake(a, active: true)
+        precondition(states == [true])
+        timer.setAwake(b, active: true)
+        precondition(timer.isDisabled && states == [true])
+        timer.setAwake(a, active: false)
+        precondition(timer.isDisabled && states == [true])
+        timer.setAwake(b, active: false)
+        precondition(!timer.isDisabled && states == [true, false])
+        do {
+            let temp = NSObject()
+            timer.setAwake(temp, active: true)
+            precondition(timer.isDisabled && states == [true, false, true])
+        }
+        timer.prune()
+        precondition(!timer.isDisabled && states == [true, false, true, false])
+    }
+
+    @MainActor
+    private static func testSystemPlayback() {
+        precondition(SystemPlaybackPolicy.sanitizeTitle("  Hello\nWorld  ", systemMedia: true) == "HelloWorld")
+        precondition(SystemPlaybackPolicy.sanitizeTitle("   ", systemMedia: true) == "GiliGili")
+        precondition(SystemPlaybackPolicy.sanitizeTitle("Secret", systemMedia: false) == "GiliGili")
+        precondition(SystemPlaybackPolicy.sanitizeTitle(String(repeating: "a", count: 2500), systemMedia: true).count == 2048)
+
+        let base = SystemPlaybackPolicy.Snapshot(
+            title: "番剧 第1话",
+            durationMs: 120_000,
+            positionMs: 15_000,
+            speed: 1.25,
+            playing: true,
+            buffering: false,
+            ended: false,
+            failed: false,
+            live: false,
+            seekable: true,
+            hasPrevious: false,
+            hasNext: true,
+            seekTrackKeys: false,
+            systemMedia: true,
+            stepMs: 15_000,
+            foreground: true,
+            attached: true,
+            hasSession: true
+        )
+        let playing = SystemPlaybackPolicy.evaluate(base)
+        precondition(playing.active && playing.title == "番剧 第1话" && playing.state == .playing)
+        precondition(playing.durationSeconds == 120 && playing.elapsedSeconds == 15)
+        precondition(playing.playbackRate == 1.25 && playing.defaultRate == 1.25 && !playing.isLive)
+        precondition(playing.commands.play && playing.commands.pause && playing.commands.toggle && playing.commands.stop)
+        precondition(playing.commands.changePosition && playing.commands.changeRate)
+        precondition(playing.commands.skipForward && playing.commands.skipBackward && playing.commands.skipIntervalSeconds == 15)
+        precondition(playing.commands.seekForward && playing.commands.seekBackward)
+        precondition(playing.commands.nextTrack && !playing.commands.previousTrack)
+
+        precondition(SystemPlaybackPolicy.route(.play, snapshot: base) == .command(name: "play", value: nil, externalSeek: false))
+        precondition(SystemPlaybackPolicy.route(.pause, snapshot: base) == .command(name: "pause", value: nil, externalSeek: false))
+        precondition(SystemPlaybackPolicy.route(.toggle, snapshot: base) == .command(name: "toggle", value: nil, externalSeek: false))
+        precondition(SystemPlaybackPolicy.route(.stop, snapshot: base) == .command(name: "stop", value: nil, externalSeek: false))
+        precondition(SystemPlaybackPolicy.route(.changePosition(seconds: 42.5), snapshot: base) == .command(name: "seek", value: 42_500, externalSeek: true))
+        precondition(SystemPlaybackPolicy.route(.changeRate(1.5), snapshot: base) == .command(name: "rate", value: 1.5, externalSeek: false))
+        precondition(SystemPlaybackPolicy.route(.changeRate(8.0), snapshot: base) == nil)
+        precondition(SystemPlaybackPolicy.route(.skipForward(seconds: 20), snapshot: base) == .command(name: "seek", value: 35_000, externalSeek: true))
+        precondition(SystemPlaybackPolicy.route(.skipBackward(seconds: 20), snapshot: base) == .command(name: "seek", value: 0, externalSeek: true))
+        precondition(SystemPlaybackPolicy.route(.skipForward(seconds: nil), snapshot: base) == .command(name: "forward", value: nil, externalSeek: true))
+        precondition(SystemPlaybackPolicy.route(.seekForward, snapshot: base) == .command(name: "forward", value: nil, externalSeek: true))
+        precondition(SystemPlaybackPolicy.route(.seekBackward, snapshot: base) == .command(name: "rewind", value: nil, externalSeek: true))
+        precondition(SystemPlaybackPolicy.route(.nextTrack, snapshot: base) == .skip(direction: "next"))
+        precondition(SystemPlaybackPolicy.route(.previousTrack, snapshot: base) == nil)
+
+        let seekTracks = SystemPlaybackPolicy.Snapshot(
+            title: base.title, durationMs: base.durationMs, positionMs: base.positionMs,
+            speed: 1, playing: true, buffering: false, ended: false, failed: false,
+            live: false, seekable: true, hasPrevious: false, hasNext: false,
+            seekTrackKeys: true, systemMedia: true, stepMs: 10_000,
+            foreground: true, attached: true, hasSession: true
+        )
+        let seekPres = SystemPlaybackPolicy.evaluate(seekTracks)
+        precondition(seekPres.commands.nextTrack && seekPres.commands.previousTrack)
+        precondition(SystemPlaybackPolicy.route(.nextTrack, snapshot: seekTracks) == .command(name: "forward", value: nil, externalSeek: true))
+        precondition(SystemPlaybackPolicy.route(.previousTrack, snapshot: seekTracks) == .command(name: "rewind", value: nil, externalSeek: true))
+
+        let live = SystemPlaybackPolicy.Snapshot(
+            title: "直播间", durationMs: 0, positionMs: 0,
+            speed: 1, playing: false, buffering: false, ended: false, failed: false,
+            live: true, seekable: false, hasPrevious: true, hasNext: true,
+            seekTrackKeys: true, systemMedia: true, stepMs: 10_000,
+            foreground: true, attached: true, hasSession: true
+        )
+        let livePres = SystemPlaybackPolicy.evaluate(live)
+        precondition(livePres.active && livePres.isLive && livePres.durationSeconds == nil && livePres.state == .paused && livePres.playbackRate == 0)
+        precondition(livePres.commands.play && livePres.commands.toggle && livePres.commands.stop)
+        precondition(!livePres.commands.changePosition && !livePres.commands.changeRate && !livePres.commands.skipForward && !livePres.commands.nextTrack && !livePres.commands.previousTrack)
+        precondition(SystemPlaybackPolicy.route(.changePosition(seconds: 5), snapshot: live) == nil)
+        precondition(SystemPlaybackPolicy.route(.changeRate(2), snapshot: live) == nil)
+        precondition(SystemPlaybackPolicy.route(.nextTrack, snapshot: live) == nil)
+        precondition(SystemPlaybackPolicy.route(.play, snapshot: live) == .command(name: "play", value: nil, externalSeek: false))
+
+        let backgrounded = SystemPlaybackPolicy.Snapshot(
+            title: base.title, durationMs: base.durationMs, positionMs: base.positionMs,
+            speed: 1, playing: true, buffering: false, ended: false, failed: false,
+            live: false, seekable: true, hasPrevious: true, hasNext: true,
+            seekTrackKeys: false, systemMedia: true, stepMs: 10_000,
+            foreground: false, attached: true, hasSession: true
+        )
+        precondition(!SystemPlaybackPolicy.evaluate(backgrounded).active)
+        precondition(SystemPlaybackPolicy.route(.play, snapshot: backgrounded) == nil)
+
+        let disabled = SystemPlaybackPolicy.Snapshot(
+            title: base.title, durationMs: base.durationMs, positionMs: base.positionMs,
+            speed: 1, playing: true, buffering: false, ended: false, failed: false,
+            live: false, seekable: true, hasPrevious: true, hasNext: true,
+            seekTrackKeys: false, systemMedia: false, stepMs: 10_000,
+            foreground: true, attached: true, hasSession: true
+        )
+        precondition(!SystemPlaybackPolicy.evaluate(disabled).active)
+        precondition(SystemPlaybackPolicy.route(.toggle, snapshot: disabled) == nil)
+
+        let nextSmallDrift = SystemPlaybackPolicy.evaluate(SystemPlaybackPolicy.Snapshot(
+            title: base.title, durationMs: base.durationMs, positionMs: 16_400,
+            speed: 1.25, playing: true, buffering: false, ended: false, failed: false,
+            live: false, seekable: true, hasPrevious: false, hasNext: true,
+            seekTrackKeys: false, systemMedia: true, stepMs: 15_000,
+            foreground: true, attached: true, hasSession: true
+        ))
+        precondition(!SystemPlaybackPolicy.shouldPublish(previous: playing, previousTimestamp: 10.0, next: nextSmallDrift, now: 11.0, force: false))
+        precondition(SystemPlaybackPolicy.shouldPublish(previous: playing, previousTimestamp: 10.0, next: nextSmallDrift, now: 11.0, force: true))
+        let nextBigDrift = SystemPlaybackPolicy.evaluate(SystemPlaybackPolicy.Snapshot(
+            title: base.title, durationMs: base.durationMs, positionMs: 25_000,
+            speed: 1.25, playing: true, buffering: false, ended: false, failed: false,
+            live: false, seekable: true, hasPrevious: false, hasNext: true,
+            seekTrackKeys: false, systemMedia: true, stepMs: 15_000,
+            foreground: true, attached: true, hasSession: true
+        ))
+        precondition(SystemPlaybackPolicy.shouldPublish(previous: playing, previousTimestamp: 10.0, next: nextBigDrift, now: 11.0, force: false))
+
+        var dedup = SystemPlaybackPolicy.PlayPauseDeduplicator()
+        precondition(dedup.acceptHardware(now: 1.0))
+        precondition(!dedup.acceptRemote(now: 1.1))
+        precondition(dedup.acceptRemote(now: 1.4))
+        precondition(!dedup.acceptHardware(now: 1.5))
+        precondition(dedup.acceptHardware(now: 2.0))
+        precondition(dedup.acceptHardware(now: 2.05))
+        precondition(!dedup.acceptRemote(now: 2.1))
+        precondition(dedup.acceptRemote(now: 3.0))
+        precondition(dedup.acceptRemote(now: 3.05))
+
+        var published: [SystemPlaybackPolicy.Presentation] = []
+        var actions: [SystemPlaybackPolicy.DispatchAction] = []
+        let coordinator = SystemPlaybackCoordinator { published.append($0) }
+        let ownerA = NSObject()
+        let ownerB = NSObject()
+        precondition(coordinator.acceptHardwarePlayPause(now: 10.0))
+        coordinator.update(owner: ownerA, snapshot: base, force: false, now: 10.0) { actions.append($0) }
+        precondition(coordinator.isActive && published.count == 1 && published.last?.active == true)
+        precondition(coordinator.acceptHardwarePlayPause(now: 11.0))
+        precondition(coordinator.handleRemote(.toggle, now: 11.05))
+        precondition(actions.isEmpty)
+        precondition(coordinator.handleRemote(.nextTrack, now: 11.1))
+        precondition(actions == [.skip(direction: "next")])
+        coordinator.update(owner: ownerB, snapshot: live, force: false, now: 12.0) { actions.append($0) }
+        coordinator.deactivate(owner: ownerA)
+        precondition(coordinator.isActive && published.last?.isLive == true)
+        coordinator.deactivate(owner: ownerB)
+        precondition(!coordinator.isActive && published.last == .inactive)
+    }
+
+    @MainActor
+    private static func testDisplayMatch() {
+        precondition(DisplayContentSpec.validRefreshRate(23.976) > 23.97 && DisplayContentSpec.validRefreshRate(23.976) < 23.98)
+        precondition(DisplayContentSpec.validRefreshRate(24) == 24)
+        precondition(DisplayContentSpec.validRefreshRate(59.94) > 59.93 && DisplayContentSpec.validRefreshRate(59.94) < 59.95)
+        precondition(DisplayContentSpec.validRefreshRate(120) == 120)
+        precondition(DisplayContentSpec.validRefreshRate(0) == 0)
+        precondition(DisplayContentSpec.validRefreshRate(-24) == 0)
+        precondition(DisplayContentSpec.validRefreshRate(5) == 0)
+        precondition(DisplayContentSpec.validRefreshRate(300) == 0)
+        precondition(DisplayContentSpec.validRefreshRate(.nan) == 0)
+        precondition(DisplayContentSpec.validRefreshRate(.infinity) == 0)
+        precondition(DisplayContentSpec.validRefreshRate(nil) == 0)
+
+        precondition(DisplayContentSpec.parse(facts: [:]) == nil)
+        precondition(DisplayContentSpec.parse(facts: ["sourceFps": true, "range": "unknown"]) == nil)
+
+        let hdr = DisplayContentSpec.parse(facts: [
+            "sourceFps": 23.976, "range": "pq", "size": [3840, 2160]
+        ])
+        precondition(hdr?.dynamicRange == .pq && hdr?.width == 3840 && hdr?.height == 2160)
+        precondition(abs((hdr?.refreshRate ?? 0) - 23.976) < 0.001)
+
+        let hlgOnly = DisplayContentSpec.parse(facts: ["range": "hlg"])
+        precondition(hlgOnly == DisplayContentSpec(refreshRate: 0, dynamicRange: .hlg, width: 0, height: 0))
+
+        let dv = DisplayContentSpec.parse(facts: ["sourceFps": 60, "range": "dv"])
+        precondition(dv == DisplayContentSpec(refreshRate: 60, dynamicRange: .dolbyVision, width: 0, height: 0))
+
+        let sdr = DisplayContentSpec.parse(facts: ["sourceFps": 30, "range": "sdr", "size": [1920, 1080]])
+        precondition(sdr == DisplayContentSpec(refreshRate: 30, dynamicRange: .sdr, width: 1920, height: 1080))
+
+        var applied: [(String, DisplayContentSpec?)] = []
+        let coordinator = DisplayMatchCoordinator<String, DisplayContentSpec> { window, spec in
+            applied.append((window, spec))
+        }
+        let ownerA = NSObject()
+        let ownerB = NSObject()
+
+        coordinator.apply(owner: ownerA, window: "w1", payload: hdr!)
+        precondition(applied.count == 1 && applied.last?.0 == "w1" && applied.last?.1 == hdr)
+
+        coordinator.apply(owner: ownerA, window: "w1", payload: hdr!)
+        precondition(applied.count == 1)
+
+        coordinator.apply(owner: ownerA, window: "w1", payload: sdr!)
+        precondition(applied.count == 2 && applied.last?.1 == sdr)
+
+        coordinator.apply(owner: ownerA, window: "w2", payload: sdr!)
+        precondition(applied.count == 4 && applied[2].0 == "w1" && applied[2].1 == nil && applied[3].0 == "w2" && applied[3].1 == sdr)
+
+        coordinator.apply(owner: ownerB, window: "w2", payload: dv!)
+        precondition(applied.count == 5 && applied.last?.1 == dv)
+
+        coordinator.clear(owner: ownerA)
+        precondition(applied.count == 5 && coordinator.activePayload(for: "w2") == dv)
+
+        coordinator.clear(owner: ownerB)
+        precondition(applied.count == 6 && applied.last?.0 == "w2" && applied.last?.1 == nil)
+        precondition(coordinator.activePayload(for: "w2") == nil)
+
+        do {
+            let ephemeral = NSObject()
+            coordinator.apply(owner: ephemeral, window: "w3", payload: hlgOnly!)
+            precondition(coordinator.activePayload(for: "w3") == hlgOnly)
+        }
+        precondition(coordinator.activePayload(for: "w3") == nil && applied.last?.0 == "w3" && applied.last?.1 == nil)
     }
 
     private static func expect(_ request: URLRequest, status: Int) async throws {

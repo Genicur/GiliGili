@@ -7,6 +7,7 @@
 void *giligili_install(void *parent, const char *cache);
 void giligili_close(void *host);
 void giligili_export_result(int32_t result);
+void giligili_scan_qr_result(int32_t status, const uint8_t *bytes, size_t count);
 void giligili_can_rotate(void *host, bool allowed);
 void giligili_rotate_result(uint64_t request, bool ok);
 void giligili_key(void *host, const char *key);

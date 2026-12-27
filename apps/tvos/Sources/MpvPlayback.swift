@@ -22,12 +22,20 @@ final class MpvPlayback {
         case closed
     }
 
+    static let audioDelayMinMs = -2000
+    static let audioDelayMaxMs = 2000
+
+    static func clampAudioDelayMs(_ ms: Int) -> Int {
+        min(audioDelayMaxMs, max(audioDelayMinMs, ms))
+    }
+
     let layer = CAMetalLayer()
     private var lifecycle: Lifecycle = .idle
     private var sampledAt = CACurrentMediaTime()
     private var anchor: Int64 = 0
     private var rate = 100
     private var volume = 0
+    private var audioDelayMs = 0
     private(set) var speed: Float = 1
     private(set) var phase: Phase = .buffering
     private(set) var size = CGSize.zero
@@ -80,18 +88,20 @@ final class MpvPlayback {
     }
 
     func start(source: GiliGiliVideoSource, server: GiliGiliMediaRelay, base: URL, candidate: Int,
-               position: Int64, speed: Float, volume: Float, update: @escaping (PollEvent) -> Void) -> Bool {
+               position: Int64, speed: Float, volume: Float, audioDelayMs: Int = 0,
+               update: @escaping (PollEvent) -> Void) -> Bool {
         guard case .idle = lifecycle else { return false }
         let count = max(1, source.audio.count)
         anchor = position
         self.speed = speed
         rate = Int((speed * 100).rounded())
         self.volume = Int((volume * 100).rounded())
+        self.audioDelayMs = Self.clampAudioDelayMs(audioDelayMs)
         var request: [String: Any] = [
             "primary": server.localURL(base: base, track: "video", index: candidate / count).absoluteString,
             "live": source.live, "agent": "GiliGili", "referer": "", "audioOnly": false,
             "paused": true, "position": position, "rate": rate, "volume": self.volume,
-            "volumeGainDb": source.volumeGainDb
+            "volumeGainDb": source.volumeGainDb, "audioDelayMs": self.audioDelayMs
         ]
         if let buffer = source.buffer { request["buffer"] = buffer }
         if !source.audio.isEmpty {
@@ -172,6 +182,14 @@ final class MpvPlayback {
         anchor = target
         lifecycle = .running(handle: handle, poll: poll, seekRevision: seekRevision + 1, inFlightSeek: true, paused: paused)
         giligili_mpv_control(handle, 2, target)
+    }
+
+    func setAudioDelay(ms: Int) {
+        let clamped = Self.clampAudioDelayMs(ms)
+        guard clamped != audioDelayMs else { return }
+        audioDelayMs = clamped
+        guard case .running(let handle, _, _, _, _) = lifecycle else { return }
+        giligili_mpv_control(handle, 5, Int64(clamped))
     }
 
     func close() {

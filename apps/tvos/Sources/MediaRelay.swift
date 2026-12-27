@@ -9,11 +9,16 @@ struct GiliGiliVideoSource: Equatable, Sendable {
     let audio: [URL]
     let referer: String
     let userAgent: String
+    let title: String
     let position: Int64
     let playing: Bool
     let speed: Float
     let muted: Bool
     let pauseOnDisconnect: Bool
+    let systemMedia: Bool
+    let hasPrevious: Bool
+    let hasNext: Bool
+    let seekTrackKeys: Bool
     let stepMs: Int64
     let buffer: [String: Int]?
     let volumeGainDb: Double
@@ -56,6 +61,11 @@ struct GiliGiliVideoSource: Equatable, Sendable {
         playing = map["playing"] as? Bool ?? true
         muted = map["muted"] as? Bool ?? false
         pauseOnDisconnect = map["pauseOnDisconnect"] as? Bool ?? true
+        systemMedia = map["systemMedia"] as? Bool ?? true
+        title = SystemPlaybackPolicy.sanitizeTitle(map["title"] as? String, systemMedia: systemMedia)
+        hasPrevious = map["hasPrevious"] as? Bool ?? false
+        hasNext = map["hasNext"] as? Bool ?? false
+        seekTrackKeys = map["seekTrackKeys"] as? Bool ?? false
         let step = Self.number(map["skipSeconds"]) ?? 10
         stepMs = (1...60).contains(step) && step.rounded() == step ? Int64(step) * 1000 : 10_000
         let rate = Self.number(map["speed"]) ?? 1

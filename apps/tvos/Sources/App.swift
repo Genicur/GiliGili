@@ -97,11 +97,21 @@ final class GiliGiliWindow: UIWindow {
         case .select: return "ok"
         case .menu where controller.handlesBack: return "back"
         case .playPause: return "toggle"
+        #if os(tvOS)
+        case .pageUp: return "pageUp"
+        case .pageDown: return "pageDown"
+        #endif
         default: return nil
         }
     }
 
     override func sendEvent(_ event: UIEvent) {
+        #if os(iOS)
+        guard UIDevice.current.userInterfaceIdiom != .phone else {
+            super.sendEvent(event)
+            return
+        }
+        #endif
         guard let presses = event as? UIPressesEvent,
               let controller = rootViewController as? GiliGiliController,
               !controller.editingText else {
@@ -111,7 +121,18 @@ final class GiliGiliWindow: UIWindow {
         var handled = false
         for press in presses.allPresses {
             guard let key = action(press, controller) else { continue }
-            if press.phase == .began { controller.route(key) }
+            if press.phase == .began {
+                #if os(tvOS)
+                if press.type == .playPause
+                    && !SystemPlaybackCoordinator.shared.acceptHardwarePlayPause(
+                        now: ProcessInfo.processInfo.systemUptime
+                    ) {
+                    handled = true
+                    continue
+                }
+                #endif
+                controller.route(key)
+            }
             if key == "right" || key == "ok" {
                 if press.phase == .ended { controller.route(key == "right" ? "rightUp" : "okUp") }
                 if press.phase == .cancelled { controller.route("cancelKeys") }
@@ -226,7 +247,7 @@ final class GiliGiliController: UIViewController {
                     for key in value.split(whereSeparator: { $0.isWhitespace }) {
                         if key == "okDown" { self?.route("ok") }
                         if key == "rightDown" { self?.route("right") }
-                        if ["up","down","left","right","ok","back","toggle","play","pause","menu","search","rightUp","okUp","cancelKeys"].contains(String(key)) {
+                        if ["up","down","left","right","ok","back","toggle","play","pause","previous","next","rewind","forward","pageUp","pageDown","menu","search","rightUp","okUp","cancelKeys"].contains(String(key)) {
                             self?.route(String(key))
                             if key == "right" { self?.route("rightUp") }
                             if key == "ok" { self?.route("okUp") }

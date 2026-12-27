@@ -3,6 +3,8 @@
 mod credentials;
 #[cfg(target_os = "ios")]
 mod documents;
+#[cfg(target_os = "ios")]
+mod qr_scan;
 mod video;
 pub use native_overlay::{giligili_plan_comments, picture::giligili_picture_size};
 
@@ -94,11 +96,13 @@ pub unsafe extern "C" fn giligili_install(
         "cache": base.join("cache"),
         "secure_storage": credentials::install(),
         "offline": false,
+        "system_media": TV,
         "audio_disconnect": true,
         "playback_tuning": true,
         "caption_drag": true,
         "can_rotate": !TV,
         "clipboard": !TV,
+        "qr_scan": !TV,
         "system_menu": TV,
         "fullscreen_input": TV,
     });
@@ -129,6 +133,9 @@ pub unsafe extern "C" fn giligili_install(
     {
         host.handle("giligili.exportSettings", move |call| {
             documents::export(parent_id, call)
+        });
+        host.handle("giligili.scanQr", move |call| {
+            qr_scan::start(parent_id, call)
         });
     }
     host.handle("giligili.secure", |call| {
@@ -183,7 +190,7 @@ pub unsafe extern "C" fn giligili_install(
         .app_id(if TV { "io.github.giligili.tv" } else { "io.github.giligili.ios" })
         .appearance(Appearance::Dark)
         .capabilities_json(r#"{
-          "host":["giligili.environment","giligili.getEnvironment","giligili.key","giligili.keyUp","giligili.shortcut","giligili.codecs","giligili.fullscreen","giligili.rotate","giligili.canRotate","giligili.finish","giligili.secure","giligili.exportSettings","giligili.canBack"],
+          "host":["giligili.environment","giligili.getEnvironment","giligili.key","giligili.keyUp","giligili.shortcut","giligili.codecs","giligili.fullscreen","giligili.rotate","giligili.canRotate","giligili.finish","giligili.secure","giligili.exportSettings","giligili.canBack","giligili.scanQr"],
           "picker":true,
           "clipboard":true,
           "webview":{"hosts":[]},
