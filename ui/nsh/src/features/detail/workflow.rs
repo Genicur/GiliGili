@@ -7,7 +7,10 @@ impl Details {
     }
 
     pub(super) fn split_recommendations(self) -> bool {
-        self.inline.get().two_pane && !self.tablet_upload() && self.data.get().local().is_none()
+        !self.shell.tv
+            && self.inline.get().two_pane
+            && !self.tablet_upload()
+            && self.data.get().local().is_none()
     }
 
     pub(super) fn observe_episode(self) {

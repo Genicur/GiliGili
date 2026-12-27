@@ -103,6 +103,7 @@ fn choice(
 #[derive(Clone, Copy, PartialEq)]
 pub enum Command<P> {
     Login,
+    AuthorizeDevice,
     Scope(Option<P>),
     Select(Identity),
     Remove(NonZeroU64),
@@ -136,6 +137,7 @@ impl<P: Copy + Eq + 'static> Manager<P> {
         large: bool,
         loaded: bool,
         target: Option<&str>,
+        can_authorize: bool,
     ) -> Vec<Row<P>> {
         let empty = loaded && self.profiles.is_empty();
         let mut rows = vec![Row {
@@ -153,6 +155,14 @@ impl<P: Copy + Eq + 'static> Manager<P> {
             command: Command::Login,
             selected: false,
         }];
+        if can_authorize && loaded && !empty {
+            rows.push(Row {
+                label: "扫码授权其他设备".into(),
+                detail: "扫描桌面端、TV 或网页的登录二维码".into(),
+                command: Command::AuthorizeDevice,
+                selected: false,
+            });
+        }
         if large && empty {
             return rows;
         }
@@ -221,6 +231,65 @@ impl<P: Copy + Eq + 'static> Manager<P> {
         }
         rows
     }
+
+    pub fn family_rows(&self, remove: Identity, loaded: bool) -> Vec<Row<P>> {
+        let empty = loaded && self.profiles.is_empty();
+        let selected = |uid: Identity| {
+            loaded && !self.roles.is_empty() && self.roles.iter().all(|r| r.selected == uid)
+        };
+        let mut rows = vec![
+            Row {
+                label: if empty {
+                    "扫码登录哔哩哔哩"
+                } else {
+                    "扫码添加家庭成员"
+                }
+                .into(),
+                detail: "使用手机哔哩哔哩扫码登录，随时切换成员或游客".into(),
+                command: Command::Login,
+                selected: false,
+            },
+            Row {
+                label: GUEST.into(),
+                detail: "不登录浏览公开内容，保留已保存的家庭成员".into(),
+                command: Command::Select(None),
+                selected: selected(None),
+            },
+        ];
+        for profile in &self.profiles {
+            let uid = profile.uid;
+            let confirm = remove == Some(uid);
+            rows.push(Row {
+                command: Command::Select(Some(uid)),
+                selected: selected(Some(uid)),
+                label: profile.name.clone(),
+                detail: String::new(),
+            });
+            rows.push(Row {
+                label: format!(
+                    "{} {}",
+                    if confirm {
+                        "确认从本机移除"
+                    } else {
+                        "从本机移除"
+                    },
+                    profile.name
+                ),
+                detail: if confirm {
+                    "删除本机凭据，若正在使用将切回游客模式。".into()
+                } else {
+                    String::new()
+                },
+                command: if confirm {
+                    Command::ConfirmRemove(uid)
+                } else {
+                    Command::Remove(uid)
+                },
+                selected: confirm,
+            });
+        }
+        rows
+    }
 }
 
 impl<P: Copy + 'static> Row<P> {
@@ -249,7 +318,11 @@ impl<P: Copy + 'static> Row<P> {
             ),
             _ => grouped_row(
                 ctx,
-                (large && matches!(self.command, Command::Login)).then_some(icons::PLUS),
+                match self.command {
+                    Command::Login if large => Some(icons::PLUS),
+                    Command::AuthorizeDevice => Some(icons::CAMERA),
+                    _ => None,
+                },
                 self.label,
                 (!self.detail.is_empty()).then(|| self.detail.into()),
                 view(),

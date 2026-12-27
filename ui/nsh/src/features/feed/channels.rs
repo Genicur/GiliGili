@@ -435,15 +435,13 @@ pub(super) fn page(b: Browser, directory: Directory) -> View {
         back();
         true
     });
-    on_host_event("giligili.key", move |event| {
-        if let Some(key) = event.as_str() {
-            if p.ready.get_untracked() {
-                p.picker.key(key, back, choose);
-            } else if matches!(key, "back" | "left") {
-                back();
-            } else if key == "ok" && p.error.get_untracked().is_some() {
-                p.fetch(p.directory.get());
-            }
+    b.shell.on_key(move |key| {
+        if p.ready.get_untracked() {
+            p.picker.key(key, back, choose);
+        } else if matches!(key, "back" | "left") {
+            back();
+        } else if key == "ok" && p.error.get_untracked().is_some() {
+            p.fetch(p.directory.get());
         }
     });
     view().absolute().inset_0().child(

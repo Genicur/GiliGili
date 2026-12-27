@@ -100,22 +100,22 @@ impl Info {
         tabs
     }
 
-    fn actions(&self, s: Shelf, playable: bool, clipboard: bool) -> Vec<Action> {
+    fn actions(&self, s: Shelf, playable: bool, clipboard: bool, tv: bool) -> Vec<Action> {
         let mut result = vec![Action::Switch];
         if clipboard {
             result.push(Action::Uid);
         }
-        if self.dynamics {
+        if self.dynamics && !tv {
             result.push(Action::Metric(Shelf::Posts));
         }
-        result.extend([
-            Action::Metric(Shelf::Following),
-            Action::Metric(Shelf::Fans),
-            Action::More,
-        ]);
+        result.push(Action::Metric(Shelf::Following));
+        if !tv {
+            result.push(Action::Metric(Shelf::Fans));
+            result.push(Action::More);
+        }
         result.extend(self.tabs().into_iter().map(Action::Tab));
         let filters: &[Shelf] = match group(s) {
-            Shelf::Posts => &[Shelf::Posts, Shelf::PostVideos, Shelf::PostPictures],
+            Shelf::Posts if !tv => &[Shelf::Posts, Shelf::PostVideos, Shelf::PostPictures],
             Shelf::Uploads if matches!(s, Shelf::List(_)) => std::slice::from_ref(&s),
             Shelf::Uploads if self.uploads.len() > 1 => &self.uploads,
             Shelf::Account(AccountSection::Coins | AccountSection::Experience) => &[
@@ -128,7 +128,7 @@ impl Info {
         if s.playable() && playable {
             result.push(Action::Queue);
         }
-        if group(s) == Shelf::Uploads && !matches!(s, Shelf::List(_)) {
+        if !tv && group(s) == Shelf::Uploads && !matches!(s, Shelf::List(_)) {
             result.push(Action::Submit);
         }
         result
@@ -267,15 +267,27 @@ impl Space {
         if user.with_untracked(|u| u.id) != Some(uid) {
             return;
         }
+        let tv = b.shell.tv;
         let mut info = Info {
             banner: profile.banner.as_deref().and_then(catalog::image_source),
-            medals: profile.medals_visible,
+            medals: !tv && profile.medals_visible,
             ..Default::default()
         };
         for tab in profile.tabs {
             match tab.kind {
-                SpaceTab::Dynamics => info.dynamics = true,
-                SpaceTab::Uploads => info.uploads = uploads(&tab.sections),
+                SpaceTab::Dynamics if !tv => info.dynamics = true,
+                SpaceTab::Uploads => {
+                    let mut list = uploads(&tab.sections);
+                    if tv {
+                        list.retain(|s| {
+                            !matches!(
+                                s,
+                                Shelf::Articles | Shelf::Books | Shelf::Audio | Shelf::Comics
+                            )
+                        });
+                    }
+                    info.uploads = list;
+                }
                 _ => {}
             }
         }
@@ -306,7 +318,7 @@ impl Space {
                     .any(|c| matches!(c.target, Target::Online(_)))
             });
         self.info
-            .with(|info| info.actions(q.at.shelf, playable, b.shell.clipboard))
+            .with(|info| info.actions(q.at.shelf, playable, b.shell.clipboard, b.shell.tv))
     }
 
     pub(in crate::features::feed) fn controls(self, b: Browser, q: &Query) -> (usize, usize) {
@@ -421,11 +433,7 @@ impl Space {
             true
         });
 
-        on_host_event("giligili.key", move |event| {
-            if let Some(key) = event.as_str() {
-                picker.key(key, close, choose)
-            }
-        });
+        b.shell.on_key(move |key| picker.key(key, close, choose));
         picker.view(close, choose)
     }
 
@@ -668,12 +676,17 @@ mod tests {
         );
         assert!(
             !info
-                .actions(Shelf::Videos, false, true)
+                .actions(Shelf::Videos, false, true, false)
                 .contains(&Action::Queue)
         );
         assert!(
-            info.actions(Shelf::Videos, true, true)
+            info.actions(Shelf::Videos, true, true, false)
                 .contains(&Action::Queue)
+        );
+        assert!(
+            !info
+                .actions(Shelf::Videos, true, true, true)
+                .contains(&Action::Metric(Shelf::Fans))
         );
         assert_eq!(
             Info::default().tabs(),

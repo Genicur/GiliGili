@@ -162,11 +162,11 @@ pub(super) fn page(
         nav.pop();
         true
     });
-    on_host_event("giligili.key", move |value| {
+    shell.on_key(move |key| {
         if !active() {
-            match value.as_str() {
-                Some("back") => nav.pop(),
-                Some("ok") => match state.get_untracked() {
+            match key {
+                "back" => nav.pop(),
+                "ok" => match state.get_untracked() {
                     Some(Err((_, true))) => load(),
                     Some(Err((_, false))) => nav.pop(),
                     _ => {}
@@ -261,11 +261,9 @@ impl Reader {
             this.key("back");
             true
         });
-        on_host_event("giligili.key", move |key| {
-            if let Some(key) = key.as_str() {
-                this.shell.note_key_event(key);
-                this.key(key);
-            }
+        shell.on_key(move |key| {
+            this.shell.note_key_event(key);
+            this.key(key);
         });
         this
     }

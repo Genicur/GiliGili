@@ -168,7 +168,11 @@ impl Player {
             more_entries: signal(Vec::new()),
             more_actions: stored(Vec::new()),
             more_focus: signal(0),
+            audio_delay_save: Task::new(),
+            audio_delay_dirty: stored(None),
             exit_detail: stored(None),
+            watch_later_complete: stored(None),
+            watch_later_auto_removed: stored(false),
             compose: stored(None),
             reactions: stored(None),
             danmaku: signal(options.map_or(prefs.danmaku, |s| s.danmaku.clone())),
@@ -388,6 +392,14 @@ impl Player {
         self.exit_detail.replace(Some(Rc::new(on_exit)));
     }
 
+    pub(in crate::features) fn bind_watch_later_complete(
+        self,
+        on_complete: impl Fn(bool) + 'static,
+    ) {
+        self.watch_later_complete
+            .replace(Some(Rc::new(on_complete)));
+    }
+
     pub(super) fn trigger_exit_detail(self) {
         if let Some(cb) = self.exit_detail.get() {
             cb();
@@ -478,6 +490,7 @@ impl Player {
         self.reviewing
             .replace(queued_review || self.detail.get().reviewing(part));
         self.access.set(PlaybackAccess::Full);
+        self.watch_later_auto_removed.replace(false);
         self.credits.reset(changed);
         self.part.set(part);
         self.downloading.set(false);
@@ -985,6 +998,18 @@ impl Player {
             let interaction = self.sync_story();
             let stop = ended && !old_ended && !interaction && self.shell.sleep.stop_at_end();
             if stop {
+                if visible
+                    && !released
+                    && !self.access.get_untracked().is_limited()
+                    && !self.shell.in_pip.get_untracked()
+                    && untracked(lifecycle) != Lifecycle::Background
+                    && !self.has_error_untracked()
+                {
+                    self.maybe_auto_remove_watch_later(
+                        &mobile_client::playlist::Finish::Stop,
+                        false,
+                    );
+                }
                 self.stop_at_end();
                 self.message("本集已播完，定时结束");
             }
@@ -1424,6 +1449,7 @@ impl Player {
     }
 
     pub fn leave(self) {
+        self.flush_audio_delay();
         self.request.cancel();
         self.stall.cancel();
         self.chrome.hide();
@@ -1591,6 +1617,16 @@ impl Player {
             ),
             Some(MoreToolAction::Sound),
         );
+        if policy.is_tv() {
+            let delay = self
+                .shell
+                .preferences
+                .with_untracked(|p| media_core::playback::format_audio_delay_ms(p.audio_delay_ms));
+            push(
+                ToolEntry::submenu("more-audio-delay", ACTIVITY, "音画同步", Some(delay)),
+                Some(MoreToolAction::AudioDelay),
+            );
+        }
 
         push(ToolEntry::divider(), None);
 
@@ -1674,27 +1710,30 @@ impl Player {
         };
         let sleep_summary = self.shell.sleep.summary();
         let sleep_active = sleep_summary.is_some();
-        let quick_tiles = vec![
+        let mut quick_tiles = vec![
             QuickActionTile::new("more-speed", tokens::icons::SPEED, "倍速")
                 .with_value(format!("{speed}×"))
                 .active((speed - 1.0).abs() > 0.01),
             QuickActionTile::new("more-quality", SETTINGS, "清晰度")
                 .with_value(quality_label)
                 .enabled(self.offline.is_none()),
-            QuickActionTile::new("more-audio-only", SOUND, "仅音频")
-                .with_value(if audio { "开启" } else { "关闭" })
-                .active(audio)
-                .enabled(self.offline.is_none() && (self.can_listen() || audio)),
+        ];
+        let mut quick_ids = vec![MoreToolAction::Speed, MoreToolAction::Video];
+        if self.shell.online_audio || audio {
+            quick_tiles.push(
+                QuickActionTile::new("more-audio-only", SOUND, "仅音频")
+                    .with_value(if audio { "开启" } else { "关闭" })
+                    .active(audio)
+                    .enabled(self.offline.is_none() && (self.can_listen() || audio)),
+            );
+            quick_ids.push(MoreToolAction::AudioOnly);
+        }
+        quick_tiles.push(
             QuickActionTile::new("more-timer", CLOCK, "定时暂停")
                 .with_value(sleep_summary.unwrap_or_else(|| "关闭".into()))
                 .active(sleep_active),
-        ];
-        let quick_ids = vec![
-            MoreToolAction::Speed,
-            MoreToolAction::Video,
-            MoreToolAction::AudioOnly,
-            MoreToolAction::Timer,
-        ];
+        );
+        quick_ids.push(MoreToolAction::Timer);
         self.more_quick_ids.replace(quick_ids);
         self.more_quick_actions.set(quick_tiles);
         self.more_actions.replace(actions);
@@ -1737,6 +1776,9 @@ impl Player {
                 self.show_menu_from(Menu::Comments(None), None, Some(action))
             }
             MoreToolAction::Sound => self.show_menu_from(Menu::Sound, None, Some(action)),
+            MoreToolAction::AudioDelay => {
+                self.show_menu_from(Menu::AudioDelay, Some(0), Some(action))
+            }
             MoreToolAction::Fit => self.show_menu_from(Menu::Fit, None, Some(action)),
             MoreToolAction::EndBehavior => {
                 self.end_options();
@@ -1814,6 +1856,10 @@ impl Player {
                     }
                     return true;
                 }
+                if menu == Menu::AudioDelay {
+                    self.audio_delay_key(key);
+                    return true;
+                }
                 if menu == Menu::Sound && (!self.shell.tv || self.popover_tool(menu).is_some()) {
                     self.volume_key(key);
                     return true;
@@ -1828,10 +1874,6 @@ impl Player {
                 let len = self.menu_labels.with(|l| l.len());
                 if matches!(menu, Menu::Comments(None)) && key == "right" {
                     self.choose(menu, self.item.get_untracked());
-                    return true;
-                }
-                if key == "right" && self.shell.family == UiFamily::Phone {
-                    self.menu_back(menu);
                     return true;
                 }
                 let handled = sheet_key(
@@ -1938,6 +1980,7 @@ impl Player {
             "left" | "rewind" => self.seek_step(false),
             "right" if self.right_down() => {}
             "right" | "forward" => self.seek_step(true),
+            "ok" if self.skip_credits_on_confirm() => {}
             "ok" => self.activate(self.tool.get_untracked().unwrap_or(Tool::Play)),
             "toggle" | "pause" | "play" => self.command(key, Value::Null),
             "menu" | "up"
@@ -2129,6 +2172,7 @@ impl Player {
                 .map(|(_, label)| (*label).into())
                 .collect(),
             Menu::Sound => self.sound_labels(),
+            Menu::AudioDelay => vec!["音画同步".into(), "恢复同步".into()],
             Menu::Speed => self.rates.with(|rates| {
                 rates
                     .iter()
@@ -2155,6 +2199,7 @@ impl Player {
             Menu::End => self.end_index(),
             Menu::Order => self.order_index(),
             Menu::Sound => self.sound_index(),
+            Menu::AudioDelay => 0,
             Menu::Fit => self.picture_choice(),
             Menu::Caption(panel) => self.captions.current(panel),
             Menu::Comments(None) => 0,
@@ -2250,6 +2295,7 @@ impl Player {
             Menu::End => self.choose_end(index),
             Menu::Order => self.choose_order(index),
             Menu::Sound => self.choose_level(index),
+            Menu::AudioDelay => {}
             Menu::Speed => {
                 if let Some(rate) = self.rates.with(|rates| rates.get(index).copied()) {
                     self.apply_rate(rate);

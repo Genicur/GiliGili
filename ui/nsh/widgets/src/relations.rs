@@ -186,6 +186,7 @@ pub fn following_strip(
             tokens::radius::SM,
         )
     };
+    let tv = ctx.get_untracked().controls().layout == tokens::ControlLayout::Tv;
     view()
         .test_id("following-strip")
         .px(px(12.))
@@ -193,7 +194,12 @@ pub fn following_strip(
         .flex_row()
         .items_center()
         .gap(px(4.))
-        .child(chip(0, "全部动态".into(), None, selected.is_none()))
+        .child(chip(
+            0,
+            if tv { "全部视频" } else { "全部动态" }.into(),
+            None,
+            selected.is_none(),
+        ))
         .child(
             view()
                 .flex_1()
@@ -231,8 +237,10 @@ pub fn following_strip(
                 ),
         )
         .child(chip(authors.len() + 1, "更多".into(), None, false))
-        .child(view().w(px(1.)).h(px(16.)).bg(tokens::hairline))
-        .child(chip(authors.len() + 2, "我的动态".into(), None, false))
+        .when(!tv, |v| {
+            v.child(view().w(px(1.)).h(px(16.)).bg(tokens::hairline))
+                .child(chip(authors.len() + 2, "我的动态".into(), None, false))
+        })
 }
 
 #[derive(Clone, Copy, PartialEq)]

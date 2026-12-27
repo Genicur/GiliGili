@@ -68,14 +68,12 @@ impl Following {
             .with(|a| a.as_ref().is_some_and(|a| a.is_empty()))
     }
 
-    pub(super) fn last(self, family: crate::policy::UiFamily) -> Option<usize> {
+    pub(super) fn last(self, experience: crate::policy::Experience) -> Option<usize> {
         self.authors.with(|a| {
-            a.as_ref().and_then(|a| {
-                if family == crate::policy::UiFamily::LargeScreen {
-                    Some(a.len() + 2)
-                } else {
-                    (!a.is_empty()).then_some(a.len() + 1)
-                }
+            a.as_ref().and_then(|a| match experience {
+                crate::policy::Experience::Tablet => Some(a.len() + 2),
+                crate::policy::Experience::Tv => Some(a.len() + 1),
+                crate::policy::Experience::Phone => (!a.is_empty()).then_some(a.len() + 1),
             })
         })
     }
@@ -84,6 +82,21 @@ impl Following {
         let Some(authors) = self.authors.get_untracked() else {
             return;
         };
+        if b.shell.tv {
+            match index {
+                0 => b.go(super::social::tv_start()),
+                i if i == authors.len() + 1 => b.go(Browse::Social(Stream::Authors.into())),
+                i => {
+                    if let Some(author) = authors.get(i - 1) {
+                        b.go(Browse::Social(Query::followed_videos(
+                            author.id,
+                            author.name.clone(),
+                        )));
+                    }
+                }
+            }
+            return;
+        }
         if b.shell.family == crate::policy::UiFamily::LargeScreen {
             match index {
                 0 => b.go(super::social::start(true, social::Filter::All)),
@@ -175,9 +188,13 @@ pub(super) fn guest(b: Browser) -> View {
         .justify_center()
         .gap(px(tokens::space::LG))
         .child(
-            text("登录后查看关注动态")
-                .text_size(px(17.))
-                .text_color(tokens::INK),
+            text(if b.shell.tv {
+                "登录后查看关注 UP 主视频投稿"
+            } else {
+                "登录后查看关注动态"
+            })
+            .text_size(px(17.))
+            .text_color(tokens::INK),
         )
         .child(
             view()
@@ -198,7 +215,7 @@ pub(super) fn guest(b: Browser) -> View {
                     )
                     .test_id("social-login"),
                 )
-                .child(
+                .child((!b.shell.tv).then(|| {
                     pill_button(
                         ctx,
                         None,
@@ -210,8 +227,8 @@ pub(super) fn guest(b: Browser) -> View {
                             b.search_topics("");
                         },
                     )
-                    .test_id("social-topics"),
-                ),
+                    .test_id("social-topics")
+                })),
         )
 }
 

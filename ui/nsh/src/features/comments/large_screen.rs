@@ -93,13 +93,15 @@ impl Discussion {
             .comment_body(&row, scale.body)
             .max_w(move || px(ui_model::design::COMMENT_BODY_WIDTH * ctx.get().rail_scale()))
             .line_height(px(scale.body * 1.45))
-            .number_of_lines(self.lines());
+            .number_of_lines(if self.shell.tv { 0 } else { self.lines() });
         let mut card = self.item(&row, index, false, pinned, body);
         card.meta = prose::posted(row.posted_at);
         if let Some(ip) = &row.ip_location {
             card.meta.push_str(&format!(" · {ip}"));
         }
-        let title = if self.my_reply(row.id).is_some() {
+        let title = if self.shell.tv {
+            None
+        } else if self.my_reply(row.id).is_some() {
             Some("定位我的回复".to_owned())
         } else if pinned && self.anchor.get().is_some_and(|a| a.id != row.id) {
             Some("定位指定回复".to_owned())

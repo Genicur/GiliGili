@@ -196,11 +196,8 @@ pub(super) fn page(
             untracked(|| manager.refresh());
         }
     });
-    on_host_event("giligili.key", move |event| {
-        if manager.active.get_untracked()
-            && !covered()
-            && let Some(key) = event.as_str()
-        {
+    shell.on_key(move |key| {
+        if manager.active.get_untracked() && !covered() {
             manager.key(step_key(key, false), close);
         }
     });

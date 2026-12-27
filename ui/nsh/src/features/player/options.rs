@@ -37,6 +37,7 @@ impl Player {
         let body = match menu {
             Menu::Comments(None) if compact => self.inline_comments(),
             Menu::Sound if compact => self.inline_sound(),
+            Menu::AudioDelay => self.audio_delay_controls(),
             _ => {
                 let body = list(options.with(|o| o.len()), move |at| {
                     dynamic(move || {

@@ -116,12 +116,14 @@ impl Category {
                         LiveQualityChoice,
                         PreferredCodec,
                         VolumeBalance,
+                        AudioDelay,
                     ],
                 ),
                 (
                     "连播与跳过",
                     &[
                         EndBehavior,
+                        WatchLaterAutoRemove,
                         Credits(PgcKind::Opening),
                         Credits(PgcKind::Ending),
                         More(Detail::Sponsor),
@@ -137,16 +139,9 @@ impl Category {
                 ),
                 ("播放缓冲", &[VodSize, VodDuration, LiveSize, LiveDuration]),
             ],
-            Self::Appearance if experience == Experience::Tv => &[
-                (
-                    "排版与布局",
-                    &[More(details::Detail::Navigation), Density, FontSize],
-                ),
-                (
-                    "主题与颜色",
-                    &[ThemeMode, DayTheme, NightTheme, AccentColor],
-                ),
-            ],
+            Self::Appearance if experience == Experience::Tv => {
+                &[("外观与启动", &[FontSize, Navigation])]
+            }
             Self::Appearance => personal::GROUPS,
             Self::Danmaku => &[
                 (
@@ -262,6 +257,10 @@ impl Category {
                         More(Detail::Blacklist),
                     ],
                 ),
+            ],
+            Self::Accounts if experience == Experience::Tv => &[
+                ("家庭成员与账号", &[ManageAccounts]),
+                ("记录与同步", &[Remember, WatchSync]),
             ],
             Self::Accounts => &[
                 ("账号与用途", &[ManageAccounts]),
@@ -467,11 +466,7 @@ pub(super) fn recording(shell: Shell, close: impl Fn() + Copy + 'static) -> View
         let prefs = Setting::Remember.apply(&shell.preferences.get_untracked(), i);
         editor.persist_then(prefs, close);
     };
-    on_host_event("giligili.key", move |event| {
-        if let Some(key) = event.as_str() {
-            picker.key(key, back, choose)
-        }
-    });
+    shell.on_key(move |key| picker.key(key, back, choose));
     on_back_press(move || {
         back();
         true
@@ -513,11 +508,8 @@ pub(super) fn page_for(
         editor.select(Category::Accounts);
     }
     editor.observe_accounts();
-    on_host_event("giligili.key", move |event| {
-        if lifecycle() != Lifecycle::Background
-            && !editor.overlay_delegates_events()
-            && let Some(key) = event.as_str()
-        {
+    shell.on_key(move |key| {
+        if lifecycle() != Lifecycle::Background && !editor.overlay_delegates_events() {
             editor.key(step_key(key, false), close);
         }
     });
@@ -699,7 +691,49 @@ impl Editor {
     fn available(self, setting: Setting) -> bool {
         match setting {
             Setting::Feed => self.shell.family == UiFamily::Phone,
-            Setting::More(Detail::Video) => self.shell.family != UiFamily::Phone,
+            Setting::More(Detail::Video) => !self.shell.tv && self.shell.family != UiFamily::Phone,
+            Setting::More(
+                Detail::Badges
+                | Detail::Inbox
+                | Detail::Keywords
+                | Detail::Cdn
+                | Detail::Network
+                | Detail::Comments
+                | Detail::Posts
+                | Detail::Blacklist
+                | Detail::Sponsor
+                | Detail::Navigation,
+            ) => !self.shell.tv,
+            Setting::Badge(_)
+            | Setting::CdnVideo
+            | Setting::CdnStart
+            | Setting::Proxy
+            | Setting::Http2
+            | Setting::RetryCount
+            | Setting::RetryDelay
+            | Setting::Rules
+            | Setting::Exempt
+            | Setting::Related
+            | Setting::Filter(_)
+            | Setting::CommentWords
+            | Setting::Commercial
+            | Setting::Description
+            | Setting::MentionLimit
+            | Setting::MentionsOnly
+            | Setting::PostWords
+            | Setting::CommercialPost
+            | Setting::Attachment(_)
+            | Setting::SponsorEnabled
+            | Setting::SponsorMinimum
+            | Setting::SponsorServer
+            | Setting::SponsorCheck
+            | Setting::Community(_)
+            | Setting::Order(_)
+            | Setting::Width(_)
+            | Setting::Density
+            | Setting::FoldLines
+            | Setting::ThemeMode
+            | Setting::WebUpload => !self.shell.tv,
 
             Setting::MineStart | Setting::DynamicsStart => {
                 self.shell.policy_untracked().is_tablet() && self.shell.secure_storage
@@ -709,13 +743,15 @@ impl Editor {
             | Setting::AnimeStart
             | Setting::FilmStart => self.shell.policy_untracked().is_tablet(),
             Setting::Export | Setting::Import => !self.shell.tv,
+            Setting::RecordSent | Setting::CheckVisibility => {
+                !self.shell.tv && self.shell.secure_storage
+            }
             Setting::QuickFavorite
             | Setting::FavoriteFolder
-            | Setting::RecordSent
-            | Setting::CheckVisibility
             | Setting::WatchSync
             | Setting::More(Detail::Cloud)
             | Setting::ManageAccounts => self.shell.secure_storage,
+            Setting::WatchLaterAutoRemove => self.shell.tv && self.shell.secure_storage,
             Setting::Feedback | Setting::Repository => !self.shell.tv,
             Setting::CopyInfo => self.shell.clipboard,
             Setting::CardWidth(_)
@@ -731,24 +767,34 @@ impl Editor {
             | Setting::VodDuration
             | Setting::LiveSize
             | Setting::LiveDuration => self.shell.can_tune_playback(),
+            Setting::AudioDelay => self.shell.tv,
             Setting::PauseDisconnect => self.shell.audio_disconnect,
             Setting::SystemControls => self.shell.system_media,
             Setting::PrivateTitle | Setting::TrackButtons => {
                 self.shell.system_media && self.system_controls.get()
             }
             Setting::OfflineMedia | Setting::WifiOnlyDownload => self.shell.offline,
+            Setting::ClearOfflineFiles => {
+                !self.shell.offline && self.network.has_residual_offline()
+            }
             Setting::Blocked(blocks::Kind::Platform)
-            | Setting::AddBlock(blocks::Kind::Platform) => self.shell.secure_storage,
+            | Setting::AddBlock(blocks::Kind::Platform) => {
+                !self.shell.tv && self.shell.secure_storage
+            }
+            Setting::Blocked(_) | Setting::AddBlock(_) => !self.shell.tv,
             Setting::DayTheme | Setting::NightTheme | Setting::AccentColor => {
-                self.shell.tv
-                    || self.colors.get() == mobile_client::preferences::appearance::Source::Preset
+                !self.shell.tv
+                    && self.colors.get() == mobile_client::preferences::appearance::Source::Preset
             }
             Setting::Visual(Visual::Seed | Visual::Random) => {
-                self.colors.get() == mobile_client::preferences::appearance::Source::Generated
+                !self.shell.tv
+                    && self.colors.get()
+                        == mobile_client::preferences::appearance::Source::Generated
             }
 
             Setting::Visual(item) => !self.shell.tv && item.available(self.visuals.get()),
-            Setting::Message(item) => self.messages.available(item),
+            Setting::Message(item) => !self.shell.tv && self.messages.available(item),
+            Setting::Shortcuts => self.shell.supports_keyboard_navigation(),
             Setting::Space(_) => {
                 self.shell.secure_storage && self.shell.policy_untracked().is_tablet()
             }
@@ -784,6 +830,9 @@ impl Editor {
             Category::Detail(Detail::Typeface) => content = content.child(self.preview(false)),
             Category::Subtitles => content = content.child(self.preview(true)),
             Category::Detail(Detail::Diagnostics) => content = content.child(self.diagnostics()),
+            Category::Detail(Detail::Backup) if self.shell.tv => {
+                content = content.child(self.tv_synced_summary())
+            }
             _ => {}
         }
         for &(title, items) in cat.groups(ctx.get().experience) {
@@ -816,7 +865,10 @@ impl Editor {
             self.focus_item(setting);
             self.activate(setting);
         };
-        let field = self.shell.preferences.with_untracked(|p| setting.field(p));
+        let field = self
+            .shell
+            .preferences
+            .with_untracked(|p| setting.field_for(p, self.shell.tv));
         let row = if matches!(field, Field::Switch(..)) {
             switch_row(
                 ctx,
@@ -861,9 +913,10 @@ impl Editor {
                     }
                     Setting::CdnVideo => self.cdn.title(self.shell),
                     Setting::CdnStart => self.cdn.label().into(),
-                    Setting::More(Detail::Backup) if self.shell.tv => "WebDAV".into(),
+                    Setting::More(Detail::Backup) if self.shell.tv => "WebDAV 只读同步".into(),
                     Setting::CacheUsage => self.network.summary(),
                     Setting::OfflineMedia => self.network.media_summary(),
+                    Setting::ClearOfflineFiles => self.network.residual_offline_summary(),
                     Setting::CloudRefresh | Setting::More(Detail::Cloud) => {
                         self.shell.cloud.summary()
                     }
@@ -872,7 +925,7 @@ impl Editor {
                     }
                     Setting::FavoriteFolder => self.accounts.folder(prefs),
                     Setting::Order(group) => group.summary(prefs, self.shell),
-                    _ => setting.value(prefs),
+                    _ => setting.value_for(prefs, self.shell.tv),
                 })
             };
             let selector = matches!(field, Field::Menu { .. });
@@ -887,13 +940,18 @@ impl Editor {
                 self.font_stepper(field.count())
             } else if inline {
                 let labels = computed(move || {
-                    self.shell.preferences.with(|p| match setting.field(p) {
-                        Field::Menu { labels, .. } => labels,
-                        _ => Vec::new(),
-                    })
+                    self.shell
+                        .preferences
+                        .with(|p| match setting.field_for(p, self.shell.tv) {
+                            Field::Menu { labels, .. } => labels,
+                            _ => Vec::new(),
+                        })
                 });
-                let selected =
-                    computed(move || self.shell.preferences.with(|p| setting.field(p).selected()));
+                let selected = computed(move || {
+                    self.shell
+                        .preferences
+                        .with(|p| setting.field_for(p, self.shell.tv).selected())
+                });
                 view().when(stacked, |v| v.w_full()).child(dynamic(move || {
                     let labels = labels.get();
                     self.segments(setting, labels, selected, stacked)
@@ -1014,7 +1072,7 @@ impl Editor {
         let note = if unavailable {
             kit::controls::RowNote::Subtitle(Some("未能读取搜索偏好，请重新启动后重试。".into()))
         } else {
-            match setting.description(input) {
+            match setting.description(input, self.shell.supports_keyboard_navigation()) {
                 "" => kit::controls::RowNote::Subtitle(None),
                 help => kit::controls::RowNote::Help(setting.id(), help),
             }
@@ -1194,6 +1252,7 @@ impl Editor {
             Setting::ClearSearch => return self.ask(Confirm::SearchHistory),
             Setting::LocalHistory => return self.rail.open_history(),
             Setting::OfflineMedia => return self.rail.select(Primary::Downloads),
+            Setting::ClearOfflineFiles => return self.ask(Confirm::OfflineFiles),
             Setting::Reset => return self.ask(Confirm::Reset),
             Setting::Import | Setting::Export => return self.document(setting),
             Setting::WebCheck | Setting::WebUpload | Setting::WebRestore => {
@@ -1274,8 +1333,10 @@ impl Editor {
             return;
         }
         let prefs = self.shell.preferences.get_untracked();
-        match setting.field(&prefs) {
-            Field::Switch(checked, _) => self.persist(setting.apply(&prefs, usize::from(!checked))),
+        match setting.field_for(&prefs, self.shell.tv) {
+            Field::Switch(checked, _) => {
+                self.persist(setting.apply_for(&prefs, usize::from(!checked), self.shell.tv))
+            }
             Field::Menu { selected, .. } => {
                 self.choice.set(selected);
                 self.open_overlay(Overlay::Picker(setting));
@@ -1286,7 +1347,7 @@ impl Editor {
 
     fn adjust(self, setting: Setting, forward: bool) {
         let prefs = self.shell.preferences.get_untracked();
-        let field = setting.field(&prefs);
+        let field = setting.field_for(&prefs, self.shell.tv);
         if matches!(field, Field::Link(_)) || setting == Setting::Remember {
             if forward {
                 self.activate(setting);
@@ -1334,7 +1395,7 @@ impl Editor {
                     let count = self
                         .shell
                         .preferences
-                        .with_untracked(|p| setting.field(p).count());
+                        .with_untracked(|p| setting.field_for(p, self.shell.tv).count());
                     let selected = self.choice.get_untracked();
                     match key {
                         "up" | "left" => self.choice.set(selected.saturating_sub(1)),
@@ -1385,7 +1446,10 @@ impl Editor {
         let ctx = self.shell.ui_ctx;
         let Field::Menu {
             labels, selected, ..
-        } = self.shell.preferences.with_untracked(|p| setting.field(p))
+        } = self
+            .shell
+            .preferences
+            .with_untracked(|p| setting.field_for(p, self.shell.tv))
         else {
             return view();
         };
@@ -1456,43 +1520,53 @@ mod tests {
     fn descriptions_adapt_to_input_mode_without_cross_platform_leakage() {
         assert!(
             !Setting::EndBehavior
-                .description(InputMode::Touch)
+                .description(InputMode::Touch, false)
                 .contains("遥控器")
         );
         assert!(
             !Setting::EndBehavior
-                .description(InputMode::SiriRemote)
+                .description(InputMode::SiriRemote, true)
                 .contains("按上键")
         );
         assert!(
             !Setting::Comment(Control::Enabled)
-                .description(InputMode::Touch)
+                .description(InputMode::Touch, false)
                 .contains("遥控器")
         );
         assert!(
             !Setting::Comment(Control::Enabled)
-                .description(InputMode::SiriRemote)
+                .description(InputMode::SiriRemote, true)
                 .contains("按上键")
         );
         assert!(
             !Setting::Feed
-                .description(InputMode::SiriRemote)
+                .description(InputMode::SiriRemote, true)
                 .contains("菜单键")
         );
         assert!(
             !Setting::Feed
-                .description(InputMode::SiriRemote)
+                .description(InputMode::SiriRemote, true)
                 .contains("长按")
         );
         assert!(
             !Setting::Skip
-                .description(InputMode::Touch)
+                .description(InputMode::Touch, false)
                 .contains("方向键")
         );
         assert!(
             !Setting::Hold
-                .description(InputMode::SiriRemote)
+                .description(InputMode::SiriRemote, true)
                 .contains("画面")
+        );
+        assert!(
+            !Setting::Rates
+                .description(InputMode::Touch, false)
+                .contains("快捷键")
+        );
+        assert!(
+            Setting::Rates
+                .description(InputMode::Touch, true)
+                .contains("快捷键")
         );
     }
 

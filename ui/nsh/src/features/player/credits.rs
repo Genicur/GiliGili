@@ -15,10 +15,71 @@ pub(super) struct Credits {
     targets: Stored<(i64, Vec<f64>)>,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct Manual {
     label: &'static str,
     behavior: Behavior,
+}
+
+#[derive(Clone, Copy)]
+struct SkipGate {
+    is_tv: bool,
+    fullscreen: bool,
+    surface: PlayerSurface,
+    tool_focused: bool,
+    access_limited: bool,
+    scrubbing: bool,
+    has_error: bool,
+    in_pip: bool,
+    downloading: bool,
+    pending_seek: bool,
+}
+
+impl SkipGate {
+    fn allows_overlay(self) -> bool {
+        !self.access_limited
+            && self.surface == PlayerSurface::None
+            && !self.scrubbing
+            && !self.has_error
+            && !self.tool_focused
+            && !self.in_pip
+            && !self.downloading
+            && !self.pending_seek
+            && (!self.is_tv || self.fullscreen)
+    }
+
+    fn allows_confirm_skip(self) -> bool {
+        self.is_tv && self.allows_overlay()
+    }
+}
+
+fn manual_candidate(
+    run: &SegmentRun,
+    clips: &Clips,
+    prefs: &Preferences,
+    position: f64,
+    duration: f64,
+) -> Option<Manual> {
+    run.manual(clips, prefs, position, duration)
+        .find(|(_, behavior)| {
+            behavior
+                .interval()
+                .is_some_and(|span| span.end() - position > 1.)
+        })
+        .map(|(clip, behavior)| Manual {
+            label: short_label(clip),
+            behavior,
+        })
+}
+
+fn skip_button_label(ctx: crate::policy::UiContext, title: &str) -> String {
+    if ctx.is_tv() {
+        format!("按确认  {title}")
+    } else if ctx.shows_focus_ring() {
+        format!("↑  {title}")
+    } else {
+        title.to_owned()
+    }
 }
 
 fn short_label(clip: Segment<'_>) -> &'static str {
@@ -72,18 +133,8 @@ impl Credits {
 
     fn manual(self, clips: &Clips, position: f64, duration: f64) -> Option<Manual> {
         self.prefs.with(|prefs| {
-            self.run.with(|run| {
-                run.manual(clips, prefs, position, duration)
-                    .find(|(_, behavior)| {
-                        behavior
-                            .interval()
-                            .is_some_and(|span| span.end() - position > 1.)
-                    })
-                    .map(|(clip, behavior)| Manual {
-                        label: short_label(clip),
-                        behavior,
-                    })
-            })
+            self.run
+                .with(|run| manual_candidate(run, clips, prefs, position, duration))
         })
     }
 }
@@ -171,13 +222,23 @@ impl Player {
         }
     }
 
+    fn skip_gate(self) -> SkipGate {
+        SkipGate {
+            is_tv: self.shell.policy().is_tv(),
+            fullscreen: self.is_fullscreen(),
+            surface: self.surface.get(),
+            tool_focused: self.tool.get().is_some(),
+            access_limited: self.access.get().is_limited(),
+            scrubbing: self.scrub.with(Option::is_some),
+            has_error: self.has_error(),
+            in_pip: self.shell.in_pip.get(),
+            downloading: self.downloading.get(),
+            pending_seek: self.session.with(SessionState::pending_seek).is_some(),
+        }
+    }
+
     fn active_skip(self) -> Option<Manual> {
-        if self.access.get().is_limited()
-            || self.active_menu().is_some()
-            || self.scrub.with(Option::is_some)
-            || self.has_error()
-            || self.tool.get().is_some()
-        {
+        if !self.skip_gate().allows_overlay() {
             return None;
         }
         let (position, duration) = self.with_native(|s| {
@@ -290,6 +351,10 @@ impl Player {
         }
     }
 
+    pub(super) fn skip_credits_on_confirm(self) -> bool {
+        untracked(move || self.skip_gate().allows_confirm_skip()) && self.skip_credits()
+    }
+
     pub(super) fn skip_credits(self) -> bool {
         let Some(segment) = untracked(move || self.active_skip()) else {
             return false;
@@ -350,20 +415,228 @@ impl Player {
                         self.skip_credits();
                     })
                     .child(
-                        text(move || {
-                            if ctx.get().shows_focus_ring() {
-                                format!("↑  {title}")
-                            } else {
-                                title.to_owned()
-                            }
-                        })
-                        .text_size(move || {
-                            px(tokens::TypeScale::for_distance(ctx.get().distance).label)
-                        })
-                        .text_color(rgb(tokens::player::INK))
-                        .number_of_lines(1),
+                        text(move || skip_button_label(ctx.get(), &title))
+                            .text_size(move || {
+                                px(tokens::TypeScale::for_distance(ctx.get().distance).label)
+                            })
+                            .text_color(rgb(tokens::player::INK))
+                            .number_of_lines(1),
                     ),
             )
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::policy::{DeviceKind, InputMode, Inset, UiContext};
+    use app_core::segments::{
+        Action, Category, CommunitySegment, Interval, PgcSegment, Policy, SegmentSpec,
+    };
+
+    fn tv_fullscreen_gate() -> SkipGate {
+        SkipGate {
+            is_tv: true,
+            fullscreen: true,
+            surface: PlayerSurface::None,
+            tool_focused: false,
+            access_limited: false,
+            scrubbing: false,
+            has_error: false,
+            in_pip: false,
+            downloading: false,
+            pending_seek: false,
+        }
+    }
+
+    fn policy_ctx(device: DeviceKind, input: InputMode, width: f32, height: f32) -> UiContext {
+        UiContext::from_metrics(
+            device,
+            input,
+            Size {
+                width: px(width),
+                height: px(height),
+            },
+            Inset::ZERO,
+            Some(height),
+        )
+    }
+
+    #[test]
+    fn confirm_skip_gate_allows_only_unobstructed_tv_fullscreen() {
+        let base = tv_fullscreen_gate();
+        assert!(base.allows_overlay());
+        assert!(base.allows_confirm_skip());
+
+        let tv_inline = SkipGate {
+            fullscreen: false,
+            ..base
+        };
+        assert!(!tv_inline.allows_overlay());
+        assert!(!tv_inline.allows_confirm_skip());
+
+        let tablet_full = SkipGate {
+            is_tv: false,
+            fullscreen: true,
+            ..base
+        };
+        assert!(tablet_full.allows_overlay());
+        assert!(!tablet_full.allows_confirm_skip());
+
+        let tablet_inline = SkipGate {
+            is_tv: false,
+            fullscreen: false,
+            ..base
+        };
+        assert!(tablet_inline.allows_overlay());
+        assert!(!tablet_inline.allows_confirm_skip());
+
+        let blocking_surfaces = [
+            PlayerSurface::LockShield,
+            PlayerSurface::Settings,
+            PlayerSurface::Story,
+            PlayerSurface::SleepTimer,
+            PlayerSurface::Statistics,
+            PlayerSurface::MoreTools,
+            PlayerSurface::Drawer(FullscreenDrawerTab::Episodes),
+            PlayerSurface::Drawer(FullscreenDrawerTab::Related),
+            PlayerSurface::Drawer(FullscreenDrawerTab::Comments),
+            PlayerSurface::Drawer(FullscreenDrawerTab::Danmaku),
+            PlayerSurface::Menu {
+                kind: Menu::Speed,
+                parent: None,
+            },
+            PlayerSurface::Transcript { restore_full: true },
+        ];
+        for surface in blocking_surfaces {
+            let blocked = SkipGate { surface, ..base };
+            assert!(!blocked.allows_overlay(), "surface={surface:?}");
+            assert!(!blocked.allows_confirm_skip(), "surface={surface:?}");
+        }
+
+        for blocked in [
+            SkipGate {
+                tool_focused: true,
+                ..base
+            },
+            SkipGate {
+                access_limited: true,
+                ..base
+            },
+            SkipGate {
+                scrubbing: true,
+                ..base
+            },
+            SkipGate {
+                has_error: true,
+                ..base
+            },
+            SkipGate {
+                in_pip: true,
+                ..base
+            },
+            SkipGate {
+                downloading: true,
+                ..base
+            },
+            SkipGate {
+                pending_seek: true,
+                ..base
+            },
+        ] {
+            assert!(!blocked.allows_overlay());
+            assert!(!blocked.allows_confirm_skip());
+        }
+    }
+
+    #[test]
+    fn skip_button_label_matches_platform_and_input_mode() {
+        let android_tv = policy_ctx(DeviceKind::AndroidTv, InputMode::DpadRemote, 960., 540.);
+        let apple_tv = policy_ctx(DeviceKind::AppleTv, InputMode::SiriRemote, 1038., 584.);
+        let tablet_kb = policy_ctx(
+            DeviceKind::Handheld,
+            InputMode::PointerKeyboard,
+            1024.,
+            768.,
+        );
+        let touch = policy_ctx(DeviceKind::Handheld, InputMode::Touch, 1024., 768.);
+
+        assert_eq!(
+            skip_button_label(android_tv, "跳过片头"),
+            "按确认  跳过片头"
+        );
+        assert_eq!(skip_button_label(apple_tv, "跳过赞助"), "按确认  跳过赞助");
+        assert!(!skip_button_label(apple_tv, "跳过片头").contains("按上键"));
+        assert_eq!(skip_button_label(tablet_kb, "跳过片头"), "↑  跳过片头");
+        assert_eq!(skip_button_label(touch, "跳过片头"), "跳过片头");
+    }
+
+    #[test]
+    fn manual_candidate_covers_pgc_and_community_skip_and_mute_segments() -> Result<(), &'static str>
+    {
+        let mut prefs = Preferences {
+            enabled: true,
+            opening: Policy::Manual,
+            ending: Policy::Manual,
+            ..Preferences::default()
+        };
+        prefs.categories.insert(Category::Sponsor, Policy::Manual);
+        prefs.categories.insert(Category::Jumpscare, Policy::Manual);
+
+        let opening = Interval::new(10., 90.).ok_or("opening")?;
+        let sponsor = Interval::new(120., 160.).ok_or("sponsor")?;
+        let mute = Interval::new(200., 220.).ok_or("mute")?;
+        let clips = Clips {
+            pgc: vec![PgcSegment {
+                kind: PgcKind::Opening,
+                interval: opening,
+            }],
+            community: vec![
+                CommunitySegment {
+                    spec: SegmentSpec::new(Category::Sponsor, Action::Skip, [120., 160.])
+                        .ok_or("sponsor spec")?,
+                    uuid: Some("sponsor-1".into()),
+                    description: None,
+                },
+                CommunitySegment {
+                    spec: SegmentSpec::new(Category::Jumpscare, Action::Mute, [200., 220.])
+                        .ok_or("mute spec")?,
+                    uuid: Some("mute-1".into()),
+                    description: None,
+                },
+            ],
+        };
+
+        let mut run = SegmentRun::default();
+        assert_eq!(manual_candidate(&run, &clips, &prefs, 9.5, 300.), None);
+        assert_eq!(
+            manual_candidate(&run, &clips, &prefs, 12., 300.),
+            Some(Manual {
+                label: "片头",
+                behavior: Behavior::Skip(opening),
+            })
+        );
+        assert_eq!(manual_candidate(&run, &clips, &prefs, 89.2, 300.), None);
+        assert_eq!(manual_candidate(&run, &clips, &prefs, 90., 300.), None);
+
+        assert_eq!(
+            manual_candidate(&run, &clips, &prefs, 125., 300.),
+            Some(Manual {
+                label: "赞助",
+                behavior: Behavior::Skip(sponsor),
+            })
+        );
+
+        assert_eq!(
+            manual_candidate(&run, &clips, &prefs, 205., 300.),
+            Some(Manual {
+                label: "惊吓片段",
+                behavior: Behavior::Mute(mute),
+            })
+        );
+        run.manual_mute(mute);
+        assert_eq!(manual_candidate(&run, &clips, &prefs, 205., 300.), None);
+        Ok(())
     }
 }

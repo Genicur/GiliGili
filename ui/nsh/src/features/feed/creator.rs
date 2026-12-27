@@ -38,16 +38,46 @@ const SHELVES: [Shelf; 8] = [
     Shelf::Series,
 ];
 
+const TV_SHELVES: [Shelf; 5] = [
+    Shelf::Videos,
+    Shelf::Collections,
+    Shelf::Favorites,
+    Shelf::Subscriptions,
+    Shelf::Series,
+];
+
+fn default_shelves(tv: bool) -> &'static [Shelf] {
+    if tv { &TV_SHELVES } else { &SHELVES }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Section {
     tab: Option<SpaceTab>,
     shelves: Vec<Shelf>,
 }
 
-fn sections(tabs: &[SpaceSection]) -> Vec<Section> {
+fn tv_allows_shelf(shelf: Shelf) -> bool {
+    !matches!(
+        shelf,
+        Shelf::Articles
+            | Shelf::Books
+            | Shelf::Posts
+            | Shelf::PostVideos
+            | Shelf::PostPictures
+            | Shelf::Audio
+            | Shelf::Comics
+            | Shelf::Courses
+            | Shelf::Medals
+    )
+}
+
+fn sections(tabs: &[SpaceSection], tv: bool) -> Vec<Section> {
     tabs.iter()
         .filter_map(|tab| {
-            let shelves = match tab.kind {
+            if tv && matches!(tab.kind, SpaceTab::Dynamics | SpaceTab::Courses) {
+                return None;
+            }
+            let mut shelves = match tab.kind {
                 SpaceTab::Home => vec![Shelf::Overview],
                 SpaceTab::Dynamics => vec![Shelf::Posts, Shelf::PostVideos, Shelf::PostPictures],
                 SpaceTab::Uploads => mine::space::uploads(&tab.sections),
@@ -63,6 +93,9 @@ fn sections(tabs: &[SpaceSection]) -> Vec<Section> {
                 SpaceTab::Bangumi => vec![Shelf::Series],
                 SpaceTab::Courses => vec![Shelf::Courses],
             };
+            if tv {
+                shelves.retain(|&s| tv_allows_shelf(s));
+            }
             (!shelves.is_empty()).then_some(Section {
                 tab: Some(tab.kind),
                 shelves,
@@ -79,18 +112,19 @@ struct Tabs {
 }
 
 impl Tabs {
-    fn new(sections: &[Section], shelf: Shelf) -> Self {
+    fn new(sections: &[Section], shelf: Shelf, tv: bool) -> Self {
         let shelf = shelf.parent();
         if sections.is_empty() {
-            let items = SHELVES
+            let defaults = default_shelves(tv);
+            let items = defaults
                 .iter()
                 .map(|&kind| (kind, kind.label(), kind == shelf))
                 .collect();
-            let current = SHELVES.iter().position(|&s| s == shelf).unwrap_or(0);
+            let current = defaults.iter().position(|&s| s == shelf).unwrap_or(0);
             return Self {
                 items,
                 current,
-                primary: SHELVES.len(),
+                primary: defaults.len(),
             };
         }
         let mut tabs = Self {
@@ -164,7 +198,7 @@ impl Header {
             Priority::Interactive,
             move |app| creator::profile(app, uid),
             move |result| match result {
-                Ok(profile) => self.apply(&profile),
+                Ok(profile) => self.apply(&profile, shell.tv),
                 Err(e) => self.failed(&e),
             },
         );
@@ -179,7 +213,7 @@ impl Header {
         });
     }
 
-    fn apply(self, profile: &creator::Profile) {
+    fn apply(self, profile: &creator::Profile, tv: bool) {
         let avatar = profile
             .avatar
             .as_deref()
@@ -196,14 +230,14 @@ impl Header {
             likes: None,
         }
         .summary(&profile.description, |n| number(n).to_string());
-        let mut tabs = sections(&profile.tabs);
+        let mut tabs = sections(&profile.tabs, tv);
         if tabs.is_empty() {
             tabs.push(Section {
                 tab: Some(SpaceTab::Home),
                 shelves: vec![Shelf::Overview],
             });
         }
-        if profile.medals_visible {
+        if !tv && profile.medals_visible {
             tabs.push(Section {
                 tab: None,
                 shelves: vec![Shelf::Medals],
@@ -237,7 +271,7 @@ impl Header {
             move |result| {
                 let profile = match result {
                     Ok(profile) => {
-                        self.apply(&profile);
+                        self.apply(&profile, b.shell.tv);
                         if q.at.shelf == Shelf::Start {
                             q.at.shelf = self.data.with_untracked(|p| {
                                 p.tabs
@@ -286,6 +320,7 @@ impl Header {
                     &[]
                 },
                 shelf,
+                b.shell.tv,
             )
         })
     }
@@ -341,7 +376,8 @@ impl Header {
                             .bg(tokens::CHROME)
                             .child(browser.follows.button(browser, uid))
                             .child(
-                                (browser.shell.secure_storage
+                                (!browser.shell.tv
+                                    && browser.shell.secure_storage
                                     && browser.main_uid() != Some(uid)
                                     && ctx.get().content_width() - ctx.get().rail_width() >= 650.)
                                     .then(|| {
@@ -422,7 +458,9 @@ impl Header {
                     let Browse::Creator(q) = browser.route.get() else {
                         return view();
                     };
-                    let tabs = self.data.with(|p| Tabs::new(&p.tabs, q.at.shelf));
+                    let tabs = self
+                        .data
+                        .with(|p| Tabs::new(&p.tabs, q.at.shelf, browser.shell.tv));
                     let mut line = bar.line();
                     for (i, &(_, label, active)) in tabs.items.iter().enumerate() {
                         if i == tabs.primary {
@@ -463,7 +501,8 @@ impl Header {
             })
         };
         let desktop = browser.shell.family == UiFamily::LargeScreen;
-        let count = if desktop { SHELVES.len() } else { 5 };
+        let shelves = default_shelves(browser.shell.tv);
+        let count = if desktop { shelves.len() } else { 5 };
         let focused =
             move || browser.focused(Focus::Filter(count + usize::from(shelf().playable())));
         view()
@@ -581,7 +620,7 @@ impl Header {
                 let bar = crate::kit::navigation::SectionBar::new(browser.shell);
                 bar.view(move||browser.geometry.get().margin+TileMetrics::INSET,dynamic(move||{
                     let active=shelf().parent();
-                    view().flex_row().items_center().gap(px(3.)).children(SHELVES.iter().copied().enumerate().map(move |(index,kind)|bar.tab(&format!("space-tab-{index}"),kind.label(),active==kind,move||browser.focused(Focus::Filter(index)),move||self.activate(browser,index))))
+                    view().flex_row().items_center().gap(px(3.)).children(shelves.iter().copied().enumerate().map(move |(index,kind)|bar.tab(&format!("space-tab-{index}"),kind.label(),active==kind,move||browser.focused(Focus::Filter(index)),move||self.activate(browser,index))))
                 }))
             } else {view()
                     .flex_row()
@@ -762,11 +801,7 @@ pub(super) fn more(b: Browser) -> View {
             close();
             true
         });
-        on_host_event("giligili.key", move |event| {
-            if let Some(key) = event.as_str() {
-                picker.key(key, close, choose)
-            }
-        });
+        b.shell.on_key(move |key| picker.key(key, close, choose));
         return picker.view(close, choose);
     }
     let current = b.route.with_untracked(|r| {
@@ -808,11 +843,7 @@ pub(super) fn more(b: Browser) -> View {
         close();
         true
     });
-    on_host_event("giligili.key", move |event| {
-        if let Some(key) = event.as_str() {
-            picker.key(key, close, choose)
-        }
-    });
+    b.shell.on_key(move |key| picker.key(key, close, choose));
     picker.view(close, choose)
 }
 
@@ -827,23 +858,41 @@ mod tests {
             sections,
             collections: Vec::new(),
         };
-        let sections = sections(&[
-            input(SpaceTab::Home, vec![]),
-            input(SpaceTab::Dynamics, vec![ContentKind::Dynamics]),
-            input(
-                SpaceTab::Uploads,
-                vec![ContentKind::Articles, ContentKind::Videos],
-            ),
-            input(SpaceTab::Favorites, vec![]),
-        ]);
-        let posts = Tabs::new(&sections, Shelf::PostPictures);
+        let sections = sections(
+            &[
+                input(SpaceTab::Home, vec![]),
+                input(SpaceTab::Dynamics, vec![ContentKind::Dynamics]),
+                input(
+                    SpaceTab::Uploads,
+                    vec![ContentKind::Articles, ContentKind::Videos],
+                ),
+                input(SpaceTab::Favorites, vec![]),
+            ],
+            false,
+        );
+        let posts = Tabs::new(&sections, Shelf::PostPictures, false);
         assert_eq!(posts.primary, 3);
         assert_eq!(posts.current, 1);
         assert_eq!(posts.items[2], (Shelf::Uploads, "投稿", false));
         assert_eq!(posts.items[5], (Shelf::PostPictures, "图文", true));
-        let uploads = Tabs::new(&sections, Shelf::Videos);
+        let uploads = Tabs::new(&sections, Shelf::Videos, false);
         assert_eq!(uploads.current, 2);
         assert_eq!(uploads.items[4], (Shelf::Videos, "视频", true));
-        assert_eq!(Tabs::new(&sections, Shelf::Overview).items.len(), 3);
+        assert_eq!(Tabs::new(&sections, Shelf::Overview, false).items.len(), 3);
+    }
+
+    #[test]
+    fn tv_default_shelves_omit_articles_posts_and_books_and_align_with_tabs() {
+        let shelves = default_shelves(true);
+        assert_eq!(shelves, &TV_SHELVES);
+        assert!(!shelves.contains(&Shelf::Articles));
+        assert!(!shelves.contains(&Shelf::Posts));
+        assert!(!shelves.contains(&Shelf::Books));
+        for (index, &shelf) in shelves.iter().enumerate() {
+            let tabs = Tabs::new(&[], shelf, true);
+            assert_eq!(tabs.items.len(), shelves.len());
+            assert_eq!(tabs.current, index);
+            assert_eq!(tabs.items[index].0, shelf);
+        }
     }
 }

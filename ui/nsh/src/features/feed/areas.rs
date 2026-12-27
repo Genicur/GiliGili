@@ -28,8 +28,7 @@ pub(super) fn page(browser: Browser) -> View {
         d.back();
         true
     });
-    on_host_event("giligili.key", move |e| {
-        let Some(key) = e.as_str() else { return };
+    browser.shell.on_key(move |key| {
         if d.loaded.get_untracked() {
             d.picker.key(key, move || d.back(), move |i| d.choose(i));
         } else if key == "back" {

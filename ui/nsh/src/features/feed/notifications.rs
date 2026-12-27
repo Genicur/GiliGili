@@ -39,27 +39,31 @@ impl Badges {
             incoming,
             counts,
             total: computed(move || {
+                if shell.tv {
+                    return 0;
+                }
                 let counts = counts.get();
-                unread_total(counts).saturating_add(if !shell.tv {
-                    counts.conversations
-                } else {
-                    0
-                })
+                unread_total(counts).saturating_add(counts.conversations)
             }),
             request: Task::new(),
         };
-        effect(move || {
-            let _ = shell.identity_epoch.get();
-            badges.request.cancel();
-            incoming.set(UnreadCounts::default());
-            if lifecycle() == Lifecycle::Active {
-                badges.refresh(shell);
-            }
-        });
+        if !shell.tv {
+            effect(move || {
+                let _ = shell.identity_epoch.get();
+                badges.request.cancel();
+                incoming.set(UnreadCounts::default());
+                if lifecycle() == Lifecycle::Active {
+                    badges.refresh(shell);
+                }
+            });
+        }
         badges
     }
 
     fn refresh(self, shell: Shell) {
+        if shell.tv {
+            return;
+        }
         shell.load(
             self.request,
             Priority::Background,
@@ -305,20 +309,18 @@ pub(super) fn page(
         back();
         true
     });
-    on_host_event("giligili.key", move |event| {
+    shell.on_key(move |key| {
         if p.account.get_untracked() || b.gallery.visible() || lifecycle() == Lifecycle::Background
         {
             return;
         }
-        if let Some(key) = event.as_str() {
-            shell.note_key_event(key);
-            if p.menu.get_untracked() {
-                p.picker.key(key, move || p.dismiss_menu(), choose);
-            } else if key == "back" {
-                back()
-            } else {
-                if single() { chat } else { p }.key(step_key(key, false), close)
-            }
+        shell.note_key_event(key);
+        if p.menu.get_untracked() {
+            p.picker.key(key, move || p.dismiss_menu(), choose);
+        } else if key == "back" {
+            back()
+        } else {
+            if single() { chat } else { p }.key(step_key(key, false), close)
         }
     });
     view()

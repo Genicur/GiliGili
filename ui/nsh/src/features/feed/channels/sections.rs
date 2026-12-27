@@ -659,11 +659,9 @@ impl Sections {
             close();
             true
         });
-        on_host_event("giligili.key", move |e| {
-            if let Some(k) = e.as_str() {
-                b.shell.note_key_event(k);
-                sheet_key(k, focus, n, close, choose);
-            }
+        b.shell.on_key(move |k| {
+            b.shell.note_key_event(k);
+            sheet_key(k, focus, n, close, choose);
         });
         let list_ref = element_ref();
         effect(move || {

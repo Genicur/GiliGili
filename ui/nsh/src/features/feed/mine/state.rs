@@ -150,7 +150,10 @@ impl State {
                     return;
                 }
                 match result {
-                    Ok(queue) => b.detail.start_queue(queue),
+                    Ok(mut queue) => {
+                        queue.watch_later = true;
+                        b.detail.start_queue(queue);
+                    }
                     Err(err) => b.notify(describe(&err)),
                 }
             },

@@ -79,6 +79,10 @@ struct Platform {
     #[serde(default)]
     clipboard: bool,
     #[serde(default)]
+    qr_scan: bool,
+    #[serde(default)]
+    voice_search: bool,
+    #[serde(default)]
     fullscreen_input: bool,
 }
 
@@ -133,6 +137,8 @@ struct Shell {
     orientation_epoch: Stored<u64>,
     incoming: bool,
     clipboard: bool,
+    qr_scan: bool,
+    voice_search: bool,
     fullscreen_input: bool,
     in_pip: Signal<bool>,
     tv: bool,
@@ -202,20 +208,56 @@ impl Shell {
         self.ui_ctx.get_untracked()
     }
 
+    fn supports_keyboard_navigation(self) -> bool {
+        self.family != UiFamily::Phone
+    }
+
+    fn supports_playback_wheel(self) -> bool {
+        self.family != UiFamily::Phone
+    }
+
+    fn on_key(self, handler: impl Fn(&str) + 'static) {
+        if !self.supports_keyboard_navigation() {
+            return;
+        }
+        on_host_event("giligili.key", move |event| {
+            if let Some(key) = event.as_str() {
+                handler(key);
+            }
+        });
+    }
+
+    fn on_shortcut(self, handler: impl Fn(&str) + 'static) {
+        if !self.supports_keyboard_navigation() {
+            return;
+        }
+        on_host_event("giligili.shortcut", move |event| {
+            if let Some(key) = event.as_str() {
+                handler(key);
+            }
+        });
+    }
+
     #[allow(dead_code)]
     fn input_mode(self) -> policy::InputMode {
-        self.device_kind.input_mode(self.keys.get())
+        if self.supports_keyboard_navigation() {
+            self.device_kind.input_mode(self.keys.get())
+        } else {
+            policy::InputMode::Touch
+        }
     }
 
     #[allow(dead_code)]
     fn note_key_input(self) {
-        self.keys.set(true);
+        if self.supports_keyboard_navigation() {
+            self.keys.set(true);
+        }
     }
 
     /// Update input mode for a raw host key event, ignoring system Back, Escape,
     /// and media-only keys so Touch devices never flash focus rings on dismiss.
     fn note_key_event(self, key: &str) {
-        if key_activates_focus_mode(key) {
+        if self.supports_keyboard_navigation() && key_activates_focus_mode(key) {
             self.keys.set(true);
         }
     }
@@ -253,6 +295,7 @@ impl Shell {
     fn supports(self, item: Primary) -> bool {
         match item {
             Primary::Search | Primary::Downloads | Primary::History => false,
+            Primary::Notifications => !self.tv,
             Primary::Account => self.secure_storage,
             _ => true,
         }
@@ -452,7 +495,8 @@ impl Drop for VisibleClient {
 
 async fn bootstrap(params: Value) -> Result<(Client, Platform), String> {
     let launch: Launch = serde_json::from_value(params).map_err(|_| "无法获取应用目录")?;
-    let client = Client::open(launch.files, launch.cache, launch.platform.offline)
+    let offline = launch.platform.offline && !launch.platform.device().is_tv();
+    let client = Client::open(launch.files, launch.cache, offline)
         .await
         .map_err(|e| describe(&e))?;
     Ok((client, launch.platform))
@@ -601,6 +645,8 @@ fn with_shell(page: fn(Shell) -> View) -> impl IntoElement {
                     can_rotate: initial_rotation,
                     incoming,
                     clipboard,
+                    qr_scan,
+                    voice_search,
                     fullscreen_input,
                 } = platform;
                 let tv = device_kind.is_tv();
@@ -610,11 +656,11 @@ fn with_shell(page: fn(Shell) -> View) -> impl IntoElement {
                 if !tv {
                     theme::local::install(client.clone(), preferences);
                 }
-                theme::install(preferences);
+                theme::install(preferences, tv);
                 let sidebars = sidebar::Sidebars::new();
                 let ui_ctx = computed(move || {
                     let mut ctx = base.get();
-                    if !ctx.is_phone() {
+                    if ctx.is_tablet() {
                         ctx.sidebars = sidebars.widths(preferences);
                     }
                     ctx
@@ -655,8 +701,8 @@ fn with_shell(page: fn(Shell) -> View) -> impl IntoElement {
                     preferences,
                     sidebars,
                     sleep: sleep_timer::Clock::new(),
-                    offline,
-                    online_audio,
+                    offline: offline && !tv,
+                    online_audio: online_audio && !tv,
                     background_audio: background_audio && !tv,
                     system_media,
                     audio_disconnect,
@@ -670,6 +716,8 @@ fn with_shell(page: fn(Shell) -> View) -> impl IntoElement {
                     orientation_epoch,
                     incoming,
                     clipboard,
+                    qr_scan: qr_scan && !tv,
+                    voice_search: voice_search && tv,
                     fullscreen_input,
                     in_pip,
                     client: stored(client),

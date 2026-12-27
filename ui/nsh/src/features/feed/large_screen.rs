@@ -6,6 +6,9 @@ impl Browser {
         let ctx = self.shell.ui_ctx;
         let route = self.route;
         let header = computed(move || {
+            if ctx.get().is_tv() && route.get() == Browse::Home(Home::Recommended) {
+                return GridHeader::ContinueWatching;
+            }
             if ctx.get().is_tablet() && route.get() == Browse::Home(Home::Anime) {
                 return GridHeader::Anime;
             }
@@ -183,7 +186,7 @@ impl Browser {
                         route if channels::rank_queue(&route) => {
                             self.tool_icon(SEARCH_TOOL, PLAY, "播放全部", "play-list")
                         }
-                        Browse::Social(_) => crate::kit::controls::pill_button(
+                        Browse::Social(_) if !self.shell.tv => crate::kit::controls::pill_button(
                             ctx,
                             None,
                             "#",
@@ -197,6 +200,7 @@ impl Browser {
                         .test_id("social-topics")
                         .label("话题广场")
                         .tooltip(crate::kit::controls::icon_hint("话题广场")),
+                        Browse::Social(_) => view(),
                         Browse::Live(..) if ctx.get().is_tablet() => {
                             self.tool_icon(SEARCH_TOOL, BROADCAST, "打开直播间", "live-open")
                         }
@@ -290,7 +294,8 @@ impl Browser {
     }
 
     pub(super) fn local_tool(self, r: &Browse) -> Option<usize> {
-        if matches!(r, Browse::History(_) | Browse::Live(..) | Browse::Social(_))
+        if matches!(r, Browse::History(_) | Browse::Live(..))
+            || (!self.shell.tv && matches!(r, Browse::Social(_)))
             || channels::rank_queue(r)
             || creator::searchable(r)
             || (library::keyword(r).is_some()

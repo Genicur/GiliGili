@@ -156,6 +156,81 @@ impl Browser {
         self.remove_cards_inner(remove, false);
     }
 
+    pub(super) fn toggle_watch_later_auto_remove(self) {
+        if !self.shell.tv || !self.shell.secure_storage {
+            return;
+        }
+        let expected = self.shell.preferences.get_untracked();
+        let mut next = expected.clone();
+        next.watch_later_auto_remove = !expected.watch_later_auto_remove;
+        let enabled = next.watch_later_auto_remove;
+        let client = self.shell.client.get();
+        self.watch_later_pref.start(async move {
+            match client.update_preferences(expected, next.clone()).await {
+                Ok(()) => {
+                    self.shell.preferences.set(next.normalized());
+                    self.notify(if enabled {
+                        "已开启播完自动移出"
+                    } else {
+                        "已关闭播完自动移出"
+                    });
+                }
+                Err(_) => {
+                    self.shell.preferences.set(client.preferences());
+                    self.notify("设置保存失败，请重试");
+                }
+            }
+        });
+    }
+
+    pub(in crate::features) fn auto_remove_watch_later(
+        self,
+        id: app_core::links::VideoId,
+        bvid: app_core::links::Bvid,
+        on_removed: impl FnOnce() + 'static,
+    ) {
+        if !self.shell.tv || !self.shell.secure_storage {
+            return;
+        }
+        let key = bvid.as_str().to_owned();
+        let mut inserted = false;
+        self.watch_later_removing.update(|keys| {
+            inserted = keys.insert(key.clone());
+        });
+        if !inserted {
+            return;
+        }
+        let epoch = self.shell.identity_epoch.get_untracked();
+        let client = self.shell.client.get();
+        let removing = self.watch_later_removing;
+        self.shell.owner.run(|| {
+            spawn(async move {
+                let result = client
+                    .write(move |app| {
+                        let uid = mobile_client::catalog::engagement::interaction_account(app)?;
+                        mobile_client::catalog::engagement::remove_watch_later(app, &id, uid)
+                    })
+                    .await;
+                removing.update(|keys| {
+                    keys.remove(&key);
+                });
+                if self.shell.identity_epoch.get_untracked() != epoch {
+                    return;
+                }
+                match result {
+                    Ok(()) => {
+                        self.watch_later_removed_video(&bvid);
+                        on_removed();
+                    }
+                    Err(RequestError::SignIn(_)) => {}
+                    Err(error) => {
+                        log::warn!("watch later auto-remove: {}", error.diagnostic());
+                    }
+                }
+            });
+        });
+    }
+
     pub(super) fn remove_watch_later(self, index: usize) {
         if !self.shell.secure_storage || !self.route.with_untracked(watch_later) {
             return;
@@ -540,17 +615,15 @@ pub(super) fn page(b: Browser) -> View {
         back();
         true
     });
-    on_host_event("giligili.key", move |e| {
-        if let Some(key) = e.as_str() {
-            if p.loading.get_untracked() || p.error.get_untracked().is_some() {
-                if matches!(key, "left" | "back") {
-                    back();
-                } else if key == "ok" && !p.loading.get_untracked() {
-                    p.folders();
-                }
-            } else {
-                p.picker.key(key, back, choose);
+    b.shell.on_key(move |key| {
+        if p.loading.get_untracked() || p.error.get_untracked().is_some() {
+            if matches!(key, "left" | "back") {
+                back();
+            } else if key == "ok" && !p.loading.get_untracked() {
+                p.folders();
             }
+        } else {
+            p.picker.key(key, back, choose);
         }
     });
     view().absolute().inset_0().child(

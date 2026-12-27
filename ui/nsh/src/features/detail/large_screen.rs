@@ -141,7 +141,11 @@ impl Details {
                     ),
                     self.sidebar_body(),
                     when(
-                        move || !self.inspector_hidden() && !self.split_recommendations(),
+                        move || {
+                            !self.shell.tv
+                                && !self.inspector_hidden()
+                                && !self.split_recommendations()
+                        },
                         move || {
                             if self.tablet_upload() {
                                 self.discussion
@@ -627,30 +631,30 @@ impl Details {
                     )
             },
         ));
-        let summary =
-            self.summary_frame()
-                .child(if !self.tablet_upload() && self.comments_enabled() {
-                    view().flex_1().items_center().child(
-                        view()
-                            .flex_1()
-                            .w_full()
-                            .max_w(move || px(ctx.get().comment_width()))
-                            .child(self.main_conversation(byline)),
-                    )
-                } else {
-                    view().flex_1().child(
-                        scroll()
-                            .element_ref(&self.main_comments)
-                            .on_scroll_drag_start(move |_: &Point<Points>| {
-                                self.shell.note_touch_input()
-                            })
-                            .flex_1()
-                            .on_scroll(move |e: &ScrollEvent| {
-                                self.main_offset.replace(e.offset.y.0);
-                            })
-                            .child(byline),
-                    )
-                });
+        let summary = self.summary_frame().child(
+            if !self.shell.tv && !self.tablet_upload() && self.comments_enabled() {
+                view().flex_1().items_center().child(
+                    view()
+                        .flex_1()
+                        .w_full()
+                        .max_w(move || px(ctx.get().comment_width()))
+                        .child(self.main_conversation(byline)),
+                )
+            } else {
+                view().flex_1().child(
+                    scroll()
+                        .element_ref(&self.main_comments)
+                        .on_scroll_drag_start(move |_: &Point<Points>| {
+                            self.shell.note_touch_input()
+                        })
+                        .flex_1()
+                        .on_scroll(move |e: &ScrollEvent| {
+                            self.main_offset.replace(e.offset.y.0);
+                        })
+                        .child(byline),
+                )
+            },
+        );
         chrome.child(summary)
     }
 

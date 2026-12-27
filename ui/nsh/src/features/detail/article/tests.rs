@@ -128,7 +128,7 @@ fn focus_outline_font_gallery_and_pop() -> Result<(), String> {
     let dir = private.path();
     cfg.support_dir = Some(dir.join("runtime"));
     cfg.data_dir = Some(dir.join("state"));
-    let start = json!({"tv":true,"secure_storage":false,"files":crate::fixture_storage().join("files"),"cache":crate::fixture_storage().join("cache")});
+    let start = json!({"tv":false,"smallest_width_dp":800,"secure_storage":false,"files":crate::fixture_storage().join("files"),"cache":crate::fixture_storage().join("cache")});
     cfg.host.send("giligili.environment", start)?;
     // A retained surface may hear more than one host attach. Only the
     // first launch should configure the private roots.
@@ -167,12 +167,12 @@ fn focus_outline_font_gallery_and_pop() -> Result<(), String> {
     ui.wait_for("text:正文字号")?;
     keys(&mut ui, "down ok menu")?;
     ui.wait_for("text:目录与链接")?;
-    keys(&mut ui, "down down ok")?;
+    keys(&mut ui, "down down down ok")?;
     ui.wait_for("id:gallery")?;
     ui.wait_for("text:1 / 2")?;
     keys(&mut ui, "right")?;
     ui.wait_for("text:2 / 2")?;
-    keys(&mut ui, "back menu down down down ok")?;
+    keys(&mut ui, "back menu down down down down ok")?;
     ui.wait_for(&format!("text:{}", "段落 60。".repeat(12)))?;
     assert!(ui.screen().accessibility_state("id:post-media-0")?.selected);
     assert!(ui.screen().id("id:post-selected").is_err());

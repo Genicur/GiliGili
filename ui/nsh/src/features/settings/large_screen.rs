@@ -147,8 +147,16 @@ impl Editor {
         )
     }
 
+    pub(super) fn section_tabs(self, section: Section) -> &'static [Page] {
+        if section == Section::System && !self.shell.supports_keyboard_navigation() {
+            &[Page::General, Page::NetworkData]
+        } else {
+            section.tabs()
+        }
+    }
+
     fn tabs(self, section: Section) -> View {
-        let pages = section.tabs();
+        let pages = self.section_tabs(section);
         settings::tabs(
             self.shell.ui_ctx,
             pages.iter().map(|&page| settings::Tab {
@@ -169,7 +177,7 @@ impl Editor {
         let tabs = computed(move || {
             let category = self.category.get();
             let section = category.page().category();
-            (!matches!(category, Category::Detail(_)) && !section.tabs().is_empty())
+            (!matches!(category, Category::Detail(_)) && !self.section_tabs(section).is_empty())
                 .then_some(section)
         });
         view()
@@ -290,7 +298,7 @@ impl Editor {
             {
                 self.focus.set(FocusArea::Parent)
             }
-            (FocusArea::Category(section), "down") if !section.tabs().is_empty() => {
+            (FocusArea::Category(section), "down") if !self.section_tabs(section).is_empty() => {
                 if self.category.get_untracked().page().category() != section {
                     self.open_section(section);
                 }
@@ -300,7 +308,7 @@ impl Editor {
             (FocusArea::Category(section), "down" | "ok") => self.open_section(section),
             (FocusArea::Tab(cat), "left" | "right") => {
                 let section = cat.page().category();
-                let tabs = section.tabs();
+                let tabs = self.section_tabs(section);
                 let index = tabs
                     .iter()
                     .position(|page| *page == cat.page())
@@ -327,7 +335,7 @@ impl Editor {
                 let section = category.page().category();
                 let above = if matches!(category, Category::Detail(_)) {
                     FocusArea::Parent
-                } else if !section.tabs().is_empty() {
+                } else if !self.section_tabs(section).is_empty() {
                     FocusArea::Tab(category)
                 } else {
                     FocusArea::Category(section)

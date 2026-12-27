@@ -110,8 +110,11 @@ impl Follows {
                     move |action| {
                         b.shell.note_touch_input();
                         if b.main_uid().is_none() {
-                            b.sheet
-                                .set(Some(Sheet::AccountFor(app_core::accounts::Purpose::Main)));
+                            b.sheet.set(Some(if b.shell.tv {
+                                Sheet::Account
+                            } else {
+                                Sheet::AccountFor(app_core::accounts::Purpose::Main)
+                            }));
                         } else if action == ui_nsh_widgets::relations::ConnectionAction::Unfollow {
                             b.sheet.set(Some(Sheet::Unfollow(uid)))
                         } else {
@@ -145,11 +148,7 @@ impl Follows {
             close();
             true
         });
-        on_host_event("giligili.key", move |event| {
-            if let Some(key) = event.as_str() {
-                picker.key(key, close, choose)
-            }
-        });
+        b.shell.on_key(move |key| picker.key(key, close, choose));
         picker.view(close, choose)
     }
 

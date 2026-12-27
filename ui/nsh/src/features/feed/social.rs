@@ -66,6 +66,21 @@ pub(super) fn topic(route: &Browse) -> bool {
     )
 }
 
+pub(super) fn tv_start() -> Browse {
+    Browse::Social(Query::video_timeline())
+}
+
+pub(super) fn restrict_tv(query: &mut Query) {
+    match query.stream {
+        Stream::Following(_) => query.video_only = true,
+        Stream::Timeline(_) => {
+            query.stream = Stream::Timeline(Filter::Video);
+            query.video_only = true;
+        }
+        Stream::Authors | Stream::Topics(_) | Stream::Topic { .. } => {}
+    }
+}
+
 pub(super) fn start(personal: bool, filter: Filter) -> Browse {
     Browse::Social(if personal {
         Stream::Timeline(filter).into()
@@ -74,14 +89,18 @@ pub(super) fn start(personal: bool, filter: Filter) -> Browse {
     })
 }
 
-pub(super) fn reset_account(route: &Browse, personal: bool) -> Option<Browse> {
+pub(super) fn reset_account(route: &Browse, personal: bool, tv: bool) -> Option<Browse> {
     if let Browse::Social(q) = route
         && matches!(
             q.stream,
             Stream::Authors | Stream::Following(_) | Stream::Timeline(_)
         )
     {
-        return Some(start(personal, Filter::All));
+        return Some(if tv {
+            tv_start()
+        } else {
+            start(personal, Filter::All)
+        });
     }
     None
 }
@@ -101,7 +120,7 @@ pub(super) fn filtered(route: &Browse) -> bool {
 }
 
 pub(super) fn posts(route: &Browse) -> bool {
-    matches!(route, Browse::Social(q) if !q.stream.directory())
+    matches!(route, Browse::Social(q) if !q.stream.directory() && !q.video_only)
         || matches!(route, Browse::Creator(q) if q.at.shelf.posts())
 }
 
@@ -599,6 +618,10 @@ impl Browser {
     }
 
     pub(super) fn social_page(self) {
+        if self.shell.tv {
+            self.go(tv_start());
+            return;
+        }
         if self.shell.family == crate::policy::UiFamily::Phone {
             if self
                 .route
@@ -634,6 +657,9 @@ impl Browser {
     }
 
     pub(super) fn search_topics(self, term: &str) {
+        if self.shell.tv {
+            return;
+        }
         let query = Query::topics(term);
         let previous = self.route.get_untracked();
         if topics(&previous) {
@@ -699,7 +725,7 @@ pub(super) fn more(b: Browser) -> View {
             }
         });
     };
-    menu(picker, close, choose)
+    menu(b.shell, picker, close, choose)
 }
 
 pub(super) fn post_menu(b: Browser, index: usize) -> View {
@@ -721,7 +747,7 @@ pub(super) fn post_menu(b: Browser, index: usize) -> View {
     }
     picker.set("动态", choices, None);
     let source = post.source;
-    menu(picker, close, move |i| {
+    menu(b.shell, picker, close, move |i| {
         close();
         if i == 0 {
             b.show(index);
@@ -736,6 +762,7 @@ pub(super) fn post_menu(b: Browser, index: usize) -> View {
 }
 
 fn menu(
+    shell: Shell,
     picker: Picker,
     close: impl Fn() + Copy + 'static,
     choose: impl Fn(usize) + Copy + 'static,
@@ -744,10 +771,8 @@ fn menu(
         close();
         true
     });
-    on_host_event("giligili.key", move |event| {
-        if let Some(key) = event.as_str() {
-            picker.key(key, close, choose);
-        }
+    shell.on_key(move |key| {
+        picker.key(key, close, choose);
     });
     picker.view(close, choose)
 }
@@ -771,13 +796,16 @@ mod tests {
         assert_eq!(member.len(), range(&q, &order, true).1 + 1);
         assert_eq!(phone_index(&Browse::Social(q.clone())), Some(2));
         assert_eq!(
-            reset_account(&Browse::Social(q.clone()), true)
+            reset_account(&Browse::Social(q.clone()), true, false)
                 .as_ref()
                 .and_then(phone_index),
             Some(0)
         );
         assert!(
-            matches!(reset_account(&Browse::Social(q.clone()),false),Some(Browse::Social(q)) if q.stream.directory())
+            matches!(reset_account(&Browse::Social(q.clone()), false, false), Some(Browse::Social(q)) if q.stream.directory())
+        );
+        assert!(
+            matches!(reset_account(&Browse::Social(q.clone()), false, true), Some(Browse::Social(q)) if q.video_only && q.stream == Stream::Timeline(Filter::Video))
         );
     }
 
@@ -805,5 +833,25 @@ mod tests {
             sort: Some(1),
         };
         assert_eq!(range(&query, &order, true), (1, 4));
+    }
+
+    #[test]
+    fn restrict_tv_forces_followed_and_timeline_streams_to_video_only() {
+        let mut followed = Link::Following(NonZeroU64::MIN).query("UP".into());
+        assert!(posts(&Browse::Social(followed.clone())));
+        restrict_tv(&mut followed);
+        assert!(followed.video_only);
+        assert!(!posts(&Browse::Social(followed)));
+
+        let mut timeline = Query::from(Stream::Timeline(Filter::All));
+        restrict_tv(&mut timeline);
+        assert!(timeline.stream == Stream::Timeline(Filter::Video));
+        assert!(timeline.video_only);
+        assert!(!posts(&Browse::Social(timeline)));
+
+        let mut authors = Query::from(Stream::Authors);
+        restrict_tv(&mut authors);
+        assert!(authors.stream == Stream::Authors);
+        assert!(!authors.video_only);
     }
 }

@@ -78,9 +78,11 @@ impl Player {
     pub(super) fn time_labels(self) -> Vec<String> {
         let mut labels = Vec::new();
         let mut actions = Vec::new();
-        if self.with_native_untracked(|s| {
-            s.is_some_and(|s| s.output_ready() && !s.is_released() && s.duration_ms > 0)
-        }) {
+        if !self.shell.tv
+            && self.with_native_untracked(|s| {
+                s.is_some_and(|s| s.output_ready() && !s.is_released() && s.duration_ms > 0)
+            })
+        {
             labels.push("跳转到时间".to_owned());
             actions.push(Action::Seek);
         }
@@ -127,6 +129,9 @@ impl Player {
     }
 
     fn open_time_action(self, action: Action, direct: bool) {
+        if self.shell.tv && matches!(action, Action::Seek) {
+            return;
+        }
         let tools = self.time;
         tools.direct.replace(direct);
         tools.hint.set("");

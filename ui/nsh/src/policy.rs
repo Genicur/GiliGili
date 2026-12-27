@@ -310,6 +310,11 @@ impl UiContext {
         } else {
             Experience::Phone
         };
+        let input = if experience == Experience::Phone {
+            InputMode::Touch
+        } else {
+            input
+        };
         let distance = match experience {
             Experience::Tv => ViewingDistance::TenFoot,
             Experience::Tablet => ViewingDistance::ArmsLength,
@@ -375,6 +380,14 @@ impl UiContext {
 
     pub const fn touch_gestures_enabled(&self) -> bool {
         self.input.touch_gestures_enabled()
+    }
+
+    pub const fn supports_keyboard_navigation(&self) -> bool {
+        !self.is_phone()
+    }
+
+    pub const fn supports_playback_wheel(&self) -> bool {
+        !self.is_phone()
     }
 
     // ---- Viewport & overscan queries ----
@@ -457,7 +470,7 @@ impl UiContext {
 
     pub fn rail_width(&self) -> f32 {
         let base = self.metrics().rail_width;
-        if !matches!(self.experience, Experience::Phone)
+        if self.is_tablet()
             && let Some(width) = self.sidebars.navigation
             && self.rail_limit() >= f32::from(SidebarWidths::RAIL_MIN)
         {
@@ -490,7 +503,8 @@ impl UiContext {
     }
 
     pub fn shows_rail_labels(&self) -> bool {
-        self.rail_width() > self.metrics().rail_width
+        self.is_tablet()
+            && self.rail_width() > self.metrics().rail_width
             && self
                 .sidebars
                 .navigation
@@ -631,8 +645,9 @@ impl UiContext {
     pub fn detail_right_pane_width(&self, content: f32) -> f32 {
         let (min, max) = self.detail_limits(content);
         let width =
-            self.sidebars
-                .detail
+            self.is_tablet()
+                .then_some(self.sidebars.detail)
+                .flatten()
                 .map(f32::from)
                 .unwrap_or_else(|| match self.experience {
                     Experience::Tv => ((content + self.rail_width()) * 0.35).min(464.),
@@ -685,8 +700,9 @@ impl UiContext {
             }
             Experience::Tablet | Experience::Tv => {
                 let preferred = self
-                    .sidebars
-                    .fullscreen
+                    .is_tablet()
+                    .then_some(self.sidebars.fullscreen)
+                    .flatten()
                     .map(f32::from)
                     .unwrap_or_else(|| self.sheet_drawer_width());
                 let width = (preferred + self.overscan_padding().right).min(w * 0.48);
@@ -729,7 +745,7 @@ impl UiContext {
     /// Never auto-focus the search input on full-screen native keyboard hosts (Apple TV),
     /// keeping Search History and Hot Search visible until the user explicitly activates input.
     pub const fn search_auto_focus(&self, fullscreen_input: bool) -> bool {
-        !fullscreen_input
+        !fullscreen_input && !self.is_tv()
     }
 }
 
@@ -817,6 +833,7 @@ mod tests {
         assert_eq!(c.sheet_drawer_width(), 380.);
         assert!(c.shows_top_bar_refresh());
         assert!(!c.card_shows_views_badge(320.));
+        assert!(!c.search_auto_focus(false));
     }
 
     #[test]
@@ -883,6 +900,7 @@ mod tests {
         assert!(c.shows_top_bar_refresh());
         assert!(!c.player_starts_fullscreen());
         assert!(!c.auto_landscape_fullscreen(true, 16. / 9.));
+        assert!(c.search_auto_focus(false));
         // Editorial 4-column grid on Landscape Tablet (~282dp cards on 1172dp usable width).
         assert_eq!(c.grid_columns(1172., false, CardDensity::Standard), 4);
         assert_eq!(c.grid_columns(1200., false, CardDensity::Standard), 4);
@@ -1013,7 +1031,21 @@ mod tests {
         assert_eq!(c.distance, ViewingDistance::Handheld);
         assert!(c.is_phone());
         assert!(!c.shows_focus_ring());
+        assert!(!c.supports_keyboard_navigation());
+        assert!(!c.supports_playback_wheel());
         assert!(c.touch_gestures_enabled());
+        let forced_kb = ctx(
+            DeviceKind::Handheld,
+            InputMode::PointerKeyboard,
+            412.,
+            915.,
+            Inset::new(36., 0., 24., 0.),
+            Some(412.),
+        );
+        assert_eq!(forced_kb.input, InputMode::Touch);
+        assert!(!forced_kb.shows_focus_ring());
+        assert!(!forced_kb.supports_keyboard_navigation());
+        assert!(!forced_kb.supports_playback_wheel());
         assert!(c.uses_bottom_nav(NavigationLayout::Sidebar, 8));
         assert!(!c.detail_two_pane());
         assert!(c.prefers_bottom_sheet());

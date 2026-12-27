@@ -95,7 +95,11 @@ impl Browser {
                 if let Some(target) = state.rows[rail as usize]
                     .with_untracked(|rows| rows.get(index).map(|c| c.target.clone()))
                 {
-                    self.open(target);
+                    if rail == Rail::Later && matches!(target, Target::Online(_)) {
+                        self.detail.start_watch_later(target);
+                    } else {
+                        self.open(target);
+                    }
                 }
             }
         }

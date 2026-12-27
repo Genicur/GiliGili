@@ -4,6 +4,7 @@ mod areas;
 mod card;
 mod channels;
 mod confirm;
+mod continue_watching;
 mod creator;
 mod filters;
 mod following;
@@ -99,11 +100,11 @@ enum Focus {
     Directory(usize),
     NewFolder,
     Section(usize),
-    Popular(usize),
     Author(usize),
     Topics,
     Related(bool),
     Anime(anime::Entry),
+    Continue(usize),
     Card(usize),
 }
 
@@ -470,11 +471,13 @@ pub(in crate::features) struct Browser {
     follows: relations::Follows,
     following: following::Following,
     anime: anime::Featured,
+    continue_watching: continue_watching::ContinueWatching,
     offset: Stored<f32>,
     away: Signal<bool>,
     restore: Task,
     history: history::Manager,
     watch_later_removing: Signal<HashSet<String>>,
+    watch_later_pref: Task,
     confirm: confirm::Confirm,
     count: Signal<usize>,
     revision: Signal<u64>,
@@ -505,8 +508,9 @@ pub(in crate::features) struct Browser {
 
 fn browser(shell: Shell) -> Browser {
     let chrome = computed(move || {
+        let experience = shell.policy().experience;
         shell.preferences.with(|prefs| {
-            Rc::new(Chrome::new(&prefs.navigation, shell.family, |item| {
+            Rc::new(Chrome::new(&prefs.navigation, experience, |item| {
                 shell.supports(item)
             }))
         })
@@ -553,11 +557,13 @@ fn browser(shell: Shell) -> Browser {
         follows: relations::Follows::new(),
         following: following::Following::new(),
         anime: anime::Featured::new(),
+        continue_watching: continue_watching::ContinueWatching::new(),
         offset: stored(0.),
         away: signal(false),
         restore: Task::new(),
         history,
         watch_later_removing: signal(HashSet::new()),
+        watch_later_pref: Task::new(),
         confirm: confirm::Confirm::new(),
         count: signal(0),
         revision: signal(0),
@@ -569,7 +575,7 @@ fn browser(shell: Shell) -> Browser {
             let ctx = shell.policy();
             let favorite = route.with(|r| library::favorites::active(ctx, r));
             let directory = route.with(social::directory);
-            let density = if directory {
+            let density = if directory || ctx.is_tv() {
                 CardDensity::Standard
             } else {
                 shell.preferences.with(|p| p.card_density)
@@ -697,7 +703,12 @@ pub(crate) fn page(shell: Shell) -> View {
         b.anime.listen(b);
         b.follows.observe(b);
     }
-    b.confirm.listen(b);
+    if shell.policy_untracked().is_tv() {
+        b.continue_watching.listen(b);
+    }
+    if shell.supports_keyboard_navigation() {
+        b.confirm.listen(b);
+    }
     b.history.listen(b);
     b.listen_for_shortcuts();
     b.fetch(Load::Open);
@@ -762,6 +773,11 @@ pub(crate) fn page(shell: Shell) -> View {
                 // Avoid restoring a cached home page from another recording
                 // policy. Keep the currently visible grid and its focus.
                 b.tabs.with(|tabs| tabs.retain(|_| false));
+                if shell.policy_untracked().is_tv()
+                    && b.route.get_untracked() == Browse::Home(Home::Recommended)
+                {
+                    b.continue_watching.load(b, false);
+                }
                 b.notify(format!("本机观看和搜索记录 · {}", next.label()));
             }
         }
@@ -828,11 +844,12 @@ pub(crate) fn page(shell: Shell) -> View {
                 b.space.clear();
                 b.following.clear();
                 b.anime.clear();
+                b.continue_watching.clear();
                 b.favorites.clear();
                 b.previous.with(VecDeque::clear);
                 b.forward.with(VecDeque::clear);
                 if let Some(reset) = b.route.with_untracked(|r| {
-                    social::reset_account(r, shell.secure_storage)
+                    social::reset_account(r, shell.secure_storage, shell.tv)
                         .or_else(|| library::reset_account(r))
                         .or_else(|| mine::space::own(r).then_some(Browse::Mine))
                 }) {
@@ -849,16 +866,14 @@ pub(crate) fn page(shell: Shell) -> View {
             untracked(|| b.creator_changed(change));
         }
     });
-    on_host_event("giligili.key", move |event| {
+    shell.on_key(move |key| {
         if b.detail.is_open_untracked()
             || b.sheet.get_untracked().is_some()
             || b.search.get_untracked()
         {
             return;
         }
-        if let Some(key) = event.as_str() {
-            b.key(key);
-        }
+        b.key(key);
     });
     on_back_press(move || b.back());
 
@@ -946,14 +961,23 @@ pub(crate) fn page(shell: Shell) -> View {
                         Sheet::Card(index) => actions::page(b, index).into_element(),
                         Sheet::Playlist(index) => playlist::page(b, index).into_element(),
                         Sheet::Filters(group) => filters::page(b, group).into_element(),
-                        Sheet::Downloads => {
+                        Sheet::Downloads if shell.offline => {
                             downloads::page(shell, b, move || b.detail.is_open(), b.detail, close)
                                 .into_element()
                         }
+                        Sheet::Downloads => view().into_element(),
                         Sheet::Recording => settings::recording(shell, close).into_element(),
-                        Sheet::Feed => settings::feed::page(shell, close).into_element(),
-                        Sheet::Notifications => notifications::page(b, None, close).into_element(),
-                        Sheet::Chat(uid) => notifications::page(b, Some(uid), close).into_element(),
+                        Sheet::Feed if !shell.tv => {
+                            settings::feed::page(shell, close).into_element()
+                        }
+                        Sheet::Feed => view().into_element(),
+                        Sheet::Notifications if !shell.tv => {
+                            notifications::page(b, None, close).into_element()
+                        }
+                        Sheet::Chat(uid) if !shell.tv => {
+                            notifications::page(b, Some(uid), close).into_element()
+                        }
+                        Sheet::Notifications | Sheet::Chat(_) => view().into_element(),
                         Sheet::Settings => settings::page(shell, b, close).into_element(),
                         Sheet::Shortcuts => super::shortcuts::help(shell, close).into_element(),
                         Sheet::AccountFor(purpose) => {
@@ -1051,6 +1075,7 @@ impl Browser {
         self.history.reset();
         self.request.cancel();
         self.anime.cancel();
+        self.continue_watching.cancel();
         self.restore.cancel();
         self.rows.replace(Rows::default());
         self.count.set(0);
@@ -1102,6 +1127,7 @@ impl Browser {
             self.favorites.load(self, refresh);
         }
         match route {
+            Browse::Home(Home::Recommended) => self.continue_watching.load(self, refresh),
             Browse::Home(Home::Anime) => self.anime.load(self, refresh),
             Browse::Creator(query) if query.mine => self.space.load(self, query.at.uid, refresh),
             Browse::Creator(query) => self.creator.load(self.shell, query.at.uid, refresh),
@@ -1385,7 +1411,7 @@ impl Browser {
     fn capture(self, route: Browse) -> SavedTab {
         let mut rows = self.rows.replace(Rows::default());
         rows.header_focus = match self.focus.get_untracked() {
-            focus @ (Focus::Related(_) | Focus::Anime(_)) => Some(focus),
+            focus @ (Focus::Related(_) | Focus::Anime(_) | Focus::Continue(_)) => Some(focus),
             _ => None,
         };
         let (first, last) = self.visible.get().unwrap_or((0, rows.items.len()));
@@ -1420,7 +1446,14 @@ impl Browser {
         let count = saved.rows.items.len();
         let anchor = saved.anchor.min(count.saturating_sub(1));
         self.history.identity.replace(saved.identity);
-        let focus = saved.rows.header_focus.unwrap_or(Focus::Card(anchor));
+        let focus = match saved.rows.header_focus {
+            Some(Focus::Continue(i)) => self
+                .continue_watching
+                .resolve_focus(i)
+                .unwrap_or(Focus::Card(anchor)),
+            Some(focus) => focus,
+            None => Focus::Card(anchor),
+        };
         self.rows.replace(saved.rows);
         self.focus.set(focus);
         self.anchor.replace(anchor);
@@ -1522,7 +1555,7 @@ impl Browser {
             return;
         }
         if old == route {
-            self.focus.set(Focus::Card(0));
+            self.focus.set(self.top_focus());
             self.anchor.replace(0);
             if self.away.get_untracked() {
                 self.list.scroll_to_offset(px(0.), true);
@@ -1638,6 +1671,9 @@ impl Browser {
                 {
                     q.title = title_for(Target::Social(link));
                 }
+                if self.shell.tv {
+                    social::restrict_tv(q);
+                }
             }
             _ => {}
         }
@@ -1718,13 +1754,28 @@ impl Browser {
         {
             self.focus.set(Focus::Card(index));
             if matches!(target, Target::Note(_)) {
-                self.sheet.set(Some(Sheet::FavoriteNote(index)));
+                if !self.shell.tv {
+                    self.sheet.set(Some(Sheet::FavoriteNote(index)));
+                }
             } else if let Target::Reading(source) = &target
                 && let Some(document) = self.rows.with(|rows| rows.documents.get(*source))
             {
-                self.detail.read(document);
-            } else {
-                self.open(target);
+                if !self.shell.tv {
+                    self.detail.read(document);
+                }
+            } else if !(self.shell.tv
+                && matches!(
+                    target,
+                    Target::Reading(_) | Target::Social(mobile_client::social::Link::Topic(_))
+                ))
+            {
+                if self.route.with_untracked(library::watch_later)
+                    && matches!(target, Target::Online(_))
+                {
+                    self.detail.start_watch_later(target);
+                } else {
+                    self.open(target);
+                }
             }
         } else if self.count.get_untracked() == 0 && !self.load.with_untracked(FeedLoad::is_loading)
         {
@@ -1846,12 +1897,23 @@ impl Browser {
         } else if !matches!(self.route.get_untracked(), Browse::Home(_)) {
             self.home(self.tabs.with(|tabs| tabs.active));
         } else if self.away.get_untracked() {
-            self.focus.set(Focus::Card(0));
+            self.focus.set(self.top_focus());
             self.list.scroll_to_offset(px(0.), true);
         } else {
             return false;
         }
         true
+    }
+
+    fn top_focus(self) -> Focus {
+        if self.shell.policy_untracked().is_tv()
+            && self.route.get_untracked() == Browse::Home(Home::Recommended)
+            && !self.continue_watching.is_empty()
+        {
+            Focus::Continue(0)
+        } else {
+            Focus::Card(0)
+        }
     }
 
     fn select_tool(self, index: usize) {
@@ -1990,15 +2052,13 @@ impl Browser {
         {
             return;
         }
-        let popular = (self.shell.family == UiFamily::Phone
-            && route == Browse::Home(Home::Popular))
-        .then_some(0);
         let is_search_results =
             self.shell.family == UiFamily::Phone && matches!(route, Browse::Search(_));
         let filter = match &route {
             Browse::Search(query) => Some((filters::index(query), filters::last(ctx, query))),
             Browse::Creator(q) if q.mine => Some(self.space.controls(self, q)),
             Browse::Creator(q) => Some(self.creator.controls(self, q.at.shelf)),
+            Browse::Social(_) if self.shell.tv => None,
             Browse::Social(_)
                 if self.shell.family == UiFamily::LargeScreen && social::topics(&route) =>
             {
@@ -2019,6 +2079,12 @@ impl Browser {
             .flatten();
         let has_related = self.rows.with(|r| r.related.is_some());
         let anime = ctx.is_tablet() && route == Browse::Home(Home::Anime);
+        let continue_len = if ctx.is_tv() && route == Browse::Home(Home::Recommended) {
+            self.continue_watching.len()
+        } else {
+            0
+        };
+        let has_continue = continue_len > 0;
         let active_rail = navigation::destination(&route, self.shell.family);
         let nav = self.chrome.get_untracked();
         let rail_focus = match nav.focus(ctx, active_rail) {
@@ -2034,7 +2100,7 @@ impl Browser {
         let timeline_tab = social::phone_index(&route).filter(|_| timeline);
         let authors =
             if social::timeline(&route) && !self.load.with_untracked(FeedLoad::needs_sign_in) {
-                self.following.last(self.shell.family)
+                self.following.last(ctx.experience)
             } else {
                 None
             };
@@ -2104,9 +2170,6 @@ impl Browser {
         let inline = timeline_tab.is_some() || untracked(|| self.inline_sections());
         let toolbar = || {
             let mut row: Vec<_> = tools.iter().copied().map(Focus::Tool).collect();
-            if popular.is_some() {
-                row.extend((0..CHARTS.len()).map(Focus::Popular));
-            }
             if let Some((_, last)) = filter {
                 let index = if timeline_tab.is_some() {
                     0
@@ -2125,12 +2188,6 @@ impl Browser {
             row
         };
         let next = match (current, key) {
-            _ if self.shell.family == UiFamily::Phone && chart(&route) => {
-                let Some(next) = self.chart_key(key, &route, current, restore()) else {
-                    return;
-                };
-                next
-            }
             (_, "tab" | "shiftTab") if !had_keys => restore(),
             (_, "tab" | "shiftTab") => {
                 let mut chrome: Vec<_> = if is_search_results && !desktop {
@@ -2155,7 +2212,7 @@ impl Browser {
                 if let Some(last) = authors {
                     chrome.extend((0..=last).map(Focus::Author));
                 }
-                if guest {
+                if guest && !self.shell.tv {
                     chrome.push(Focus::Topics);
                 }
                 chrome.extend(nav.primary.iter().copied().map(Focus::Rail));
@@ -2164,6 +2221,9 @@ impl Browser {
                 }
                 if anime {
                     chrome.extend(self.anime.entries());
+                }
+                if has_continue {
+                    chrome.extend((0..continue_len).map(Focus::Continue));
                 }
                 tab_move(current, key == "tab", n, &chrome)
             }
@@ -2176,14 +2236,15 @@ impl Browser {
             (_, "search")
                 if active_rail == Primary::History
                     || (active_rail == Primary::Social
-                        && self.shell.family == UiFamily::LargeScreen)
+                        && self.shell.policy_untracked().is_tablet())
                     || creator::searchable(&route) =>
             {
                 return self.select_tool(FIND_TOOL);
             }
             (_, "search") => return self.search.set(true),
             (Focus::Tool(i), "menu")
-                if matches!(Home::ALL.get(i), Some(Home::Recommended | Home::Popular)) =>
+                if !self.shell.tv
+                    && matches!(Home::ALL.get(i), Some(Home::Recommended | Home::Popular)) =>
             {
                 return self.sheet.set(Some(Sheet::Feed));
             }
@@ -2204,6 +2265,23 @@ impl Browser {
             (Focus::Anime(entry), _) => self.anime.step(entry, key, rail_focus),
             (Focus::Tool(_) | Focus::Filter(_), "down") if anime => self.anime.entries()[0],
             (Focus::Card(i), "up") if i < columns && anime => Focus::Anime(anime::Entry::Index),
+            (Focus::Continue(i), "ok" | "toggle") => return self.continue_watching.open(self, i),
+            (Focus::Continue(i), "left") if i > 0 => Focus::Continue(i - 1),
+            (Focus::Continue(_), "left") => rail_focus,
+            (Focus::Continue(i), "right") => {
+                Focus::Continue((i + 1).min(continue_len.saturating_sub(1)))
+            }
+            (Focus::Continue(_), "up") => Focus::Tool(top),
+            (Focus::Continue(i), "down") if n > 0 => {
+                Focus::Card(i.min(columns.saturating_sub(1)).min(n - 1))
+            }
+            (Focus::Continue(_), "down") => current,
+            (Focus::Tool(_), "down") if has_continue => {
+                Focus::Continue(self.continue_watching.entry_index())
+            }
+            (Focus::Card(i), "up") if i < columns && has_continue => {
+                Focus::Continue(i.min(continue_len - 1))
+            }
             (Focus::Tool(_) | Focus::Filter(_), "down") if section.is_some() => {
                 Focus::Section(section.map_or(0, |s| s.0))
             }
@@ -2227,10 +2305,10 @@ impl Browser {
             {
                 return self.fetch(Load::More);
             }
-            (Focus::Topics, "ok") if guest => return self.search_topics(""),
+            (Focus::Topics, "ok") if guest && !self.shell.tv => return self.search_topics(""),
             (Focus::Topics, "left" | "down") => restore(),
             (Focus::Topics, "up") => Focus::Filter(timeline_tab.unwrap_or_default()),
-            (Focus::Card(_), "right") if guest => Focus::Topics,
+            (Focus::Card(_), "right") if guest && !self.shell.tv => Focus::Topics,
             (Focus::Author(i), "ok") => return self.following.open(self, i),
             (Focus::Author(i), "left") => Focus::Author(i.saturating_sub(1)),
             (Focus::Author(i), "right") => Focus::Author((i + 1).min(authors.unwrap_or_default())),
@@ -2244,14 +2322,6 @@ impl Browser {
                 return self.grid_top();
             }
             (Focus::Tool(i), "ok") => return self.select_tool(i),
-            (Focus::Popular(i), "ok") => return self.open_grid(Browse::Home(CHARTS[i]), None),
-            (Focus::Popular(i), "left") => Focus::Popular(i.saturating_sub(1)),
-            (Focus::Popular(i), "right") => Focus::Popular((i + 1).min(CHARTS.len() - 1)),
-            (Focus::Popular(_), "up") => Focus::Tool(top),
-            (Focus::Popular(_), "down") => filter.map_or_else(restore, |(i, _)| Focus::Filter(i)),
-            (Focus::Tool(_), "down") if popular.is_some() => {
-                Focus::Popular(popular.unwrap_or_default())
-            }
             (Focus::Rail(i), "ok") => return self.select_rail(i),
             (Focus::Rail(_), "left") if geo.bottom => nav.adjacent(ctx, current, false),
             (Focus::Rail(_), "right") if geo.bottom => nav.adjacent(ctx, current, true),
@@ -2374,7 +2444,7 @@ impl Browser {
                 }
                 return;
             }
-            (Focus::Filter(_), "up") => popular.map_or(Focus::Tool(top), Focus::Popular),
+            (Focus::Filter(_), "up") => Focus::Tool(top),
             (Focus::Related(more), "ok") => return filters::open_related(self, more),
             (Focus::Related(_), "left") => rail_focus,
             (Focus::Related(_), "right") => Focus::Related(true),
@@ -2385,10 +2455,9 @@ impl Browser {
             (Focus::Filter(_), "down") if has_related => Focus::Related(true),
             (Focus::Card(i), "up") if i < columns && has_related => Focus::Related(false),
             (Focus::Filter(_), "down") => restore(),
-            (Focus::Card(i), "up") if i < columns => filter.map_or_else(
-                || popular.map_or(Focus::Tool(top), Focus::Popular),
-                |(active, _)| Focus::Filter(active),
-            ),
+            (Focus::Card(i), "up") if i < columns => {
+                filter.map_or(Focus::Tool(top), |(active, _)| Focus::Filter(active))
+            }
             (Focus::Card(i), "left") if i.is_multiple_of(columns) => rail_focus,
             (Focus::Card(i), "down")
                 if geo.bottom
@@ -2401,9 +2470,12 @@ impl Browser {
             (Focus::Card(i), _) if n > 0 => Focus::Card(grid_move(i, n, columns, key)),
             _ => return,
         };
+        if let Focus::Continue(i) = next {
+            self.continue_watching.remember_index(i);
+        }
         if matches!(
             next,
-            Focus::Popular(_) | Focus::Related(_) | Focus::Anime(_)
+            Focus::Related(_) | Focus::Anime(_) | Focus::Continue(_)
         ) {
             self.list.scroll_to_offset(px(0.), false);
         }
@@ -2737,6 +2809,8 @@ impl Browser {
             ))
         } else if header == GridHeader::Anime {
             items.header(self.anime.header(self))
+        } else if header == GridHeader::ContinueWatching {
+            items.header(self.continue_watching.header(self))
         } else if header == GridHeader::Related {
             items.header(dynamic(move || {
                 self.revision.get();
@@ -2785,7 +2859,19 @@ impl Browser {
             move || {
                 view()
                     .when(header == GridHeader::Anime, |v| v.h(px(180.)))
-                    .when(header != GridHeader::Anime, |v| v.absolute().inset_0())
+                    .when(header == GridHeader::ContinueWatching, |v| {
+                        v.h(move || {
+                            px(if self.continue_watching.has_items() {
+                                220.
+                            } else {
+                                (ctx.get().content_height() - ctx.get().top_bar_height()).max(220.)
+                            })
+                        })
+                    })
+                    .when(
+                        !matches!(header, GridHeader::Anime | GridHeader::ContinueWatching),
+                        |v| v.absolute().inset_0(),
+                    )
                     .bg(tokens::BG)
                     .child(when(
                         move || {
@@ -2941,7 +3027,7 @@ impl Browser {
                     }))
             },
         );
-        if header == GridHeader::Anime {
+        if matches!(header, GridHeader::Anime | GridHeader::ContinueWatching) {
             view().flex_1().child(items.empty(empty))
         } else {
             view().flex_1().child(items).child(empty)
@@ -2954,6 +3040,7 @@ enum GridHeader {
     None,
     Related,
     Anime,
+    ContinueWatching,
 }
 
 fn tab_move(current: Focus, forward: bool, count: usize, chrome: &[Focus]) -> Focus {

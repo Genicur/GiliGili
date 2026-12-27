@@ -10,7 +10,6 @@ enum Action {
     Author,
     Hide,
     Queue,
-    WithoutProgress,
     Listen,
     CopyLink,
     CopyBvid,
@@ -106,11 +105,9 @@ pub(super) fn card_menu(b: Browser, source: Rc<Card>, card: VideoCard) -> View {
         panel.back();
         true
     });
-    on_host_event("giligili.key", move |e| {
-        if let Some(key) = e.as_str() {
-            b.shell.note_key_event(key);
-            panel.picker.key(key, || panel.back(), |i| panel.select(i));
-        }
+    b.shell.on_key(move |key| {
+        b.shell.note_key_event(key);
+        panel.picker.key(key, || panel.back(), |i| panel.select(i));
     });
     panel
         .picker
@@ -196,17 +193,6 @@ impl Menu {
         if card.owner_id.is_some() && self.browser.route.with_untracked(Browse::filters_creators) {
             rows.push((Action::Hide, Choice::new("屏蔽这位 UP 主", "仅本机", false)));
         }
-        if self
-            .browser
-            .shell
-            .preferences
-            .with_untracked(|p| p.remember())
-        {
-            rows.push((
-                Action::WithoutProgress,
-                Choice::new("不记进度播放", "本次不读写本机进度", false),
-            ));
-        }
         if self.browser.shell.online_audio {
             rows.push((Action::Listen, Choice::new("仅听音频", "", false)));
         }
@@ -279,11 +265,6 @@ impl Menu {
                 let target = self.source.with(|c| c.target.clone());
                 b.sheet.set(None);
                 b.detail.listen(target);
-            }
-            Action::WithoutProgress => {
-                let target = self.source.with(|c| c.target.clone());
-                b.sheet.set(None);
-                b.detail.without_progress(target);
             }
             Action::Author => {
                 if let Some(uid) = card.owner_id {
@@ -599,7 +580,7 @@ mod tests {
             ui.press("id:card-more-0")?;
             ui.wait_for("text:加入稍后再看")?;
             assert!(!ui.shows("移出稍后再看"));
-            ui.send_host_event("giligili.key", json!("back"))?;
+            ui.back()?;
             ui.wait_for_gone("id:card-actions", std::time::Duration::from_secs(2))?;
 
             ui.send_host_event("giligili.testWatchLaterRoute", json!(true))?;
@@ -613,7 +594,7 @@ mod tests {
             ui.press("id:card-more-0")?;
             ui.wait_for("text:移出稍后再看")?;
             assert!(!ui.shows("加入稍后再看"));
-            ui.send_host_event("giligili.key", json!("back"))?;
+            ui.back()?;
             ui.wait_for_gone("id:card-actions", std::time::Duration::from_secs(2))?;
 
             ui.press("id:watch-later-remove-0")?;

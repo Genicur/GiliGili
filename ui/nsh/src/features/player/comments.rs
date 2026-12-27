@@ -12,6 +12,9 @@ impl Player {
     }
 
     pub(super) fn menu_back(self, menu: Menu) {
+        if menu == Menu::AudioDelay {
+            self.flush_audio_delay();
+        }
         if menu == Menu::Time && self.close_time_action() {
             self.reveal();
         } else if menu == Menu::Audio {

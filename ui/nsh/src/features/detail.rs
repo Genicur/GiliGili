@@ -76,6 +76,7 @@ enum RelatedState {
 struct Details {
     browser: Option<feed::Browser>,
     shell: Shell,
+    watch_later: bool,
     data: Stored<Arc<Detail>>,
     nav: Navigation,
     grid_link: GridLink,
@@ -151,13 +152,9 @@ pub(super) fn page(
     browser: Option<feed::Browser>,
 ) -> View {
     let grid_link: GridLink = stored(std::rc::Rc::new(grid_link));
-    let (link, launch, skip_progress) = match route {
+    let (link, launch) = match route {
         DetailRoute::Closed => return view(),
-        DetailRoute::Restoring {
-            target,
-            previous,
-            skip_progress,
-        } => match previous.take() {
+        DetailRoute::Restoring { target, previous } => match previous.take() {
             Some(navigation::Previous::Article(location)) => {
                 let source = location.document.source;
                 return article::page(shell, source, nav, grid_link, Some(location));
@@ -180,6 +177,7 @@ pub(super) fn page(
                             LaunchMode::Fresh {
                                 start_audio: false,
                                 follow: None,
+                                watch_later: false,
                             },
                         )
                         .render(),
@@ -190,23 +188,25 @@ pub(super) fn page(
                 LaunchMode::Fresh {
                     start_audio: false,
                     follow: None,
+                    watch_later: false,
                 },
-                skip_progress,
             ),
         },
         DetailRoute::Open {
             target,
             launch,
             queue,
-            skip_progress,
         } => {
             if let Some(queue) = queue.borrow_mut().take() {
                 nav.playlist.queue.replace(Some(queue));
             }
-            (target, launch, skip_progress)
+            (target, launch)
         }
     };
     if let Target::Reading(source) = link {
+        if shell.tv {
+            return view();
+        }
         return article::page(shell, source, nav, grid_link, None);
     }
     let request = Task::new();
@@ -223,7 +223,7 @@ pub(super) fn page(
         let link = target.get();
         let queue = shell.client.get().downloads();
         let sync = shell.preferences.with_untracked(|p| p.watch_sync);
-        let remember = !skip_progress && shell.preferences.with_untracked(|p| p.remember());
+        let remember = shell.preferences.with_untracked(|p| p.remember());
         shell.load(
             request,
             Priority::Playback,
@@ -269,23 +269,23 @@ pub(super) fn page(
         nav.pop();
         true
     });
-    on_host_event("giligili.key", move |e| {
+    shell.on_key(move |key| {
         if !loading.with_untracked(|v| matches!(v, Some(Ok(_)))) {
-            match e.as_str() {
-                Some("pageUp" | "previous") => {
+            match key {
+                "pageUp" | "previous" => {
                     if let Some(target) =
                         nav.playlist.change(mobile_client::playlist::Move::Previous)
                     {
                         nav.replace(target);
                     }
                 }
-                Some("pageDown" | "next") => {
+                "pageDown" | "next" => {
                     if let Some(target) = nav.playlist.change(mobile_client::playlist::Move::Next) {
                         nav.replace(target);
                     }
                 }
-                Some("ok") if loading.with_untracked(Option::is_some) => load(),
-                Some("back") => nav.pop(),
+                "ok" if loading.with_untracked(Option::is_some) => load(),
+                "back" => nav.pop(),
                 _ => {}
             }
         }
@@ -301,6 +301,7 @@ pub(super) fn page(
                 let launch = launch.replace(None).unwrap_or(LaunchMode::Fresh {
                     start_audio: false,
                     follow: None,
+                    watch_later: false,
                 });
                 Details::new(shell, data, nav, grid_link, browser, None, launch)
                     .render()
@@ -363,8 +364,7 @@ impl Details {
     fn listen_for_shortcuts(self) {
         use ui_model::shortcuts::Shortcut;
 
-        on_host_event("giligili.shortcut", move |e| {
-            let Some(key) = e.as_str() else { return };
+        self.shell.on_shortcut(move |key| {
             if self.workspace.actions().is_some_and(|p| p.visible()) {
                 return;
             }
@@ -466,10 +466,24 @@ impl Details {
         let data = stored(detail);
         let related = signal_with(Vec::new(), SignalEquals::Never);
         let locator = locator::Locator::new(shell);
-        let (start_audio, transfer) = match launch {
-            LaunchMode::Fresh { start_audio, .. } => (start_audio, None),
-            LaunchMode::Transfer(slot) => (false, slot.borrow_mut().take()),
+        let (start_audio, launch_watch_later, transfer) = match launch {
+            LaunchMode::Fresh {
+                start_audio,
+                watch_later,
+                ..
+            } => (start_audio, watch_later, None),
+            LaunchMode::Transfer(slot) => (false, false, slot.borrow_mut().take()),
         };
+        let watch_later = resume.as_ref().map_or_else(
+            || {
+                launch_watch_later
+                    || nav
+                        .playlist
+                        .queue
+                        .with(|queue| queue.as_ref().is_some_and(|queue| queue.watch_later))
+            },
+            |saved| saved.watch_later,
+        );
         let player = Player::new(
             shell,
             data,
@@ -496,7 +510,7 @@ impl Details {
                     .then(|| actions::Panel::new(shell)),
             ),
             UiFamily::LargeScreen => Workspace::LargeScreen(
-                (data.get().is_upload() && data.get().video.aid().is_some())
+                (!shell.tv && data.get().is_upload() && data.get().video.aid().is_some())
                     .then(|| notes::Panel::new(shell)),
                 (data.get().is_upload()
                     || shell.policy_untracked().is_tablet() && data.get().series().is_some())
@@ -515,7 +529,7 @@ impl Details {
             shell,
             if !comments_enabled {
                 None
-            } else if workspace.actions().is_some() {
+            } else if !shell.tv && workspace.actions().is_some() {
                 mobile_client::replies::Topic::phone_video(&data.get().video)
             } else {
                 mobile_client::replies::Topic::video(&data.get().video)
@@ -661,7 +675,15 @@ impl Details {
             }
             let has_chapters = player.chapter_count() > 0;
             let tabs = Self::tabs_for(&data.get(), queued, has_chapters, shell.family);
-            if tablet_upload {
+            if shell.tv {
+                tabs.iter()
+                    .copied()
+                    .filter(|t| {
+                        !matches!(t, Tab::About | Tab::Notes | Tab::Danmaku)
+                            && (comments_enabled || *t != Tab::Comments)
+                    })
+                    .collect()
+            } else if tablet_upload {
                 std::iter::once(Tab::About)
                     .chain(tabs.iter().copied().filter(|t| {
                         !matches!(t, Tab::Related | Tab::About)
@@ -710,6 +732,7 @@ impl Details {
         let this = Self {
             browser,
             shell,
+            watch_later,
             data,
             nav,
             grid_link,
@@ -772,6 +795,28 @@ impl Details {
         }
         links.bind(move |action| this.text_action(action));
         player.bind_exit(move || this.back());
+        if let Some(browser) = browser {
+            let detail_ref = data.get();
+            if detail_ref.is_upload() && detail_ref.local().is_none() {
+                let bvid = detail_ref.video.bvid.clone();
+                let video_id = detail_ref
+                    .video
+                    .aid()
+                    .map(app_core::links::VideoId::Av)
+                    .unwrap_or_else(|| detail_ref.requested.id.clone());
+                let notify_player = stored(move || player.message("已自动移出稍后再看"));
+                player.bind_watch_later_complete(move |show_hint| {
+                    if !watch_later && !browser.has_watch_later_video(&bvid) {
+                        return;
+                    }
+                    browser.auto_remove_watch_later(video_id.clone(), bvid.clone(), move || {
+                        if show_hint {
+                            notify_player.try_with(|notify| notify());
+                        }
+                    });
+                });
+            }
+        }
         if nav.playlist.queued() {
             this.observe_order();
         }
@@ -872,10 +917,8 @@ impl Details {
             true
         });
         this.listen_for_shortcuts();
-        on_host_event("giligili.key", move |value| {
-            if !this.player.downloading.get_untracked()
-                && let Some(key) = value.as_str()
-            {
+        shell.on_key(move |key| {
+            if !this.player.downloading.get_untracked() {
                 this.key(key);
             }
         });
@@ -1239,7 +1282,8 @@ impl Details {
         if self.comments_enabled() {
             list.push(FullscreenDrawerTab::Comments);
         }
-        if self.shell.family == UiFamily::LargeScreen
+        if !self.shell.tv
+            && self.shell.family == UiFamily::LargeScreen
             && data
                 .local()
                 .is_none_or(|local| local.key.kind != app_core::offline::Kind::Audio)
@@ -1302,7 +1346,7 @@ impl Details {
         let count = self.count_for(backing);
         let focus = self.drawer_row(current);
         let at = focus.get_untracked();
-        if backing == Tab::Comments {
+        if !self.shell.tv && backing == Tab::Comments {
             if let Some(tool) = self.drawer_tool.get_untracked() {
                 match step_key(key, false) {
                     "left" | "right" => {
@@ -1426,6 +1470,7 @@ impl Details {
             return;
         }
         if key == "menu"
+            && !self.shell.tv
             && self.tab.get_untracked() == Tab::Comments
             && let Focus::Row(i) = self.focus.get_untracked()
             && self.discussion.more_at(i, move || self.choose(i))
@@ -1566,7 +1611,7 @@ impl Details {
                 return;
             }
             (Focus::Tab(_), "down") | (Focus::Row(0), "up")
-                if self.tab.get_untracked() == Tab::Comments =>
+                if !self.shell.tv && self.tab.get_untracked() == Tab::Comments =>
             {
                 Focus::CommentTool(self.discussion.selected())
             }
@@ -1800,22 +1845,42 @@ impl Details {
             .min_h_0()
             .child(when(
                 move || {
-                    (!drawer && (self.tablet_upload() || self.workspace.phone().is_some()))
+                    self.shell.tv
+                        || (!drawer && (self.tablet_upload() || self.workspace.phone().is_some()))
                         || !self.discussion.in_replies()
                 },
                 move || {
-                    self.discussion.toolbar(
-                        move || {
-                            if drawer {
-                                self.drawer_tool.get()
-                            } else if let Focus::CommentTool(tool) = self.focus.get() {
-                                Some(tool)
-                            } else {
-                                None
-                            }
-                        },
-                        move |tool| self.comment_tool(tool, drawer),
-                    )
+                    if self.shell.tv {
+                        let scale =
+                            TypeScale::for_distance(self.shell.ui_ctx.get_untracked().distance);
+                        view()
+                            .flex_none()
+                            .px(px(tokens::space::MD))
+                            .py(px(tokens::space::SM))
+                            .border_b_1()
+                            .border_color(tokens::hairline)
+                            .child(
+                                text(move || self.discussion.title("热评"))
+                                    .text_size(px(scale.label))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(tokens::MUTED)
+                                    .number_of_lines(1),
+                            )
+                            .test_id("tv-hot-comments-header")
+                    } else {
+                        self.discussion.toolbar(
+                            move || {
+                                if drawer {
+                                    self.drawer_tool.get()
+                                } else if let Focus::CommentTool(tool) = self.focus.get() {
+                                    Some(tool)
+                                } else {
+                                    None
+                                }
+                            },
+                            move |tool| self.comment_tool(tool, drawer),
+                        )
+                    }
                 },
             ))
             .child(content)
@@ -2162,7 +2227,10 @@ impl Details {
             )
             .child(when(
                 move || {
-                    g.get().two_pane && !self.inspector_hidden() && !self.player.showing_story()
+                    self.shell.policy().is_tablet()
+                        && g.get().two_pane
+                        && !self.inspector_hidden()
+                        && !self.player.showing_story()
                 },
                 move || {
                     crate::sidebar::Sidebar::Detail.divider_at(self.shell, move || {
@@ -2195,7 +2263,9 @@ impl Details {
                         view().flex_1().child(self.player.reader_view()),
                     )
                     .child(when(
-                        move || ctx.get().playback_panel_insets().right > 0.,
+                        move || {
+                            ctx.get().is_tablet() && ctx.get().playback_panel_insets().right > 0.
+                        },
                         move || crate::sidebar::Sidebar::Fullscreen.divider(self.shell),
                     )),
                 );
@@ -2322,13 +2392,13 @@ impl Details {
                     .flex_1()
                     .child(panel.flex_1().child(content))
                     .children(
-                        (backing == Tab::Comments)
+                        (!self.shell.tv && backing == Tab::Comments)
                             .then(|| self.discussion.replies(self.drawer_panel)),
                     ),
             );
 
             Some(adaptive_sheet(ctx, config, dismiss, body).child(when(
-                move || ctx.get().playback_panel_insets().right > 0.,
+                move || ctx.get().is_tablet() && ctx.get().playback_panel_insets().right > 0.,
                 move || crate::sidebar::Sidebar::Fullscreen.divider(self.shell),
             )))
         })

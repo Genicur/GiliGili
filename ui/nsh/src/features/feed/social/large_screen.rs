@@ -2,6 +2,14 @@ use super::*;
 
 impl Browser {
     pub(in crate::features::feed) fn large_social_toolbar(self) -> View {
+        if self.shell.tv {
+            return view()
+                .flex_1()
+                .min_w_0()
+                .items_center()
+                .test_id("social-header")
+                .child(self.page_title());
+        }
         if let Browse::Social(Query {
             stream: Stream::Topics(term),
             ..

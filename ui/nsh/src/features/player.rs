@@ -805,6 +805,7 @@ enum Menu {
     End,
     Order,
     Sound,
+    AudioDelay,
     Fit,
     Caption(captions::Panel),
     Comments(Option<Control>),
@@ -821,6 +822,7 @@ impl Menu {
             Self::End => "本次播放 · 播完后",
             Self::Order => "播放顺序",
             Self::Sound => "播放器音量",
+            Self::AudioDelay => "音画同步",
             Self::Fit => "画面比例与方向",
             Self::Caption(panel) => panel.title(),
             Self::Comments(None) => "本次播放 · 弹幕",
@@ -857,6 +859,7 @@ pub(in crate::features) enum MoreToolAction {
     Captions,
     Danmaku,
     Sound,
+    AudioDelay,
     Fit,
     EndBehavior,
     TimeShare,
@@ -960,7 +963,9 @@ impl Toolbar {
         match tool {
             Tool::Play | Tool::More => true,
             Tool::Next => self.has_next && !self.phone && !self.compact,
-            Tool::DanmakuList => self.full && !self.phone && (!self.offline || !self.audio_only),
+            Tool::DanmakuList => {
+                !self.tv && self.full && !self.phone && (!self.offline || !self.audio_only)
+            }
             Tool::DanmakuSettings => self.wide && !self.phone && !self.audio_only,
             Tool::Expand => !self.tv || !self.full,
             Tool::Sound => !self.compact || self.audio_only,
@@ -1080,6 +1085,7 @@ pub(super) struct Launch {
 }
 
 type ExitCallback = Stored<Option<Rc<dyn Fn()>>>;
+type WatchLaterCompleteCallback = Stored<Option<Rc<dyn Fn(bool)>>>;
 type ReplaceCallback = Stored<Rc<dyn Fn(mobile_client::catalog::Target, Option<Transfer>)>>;
 
 #[derive(Clone, Copy)]
@@ -1149,7 +1155,11 @@ pub(super) struct Player {
     more_entries: Signal<Vec<kit::player_chrome::ToolEntry>>,
     more_actions: Stored<Vec<Option<MoreToolAction>>>,
     more_focus: Signal<usize>,
+    audio_delay_save: Task,
+    audio_delay_dirty: Stored<Option<i32>>,
     exit_detail: ExitCallback,
+    watch_later_complete: WatchLaterCompleteCallback,
+    watch_later_auto_removed: Stored<bool>,
     pub(in crate::features) compose: ExitCallback,
     pub(in crate::features) reactions: ExitCallback,
     danmaku: Signal<Comments>,
@@ -1446,6 +1456,13 @@ impl Player {
                             json!(self.levels.volume.get().fraction())
                         }
                     })
+                    .prop("audioDelayMs", move || {
+                        json!(if self.shell.tv {
+                            self.shell.preferences.with(|p| p.audio_delay_ms)
+                        } else {
+                            0
+                        })
+                    })
                     .prop("windowBrightness", move || {
                         let override_level =
                             !ctx.get().is_tv() && !self.audio_only() && !self.shell.in_pip.get();
@@ -1681,6 +1698,7 @@ mod tests {
         assert!(!tv_full.visible(Tool::Lock));
         assert!(!tv_full.visible(Tool::Rewind));
         assert!(!tv_full.visible(Tool::Forward));
+        assert!(!tv_full.visible(Tool::DanmakuList));
         assert!(tv_full.visible(Tool::Play));
         assert!(tv_full.visible(Tool::Episodes));
         assert!(tv_full.visible(Tool::Comments));
@@ -1694,10 +1712,10 @@ mod tests {
             .count();
         assert!(tv_full.visible(Tool::Sound));
         assert!(tv_full.visible(Tool::Subtitles));
-        assert_eq!(count, 10);
+        assert_eq!(count, 9);
         assert_eq!(
             tv_full.step(Some(Tool::Comments), true),
-            Some(Tool::DanmakuList)
+            Some(Tool::Danmaku)
         );
         let wide = Toolbar {
             wide: true,
@@ -1896,6 +1914,16 @@ mod tests {
         };
         assert!(speed_menu.is_menu_open());
         assert!(!speed_menu.dismisses_on_background_or_pip());
+
+        let audio_delay_menu = PlayerSurface::Menu {
+            kind: Menu::AudioDelay,
+            parent: Some(MoreToolAction::AudioDelay),
+        };
+        assert_eq!(Menu::AudioDelay.title(), "音画同步");
+        assert!(audio_delay_menu.is_menu_open());
+        assert!(audio_delay_menu.is_selecting());
+        assert!(audio_delay_menu.blocks_auto_hide());
+        assert!(!audio_delay_menu.dismisses_on_background_or_pip());
 
         let drawer = PlayerSurface::Drawer(FullscreenDrawerTab::Episodes);
         assert!(drawer.is_menu_open());

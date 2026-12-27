@@ -106,7 +106,10 @@ impl Detail {
             Self::Cdn => &[("测速目标", &[CdnVideo, CdnStart])],
             Self::Cache => &[
                 ("请求与页面缓存", &[CacheUsage, CacheLimit, ClearCache]),
-                ("本机数据", &[OfflineMedia, LocalHistory, ClearSearch]),
+                (
+                    "本机数据",
+                    &[OfflineMedia, ClearOfflineFiles, LocalHistory, ClearSearch],
+                ),
             ],
             Self::Typeface => &[
                 (

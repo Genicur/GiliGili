@@ -3,18 +3,23 @@ use mobile_client::rich::{Picture, thumbnail};
 use ui_nsh_widgets::gallery::{self, Lightbox};
 
 #[derive(Clone, Copy)]
-pub(crate) struct Gallery(Lightbox);
+pub(crate) struct Gallery {
+    lightbox: Lightbox,
+    tv: bool,
+}
 
 impl Gallery {
     pub fn new(shell: Shell) -> Self {
-        Self(Lightbox::new(
-            shell.tv,
-            shell.keys,
-            crate::kit::transition::overlay,
-        ))
+        Self {
+            lightbox: Lightbox::new(shell.tv, shell.keys, crate::kit::transition::overlay),
+            tv: shell.tv,
+        }
     }
     pub fn show(self, pictures: Vec<Picture>, index: usize) {
-        self.0.show(
+        if self.tv {
+            return;
+        }
+        self.lightbox.show(
             pictures
                 .into_iter()
                 .map(|p| gallery::Picture {
@@ -27,12 +32,12 @@ impl Gallery {
         );
     }
     pub fn visible(self) -> bool {
-        self.0.visible()
+        self.lightbox.visible()
     }
     pub fn key(self, key: &str) -> bool {
-        self.0.key(key)
+        self.lightbox.key(key)
     }
     pub fn view(self) -> impl IntoElement {
-        self.0.view()
+        self.lightbox.view()
     }
 }

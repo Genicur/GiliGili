@@ -11,6 +11,9 @@ impl Player {
         blocked: impl FnOnce() -> bool,
         page: impl FnOnce(Shortcut) -> bool,
     ) {
+        if !self.shell.supports_keyboard_navigation() {
+            return;
+        }
         let action = mobile_client::preferences::keyboard::resolve(key);
         if self.surface.get_untracked() == PlayerSurface::Statistics
             && action == Some(Shortcut::Stats)

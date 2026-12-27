@@ -18,6 +18,7 @@ pub(super) enum Setting {
     ExitFullscreen,
     ProgressStyle,
     VolumeBalance,
+    AudioDelay,
     VodSize,
     LiveSize,
     VodDuration,
@@ -45,6 +46,7 @@ pub(super) enum Setting {
     CacheLimit,
     ClearCache,
     OfflineMedia,
+    ClearOfflineFiles,
     WifiOnlyDownload,
     LocalHistory,
     ClearSearch,
@@ -62,6 +64,7 @@ pub(super) enum Setting {
     WebRestore,
     WatchSync,
     EndBehavior,
+    WatchLaterAutoRemove,
     Skip,
     Credits(PgcKind),
     Badge(app_core::messages::NoticeKind),
@@ -235,6 +238,7 @@ impl Setting {
             Self::ExitFullscreen => ("settings-exit-fullscreen", "播放结束时退出全屏"),
             Self::ProgressStyle => ("settings-progress-style", "控件收起时的进度条"),
             Self::VolumeBalance => ("settings-volume-balance", "自动平衡视频音量"),
+            Self::AudioDelay => ("settings-audio-delay", "音画同步偏移"),
             Self::VodSize => ("settings-vod-buffer-size", "点播缓冲大小"),
             Self::LiveSize => ("settings-live-buffer-size", "直播缓冲大小"),
             Self::VodDuration => ("settings-vod-buffer-duration", "点播缓冲时长"),
@@ -261,6 +265,7 @@ impl Setting {
             Self::CacheLimit => ("settings-cache-limit", "HTTP 缓存上限"),
             Self::ClearCache => ("settings-clear-cache", "清理缓存"),
             Self::OfflineMedia => ("settings-offline-media", "离线下载"),
+            Self::ClearOfflineFiles => ("settings-clear-offline-files", "清理已有离线文件"),
             Self::WifiOnlyDownload => ("settings-wifi-only-download", "仅 Wi-Fi 下载"),
             Self::LocalHistory => ("settings-local-history", "本机观看历史"),
             Self::ClearSearch => ("settings-clear-search", "本机搜索记录"),
@@ -279,6 +284,9 @@ impl Setting {
             Self::Remember => ("settings-remember", "本机观看和搜索记录"),
             Self::WatchSync => ("settings-watch-sync", "同步观看进度到哔哩哔哩"),
             Self::EndBehavior => ("settings-end-behavior", "播完后"),
+            Self::WatchLaterAutoRemove => {
+                ("settings-watch-later-auto-remove", "稍后再看播完自动移出")
+            }
             Self::Skip => ("settings-skip", "快进与快退步长"),
             Self::Badge(kind) => {
                 use app_core::messages::NoticeKind;
@@ -335,10 +343,13 @@ impl Setting {
 
     /// Helper description adapted to the active [`InputMode`] so touch phones
     /// never show remote-only hints and Apple TV never shows Android-only Menu hints.
-    pub(super) fn description(self, input: InputMode) -> &'static str {
+    pub(super) fn description(self, input: InputMode, keyboard_navigation: bool) -> &'static str {
         match self {
             Self::DragCaptions => "在视频中上下拖动字幕，松手后保存为默认位置。",
             Self::VolumeBalance => "使用视频响度信息，减少切换视频时的音量落差。",
+            Self::AudioDelay => {
+                "微调音频相对画面的延迟，适配回音壁与蓝牙音响。声音偏慢调负值，偏快调正值。"
+            }
             Self::VodSize => "调大缓冲可能增加内存占用。",
             Self::LiveDuration => "缓冲时间越长，直播延迟可能越大。",
             Self::Blocked(kind) => kind.description(),
@@ -363,7 +374,10 @@ impl Setting {
                 InputMode::DpadRemote => "按住遥控器右方向键加速，松开恢复。",
                 InputMode::SiriRemote => "按住遥控器右侧加速，松开恢复。",
             },
-            Self::Rates => "播放器和快捷键共用。移除当前默认倍速后恢复为 1×。",
+            Self::Rates if keyboard_navigation => {
+                "播放器和快捷键共用。移除当前默认倍速后恢复为 1×。"
+            }
+            Self::Rates => "移除当前默认倍速后恢复为 1×。",
             Self::PreferredCodec => "仅使用设备支持的编码。首选编码不可用时按设备顺序回退。",
             Self::LiveQualityChoice => "自动模式下遇到持续卡顿会尝试降低清晰度。",
             Self::AudioQualityChoice => "不提供该音轨时选择接近的音质。",
@@ -374,16 +388,20 @@ impl Setting {
             Self::Proxy => "用于应用接口请求，不改变系统图片加载或原生播放器的网络设置。",
             Self::CdnStart => "最多测试 4 条线路，每条读取不超过 256 KiB 的视频数据。",
             Self::CacheUsage => "不含离线下载和系统图片缓存。",
-            Self::ClearCache => "清理请求与页面缓存，保留下载和个人数据。",
+            Self::ClearCache => "清理请求与页面缓存，保留个人数据。",
+            Self::ClearOfflineFiles => "删除此前已下载到本机的残留离线缓存文件。",
             Self::WifiOnlyDownload => "开启后仅在 Wi-Fi 或有线网络下下载，使用移动网络时自动暂停。",
             Self::CopyInfo => "仅复制上方环境信息，不含账号、播放记录或网络地址。",
             Self::Export => {
-                "包含外观、导航、播放和屏蔽规则。文件为明文，不含账号、历史和网络配置。"
+                "包含外观、导航、播放、空降助手、过滤和网络请求规则。文件为明文，不含账号、历史和缓存上限。"
             }
             Self::Import => "仅支持移动端导出的 JSON 文件。",
-            Self::Reset => "保留账号、记录与同步偏好、收藏夹关联和离线下载。",
+            Self::Reset => "保留账号、记录与同步偏好和收藏夹关联。",
             Self::WebAddress => "填写完整目录地址。地址和凭据只用于本次操作，离开此页后清除。",
-            Self::WebUpload => "上传明文设置和过滤规则，使用独立的移动端备份文件。",
+            Self::WebUpload => {
+                "上传明文设置、空降助手、过滤和网络请求规则，使用独立的移动端备份文件。"
+            }
+            Self::WebRestore => "从 WebDAV 拉取同步的播放、过滤、空降助手和网络请求配置。",
             Self::Remember => {
                 "「本次不记」只在本次运行有效，「始终不记」在重启后仍生效。已有记录会保留。"
             }
@@ -393,6 +411,7 @@ impl Setting {
             Self::PrivateTitle => "不记进度时始终隐藏标题。下次播放生效。",
             Self::TrackButtons => "没有播放队列时使用快进快退。",
             Self::EndBehavior => "「跟随来源」仅在队列中连播。",
+            Self::WatchLaterAutoRemove => "视频播放完成后自动从稍后再看列表移出。",
             Self::More(Detail::Badges) => "仅影响本机侧栏和消息页的计数，不会修改账号的提醒设置。",
             Self::Message(item) => item.help(),
             Self::CloudSync => "播放时同时使用本机与哔哩哔哩的规则。关闭后仅使用本机规则。",
@@ -540,6 +559,26 @@ impl Setting {
             ),
             Self::Muted => toggle(p.muted, |p, b| p.muted = b),
             Self::VolumeBalance => toggle(p.volume_balance, |p, b| p.volume_balance = b),
+            Self::AudioDelay => {
+                use media_core::playback::{
+                    AUDIO_DELAY_MAX_MS, AUDIO_DELAY_MIN_MS, AUDIO_DELAY_STEP_MS,
+                    format_audio_delay_ms,
+                };
+                let steps = ((AUDIO_DELAY_MAX_MS - AUDIO_DELAY_MIN_MS) / AUDIO_DELAY_STEP_MS) + 1;
+                choices(
+                    p.audio_delay_ms,
+                    (0..steps).map(|index| {
+                        let ms = AUDIO_DELAY_MIN_MS + index * AUDIO_DELAY_STEP_MS;
+                        let label = if ms == 0 {
+                            "0 ms（同步）".into()
+                        } else {
+                            format_audio_delay_ms(ms)
+                        };
+                        (ms, label)
+                    }),
+                    |p, v| p.audio_delay_ms = v,
+                )
+            }
             Self::VodSize | Self::LiveSize => {
                 let live = self == Self::LiveSize;
                 choices(
@@ -768,6 +807,7 @@ impl Setting {
             | Self::CdnVideo
             | Self::CdnStart
             | Self::OfflineMedia
+            | Self::ClearOfflineFiles
             | Self::CacheUsage => Link(String::new()),
             Self::LocalHistory => Link("管理".into()),
             Self::ClearSearch => Link("清空".into()),
@@ -780,6 +820,9 @@ impl Setting {
                 |p, v| p.history_mode = v,
             ),
             Self::EndBehavior => choices(p.end_behavior, END_BEHAVIORS, |p, v| p.end_behavior = v),
+            Self::WatchLaterAutoRemove => toggle(p.watch_later_auto_remove, |p, b| {
+                p.watch_later_auto_remove = b
+            }),
             Self::Hold => choices(
                 p.hold_rate,
                 p.rates
@@ -918,17 +961,44 @@ impl Setting {
         }
     }
 
+    pub(super) fn field_for(self, p: &Preferences, tv: bool) -> Field {
+        if tv && self == Self::FontSize {
+            let tier = crate::theme::tv_font_tier(p.appearance.font_scale);
+            return Field::Menu {
+                selected: tier,
+                labels: crate::theme::TV_FONT_TIERS
+                    .into_iter()
+                    .map(|(label, _)| label.to_owned())
+                    .collect(),
+                write: Box::new(|p, i| {
+                    if let Some(&(_, scale)) = crate::theme::TV_FONT_TIERS.get(i) {
+                        p.appearance.font_scale = Some(scale);
+                    }
+                }),
+            };
+        }
+        self.field(p)
+    }
+
     pub(super) fn value(self, p: &Preferences) -> String {
+        self.value_for(p, false)
+    }
+
+    pub(super) fn value_for(self, p: &Preferences, tv: bool) -> String {
         match self {
             Self::Hold if p.hold_rate == HoldRate::Double => "当前 2×，最高 4×".into(),
             Self::Comment(control) => control.value(&p.danmaku),
-            _ => self.field(p).value(),
+            _ => self.field_for(p, tv).value(),
         }
     }
 
     pub(super) fn apply(self, prefs: &Preferences, choice: usize) -> Preferences {
+        self.apply_for(prefs, choice, false)
+    }
+
+    pub(super) fn apply_for(self, prefs: &Preferences, choice: usize, tv: bool) -> Preferences {
         let mut next = prefs.clone();
-        match self.field(prefs) {
+        match self.field_for(prefs, tv) {
             Field::Switch(_, Some(write)) if choice < 2 => write(&mut next, choice == 1),
             Field::Menu { labels, write, .. } if choice < labels.len() => write(&mut next, choice),
             _ => {}

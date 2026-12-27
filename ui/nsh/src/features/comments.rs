@@ -318,7 +318,7 @@ impl Discussion {
         if row.author.vip {
             card.badges.push("大会员".to_owned());
         }
-        if !row.folded && !row.pictures.is_empty() {
+        if !self.shell.tv && !row.folded && !row.pictures.is_empty() {
             card.media = Some(self.links.gallery_grid(&prose::pictures(row), 76.));
         }
         card
@@ -623,6 +623,9 @@ impl Discussion {
             && self.load.with_untracked(DiscussionLoad::is_paused)
         {
             self.load(true);
+            return;
+        }
+        if self.shell.tv {
             return;
         }
         if let Some(comment) = self.rows.with_untracked(|rows| rows.get(index).cloned()) {

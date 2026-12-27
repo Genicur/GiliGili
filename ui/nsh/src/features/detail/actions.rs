@@ -1025,7 +1025,7 @@ impl Panel {
                                 )
                             };
                             let action = match r.article {
-                                Some(source) if kind == ReviewKind::Long => {
+                                Some(source) if kind == ReviewKind::Long && !d.shell.tv => {
                                     Action::Play(Target::Reading(source.into()))
                                 }
                                 _ => Action::ReadReview(r.content),

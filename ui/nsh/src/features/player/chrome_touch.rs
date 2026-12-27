@@ -75,7 +75,9 @@ impl Player {
                     .inset_0()
                     .label("播放区域")
                     .test_id("player-stage")
-                    .on_wheel(move |e: &WheelEvent| self.wheel(e, height.get_untracked()))
+                    .when(self.shell.supports_playback_wheel(), |v| {
+                        v.on_wheel(move |e: &WheelEvent| self.wheel(e, height.get_untracked()))
+                    })
                     .on_context_menu(move |_: &ContextMenuEvent| {
                         if !self.is_locked_untracked() && !self.shell.in_pip.get_untracked() {
                             self.shell.note_touch_input();

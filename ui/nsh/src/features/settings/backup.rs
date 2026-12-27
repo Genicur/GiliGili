@@ -6,6 +6,7 @@ use nsh_core::picker::{FilePickRequest, PickedStatus};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Confirm {
     Cache,
+    OfflineFiles,
     SearchHistory,
     Block(mobile_client::blocks::Scope, std::num::NonZeroU64),
     Reset,
@@ -97,6 +98,36 @@ impl Panel {
 }
 
 impl Editor {
+    pub(super) fn tv_synced_summary(self) -> View {
+        let ctx = self.shell.ui_ctx;
+        let rows = move || {
+            self.shell.preferences.with(|p| {
+                let net = format!(
+                    "{} · HTTP/2 {} · 重试 {} 次",
+                    network::proxy_name(&p.network.proxy),
+                    if p.network.http2 { "开" } else { "关" },
+                    p.network.retry_count
+                );
+                let danmaku_rules = format!("{} 条", p.danmaku.rules().len());
+                [
+                    ("网络请求", net),
+                    ("视频过滤", Detail::Video.summary(p)),
+                    ("评论屏蔽", Detail::Comments.summary(p)),
+                    ("弹幕屏蔽", danmaku_rules),
+                    ("空降助手", Detail::Sponsor.summary(p)),
+                ]
+            })
+        };
+        view()
+            .w_full()
+            .items_center()
+            .pt(px(tokens::space::MD))
+            .child(settings_card(dynamic(move || {
+                settings::diagnostics(ctx, rows())
+            })))
+            .test_id("tv-webdav-summary")
+    }
+
     pub(super) fn ask(self, confirm: Confirm) {
         self.yes.set(false);
         self.open_overlay(Overlay::Confirm(confirm));
@@ -127,7 +158,17 @@ impl Editor {
             Confirm::Cache => (
                 "settings-confirm-cache",
                 "清理请求与页面缓存？",
-                "保留离线下载、账号、观看记录和设置。",
+                if self.shell.offline {
+                    "保留离线下载、账号、观看记录和设置。"
+                } else {
+                    "保留账号、观看记录和设置。"
+                },
+                "清理",
+            ),
+            Confirm::OfflineFiles => (
+                "settings-confirm-offline-files",
+                "清理已有离线文件？",
+                "将删除本机残留的旧离线视频、音频与索引文件，不影响账号、观看记录和设置。",
                 "清理",
             ),
             Confirm::Wallpaper => (
@@ -145,19 +186,27 @@ impl Editor {
             Confirm::Reset => (
                 "settings-confirm-reset",
                 "恢复默认设置？",
-                "将重置设置并移除应用内的字体和壁纸。保留账号、记录与同步偏好、收藏夹关联和离线下载。",
+                if self.shell.offline {
+                    "将重置设置并移除应用内的字体和壁纸。保留账号、记录与同步偏好、收藏夹关联和离线下载。"
+                } else {
+                    "将重置设置并恢复默认配置。保留账号、记录与同步偏好和收藏夹关联。"
+                },
                 "重置",
             ),
             Confirm::Upload => (
                 "settings-confirm-upload",
                 "上传到 WebDAV？",
-                "将覆盖目录中的 giligili-mobile-settings.json。文件包含外观、导航、播放和屏蔽规则，不含账号或历史。",
+                "将覆盖目录中的 giligili-mobile-settings.json。文件包含外观、导航、播放、空降助手、过滤和网络请求规则，不含账号或历史。",
                 "上传",
             ),
             Confirm::Restore => (
                 "settings-confirm-restore",
                 "应用备份中的设置？",
-                "将替换外观、导航、播放和屏蔽规则。保留本机账号、记录与同步偏好、网络配置和下载。",
+                if self.shell.tv {
+                    "将同步播放、过滤规则、空降助手与网络请求配置；外观保持电视默认深色。保留本机账号、缓存上限和记录偏好。"
+                } else {
+                    "将替换外观、导航、播放、空降助手、过滤和网络请求规则。保留本机账号、缓存上限、记录与同步偏好和下载。"
+                },
                 "恢复",
             ),
         };
@@ -189,6 +238,7 @@ impl Editor {
         match action {
             Confirm::Block(scope, uid) => self.confirm_block(scope, uid),
             Confirm::Cache => self.clear_cache(),
+            Confirm::OfflineFiles => self.clear_residual_offline(),
             Confirm::SearchHistory => self.clear_search_history(),
             Confirm::Wallpaper | Confirm::Font => {
                 let mut next = self.shell.preferences.get_untracked();

@@ -11,8 +11,8 @@ fn dismiss(b: Browser) -> impl Fn() + Copy {
         close();
         true
     });
-    on_host_event("giligili.key", move |e| {
-        if e.as_str() == Some("back") {
+    b.shell.on_key(move |key| {
+        if key == "back" {
             close()
         }
     });

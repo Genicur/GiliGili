@@ -21,9 +21,22 @@ impl InputContext {
     }
 
     pub fn note_key_event(self, key: &str) {
-        if crate::key_activates_focus_mode(key) {
+        if self.ui_ctx.get_untracked().supports_keyboard_navigation()
+            && crate::key_activates_focus_mode(key)
+        {
             self.keys.set(true);
         }
+    }
+
+    pub fn on_key(self, handler: impl Fn(&str) + 'static) {
+        if !self.ui_ctx.get_untracked().supports_keyboard_navigation() {
+            return;
+        }
+        nsh_core::prelude::on_host_event("giligili.key", move |event| {
+            if let Some(key) = event.as_str() {
+                handler(key);
+            }
+        });
     }
 }
 

@@ -70,7 +70,7 @@ impl Browser {
         ui_nsh_widgets::browse::popular(
             ctx,
             CHARTS.map(|h| h.label()),
-            move |i| self.focused(Focus::Popular(i)),
+            |_| false,
             move |i| {
                 self.shell.note_touch_input();
                 self.open_grid(Browse::Home(CHARTS[i]), None);
@@ -197,58 +197,6 @@ impl Browser {
                         )
                 })
             }))
-    }
-
-    pub(super) fn chart_key(
-        self,
-        key: &str,
-        route: &Browse,
-        current: Focus,
-        restore: Focus,
-    ) -> Option<Focus> {
-        let mut controls = vec![Focus::Tool(BACK_TOOL)];
-        if channels::controls(route).is_some() {
-            controls.push(Focus::Filter(0));
-        }
-        if !route.portrait() {
-            controls.push(Focus::Filter(1));
-        }
-        let n = self.count.get_untracked();
-        let columns = untracked(|| self.geometry.get()).columns;
-        match (current, key) {
-            (_, "tab" | "shiftTab") => return Some(tab_move(current, key == "tab", n, &controls)),
-            (Focus::Card(i), "ok") => self.confirm.down(self, i),
-            (Focus::Card(i), "toggle") => self.show(i),
-            (Focus::Card(i), "menu") if i < n => self.options(i),
-            (Focus::Card(i), "up") if i < columns => return controls.get(1).copied(),
-            (Focus::Card(i), "down" | "pageDown")
-                if self.load.with_untracked(|l| l.more_error().is_some())
-                    && i / columns == n.saturating_sub(1) / columns =>
-            {
-                self.fetch(Load::More)
-            }
-            (Focus::Card(i), _) if n > 0 => {
-                return Some(Focus::Card(grid_move(i, n, columns, key)));
-            }
-            (Focus::Tool(BACK_TOOL), "ok") => {
-                self.back();
-            }
-            (Focus::Filter(0), "ok") => channels::open(self),
-            (Focus::Filter(1), "ok") => self.offer_queue(None),
-            (_, "down") => return Some(restore),
-            (_, "left" | "right") => {
-                let i = controls.iter().position(|&item| item == current)?;
-                return controls
-                    .get(if key == "left" {
-                        i.saturating_sub(1)
-                    } else {
-                        i + 1
-                    })
-                    .copied();
-            }
-            _ => {}
-        }
-        None
     }
 }
 

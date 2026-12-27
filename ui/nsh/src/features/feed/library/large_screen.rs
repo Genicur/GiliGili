@@ -1,6 +1,7 @@
 use super::*;
 enum Item {
     Visit(String, &'static str, bool, Browse),
+    AutoRemoveWatchLater,
     Folder(String),
     Queue,
     Layout,
@@ -95,6 +96,9 @@ fn items(b: Browser, route: &Browse, queue: bool) -> Vec<Item> {
                         ),
                     ));
                 }
+                if b.shell.tv && b.shell.secure_storage {
+                    rows.push(Item::AutoRemoveWatchLater);
+                }
             }
         }
     }
@@ -132,6 +136,7 @@ pub(super) fn activate(b: Browser, index: usize) {
     if let Some(item) = items(b, &route, queue).into_iter().nth(index) {
         match item {
             Item::Visit(id, _, selected, next) if !selected || id == "watch-later-0" => b.go(next),
+            Item::AutoRemoveWatchLater => b.toggle_watch_later_auto_remove(),
             Item::Folder(_) => b.sheet.set(Some(Sheet::Library)),
             Item::Queue => b.offer_queue(None),
             Item::Account => b.sheet.set(Some(Sheet::AccountFor(
@@ -241,6 +246,16 @@ pub(in crate::features::feed) fn large_bar(b: Browser) -> View {
                             .child(icon(CHEVRON_DOWN, 13., || tokens::MUTED.rgba()))
                             .test_id("library-filters"),
                         )
+                    }
+                    Item::AutoRemoveWatchLater => {
+                        let enabled = b.shell.preferences.with(|p| p.watch_later_auto_remove);
+                        line = line.child(bar.divider()).child(bar.tab(
+                            "watch-later-auto-remove",
+                            "播完自动移出",
+                            enabled,
+                            focused,
+                            move || select(b, i),
+                        ));
                     }
                     Item::Visit(id, title, active, _) => {
                         if id == "watch-later-0" || id == "favorite-order-0" {

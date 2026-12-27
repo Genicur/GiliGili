@@ -20,7 +20,7 @@ impl Hit {
         }
     }
 
-    fn matches(self, query: &str, input: InputMode) -> bool {
+    fn matches(self, query: &str, input: InputMode, keyboard_navigation: bool) -> bool {
         let aliases = match self.setting {
             Setting::More(Detail::Navigation) => "启动页 首页 导航栏 侧栏宽度",
             Setting::More(Detail::Sponsor) => "社区 片段 空降助手 赞助 推广 跳过 标记",
@@ -34,13 +34,15 @@ impl Hit {
             Setting::More(Detail::Cdn) => "播放线路 CDN 网络 速度 节点 延迟 速率",
             Setting::CacheUsage => "缓存用量 占用 大小 空间",
             Setting::OfflineMedia => "离线缓存 占用 大小 空间 下载管理 清空播放进度",
+            Setting::ClearOfflineFiles => "离线缓存 残留 清理 本地文件 空间",
             Setting::WifiOnlyDownload => "无线 流量 移动网络 蜂窝 离线下载 WiFi 仅Wi-Fi",
             Setting::LocalHistory => "管理 清空观看记录 历史 续播进度",
             Setting::ClearSearch => "清空搜索历史 删除记录",
             Setting::Remember => "启动 开启 无痕模式 隐私 本次不记 始终不记",
             Setting::WatchSync => "历史 跨端 云端 续播 记录",
+            Setting::WatchLaterAutoRemove => "稍后再看 待看 自动移出 播完 列表",
             Setting::More(Detail::Badges) | Setting::Badge(_) => "消息 未读 红点 标记 计数",
-            Setting::ManageAccounts => "登录 用途 游客",
+            Setting::ManageAccounts => "登录 家庭成员 切换 游客",
             Setting::More(Detail::Video) => "视频过滤规则 屏蔽 用户名 UP主 作者 正则",
             Setting::Filter(mobile_client::preferences::feed::TextField::Owners)
             | Setting::Filter(mobile_client::preferences::feed::TextField::Rule(
@@ -51,6 +53,7 @@ impl Hit {
             Setting::PreferredCodec => "解码 HEVC AVC AV1 H264 H265",
             Setting::CheckVisibility => "评论 回复 发布后防吞检测",
             Setting::VolumeBalance => "响度 音量增益",
+            Setting::AudioDelay => "音频延迟 唇音同步 回音壁 蓝牙 音响 毫秒 audio delay sync ms",
             Setting::DragCaptions => "拖拽字幕 字幕位置",
             Setting::ProgressStyle => "底部进度条 细线 隐藏",
             Setting::EnterFullscreen => "默认全屏 自动全屏",
@@ -71,7 +74,8 @@ impl Hit {
             Setting::NightTheme => "OLED 黑色 松林",
             Setting::DayTheme => "薄荷 暖白 冰川蓝",
             Setting::AccentColor => "主题色 颜色 配色",
-            Setting::FontSize => "字号 缩放 字体",
+            Setting::Navigation => "启动页 首页 默认页",
+            Setting::FontSize => "字号 缩放 字体 标准 大 超大",
             Setting::CardWidth(_) => "自定义 密度 列数 布局 网格",
             Setting::Shortcuts => "快捷键 速查 键盘 键位 帮助",
             _ => "",
@@ -81,7 +85,7 @@ impl Hit {
             self.location(),
             self.page.title(),
             self.setting.title(),
-            self.setting.description(input)
+            self.setting.description(input, keyboard_navigation)
         )
         .to_lowercase();
         query.split_whitespace().all(|word| keys.contains(word))
@@ -124,10 +128,11 @@ impl Editor {
         let mut seen = std::collections::HashSet::new();
         let mut pages = Vec::new();
         for section in Section::ALL {
-            if section.tabs().is_empty() {
+            let tabs = self.section_tabs(section);
+            if tabs.is_empty() {
                 pages.push(Category::from(section.target(Default::default())));
             } else {
-                pages.extend(section.tabs().iter().copied().map(Category::from));
+                pages.extend(tabs.iter().copied().map(Category::from));
             }
         }
         let mut i = 0;
@@ -152,7 +157,10 @@ impl Editor {
                         group,
                         setting,
                     };
-                    if (q.is_empty() || hit.matches(&q, ctx.input)) && seen.insert(setting.id()) {
+                    if (q.is_empty()
+                        || hit.matches(&q, ctx.input, ctx.supports_keyboard_navigation()))
+                        && seen.insert(setting.id())
+                    {
                         hits.push(hit);
                     }
                 }
