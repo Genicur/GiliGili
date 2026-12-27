@@ -7,6 +7,7 @@ use crate::{
     tokens::{self, ControlContext, ControlLayout, ControlStyle},
 };
 use nsh_core::{TouchEvent, prelude::*};
+use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TabStyle {
@@ -64,6 +65,11 @@ impl TabItem {
         self.badge = Some(badge.into());
         self
     }
+}
+
+struct TabSelection {
+    selected: Reactive<Option<usize>>,
+    focused: Reactive<Option<usize>>,
 }
 
 type TabTouch = Stored<Box<dyn Fn(usize, &TouchEvent)>>;
@@ -145,6 +151,22 @@ impl ScrollableTabs {
                 None
             }
         };
+        let selection = stored(Rc::new(TabSelection {
+            selected: selected.into_reactive(),
+            focused: focused.into_reactive(),
+        }));
+        self.view_inner(ctx, items.into_reactive(), selection, Rc::new(on_select))
+    }
+
+    fn view_inner(
+        self,
+        ctx: Memo<impl ControlContext>,
+        items: Reactive<Vec<TabItem>>,
+        selection: Stored<Rc<TabSelection>>,
+        on_select: Rc<dyn Fn(usize)>,
+    ) -> View {
+        let selected = move || selection.get().selected.get();
+        let focused = move || selection.get().focused.get();
         let target = move || focused().or_else(selected).unwrap_or_default();
         effect(move || {
             self.scroll_to(
@@ -180,7 +202,8 @@ impl ScrollableTabs {
                         .gap(gap)
                         .px(px(if self.leading { 0. } else { tokens::space::XS }))
                         .child(dynamic(move || {
-                            let tabs = items();
+                            let tabs = items.get();
+                            let on_select = on_select.clone();
                             let sliding = layout == ControlLayout::Desktop;
                             let count = tabs.len().max(1) as f32;
                             self.items
@@ -224,7 +247,7 @@ impl ScrollableTabs {
                                         }))
                                 })
                                 .children(tabs.into_iter().enumerate().map(move |(index, item)| {
-                                    self.render_tab(ctx, index, item, selected, focused, on_select)
+                                    self.render_tab(ctx, index, item, selection, on_select.clone())
                                         .when(self.touch.is_some(), |tab| {
                                             tab.px(move || {
                                                 px(if ctx.get().tabs().fit_touch_tabs {
@@ -271,10 +294,11 @@ impl ScrollableTabs {
         ctx: Memo<impl ControlContext>,
         index: usize,
         item: TabItem,
-        selected: impl Fn() -> Option<usize> + Copy + 'static,
-        focused: impl Fn() -> Option<usize> + Copy + 'static,
-        on_select: impl Fn(usize) + Copy + 'static,
+        state: Stored<Rc<TabSelection>>,
+        on_select: Rc<dyn Fn(usize)>,
     ) -> View {
+        let selected = move || state.get().selected.get();
+        let focused = move || state.get().focused.get();
         let policy = ctx.get_untracked();
         let layout = policy.controls().layout;
         let is_selected = move || selected() == Some(index);
