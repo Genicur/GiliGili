@@ -96,7 +96,7 @@ pub fn batch_remove(id: &'static str, label: &'static str, palette: Palette, cx:
     Button::new(id).small().icon(IconName::Trash).label(label).custom(
         ButtonCustomVariant::new(cx)
             .foreground(danger.into())
-            .color(gpui_kit::transparent_black().into())
+            .color(gpui_kit::transparent_black())
             .hover(danger.opacity(0.14).into())
             .active(danger.opacity(0.20).into()),
     )
