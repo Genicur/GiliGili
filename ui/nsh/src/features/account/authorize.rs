@@ -80,7 +80,7 @@ impl Authorize {
     }
 }
 
-impl<C: Fn() + Copy + 'static> AccountPage<C> {
+impl AccountPage {
     pub(super) fn can_authorize_device(self) -> bool {
         !self.shell.tv && (self.shell.qr_scan || self.shell.clipboard)
     }

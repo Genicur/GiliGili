@@ -6,6 +6,7 @@ use login::Form;
 use std::{
     collections::HashMap,
     num::NonZeroU64,
+    rc::Rc,
     time::{Duration, Instant},
 };
 
@@ -133,10 +134,10 @@ impl AccountMode {
 }
 
 #[derive(Clone, Copy)]
-struct AccountPage<C: Fn() + Copy + 'static> {
+struct AccountPage {
     rail: PageRail,
     shell: Shell,
-    close: C,
+    close: Stored<Rc<dyn Fn()>>,
     from_prompt: Stored<bool>,
     owner: Owner,
     snapshot: Stored<Option<AccountSnapshot>>,
@@ -176,6 +177,16 @@ pub(super) fn scoped_page(
     login: bool,
     purpose: Option<Purpose>,
     close: impl Fn() + Copy + 'static,
+) -> impl IntoElement {
+    scoped_page_inner(shell, browser, login, purpose, stored(Rc::new(close)))
+}
+
+fn scoped_page_inner(
+    shell: Shell,
+    browser: Option<Browser>,
+    login: bool,
+    purpose: Option<Purpose>,
+    close: Stored<Rc<dyn Fn()>>,
 ) -> impl IntoElement {
     let purpose = if shell.tv { None } else { purpose };
     let mode = signal(AccountMode::Directory { remove: None });
@@ -457,7 +468,7 @@ fn message(error: &RequestError) -> String {
     }
 }
 
-impl<C: Fn() + Copy + 'static> AccountPage<C> {
+impl AccountPage {
     fn stop_qr(self) {
         self.foreground.replace(None);
         self.flow.with(|flow| {
@@ -491,7 +502,7 @@ impl<C: Fn() + Copy + 'static> AccountPage<C> {
                 self.form.close();
                 self.mode.set(AccountMode::Directory { remove: None });
                 if self.from_prompt.replace(false) {
-                    (self.close)();
+                    self.close.get()();
                     return;
                 }
                 self.message.set(String::new());
@@ -512,7 +523,7 @@ impl<C: Fn() + Copy + 'static> AccountPage<C> {
                     return;
                 }
                 self.stop_qr();
-                (self.close)();
+                self.close.get()();
             }
         }
     }
@@ -925,7 +936,7 @@ impl<C: Fn() + Copy + 'static> AccountPage<C> {
                     self.foreground.replace(None);
                     self.flow.replace(None);
                     if self.from_prompt.replace(false) && result.is_ok() {
-                        (self.close)();
+                        self.close.get()();
                         return;
                     }
                     self.message.set(match result {
