@@ -1218,9 +1218,7 @@ public final class VideoOverlay extends ViewGroup {
             setScaleX(item.horizontalScale);
             setScaleY(1f);
             setTranslationZ(1f + layerIndex * 0.001f);
-            setVisibility(VISIBLE);
-            requestLayout();
-            invalidate();
+            showBox();
             long estimate = (long) boxWidth * boxHeight * 4;
             if (isHardwareAccelerated() && boxWidth <= 2048 && boxHeight <= 512 && layerBytes + estimate <= LAYER_BUDGET) {
                 layerEstimate = estimate;
@@ -1253,8 +1251,18 @@ public final class VideoOverlay extends ViewGroup {
             boxHeight = Math.max(1, (int) Math.ceil(descent - ascent + (lines.length - 1) * advance + padding * 2));
             fill = color;
             outline = Color.luminance(color) < .12f ? Color.WHITE : Color.BLACK;
+            showBox();
+        }
+
+        private void measureBox() {
+            measure(MeasureSpec.makeMeasureSpec(boxWidth, MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(boxHeight, MeasureSpec.EXACTLY));
+        }
+
+        private void showBox() {
+            measureBox();
+            layout(0, 0, boxWidth, boxHeight);
             setVisibility(VISIBLE);
-            requestLayout();
             invalidate();
         }
 
@@ -1303,9 +1311,7 @@ public final class VideoOverlay extends ViewGroup {
     @Override protected void onMeasure(int widthSpec, int heightSpec) {
         setMeasuredDimension(MeasureSpec.getSize(widthSpec), MeasureSpec.getSize(heightSpec));
         for (int i = 0; i < getChildCount(); i++) {
-            Glyph glyph = (Glyph) getChildAt(i);
-            glyph.measure(MeasureSpec.makeMeasureSpec(glyph.boxWidth, MeasureSpec.EXACTLY),
-                    MeasureSpec.makeMeasureSpec(glyph.boxHeight, MeasureSpec.EXACTLY));
+            ((Glyph) getChildAt(i)).measureBox();
         }
     }
 
