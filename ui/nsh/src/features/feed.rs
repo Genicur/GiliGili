@@ -30,6 +30,8 @@ use navigation::Chrome;
 pub(super) use navigation::PageRail;
 mod playlist;
 mod relations;
+#[cfg(feature = "screenshots")]
+pub(crate) mod screenshots;
 pub(super) mod social;
 mod social_card;
 
@@ -776,6 +778,15 @@ pub(crate) fn page(shell: Shell) -> View {
     }
     b.history.listen(b);
     b.listen_for_shortcuts();
+    let root = view().size_full();
+    #[cfg(feature = "screenshots")]
+    let root = if let Some(route) = shell.screenshot_route.get() {
+        screenshots::open(root, b, &route)
+    } else {
+        b.fetch(Load::Open);
+        root
+    };
+    #[cfg(not(feature = "screenshots"))]
     b.fetch(Load::Open);
     effect(move || {
         let ctx = shell.policy();
@@ -943,9 +954,7 @@ pub(crate) fn page(shell: Shell) -> View {
     let opaque_covered = move || b.detail.is_open() || b.gallery.visible() || b.page_open();
     let ctx = shell.ui_ctx;
 
-    view()
-        .size_full()
-        .bg(tokens::BG)
+    root.bg(tokens::BG)
         .child(crate::theme::local::wallpaper())
         .child(
             view()

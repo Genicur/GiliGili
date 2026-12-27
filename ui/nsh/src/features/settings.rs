@@ -607,6 +607,29 @@ pub(super) fn page_for(
     } else if shell.policy_untracked().is_tablet() && shell.secure_storage {
         editor.select(Category::Accounts);
     }
+    let root = view().size_full();
+    #[cfg(feature = "screenshots")]
+    let root = if let Some(route) = shell.screenshot_route.get() {
+        let category = match route.as_str() {
+            "settings-account" if shell.secure_storage => Some(Category::Accounts),
+            "settings-appearance" => Some(Category::Appearance),
+            "settings-playback" => Some(Category::Playback),
+            "settings-danmaku" => Some(Category::Danmaku),
+            "settings-subtitles" => Some(Category::Subtitles),
+            "settings-content" => Some(Category::Content),
+            "settings-privacy" => Some(Category::Privacy),
+            "settings-keys" if shell.supports_keyboard_navigation() => Some(Category::Keys),
+            "settings-data" => Some(Category::Data),
+            _ => None,
+        };
+        if let Some(category) = category {
+            editor.select(category);
+        }
+        let valid = category == Some(editor.category.get_untracked());
+        super::feed::screenshots::report(root, move || if valid { "ready" } else { "error" })
+    } else {
+        root
+    };
     editor.observe_accounts();
     shell.on_key(move |key| {
         if lifecycle() != Lifecycle::Background && !editor.overlay_delegates_events() {
@@ -624,9 +647,7 @@ pub(super) fn page_for(
     editor.observe_messages();
     let ctx = shell.ui_ctx;
 
-    view()
-        .test_id("settings")
-        .size_full()
+    root.test_id("settings")
         .bg(tokens::BG)
         .child(crate::theme::local::wallpaper())
         .child(

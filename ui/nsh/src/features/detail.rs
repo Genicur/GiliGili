@@ -300,7 +300,9 @@ pub(super) fn page(
         }
     });
     let ctx = shell.ui_ctx;
-    crate::kit::transition::page(shell.ui_ctx)
+    #[cfg(feature = "screenshots")]
+    let captured = stored(None);
+    let page = crate::kit::transition::page(shell.ui_ctx)
         .absolute()
         .inset_0()
         .bg(tokens::BG)
@@ -312,9 +314,20 @@ pub(super) fn page(
                     follow: None,
                     watch_later: false,
                 });
-                Details::new(shell, data, nav, grid_link, browser, None, launch)
-                    .render()
-                    .into_element()
+                let details = Details::new(shell, data, nav, grid_link, browser, None, launch);
+                #[cfg(feature = "screenshots")]
+                if let Some(route) = shell.screenshot_route.get() {
+                    match route.as_str() {
+                        "comments" => {
+                            details.tab.set(Tab::Comments);
+                            details.discussion.show();
+                        }
+                        "description" => details.about_expanded.set(true),
+                        _ => {}
+                    }
+                    captured.replace(Some(details));
+                }
+                details.render().into_element()
             }),
             state => view()
                 .size_full()
@@ -339,7 +352,28 @@ pub(super) fn page(
                         .into_element(),
                 })
                 .into_element(),
-        }))
+        }));
+    #[cfg(feature = "screenshots")]
+    if let Some(route) = shell.screenshot_route.get() {
+        return feed::screenshots::report(page, move || {
+            if loading.with_untracked(|result| matches!(result, Some(Err(_)))) {
+                return "error";
+            }
+            let Some(details) = captured.get() else {
+                return "loading";
+            };
+            if route == "comments" {
+                if details.discussion.has_failed_untracked() {
+                    return "error";
+                }
+                if details.discussion.len() == 0 || details.tab.get_untracked() != Tab::Comments {
+                    return "loading";
+                }
+            }
+            details.player.screenshot_status()
+        });
+    }
+    page
 }
 
 impl Details {

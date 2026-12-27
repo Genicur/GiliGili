@@ -170,6 +170,32 @@ fn page(shell: Shell, scope: Scope, initial: String, sidebar: Option<PageRail>) 
         Some(rail) => panel.large_search(rail),
         None => panel.view(),
     };
+    #[cfg(feature = "screenshots")]
+    let surface = if shell.screenshot_route.get().as_deref() == Some("search") {
+        super::feed::screenshots::report(surface, move || {
+            let words = panel.words;
+            if words.loading.get_untracked()
+                || words
+                    .states
+                    .iter()
+                    .any(|s| s.get_untracked() == words::DirectoryState::Loading)
+            {
+                "loading"
+            } else if !panel.error.get_untracked().is_empty()
+                || !words.prompt.get_untracked().is_empty()
+                || words
+                    .states
+                    .iter()
+                    .any(|s| matches!(s.get_untracked(), words::DirectoryState::Message(_)))
+            {
+                "error"
+            } else {
+                "ready"
+            }
+        })
+    } else {
+        surface
+    };
     surface
         .test_id("search-box")
         .child(when(panel.confirm, move || {
