@@ -196,7 +196,7 @@ struct LibraryAccount {
 
 enum Contents {
     Guest,
-    Entries(Entries),
+    Entries(Box<Entries>),
 }
 
 enum Append {
@@ -255,7 +255,7 @@ struct Entries {
 impl Entries {
     const MAX_EMPTY_PAGES: usize = 3;
 
-    fn new(page: ListPage, removed: Vec<NonZeroU64>, preview: Option<LibraryList>) -> Self {
+    fn boxed(page: ListPage, removed: Vec<NonZeroU64>, preview: Option<LibraryList>) -> Box<Self> {
         let mut entries = Self {
             preview,
             merged: None,
@@ -271,7 +271,7 @@ impl Entries {
             removed,
         };
         entries.append(page);
-        entries
+        Box::new(entries)
     }
 
     fn play_from(&self, link: &app_core::links::VideoLink) -> Option<ui_core::playback::ListPlayback> {
@@ -726,7 +726,7 @@ impl LibraryView {
                                 }
                                 let removed = if current == previous { removed } else { Vec::new() };
                                 let mut entries =
-                                    Entries::new(page, removed, view.preview.then_some(list));
+                                    Entries::boxed(page, removed, view.preview.then_some(list));
                                 entries.merged = merged;
                                 entries.unavailable = unavailable;
                                 Contents::Entries(entries)
@@ -973,7 +973,7 @@ mod tests {
                     }));
                 }
                 view.contents = ContentsState::Ready {
-                    contents: Contents::Entries(Entries::new(page, vec![], Some(list))),
+                    contents: Contents::Entries(Entries::boxed(page, vec![], Some(list))),
                     revalidation: Revalidation::Fresh,
                 };
                 view
@@ -1058,7 +1058,7 @@ mod tests {
                     vec![HistoryCategory { kind: "archive".into(), name: "视频".into() }];
                 view.history_filter.source = HistorySource::All;
                 view.contents = ContentsState::Ready {
-                    contents: Contents::Entries(Entries::new(page(1..=2, 0), vec![], None)),
+                    contents: Contents::Entries(Entries::boxed(page(1..=2, 0), vec![], None)),
                     revalidation: Revalidation::Fresh,
                 };
                 view.set_selection_mode(true, cx);
@@ -1132,7 +1132,7 @@ mod tests {
                     item.target = Some(target.clone());
                     item.progress = progress;
                     view.contents = ContentsState::Ready {
-                        contents: Contents::Entries(Entries::new(
+                        contents: Contents::Entries(Entries::boxed(
                             page,
                             vec![],
                             view.preview.then_some(list),
@@ -1179,7 +1179,7 @@ mod tests {
                     let mut page = page(1..=4, 0);
                     page.items[2].queueable = false;
                     view.contents = ContentsState::Ready {
-                        contents: Contents::Entries(Entries::new(
+                        contents: Contents::Entries(Entries::boxed(
                             page,
                             vec![],
                             view.preview.then_some(list),
@@ -1245,7 +1245,7 @@ mod tests {
                         }));
                     }
                     view.contents = ContentsState::Ready {
-                        contents: Contents::Entries(Entries::new(page, vec![], Some(list))),
+                        contents: Contents::Entries(Entries::boxed(page, vec![], Some(list))),
                         revalidation: Revalidation::Fresh,
                     };
                     view
@@ -1314,7 +1314,7 @@ mod tests {
             page.items[0].progress = Some(Progress::Completed);
             page
         };
-        let mut entries = Entries::new(completed(1), vec![], None);
+        let mut entries = Entries::boxed(completed(1), vec![], None);
         let selection = Selection {
             keys: entries.completed.clone(),
             preset: Some(SelectionPreset::Completed),
@@ -1361,7 +1361,7 @@ mod tests {
                         });
                     }
                     view.contents = ContentsState::Ready {
-                        contents: Contents::Entries(Entries::new(page, vec![], None)),
+                        contents: Contents::Entries(Entries::boxed(page, vec![], None)),
                         revalidation: Revalidation::Fresh,
                     };
                     view
@@ -1472,7 +1472,7 @@ mod tests {
 
     #[test]
     fn watch_later_preview_keeps_full_pages_and_skips_overlap_and_unavailable_items() {
-        let mut entries = Entries::new(page(1..=20, 2), vec![], Some(LibraryList::WatchLater));
+        let mut entries = Entries::boxed(page(1..=20, 2), vec![], Some(LibraryList::WatchLater));
         let mut more = page(20..=40, 0);
         more.items[1].target = None;
         entries.append(more);
@@ -1500,7 +1500,7 @@ mod tests {
             page
         };
         let mut entries =
-            Entries::new(history(1, Progress::Completed), vec![], Some(LibraryList::History));
+            Entries::boxed(history(1, Progress::Completed), vec![], Some(LibraryList::History));
         assert!(entries.prefetch());
         entries.append(history(2, Progress::Completed));
         assert!(entries.prefetch());
