@@ -48,6 +48,10 @@ pub fn icon(
     size: f32,
     tint: impl Fn() -> Rgba + 'static,
 ) -> impl IntoElement {
+    icon_inner(source, size, tint.into_reactive())
+}
+
+fn icon_inner(source: &'static str, size: f32, tint: Reactive<AdaptiveColor>) -> impl IntoElement {
     svg(ImageSrc::svg_markup(source))
         .size(px(size))
         .flex_none()
