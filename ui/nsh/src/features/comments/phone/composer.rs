@@ -1082,6 +1082,11 @@ impl Discussion {
         root: Option<NonZeroU64>,
         login: impl Fn() + Copy + 'static,
     ) -> View {
+        self.composer_inner(root, stored(Rc::new(login)))
+    }
+
+    fn composer_inner(self, root: Option<NonZeroU64>, login: Stored<Rc<dyn Fn()>>) -> View {
+        let login = move || login.get()();
         let draft = self.phone.draft(root.is_some());
         let send = move |s: &str| {
             let pictures = draft.pictures.get_untracked();
