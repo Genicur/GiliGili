@@ -941,6 +941,21 @@ impl CommentsView {
         cx.notify();
     }
 
+    #[cfg(feature = "screenshots")]
+    pub fn sample_posted_comment(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(mut row) = self.page.page().and_then(|p| p.items.first()).cloned() else {
+            return false;
+        };
+        row.id = std::num::NonZeroU64::new(90001).unwrap();
+        row.author.id = std::num::NonZeroU64::new(72001);
+        row.author.name = "海岸观测员".into();
+        row.message = "谢谢分享，已经把这段旅行路线收藏好了！".into();
+        row.author.avatar = None;
+        let visible = self.show_sent_comment(row, cx);
+        cx.notify();
+        visible
+    }
+
     fn show_sent_comment(&mut self, row: Comment, cx: &mut Context<Self>) -> bool {
         let id = row.id;
         if let Some(root) = row.root {

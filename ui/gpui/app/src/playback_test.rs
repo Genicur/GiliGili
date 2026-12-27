@@ -1,4 +1,6 @@
 mod journey;
+#[cfg(all(target_os = "macos", feature = "screenshots"))]
+mod screenshots;
 pub(crate) use journey::track_cover;
 use std::{
     io,
@@ -19,6 +21,8 @@ pub enum Input {
     Tray(PathBuf),
     Journey(PathBuf, PathBuf),
     Online(Bvid),
+    #[cfg(all(target_os = "macos", feature = "screenshots"))]
+    Screenshots(PathBuf, String),
 }
 
 async fn measure(
@@ -28,6 +32,8 @@ async fn measure(
     report: impl Fn(Sample) -> bool,
 ) -> gpui_kit::Result<()> {
     match input {
+        #[cfg(all(target_os = "macos", feature = "screenshots"))]
+        Input::Screenshots(root, group) => return screenshots::run(main, root, &group, cx).await,
         Input::Journey(first, second) => return journey::run(main, first, second, cx).await,
         #[cfg(target_os = "linux")]
         Input::Tray(path) => return check_tray(&main, path, cx).await,
@@ -65,6 +71,34 @@ async fn measure(
         })?,
     }
     let detail = current(&main, cx)?;
+    if std::env::var_os("PROBE_EP").is_some() {
+        for (i, action) in ["","cmd-]","cmd-[","next","p","end"].into_iter().enumerate() {
+            eprintln!("ACTION {action}");
+            match action {
+                "" => {},
+                "end" => detail.update(cx, |view,cx| view.probe_end(cx))?,
+                "next" => key("cmd-]",cx)?,
+                _ => key(action,cx)?,
+            }
+            let start = Instant::now();
+            let mut state = String::new();
+            while start.elapsed() < Duration::from_millis(if i==0 {3700} else if i==5 {6000} else {2300}) {
+                draw_frame(cx).await?;
+                let current = detail.read_with(cx, |view,_|view.probe_episode())?;
+                let prefix = current.split(", ").take(6).collect::<String>();
+                if state != prefix {eprintln!("{current}");state=prefix;}
+            }
+            eprintln!("after {:?}",detail.read_with(cx,|v,_|v.probe_episode())?);
+            if i==2 {
+                let bounds = detail.update_in(cx, |v,w,cx|v.sample_controls(w,cx).timeline)?;
+                eprintln!("timeline {bounds:?}");
+                cx.update(|w,cx| w.dispatch_event(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent{position:bounds.center(),..Default::default()}),cx))?;
+                for _ in 0..8 {draw_frame(cx).await?;}
+                cx.update(|w,_| w.render_to_image())??.save("/tmp/gili-ep.koyYyc1S/screen.png")?;
+            }
+        }
+        return Ok(());
+    }
     let mut passed = true;
     for step in [Step::Open, Step::Forward, Step::Backward, Step::Refresh] {
         if !matches!(step, Step::Open) {
@@ -93,6 +127,8 @@ pub fn run(
 ) {
     let backend = move |_: app_core::Application| backend;
     let background = match &input {
+        #[cfg(all(target_os = "macos", feature = "screenshots"))]
+        Input::Screenshots(_, group) if matches!(group.as_str(), "media" | "room") => false,
         Input::Tray(_) => false,
         Input::Journey(..) => !cfg!(target_os = "macos"),
         Input::Controls(_) => std::env::var_os("GILIGILI_PLAYBACK_TOUCH").is_none(),

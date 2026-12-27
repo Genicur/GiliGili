@@ -72,6 +72,14 @@ pub struct ControlSample {
 }
 
 impl DetailView {
+    pub fn sampled_comment_view(&self) -> Option<gpui_kit::Entity<ui_comments::CommentsView>> {
+        self.comments.clone()
+    }
+
+    pub fn sampled_comments(&self, cx: &gpui_kit::App) -> Option<gpui_kit::ScrollHandle> {
+        self.video_comment_count(cx).map(|_| self.scroll.clone())
+    }
+
     pub fn sampled_episodes(&self) -> gpui_kit::ScrollHandle {
         self.episode_scroll_handle()
     }
@@ -151,6 +159,19 @@ impl DetailView {
         Ok(())
     }
 
+    pub fn sample_pip(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui_kit::AnyWindowHandle> {
+        if !self.player_window.in_pip() {
+            self.enter_pip(window, cx);
+        }
+        self.player_window
+            .video_window(window, self.surface)
+            .filter(|h| *h != window.window_handle())
+    }
+
     pub fn sampled_video(&self) -> Option<&app_core::links::VideoId> {
         self.mode.video_link().map(|link| &link.id)
     }
@@ -182,5 +203,15 @@ impl DetailView {
             return Ok(self.probe.take());
         }
         Ok(None)
+    }
+}
+
+impl DetailView {
+    pub fn probe_episode(&self) -> String {
+        format!("{} {:?} {:?} {} {:?} {:?}", self.playback_title(), self.mode.season().map(|s|(s.queue.current_index(),s.episode().id, s.queue.order())),self.next_episode_preview(),self.queue_summary(),self.player_window.in_pip(),self.sample_status().map(|s| (s.phase==Phase::Playing,s.position,s.duration)))
+    }
+    pub fn probe_end(&mut self, cx: &mut Context<Self>) {
+        let d = self.sample_status().unwrap().duration;
+        self.seek_relative(d - self.sample_status().unwrap().position - 1.3, cx);
     }
 }

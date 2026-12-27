@@ -106,7 +106,7 @@ struct SearchKey {
 }
 
 #[cfg(feature = "playback-test")]
-type FetchSearch = dyn Fn(&str) -> ui_core::network::ReadTask<Result<SearchPage, RequestError>>;
+type FetchSearch = dyn Fn(&str, Category) -> ui_core::network::ReadTask<Result<SearchPage, RequestError>>;
 
 #[cfg(feature = "playback-test")]
 pub struct SearchFixture(pub Box<FetchSearch>);
@@ -243,7 +243,7 @@ impl Results {
     ) -> ui_core::network::ReadTask<Result<SearchPage, RequestError>> {
         #[cfg(feature = "playback-test")]
         if let Some(fixture) = cx.try_global::<SearchFixture>() {
-            return (fixture.0)(&self.key.keyword);
+            return (fixture.0)(&self.key.keyword, category);
         }
         let api = ui_core::services::application(cx);
         let SearchKey { keyword, account, .. } = self.key.clone();
