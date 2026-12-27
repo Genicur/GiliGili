@@ -21,7 +21,6 @@ resvg.workspace = true
 smallvec.workspace = true
 ui-core.workspace = true
 ui-kit.workspace = true
-ui-model.workspace = true
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }

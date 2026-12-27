@@ -205,24 +205,3 @@ impl DetailView {
         Ok(None)
     }
 }
-
-impl DetailView {
-    pub fn probe_episode(&self) -> String {
-        format!(
-            "{} {:?} {:?} {} {:?} {:?}",
-            self.playback_title(),
-            self.mode
-                .season()
-                .map(|s| (s.queue.current_index(), s.episode().id, s.queue.order())),
-            self.next_episode_preview(),
-            self.queue_summary(),
-            self.player_window.in_pip(),
-            self.sample_status()
-                .map(|s| (s.phase == Phase::Playing, s.position, s.duration))
-        )
-    }
-    pub fn probe_end(&mut self, cx: &mut Context<Self>) {
-        let d = self.sample_status().unwrap().duration;
-        self.seek_relative(d - self.sample_status().unwrap().position - 1.3, cx);
-    }
-}

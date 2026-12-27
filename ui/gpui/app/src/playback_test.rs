@@ -71,56 +71,6 @@ async fn measure(
         })?,
     }
     let detail = current(&main, cx)?;
-    if std::env::var_os("PROBE_EP").is_some() {
-        for (i, action) in ["", "cmd-]", "cmd-[", "next", "p", "end"].into_iter().enumerate() {
-            eprintln!("ACTION {action}");
-            match action {
-                "" => {}
-                "end" => detail.update(cx, |view, cx| view.probe_end(cx))?,
-                "next" => key("cmd-]", cx)?,
-                _ => key(action, cx)?,
-            }
-            let start = Instant::now();
-            let mut state = String::new();
-            while start.elapsed()
-                < Duration::from_millis(if i == 0 {
-                    3700
-                } else if i == 5 {
-                    6000
-                } else {
-                    2300
-                })
-            {
-                draw_frame(cx).await?;
-                let current = detail.read_with(cx, |view, _| view.probe_episode())?;
-                let prefix = current.split(", ").take(6).collect::<String>();
-                if state != prefix {
-                    eprintln!("{current}");
-                    state = prefix;
-                }
-            }
-            eprintln!("after {:?}", detail.read_with(cx, |v, _| v.probe_episode())?);
-            if i == 2 {
-                let bounds = detail.update_in(cx, |v, w, cx| v.sample_controls(w, cx).timeline)?;
-                eprintln!("timeline {bounds:?}");
-                cx.update(|w, cx| {
-                    w.dispatch_event(
-                        gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
-                            position: bounds.center(),
-                            ..Default::default()
-                        }),
-                        cx,
-                    )
-                })?;
-                for _ in 0..8 {
-                    draw_frame(cx).await?;
-                }
-                cx.update(|w, _| w.render_to_image())??
-                    .save("/tmp/gili-ep.koyYyc1S/screen.png")?;
-            }
-        }
-        return Ok(());
-    }
     let mut passed = true;
     for step in [Step::Open, Step::Forward, Step::Backward, Step::Refresh] {
         if !matches!(step, Step::Open) {

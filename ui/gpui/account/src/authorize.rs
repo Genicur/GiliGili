@@ -23,9 +23,8 @@ use gpui_kit::{
     prelude::*,
     px, rgb,
 };
-use ui_core::services::application;
+use ui_core::{qr, services::application};
 use ui_kit::ui::{self, DialogSize, Palette};
-use ui_model::qr;
 
 use super::{SavedAccounts, button, muted};
 

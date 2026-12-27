@@ -8949,7 +8949,6 @@ dependencies = [
  "smallvec",
  "ui-core",
  "ui-kit",
- "ui-model",
 ]
 
 [[package]]
