@@ -888,6 +888,18 @@ public final class VideoOverlay extends ViewGroup {
         tick(System.nanoTime());
     }
 
+    private boolean sameComments(Plan plan, long now) {
+        if (plan.cues.length != 0 || (plan.advanced != null && plan.advanced.length != 0)) return false;
+        if (cursor > 0 && plan.comments[cursor - 1].start > now) return false;
+        int active = 0;
+        for (int i = lowerBound(plan.comments, Math.max(0, now - plan.maxDuration)); i < cursor; i++) {
+            if (plan.comments[i].end <= now) continue;
+            if (active >= visible.size() || visible.get(active).index != i) return false;
+            active++;
+        }
+        return active == visible.size();
+    }
+
     private void tick(long frameNs) {
         if (!ready || released) return;
         stopScheduling();
@@ -895,7 +907,11 @@ public final class VideoOverlay extends ViewGroup {
         if (!drawable(plan)) { clearVisible(); rebuild = true; return; }
         ticks++;
         long now = Math.max(0, player.getCurrentPosition());
-        if (lastPosition > now || (lastPosition >= 0 && now - lastPosition > 1000)) rebuild = true;
+        if (lastPosition > now && !rebuild) {
+            motion.reset();
+            rebuild = !sameComments(plan, now);
+        }
+        if (lastPosition >= 0 && now - lastPosition > 1000) rebuild = true;
         if (rebuild) {
             clearVisible();
             cursor = lowerBound(plan.comments, Math.max(0, now - plan.maxDuration));

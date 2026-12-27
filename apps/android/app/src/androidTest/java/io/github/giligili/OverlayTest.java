@@ -79,12 +79,15 @@ public final class OverlayTest {
                 require(overlay.metrics().textRecordings() == recorded, "translation must reuse recorded text");
                 clock.play(false);
                 require(!overlay.metrics().frameScheduled() && !overlay.metrics().boundaryScheduled(), "pause cancels callbacks");
+                clock.position -= 30;
+                clock.notifyEvent(Player.EVENT_PLAYBACK_STATE_CHANGED);
                 return null;
             });
             long frozen = main(runner, () -> overlay.metrics().clockUpdates());
             SystemClock.sleep(100);
             require(main(runner, () -> overlay.metrics().clockUpdates()) == frozen, "paused clock must stay idle");
             main(runner, () -> {
+                require(overlay.metrics().textRecordings() == recorded, "clock correction must reuse the active glyph");
                 clock.seek(20_000);
                 require(overlay.metrics().activeComments() == 0 && overlay.metrics().estimatedLayerBytes() == 0, "seek beyond comment retires layer");
                 clock.seek(1000);
