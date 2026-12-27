@@ -238,10 +238,12 @@ impl PlaybackHistory for HistoryStore {
         let mut query = self.connection.prepare(
             "SELECT a.recency, a.bvid, a.part, a.position_ms, a.watched_at_ms,
                     coalesce(m.title,a.bvid), m.cover_url, m.author_mid,
-                    coalesce(m.author_name,''), m.duration_secs
+                    coalesce(m.author_name,''), m.duration_secs, s.episode
              FROM playback_activity a LEFT JOIN media_metadata m USING(bvid,part)
+             LEFT JOIN season_metadata s ON s.bvid=a.bvid AND s.cid=a.cid
              WHERE account_uid=?1 AND a.recency < ?2
-               AND (?3='' OR a.part=?5 OR instr(lower(a.bvid),lower(?3)) OR instr(lower(m.title),lower(?3))
+               AND (?3='' OR (s.episode IS NULL AND a.part=?5) OR instr(lower(a.bvid),lower(?3))
+                    OR instr(lower(m.title),lower(?3))
                     OR instr(lower(m.author_name),lower(?3)))
              ORDER BY a.recency DESC LIMIT ?4",
         )?;
@@ -268,6 +270,22 @@ impl PlaybackHistory for HistoryStore {
                 WatchProgress::At(d) => Progress::Elapsed(d),
                 WatchProgress::Completed => Progress::Completed,
             };
+            let key = HistoryKey { business: bvid.as_str().into(), kid };
+            let episode = row.get::<_, Option<NonZeroU64>>(10)?;
+            let target = match episode {
+                Some(id) => {
+                    let link = app_core::pgc::SeasonLink::Episode(id);
+                    let mut url = url::Url::parse(&link.address())?;
+                    url.query_pairs_mut()
+                        .append_pair("start_progress", &progress.start().as_millis().to_string());
+                    LinkTarget::Page(url)
+                }
+                None => LinkTarget::Video(VideoLink {
+                    id: VideoId::Bv(bvid),
+                    part: Some(part),
+                    start: Some(progress.start()),
+                }),
+            };
             items.push(ListItem {
                 title: row.get(5)?,
                 subtitle: row.get(8)?,
@@ -276,13 +294,9 @@ impl PlaybackHistory for HistoryStore {
                 duration: row.get::<_, Option<u64>>(9)?.map(Duration::from_secs),
                 viewed_at: row.get::<_, Option<i64>>(4)?.and_then(DateTime::from_timestamp_millis),
                 progress: Some(progress),
-                key: Some(ListKey::History(HistoryKey { business: bvid.as_str().into(), kid })),
-                target: Some(LinkTarget::Video(VideoLink {
-                    id: VideoId::Bv(bvid),
-                    part: Some(part),
-                    start: Some(progress.start()),
-                })),
-                queueable: true,
+                key: Some(ListKey::History(key)),
+                target: Some(target),
+                queueable: episode.is_none(),
             });
         }
         Ok(ListPage { items, next, categories: None })

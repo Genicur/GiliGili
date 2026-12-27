@@ -285,12 +285,16 @@ impl DetailView {
         let PlaybackMode::Season { link, playback } = &self.mode else {
             return;
         };
-        let Some(detail) = playback.episode().detail(&playback.work) else {
+        let Some(mut detail) = playback.episode().detail(&playback.work) else {
             self.detail =
                 Load::Failed(RequestError::Unavailable("哔哩哔哩未提供此分集的视频编号。".into()));
             cx.notify();
             return;
         };
+        if !playback.is_course() {
+            detail.title =
+                ui_core::playlist::title_with_suffix(&playback.work.title, Some(&detail.title));
+        }
         self.card = None;
         self.opening_cover = detail.cover.as_deref().and_then(|url| ui::decoded_poster(url, cx));
         self.detail = Load::Ready(ReadyVideo::new(detail, link, self.restart_is_private(), cx));
