@@ -213,6 +213,8 @@ impl From<Shell> for kit::InputContext {
     }
 }
 
+type Load<T> = Box<dyn FnOnce(&app_core::Application) -> Result<T, RequestError> + Send>;
+
 impl Shell {
     fn policy(self) -> policy::UiContext {
         self.ui_ctx.get()
@@ -439,6 +441,16 @@ impl Shell {
         priority: Priority,
         load: impl FnOnce(&app_core::Application) -> Result<T, RequestError> + Send + 'static,
         done: impl FnOnce(Result<T, RequestError>) + 'static,
+    ) {
+        self.load_inner(task, priority, Box::new(load), Box::new(done));
+    }
+
+    fn load_inner<T: Send + 'static>(
+        self,
+        task: Task,
+        priority: Priority,
+        load: Load<T>,
+        done: Box<dyn FnOnce(Result<T, RequestError>)>,
     ) {
         let client = self.client.get();
         task.start(async move {
