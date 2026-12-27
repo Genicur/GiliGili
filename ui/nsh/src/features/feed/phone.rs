@@ -158,36 +158,138 @@ impl Browser {
                 move || !social && (live() || private()),
                 move || {
                     view()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(tokens::space::MD))
-                        .px(px(tokens::space::SM))
-                        .pb(px(tokens::space::XS))
-                        .child(when(live, move || {
-                            crate::kit::controls::pill_button(
-                                ctx,
-                                Some(FILTER),
-                                move || match self.route.get() {
-                                    Browse::Live(
-                                        mobile_client::live::Browse::Area { .. },
-                                        name,
-                                    ) => name.chars().take(10).collect::<String>(),
-                                    _ => "直播分区".to_owned(),
-                                },
-                                move || self.focused(Focus::Tool(AREAS_TOOL)),
-                                || false,
-                                move || {
-                                    self.shell.note_touch_input();
-                                    self.select_tool(AREAS_TOOL);
-                                },
-                            )
-                            .test_id("areas-open")
-                        }))
-                        .child(when(private, move || {
-                            text(move || self.shell.preferences.with(|p| p.history_mode.label()))
-                                .text_color(tokens::status::WARNING)
-                                .text_size(px(13.))
-                        }))
+                        .w_full()
+                        .h(move || {
+                            px(if !live() {
+                                28.
+                            } else if ctx.get().window == crate::policy::WindowClass::ShortWide {
+                                40.
+                            } else {
+                                44.
+                            })
+                        })
+                        .child(
+                            scroll()
+                                .horizontal()
+                                .scrollbar(false)
+                                .w_full()
+                                .h_full()
+                                .child(
+                                    view()
+                                        .h_full()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(tokens::space::SM))
+                                        .px(px(tokens::space::SM))
+                                        .child(when(live, move || {
+                                            let is_area = move || {
+                                                matches!(
+                                                    self.route.get(),
+                                                    Browse::Live(
+                                                        mobile_client::live::Browse::Area { .. }
+                                                            | mobile_client::live::Browse::All,
+                                                        _
+                                                    )
+                                                )
+                                            };
+                                            let area_focused =
+                                                move || self.focused(Focus::Filter(2));
+                                            view()
+                                                .flex_row()
+                                                .flex_none()
+                                                .items_center()
+                                                .gap(px(tokens::space::SM))
+                                                .child(
+                                                    crate::kit::SegmentedControl::new()
+                                                        .compact(true)
+                                                        .view(
+                                                            ctx,
+                                                            vec![
+                                                                crate::kit::SegmentedItem::new(
+                                                                    "关注",
+                                                                )
+                                                                .with_test_id("live-tab-following"),
+                                                                crate::kit::SegmentedItem::new(
+                                                                    "热门",
+                                                                )
+                                                                .with_test_id("live-tab-hot"),
+                                                            ],
+                                                            move || match self.route.get() {
+                                                                Browse::Live(
+                                                                    mobile_client::live::Browse::Following,
+                                                                    _,
+                                                                ) => Some(0),
+                                                                Browse::Live(
+                                                                    mobile_client::live::Browse::Hot,
+                                                                    _,
+                                                                ) => Some(1),
+                                                                _ => None,
+                                                            },
+                                                            move |index| {
+                                                                self.focused(Focus::Filter(index))
+                                                            },
+                                                            || true,
+                                                            move |index| {
+                                                                self.shell.note_touch_input();
+                                                                channels::select_tab(self, index);
+                                                            },
+                                                        )
+                                                        .h(move || px(32.))
+                                                        .test_id("live-tab-segment"),
+                                                )
+                                                .child(
+                                                    crate::kit::controls::button(
+                                                        ctx,
+                                                        Some(FILTER),
+                                                        move || match self.route.get() {
+                                                            Browse::Live(
+                                                                mobile_client::live::Browse::Area {
+                                                                    ..
+                                                                },
+                                                                name,
+                                                            ) => name
+                                                                .chars()
+                                                                .take(10)
+                                                                .collect::<String>(),
+                                                            _ => "直播分区".to_owned(),
+                                                        },
+                                                        crate::kit::controls::ButtonVariant::Quiet,
+                                                        area_focused,
+                                                        is_area,
+                                                        || true,
+                                                        move || {
+                                                            self.shell.note_touch_input();
+                                                            channels::select_tab(self, 2);
+                                                        },
+                                                    )
+                                                    .px(px(tokens::space::SM))
+                                                    .gap(px(tokens::space::XS))
+                                                    .child(icon(CHEVRON_DOWN, 13., move || {
+                                                        if is_area()
+                                                            || crate::kit::focus::shows_focus(
+                                                                ctx.get(),
+                                                                area_focused(),
+                                                            )
+                                                        {
+                                                            tokens::ACCENT.rgba()
+                                                        } else {
+                                                            tokens::MUTED.rgba()
+                                                        }
+                                                    }))
+                                                    .test_id("areas-open"),
+                                                )
+                                        }))
+                                        .child(when(private, move || {
+                                            text(move || {
+                                                self.shell
+                                                    .preferences
+                                                    .with(|p| p.history_mode.label())
+                                            })
+                                            .text_color(tokens::status::WARNING)
+                                            .text_size(px(13.))
+                                        })),
+                                ),
+                        )
                 },
             ))
     }

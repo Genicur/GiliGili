@@ -22,6 +22,7 @@ pub(crate) struct Choice {
     pub label: String,
     pub detail: String,
     pub selected: bool,
+    pub submenu: bool,
     checked: Option<bool>,
 }
 
@@ -31,8 +32,14 @@ impl Choice {
             label: label.into(),
             detail: detail.into(),
             selected,
+            submenu: false,
             checked: None,
         }
+    }
+
+    pub fn submenu(mut self, submenu: bool) -> Self {
+        self.submenu = submenu;
+        self
     }
 
     pub fn toggle(label: impl Into<String>, checked: bool) -> Self {
@@ -171,18 +178,22 @@ impl Picker {
                 },
             )
             .otherwise(move || {
-                option_row(
-                    ctx,
-                    None,
-                    move || row().map_or_else(String::new, |item| item.label),
-                    move || row().map_or_else(String::new, |item| item.detail),
-                    focused,
-                    selected,
-                    false,
-                    || true,
-                    press,
-                )
-                .h(move || px(ctx.get().sheet_row_height()))
+                let submenu = move || row().is_some_and(|item| item.submenu);
+                let build = move |has_submenu: bool| {
+                    option_row(
+                        ctx,
+                        None,
+                        move || row().map_or_else(String::new, |item| item.label),
+                        move || row().map_or_else(String::new, |item| item.detail),
+                        focused,
+                        selected,
+                        has_submenu,
+                        || true,
+                        press,
+                    )
+                    .h(move || px(ctx.get().sheet_row_height()))
+                };
+                when(submenu, move || build(true)).otherwise(move || build(false))
             })
         })
         .element_ref(&self.list)
@@ -499,7 +510,8 @@ mod tests {
             picker.set(
                 "目录",
                 vec![
-                    Choice::new("排序", format!("排序 {}", chosen.get_untracked()), false),
+                    Choice::new("排序", format!("排序 {}", chosen.get_untracked()), false)
+                        .submenu(true),
                     Choice::new("完成", "", true),
                 ],
                 Some(0),

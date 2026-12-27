@@ -49,11 +49,21 @@ pub(super) fn controls(route: &Browse) -> Option<(usize, usize)> {
     }
 }
 
+fn phone_live_index(section: LiveSection) -> usize {
+    match section {
+        LiveSection::Following => 0,
+        LiveSection::Hot => 1,
+        LiveSection::All | LiveSection::Area { .. } => 2,
+    }
+}
+
 pub(super) fn focus_range(b: Browser, route: &Browse) -> Option<(usize, usize)> {
-    if let Browse::Live(section, _) = route
-        && b.shell.policy_untracked().is_tablet()
-    {
-        return Some((section.tab() as usize, LiveTab::TABS.len() - 1));
+    if let Browse::Live(section, _) = route {
+        return Some(if b.shell.family == UiFamily::LargeScreen {
+            (section.tab() as usize, LiveTab::TABS.len() - 1)
+        } else {
+            (phone_live_index(*section), 2)
+        });
     }
     let (active, last) = controls(route)?;
     if b.shell.family == UiFamily::LargeScreen
@@ -257,6 +267,15 @@ pub(super) fn live_route(b: Browser, tab: LiveTab) -> Browse {
 pub(super) fn select_tab(b: Browser, index: usize) {
     let route = b.route.get_untracked();
     if let Browse::Live(section, _) = route {
+        if b.shell.family == UiFamily::Phone {
+            match index {
+                0 => b.go(Browse::Live(LiveSection::Following, "关注".into())),
+                1 => b.go(Browse::Live(LiveSection::Hot, "热门".into())),
+                2 => b.sheet.set(Some(Sheet::Areas)),
+                _ => {}
+            }
+            return;
+        }
         if let Some(&(tab, _)) = LiveTab::TABS.get(index)
             && tab != section.tab()
         {

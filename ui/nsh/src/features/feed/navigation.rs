@@ -481,12 +481,16 @@ impl Browser {
             }
             Primary::Search => self.search.set(true),
             Primary::History => self.go(Browse::History(String::new())),
-            Primary::Live if self.shell.policy_untracked().is_tablet() => {
+            Primary::Live if self.shell.family == UiFamily::LargeScreen => {
                 if !matches!(self.route.get_untracked(), Browse::Live(..)) {
-                    let tab = self
-                        .shell
-                        .preferences
-                        .with_untracked(|p| p.navigation.live_start)
+                    let tablet = self.shell.policy_untracked().is_tablet();
+                    let tab = tablet
+                        .then(|| {
+                            self.shell
+                                .preferences
+                                .with_untracked(|p| p.navigation.live_start)
+                        })
+                        .flatten()
                         .or_else(|| {
                             self.previous.with(|stack| {
                                 stack.iter().find_map(|page| match page.grid.route {
@@ -495,12 +499,13 @@ impl Browser {
                                 })
                             })
                         })
-                        .unwrap_or_default();
+                        .unwrap_or(if tablet {
+                            ui_model::navigation::LiveTab::default()
+                        } else {
+                            ui_model::navigation::LiveTab::Hot
+                        });
                     self.go(channels::live_route(self, tab));
                 }
-            }
-            Primary::Live if matches!(self.route.get_untracked(), Browse::Live(..)) => {
-                self.sheet.set(Some(Sheet::Areas))
             }
             Primary::Live => self.go(Browse::Live(
                 mobile_client::live::Browse::Hot,

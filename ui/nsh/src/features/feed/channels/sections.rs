@@ -118,6 +118,12 @@ impl Sections {
         self.version.update(|n| *n += 1);
     }
 
+    #[cfg(test)]
+    pub(in crate::features::feed) fn set_test_areas(self, areas: Vec<LiveArea>) {
+        self.areas.replace(areas);
+        self.version.update(|n| *n += 1);
+    }
+
     pub(in crate::features::feed) async fn schedule(
         self,
         client: &Client,

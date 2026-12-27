@@ -15,6 +15,8 @@ mod large_screen;
 mod library;
 #[cfg(test)]
 mod listen_test;
+#[cfg(test)]
+mod live_test;
 mod mine;
 mod navigation;
 mod notifications;
@@ -52,7 +54,6 @@ use crate::{
 const MAX_CARDS: usize = 4096;
 const LIVE_TOOL: usize = Home::ALL.len();
 const SEARCH_TOOL: usize = LIVE_TOOL + 1;
-const AREAS_TOOL: usize = SEARCH_TOOL + 5;
 const REFRESH_TOOL: usize = SEARCH_TOOL + 1;
 const FORWARD_TOOL: usize = SEARCH_TOOL + 6;
 const GLOBAL_TOOL: usize = SEARCH_TOOL + 7;
@@ -1165,7 +1166,7 @@ impl Browser {
             let route = match route {
                 Browse::Live(section, _)
                     if !append
-                        && self.shell.policy_untracked().is_tablet()
+                        && self.shell.family == UiFamily::LargeScreen
                         && section.tab() == ui_model::navigation::LiveTab::Area =>
                 {
                     self.sections
@@ -1879,17 +1880,11 @@ impl Browser {
                 }
             }
             LIVE_TOOL => self.home(Tab::Live),
-            AREAS_TOOL => self.sheet.set(Some(Sheet::Areas)),
             SEARCH_TOOL
-                if self.shell.family == UiFamily::LargeScreen
+                if self.shell.policy_untracked().is_tablet()
                     && matches!(self.route.get_untracked(), Browse::Live(..)) =>
             {
-                self.sheet
-                    .set(Some(if self.shell.policy_untracked().is_tablet() {
-                        Sheet::Find
-                    } else {
-                        Sheet::Areas
-                    }))
+                self.sheet.set(Some(Sheet::Find))
             }
             SEARCH_TOOL
                 if self.route.with_untracked(|r| {
@@ -1923,11 +1918,8 @@ impl Browser {
         }
     }
 
-    fn home_tools(self, nav: &Chrome, route: &Browse) -> Vec<usize> {
+    fn home_tools(self, nav: &Chrome) -> Vec<usize> {
         let mut list: Vec<usize> = nav.tabs.iter().copied().map(navigation::tool).collect();
-        if matches!(route, Browse::Live(..)) {
-            list.push(AREAS_TOOL);
-        }
         list.push(SEARCH_TOOL);
         list
     }
@@ -2033,7 +2025,7 @@ impl Browser {
         {
             vec![BACK_TOOL, SEARCH_TOOL]
         } else {
-            self.home_tools(&nav, &route)
+            self.home_tools(&nav)
         };
         let desktop = self.shell.family == UiFamily::LargeScreen;
         if desktop {
@@ -2470,7 +2462,7 @@ impl Browser {
     fn inline_sections(self) -> bool {
         self.shell.family == UiFamily::LargeScreen
             && self.route.with(|r| match r {
-                Browse::Live(..) => self.shell.policy_untracked().is_tablet(),
+                Browse::Live(..) => true,
                 Browse::Social(_) => !social::topic(r) && !social::topics(r),
                 _ if r.tab().and_then(Primary::channel).is_some() => true,
                 _ => false,
@@ -2766,18 +2758,17 @@ impl Browser {
                             {
                                 return following::guest(self).into_element();
                             }
-                            if ctx.get().is_tablet()
-                                && let Some((title, caption)) = self.route.with(|route| match route
+                            if let Some((title, caption)) = self.route.with(|route| match route {
+                                Browse::Social(_)
+                                    if ctx.get().is_tablet() && social::timeline(route) =>
                                 {
-                                    Browse::Social(_) if social::timeline(route) => {
-                                        Some(("登录后查看动态", "登录主账号"))
-                                    }
-                                    Browse::Live(mobile_client::live::Browse::Following, _) => {
-                                        Some(("登录后查看关注的直播", "登录主账号"))
-                                    }
-                                    _ => None,
-                                })
-                            {
+                                    Some(("登录后查看动态", "登录主账号"))
+                                }
+                                Browse::Live(mobile_client::live::Browse::Following, _) => {
+                                    Some(("登录后查看关注的直播", "登录主账号"))
+                                }
+                                _ => None,
+                            }) {
                                 return Notice::SignIn
                                     .action(ctx, title, caption, focused, move || {
                                         self.empty_action()
