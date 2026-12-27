@@ -174,16 +174,8 @@ impl Details {
                                     view()
                                         .flex_1()
                                         .gap(px(5.))
-                                        .child(label(
-                                            title.clone(),
-                                            if tv { 17. } else { 15. },
-                                            PRIMARY,
-                                        ))
-                                        .child(label(
-                                            action.clone(),
-                                            if tv { 16. } else { 14. },
-                                            ACCENT,
-                                        )),
+                                        .child(label(title.clone(), 15., PRIMARY))
+                                        .child(label(action.clone(), 14., ACCENT)),
                                 )
                         },
                     )
@@ -232,7 +224,7 @@ impl Details {
                                             .unwrap_or_default(),
                                     )
                                 })
-                                .w(px(if tv { 108. } else { 96. }))
+                                .w(px(96.))
                                 .aspect_ratio(16. / 9.)
                                 .bg(RAISED)
                                 .rounded(px(4.)),
@@ -245,7 +237,7 @@ impl Details {
                                         text(move || {
                                             episode().map_or_else(String::new, |v| v.title)
                                         })
-                                        .text_size(px(if tv { 17. } else { 14. }))
+                                        .text_size(px(14.))
                                         .text_color(move || {
                                             (if active() { ACCENT } else { PRIMARY }).rgba()
                                         })
@@ -267,6 +259,7 @@ impl Details {
                 )
         })
         .element_ref(&self.panel)
+        .scrollable(move || !self.modal_open())
         .on_scroll(move |event: &ScrollEvent| {
             self.scroll.replace(*event);
         })
@@ -277,6 +270,7 @@ impl Details {
                 .map_or(0, |index| index.saturating_sub(1)),
         )
         .estimated_item_size(px(height))
+        .scrollable(move || !self.modal_open())
         .row_gap(px(4.))
         .content_padding(px(8.))
     }
@@ -319,6 +313,7 @@ impl Details {
                 )
         })
         .element_ref(&self.panel)
+        .scrollable(move || !self.modal_open())
         .on_scroll(move |event: &ScrollEvent| {
             self.scroll.replace(*event);
         })

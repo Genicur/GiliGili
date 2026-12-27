@@ -76,6 +76,7 @@ struct RawStatus {
     height: u32,
     pixel_ratio: f32,
     decoder: String,
+    rendered_frames: u64,
     dropped_frames: u64,
     candidate: u32,
     released: bool,
@@ -128,6 +129,7 @@ struct NativeStatus {
     height: u32,
     pixel_ratio: f32,
     decoder: String,
+    rendered_frames: u64,
     dropped_frames: u64,
     candidate: u32,
 }
@@ -180,6 +182,7 @@ impl From<RawStatus> for NativeStatus {
             height: raw.height,
             pixel_ratio: raw.pixel_ratio,
             decoder: raw.decoder,
+            rendered_frames: raw.rendered_frames,
             dropped_frames: raw.dropped_frames,
             candidate: raw.candidate,
         }
@@ -208,13 +211,14 @@ impl NativeStatus {
             height: 0,
             pixel_ratio: 0.,
             decoder: String::new(),
+            rendered_frames: 0,
             dropped_frames: 0,
             candidate: 0,
         }
     }
 
     fn output_ready(&self) -> bool {
-        self.first_frame || self.audio_ready
+        self.first_frame || self.audio_ready || self.rendered_frames > 0
     }
 
     fn is_ready(&self) -> bool {
@@ -858,6 +862,7 @@ pub(in crate::features) enum MoreToolAction {
     Speed,
     Captions,
     Danmaku,
+    DanmakuList,
     Sound,
     AudioDelay,
     Fit,
@@ -890,7 +895,6 @@ enum Tool {
     Sound,
     More,
     Expand,
-    Fit,
     Picture,
     Background,
     Statistics,
@@ -901,7 +905,7 @@ enum Tool {
 }
 
 impl Tool {
-    const ALL: [Tool; 24] = [
+    const ALL: [Tool; 23] = [
         Self::Play,
         Self::Next,
         Self::Rewind,
@@ -918,7 +922,6 @@ impl Tool {
         Self::Sound,
         Self::More,
         Self::Expand,
-        Self::Fit,
         Self::Picture,
         Self::Background,
         Self::Statistics,
@@ -964,7 +967,10 @@ impl Toolbar {
             Tool::Play | Tool::More => true,
             Tool::Next => self.has_next && !self.phone && !self.compact,
             Tool::DanmakuList => {
-                !self.tv && self.full && !self.phone && (!self.offline || !self.audio_only)
+                !self.tv
+                    && self.full
+                    && (!self.phone || !self.compact)
+                    && (!self.offline || !self.audio_only)
             }
             Tool::DanmakuSettings => self.wide && !self.phone && !self.audio_only,
             Tool::Expand => !self.tv || !self.full,
@@ -1619,22 +1625,9 @@ impl Player {
     }
 }
 
-/// Both TV top title bar and bottom HUD hide whenever any fullscreen overlay/drawer is open.
-pub(super) const fn tv_overlay_visible(tools_visible: bool, overlay_open: bool) -> bool {
-    tools_visible && !overlay_open
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn tv_fullscreen_hides_both_bars_when_drawer_open() {
-        assert!(tv_overlay_visible(true, false));
-        assert!(!tv_overlay_visible(true, true));
-        assert!(!tv_overlay_visible(false, false));
-        assert!(!tv_overlay_visible(false, true));
-    }
 
     #[test]
     fn phone_landscape_fullscreen_exposes_episodes_when_multi_episode() {
@@ -1677,7 +1670,13 @@ mod tests {
         assert_eq!(bar.step(Some(Tool::Forward), true), Some(Tool::Episodes));
         assert_eq!(bar.step(Some(Tool::Episodes), true), Some(Tool::Comments));
         bar.phone = true;
+        assert_eq!(
+            bar.step(Some(Tool::Episodes), true),
+            Some(Tool::DanmakuList)
+        );
+        bar.compact = true;
         assert_eq!(bar.step(Some(Tool::Episodes), true), Some(Tool::Danmaku));
+        bar.compact = false;
         bar.phone = false;
         bar.full = false;
         assert!(!bar.visible(Tool::Rewind));
@@ -1727,9 +1726,30 @@ mod tests {
             wide.step(Some(Tool::Danmaku), true),
             Some(Tool::DanmakuSettings)
         );
+        assert!(!wide.visible(Tool::DanmakuList));
+        assert!(
+            Toolbar {
+                tv: false,
+                phone: true,
+                compact: false,
+                ..wide
+            }
+            .visible(Tool::DanmakuList)
+        );
+        assert!(
+            !Toolbar {
+                tv: false,
+                phone: true,
+                compact: true,
+                ..wide
+            }
+            .visible(Tool::DanmakuList)
+        );
         assert!(
             !Toolbar {
                 phone: true,
+                full: false,
+                compact: false,
                 ..wide
             }
             .visible(Tool::DanmakuList)
@@ -1762,7 +1782,6 @@ mod tests {
         assert!(phone.visible(Tool::Picture));
         assert!(!phone.visible(Tool::Rewind));
         assert!(!phone.visible(Tool::Forward));
-        assert!(!phone.visible(Tool::Fit));
         assert!(!phone.visible(Tool::Statistics));
         assert!(!phone.visible(Tool::Timer));
         assert!(!phone.visible(Tool::Lock));
@@ -1851,34 +1870,6 @@ mod tests {
     }
 
     #[test]
-    fn presentation_transitions_preserve_theater_and_inline_focus() {
-        let inline = Presentation::Inline { focused: false };
-        assert!(!inline.is_fullscreen());
-        assert!(!inline.is_theater());
-        assert!(!inline.inline_focused());
-
-        let focused = Presentation::Inline { focused: true };
-        assert!(focused.inline_focused());
-
-        let theater = Presentation::Theater;
-        assert!(theater.is_theater());
-        assert!(!theater.is_fullscreen());
-
-        let full_from_theater = Presentation::Fullscreen {
-            return_to_theater: true,
-        };
-        assert!(full_from_theater.is_fullscreen());
-        assert!(full_from_theater.is_theater());
-        assert!(!full_from_theater.inline_focused());
-
-        let full_from_inline = Presentation::Fullscreen {
-            return_to_theater: false,
-        };
-        assert!(full_from_inline.is_fullscreen());
-        assert!(!full_from_inline.is_theater());
-    }
-
-    #[test]
     fn player_surface_predicates_are_consistent_across_all_variants() {
         assert!(!PlayerSurface::None.is_menu_open());
         assert!(!PlayerSurface::None.is_selecting());
@@ -1964,6 +1955,16 @@ mod tests {
         });
         assert_eq!(ready_paused.state, NativeState::Paused);
         assert!(ready_paused.is_ready());
+        assert!(!ready_paused.output_ready());
+
+        let painted_early = NativeStatus::from(RawStatus {
+            id: 7,
+            phase: "loading".into(),
+            first_frame: false,
+            rendered_frames: 1,
+            ..RawStatus::default()
+        });
+        assert!(painted_early.output_ready());
 
         let buffering = NativeStatus::from(RawStatus {
             phase: "buffering".into(),

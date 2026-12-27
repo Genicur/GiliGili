@@ -27,9 +27,8 @@ impl PageRail {
         active: Primary,
         busy: impl Fn() -> bool + 'static,
     ) -> Self {
-        let browser = browser.filter(|b| b.shell.family == UiFamily::LargeScreen);
         let focus = signal(None);
-        if let Some(b) = browser {
+        if let Some(b) = browser.filter(|b| b.shell.family == UiFamily::LargeScreen) {
             effect(move || {
                 if !b.shell.keys.get() {
                     focus.set(None);
@@ -42,6 +41,16 @@ impl PageRail {
             focus,
             busy: computed(busy),
         }
+    }
+
+    pub(in crate::features) fn has_browser(self) -> bool {
+        self.browser.is_some()
+    }
+
+    fn rail_browser(self) -> Option<Browser> {
+        self.browser
+            .map(|browser| browser.get())
+            .filter(|b| b.shell.family == UiFamily::LargeScreen)
     }
 
     pub(in crate::features) fn open_history(self) {
@@ -60,12 +69,17 @@ impl PageRail {
         let Some(browser) = self.browser else { return };
         let browser = browser.get();
         browser.sheet.set(None);
-        browser.go(Browse::Creator(Query::mine(uid, Shelf::Account(section))));
+        let route = Browse::Creator(Query::mine(uid, Shelf::Account(section)));
+        if browser.shell.family == UiFamily::Phone {
+            browser.open_grid(route, None);
+        } else {
+            browser.go(route);
+        }
     }
 
     pub(in crate::features) fn content_width(self, ctx: UiContext) -> f32 {
         ctx.content_width()
-            - if self.browser.is_some() {
+            - if self.rail_browser().is_some() {
                 ctx.rail_width()
             } else {
                 0.
@@ -78,7 +92,7 @@ impl PageRail {
         content: View,
         covered: impl Fn() -> bool + Copy + 'static,
     ) -> View {
-        let Some(b) = self.browser.map(|browser| browser.get()) else {
+        let Some(b) = self.rail_browser() else {
             return content.pl(move || px(ctx.get().overscan_padding().left));
         };
         crate::kit::navigation::workspace_body(
@@ -92,7 +106,7 @@ impl PageRail {
     }
 
     pub(in crate::features) fn key(self, key: &str, at_back: bool) -> bool {
-        let Some(b) = self.browser.map(|browser| browser.get()) else {
+        let Some(b) = self.rail_browser() else {
             return false;
         };
         let key = if key == "left" && at_back && !self.focused() {
@@ -104,7 +118,7 @@ impl PageRail {
     }
 
     pub(in crate::features) fn select(self, item: Primary) {
-        let Some(b) = self.browser.map(|browser| browser.get()) else {
+        let Some(b) = self.rail_browser() else {
             return;
         };
         if self.busy.get_untracked() {
@@ -209,12 +223,12 @@ impl Chrome {
     }
 
     pub(super) fn uses_bottom(&self, ctx: crate::policy::UiContext) -> bool {
-        ctx.uses_bottom_nav(self.layout, self.primary.len())
+        ctx.uses_bottom_nav()
     }
 
     #[cfg(test)]
     pub(super) fn uses_rail(&self, ctx: crate::policy::UiContext) -> bool {
-        ctx.uses_side_rail(self.layout, self.primary.len())
+        ctx.uses_side_rail()
     }
 
     /// Group side-rail destinations into Primary Browse (top) and System Utilities
@@ -245,23 +259,24 @@ impl Chrome {
         })
     }
 
-    pub(super) fn adjacent(
-        &self,
-        _ctx: crate::policy::UiContext,
-        current: Focus,
-        forward: bool,
-    ) -> Focus {
-        let (browse, utility) = self.side_rail_groups();
-        let slots: Vec<_> = browse.into_iter().chain(utility).map(Focus::Rail).collect();
-        let Some(index) = slots.iter().position(|&slot| slot == current) else {
-            return slots.first().copied().unwrap_or(Focus::Rail(Primary::Home));
+    pub(super) fn adjacent(&self, current: Focus, forward: bool) -> Focus {
+        let Some(index) = self
+            .primary
+            .iter()
+            .position(|&item| Focus::Rail(item) == current)
+        else {
+            return self
+                .primary
+                .first()
+                .copied()
+                .map_or(Focus::Rail(Primary::Home), Focus::Rail);
         };
         let next = if forward {
-            (index + 1).min(slots.len().saturating_sub(1))
+            (index + 1).min(self.primary.len().saturating_sub(1))
         } else {
             index.saturating_sub(1)
         };
-        slots.get(next).copied().unwrap_or(current)
+        self.primary.get(next).copied().map_or(current, Focus::Rail)
     }
 
     pub(super) fn primary_tab(&self, tab: Tab) -> Tab {
@@ -509,12 +524,16 @@ impl Browser {
             }
             Primary::Search => self.search.set(true),
             Primary::History => self.go(Browse::History(String::new())),
-            Primary::Live if self.shell.policy_untracked().is_tablet() => {
+            Primary::Live if self.shell.family == UiFamily::LargeScreen => {
                 if !matches!(self.route.get_untracked(), Browse::Live(..)) {
-                    let tab = self
-                        .shell
-                        .preferences
-                        .with_untracked(|p| p.navigation.live_start)
+                    let tablet = self.shell.policy_untracked().is_tablet();
+                    let tab = tablet
+                        .then(|| {
+                            self.shell
+                                .preferences
+                                .with_untracked(|p| p.navigation.live_start)
+                        })
+                        .flatten()
                         .or_else(|| {
                             self.previous.with(|stack| {
                                 stack.iter().find_map(|page| match page.grid.route {
@@ -523,12 +542,13 @@ impl Browser {
                                 })
                             })
                         })
-                        .unwrap_or_default();
+                        .unwrap_or(if tablet {
+                            ui_model::navigation::LiveTab::default()
+                        } else {
+                            ui_model::navigation::LiveTab::Hot
+                        });
                     self.go(channels::live_route(self, tab));
                 }
-            }
-            Primary::Live if matches!(self.route.get_untracked(), Browse::Live(..)) => {
-                self.sheet.set(Some(Sheet::Areas))
             }
             Primary::Live => self.go(Browse::Live(
                 mobile_client::live::Browse::Hot,
@@ -631,11 +651,11 @@ impl Browser {
         match key {
             "back" | "right" => focus.set(None),
             "up" | "down" | "tab" | "shiftTab" => {
-                if let Focus::Rail(next) = self.chrome.get_untracked().adjacent(
-                    self.shell.policy_untracked(),
-                    Focus::Rail(current),
-                    matches!(key, "down" | "tab"),
-                ) {
+                if let Focus::Rail(next) = self
+                    .chrome
+                    .get_untracked()
+                    .adjacent(Focus::Rail(current), matches!(key, "down" | "tab"))
+                {
                     focus.set(Some(next));
                 }
             }
@@ -684,8 +704,7 @@ impl Browser {
                 };
                 RailItem {
                     value,
-                    profile: (value == Primary::Mine && self.shell.family == UiFamily::LargeScreen)
-                        .then(|| self.mine_state.rail_profile()),
+                    profile: (value == Primary::Mine).then(|| self.mine_state.rail_profile()),
                     unread: (value == Primary::Notifications).then_some(self.notices.total),
                     reselect: (reselect
                         && matches!(
@@ -857,11 +876,11 @@ mod tests {
         assert!(tv_chrome.visible(&Browse::Home(Home::Weekly)));
         let tv = ctx(DeviceKind::AndroidTv, 960., 540., Some(540.));
         assert_eq!(
-            tv_chrome.adjacent(tv, Focus::Rail(Primary::Home), true),
+            tv_chrome.adjacent(Focus::Rail(Primary::Home), true),
             Focus::Rail(Primary::Social)
         );
         assert_eq!(
-            tv_chrome.adjacent(tv, Focus::Rail(Primary::Live), false),
+            tv_chrome.adjacent(Focus::Rail(Primary::Live), false),
             Focus::Rail(Primary::Social)
         );
         assert_eq!(
@@ -939,7 +958,7 @@ mod tests {
             assert_eq!(nav.focus(policy, Primary::Live), Focus::Rail(Primary::Home));
             assert_eq!(nav.focus(policy, Primary::Search), Focus::Tool(SEARCH_TOOL));
             assert_eq!(
-                nav.adjacent(policy, Focus::Rail(Primary::Social), true),
+                nav.adjacent(Focus::Rail(Primary::Social), true),
                 Focus::Rail(Primary::Mine)
             );
         }

@@ -64,7 +64,6 @@ jobs:
             echo "Skipping preview while preparing a stable release."
             exit 0
           fi
-
           parse_plan() {
             while IFS='=' read -r key value; do
               case "$key" in

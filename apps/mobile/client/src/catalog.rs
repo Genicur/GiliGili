@@ -20,7 +20,6 @@ use crate::{creator, history as records, library, live, search, series, social};
 use app_core::{
     Application, RequestError, VideoDetail,
     accounts::{Identity, Purpose},
-    comments,
     feed::{
         CardTarget, Listing, PageRequest, RankCategory, Reader,
         preferences::{FeedPrefs, Filters},
@@ -60,15 +59,6 @@ impl Home {
         Self::Anime,
         Self::Film,
     ];
-
-    pub fn compact_label(self) -> &'static str {
-        match self {
-            Self::Ranking => "排行",
-            Self::Weekly => "每周",
-            Self::Classics => "必刷",
-            _ => self.label(),
-        }
-    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -301,6 +291,31 @@ impl Card {
             progress: None,
             badge: Some(if room.live { "直播中" } else { "未开播" }.into()),
         }
+    }
+
+    pub(crate) fn from_list_item(item: app_core::list::ListItem) -> Option<Self> {
+        Some(Self {
+            target: Target::from_link(item.target?)?,
+            title: item.title,
+            owner: item.subtitle,
+            cover: item.cover,
+            duration: item.duration,
+            views: None,
+            document: None,
+            post: None,
+            published: None,
+            owner_id: None,
+            danmaku: None,
+            history_key: None,
+            progress: item.progress,
+            badge: item.viewed_at.map(|at| {
+                ui_model::format::history_viewed(
+                    at.with_timezone(&chrono::Local),
+                    chrono::Local::now().date_naive(),
+                    true,
+                )
+            }),
+        })
     }
 }
 
@@ -677,6 +692,57 @@ impl Detail {
             history,
         })
     }
+
+    #[cfg(feature = "test-fixtures")]
+    pub fn upload_fixture(video: VideoDetail) -> Self {
+        let requested = VideoLink {
+            id: VideoId::Bv(video.bvid.clone()),
+            part: video.parts.first().map(|part| part.number),
+            start: None,
+        };
+        Self {
+            description: crate::rich::Prose::description(&video, true),
+            content: Content::Upload,
+            video,
+            requested,
+            resume: None,
+            collection_history: Default::default(),
+            part_history: Default::default(),
+            history: None,
+            recording: None,
+        }
+    }
+
+    #[cfg(feature = "test-fixtures")]
+    pub fn for_series_test(
+        info: Season,
+        selected: NonZeroU64,
+        video: VideoDetail,
+        requested: VideoLink,
+    ) -> Self {
+        let order = info
+            .sections
+            .iter()
+            .enumerate()
+            .flat_map(|(s, section)| (0..section.episodes.len()).map(move |i| (s, i)))
+            .collect();
+        let description = crate::rich::Prose::description(&video, false);
+        Self {
+            content: Content::Series(Box::new(Series {
+                info,
+                selected,
+                order,
+            })),
+            video,
+            description,
+            requested,
+            resume: None,
+            collection_history: Default::default(),
+            part_history: Default::default(),
+            history: None,
+            recording: None,
+        }
+    }
 }
 
 pub fn detail(app: &Application, link: VideoLink, remember: bool) -> Result<Detail, RequestError> {
@@ -817,40 +883,6 @@ pub fn selection(
     Ok(catalog.default_selection(video, audio, codecs))
 }
 
-pub fn switch_video(
-    catalog: &StreamCatalog,
-    current: Selection,
-    quality: u32,
-    codec: Option<Codec>,
-    codecs: &[Codec],
-) -> Result<Selection, RequestError> {
-    let video = catalog
-        .video_for_quality(quality, codec, codecs)
-        .ok_or_else(|| RequestError::Unavailable("所选清晰度没有可播放的轨道。".into()))?;
-    let selected = Selection {
-        video,
-        audio: current.audio,
-    };
-    validate_selection(catalog, selected)?;
-    Ok(selected)
-}
-
-pub fn switch_audio(
-    catalog: &StreamCatalog,
-    current: Selection,
-    audio: Option<usize>,
-) -> Result<Selection, RequestError> {
-    if audio.is_some_and(|index| index >= catalog.audio.len()) {
-        return Err(RequestError::Unavailable("所选音轨不可用。".into()));
-    }
-    let selected = Selection {
-        video: current.video,
-        audio,
-    };
-    validate_selection(catalog, selected)?;
-    Ok(selected)
-}
-
 pub(crate) fn validate_selection(
     catalog: &StreamCatalog,
     selected: Selection,
@@ -863,17 +895,6 @@ pub(crate) fn validate_selection(
         return Err(RequestError::Unavailable("播放轨道已经失效。".into()));
     }
     Ok(())
-}
-
-pub fn comments(
-    app: &Application,
-    video: &VideoDetail,
-    sort: comments::Sort,
-    offset: Option<&str>,
-) -> Result<comments::Page, RequestError> {
-    let topic = crate::replies::Topic::video(video)
-        .ok_or_else(|| RequestError::Unavailable("此视频没有评论标识。".into()))?;
-    topic.page(app, sort, offset)
 }
 
 pub fn search_history(app: &Application) -> Result<Vec<String>, RequestError> {
@@ -1232,8 +1253,5 @@ mod tests {
         };
         assert!(validate_selection(&catalog, stale_video).is_err());
         assert!(validate_selection(&catalog, stale_audio).is_err());
-        assert!(switch_audio(&catalog, stale_video, Some(0)).is_err());
-        assert!(switch_audio(&catalog, valid, Some(usize::MAX)).is_err());
-        assert!(switch_video(&catalog, stale_audio, 64, Some(Codec::Avc), &[Codec::Avc]).is_err());
     }
 }

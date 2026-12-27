@@ -1,5 +1,5 @@
 use super::*;
-use crate::kit::controls::pill_button;
+use crate::kit::controls::{ButtonVariant, button};
 use mobile_client::social::{self, Link, Query, Stream};
 use ui_nsh_widgets::relations::Author as FollowedAuthor;
 
@@ -147,26 +147,25 @@ impl Following {
         }
     }
 
-    pub(super) fn strip(self, b: Browser) -> impl IntoElement {
+    pub(super) fn strip(self, b: Browser, large: bool) -> impl IntoElement {
         let ctx = b.shell.ui_ctx;
         dynamic(move || {
             let authors = self.authors.get()?;
-            if authors.is_empty()
+            if (!large && (authors.is_empty() || !b.route.with(super::social::timeline)))
                 || b.load.with(FeedLoad::needs_sign_in)
-                || !b.route.with(super::social::timeline)
             {
                 return None;
             }
             let selected = b.route.with(|r| match r {
-                Browse::Social(q) => match q.stream {
-                    Stream::Following(id) => Some(id),
-                    _ => None,
-                },
+                Browse::Social(Query {
+                    stream: Stream::Following(uid),
+                    ..
+                }) => Some(*uid),
                 _ => None,
             });
             Some(ui_nsh_widgets::relations::following_strip(
                 ctx,
-                false,
+                large,
                 authors.as_slice(),
                 selected,
                 move |i| b.focused(Focus::Author(i)),
@@ -202,11 +201,13 @@ pub(super) fn guest(b: Browser) -> View {
                 .items_center()
                 .gap(px(tokens::space::MD))
                 .child(
-                    pill_button(
+                    button(
                         ctx,
                         None,
                         "登录",
+                        ButtonVariant::Primary,
                         move || b.focused(Focus::Card(0)),
+                        || false,
                         || true,
                         move || {
                             b.shell.note_touch_input();
@@ -216,12 +217,14 @@ pub(super) fn guest(b: Browser) -> View {
                     .test_id("social-login"),
                 )
                 .child((!b.shell.tv).then(|| {
-                    pill_button(
+                    button(
                         ctx,
                         None,
                         "浏览话题",
+                        ButtonVariant::Outlined,
                         move || b.focused(Focus::Topics),
                         || false,
+                        || true,
                         move || {
                             b.shell.note_touch_input();
                             b.search_topics("");
@@ -263,33 +266,5 @@ impl Following {
                 }
             },
         );
-    }
-
-    pub(super) fn large_strip(self, b: Browser) -> impl IntoElement {
-        let ctx = b.shell.ui_ctx;
-        dynamic(move || {
-            let authors = self.authors.get()?;
-            if b.load.with(FeedLoad::needs_sign_in) {
-                return None;
-            }
-            let selected = b.route.with(|r| match r {
-                Browse::Social(Query {
-                    stream: Stream::Following(uid),
-                    ..
-                }) => Some(*uid),
-                _ => None,
-            });
-            Some(ui_nsh_widgets::relations::following_strip(
-                ctx,
-                true,
-                authors.as_slice(),
-                selected,
-                move |i| b.focused(Focus::Author(i)),
-                move |i| {
-                    b.shell.note_touch_input();
-                    self.open(b, i);
-                },
-            ))
-        })
     }
 }

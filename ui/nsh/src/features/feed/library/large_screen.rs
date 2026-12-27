@@ -2,7 +2,8 @@ use super::*;
 enum Item {
     Visit(String, &'static str, bool, Browse),
     AutoRemoveWatchLater,
-    Folder(String),
+    Folder(String, bool),
+    Subscriptions(String, bool),
     Queue,
     Layout,
     Account,
@@ -21,6 +22,7 @@ pub(in crate::features::feed) fn swipe_target(
 
 fn items(b: Browser, route: &Browse, queue: bool) -> Vec<Item> {
     let mut rows = vec![];
+    let tv = b.shell.policy_untracked().is_tv();
     match route {
         Browse::Library(
             query @ Query::Favorites {
@@ -30,11 +32,17 @@ fn items(b: Browser, route: &Browse, queue: bool) -> Vec<Item> {
             },
             name,
         ) => {
-            rows.push(Item::Folder(if name.is_empty() {
-                query.label().into()
-            } else {
-                name.clone()
-            }));
+            rows.push(Item::Folder(
+                if name.is_empty() {
+                    query.label().into()
+                } else {
+                    name.clone()
+                },
+                true,
+            ));
+            if tv {
+                rows.push(Item::Subscriptions("订阅合集".into(), false));
+            }
             for (i, sort) in Sort::ALL.iter().copied().enumerate() {
                 rows.push(Item::Visit(
                     format!("favorite-order-{i}"),
@@ -49,6 +57,52 @@ fn items(b: Browser, route: &Browse, queue: bool) -> Vec<Item> {
                         name.clone(),
                     ),
                 ));
+            }
+        }
+        Browse::Library(Query::Collection(c), name) => {
+            rows.push(Item::Folder("我的收藏夹".into(), false));
+            if tv {
+                rows.push(Item::Subscriptions(
+                    if name.is_empty() {
+                        "订阅合集".into()
+                    } else {
+                        name.clone()
+                    },
+                    true,
+                ));
+            }
+            if c.season() {
+                for (i, (reverse, label)) in
+                    [(false, "正序"), (true, "倒序")].into_iter().enumerate()
+                {
+                    rows.push(Item::Visit(
+                        format!("favorite-order-{i}"),
+                        label,
+                        c.reverse == reverse,
+                        Browse::Library(
+                            Query::Collection(library::Collection {
+                                reverse,
+                                ..c.clone()
+                            }),
+                            name.clone(),
+                        ),
+                    ));
+                }
+            } else {
+                for (i, sort) in Sort::ALL.iter().copied().enumerate() {
+                    rows.push(Item::Visit(
+                        format!("favorite-order-{i}"),
+                        sort.label(),
+                        sort == c.order,
+                        Browse::Library(
+                            Query::Collection(library::Collection {
+                                order: sort,
+                                ..c.clone()
+                            }),
+                            name.clone(),
+                        ),
+                    ));
+                }
             }
         }
         _ => {
@@ -124,7 +178,14 @@ pub(super) fn range(b: Browser, route: &Browse, queue: bool) -> (usize, usize) {
     (
         entries
             .iter()
-            .position(|i| matches!(i, Item::Visit(_, _, true, _)))
+            .position(|i| {
+                matches!(
+                    i,
+                    Item::Folder(_, true)
+                        | Item::Subscriptions(_, true)
+                        | Item::Visit(_, _, true, _)
+                )
+            })
             .unwrap_or(0),
         entries.len() - 1,
     )
@@ -137,7 +198,8 @@ pub(super) fn activate(b: Browser, index: usize) {
         match item {
             Item::Visit(id, _, selected, next) if !selected || id == "watch-later-0" => b.go(next),
             Item::AutoRemoveWatchLater => b.toggle_watch_later_auto_remove(),
-            Item::Folder(_) => b.sheet.set(Some(Sheet::Library)),
+            Item::Folder(_, _) => b.sheet.set(Some(Sheet::Library(Mode::Folders))),
+            Item::Subscriptions(_, _) => b.sheet.set(Some(Sheet::Library(Mode::Subscriptions))),
             Item::Queue => b.offer_queue(None),
             Item::Account => b.sheet.set(Some(Sheet::AccountFor(
                 app_core::accounts::Purpose::History,
@@ -230,20 +292,26 @@ pub(in crate::features::feed) fn large_bar(b: Browser) -> View {
                             .test_id("history-clear-all"),
                         );
                     }
-                    Item::Folder(title) => {
+                    Item::Folder(title, active) => {
                         line = line.child(
                             crate::kit::controls::pill_button(
                                 b.shell.ui_ctx,
                                 None,
                                 title,
                                 focused,
-                                || false,
+                                move || active,
                                 move || {
                                     b.shell.note_touch_input();
                                     select(b, i);
                                 },
                             )
-                            .child(icon(CHEVRON_DOWN, 13., || tokens::MUTED.rgba()))
+                            .child(icon(CHEVRON_DOWN, 13., move || {
+                                if active {
+                                    tokens::ACCENT.rgba()
+                                } else {
+                                    tokens::MUTED.rgba()
+                                }
+                            }))
                             .test_id("library-filters"),
                         )
                     }
@@ -256,6 +324,29 @@ pub(in crate::features::feed) fn large_bar(b: Browser) -> View {
                             focused,
                             move || select(b, i),
                         ));
+                    }
+                    Item::Subscriptions(title, active) => {
+                        line = line.child(
+                            crate::kit::controls::pill_button(
+                                b.shell.ui_ctx,
+                                None,
+                                title,
+                                focused,
+                                move || active,
+                                move || {
+                                    b.shell.note_touch_input();
+                                    select(b, i);
+                                },
+                            )
+                            .child(icon(CHEVRON_DOWN, 13., move || {
+                                if active {
+                                    tokens::ACCENT.rgba()
+                                } else {
+                                    tokens::MUTED.rgba()
+                                }
+                            }))
+                            .test_id("library-subscriptions"),
+                        )
                     }
                     Item::Visit(id, title, active, _) => {
                         if id == "watch-later-0" || id == "favorite-order-0" {

@@ -36,7 +36,7 @@ pub use output::{Changes, Render, VideoOutput};
 use wake::{ClientWake, Wake};
 
 const POSITION_INTERVAL: Duration = Duration::from_millis(100);
-const POSITION_SLACK: Duration = Duration::from_millis(32);
+const POSITION_SLACK: Duration = Duration::from_millis(16);
 const VIDEO_RESTORE_TIMEOUT: Duration = Duration::from_millis(250);
 const HIDDEN_VIDEO_DISABLE_DELAY: Duration = Duration::from_millis(1500);
 const STATUS_INTERVAL: Duration = Duration::from_secs(1);
@@ -517,9 +517,6 @@ fn play<T, V: VideoOutput>(
                 .or(position);
             reporter.begin_attempt();
             let result = play_url(&mut playback, wake, &candidate, position, &mut stream);
-            if reporter.is_closed() || result.is_err() {
-                playback.pause.restore_cache(mpv);
-            }
             if reporter.is_closed() {
                 for command in playback.queued.take().into_iter().chain(playback.commands.try_iter()) {
                     playback.capture(command);
@@ -674,6 +671,12 @@ struct Playback<'a, V: VideoOutput> {
     pause: PlaybackPause,
     output: &'a mut OutputMode,
     hidden_disable_delay: Duration,
+}
+
+impl<V: VideoOutput> Drop for Playback<'_, V> {
+    fn drop(&mut self) {
+        self.pause.restore_cache(self.mpv);
+    }
 }
 
 const SEEK_COALESCE: Duration = Duration::from_millis(70);

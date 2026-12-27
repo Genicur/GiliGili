@@ -1,4 +1,8 @@
-use crate::{player::*, tokens::ControlStyle};
+use crate::{
+    player::*,
+    test_support::{has_text as contains, node, press},
+    tokens::ControlStyle,
+};
 use nsh_core::{
     ApproxTextEngine, Core, EventKind, EventPayload, MountBatch, MountItem, element::Root,
     prelude::*,
@@ -34,28 +38,6 @@ fn PlayerFixture() -> impl IntoElement {
 }
 
 type Result<T = ()> = std::result::Result<T, &'static str>;
-fn press(core: &mut Core<ApproxTextEngine>, batch: &MountBatch, name: &str) -> Result<MountBatch> {
-    let id = batch
-        .items
-        .iter()
-        .find_map(|item| match item {
-            MountItem::ViewProps { id, props }
-                if props.accessibility.label.as_deref() == Some(name) =>
-            {
-                Some(*id)
-            }
-            _ => None,
-        })
-        .ok_or("missing target")?;
-    core.component_event(id, EventKind::Press, &EventPayload::None);
-    core.commit().ok_or("missing update")
-}
-fn contains(batch: &MountBatch, name: &str) -> bool {
-    batch
-        .items
-        .iter()
-        .any(|item| matches!(item, MountItem::Text{text,..} if text.text==name))
-}
 #[test]
 fn playback_and_shortened_menu_keep_working() -> Result {
     let mut core = Core::new(
@@ -148,18 +130,7 @@ fn fixture(root: Root) -> Result<(Core<ApproxTextEngine>, MountBatch)> {
 #[test]
 fn clock_and_playback_rail_update_in_place() -> Result {
     let (mut core, mut batch) = fixture(Root::of::<TimelineFixture>())?;
-    let clock = batch
-        .items
-        .iter()
-        .find_map(|item| match item {
-            MountItem::ViewProps { id, props }
-                if props.test_id.as_deref() == Some("player-time") =>
-            {
-                Some(*id)
-            }
-            _ => None,
-        })
-        .ok_or("clock not mounted")?;
+    let clock = node(&batch, "player-time").ok_or("clock not mounted")?;
     let frame = batch
         .items
         .iter()
@@ -224,4 +195,72 @@ fn timer_choices_respect_playback() {
     let vod = sleep_choices(true, true, Some("00:10".into()), &[30]);
     assert_eq!(vod[0].0, SleepOption::Cancel);
     assert!(vod.iter().any(|r| r.0 == SleepOption::ToggleWait && r.3));
+}
+
+#[component]
+fn BufferingPillFixture() -> impl IntoElement {
+    let visible = signal(true);
+    let buffering = signal(false);
+    let state = computed(move || buffering.get());
+    view()
+        .size_full()
+        .child(
+            view()
+                .label("to-buffering")
+                .on_press(move || buffering.set(true)),
+        )
+        .child(view().label("hide").on_press(move || visible.set(false)))
+        .child(when(
+            move || visible.get(),
+            move || buffering_message(state, || false, false),
+        ))
+}
+
+#[test]
+fn buffering_pill_shows_spinner_concise_copy_and_unmounts_cleanly() -> Result {
+    assert_eq!(buffering_label(false), "加载中");
+    assert_eq!(buffering_label(true), "缓冲中");
+
+    let mut core = Core::new(
+        ApproxTextEngine,
+        Size {
+            width: px(400.),
+            height: px(240.),
+        },
+    );
+    core.set_environment(Environment {
+        reduce_motion: true,
+        ..Environment::default()
+    });
+    core.mount_root(&Root::of::<BufferingPillFixture>());
+    let batch = core.commit().ok_or("missing wait pill")?;
+    assert!(contains(&batch, "加载中"));
+    assert!(!contains(&batch, "正在加载视频…"));
+    assert!(batch.items.iter().any(|item| matches!(
+        item,
+        MountItem::ViewProps { props, .. } if props.test_id.as_deref() == Some("player-wait-pill")
+    )));
+    assert!(batch.items.iter().any(|item| matches!(
+        item,
+        MountItem::ViewProps { props, .. } if props.test_id.as_deref() == Some("loading-spinner")
+    )));
+    assert!(batch.items.iter().any(|item| matches!(
+        item,
+        MountItem::Create {
+            kind: nsh_core::ViewKind::Canvas,
+            ..
+        }
+    )));
+
+    let updated = press(&mut core, &batch, "to-buffering")?;
+    assert!(contains(&updated, "缓冲中"));
+
+    let hidden = press(&mut core, &batch, "hide")?;
+    assert!(
+        hidden
+            .items
+            .iter()
+            .any(|item| matches!(item, MountItem::Delete { .. }))
+    );
+    Ok(())
 }

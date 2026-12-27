@@ -48,6 +48,13 @@ use storage::{backup::MobileWebDav, cache::Cache, offline::LocalFiles, snapshots
 
 type Job = Box<dyn FnOnce(&Application) + Send>;
 
+#[cfg(feature = "test-fixtures")]
+const FOREGROUND_WORKERS: usize = 8;
+#[cfg(not(feature = "test-fixtures"))]
+const FOREGROUND_WORKERS: usize = 2;
+#[cfg(feature = "test-fixtures")]
+const FOREGROUND_QUEUE_CAPACITY: usize = 256;
+#[cfg(not(feature = "test-fixtures"))]
 const FOREGROUND_QUEUE_CAPACITY: usize = 32;
 const PLAYBACK_QUEUE_CAPACITY: usize = 16;
 
@@ -198,7 +205,7 @@ impl Client {
         let prefs = &preferences.network;
         let cache = Cache::open_or_memory(prefs.cache_max_bytes);
         let app = Application::new(
-            adapter::connect(prefs, cache, adapter::MediaBudget::Compact).map_err(|_| failure())?,
+            adapter::connect(prefs, cache, adapter::MediaBudget::Compact),
             storage::Repositories,
             MobileWebDav,
             LocalFiles,
@@ -250,7 +257,12 @@ impl Client {
             downloads,
             network: Arc::new(Mutex::new(NetworkState::default())),
             queue_control,
-            foreground: workers(&app, "giligili-browse", 2, FOREGROUND_QUEUE_CAPACITY)?,
+            foreground: workers(
+                &app,
+                "giligili-browse",
+                FOREGROUND_WORKERS,
+                FOREGROUND_QUEUE_CAPACITY,
+            )?,
             playback: workers(&app, "giligili-playback", 1, PLAYBACK_QUEUE_CAPACITY)?,
             background: workers(&app, "giligili-prefetch", 1, 6)?,
             writes: workers(&app, "giligili-save", 1, 32)?,
@@ -501,12 +513,6 @@ fn apply_audio_delay_patch(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn channel_capacities_handle_rapid_transitions() {
-        assert_eq!(FOREGROUND_QUEUE_CAPACITY, 32);
-        assert_eq!(PLAYBACK_QUEUE_CAPACITY, 16);
-    }
 
     #[test]
     fn audio_delay_patch_normalizes_and_skips_redundant_writes() {

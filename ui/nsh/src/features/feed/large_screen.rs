@@ -148,9 +148,7 @@ impl Browser {
             let page = route.get();
             let library = self.mine_primary(&page).is_some() && !self.history.editing.get();
             untracked(|| match page {
-                Browse::Live(..) if ctx.get_untracked().is_tablet() => {
-                    channels::large_toolbar(self).into_element()
-                }
+                Browse::Live(..) => channels::large_toolbar(self).into_element(),
                 _ if page.tab().and_then(Primary::channel).is_some() => {
                     channels::large_toolbar(self).into_element()
                 }
@@ -203,9 +201,6 @@ impl Browser {
                         Browse::Social(_) => view(),
                         Browse::Live(..) if ctx.get().is_tablet() => {
                             self.tool_icon(SEARCH_TOOL, BROADCAST, "打开直播间", "live-open")
-                        }
-                        Browse::Live(..) => {
-                            self.tool_icon(SEARCH_TOOL, FILTER, "直播分区", "areas-open")
                         }
                         _ => self.tool_icon(SEARCH_TOOL, FILTER, "在当前栏目搜索", "section-find"),
                     })
@@ -294,8 +289,9 @@ impl Browser {
     }
 
     pub(super) fn local_tool(self, r: &Browse) -> Option<usize> {
-        if matches!(r, Browse::History(_) | Browse::Live(..))
+        if matches!(r, Browse::History(_))
             || (!self.shell.tv && matches!(r, Browse::Social(_)))
+            || (matches!(r, Browse::Live(..)) && self.shell.policy_untracked().is_tablet())
             || channels::rank_queue(r)
             || creator::searchable(r)
             || (library::keyword(r).is_some()

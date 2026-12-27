@@ -1,7 +1,7 @@
 use super::*;
 use crate::kit::{
     controls::switch_row,
-    sheet::{Popover, percent_slider, sheet_row},
+    sheet::{Popover, percent_slider},
 };
 
 #[derive(Clone, Copy)]
@@ -81,7 +81,10 @@ impl Player {
             Menu::Caption(_) => Tool::Subtitles,
             Menu::Sound => Tool::Sound,
             Menu::AudioDelay => Tool::More,
-            Menu::Comments(_) if self.toolbar().visible(Tool::DanmakuSettings) => {
+            Menu::Comments(_)
+                if self.toolbar().visible(Tool::DanmakuSettings)
+                    || self.centered_danmaku_compose() =>
+            {
                 Tool::DanmakuSettings
             }
             Menu::Comments(_) => Tool::Danmaku,
@@ -156,6 +159,7 @@ impl Player {
             Menu::Comments(None) if !self.shell.tv => {
                 9 + usize::from(!self.danmaku.get_untracked().enabled())
             }
+            Menu::Speed if !self.shell.tv => self.menu_labels.with(|v| v.len().div_ceil(4).max(1)),
             _ => self.menu_labels.with(|v| v.len()),
         }
     }
@@ -176,7 +180,7 @@ impl Player {
             _ if tv => 352.,
             Menu::Comments(_) => 332.,
             _ if tool == Tool::More => 276.,
-            Menu::Speed => 128.,
+            Menu::Speed => 272.,
             Menu::Sound => 256.,
             Menu::Video | Menu::Audio => 252.,
             _ => 264.,
@@ -255,19 +259,6 @@ impl Player {
                 )
                 .test_id("player-choice-0"),
             )
-            .child(self.can_reset_light().then(|| {
-                sheet_row(
-                    ctx,
-                    None,
-                    "亮度恢复跟随系统",
-                    None,
-                    move || self.item.get() == 1,
-                    || false,
-                    false,
-                    true,
-                    move || self.choose(Menu::Sound, 1),
-                )
-            }))
             .child(
                 percent_slider(
                     ctx,
@@ -380,7 +371,7 @@ impl Player {
                 ),
             )
             .child(
-                sheet_row(
+                kit::sheet::sheet_row(
                     ctx,
                     None,
                     "恢复同步",

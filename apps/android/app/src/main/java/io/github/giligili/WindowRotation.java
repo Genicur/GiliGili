@@ -82,10 +82,6 @@ public final class WindowRotation {
         };
     }
 
-    public boolean turn() {
-        return request("toggle");
-    }
-
     public boolean request(String mode) {
         if (isReleaseMode(mode)) {
             release();

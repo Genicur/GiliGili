@@ -1166,9 +1166,7 @@ impl Room {
             "muted": self.levels.muted.get_untracked(),
         });
         shell.media_options(&mut props, true, || self.title.get_untracked());
-        if shell.can_tune_playback() {
-            props["buffer"] = shell.preferences.with_untracked(|p| json!(p.live_buffer));
-        }
+        shell.live_tuning_options(&mut props);
         self.source.set(props);
         log::info!(
             "live source id={id} format={} quality={}",
@@ -2049,19 +2047,7 @@ impl Room {
             )
             .test_id("live-chat-toggle")
             .into_element(),
-            Tool::Timer => hud_icon_button(
-                ctx,
-                CLOCK,
-                "定时暂停",
-                focused,
-                move || self.shell.sleep.active(),
-                press,
-            )
-            .test_id("live-timer")
-            .into_element(),
-            Tool::Statistics => hud_icon_button(ctx, STATS, "播放统计", focused, || false, press)
-                .test_id("live-statistics")
-                .into_element(),
+            Tool::Timer | Tool::Statistics => view().into_element(),
             Tool::Picture => hud_icon_button(ctx, PICTURE, "画中画", focused, || false, press)
                 .test_id("live-pip")
                 .into_element(),
@@ -2575,7 +2561,7 @@ impl Room {
                                 .bg(tokens::player::floating_btn_bg())
                                 .border_1()
                                 .border_color(tokens::hairline_strong)
-                                .rounded_full()
+                                .rounded(px(tokens::radius::MD))
                                 .child(
                                     text(move || message.get())
                                         .text_size(move || {

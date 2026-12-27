@@ -273,22 +273,43 @@ fn large_toolbar(b: Browser) -> View {
                 line = line.child(bar.divider());
             }
             for (i, group) in groups.iter().copied().enumerate() {
-                let current = group.current_label(&query);
-                let label = match (group, current) {
-                    (Group::Duration, "不限") if compact => "时长",
-                    (Group::Published, "不限") if compact => "日期",
-                    (Group::Region | Group::ArticleRegion, "全部") if compact => "分区",
-                    (Group::Duration, "10 分钟以内") => "10 分内",
-                    (Group::Duration, "10 至 30 分钟") => "10–30 分",
-                    (Group::Duration, "30 至 60 分钟") => "30–60 分",
-                    (Group::Duration, "60 分钟以上") => "60 分以上",
-                    (Group::Duration, "不限") => "全部时长",
-                    (Group::Published, "不限") => "全部日期",
-                    (Group::Region | Group::ArticleRegion, "全部") => "全部分区",
-                    (Group::UserKind, "全部") => "全部类型",
-                    (_, "综合排序") if tight => "排序",
-                    (_, "综合排序") => "默认排序",
-                    _ => current,
+                let selected = group.selected(&query);
+                let label = match (group, selected) {
+                    (Group::Duration, Value::Duration(None)) if compact => "时长",
+                    (Group::Published, Value::Days(None)) if compact => "日期",
+                    (Group::Region, Value::Region(None))
+                    | (Group::ArticleRegion, Value::Articles(None))
+                        if compact =>
+                    {
+                        "分区"
+                    }
+                    (Group::Duration, Value::Duration(Some(VideoDuration::UnderTenMinutes))) => {
+                        "10 分内"
+                    }
+                    (Group::Duration, Value::Duration(Some(VideoDuration::TenToThirtyMinutes))) => {
+                        "10–30 分"
+                    }
+                    (
+                        Group::Duration,
+                        Value::Duration(Some(VideoDuration::ThirtyToSixtyMinutes)),
+                    ) => "30–60 分",
+                    (Group::Duration, Value::Duration(Some(VideoDuration::OverSixtyMinutes))) => {
+                        "60 分以上"
+                    }
+                    (Group::Duration, Value::Duration(None)) => "全部时长",
+                    (Group::Published, Value::Days(None)) => "全部日期",
+                    (Group::Region, Value::Region(None))
+                    | (Group::ArticleRegion, Value::Articles(None)) => "全部分区",
+                    (Group::UserKind, Value::Kind(None)) => "全部类型",
+                    (
+                        Group::Order | Group::ArticleOrder | Group::UserOrder,
+                        Value::Order(None) | Value::Users(None),
+                    ) if tight => "排序",
+                    (
+                        Group::Order | Group::ArticleOrder | Group::UserOrder,
+                        Value::Order(None) | Value::Users(None),
+                    ) => "默认排序",
+                    _ => group.current_label(&query),
                 };
                 let idx = categories(b.shell.tv).len() + i;
                 let focused = move || b.focused(Focus::Filter(idx));
@@ -307,7 +328,7 @@ fn large_toolbar(b: Browser) -> View {
                 if sort && !reset {
                     line = line.child(view().flex_1());
                 }
-                let chosen = group.selected(&query) != group.values()[0].1;
+                let chosen = !selected.is_default();
                 let control = ui_nsh_widgets::browse::Filter::new(label, chosen, sort)
                     .view(ctx, focused, move || press(idx))
                     .element_ref(&anchor)
@@ -388,9 +409,9 @@ impl Group {
         }
     }
 
-    fn values(self) -> &'static [(&'static str, Value)] {
+    fn values(self) -> Vec<(&'static str, Value)> {
         match self {
-            Self::ArticleOrder => &[
+            Self::ArticleOrder => vec![
                 ("综合排序", Value::Order(None)),
                 ("最多阅读", Value::Order(Some(ContentSort::Views))),
                 ("最新发布", Value::Order(Some(ContentSort::Published))),
@@ -398,18 +419,14 @@ impl Group {
                 ("最多评论", Value::Order(Some(ContentSort::Comments))),
                 ("最多点赞", Value::Order(Some(ContentSort::Likes))),
             ],
-            Self::ArticleRegion => &[
-                ("全部", Value::Articles(None)),
-                ("动画", Value::Articles(Some(ArticleRegion::Animation))),
-                ("游戏", Value::Articles(Some(ArticleRegion::Games))),
-                ("影视", Value::Articles(Some(ArticleRegion::Film))),
-                ("生活", Value::Articles(Some(ArticleRegion::Life))),
-                ("兴趣", Value::Articles(Some(ArticleRegion::Interests))),
-                ("轻小说", Value::Articles(Some(ArticleRegion::LightNovels))),
-                ("科技", Value::Articles(Some(ArticleRegion::Technology))),
-                ("笔记", Value::Articles(Some(ArticleRegion::Notes))),
-            ],
-            Self::Order => &[
+            Self::ArticleRegion => std::iter::once(("全部", Value::Articles(None)))
+                .chain(
+                    ArticleRegion::ALL
+                        .into_iter()
+                        .map(|v| (v.label(), Value::Articles(Some(v)))),
+                )
+                .collect(),
+            Self::Order => vec![
                 ("综合排序", Value::Order(None)),
                 ("最多播放", Value::Order(Some(ContentSort::Views))),
                 ("最新发布", Value::Order(Some(ContentSort::Published))),
@@ -418,75 +435,41 @@ impl Group {
                 ("最多评论", Value::Order(Some(ContentSort::Comments))),
                 ("最多点赞", Value::Order(Some(ContentSort::Likes))),
             ],
-            Self::Duration => &[
-                ("不限", Value::Duration(None)),
-                (
-                    "10 分钟以内",
-                    Value::Duration(Some(VideoDuration::UnderTenMinutes)),
-                ),
-                (
-                    "10 至 30 分钟",
-                    Value::Duration(Some(VideoDuration::TenToThirtyMinutes)),
-                ),
-                (
-                    "30 至 60 分钟",
-                    Value::Duration(Some(VideoDuration::ThirtyToSixtyMinutes)),
-                ),
-                (
-                    "60 分钟以上",
-                    Value::Duration(Some(VideoDuration::OverSixtyMinutes)),
-                ),
-            ],
-            Self::Published => &[
+            Self::Duration => std::iter::once(("不限", Value::Duration(None)))
+                .chain(
+                    VideoDuration::ALL
+                        .into_iter()
+                        .map(|v| (v.label(), Value::Duration(Some(v)))),
+                )
+                .collect(),
+            Self::Published => vec![
                 ("不限", Value::Days(None)),
                 ("今天", Value::Days(Some(1))),
                 ("近一周", Value::Days(Some(7))),
                 ("近一个月", Value::Days(Some(30))),
                 ("近半年", Value::Days(Some(180))),
             ],
-            Self::UserOrder => &[
-                ("综合排序", Value::Users(None)),
-                ("粉丝从多到少", Value::Users(Some(UserSort::MostFollowers))),
-                (
-                    "粉丝从少到多",
-                    Value::Users(Some(UserSort::FewestFollowers)),
-                ),
-                ("等级从高到低", Value::Users(Some(UserSort::HighestLevel))),
-                ("等级从低到高", Value::Users(Some(UserSort::LowestLevel))),
-            ],
-            Self::UserKind => &[
-                ("全部", Value::Kind(None)),
-                ("UP 主", Value::Kind(Some(UserKind::Creator))),
-                ("普通用户", Value::Kind(Some(UserKind::Regular))),
-                ("认证用户", Value::Kind(Some(UserKind::Verified))),
-            ],
-            Self::Region => {
-                use VideoRegion::*;
-                &[
-                    ("全部", Value::Region(None)),
-                    ("动画", Value::Region(Some(Animation))),
-                    ("番剧", Value::Region(Some(Bangumi))),
-                    ("国创", Value::Region(Some(ChineseAnimation))),
-                    ("音乐", Value::Region(Some(Music))),
-                    ("舞蹈", Value::Region(Some(Dance))),
-                    ("游戏", Value::Region(Some(Games))),
-                    ("知识", Value::Region(Some(Knowledge))),
-                    ("科技", Value::Region(Some(Technology))),
-                    ("运动", Value::Region(Some(Sports))),
-                    ("汽车", Value::Region(Some(Cars))),
-                    ("生活", Value::Region(Some(Life))),
-                    ("美食", Value::Region(Some(Food))),
-                    ("动物", Value::Region(Some(Animals))),
-                    ("鬼畜", Value::Region(Some(Kichiku))),
-                    ("时尚", Value::Region(Some(Fashion))),
-                    ("资讯", Value::Region(Some(News))),
-                    ("娱乐", Value::Region(Some(Entertainment))),
-                    ("影视", Value::Region(Some(Film))),
-                    ("纪录片", Value::Region(Some(Documentaries))),
-                    ("电影", Value::Region(Some(Movies))),
-                    ("电视剧", Value::Region(Some(Series))),
-                ]
-            }
+            Self::UserOrder => std::iter::once(("综合排序", Value::Users(None)))
+                .chain(
+                    UserSort::ALL
+                        .into_iter()
+                        .map(|v| (v.label(), Value::Users(Some(v)))),
+                )
+                .collect(),
+            Self::UserKind => std::iter::once(("全部", Value::Kind(None)))
+                .chain(
+                    UserKind::ALL
+                        .into_iter()
+                        .map(|v| (v.label(), Value::Kind(Some(v)))),
+                )
+                .collect(),
+            Self::Region => std::iter::once(("全部", Value::Region(None)))
+                .chain(
+                    VideoRegion::ALL
+                        .into_iter()
+                        .map(|v| (v.label(), Value::Region(Some(v)))),
+                )
+                .collect(),
         }
     }
 
@@ -506,9 +489,9 @@ impl Group {
     fn current_label(self, query: &Query) -> &'static str {
         let chosen = self.selected(query);
         self.values()
-            .iter()
+            .into_iter()
             .find(|(_, v)| *v == chosen)
-            .map_or("不限", |(label, _)| *label)
+            .map_or("不限", |(label, _)| label)
     }
 }
 
@@ -524,6 +507,19 @@ enum Value {
 }
 
 impl Value {
+    fn is_default(self) -> bool {
+        matches!(
+            self,
+            Self::Order(None)
+                | Self::Duration(None)
+                | Self::Region(None)
+                | Self::Articles(None)
+                | Self::Days(None)
+                | Self::Kind(None)
+                | Self::Users(None)
+        )
+    }
+
     fn apply(self, query: &mut Query) {
         match self {
             Self::Order(v) => query.filters.order = v,
@@ -641,10 +637,11 @@ fn quick_options(browser: Browser, query: Query, index: usize, group: Group) -> 
         }
     });
     let draft = stored(query);
+    let count = values.len();
     let choose = move |at: usize| {
         close();
         if at != selected
-            && let Some((_, v)) = values.get(at)
+            && let Some((_, v)) = group.values().get(at)
         {
             let mut query = draft.get();
             v.apply(&mut query);
@@ -658,18 +655,18 @@ fn quick_options(browser: Browser, query: Query, index: usize, group: Group) -> 
     });
     browser.shell.on_key(move |key| {
         browser.shell.note_key_event(key);
-        sheet_key(key, focus, values.len(), close, choose);
+        sheet_key(key, focus, count, close, choose);
     });
     let rows =
         scroll()
             .flex_1()
-            .child(view().w_full().children(values.iter().enumerate().map(
+            .child(view().w_full().children(values.into_iter().enumerate().map(
                 move |(i, (title, _))| {
                     let focused = move || browser.shell.keys.get() && focus.get() == i;
                     option_row(
                         ctx,
                         None,
-                        *title,
+                        title,
                         "",
                         focused,
                         move || i == selected,
@@ -690,7 +687,7 @@ fn quick_options(browser: Browser, query: Query, index: usize, group: Group) -> 
         title: group.label().into(),
         back: false,
         width: 228.,
-        rows: values.len() + 1,
+        rows: count + 1,
     }
     .view(ctx, rows, |_| {}, close)
 }

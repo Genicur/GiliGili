@@ -221,13 +221,15 @@ impl Player {
             return;
         }
         let answer = kit::status::copy_text(value, success);
-        spawn(async move {
-            let message = answer.await;
-            if panel {
-                self.time.hint.set(message);
-            } else {
-                self.message(message);
-            }
+        self.clear_hint.owner.run(|| {
+            spawn(async move {
+                let message = answer.await;
+                if panel {
+                    self.time.hint.set(message);
+                } else {
+                    self.message(message);
+                }
+            });
         });
     }
 

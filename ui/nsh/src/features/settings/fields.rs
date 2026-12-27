@@ -23,6 +23,7 @@ pub(super) enum Setting {
     LiveSize,
     VodDuration,
     LiveDuration,
+    ResetBuffers,
     PauseDisconnect,
     SystemControls,
     PrivateTitle,
@@ -243,6 +244,7 @@ impl Setting {
             Self::LiveSize => ("settings-live-buffer-size", "直播缓冲大小"),
             Self::VodDuration => ("settings-vod-buffer-duration", "点播缓冲时长"),
             Self::LiveDuration => ("settings-live-buffer-duration", "直播缓冲时长"),
+            Self::ResetBuffers => ("settings-reset-buffers", "恢复默认缓冲设置"),
             Self::PauseDisconnect => ("settings-pause-disconnect", "音频设备断开时自动暂停"),
             Self::SystemControls => ("settings-system-media", "接入系统媒体控制"),
             Self::PrivateTitle => ("settings-private-title", "隐藏锁屏和通知中的标题"),
@@ -341,17 +343,22 @@ impl Setting {
         }
     }
 
-    /// Helper description adapted to the active [`InputMode`] so touch phones
-    /// never show remote-only hints and Apple TV never shows Android-only Menu hints.
     pub(super) fn description(self, input: InputMode, keyboard_navigation: bool) -> &'static str {
         match self {
             Self::DragCaptions => "在视频中上下拖动字幕，松手后保存为默认位置。",
-            Self::VolumeBalance => "使用视频响度信息，减少切换视频时的音量落差。",
+            Self::VolumeBalance => {
+                "使用视频响度信息，减少切换视频时的音量落差。仅作用于点播，下次播放生效。"
+            }
             Self::AudioDelay => {
                 "微调音频相对画面的延迟，适配回音壁与蓝牙音响。声音偏慢调负值，偏快调正值。"
             }
-            Self::VodSize => "调大缓冲可能增加内存占用。",
-            Self::LiveDuration => "缓冲时间越长，直播延迟可能越大。",
+            Self::VodSize => "限制点播预读数据量，调大可能增加内存占用。下次播放生效。",
+            Self::VodDuration => "网络不稳定时可增加预读时长。下次播放生效。",
+            Self::LiveSize => "限制直播预读数据量，调大可能增加内存占用。下次进入直播间生效。",
+            Self::LiveDuration => {
+                "直播卡顿时可适当增加，缓冲越长直播延迟可能越大。下次进入直播间生效。"
+            }
+            Self::ResetBuffers => "恢复为点播 32 MiB / 16 秒、直播 32 MiB / 5 秒。",
             Self::Blocked(kind) => kind.description(),
             Self::Visual(item) => item.description(),
             Self::QuickFavorite => {
@@ -363,7 +370,7 @@ impl Setting {
             Self::PostWords => "检查标题、正文、附加卡片及转发原文。",
             Self::MentionLimit => "达到所选人数时隐藏评论。",
             Self::Source => "自动模式下，推荐账号有 App 凭据时使用 App 端，否则使用 Web 端。",
-            Self::Search(None) => "选择「本次不记」或「始终不记」时暂停保存，已有记录保留。",
+            Self::Search(None) => "关闭「本机观看和搜索记录」或暂停记录时暂停保存，已有记录保留。",
             Self::Search(Some(SearchHint::Suggestions)) => {
                 "仅在搜索页打开联想后，才会向哔哩哔哩发送输入中的关键词。"
             }
@@ -402,9 +409,7 @@ impl Setting {
                 "上传明文设置、空降助手、过滤和网络请求规则，使用独立的移动端备份文件。"
             }
             Self::WebRestore => "从 WebDAV 拉取同步的播放、过滤、空降助手和网络请求配置。",
-            Self::Remember => {
-                "「本次不记」只在本次运行有效，「始终不记」在重启后仍生效。已有记录会保留。"
-            }
+            Self::Remember => "关闭后暂停保存本机观看与搜索记录，已有记录保留。",
             Self::SystemControls => {
                 "关闭后不在系统中显示播放状态。主动开启后台音频时仍保留播放通知。"
             }
@@ -615,6 +620,7 @@ impl Setting {
                     },
                 )
             }
+            Self::ResetBuffers => Link("恢复默认".into()),
             Self::PauseDisconnect => toggle(p.system_media.pause_on_disconnect, |p, b| {
                 p.system_media.pause_on_disconnect = b
             }),
@@ -814,39 +820,23 @@ impl Setting {
             Self::ClearCache => Link("清理".into()),
             Self::CopyInfo => Link("复制".into()),
             Self::Feedback | Self::Repository => Link("GitHub".into()),
-            Self::Remember => choices(
-                p.history_mode,
-                HistoryMode::ALL.map(|v| (v, v.label())),
-                |p, v| p.history_mode = v,
-            ),
+            Self::Remember => toggle(p.history_mode == HistoryMode::Remember, |p, remember| {
+                p.history_mode = HistoryMode::from(remember);
+            }),
             Self::EndBehavior => choices(p.end_behavior, END_BEHAVIORS, |p, v| p.end_behavior = v),
             Self::WatchLaterAutoRemove => toggle(p.watch_later_auto_remove, |p, b| {
                 p.watch_later_auto_remove = b
             }),
             Self::Hold => choices(
                 p.hold_rate,
-                p.rates
-                    .iter()
-                    .copied()
-                    .chain([200, 400].into_iter().filter(|r| !p.rates.contains(r)))
-                    .map(HoldRate::Fixed)
-                    .chain([HoldRate::Double])
-                    .map(|v| {
-                        (
-                            v,
-                            match v {
-                                HoldRate::Fixed(rate) => format!("{:.2}×", f64::from(rate) / 100.),
-                                HoldRate::Double => "当前速度的两倍，最高 4×".to_owned(),
-                            },
-                        )
-                    }),
+                HOLD_RATES.map(|rate| (HoldRate::Fixed(rate), format_rate(rate))),
                 |p, v| p.hold_rate = v,
             ),
             Self::Rate => choices(
                 p.rate_percent,
-                p.rates
-                    .iter()
-                    .map(|&v| (v, format!("{:.2}×", f64::from(v) / 100.))),
+                mobile_rates(&p.rates, p.rate_percent)
+                    .into_iter()
+                    .map(|v| (v, format_rate(v))),
                 |p, v| p.rate_percent = v,
             ),
             Self::Rates => Link(format!("{} 档", p.rates.len())),
@@ -887,7 +877,7 @@ impl Setting {
             ),
             Self::PreferredCodec => choices(
                 p.preferred_codec,
-                std::iter::once((None, "跟随设备"))
+                std::iter::once((None, "自动"))
                     .chain(Codec::ALL.iter().map(|&v| (Some(v), v.label()))),
                 |p, v| p.preferred_codec = v,
             ),
@@ -992,6 +982,7 @@ impl Setting {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn apply(self, prefs: &Preferences, choice: usize) -> Preferences {
         self.apply_for(prefs, choice, false)
     }
@@ -1166,7 +1157,13 @@ impl Editor {
         )
     }
 
-    pub(super) fn range(self, setting: Setting, field: Field, stacked: bool) -> View {
+    pub(super) fn range(
+        self,
+        setting: Setting,
+        field: Field,
+        stacked: bool,
+        compact: bool,
+    ) -> View {
         let Field::Menu { labels, .. } = field else {
             return view();
         };
@@ -1174,6 +1171,7 @@ impl Editor {
             setting.title(),
             labels,
             stacked,
+            compact,
             move || self.shell.preferences.with(|p| setting.field(p).selected()),
             move || self.shell.preferences.with(|p| setting.value(p)),
             move || !self.busy.get(),
@@ -1230,8 +1228,8 @@ impl Editor {
                 view()
                     .flex_row()
                     .items_center()
-                    .rounded(px(9.))
-                    .bg(move || tokens::INK.rgba().opacity(0.045))
+                    .rounded(px(tokens::radius::MD))
+                    .bg(tokens::SEGMENT_TROUGH)
                     .child(step("−", "缩小文字", -1))
                     .child(
                         view().min_w(px(68.)).items_center().child(

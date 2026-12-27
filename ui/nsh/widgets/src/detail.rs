@@ -36,7 +36,7 @@ pub fn statistics(line: [Option<String>; 3], warning: Option<String>) -> View {
         )
         .child(warning.filter(|s| !s.trim().is_empty()).map(|message| {
             view()
-                .rounded(px(8.))
+                .rounded(px(tokens::radius::XS))
                 .px(px(6.))
                 .py(px(2.))
                 .bg(tokens::ACCENT.rgba().opacity(0.09))
@@ -235,7 +235,7 @@ pub fn metadata(line: impl IntoReactive<SharedString>, warning: Option<String>, 
         )
         .child(warning.filter(|s| !s.trim().is_empty()).map(|message| {
             view()
-                .rounded(px(8.))
+                .rounded(px(tokens::radius::XS))
                 .px(px(6.))
                 .py(px(2.))
                 .bg(tokens::status::WARNING_TINT)
@@ -288,40 +288,14 @@ pub fn description_preview(preview: String, expand: impl Fn() + 'static) -> Opti
             .label("展开简介")
             .on_press(expand)
             .child(
-                crate::rich_text::paragraph(
-                    [crate::rich_text::Run::<()>::Plain(preview)],
-                    13.,
-                    false,
-                    |()| {},
-                )
-                .test_id("detail-intro-preview")
-                .number_of_lines(2)
-                .text_size(px(13.))
-                .line_height(px(19.))
-                .text_color(tokens::MUTED),
+                text(preview)
+                    .test_id("detail-intro-preview")
+                    .number_of_lines(2)
+                    .text_size(px(13.))
+                    .line_height(px(19.))
+                    .text_color(tokens::MUTED),
             )
     })
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CoinChoice {
-    Waiting,
-    Available,
-    Insufficient,
-    Limit { remaining: u8 },
-}
-
-impl CoinChoice {
-    pub fn subtitle(self, count: u8) -> &'static str {
-        match self {
-            Self::Waiting => "正在确认额度…",
-            Self::Limit { remaining: 1 } => "还可补投 1 枚",
-            Self::Limit { .. } => "已达投币上限",
-            Self::Insufficient => "余额不足",
-            Self::Available if count == 1 => "小小心意",
-            Self::Available => "大力支持 · 推荐",
-        }
-    }
 }
 
 pub fn sidebar_tab(title: String, selected: impl Fn() -> bool + Copy + 'static, font: f32) -> View {
@@ -493,7 +467,7 @@ pub fn tags(names: Vec<String>, s: f32, open: impl Fn(usize) + Copy + 'static) -
             .label(label.clone())
             .focusable(true)
             .focus_visible(|v| v.border(px(1.)).border_color(tokens::FOCUS_RING))
-            .rounded(px(13. * s))
+            .rounded(px(tokens::radius::SM * s))
             .h(px(26. * s))
             .px(px(8. * s))
             .justify_center()

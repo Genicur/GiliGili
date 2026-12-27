@@ -7,9 +7,7 @@ use http::{HeaderValue, header};
 
 use app_core::article::ArticleSource;
 
-use crate::bilibili::network::ResponseRead;
-
-use super::{API, Api, Envelope, Flag, RequestError, WEB_ORIGIN, api_error, http_error};
+use super::{API, Api, Envelope, Flag, RequestError, WEB_ORIGIN, http_error};
 
 impl Reviews for Api {
     fn pgc_reviews(
@@ -66,22 +64,14 @@ impl Reviews for Api {
         media_id: NonZeroU64,
         cookie: &HeaderValue,
     ) -> Result<Option<OwnShortReview>, RequestError> {
-        let response: UserReviewResponse = self
-            .transport
-            .get(format!("{API}/pgc/review/user"))
-            .no_redirect()
-            .header(header::ACCEPT, "application/json")
-            .header(header::COOKIE, cookie)
-            .header(header::REFERER, media_url(media_id))
-            .query("media_id", media_id.to_string())
-            .call()
-            .map_err(http_error)?
-            .read_json()
-            .map_err(http_error)?;
-        if response.code != 0 {
-            return Err(api_error(response.code, response.message));
-        }
-        let review = response.result.and_then(|result| result.review).ok_or_else(|| {
+        let result: UserReviewResult = self.authenticated_get(
+            API,
+            "/pgc/review/user",
+            &media_url(media_id),
+            &[("media_id", &media_id.to_string())],
+            Some(cookie),
+        )?;
+        let review = result.review.ok_or_else(|| {
             RequestError::Unavailable("哔哩哔哩未返回主账号的评分信息，请检查登录状态。".into())
         })?;
         Ok(review.short_review.and_then(|short| {
@@ -207,7 +197,13 @@ impl ReviewRow {
                 .mid
                 .and_then(NonZeroU64::new)
                 .or_else(|| NonZeroU64::new(self.mid?)),
-            avatar: author.avatar.as_deref().and_then(super::image_url).map(Into::into),
+            avatar: author
+                .avatar
+                .as_deref()
+                .map(str::trim)
+                .filter(|raw| !raw.is_empty())
+                .and_then(super::image_url)
+                .map(Into::into),
             likes: self.stat.and_then(|stat| stat.likes),
             author: author
                 .uname
@@ -224,6 +220,7 @@ impl ReviewRow {
 
 #[derive(Default, Deserialize)]
 struct ReviewAuthor {
+    #[serde(alias = "face")]
     avatar: Option<String>,
     mid: Option<u64>,
     uname: Option<String>,
@@ -232,13 +229,6 @@ struct ReviewAuthor {
 #[derive(Deserialize)]
 struct ReviewStat {
     likes: Option<u64>,
-}
-
-#[derive(Deserialize)]
-struct UserReviewResponse {
-    code: i32,
-    message: Option<String>,
-    result: Option<UserReviewResult>,
 }
 
 #[derive(Deserialize)]
@@ -320,6 +310,25 @@ mod tests {
         let review = row.into_review();
         assert_eq!(review.avatar.as_deref(), Some("https://i0.hdslb.com/bfs/face/a.jpg"));
         assert_eq!(review.likes, Some(42));
+        Ok(())
+    }
+
+    #[test]
+    fn maps_long_review_avatar_and_face_alias() -> serde_json::Result<()> {
+        let long_row: super::ReviewRow = serde_json::from_str(
+            r#"{"article_id":6105314,"url":"https://www.bilibili.com/read/cv6105314","author":{"avatar":"http://i0.hdslb.com/bfs/face/long.jpg","uname":"北海大妖"}}"#,
+        )?;
+        let long_review = long_row.into_review();
+        assert_eq!(long_review.avatar.as_deref(), Some("https://i0.hdslb.com/bfs/face/long.jpg"));
+        assert!(long_review.article.is_some());
+
+        let face_row: super::ReviewRow = serde_json::from_str(
+            r#"{"article_id":42,"author":{"face":" //i1.hdslb.com/bfs/face/alias.jpg ","uname":"作者"}}"#,
+        )?;
+        assert_eq!(
+            face_row.into_review().avatar.as_deref(),
+            Some("https://i1.hdslb.com/bfs/face/alias.jpg")
+        );
         Ok(())
     }
 }

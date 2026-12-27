@@ -40,6 +40,20 @@ pub struct Comment {
     own: bool,
 }
 
+#[cfg(feature = "test-fixtures")]
+impl Comment {
+    pub fn fixture(id: NonZeroU64, time_ms: u64, text: impl Into<String>) -> Self {
+        Self {
+            id,
+            time_ms,
+            mode: "scroll",
+            text: text.into(),
+            color: 0xffffff,
+            own: false,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Style {

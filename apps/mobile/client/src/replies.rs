@@ -141,7 +141,7 @@ impl Topic {
         Some(Self {
             subject: Subject {
                 kind: SubjectKind::Video,
-                oid: video.aid()?,
+                oid: video.aid?,
             },
             purpose: Purpose::Playback,
             expected: None,

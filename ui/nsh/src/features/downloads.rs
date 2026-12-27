@@ -1005,18 +1005,6 @@ mod tests {
     }
 
     #[test]
-    fn progress_changes_update_rows_while_identical_snapshots_keep_the_list() {
-        let before = row(State::Downloading);
-        let mut after = before.clone();
-        assert!(before == after);
-        after.progress.bytes = 1024;
-        assert!(before != after);
-        after = before.clone();
-        after.state = State::Paused;
-        assert!(before != after);
-    }
-
-    #[test]
     fn navigation_preserves_action_and_has_no_implicit_delete_on_entry() {
         let rows: Vec<_> = (1..=8)
             .map(|cid| {

@@ -1,4 +1,4 @@
-use super::{InputContext, focus::focus_chrome, style::selection};
+use super::InputContext;
 use crate::{
     policy::UiContext,
     tokens::{self, ControlContext},
@@ -33,7 +33,6 @@ fn navigation_surface(ctx: Memo<UiContext>, vertical: bool) -> View {
         base.bg_linear_to_r()
     };
     surface
-        .bg(tokens::CHROME)
         .gradient_from(move || colors.get()[0])
         .gradient_to(move || colors.get()[1])
         .child(navigation_grain())
@@ -187,6 +186,9 @@ pub fn toolbar_at(
     let right = signal(0.);
     let shift = computed(move || {
         let p = ctx.get();
+        if p.is_phone() {
+            return 0.;
+        }
         let align = tablet || align_content();
         let offset = if align && !tablet { p.rail_width() } else { 0. };
         let minimum = if !p.is_phone() && align {
@@ -314,7 +316,18 @@ impl SectionBar {
         let row = view()
             .border_b_1()
             .border_color(tokens::hairline)
-            .h(move || px(if ctx.get().is_tv() { 54. } else { 47. }));
+            .h(move || {
+                let p = ctx.get();
+                px(if p.is_tv() {
+                    54.
+                } else if p.is_phone() && p.viewport.height.0 < 500. {
+                    38.
+                } else if p.is_phone() {
+                    42.
+                } else {
+                    47.
+                })
+            });
         let row = if let Some(actions) = actions {
             row.flex_row()
                 .items_center()
@@ -348,70 +361,10 @@ impl SectionBar {
         focused: impl Fn() -> bool + Copy + 'static,
         press: impl Fn() + 'static,
     ) -> View {
-        let ctx = self.input.ui_ctx;
-        let label = label.into();
-        let target = element_ref();
-        let reveal = move || {
-            target.reveal(
-                RevealOptions::default()
-                    .horizontal(ScrollAlignment::Nearest)
-                    .vertical(ScrollAlignment::Nearest)
-                    .animated(ctx.get_untracked().is_tablet() && !reduce_motion()),
-            )
-        };
-        effect(move || {
-            if focused() {
-                reveal();
-            }
-        });
-        let base = view()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .role(AccessibilityRole::Tab)
-            .test_id(id)
-            .element_ref(&target)
-            .label(label.clone())
-            .accessibility_state(move || selection(active))
-            .px(move || px(if ctx.get().is_tv() { 9. } else { 6. }))
-            .h(move || {
-                px(if ctx.get().is_tv() {
-                    36.
-                } else {
-                    design::TAB_HEIGHT
-                })
-            })
-            .on_layout(move |_: &Bounds<Points>| {
-                if active || focused() {
-                    reveal();
-                }
-            })
-            .on_press(move || {
-                self.input.note_touch();
-                press();
-            })
-            .child(
-                text(label)
-                    .number_of_lines(1)
-                    .text_size(move || {
-                        px(if ctx.get().is_tv() {
-                            crate::tokens::TypeScale::for_distance(ctx.get().distance).label
-                        } else {
-                            design::TAB_FONT
-                        })
-                    })
-                    .text_color(if active {
-                        tokens::ACCENT
-                    } else {
-                        tokens::MUTED
-                    })
-                    .font_weight(if active {
-                        tokens::TITLE_WEIGHT
-                    } else {
-                        FontWeight::NORMAL
-                    }),
-            );
-        focus_chrome(base, ctx, focused, move || active, tokens::radius::SM)
+        ui_nsh_widgets::browse::tab(self.input.ui_ctx, id, label, active, focused, move || {
+            self.input.note_touch();
+            press();
+        })
     }
 
     pub fn divider(self) -> View {

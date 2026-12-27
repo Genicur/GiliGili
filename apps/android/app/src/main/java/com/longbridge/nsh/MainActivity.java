@@ -4,7 +4,6 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.MutableContextWrapper;
 import android.content.pm.ApplicationInfo;
-import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Bundle;
@@ -17,6 +16,7 @@ import android.view.WindowManager;
 import android.view.WindowInsetsController;
 import android.widget.EditText;
 import io.github.giligili.BuildConfig;
+import io.github.giligili.HostDevice;
 import io.github.giligili.VideoSurface;
 import io.github.giligili.VideoCodecs;
 import io.github.giligili.ListeningService;
@@ -132,9 +132,7 @@ public final class MainActivity extends Activity {
     private Map<String, Object> environmentPayload() {
         Map<String, Object> launch = new HashMap<>();
         Configuration config = getResources().getConfiguration();
-        int mode = config.uiMode & Configuration.UI_MODE_TYPE_MASK;
-        boolean tv = mode == Configuration.UI_MODE_TYPE_TELEVISION
-                || getPackageManager().hasSystemFeature(PackageManager.FEATURE_LEANBACK);
+        boolean tv = HostDevice.isTelevision(this);
         launch.put("report_home", launchTiming != null);
         launch.put("secure_storage", CredentialStore.initialize());
         launch.put("offline", !tv);

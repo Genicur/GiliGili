@@ -131,15 +131,6 @@ impl AccountMode {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum LoginDisplay {
-    Unavailable,
-    Protected,
-    PrivacyShield,
-    #[cfg(any(debug_assertions, feature = "emulator-preview"))]
-    EmulatorPreview,
-}
-
 #[derive(Clone, Copy)]
 struct AccountPage<C: Fn() + Copy + 'static> {
     rail: PageRail,
@@ -160,7 +151,7 @@ struct AccountPage<C: Fn() + Copy + 'static> {
     image: Signal<Option<Matrix>>,
     flow: Stored<Option<QrLogin>>,
     foreground: Stored<Option<QrForeground>>,
-    display: Signal<LoginDisplay>,
+    display_ready: Signal<bool>,
     request: Task,
     polling: Task,
     expiry: Task,
@@ -208,7 +199,7 @@ pub(super) fn scoped_page(
         image: signal_with(None, SignalEquals::Never),
         flow: stored(None),
         foreground: stored(None),
-        display: signal(LoginDisplay::Unavailable),
+        display_ready: signal(false),
         request: Task::new(),
         polling: Task::new(),
         expiry: Task::new(),
@@ -226,7 +217,7 @@ pub(super) fn scoped_page(
             {
                 pending.replace(false);
             } else if !page.reading.get()
-                && page.display.get() != LoginDisplay::Unavailable
+                && page.display_ready.get()
                 && pending.replace(false)
                 && page
                     .snapshot
@@ -238,15 +229,15 @@ pub(super) fn scoped_page(
         });
     }
     spawn(async move {
-        let display = match host_call("giligili.secure", Value::Bool(true)).await {
-            Ok(Value::Bool(true)) => LoginDisplay::Protected,
-            Ok(Value::String(mode)) if mode == "privacy-shield" => LoginDisplay::PrivacyShield,
+        let ready = match host_call("giligili.secure", Value::Bool(true)).await {
+            Ok(Value::Bool(true)) => true,
+            Ok(Value::String(mode)) if mode == "privacy-shield" => true,
             #[cfg(any(debug_assertions, feature = "emulator-preview"))]
-            Ok(Value::String(mode)) if mode == "emulator-preview" => LoginDisplay::EmulatorPreview,
-            _ => LoginDisplay::Unavailable,
+            Ok(Value::String(mode)) if mode == "emulator-preview" => true,
+            _ => false,
         };
-        page.display.set(display);
-        if display == LoginDisplay::Unavailable {
+        page.display_ready.set(ready);
+        if !ready {
             page.message.set("无法保护登录画面，登录暂不可用。".into());
         }
     });
@@ -693,7 +684,7 @@ impl<C: Fn() + Copy + 'static> AccountPage<C> {
 
     fn begin(self) {
         if lifecycle() != Lifecycle::Active
-            || self.display.get_untracked() == LoginDisplay::Unavailable
+            || !self.display_ready.get_untracked()
             || !self.shell.secure_storage
         {
             self.message

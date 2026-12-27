@@ -1,5 +1,5 @@
 use app_core::accounts::LoginTarget;
-pub use ui_core::preferences::message_badge as badge;
+use ui_core::preferences::message_badge as badge;
 mod contacts;
 mod inbox;
 mod notices;
@@ -219,11 +219,7 @@ pub struct MessagesView {
 impl EventEmitter<MessageEvent> for MessagesView {}
 
 impl MessagesView {
-    pub fn monitor(
-        prefs: MessagePrefs,
-        accounts: Entity<AccountView>,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn monitor(prefs: MessagePrefs, accounts: Entity<AccountView>, cx: &mut Context<Self>) -> Self {
         let mut view = Self::with_client(Ok(None), prefs, accounts, cx);
         let api = ui_core::services::application(cx);
         view.unread_request = Some(cx.spawn(async move |view, cx| {
@@ -239,11 +235,7 @@ impl MessagesView {
         view
     }
 
-    pub fn new(
-        prefs: MessagePrefs,
-        accounts: Entity<AccountView>,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(prefs: MessagePrefs, accounts: Entity<AccountView>, cx: &mut Context<Self>) -> Self {
         Self::with_client(Self::read_client(cx), prefs, accounts, cx)
     }
 
@@ -327,12 +319,7 @@ impl MessagesView {
         *self = Self {
             layout: self.layout,
             palette: self.palette,
-            ..Self::with_client(
-                client,
-                self.prefs,
-                self.accounts.clone(),
-                cx,
-            )
+            ..Self::with_client(client, self.prefs, self.accounts.clone(), cx)
         };
         cx.emit(MessageEvent::UnreadChanged);
         if active {

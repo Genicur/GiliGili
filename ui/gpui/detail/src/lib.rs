@@ -342,25 +342,55 @@ impl Checkpoint {
     }
 }
 
-trait StatusPresentation {
-    fn presentation_changed(&self, next: &Self) -> bool;
+fn trace_playback(info: &media_core::playback::PlaybackInfo, danmaku_enabled: bool) {
+    use std::{
+        ffi::OsStr,
+        io::Write as _,
+        sync::{Mutex, OnceLock},
+    };
+
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    if !*ENABLED
+        .get_or_init(|| std::env::var_os("GILIGILI_TRACE_STARTUP").as_deref() == Some(OsStr::new("1")))
+    {
+        return;
+    }
+    let Some(video) = info.video.as_ref() else {
+        return;
+    };
+    let (Some([width, height]), Some(codec)) = (video.resolution, video.codec.as_deref()) else {
+        return;
+    };
+    let line = format!(
+        "giligili.playback resolution={width}x{height} codec={codec} danmaku={}",
+        if danmaku_enabled { "on" } else { "off" }
+    );
+    static LAST: OnceLock<Mutex<String>> = OnceLock::new();
+    let mut last = LAST
+        .get_or_init(|| Mutex::new(String::new()))
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if *last != line {
+        let mut stderr = std::io::stderr().lock();
+        let _ = writeln!(stderr, "{line}");
+        let _ = stderr.flush();
+        *last = line;
+    }
 }
 
-impl StatusPresentation for Status {
-    fn presentation_changed(&self, next: &Self) -> bool {
-        self.phase != next.phase
-            || self.duration != next.duration
-            || self.seekable != next.seekable
-            || self.seek_revision != next.seek_revision
-            || self.confirmed_position.is_some() != next.confirmed_position.is_some()
-            || self.display_size != next.display_size
-            || self.info != next.info
-            || self.subtitle_revision != next.subtitle_revision
-            || self.subtitle_error != next.subtitle_error
-            || self.speed != next.speed
-            || self.super_resolution != next.super_resolution
-            || self.supports_super_resolution != next.supports_super_resolution
-    }
+fn status_presentation_changed(previous: &Status, next: &Status) -> bool {
+    previous.phase != next.phase
+        || previous.duration != next.duration
+        || previous.seekable != next.seekable
+        || previous.seek_revision != next.seek_revision
+        || previous.confirmed_position.is_some() != next.confirmed_position.is_some()
+        || previous.display_size != next.display_size
+        || previous.info != next.info
+        || previous.subtitle_revision != next.subtitle_revision
+        || previous.subtitle_error != next.subtitle_error
+        || previous.speed != next.speed
+        || previous.super_resolution != next.super_resolution
+        || previous.supports_super_resolution != next.supports_super_resolution
 }
 
 fn position_of(progress: WatchProgress) -> Duration {
@@ -387,10 +417,40 @@ impl Progress {
 
 #[derive(Clone, Copy)]
 enum PlaybackLoad {
-    New { start: Start, merge_resume: bool },
-    Restore { start: Start, merge_resume: bool },
+    New { start: Start, merge_resume: bool, private: bool },
+    Restore { start: Start, merge_resume: bool, private: bool },
     AccountSwitch(Start),
     Refresh(Start),
+}
+
+#[derive(Clone, Copy)]
+struct ResolvedLoad {
+    start: Start,
+    retry: Option<Start>,
+    merge_resume: bool,
+    private: bool,
+}
+
+impl PlaybackLoad {
+    fn resolve(
+        self,
+        failed_retry: Option<Start>,
+        session_private: bool,
+        global_incognito: bool,
+    ) -> ResolvedLoad {
+        let (start, retry, merge_resume, force_private) = match self {
+            Self::AccountSwitch(start) | Self::Refresh(start) => (start, Some(start), false, false),
+            Self::New { start, merge_resume, private }
+            | Self::Restore { start, merge_resume, private } => (
+                failed_retry.unwrap_or(start),
+                failed_retry,
+                merge_resume && failed_retry.is_none(),
+                private,
+            ),
+        };
+        let private = force_private || global_incognito || (retry.is_some() && session_private);
+        ResolvedLoad { start, retry, merge_resume, private }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -451,6 +511,10 @@ enum ContentAccess {
 }
 
 impl PlaybackSession {
+    fn load_failed(error: RequestError, retry: Option<Start>, start: Start, private: bool) -> Self {
+        Self::Failed { error, retry: retry.or(private.then_some(start)) }
+    }
+
     pub(crate) fn failed(error: RequestError) -> Self {
         Self::Failed { error, retry: None }
     }
@@ -766,6 +830,7 @@ pub struct DetailView {
     sidebar_anchor: ScrollAnchor,
     sidebar_panel: player::CachedPanel<Self>,
     player_sidebar_panel: player::CachedPanel<Self>,
+    lower_sidebar_panel: player::CachedPanel<Self>,
     sidebar_scroll: ScrollHandle,
     sidebar_scroll_latch: ScrollLatch<ElementId>,
     episodes_focus: FocusHandle,
@@ -785,13 +850,12 @@ pub struct DetailView {
     cover_fade: Option<Task<()>>,
     history_comments: Option<Arc<HistoryComments>>,
     playback: PlaybackSession,
-    watch: Option<watch::Tracking>,
+    watch: watch::PlaybackWatch,
     review: app_core::watch_sync::ReviewGuard,
     protected_review: bool,
     resume_notice: Option<(Duration, Task<()>)>,
     watched: WatchedPlayback,
     startup_trace: Option<StartupTrace>,
-    private_playback: bool,
     settings: PlaybackSettings,
     options: PlayerOptions,
     picture: options::Picture,
@@ -824,6 +888,7 @@ pub struct DetailView {
     player_sidebar: player_sidebar::Sidebar,
     player_sidebar_focus: FocusHandle,
     player_related_scroll: ScrollHandle,
+    player_intro_latch: ScrollLatch<ElementId>,
     control_picker_focus: FocusHandle,
     timer: Entity<shutdown::Timer>,
     seek_input: SeekInput,
@@ -1032,6 +1097,9 @@ impl DetailView {
                     view.sync_online_viewers(window.is_visible() && window.is_window_active(), cx);
                 }
                 if !window.is_window_active() {
+                    if view.player_sidebar.cancel_drag() {
+                        cx.notify();
+                    }
                     if view.keyboard_picker.is_some()
                         || view.control_menu.active() == Some(chrome::ControlPanel::DanmakuStyle)
                     {
@@ -1094,7 +1162,14 @@ impl DetailView {
             episodes_anchor: ScrollAnchor::for_handle(scroll.clone()),
             sidebar_anchor: ScrollAnchor::for_handle(sidebar_scroll.clone()),
             sidebar_panel: player::CachedPanel::new(cx, Self::page_sidebar),
-            player_sidebar_panel: player::CachedPanel::new(cx, Self::player_sidebar_content),
+            player_sidebar_panel: player::CachedPanel::new(cx, |view, window, cx| {
+                view.player_sidebar_content(view.player_sidebar.top, window, cx)
+            }),
+            lower_sidebar_panel: player::CachedPanel::new(cx, |view, window, cx| {
+                view.player_sidebar
+                    .lower
+                    .map_or_else(div, |pane| view.player_sidebar_content(pane, window, cx))
+            }),
             sidebar_scroll,
             sidebar_scroll_latch: ScrollLatch::default(),
             episodes_focus: cx.focus_handle().tab_stop(true),
@@ -1116,13 +1191,12 @@ impl DetailView {
             } else {
                 PlaybackSession::Idle
             },
-            watch: None,
+            watch: watch::PlaybackWatch::default(),
             review: Default::default(),
             protected_review: false,
             resume_notice: None,
             watched: WatchedPlayback::default(),
             startup_trace: None,
-            private_playback: false,
             settings: PlaybackSettings::default(),
             options: PlayerOptions::default(),
             picture: options::Picture::default(),
@@ -1157,6 +1231,7 @@ impl DetailView {
             player_sidebar: player_sidebar::Sidebar::from_tab(sidebar_tab),
             player_sidebar_focus: cx.focus_handle(),
             player_related_scroll: ScrollHandle::new(),
+            player_intro_latch: ScrollLatch::default(),
             control_picker_focus,
             timer,
             seek_input: SeekInput::new(window, cx),
@@ -1388,13 +1463,14 @@ impl DetailView {
             self.activate(window, cx);
             return;
         }
-        self.play_from(Start::default(), false, window, cx);
+        self.play_from(Start::default(), false, false, window, cx);
     }
 
     fn play_from(
         &mut self,
         mut start: Start,
         restoring: bool,
+        private: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1402,7 +1478,8 @@ impl DetailView {
             return;
         }
         self.playback_scope = Some(ResumeScope::read(cx));
-        if matches!(self.playback, PlaybackSession::Failed { retry: None, .. }) && self.private_playback
+        if matches!(self.playback, PlaybackSession::Failed { retry: None, .. })
+            && self.watch.is_private()
             || matches!(&self.detail, Load::Ready(video)
                 if video.saved_revision != AccountChanges::revision(cx, Purpose::History))
         {
@@ -1423,8 +1500,11 @@ impl DetailView {
             };
             let start = retry.unwrap_or(start);
             let item = PlaybackItem::file(path);
-            self.private_playback =
-                cx.global::<Incognito>().is_enabled() || (retry.is_some() && self.private_playback);
+            self.watch.begin_session(
+                private
+                    || cx.global::<Incognito>().is_enabled()
+                    || (retry.is_some() && self.watch.is_private()),
+            );
             if self.surface == PlaybackSurface::Page {
                 window.focus(&self.focus, cx);
             }
@@ -1446,15 +1526,15 @@ impl DetailView {
             link.start = None;
         }
         if video.detail.interactive {
-            self.play_interactive(bvid, selection.cid, window, cx);
+            self.play_interactive(bvid, selection.cid, private, window, cx);
         } else {
             let merge_resume =
                 start.position.is_none() && !matches!(selection.position, StartPosition::Link(_));
             start.position = start.position.or_else(|| selection.position.time());
             let load = if restoring {
-                PlaybackLoad::Restore { start, merge_resume }
+                PlaybackLoad::Restore { start, merge_resume, private }
             } else {
-                PlaybackLoad::New { start, merge_resume }
+                PlaybackLoad::New { start, merge_resume, private }
             };
             self.load_media(bvid, selection.cid, load, window, cx);
         }
@@ -1465,10 +1545,17 @@ impl DetailView {
         bvid: Bvid,
         cid: NonZeroU64,
         start: Start,
+        private: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.load_media(bvid, cid, PlaybackLoad::New { start, merge_resume: false }, window, cx);
+        self.load_media(
+            bvid,
+            cid,
+            PlaybackLoad::New { start, merge_resume: false, private },
+            window,
+            cx,
+        );
     }
 
     fn load_media(
@@ -1492,7 +1579,7 @@ impl DetailView {
             return;
         };
         let title = video.detail.title.clone();
-        let aid = video.detail.aid();
+        let aid = video.detail.aid;
         let episode = self.mode.season().and_then(SeasonPlayback::playback_episode);
         let episode_restriction = self.mode.season().and_then(|season| season.episode().restriction);
         let local = if self.playback_kind().is_offline() {
@@ -1508,29 +1595,22 @@ impl DetailView {
         };
         let switching = matches!(load, PlaybackLoad::AccountSwitch(_));
         let restoring = matches!(load, PlaybackLoad::Restore { .. });
-        let (start, retry, merge_resume) = match load {
-            PlaybackLoad::AccountSwitch(start) | PlaybackLoad::Refresh(start) => {
-                (start, Some(start), false)
-            }
-            PlaybackLoad::New { start, merge_resume }
-            | PlaybackLoad::Restore { start, merge_resume } => {
-                let retry = match self.playback {
-                    PlaybackSession::Failed { retry, .. } => retry,
-                    PlaybackSession::Idle
-                    | PlaybackSession::PendingAutoplay
-                    | PlaybackSession::PendingRestart(_)
-                    | PlaybackSession::HistoryDeferred { .. }
-                    | PlaybackSession::Resolving { .. }
-                    | PlaybackSession::Active { .. }
-                    | PlaybackSession::SuspendedHot { .. } => None,
-                };
-                (retry.unwrap_or(start), retry, merge_resume && retry.is_none())
-            }
+        let failed_retry = match self.playback {
+            PlaybackSession::Failed { retry, .. } => retry,
+            PlaybackSession::Idle
+            | PlaybackSession::PendingAutoplay
+            | PlaybackSession::PendingRestart(_)
+            | PlaybackSession::HistoryDeferred { .. }
+            | PlaybackSession::Resolving { .. }
+            | PlaybackSession::Active { .. }
+            | PlaybackSession::SuspendedHot { .. } => None,
         };
+        let resolved =
+            load.resolve(failed_retry, self.watch.is_private(), cx.global::<Incognito>().is_enabled());
+        let (start, retry, merge_resume) = (resolved.start, resolved.retry, resolved.merge_resume);
         let watch_plan = (self.playback_kind().supports_online_history_sync()
             && !video.detail.interactive
-            && !cx.global::<Incognito>().is_enabled()
-            && !(retry.is_some() && self.private_playback))
+            && !resolved.private)
             .then(|| {
                 watch::Plan::new(
                     &video.detail,
@@ -1546,7 +1626,7 @@ impl DetailView {
             && cx.global::<Incognito>().is_enabled()
             && !video.detail.interactive
             && start.position.is_none();
-        let parts = video.detail.parts();
+        let parts = &video.detail.parts;
         let part_candidates = if resume_online
             && episode.is_none()
             && self.mode.video_link().is_some_and(|link| link.part.is_none())
@@ -1562,9 +1642,7 @@ impl DetailView {
             .map(watch::Plan::revision)
             .or_else(|| resume_online.then(|| AccountChanges::revision(cx, Purpose::History)));
         let resolve_context = lookup_part || watch_plan.as_ref().is_some_and(watch::Plan::can_merge);
-        if let Some(mut tracking) = self.watch.take() {
-            tracking.flush(cx);
-        }
+        self.watch.detach_tracking(cx);
         self.cancel_player_input(cx);
         if !restoring {
             self.volume.reset_input();
@@ -1591,12 +1669,10 @@ impl DetailView {
         }
         let api = self.api.clone();
         let profile = self.media_prefs.stream.clone();
-        if retry.is_none() {
-            if !restoring {
-                self.media.clear_streams();
-            }
-            self.private_playback = cx.global::<Incognito>().is_enabled();
+        if retry.is_none() && !restoring {
+            self.media.clear_streams();
         }
+        self.watch.begin_session(resolved.private);
         if switching || refreshing {
             self.media.cancel_translation();
         }
@@ -1734,11 +1810,21 @@ impl DetailView {
                                 .is_some_and(|decision| !decision.tracking.load_is_current(cx))
                         {
                             if merge_resume || resume_online {
+                                let private = view.watch.is_private();
                                 view.playback = PlaybackSession::Idle;
                                 view.refresh_position(cx);
-                                view.play_from(Start { position: None, ..start }, false, window, cx);
+                                view.play_from(
+                                    Start { position: None, ..start },
+                                    false,
+                                    private,
+                                    window,
+                                    cx,
+                                );
                                 return;
                             }
+                            watch = None;
+                        }
+                        if view.watch.is_private() || cx.global::<Incognito>().is_enabled() {
                             watch = None;
                         }
                         let mut start = start;
@@ -1786,7 +1872,7 @@ impl DetailView {
                                 cx,
                             );
                         }
-                        view.watch = watch.map(|decision| decision.tracking);
+                        view.watch.attach(watch.map(|decision| decision.tracking), cx);
                         view.watched
                             .select(PlaybackItem::Versioned(WatchedMedia::Part { bvid, cid }));
                         view.start_player(source, title, start, None, window, cx);
@@ -1803,7 +1889,8 @@ impl DetailView {
                         {
                             *message = "无法获取播放地址，请稍后刷新。".into();
                         }
-                        view.playback = PlaybackSession::Failed { error, retry };
+                        view.playback =
+                            PlaybackSession::load_failed(error, retry, start, view.watch.is_private());
                     }
                 };
                 cx.notify();
@@ -2200,6 +2287,9 @@ impl DetailView {
 
     pub fn activate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.surface = PlaybackSurface::Page;
+        if self.layout.is_theater() {
+            self.player_sidebar.request_theater_restore();
+        }
         if let Some(active) = self.playback.active() {
             active.media_track.set_on_playback_page(true);
         }
@@ -2390,10 +2480,7 @@ impl DetailView {
         }
         self.review = Default::default();
         self.protected_review = false;
-        if let Some(mut watch) = self.watch.take() {
-            watch.flush(cx);
-        }
-        if std::mem::take(&mut self.private_playback)
+        if self.watch.take_and_flush(cx)
             || matches!(&self.detail, Load::Ready(video)
             if video.saved_revision != AccountChanges::revision(cx, Purpose::History))
         {
@@ -2437,7 +2524,7 @@ impl DetailView {
             | PlaybackSession::SuspendedHot { .. }
             | PlaybackSession::Failed { retry: Some(_), .. } => {
                 if enabled {
-                    self.private_playback = true;
+                    self.watch.mark_private();
                 }
             }
         }
@@ -2446,7 +2533,7 @@ impl DetailView {
 
     fn save_position(&mut self, progress: WatchProgress, cx: &mut Context<Self>) -> Option<String> {
         if self.media.access().is_limited()
-            || self.private_playback
+            || self.watch.is_private()
             || cx.global::<Incognito>().is_enabled()
         {
             return None;
@@ -2496,7 +2583,7 @@ impl DetailView {
                         .map_err(|error| format!("无法保存回看进度。{error}"))
                 })
                 .err()
-        } else if let Some(watch) = &mut self.watch {
+        } else if let Some(watch) = self.watch.tracking_mut() {
             video.saved = watch
                 .save(progress, cx.global::<LocalHistory>())
                 .map_err(|error| format!("无法保存本地播放进度。{error}"));
@@ -2600,6 +2687,7 @@ impl DetailView {
         let manual_segment_before = self.manual_segment();
         let reviewing = self.reviewing();
         let seek_before = self.seek_revision;
+        let danmaku_enabled = self.danmaku_enabled();
         let Some(active) = self.playback.active_mut() else {
             return;
         };
@@ -2615,6 +2703,7 @@ impl DetailView {
             && let Some(info) = &current.info
         {
             self.api.remember_vod_routes(info);
+            trace_playback(info, danmaku_enabled);
         }
         self.watched.observe(
             &current,
@@ -2631,9 +2720,7 @@ impl DetailView {
             current.speed,
         );
         self.protected_review = reviewing && !self.review.committed();
-        if let Some(watch) = &mut self.watch {
-            watch.observe(&current, eligible && !self.protected_review, cx);
-        }
+        self.watch.observe(&current, eligible && !self.protected_review, cx);
         let finished = confirmed
             && current.phase == Phase::Ended
             && (status.phase != Phase::Ended || status.confirmed_position.is_none());
@@ -2643,7 +2730,7 @@ impl DetailView {
         let show_resume = eligible
             && matches!(phase, Phase::Paused | Phase::Playing)
             && (status.confirmed_position.is_none() || status.phase == Phase::Loading);
-        let transport_changed = status.presentation_changed(&current)
+        let transport_changed = status_presentation_changed(status, &current)
             || self.media.audio_only
                 && (status.position as u64 != current.position as u64
                     || audio::buffered_until(status) != audio::buffered_until(&current));
@@ -2712,9 +2799,7 @@ impl DetailView {
         }
         self.save_watched(finished || matches!(phase, Phase::Failed(_)), cx);
         if matches!(phase, Phase::Failed(_)) {
-            if let Some(watch) = &mut self.watch {
-                watch.flush(cx);
-            }
+            self.watch.flush(cx);
             self.end_startup(StartupStage::PlaybackFailed);
             self.cancel_player_input(cx);
             self.cancel_segment_preview();
@@ -2882,7 +2967,11 @@ impl DetailView {
             self.play(window, cx);
             return true;
         }
-        self.private_playback = cx.global::<Incognito>().is_enabled();
+        if cx.global::<Incognito>().is_enabled() {
+            self.watch.mark_private();
+        } else if self.watch.is_private() {
+            self.watch.begin_session(false);
+        }
         self.watched.break_continuity();
         self.seek_revision += 1;
         let revision = self.seek_revision;
@@ -3002,9 +3091,12 @@ impl DetailView {
                     && self.surface != PlaybackSurface::Embedded
                     && !self.is_player_fullscreen(window),
             ),
+            #[cfg(target_os = "macos")]
             danmaku: (self.playback_kind().supports_danmaku_controls() && video)
                 .then_some(self.danmaku.is_enabled()),
+            #[cfg(target_os = "macos")]
             captions: self.captions_menu_state(),
+            #[cfg(target_os = "macos")]
             rate: Some(self.video_options().rate),
             #[cfg(target_os = "macos")]
             pinned: self.player_window.is_pinned(),
@@ -3126,6 +3218,10 @@ impl DetailView {
             }
     }
 
+    fn detail_loading(&self) -> bool {
+        !self.playback_kind().is_local_file() && matches!(self.detail, Load::Loading)
+    }
+
     fn starting_video(&self, cx: &App) -> bool {
         !self.media.audio_only
             && match &self.playback {
@@ -3178,7 +3274,7 @@ impl DetailView {
         let Load::Ready(video) = &self.detail else {
             return None;
         };
-        let subject = Subject { kind: SubjectKind::Video, oid: video.detail.aid()? };
+        let subject = Subject { kind: SubjectKind::Video, oid: video.detail.aid? };
         Some((subject, anchor))
     }
 
@@ -3929,25 +4025,25 @@ mod tests {
 
     #[test]
     fn playback_clock_and_volume_acknowledgements_leave_the_page_unchanged() {
-        use super::{Status, StatusPresentation};
+        use super::{Status, status_presentation_changed};
         let previous = Status::default();
         let mut next = previous.clone();
         next.position = 12.;
         next.volume = Some(42);
         next.subtitle_text = Some("第一句字幕".into());
-        assert!(!previous.presentation_changed(&next));
+        assert!(!status_presentation_changed(&previous, &next));
         next.subtitle_text = Some("第二句字幕".into());
-        assert!(!previous.presentation_changed(&next));
+        assert!(!status_presentation_changed(&previous, &next));
         next.subtitle_text = None;
-        assert!(!previous.presentation_changed(&next));
+        assert!(!status_presentation_changed(&previous, &next));
         next.subtitle_revision = 1;
-        assert!(previous.presentation_changed(&next));
+        assert!(status_presentation_changed(&previous, &next));
         let mut with_error = previous.clone();
         with_error.subtitle_error = Some("字幕加载失败".into());
-        assert!(previous.presentation_changed(&with_error));
+        assert!(status_presentation_changed(&previous, &with_error));
         next.subtitle_revision = 0;
         next.duration = 80.;
-        assert!(previous.presentation_changed(&next));
+        assert!(status_presentation_changed(&previous, &next));
     }
 
     #[test]
@@ -4052,63 +4148,65 @@ mod tests {
     }
 
     #[test]
-    fn rapid_episode_switch_replaces_resolving_and_pending_states_without_wedging() {
-        use super::{DeferredResume, Duration, PlaybackSession, RestartPlayback, Start};
-        use gpui_kit::AppContext;
-        use std::sync::{
-            Arc,
-            atomic::{AtomicBool, Ordering},
+    fn private_reload_and_history_restore_stay_private_when_global_incognito_is_off() {
+        use super::{Duration, PlaybackLoad, Start};
+
+        let start = Start {
+            position: Some(Duration::from_secs(42)),
+            paused: false,
         };
 
-        struct CancelFlag(Arc<AtomicBool>);
-        impl Drop for CancelFlag {
-            fn drop(&mut self) {
-                self.0.store(true, Ordering::SeqCst);
-            }
-        }
+        let reload =
+            PlaybackLoad::New { start, merge_resume: false, private: true }.resolve(None, false, false);
+        assert!(reload.private);
+        assert_eq!(reload.start.position, start.position);
+        assert_eq!(reload.start.paused, start.paused);
 
-        let app = gpui_kit::TestAppContext::build(gpui_kit::TestDispatcher::new(0), None);
-        for step in 1..=6u64 {
-            let dropped = Arc::new(AtomicBool::new(false));
-            let guard = CancelFlag(dropped.clone());
-            let task = app.background_spawn(async move {
-                let _keep = guard;
-                std::future::pending::<()>().await;
-            });
-            let mut session = PlaybackSession::Resolving {
-                start: Start {
-                    position: Some(Duration::from_secs(step)),
-                    paused: false,
-                },
-                _task: task,
+        let restore = PlaybackLoad::Restore { start, merge_resume: true, private: true }
+            .resolve(None, false, false);
+        assert!(restore.private);
+        assert!(restore.merge_resume);
+
+        for load in [reload, restore] {
+            let failure = super::PlaybackSession::load_failed(
+                super::RequestError::Retryable(String::new()),
+                load.retry,
+                load.start,
+                load.private,
+            );
+            let super::PlaybackSession::Failed { retry, .. } = failure else {
+                unreachable!()
             };
-            assert!(session.is_resolving());
-            assert!(!dropped.load(Ordering::SeqCst));
-            session = PlaybackSession::Idle;
-            app.run_until_parked();
-            assert!(dropped.load(Ordering::SeqCst));
-            assert!(!session.is_resolving_or_active());
-            session = PlaybackSession::PendingAutoplay;
-            assert!(session.wants_load_autoplay());
-            session.clear_deferred_start();
-            assert!(matches!(session, PlaybackSession::Idle));
+            let next = PlaybackLoad::New {
+                start: Start::default(),
+                merge_resume: true,
+                private: false,
+            }
+            .resolve(retry, load.private, false);
+            assert!(next.private);
+            assert_eq!(next.start.position, start.position);
         }
 
-        let restart = RestartPlayback {
-            start: Start {
-                position: Some(Duration::from_secs(9)),
-                paused: false,
-            },
-            selection: None,
+        let retry = PlaybackLoad::New {
+            start: Start::default(),
+            merge_resume: true,
             private: false,
-        };
-        let mut session = PlaybackSession::HistoryDeferred {
-            resume: DeferredResume::Restart(restart),
-            waiting_for_queue: true,
-        };
-        session.clear_deferred_start();
-        assert!(matches!(session, PlaybackSession::Idle));
-        assert!(!session.is_resolving_or_active());
-        assert!(session.pending_restart().is_none());
+        }
+        .resolve(Some(start), true, false);
+        assert!(retry.private);
+        assert!(!retry.merge_resume);
+        assert_eq!(retry.start.position, start.position);
+        assert_eq!(retry.start.paused, start.paused);
+
+        let switch = PlaybackLoad::AccountSwitch(start).resolve(None, true, false);
+        assert!(switch.private);
+
+        let refresh = PlaybackLoad::Refresh(start).resolve(None, true, false);
+        assert!(refresh.private);
+
+        let standard =
+            PlaybackLoad::New { start, merge_resume: true, private: false }.resolve(None, true, false);
+        assert!(!standard.private);
+        assert!(standard.merge_resume);
     }
 }

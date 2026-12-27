@@ -380,6 +380,7 @@ impl Player {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn should_auto_remove_watch_later(
     tv: bool,
     secure_storage: bool,

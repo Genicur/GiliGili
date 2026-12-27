@@ -58,7 +58,6 @@ pub mod reveal;
 pub mod scroll_latch;
 mod scroll_motion;
 pub mod search_picker;
-pub mod secondary_sidebar;
 pub mod settings;
 pub mod split;
 pub mod sprite_preview;
@@ -1016,22 +1015,14 @@ pub fn status_panel(
 #[derive(Clone, Copy)]
 pub enum DialogSize {
     Small,
-    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-    Large,
 }
 
 impl DialogSize {
     const PADDING: f32 = 24.;
 
-    pub fn content_width(self, window: &Window) -> f32 {
-        (f32::from(self.width(window)) - Self::PADDING * 2.).max(0.)
-    }
-
     fn width(self, window: &Window) -> Pixels {
         let width = match self {
             Self::Small => 420.,
-            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-            Self::Large => 720.,
         };
         rem(width)
             .to_pixels(window.rem_size())

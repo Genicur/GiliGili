@@ -1,6 +1,6 @@
 use mobile_client::preferences::{Preferences, appearance::AppearanceMode};
 use nsh_core::prelude::*;
-use ui_model::design::theme::{AccentChoice, DarkTheme, LightTheme, Palette};
+use ui_model::design::theme::{AccentChoice, DarkTheme, LightTheme, Palette, shade};
 
 use ui_nsh_widgets::tokens::{UiPalette, provide_palette};
 
@@ -66,15 +66,38 @@ pub(crate) fn install(preferences: Signal<Preferences>, tv: bool) {
     provide_palette(computed(move || {
         let mut palette = widget_palette(colors.get());
         if !tv && let Some(effect) = super::local::backdrop() {
-            palette.surface = palette.surface.opacity(f32::from(effect.surface) / 100.);
+            let surface_alpha = f32::from(effect.surface) / 100.;
+            palette.surface = palette.surface.opacity(surface_alpha);
             palette.chrome = palette.chrome.opacity(f32::from(effect.chrome) / 100.);
+            palette.segment_trough = palette.ink.opacity(0.15 * surface_alpha);
+            palette.segment_thumb = (if palette.is_dark {
+                palette.pressed
+            } else {
+                palette.popover
+            })
+            .opacity(0.82 * surface_alpha);
         }
         palette
     }));
 }
 
 fn widget_palette(p: Palette) -> UiPalette {
+    let is_dark = p.divider == 0xffffff;
+    let (segment_trough, segment_thumb, segment_thumb_border) = if is_dark {
+        (
+            rgb(p.base.hover),
+            rgb(shade(p.base.popover, p.base.ink, 7)),
+            rgb(0xffffff).opacity(0.08),
+        )
+    } else {
+        (
+            rgb(p.base.ink).opacity(0.06),
+            rgb(p.base.surface),
+            rgb(p.base.ink).opacity(0.08),
+        )
+    };
     UiPalette {
+        is_dark,
         background: rgb(p.base.background),
         chrome: rgb(p.base.chrome),
         popover: rgb(p.base.popover),
@@ -97,7 +120,11 @@ fn widget_palette(p: Palette) -> UiPalette {
         danger_tint: rgb(p.status.danger.tint),
         warning: rgb(p.status.warning.ink),
         warning_tint: rgb(p.status.warning.tint),
+        success: rgb(p.status.success.ink),
         info_tint: rgb(p.status.info.tint),
+        segment_trough,
+        segment_thumb,
+        segment_thumb_border,
     }
 }
 
@@ -129,5 +156,21 @@ mod tests {
         assert_eq!(TV_FONT_TIERS[0], ("标准", 100));
         assert_eq!(TV_FONT_TIERS[1], ("大", 115));
         assert_eq!(TV_FONT_TIERS[2], ("超大", 125));
+    }
+
+    #[test]
+    fn light_glacier_palette_uses_icy_gray_trough_white_thumb_and_glacier_blue_accent() {
+        let settings = mobile_client::preferences::appearance::Appearance::default();
+        let light = widget_palette(Palette::new(
+            settings.light,
+            settings.dark,
+            settings.accent,
+            false,
+        ));
+        assert!(!light.is_dark);
+        assert_eq!(light.segment_trough, rgb(0x192e40).opacity(0.06));
+        assert_eq!(light.segment_thumb, rgb(0xfafcff));
+        assert_eq!(light.segment_thumb_border, rgb(0x192e40).opacity(0.08));
+        assert_eq!(light.accent, rgb(0x165d95));
     }
 }

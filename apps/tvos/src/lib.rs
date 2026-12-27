@@ -6,7 +6,9 @@ mod documents;
 #[cfg(target_os = "ios")]
 mod qr_scan;
 mod video;
-pub use native_overlay::{giligili_plan_comments, picture::giligili_picture_size};
+pub use native_overlay::{
+    giligili_next_motion, giligili_plan_comments, picture::giligili_picture_size,
+};
 
 use nsh_core::element::{Appearance, Root};
 use nsh_engine::HostCall;

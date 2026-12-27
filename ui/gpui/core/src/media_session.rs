@@ -30,8 +30,11 @@ pub enum TrackCommand {
 pub struct MenuControls {
     pub muted: bool,
     pub pip: Option<bool>,
+    #[cfg(target_os = "macos")]
     pub danmaku: Option<bool>,
+    #[cfg(target_os = "macos")]
     pub captions: Option<bool>,
+    #[cfg(target_os = "macos")]
     pub rate: Option<u16>,
     #[cfg(target_os = "macos")]
     pub pinned: bool,

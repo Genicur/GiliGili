@@ -1,6 +1,8 @@
 use ui_nsh_widgets::detail::{self as widgets, intro_preview};
 mod actions;
 mod article;
+#[cfg(test)]
+mod bangumi_tests;
 mod collections;
 mod download;
 mod large_screen;
@@ -8,7 +10,10 @@ mod locator;
 mod navigation;
 mod notes;
 mod phone;
+#[cfg(test)]
+mod phone_tests;
 mod queue;
+mod reviews;
 mod timeline;
 mod workflow;
 
@@ -35,6 +40,7 @@ use player::{FullscreenDrawerTab, Player};
 use tokens::{ControlScale, TypeScale};
 
 const PART_HEIGHT: f32 = 40.;
+const TV_PART_HEIGHT: f32 = 48.;
 
 mod split;
 use ui_model::split_sidebar::{SplitSidebar, Tab};
@@ -118,13 +124,13 @@ struct Details {
 
 #[derive(Clone, Copy)]
 enum Workspace {
-    Phone(Option<actions::Panel>),
+    Phone(Option<notes::Panel>, Option<actions::Panel>),
     LargeScreen(Option<notes::Panel>, Option<actions::Panel>),
 }
 
 impl Workspace {
     fn phone(self) -> Option<actions::Panel> {
-        if let Self::Phone(panel) = self {
+        if let Self::Phone(_, panel) = self {
             panel
         } else {
             None
@@ -132,14 +138,12 @@ impl Workspace {
     }
     fn actions(self) -> Option<actions::Panel> {
         match self {
-            Self::Phone(p) | Self::LargeScreen(_, p) => p,
+            Self::Phone(_, p) | Self::LargeScreen(_, p) => p,
         }
     }
     fn notes(self) -> Option<notes::Panel> {
-        if let Self::LargeScreen(panel, _) = self {
-            panel
-        } else {
-            None
+        match self {
+            Self::Phone(panel, _) | Self::LargeScreen(panel, _) => panel,
         }
     }
 }
@@ -504,17 +508,20 @@ impl Details {
         );
         let workspace = match shell.family {
             UiFamily::Phone => Workspace::Phone(
+                (data.get().is_upload() && data.get().video.aid.is_some())
+                    .then(|| notes::Panel::new(shell)),
                 data.get()
                     .local()
                     .is_none()
                     .then(|| actions::Panel::new(shell)),
             ),
             UiFamily::LargeScreen => Workspace::LargeScreen(
-                (!shell.tv && data.get().is_upload() && data.get().video.aid().is_some())
+                (!shell.tv && data.get().is_upload() && data.get().video.aid.is_some())
                     .then(|| notes::Panel::new(shell)),
-                (data.get().is_upload()
-                    || shell.policy_untracked().is_tablet() && data.get().series().is_some())
-                .then(|| actions::Panel::new(shell)),
+                data.get()
+                    .local()
+                    .is_none()
+                    .then(|| actions::Panel::new(shell)),
             ),
         };
         let phone = workspace.phone();
@@ -584,7 +591,7 @@ impl Details {
                 layout.player_h = layout.player_h.min(layout.h * 0.35);
                 layout.summary_h = layout.h - layout.player_h;
             }
-            if ime && !layout.two_pane {
+            if ime && !layout.two_pane && layout.player_w >= layout.w {
                 layout.player_h = layout
                     .player_h
                     .min((layout.h - layout.summary_h - 164.).max(1.));
@@ -700,7 +707,7 @@ impl Details {
                     .filter(|t| {
                         !matches!(t, Tab::Comments | Tab::About | Tab::Related | Tab::Notes)
                     })
-                    .chain([Tab::Danmaku])
+                    .chain((!shell.tv).then_some(Tab::Danmaku))
                     .collect()
             } else if data.get().local().is_none() && shell.policy().is_tablet() {
                 tabs.iter()
@@ -723,9 +730,10 @@ impl Details {
                 .iter()
                 .copied()
                 .find(|tab| matches!(tab, Tab::Queue | Tab::Parts | Tab::Collection))
-                .unwrap_or(tabs.get_untracked()[0])
+                .or_else(|| tabs.get_untracked().first().copied())
+                .unwrap_or(Tab::Related)
         } else {
-            tabs.get_untracked()[0]
+            tabs.get_untracked().first().copied().unwrap_or(Tab::About)
         };
         let scroll = stored(ScrollEvent::default());
         let split = split::Panes::new(initial_tab, scroll);
@@ -801,7 +809,7 @@ impl Details {
                 let bvid = detail_ref.video.bvid.clone();
                 let video_id = detail_ref
                     .video
-                    .aid()
+                    .aid
                     .map(app_core::links::VideoId::Av)
                     .unwrap_or_else(|| detail_ref.requested.id.clone());
                 let notify_player = stored(move || player.message("已自动移出稍后再看"));
@@ -820,9 +828,7 @@ impl Details {
         if nav.playlist.queued() {
             this.observe_order();
         }
-        // Register departure cleanup unconditionally (fixes tvOS / non-incoming leak).
         this.bind_departure();
-        // Auto-hide TV inline player HUD when focus moves off the Player onto tabs/content.
         effect(move || {
             if this.focus.get() == Focus::Player {
                 this.player.on_focus_inline();
@@ -876,7 +882,13 @@ impl Details {
             if phone.is_some()
                 && matches!(
                     current,
-                    Tab::Queue | Tab::Parts | Tab::Collection | Tab::Chapters | Tab::Seasons
+                    Tab::Queue
+                        | Tab::Parts
+                        | Tab::Collection
+                        | Tab::Chapters
+                        | Tab::Seasons
+                        | Tab::Danmaku
+                        | Tab::Notes
                 )
             {
                 return;
@@ -945,7 +957,7 @@ impl Details {
                 .collection
                 .as_ref()
                 .is_some_and(|c| c.episodes.len() > 1);
-        let has_notes = detail.is_upload() && detail.video.aid().is_some();
+        let has_notes = detail.is_upload() && detail.video.aid.is_some();
         Self::remote_tabs(
             is_series,
             has_seasons,
@@ -966,12 +978,12 @@ impl Details {
             tabs.push(Tab::Chapters);
         }
         if family == UiFamily::Phone {
-            tabs.insert(0, Tab::About)
+            tabs.insert(0, Tab::About);
         } else {
             tabs.push(Tab::About);
-            if is_video {
-                tabs.push(Tab::Danmaku);
-            }
+        }
+        if is_video {
+            tabs.push(Tab::Danmaku);
         }
         tabs.into()
     }
@@ -1040,9 +1052,6 @@ impl Details {
     fn switch(self, tab: Tab) {
         if untracked(|| self.split_available()) {
             self.change_split(|layout, _| layout.select(self.lower, tab));
-            return;
-        }
-        if self.workspace.phone().is_some() && tab == Tab::Notes {
             return;
         }
         if tab == Tab::Chapters {
@@ -1254,7 +1263,8 @@ impl Details {
     }
 
     fn can_download(self) -> bool {
-        self.shell.offline
+        !self.shell.tv
+            && self.shell.offline
             && self
                 .data
                 .with(|data| data.local().is_none() && !data.video.interactive)
@@ -1283,7 +1293,6 @@ impl Details {
             list.push(FullscreenDrawerTab::Comments);
         }
         if !self.shell.tv
-            && self.shell.family == UiFamily::LargeScreen
             && data
                 .local()
                 .is_none_or(|local| local.key.kind != app_core::offline::Kind::Audio)
@@ -1548,7 +1557,7 @@ impl Details {
             }
             (Focus::Tab(_), "up") if g_cur.two_pane => Focus::Player,
             (Focus::Tab(_), "up") if tv_action_bar => Focus::Fullscreen,
-            (Focus::Tab(_), "up") if self.shell.offline && self.data.get().series().is_some() => {
+            (Focus::Tab(_), "up") if self.can_download() && self.data.get().series().is_some() => {
                 Focus::Download
             }
             (Focus::Row(_), "down" | "up" | "pageUp" | "pageDown")
@@ -1659,32 +1668,47 @@ impl Details {
         }
     }
 
+    pub(super) fn modal_open(self) -> bool {
+        self.links.visible()
+            || self.workspace.actions().is_some_and(|p| p.visible())
+            || self.locator.visible()
+            || self.player.downloading.get()
+            || self.player.menu_open()
+            || self.player.showing_story()
+    }
+
     fn render(self) -> View {
         let g = self.layout;
         let ctx = self.shell.ui_ctx;
         let tv_inline_card =
             move || !self.player.fills_window() && (ctx.get().is_tv() || g.get().two_pane);
+        let left_bleed = move || {
+            let policy = ctx.get();
+            if !self.player.fills_window()
+                && policy.family() == UiFamily::Phone
+                && policy.window == crate::policy::WindowClass::ShortWide
+            {
+                g.get().x
+            } else {
+                0.
+            }
+        };
         view()
             .size_full()
             .bg(tokens::BG)
             .child(
                 view()
                     .size_full()
-                    .accessibility_elements_hidden(move || {
-                        self.links.visible()
-                            || self.workspace.actions().is_some_and(|p| p.visible())
-                            || self.locator.visible()
-                            || self.player.downloading.get()
-                            || self.player.menu_open()
-                            || self.player.showing_story()
-                    })
+                    .accessibility_elements_hidden(move || self.modal_open())
                     .child(
                         view()
+                            .test_id("detail-player-surface")
                             .absolute()
-                            .left(move || px(g.get().x))
+                            .left(move || px(g.get().x - left_bleed()))
                             .top(move || px(g.get().y))
-                            .w(move || px(g.get().player_w))
+                            .w(move || px(g.get().player_w + left_bleed()))
                             .h(move || px(g.get().player_h))
+                            .pl(move || px(left_bleed()))
                             .rounded(move || {
                                 px(if tv_inline_card() {
                                     tokens::radius::SM
@@ -1738,7 +1762,7 @@ impl Details {
                             )),
                     )
                     .child(match self.workspace {
-                        Workspace::Phone(panel) => self.phone_workspace(panel),
+                        Workspace::Phone(_, panel) => self.phone_workspace(panel),
                         Workspace::LargeScreen(..) => self.large_workspace(),
                     }),
             )
@@ -1760,7 +1784,10 @@ impl Details {
     }
 
     fn sidebar_collapsed(self) -> bool {
-        self.tab.get() == Tab::Danmaku && self.collapsible_timeline() && !self.timeline_open.get()
+        (self.tabs.get().is_empty() && self.tab.get() != Tab::Notes)
+            || (self.tab.get() == Tab::Danmaku
+                && self.collapsible_timeline()
+                && !self.timeline_open.get())
     }
 
     fn select_tab(self, index: usize) {
@@ -2206,6 +2233,13 @@ impl Details {
                     0.
                 })
             })
+            .border_l(move || {
+                px(if !g.get().two_pane && g.get().player_w < g.get().w {
+                    1. / pixel_ratio().max(1.)
+                } else {
+                    0.
+                })
+            })
             .border_color(tokens::hairline)
             .left(move || {
                 px(if self.inspector_hidden() {
@@ -2244,8 +2278,6 @@ impl Details {
             ))
     }
 
-    /// Non-intrusive in-fullscreen Right Drawer on TV (`AdaptiveSheet`) with switchable
-    /// Episodes / Related / Comments tabs — 100% Siri Remote navigable over playing video!
     fn fullscreen_drawer_layer(self) -> impl IntoElement {
         let ctx = self.shell.ui_ctx;
         dynamic(move || {
@@ -2501,8 +2533,6 @@ impl Details {
             })
     }
 
-    /// Focusable list row helper — strictly guards focus ring via `ctx.shows_focus_ring()`
-    /// so touch taps never leave a stuck blue focus border (`detail.rs:1058` fix).
     fn row(self, at: Position) -> View {
         let ctx = self.shell.ui_ctx;
         let base = view()
@@ -2540,6 +2570,7 @@ impl Details {
                     },
                 )
                 .element_ref(&self.panel)
+                .scrollable(move || !self.modal_open())
                 .on_scroll(move |event: &ScrollEvent| {
                     self.scroll.replace(*event);
                 })
@@ -2725,15 +2756,16 @@ impl Details {
             if drawer {
                 self.drawer_list(FullscreenDrawerTab::Related, list)
             } else {
-                list.on_scroll(move |event: &ScrollEvent| {
-                    self.recommendation_offset.replace(event.offset.y.0.max(0.));
-                })
-                .element_ref(if secondary {
-                    &self.recommendations
-                } else {
-                    &self.panel
-                })
-                .on_scroll_drag_start(move |_: &Point<Points>| self.shell.note_touch_input())
+                list.scrollable(move || !self.modal_open())
+                    .on_scroll(move |event: &ScrollEvent| {
+                        self.recommendation_offset.replace(event.offset.y.0.max(0.));
+                    })
+                    .element_ref(if secondary {
+                        &self.recommendations
+                    } else {
+                        &self.panel
+                    })
+                    .on_scroll_drag_start(move |_: &Point<Points>| self.shell.note_touch_input())
             }
             .into_element()
         })
@@ -2742,6 +2774,7 @@ impl Details {
     fn parts_list(self) -> impl IntoElement {
         let ctx = self.shell.ui_ctx;
         let compact = move || !self.shell.tv && self.inline.get().two_pane;
+        let tv_two_pane = move || self.shell.tv && self.inline.get().two_pane;
         let items = self.data;
         let selected = items.get().series().map(|s| s.active_index());
         let start = untracked(|| self.active_episode(Tab::Parts)).unwrap_or_default();
@@ -2789,7 +2822,10 @@ impl Details {
                 move || part().map_or_else(String::new, |p| format!("{} {}", p.0, p.1)),
                 playing,
             )
-            .min_h(move || px(if compact() { PART_HEIGHT } else { 56. }))
+            .when(tv_two_pane(), |v| v.h(px(TV_PART_HEIGHT)))
+            .when(!tv_two_pane(), |v| {
+                v.min_h(move || px(if compact() { PART_HEIGHT } else { 56. }))
+            })
             .justify_center()
             .bg(move || {
                 if shows_focus(ctx.get(), self.focus.get() == Focus::Row(at.index())) {
@@ -2808,7 +2844,7 @@ impl Details {
                         title,
                         duration: (seconds > 0).then(|| clock(seconds)),
                         selected: playing(),
-                        lines: if compact() { 1 } else { 2 },
+                        lines: if compact() || tv_two_pane() { 1 } else { 2 },
                         font: if compact() {
                             14.
                         } else {
@@ -2821,7 +2857,16 @@ impl Details {
             }))
         })
         .flex_1()
-        .estimated_item_size(move || px(if compact() { PART_HEIGHT } else { 60. }))
+        .scrollable(move || !self.modal_open())
+        .estimated_item_size(move || {
+            px(if compact() {
+                PART_HEIGHT
+            } else if tv_two_pane() {
+                TV_PART_HEIGHT
+            } else {
+                60.
+            })
+        })
         .initial_scroll_index(start)
         .on_scroll(move |event: &ScrollEvent| {
             self.scroll.replace(*event);
@@ -2830,6 +2875,8 @@ impl Details {
         .content_padding(move || {
             px(if compact() {
                 4.
+            } else if tv_two_pane() {
+                6.
             } else {
                 tokens::space::SM + 2.
             })
@@ -2951,6 +2998,7 @@ impl Details {
         let size = TypeScale::for_distance(ctx.get_untracked().distance).body;
         scroll()
             .flex_1()
+            .scrollable(move || !self.modal_open())
             .element_ref(&self.panel)
             .on_scroll(move |event: &ScrollEvent| {
                 self.scroll.replace(*event);
@@ -3189,20 +3237,56 @@ mod tests {
         assert!(layout.two_pane && layout.summary_h > 150.);
         assert_eq!((layout.x, layout.y), (92., 73.));
         assert!((layout.player_w / layout.player_h - 16. / 9.).abs() < 0.01);
-        for (width, height) in [(412., 915.), (915., 412.), (985., 600.)] {
-            let ctx = make_ctx(
-                DeviceKind::Handheld,
-                InputMode::Touch,
-                width,
-                height,
-                Inset::ZERO,
-                Some(412.),
-            );
-            let layout = Layout::read(ctx, false, 16. / 9.);
-            assert!(!layout.two_pane);
-            assert_eq!(layout.summary_h, 0.);
-            assert_eq!(layout.player_w, width);
-        }
+        let portrait = make_ctx(
+            DeviceKind::Handheld,
+            InputMode::Touch,
+            412.,
+            915.,
+            Inset::ZERO,
+            Some(412.),
+        );
+        let portrait_layout = Layout::read(portrait, false, 16. / 9.);
+        assert!(!portrait_layout.two_pane);
+        assert_eq!(portrait_layout.summary_h, 0.);
+        assert_eq!(portrait_layout.player_w, 412.);
+        assert_eq!(portrait_layout.panel().1, portrait_layout.player_h);
+
+        let landscape = make_ctx(
+            DeviceKind::Handheld,
+            InputMode::Touch,
+            915.,
+            412.,
+            Inset::new(24., 16., 16., 48.),
+            Some(412.),
+        );
+        let landscape_layout = Layout::read(landscape, false, 16. / 9.);
+        assert!(!landscape_layout.two_pane);
+        assert_eq!(landscape_layout.summary_h, 0.);
+        assert_eq!(landscape_layout.player_h, landscape_layout.h);
+        assert!(landscape_layout.player_w < landscape_layout.w);
+        let (px_left, py_top, pw, ph) = landscape_layout.panel();
+        assert_eq!(px_left, landscape_layout.x + landscape_layout.player_w);
+        assert_eq!(py_top, landscape_layout.y);
+        assert_eq!(pw, landscape_layout.w - landscape_layout.player_w);
+        assert_eq!(ph, landscape_layout.h);
+        let landscape_full = Layout::read(landscape, true, 16. / 9.);
+        assert_eq!(
+            (landscape_full.player_w, landscape_full.player_h),
+            (915., 412.)
+        );
+
+        let wide_phone = make_ctx(
+            DeviceKind::Handheld,
+            InputMode::Touch,
+            985.,
+            600.,
+            Inset::ZERO,
+            Some(412.),
+        );
+        let wide_layout = Layout::read(wide_phone, false, 16. / 9.);
+        assert!(!wide_layout.two_pane);
+        assert_eq!(wide_layout.summary_h, 0.);
+        assert_eq!(wide_layout.player_w, 985.);
     }
 
     #[test]
@@ -3233,8 +3317,9 @@ mod tests {
         );
         assert!(
             Details::local_tabs(true, true, true, UiFamily::Phone).as_ref()
-                == [Tab::About, Tab::Queue, Tab::Chapters]
+                == [Tab::About, Tab::Queue, Tab::Chapters, Tab::Danmaku]
         );
+        assert!(Details::local_tabs(false, false, false, UiFamily::Phone).as_ref() == [Tab::About]);
         assert!(
             Details::local_tabs(false, false, false, UiFamily::LargeScreen).as_ref()
                 == [Tab::About]

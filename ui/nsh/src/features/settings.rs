@@ -33,7 +33,8 @@ use app_core::streams::{
 };
 use mobile_client::comments::Control;
 use mobile_client::preferences::{
-    CAPTION_SCALES, CaptionPosition, CardDensity, CardList, HistoryMode, Preferences, SKIP_SECONDS,
+    CAPTION_SCALES, CaptionPosition, CardDensity, CardList, HOLD_RATES, HistoryMode, Preferences,
+    SKIP_SECONDS, format_rate, mobile_rates,
 };
 
 use super::feed::{Browser, PageRail};
@@ -137,7 +138,10 @@ impl Category {
                     "系统媒体控制",
                     &[PauseDisconnect, SystemControls, PrivateTitle, TrackButtons],
                 ),
-                ("播放缓冲", &[VodSize, VodDuration, LiveSize, LiveDuration]),
+                (
+                    "播放缓冲",
+                    &[VodSize, VodDuration, LiveSize, LiveDuration, ResetBuffers],
+                ),
             ],
             Self::Appearance if experience == Experience::Tv => {
                 &[("外观与启动", &[FontSize, Navigation])]
@@ -374,6 +378,7 @@ struct Editor {
     visuals: Memo<mobile_client::preferences::appearance::Local>,
     colors: Memo<mobile_client::preferences::appearance::Source>,
     system_controls: Memo<bool>,
+    custom_buffers: Memo<bool>,
     backup: backup::Panel,
     cloud: cloud::Panel,
     yes: Signal<bool>,
@@ -415,6 +420,7 @@ fn editor(shell: Shell, browser: Option<Browser>) -> Editor {
         visuals: computed(move || shell.preferences.with(|p| p.visuals)),
         colors: computed(move || shell.preferences.with(|p| p.appearance.source)),
         system_controls: computed(move || shell.preferences.with(|p| p.system_media.enabled)),
+        custom_buffers: computed(move || shell.preferences.with(Preferences::has_custom_buffers)),
         backup: backup::Panel::new(),
         cloud: cloud::Panel::new(shell),
         yes: signal(false),
@@ -434,9 +440,52 @@ fn editor(shell: Shell, browser: Option<Browser>) -> Editor {
     }
 }
 
+fn format_settings_error(error: RequestError) -> String {
+    match error {
+        RequestError::Unavailable(message) | RequestError::Retryable(message) => message,
+        _ => describe(&error),
+    }
+}
+
+fn save_preferences(
+    shell: Shell,
+    save: Task,
+    busy: Signal<bool>,
+    message: Signal<String>,
+    prefs: Preferences,
+    on_saved: impl FnOnce() + 'static,
+    on_error: impl FnOnce() + 'static,
+) {
+    if busy.get_untracked() {
+        return;
+    }
+    busy.set(true);
+    message.set(String::new());
+    let client = shell.client.get();
+    let expected = shell.preferences.get_untracked();
+    save.start(async move {
+        let result = client.update_preferences(expected, prefs.clone()).await;
+        busy.set(false);
+        match result {
+            Ok(()) => {
+                shell.preferences.set(prefs.normalized());
+                message.set("已保存".into());
+                on_saved();
+            }
+            Err(error) => {
+                shell.preferences.set(client.preferences());
+                on_error();
+                message.set(format_settings_error(error));
+            }
+        }
+    });
+}
+
 pub(super) fn recording(shell: Shell, close: impl Fn() + Copy + 'static) -> View {
     use crate::picker::{Choice, Picker};
-    let editor = editor(shell, None);
+    let busy = signal(false);
+    let message = signal(String::new());
+    let save = Task::new();
     let picker = Picker::for_shell(shell);
     let current = shell.preferences.with_untracked(|p| p.history_mode);
     picker.set(
@@ -458,13 +507,16 @@ pub(super) fn recording(shell: Shell, close: impl Fn() + Copy + 'static) -> View
         None,
     );
     let back = move || {
-        if !editor.busy.get_untracked() {
+        if !busy.get_untracked() {
             close()
         }
     };
     let choose = move |i| {
-        let prefs = Setting::Remember.apply(&shell.preferences.get_untracked(), i);
-        editor.persist_then(prefs, close);
+        let mut prefs = shell.preferences.get_untracked();
+        if let Some(&mode) = HistoryMode::ALL.get(i) {
+            prefs.history_mode = mode;
+        }
+        save_preferences(shell, save, busy, message, prefs, close, || {});
     };
     shell.on_key(move |key| picker.key(key, back, choose));
     on_back_press(move || {
@@ -476,14 +528,14 @@ pub(super) fn recording(shell: Shell, close: impl Fn() + Copy + 'static) -> View
         .inset_0()
         .child(picker.view(back, choose))
         .child(when(
-            move || !editor.message.get().is_empty(),
+            move || !message.get().is_empty(),
             move || {
                 view()
                     .absolute()
                     .bottom(px(12.))
                     .w_full()
                     .items_center()
-                    .child(text(move || editor.message.get()).text_color(tokens::INK))
+                    .child(text(move || message.get()).text_color(tokens::INK))
             },
         ))
 }
@@ -618,6 +670,31 @@ pub(super) fn page_for(
                 untracked(|| editor.overlay_view(overlay, browser))
             })
         }))
+}
+
+const SWATCH_SEGMENT_EXTRA: f32 = 41.;
+
+fn should_stack_setting(
+    tv: bool,
+    setting: Setting,
+    usable: f32,
+    has_wallpaper: bool,
+    label_w: f32,
+    control_width: f32,
+) -> bool {
+    if tv {
+        return false;
+    }
+    if usable < 296. {
+        return true;
+    }
+    if setting == Setting::Visual(Visual::Wallpaper) {
+        return usable < 460. && has_wallpaper;
+    }
+    if personal::has_swatch(setting) && usable < 460. {
+        return true;
+    }
+    label_w + 10. + control_width > usable
 }
 
 impl Editor {
@@ -762,12 +839,12 @@ impl Editor {
             Setting::DragCaptions => {
                 self.shell.caption_drag && self.shell.policy_untracked().is_tablet()
             }
-            Setting::VolumeBalance
-            | Setting::VodSize
-            | Setting::VodDuration
-            | Setting::LiveSize
-            | Setting::LiveDuration => self.shell.can_tune_playback(),
+            Setting::VolumeBalance => self.shell.can_balance_volume(),
             Setting::AudioDelay => self.shell.tv,
+            Setting::VodSize | Setting::VodDuration | Setting::LiveSize | Setting::LiveDuration => {
+                self.shell.can_tune_buffers()
+            }
+            Setting::ResetBuffers => self.shell.can_tune_buffers() && self.custom_buffers.get(),
             Setting::PauseDisconnect => self.shell.audio_disconnect,
             Setting::SystemControls => self.shell.system_media,
             Setting::PrivateTitle | Setting::TrackButtons => {
@@ -796,7 +873,7 @@ impl Editor {
             Setting::Message(item) => !self.shell.tv && self.messages.available(item),
             Setting::Shortcuts => self.shell.supports_keyboard_navigation(),
             Setting::Space(_) => {
-                self.shell.secure_storage && self.shell.policy_untracked().is_tablet()
+                self.shell.secure_storage && !self.shell.tv && self.rail.has_browser()
             }
             _ => true,
         }
@@ -804,6 +881,61 @@ impl Editor {
 
     fn stacked(self) -> bool {
         !self.shell.tv && self.rail.content_width(self.shell.ui_ctx.get()) < 610.
+    }
+
+    fn row_usable_width(self) -> (f32, f32) {
+        let ctx = self.shell.ui_ctx.get();
+        let inner = (self.rail.content_width(ctx) - if self.has_rail() { 124. } else { 0. })
+            .min(SETTINGS_WIDTH + 2. * tokens::space::XXL);
+        let outer_pad = if inner < 540. {
+            24.
+        } else {
+            2. * tokens::space::XXL
+        };
+        let row_pad = if ctx.is_phone() { 24. } else { 32. };
+        (inner, (inner - outer_pad - row_pad).max(0.))
+    }
+
+    fn row_stacked(
+        self,
+        setting: Setting,
+        title: &str,
+        has_help: bool,
+        control_width: f32,
+    ) -> bool {
+        if self.shell.tv {
+            return false;
+        }
+        let ctx = self.shell.ui_ctx.get();
+        let (_, usable) = self.row_usable_width();
+        if usable < 296. {
+            return true;
+        }
+        let scale = font_scale();
+        let body = TypeScale::for_distance(ctx.distance).body * scale;
+        let label_w = measure_text(&format!("400 {body}px sans-serif"), title).0
+            + if has_help { 24. } else { 0. };
+        should_stack_setting(
+            self.shell.tv,
+            setting,
+            usable,
+            self.visuals.get().wallpaper().is_some(),
+            label_w,
+            control_width,
+        )
+    }
+
+    fn segments_intrinsic_width(labels: &[String], swatch: bool) -> f32 {
+        let scale = font_scale();
+        let size = 13. * scale;
+        let per_pad = if labels.len() >= 4 { 14. } else { 18. };
+        let swatch_w = if swatch { SWATCH_SEGMENT_EXTRA } else { 0. };
+        let items: f32 = labels
+            .iter()
+            .map(|l| measure_text(&format!("500 {size}px sans-serif"), l).0 + per_pad + swatch_w)
+            .sum();
+        let gaps = 2. * labels.len().saturating_sub(1) as f32;
+        items + gaps + 6.
     }
 
     fn settings_group(self, cat: Category) -> View {
@@ -932,10 +1064,30 @@ impl Editor {
             let slider = !self.shell.tv && setting.slider() && field.count() > 1;
             let stepper = !self.shell.tv && setting == Setting::FontSize;
             let inline = selector && self.inline_choices(setting) && field.count() <= 4;
-            let stacked = self.stacked()
-                && (slider || stepper || inline || setting == Setting::Visual(Visual::Wallpaper));
+            let (inner_w, _) = self.row_usable_width();
+            let compact_slider = inner_w < 560.;
+            let has_help = matches!(note, kit::controls::RowNote::Help(..));
+            let stacked = if slider {
+                let control_w = if compact_slider { 184. } else { 322. };
+                self.row_stacked(setting, title, has_help, control_w)
+            } else if stepper {
+                let control_w = 162. * font_scale().max(1.);
+                self.row_stacked(setting, title, has_help, control_w)
+            } else if inline {
+                let labels_now = match &field {
+                    Field::Menu { labels, .. } => labels.as_slice(),
+                    _ => &[],
+                };
+                let control_w =
+                    Self::segments_intrinsic_width(labels_now, personal::has_swatch(setting));
+                self.row_stacked(setting, title, has_help, control_w)
+            } else if setting == Setting::Visual(Visual::Wallpaper) {
+                self.row_stacked(setting, title, has_help, 0.)
+            } else {
+                false
+            };
             let mut trailing = if slider {
-                self.range(setting, field, stacked)
+                self.range(setting, field, stacked, compact_slider)
             } else if stepper {
                 self.font_stepper(field.count())
             } else if inline {
@@ -1048,14 +1200,9 @@ impl Editor {
                 .label(move || format!("{}，{}", title, value()))
                 .disabled(move || self.busy.get())
         };
-        let id = if setting == Setting::Navigation && self.shell.family == UiFamily::Phone {
-            "settings-navigation"
-        } else {
-            setting.id()
-        };
         settings::row(
             ctx,
-            id,
+            setting.id(),
             self.setting_target(setting),
             move || self.highlight.get() == Some(setting),
             show_divider,
@@ -1124,9 +1271,9 @@ impl Editor {
                     | Setting::Visual(Visual::Colors)
                     | Setting::Source
                     | Setting::CaptionPosition
+                    | Setting::Hold
                     | Setting::Skip
                     | Setting::TrackButtons
-                    | Setting::Remember
                     | Setting::ProgressStyle
                     | Setting::PreferredCodec
             )
@@ -1167,10 +1314,7 @@ impl Editor {
     }
 
     fn settings_error(self, error: RequestError) {
-        self.message.set(match error {
-            RequestError::Unavailable(message) | RequestError::Retryable(message) => message,
-            _ => describe(&error),
-        });
+        self.message.set(format_settings_error(error));
     }
 
     fn persist(self, prefs: Preferences) {
@@ -1182,49 +1326,37 @@ impl Editor {
     }
 
     fn persist_then(self, prefs: Preferences, saved: impl FnOnce() + 'static) {
-        if self.busy.get_untracked() {
-            return;
-        }
-        self.busy.set(true);
-        self.message.set(String::new());
-        let client = self.shell.client.get();
-        let expected = self.shell.preferences.get_untracked();
-        self.save.start(async move {
-            let result = client.update_preferences(expected, prefs.clone()).await;
-            self.busy.set(false);
-            match result {
-                Ok(()) => {
-                    self.shell.preferences.set(prefs.normalized());
-                    if self.category.get_untracked() == Category::Detail(Detail::Cache) {
-                        self.network
-                            .enter(self.shell, self.category.get_untracked());
-                    }
-                    self.message.set("已保存".into());
-                    saved();
+        save_preferences(
+            self.shell,
+            self.save,
+            self.busy,
+            self.message,
+            prefs,
+            move || {
+                if self.category.get_untracked() == Category::Detail(Detail::Cache) {
+                    self.network
+                        .enter(self.shell, self.category.get_untracked());
                 }
-                Err(error) => {
-                    self.shell.preferences.set(client.preferences());
-                    match self.overlay.get_untracked() {
-                        Some(Overlay::Picker(_)) => self.close_overlay(),
-                        Some(Overlay::Text(_)) => self.text.error.set("保存失败，请重试".into()),
-                        Some(
-                            Overlay::Navigation
-                            | Overlay::Confirm(_)
-                            | Overlay::Folders
-                            | Overlay::Cloud
-                            | Overlay::Messages(_)
-                            | Overlay::Shortcuts
-                            | Overlay::Account
-                            | Overlay::Search
-                            | Overlay::Rules
-                            | Overlay::Feed,
-                        )
-                        | None => {}
-                    }
-                    self.settings_error(error);
-                }
-            }
-        });
+                saved();
+            },
+            move || match self.overlay.get_untracked() {
+                Some(Overlay::Picker(_)) => self.close_overlay(),
+                Some(Overlay::Text(_)) => self.text.error.set("保存失败，请重试".into()),
+                Some(
+                    Overlay::Navigation
+                    | Overlay::Confirm(_)
+                    | Overlay::Folders
+                    | Overlay::Cloud
+                    | Overlay::Messages(_)
+                    | Overlay::Shortcuts
+                    | Overlay::Account
+                    | Overlay::Search
+                    | Overlay::Rules
+                    | Overlay::Feed,
+                )
+                | None => {}
+            },
+        );
     }
 
     fn activate(self, setting: Setting) {
@@ -1254,6 +1386,19 @@ impl Editor {
             Setting::OfflineMedia => return self.rail.select(Primary::Downloads),
             Setting::ClearOfflineFiles => return self.ask(Confirm::OfflineFiles),
             Setting::Reset => return self.ask(Confirm::Reset),
+            Setting::ResetBuffers => {
+                let mut prefs = self.shell.preferences.get_untracked();
+                if !prefs.has_custom_buffers() {
+                    return;
+                }
+                prefs.reset_buffers();
+                self.persist_then(prefs, move || {
+                    if self.focus.get_untracked() == FocusArea::Item(Setting::ResetBuffers) {
+                        self.focus_item(Setting::LiveDuration);
+                    }
+                });
+                return;
+            }
             Setting::Import | Setting::Export => return self.document(setting),
             Setting::WebCheck | Setting::WebUpload | Setting::WebRestore => {
                 return self.transfer(setting);
@@ -1345,27 +1490,17 @@ impl Editor {
         }
     }
 
-    fn adjust(self, setting: Setting, forward: bool) {
+    fn adjust(self, setting: Setting) {
         let prefs = self.shell.preferences.get_untracked();
         let field = setting.field_for(&prefs, self.shell.tv);
-        if matches!(field, Field::Link(_)) || setting == Setting::Remember {
-            if forward {
-                self.activate(setting);
-            }
+        if matches!(field, Field::Link(_) | Field::Switch(..)) {
+            self.activate(setting);
             return;
-        }
-        if matches!(field, Field::Switch(..)) {
-            return self.activate(setting);
         }
         let count = field.count();
         let current = field.selected();
         if count > 0 {
-            let choice = if forward {
-                (current + 1) % count
-            } else {
-                (current + count - 1) % count
-            };
-            self.choose_option(setting, choice);
+            self.choose_option(setting, (current + 1) % count);
         }
     }
 
@@ -1426,7 +1561,7 @@ impl Editor {
                 }
                 match (focus, key) {
                     (FocusArea::Back, "ok") => self.back(close),
-                    (FocusArea::Item(item), "left" | "right") => self.adjust(item, key == "right"),
+                    (FocusArea::Item(item), "right") => self.adjust(item),
                     (FocusArea::Item(item), "ok" | "toggle") => self.activate(item),
                     _ => {}
                 }
@@ -1454,11 +1589,59 @@ impl Editor {
             return view();
         };
         let count = labels.len();
-        let labels = stored(labels);
         let dismiss = move || {
             self.shell.note_touch_input();
             self.dismiss_overlay();
         };
+        if !self.shell.tv && setting == Setting::Rate {
+            let grid_rows = count.div_ceil(4).max(1);
+            let grid =
+                view()
+                    .w_full()
+                    .p(px(tokens::space::MD))
+                    .child(kit::controls::speed_chip_grid(
+                        ctx,
+                        "setting-choice",
+                        labels,
+                        move |index| index == selected,
+                        move |index| self.shell.keys.get() && self.choice.get() == index,
+                        move || !self.busy.get(),
+                        move |index| {
+                            self.shell.note_touch_input();
+                            self.choice.set(index);
+                            self.choose_option(setting, index);
+                        },
+                    ));
+            if self.shell.family == UiFamily::LargeScreen
+                && ctx.get_untracked().safe_width() >= 600.
+                && let Some(anchor) = self.anchors.with(|refs| refs.get(setting.id()).copied())
+            {
+                return Popover {
+                    id: "settings-picker",
+                    anchor,
+                    title: setting.title().into(),
+                    back: false,
+                    width: 284.,
+                    rows: grid_rows + 1,
+                }
+                .view(
+                    ctx,
+                    view().test_id("choice-panel").w_full().child(grid),
+                    |_| {},
+                    dismiss,
+                );
+            }
+            let header = choice_header(ctx, setting.title(), dismiss);
+            return choice_panel(
+                ctx,
+                "settings-picker",
+                move || grid_rows + 1,
+                header,
+                grid,
+                dismiss,
+            );
+        }
+        let labels = stored(labels);
 
         let rows = settings::choice_list(
             ctx,
@@ -1574,7 +1757,27 @@ mod tests {
     fn edits_change_only_the_selected_setting_and_keep_discrete_choices_valid() {
         let original = Preferences::default();
         assert!(Setting::Muted.apply(&original, 1).muted);
-        assert_eq!(Setting::Rate.apply(&original, 7).rate_percent, 250);
+        assert_eq!(Setting::Rate.apply(&original, 5).rate_percent, 200);
+        assert_eq!(Setting::Rate.apply(&original, 6).rate_percent, 300);
+        let mut legacy_rate = original.clone();
+        legacy_rate.rate_percent = 250;
+        let Field::Menu {
+            labels: legacy_labels,
+            selected: legacy_selected,
+            ..
+        } = Setting::Rate.field(&legacy_rate)
+        else {
+            panic!("rate field should be a menu");
+        };
+        assert_eq!(legacy_labels[legacy_selected], "2.5×");
+        let Field::Menu {
+            labels: hold_labels,
+            ..
+        } = Setting::Hold.field(&original)
+        else {
+            panic!("hold field should be a menu");
+        };
+        assert_eq!(hold_labels, ["1.5×", "2×", "2.5×", "3×"]);
         assert_eq!(
             Setting::Quality
                 .apply(
@@ -1588,11 +1791,25 @@ mod tests {
                 .quality,
             VideoQualityPreference::Fixed(VideoQuality::P720)
         );
-        let private = Setting::Remember.apply(&original, 1);
+        let private = Setting::Remember.apply(&original, 0);
         assert!(!private.remember());
-        assert_eq!(private.history_mode, HistoryMode::Paused);
+        assert_eq!(private.history_mode, HistoryMode::Disabled);
         assert_eq!(private.quality, original.quality);
         assert_eq!(private.rate_percent, original.rate_percent);
+        let restored = Setting::Remember.apply(&private, 1);
+        assert!(restored.remember());
+        assert_eq!(restored.history_mode, HistoryMode::Remember);
+        let mut paused = original.clone();
+        paused.history_mode = HistoryMode::Paused;
+        assert_eq!(Setting::Remember.field(&paused).selected(), 0);
+        assert_eq!(
+            Setting::Remember.apply(&paused, 1).history_mode,
+            HistoryMode::Remember
+        );
+        assert_eq!(
+            Setting::Remember.apply(&paused, 0).history_mode,
+            HistoryMode::Disabled
+        );
         assert_eq!(Setting::Skip.apply(&original, 99), original);
         for setting in Category::PHONE
             .into_iter()
@@ -1653,5 +1870,51 @@ mod tests {
 
         assert_eq!(route_surface(None, false), SurfaceAction::Base);
         assert_eq!(route_surface(None, true), SurfaceAction::BlockedByBusy);
+    }
+
+    #[test]
+    fn swatch_settings_stack_on_phone_portrait_while_compact_controls_stay_inline() {
+        let usable_411 = 411. - 24. - 24.;
+        assert!(should_stack_setting(
+            false,
+            Setting::DayTheme,
+            usable_411,
+            false,
+            56.,
+            260.
+        ));
+        assert!(should_stack_setting(
+            false,
+            Setting::NightTheme,
+            usable_411,
+            false,
+            56.,
+            280.
+        ));
+        assert!(!should_stack_setting(
+            false,
+            Setting::DayTheme,
+            640.,
+            false,
+            56.,
+            350.
+        ));
+        assert!(!should_stack_setting(
+            false,
+            Setting::ThemeMode,
+            usable_411,
+            false,
+            56.,
+            170.
+        ));
+        assert!(!should_stack_setting(
+            false,
+            Setting::PreferredCodec,
+            usable_411,
+            false,
+            108.,
+            200.
+        ));
+        assert_eq!(SWATCH_SEGMENT_EXTRA, 41.);
     }
 }

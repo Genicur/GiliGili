@@ -6,7 +6,7 @@
 
 use mobile_client::preferences::SidebarWidths;
 use nsh_core::prelude::*;
-use ui_model::{grid::CardDensity, navigation::NavigationLayout};
+use ui_model::grid::CardDensity;
 
 /// Physical / platform device class reported by the host (or inferred from legacy `tv: bool`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -47,10 +47,6 @@ impl DeviceKind {
 
     pub const fn is_tv(self) -> bool {
         matches!(self, Self::AndroidTv | Self::AppleTv)
-    }
-
-    pub const fn is_android_tv(self) -> bool {
-        matches!(self, Self::AndroidTv)
     }
 
     pub const fn is_apple_tv(self) -> bool {
@@ -116,22 +112,6 @@ impl InputMode {
     pub const fn touch_gestures_enabled(self) -> bool {
         !self.is_remote()
     }
-
-    /// Transition upon receiving directional, Tab, or keyboard shortcut input.
-    pub const fn on_key_input(self) -> Self {
-        match self {
-            Self::Touch => Self::PointerKeyboard,
-            other => other,
-        }
-    }
-
-    /// Transition upon receiving a direct touch press or touch scroll drag.
-    pub const fn on_touch_input(self) -> Self {
-        match self {
-            Self::PointerKeyboard => Self::Touch,
-            other => other,
-        }
-    }
 }
 
 pub use ui_nsh_widgets::tokens::ViewingDistance;
@@ -158,7 +138,7 @@ impl WindowClass {
         let sw = smallest_width_dp.filter(|v| v.is_finite() && *v > 0.);
         if w >= 840. && h >= 480. {
             Self::Expanded
-        } else if w >= 600. && h < 480. && w > h * 1.25 && sw.is_none_or(|s| s < 600.) {
+        } else if w >= 600. && h < 480. && sw.is_none_or(|s| s < 600.) {
             Self::ShortWide
         } else if w >= 600. {
             Self::Medium
@@ -236,10 +216,6 @@ impl Inset {
 
 /// TV overscan floor (24dp horizontal, 20dp vertical) applied on top of `safe_area()`.
 pub const TV_OVERSCAN_FLOOR: Inset = Inset::new(20., 24., 20., 24.);
-
-/// Legacy threshold retained for compatibility. Media cards keep covers clean across all
-/// platforms and always place play counts in metadata below the thumbnail.
-pub const CARD_VIEWS_BADGE_MIN_WIDTH: f32 = 195.;
 
 /// Single reactive policy snapshot read by all views and `kit/` primitives.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -337,10 +313,6 @@ impl UiContext {
 
     pub const fn is_tv(&self) -> bool {
         matches!(self.experience, Experience::Tv)
-    }
-
-    pub const fn is_android_tv(&self) -> bool {
-        self.device.is_android_tv()
     }
 
     pub const fn is_apple_tv(&self) -> bool {
@@ -451,8 +423,8 @@ impl UiContext {
     // ---- Navigation chrome queries ----
 
     /// Whether primary navigation uses a bottom bar.
-    pub fn uses_bottom_nav(&self, pref: NavigationLayout, primary_count: usize) -> bool {
-        !self.uses_side_rail(pref, primary_count)
+    pub fn uses_bottom_nav(&self) -> bool {
+        !self.uses_side_rail()
     }
 
     pub(crate) fn rail_scale(&self) -> f32 {
@@ -544,12 +516,6 @@ impl UiContext {
         let preferred = grid.card_width * scale;
         let raw = usize::from(ui_model::design::grid_columns(usable, preferred, spacing));
         raw.clamp(grid.min_columns, grid.max_columns)
-    }
-
-    /// Covers stay universally clean across all 6 platforms — play counts always live
-    /// in metadata below the thumbnail to avoid colliding with cover art.
-    pub const fn card_shows_views_badge(&self, _card_width: f32) -> bool {
-        false
     }
 
     /// Touch overflow (`...`) button is hidden on TV (where OK long-press / Menu opens options).
@@ -688,10 +654,23 @@ impl UiContext {
         !self.is_phone() && stage_width >= 680.
     }
 
+    pub(crate) fn phone_landscape_player_width(&self) -> f32 {
+        let w = self.content_width();
+        (w * 0.54).round().clamp(260., (w - 240.).max(260.))
+    }
+
+    pub(crate) fn phone_landscape_drawer_width(&self) -> f32 {
+        let pad = self.overscan_padding();
+        (self.content_width() - self.phone_landscape_player_width()).max(240.) + pad.right
+    }
+
     pub(crate) fn playback_panel_insets(&self) -> Inset {
         let w = self.viewport.width.0;
         let h = self.viewport.height.0;
         match self.experience {
+            Experience::Phone if self.window == WindowClass::ShortWide => {
+                Inset::new(0., self.phone_landscape_drawer_width(), 0., 0.)
+            }
             Experience::Phone => Inset::ZERO,
             Experience::Tablet if !self.expanded() => {
                 let video =
@@ -814,15 +793,14 @@ mod tests {
         assert_eq!(c.window, WindowClass::Expanded);
         assert_eq!(c.distance, ViewingDistance::TenFoot);
         assert!(c.is_tv());
-        assert!(c.is_android_tv());
         assert!(!c.is_apple_tv());
         assert!(!c.is_siri_remote());
         assert!(c.shows_focus_ring());
         assert!(!c.touch_gestures_enabled());
         assert_eq!(c.overscan_padding(), TV_OVERSCAN_FLOOR);
         assert_eq!(c.fullscreen_hud_insets(), TV_OVERSCAN_FLOOR);
-        assert!(c.uses_side_rail(NavigationLayout::Bottom, 8));
-        assert!(!c.uses_bottom_nav(NavigationLayout::Bottom, 8));
+        assert!(c.uses_side_rail());
+        assert!(!c.uses_bottom_nav());
         assert_eq!(c.rail_width(), 68.);
         assert!(!c.shows_rail_labels());
         assert!(!c.card_shows_overflow_button());
@@ -832,7 +810,6 @@ mod tests {
         assert!(!c.prefers_bottom_sheet());
         assert_eq!(c.sheet_drawer_width(), 380.);
         assert!(c.shows_top_bar_refresh());
-        assert!(!c.card_shows_views_badge(320.));
         assert!(!c.search_auto_focus(false));
     }
 
@@ -862,7 +839,6 @@ mod tests {
         assert!(!c.search_auto_focus(true));
         assert!(!c.prefers_bottom_sheet());
         assert!(!c.card_shows_overflow_button());
-        assert!(!c.card_shows_views_badge(400.));
         assert_eq!(c.rail_width(), 68.);
         assert!(!c.shows_rail_labels());
         assert!(c.detail_two_pane());
@@ -887,8 +863,8 @@ mod tests {
         assert!(c.is_tablet());
         assert!(!c.shows_focus_ring());
         assert!(c.touch_gestures_enabled());
-        assert!(c.uses_side_rail(NavigationLayout::Sidebar, 7));
-        assert!(!c.uses_bottom_nav(NavigationLayout::Bottom, 7));
+        assert!(c.uses_side_rail());
+        assert!(!c.uses_bottom_nav());
         assert_eq!(c.rail_width(), 56.);
         assert!(!c.shows_rail_labels());
         assert!(c.detail_two_pane());
@@ -896,7 +872,6 @@ mod tests {
         assert!(!c.prefers_bottom_sheet());
         assert_eq!(c.sheet_drawer_width(), 340.);
         assert!(c.card_shows_overflow_button());
-        assert!(!c.card_shows_views_badge(282.));
         assert!(c.shows_top_bar_refresh());
         assert!(!c.player_starts_fullscreen());
         assert!(!c.auto_landscape_fullscreen(true, 16. / 9.));
@@ -923,9 +898,8 @@ mod tests {
         assert_eq!(c.rail_width(), 56.);
         assert!(!c.shows_rail_labels());
         assert!(!c.prefers_bottom_sheet());
-        // Sidebar preference honored on portrait tablet when width >= 680dp.
-        assert!(c.uses_side_rail(NavigationLayout::Sidebar, 7));
-        assert!(!c.uses_bottom_nav(NavigationLayout::Bottom, 7));
+        assert!(c.uses_side_rail());
+        assert!(!c.uses_bottom_nav());
         assert_eq!(c.grid_columns(768., false, CardDensity::Standard), 3);
     }
 
@@ -957,10 +931,8 @@ mod tests {
         assert_eq!(split_b.experience, Experience::Tablet);
         assert_eq!(split_b.window, WindowClass::Medium);
         assert!(!split_b.detail_two_pane());
-        assert!(split_b.uses_side_rail(NavigationLayout::Sidebar, 7));
+        assert!(split_b.uses_side_rail());
         assert!(split_b.shows_top_bar_refresh());
-        assert!(!split_b.card_shows_views_badge(194.));
-        assert!(!split_b.card_shows_views_badge(320.));
     }
 
     #[test]
@@ -1012,7 +984,7 @@ mod tests {
             let tablet = context(800.);
             assert_eq!(tablet.family(), UiFamily::LargeScreen);
             assert_eq!(tablet.distance, ViewingDistance::ArmsLength);
-            assert!(tablet.uses_side_rail(NavigationLayout::Bottom, 7));
+            assert!(tablet.uses_side_rail());
         }
     }
 
@@ -1046,7 +1018,7 @@ mod tests {
         assert!(!forced_kb.shows_focus_ring());
         assert!(!forced_kb.supports_keyboard_navigation());
         assert!(!forced_kb.supports_playback_wheel());
-        assert!(c.uses_bottom_nav(NavigationLayout::Sidebar, 8));
+        assert!(c.uses_bottom_nav());
         assert!(!c.detail_two_pane());
         assert!(c.prefers_bottom_sheet());
         assert!(!c.shows_top_bar_refresh());
@@ -1072,7 +1044,7 @@ mod tests {
         assert_eq!(c.distance, ViewingDistance::Handheld);
         assert!(c.is_phone());
         // Landscape phone uses compact 52dp icon-only left rail to preserve vertical height.
-        assert!(c.uses_side_rail(NavigationLayout::Bottom, 8));
+        assert!(c.uses_side_rail());
         assert_eq!(c.rail_width(), 52.);
         assert!(!c.shows_rail_labels());
         assert_eq!(c.top_bar_height(), 44.);
@@ -1081,36 +1053,21 @@ mod tests {
         assert_eq!(c.sheet_drawer_width(), 320.);
         assert!(!c.detail_two_pane());
         assert!(!c.shows_top_bar_refresh());
-        assert!(!c.card_shows_views_badge(400.));
         assert_eq!(c.grid_columns(767., false, CardDensity::Standard), 3);
     }
 
     #[test]
     fn dynamic_touch_and_pointer_keyboard_switching() {
-        // Non-remote devices toggle Touch <-> PointerKeyboard dynamically.
-        let mode = InputMode::Touch;
-        assert!(!mode.shows_focus_ring());
-        assert!(mode.touch_gestures_enabled());
+        assert!(!InputMode::Touch.shows_focus_ring());
+        assert!(InputMode::Touch.touch_gestures_enabled());
+        assert!(InputMode::PointerKeyboard.shows_focus_ring());
+        assert!(InputMode::PointerKeyboard.touch_gestures_enabled());
 
-        let kb = mode.on_key_input();
-        assert_eq!(kb, InputMode::PointerKeyboard);
-        assert!(kb.shows_focus_ring());
-        // Crucial: touch gestures STAY active in PointerKeyboard mode.
-        assert!(kb.touch_gestures_enabled());
-
-        let back = kb.on_touch_input();
-        assert_eq!(back, InputMode::Touch);
-        assert!(!back.shows_focus_ring());
-
-        // Remote devices remain remote regardless of touch/key transitions.
         for remote in [InputMode::DpadRemote, InputMode::SiriRemote] {
-            assert_eq!(remote.on_touch_input(), remote);
-            assert_eq!(remote.on_key_input(), remote);
             assert!(remote.shows_focus_ring());
             assert!(!remote.touch_gestures_enabled());
         }
 
-        // DeviceKind::input_mode maps keyboard_active cleanly.
         assert_eq!(DeviceKind::Handheld.input_mode(false), InputMode::Touch);
         assert_eq!(
             DeviceKind::Handheld.input_mode(true),
@@ -1188,12 +1145,7 @@ mod tests {
 
     #[test]
     fn short_wide_aspect_ratio_guard_without_smallest_width() {
-        // Without smallest_width_dp, near-square 600x475 (aspect 1.26? No, 600 / 475 = 1.263,
-        // wait: 590x475 is Compact; 600x479 -> 600 / 479 = 1.252 -> wait: 600x480 is Medium;
-        // 600x485 is Medium; 580x470 is Compact; 600x490 is Medium; 620x479 with sw=620 is Medium).
         assert_eq!(WindowClass::classify(600., 480., None), WindowClass::Medium);
-        // Aspect <= 1.25 stays Medium even without smallest_width_dp (e.g. 600x479? 479*1.25=598.75,
-        // while 600x479 is > 1.25; 595x479 is Compact; 600x480 is Medium; 600x479 with sw=600 is Medium).
         assert_eq!(
             WindowClass::classify(600., 479., Some(600.)),
             WindowClass::Medium

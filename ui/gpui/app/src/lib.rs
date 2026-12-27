@@ -356,8 +356,7 @@ impl MainView {
         });
         let blacklist = mine::Blacklist::new(window, cx);
         let account_view = cx.new(|cx| account_view::AccountView::new(startup.accounts, window, cx));
-        let messages =
-            cx.new(|cx| MessagesView::monitor(settings.messages, account_view.clone(), cx));
+        let messages = cx.new(|cx| MessagesView::monitor(settings.messages, account_view.clone(), cx));
         let message_events = cx.subscribe(&messages, |_, _, event: &MessageEvent, cx| {
             if matches!(event, MessageEvent::UnreadChanged) {
                 cx.notify();
@@ -1611,11 +1610,7 @@ impl MainView {
     }
 
     fn leave_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.leave_current_for(Departure::Other, window, cx);
-    }
-
-    fn leave_current_for(&mut self, departure: Departure, window: &mut Window, cx: &mut Context<Self>) {
-        self.prepare_route_transition(departure, window, cx);
+        self.prepare_route_transition(Departure::Other, window, cx);
     }
 
     fn prepare_route_transition(
@@ -1810,7 +1805,7 @@ impl MainView {
     }
 
     pub(crate) fn prepare_window_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.leave_current_for(Departure::Closing, window, cx);
+        self.prepare_route_transition(Departure::Closing, window, cx);
         self.stop_background_playback(Some(window), cx);
         let id = window.window_handle().window_id();
         SuspendedPlayback::release_for_window(id, cx);
@@ -2210,7 +2205,7 @@ impl Render for MainView {
         }
         if cx.reduce_motion() {
             self.reduce_live_preview_motion(window, cx);
-            self.reduce_feed_preview_motion(window, cx);
+            self.clear_feed_preview(Some(window), cx);
         }
         let image_scope = self.history.current().image_claim_scope();
         ui::begin_image_cache_frame(window, self.history.current_visit_id(), image_scope, cx);
@@ -2893,16 +2888,19 @@ fn run_with<B: Backend + 'static>(
                 if passive {
                     platform::desktop::present_in_background(window, cx);
                 }
-                ui::after_next_draw(window, move |_, _cx| {
+                ui::after_next_draw(window, move |window, _cx| {
                     if let Some(started_at) = trace_startup {
                         use std::io::Write as _;
 
                         let elapsed_us =
                             u64::try_from(started_at.elapsed().as_micros()).unwrap_or(u64::MAX);
+                        let size = window.viewport_size();
+                        let width = f32::from(size.width).round().max(0.0) as u32;
+                        let height = f32::from(size.height).round().max(0.0) as u32;
                         let mut stderr = std::io::stderr().lock();
                         let _ = writeln!(
                             stderr,
-                            "giligili.startup stage=WindowPresented elapsed_us={elapsed_us}"
+                            "giligili.startup stage=WindowPresented elapsed_us={elapsed_us} width={width} height={height}"
                         );
                         let _ = stderr.flush();
                     }

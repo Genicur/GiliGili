@@ -38,6 +38,30 @@ impl Player {
             Menu::Comments(None) if compact => self.inline_comments(),
             Menu::Sound if compact => self.inline_sound(),
             Menu::AudioDelay => self.audio_delay_controls(),
+            Menu::Speed if compact => {
+                let labels = options.with(|o| o.clone());
+                view()
+                    .w_full()
+                    .p(px(tokens::space::XS))
+                    .child(kit::controls::speed_chip_grid(
+                        ctx,
+                        "player-choice",
+                        labels,
+                        move |index| {
+                            self.rates.with(|rates| {
+                                rates
+                                    .get(index)
+                                    .is_some_and(|&r| f64::from(r) / 100. == self.speed.get())
+                            })
+                        },
+                        move |index| self.shell.keys.get() && self.item.get() == index,
+                        || true,
+                        move |index| {
+                            self.shell.note_touch_input();
+                            self.choose(menu, index);
+                        },
+                    ))
+            }
             _ => {
                 let body = list(options.with(|o| o.len()), move |at| {
                     dynamic(move || {
@@ -194,8 +218,10 @@ impl Player {
             self.option_popover(menu, title, tool, body)
         } else if compact {
             let rows = self.option_rows(menu);
-            config.content_height =
-                Some(36. * (rows + usize::from(self.parent_title(menu).is_some())) as f32 + 42.);
+            let row_height = if menu == Menu::Speed { 44. } else { 36. };
+            config.content_height = Some(
+                row_height * (rows + usize::from(self.parent_title(menu).is_some())) as f32 + 46.,
+            );
             adaptive_sheet(
                 ctx,
                 config.without_header(),

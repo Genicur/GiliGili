@@ -288,10 +288,10 @@ jobs:
       - name: Prepare isolated Android SDK and JDK 21
         if: runner.environment == 'github-hosted'
         run: |
-          mkdir -p .mobile/toolchains/sdk
-          cp -R "$ANDROID_HOME/licenses" .mobile/toolchains/sdk/
+          mkdir -p outputs/mobile/toolchains/sdk
+          cp -R "$ANDROID_HOME/licenses" outputs/mobile/toolchains/sdk/
           echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$PWD/.mobile/toolchains/sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$PWD/outputs/mobile/toolchains/sdk" >> "$GITHUB_ENV"
 
       - name: Install Android build tools and NSH
         run: scripts/mobile/dev setup
@@ -399,20 +399,16 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
-            build-essential bison ca-certificates cmake curl desktop-file-utils file git jq ninja-build pkg-config python3-pip zstd \
+            build-essential bison ca-certificates curl desktop-file-utils file git jq ninja-build pkg-config python3-pip zstd \
             libfontconfig-dev libgbm-dev libglib2.0-dev libssl-dev libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev \
             libxpresent-dev libxrandr-dev libxss-dev \
             libasound2 libpulse0 libva-drm2 libva-x11-2 libvdpau1 libzimg2 liblcms2-2 \
             libegl1 libgl1 libvulkan1 libfribidi0 libharfbuzz0b libgnutls30
           python3 -m pip install --timeout 90 --no-deps meson==1.11.0
 
-      - name: Install rustup
-        shell: bash
-        run: |
-          curl --fail --silent --show-error https://sh.rustup.rs | sh -s -- -y --default-toolchain none --no-modify-path
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-
       - *checkout
+
+      - uses: ./.github/actions/install-rustup
 
       - &install-rust
         name: Install Rust toolchain

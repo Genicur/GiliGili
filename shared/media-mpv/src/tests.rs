@@ -200,61 +200,48 @@ fn load_test_libmpv() {
     panic!("failed to load libmpv (last tried {}): {error}", path.display());
 }
 
+struct NullOutput;
+
+impl VideoOutput for NullOutput {
+    type Frame = ();
+    type Capture = std::convert::Infallible;
+    fn command(
+        &mut self,
+        _: media_core::playback::VideoCommand,
+        _: &Phase,
+        _: &mut Measurements,
+    ) -> Changes {
+        Changes::default()
+    }
+    fn capture(&self, request: std::convert::Infallible) {
+        match request {}
+    }
+    fn can_fallback(&self) -> bool {
+        false
+    }
+    fn fallback(&mut self) -> Result<(), String> {
+        Err("null".into())
+    }
+    fn render(&mut self, _: &mut Render<()>) -> Result<Option<()>, String> {
+        Ok(None)
+    }
+}
+
 #[test]
 fn seek_during_opening_defers_until_file_loaded_without_failing() {
     use std::{
-        convert::Infallible,
         future::Future,
         pin::pin,
         task::{Context, Poll, Waker},
     };
     use media_core::{
-        playback::{Buffer, OutputOptions, Start, VideoCommand, VideoOptions, Volume, session::Updates},
+        playback::{Buffer, OutputOptions, Start, VideoOptions, Volume, session::Updates},
         source::LocalMedia,
     };
 
-    struct NullOutput;
-    impl VideoOutput for NullOutput {
-        type Frame = ();
-        type Capture = Infallible;
-        fn command(&mut self, _: VideoCommand, _: &Phase, _: &mut Measurements) -> Changes {
-            Changes::default()
-        }
-        fn capture(&self, request: Infallible) {
-            match request {}
-        }
-        fn can_fallback(&self) -> bool {
-            false
-        }
-        fn fallback(&mut self) -> Result<(), String> {
-            Err("null".into())
-        }
-        fn render(&mut self, _: &mut Render<()>) -> Result<Option<()>, String> {
-            Ok(None)
-        }
-    }
-
-    let sample_rate: u32 = 8000;
-    let seconds: u32 = 6;
-    let data_len = sample_rate * seconds * 2;
-    let mut wav = Vec::with_capacity(44 + data_len as usize);
-    wav.extend_from_slice(b"RIFF");
-    wav.extend_from_slice(&(36 + data_len).to_le_bytes());
-    wav.extend_from_slice(b"WAVEfmt ");
-    wav.extend_from_slice(&16u32.to_le_bytes());
-    wav.extend_from_slice(&1u16.to_le_bytes());
-    wav.extend_from_slice(&1u16.to_le_bytes());
-    wav.extend_from_slice(&sample_rate.to_le_bytes());
-    wav.extend_from_slice(&(sample_rate * 2).to_le_bytes());
-    wav.extend_from_slice(&2u16.to_le_bytes());
-    wav.extend_from_slice(&16u16.to_le_bytes());
-    wav.extend_from_slice(b"data");
-    wav.extend_from_slice(&data_len.to_le_bytes());
-    wav.resize(44 + data_len as usize, 0);
-
     let path =
         std::env::temp_dir().join(format!("giligili-mpv-opening-seek-{}.wav", std::process::id()));
-    std::fs::write(&path, &wav).unwrap();
+    write_test_wav(&path, 6);
 
     load_test_libmpv();
 
@@ -377,36 +364,14 @@ fn write_test_y4m(path: &Path, frames: usize) {
 #[test]
 fn session_reuses_mpv_across_jobs_with_different_gains_and_supports_labeled_af() {
     use std::{
-        convert::Infallible,
         future::Future,
         pin::pin,
         task::{Context, Poll, Waker},
     };
     use media_core::{
-        playback::{Buffer, OutputOptions, Start, VideoCommand, VideoOptions, Volume, session::Updates},
+        playback::{Buffer, OutputOptions, Start, VideoOptions, Volume, session::Updates},
         source::LocalMedia,
     };
-
-    struct NullOutput;
-    impl VideoOutput for NullOutput {
-        type Frame = ();
-        type Capture = Infallible;
-        fn command(&mut self, _: VideoCommand, _: &Phase, _: &mut Measurements) -> Changes {
-            Changes::default()
-        }
-        fn capture(&self, request: Infallible) {
-            match request {}
-        }
-        fn can_fallback(&self) -> bool {
-            false
-        }
-        fn fallback(&mut self) -> Result<(), String> {
-            Err("null".into())
-        }
-        fn render(&mut self, _: &mut Render<()>) -> Result<Option<()>, String> {
-            Ok(None)
-        }
-    }
 
     let path =
         std::env::temp_dir().join(format!("giligili-mpv-session-gain-{}.wav", std::process::id()));
@@ -768,39 +733,16 @@ fn hidden_video_transitions_cover_grace_pause_seek_audio_only_and_suspend() {
 #[test]
 fn audio_delay_applies_at_start_and_updates_in_real_time() {
     use std::{
-        convert::Infallible,
         future::Future,
         pin::pin,
         task::{Context, Poll, Waker},
     };
     use media_core::{
         playback::{
-            AUDIO_DELAY_MIN_MS, Buffer, OutputOptions, Start, VideoCommand, VideoOptions, Volume,
-            session::Updates,
+            AUDIO_DELAY_MIN_MS, Buffer, OutputOptions, Start, VideoOptions, Volume, session::Updates,
         },
         source::LocalMedia,
     };
-
-    struct NullOutput;
-    impl VideoOutput for NullOutput {
-        type Frame = ();
-        type Capture = Infallible;
-        fn command(&mut self, _: VideoCommand, _: &Phase, _: &mut Measurements) -> Changes {
-            Changes::default()
-        }
-        fn capture(&self, request: Infallible) {
-            match request {}
-        }
-        fn can_fallback(&self) -> bool {
-            false
-        }
-        fn fallback(&mut self) -> Result<(), String> {
-            Err("null".into())
-        }
-        fn render(&mut self, _: &mut Render<()>) -> Result<Option<()>, String> {
-            Ok(None)
-        }
-    }
 
     let path = std::env::temp_dir().join(format!("giligili-mpv-delay-{}.wav", std::process::id()));
     write_test_wav(&path, 8);
@@ -916,4 +858,153 @@ fn audio_delay_applies_at_start_and_updates_in_real_time() {
     driver.join().unwrap();
     let _ = std::fs::remove_file(&path);
     assert!(result.is_ok(), "unexpected error: {result:?}");
+}
+
+#[test]
+fn non_error_and_early_play_exits_restore_capped_cache_limits() {
+    use std::{
+        future::Future,
+        pin::pin,
+        task::{Context, Poll, Waker},
+    };
+    use media_core::{
+        playback::{Buffer, OutputOptions, Start, VideoOptions, Volume, session::Updates},
+        source::{LocalMedia, Media},
+    };
+
+    let path =
+        std::env::temp_dir().join(format!("giligili-mpv-cache-restore-{}.wav", std::process::id()));
+    write_test_wav(&path, 6);
+    load_test_libmpv();
+
+    let mpv = Mpv::with_initializer(|init| {
+        init.set_option("vo", "null")?;
+        init.set_option("ao", "null")?;
+        init.set_option("vid", "no")?;
+        init.set_option("config", "no")?;
+        init.set_option("terminal", "no")?;
+        init.set_option("cache-secs", 37.0)?;
+        init.set_option("demuxer-readahead-secs", 15.0)?;
+        Ok(())
+    })
+    .unwrap();
+    let mut session = Session::new(&mpv, 0.0).unwrap();
+
+    let make_options = |paused| Options {
+        window_id: 0,
+        target: None::<()>,
+        mode: Mode::vod(true),
+        output: OutputOptions {
+            hardware: Default::default(),
+            super_resolution: Default::default(),
+            hdr: Default::default(),
+            interpolation: Default::default(),
+            buffer: Buffer::VOD,
+            volume: Volume::default(),
+            audio_delay_ms: 0,
+        },
+        mode_switch: false,
+        startup_trace: None,
+        start: Start { position: None, paused },
+        video: VideoOptions::default(),
+    };
+    let read_cache = || {
+        (
+            mpv.get_property::<f64>("options/cache-secs").unwrap(),
+            mpv.get_property::<f64>("options/demuxer-readahead-secs").unwrap(),
+        )
+    };
+    assert_eq!(read_cache(), (37.0, 15.0));
+
+    {
+        let (_updates, reporter) = Updates::channel();
+        let (tx, rx) = mpsc::channel();
+        drop(tx);
+        let job = Job {
+            relay: None,
+            media: Source::Local(LocalMedia {
+                tracks: LocalTracks::Audio(path.clone()),
+                volume: None,
+            }),
+            options: make_options(true),
+            initial_read_ahead: Some(Duration::from_secs(3)),
+            title: "preload-recv-close".into(),
+            reporter: Arc::new(reporter),
+            commands: rx,
+            gate: OutputGate::default(),
+        };
+        session.play(job, |_, _| Ok(NullOutput)).unwrap();
+        assert_eq!(read_cache(), (37.0, 15.0));
+        while mpv.wait_event(0.).is_some() {}
+    }
+
+    {
+        let (mut updates, reporter) = Updates::channel();
+        let (tx, rx) = mpsc::channel();
+        let job = Job {
+            relay: None,
+            media: Source::Local(LocalMedia {
+                tracks: LocalTracks::Audio(path.clone()),
+                volume: None,
+            }),
+            options: make_options(false),
+            initial_read_ahead: None,
+            title: "suspend-recv-close".into(),
+            reporter: Arc::new(reporter),
+            commands: rx,
+            gate: OutputGate::default(),
+        };
+        let worker_thread = std::thread::current();
+        let observer = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut suspended = false;
+            while Instant::now() < deadline {
+                let mut next = pin!(updates.next());
+                let mut cx = Context::from_waker(Waker::noop());
+                if let Poll::Ready(Some(update)) = next.as_mut().poll(&mut cx)
+                    && let Some(status) = update.status
+                    && status.phase == Phase::Playing
+                {
+                    tx.send(Command::Suspend).unwrap();
+                    worker_thread.unpark();
+                    std::thread::sleep(Duration::from_millis(50));
+                    drop(tx);
+                    worker_thread.unpark();
+                    suspended = true;
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert!(suspended, "timed out waiting for playing phase");
+            updates
+        });
+        session.play(job, |_, _| Ok(NullOutput)).unwrap();
+        let _keep_updates_alive = observer.join().unwrap();
+        assert_eq!(read_cache(), (37.0, 15.0));
+        while mpv.wait_event(0.).is_some() {}
+    }
+
+    {
+        let (_updates, reporter) = Updates::channel();
+        let (_tx, rx) = mpsc::channel();
+        let job = Job {
+            relay: None,
+            media: Source::Online(Media {
+                audio_key: None,
+                volume: None,
+                candidates: Vec::new(),
+                referer: "https://www.bilibili.com/".into(),
+            }),
+            options: make_options(true),
+            initial_read_ahead: Some(Duration::from_secs(3)),
+            title: "empty-candidates".into(),
+            reporter: Arc::new(reporter),
+            commands: rx,
+            gate: OutputGate::default(),
+        };
+        session.play(job, |_, _| Ok(NullOutput)).unwrap();
+        assert_eq!(read_cache(), (37.0, 15.0));
+    }
+
+    let _ = std::fs::remove_file(&path);
 }

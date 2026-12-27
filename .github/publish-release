@@ -52,8 +52,20 @@ done
 check_target
 current=$(release)
 if [[ $current == '{}' ]]; then
+  body=
+  if [[ $preview == true && -n ${PREVIEW_BASE:-} && $PREVIEW_BASE != "$previous" && -n ${PREVIEW_BASE_SHA:-} ]]; then
+    generated_header=${notes/"$commit"/$PREVIEW_BASE_SHA}
+    body=$(gh release view "$PREVIEW_BASE" --repo "$repo" --json body --jq .body)
+    if [[ $body == "$generated_header"* && $body == *"## What's Changed"* ]]; then
+      body=
+    fi
+  fi
   notes_flags=()
-  if [[ ${GENERATE_NOTES:-0} == 1 && -n "$previous" ]]; then
+  if [[ -n $body ]]; then
+    notes=${body//"$PREVIEW_BASE"/$tag}
+    notes=${notes//"$PREVIEW_BASE_SHA"/$commit}
+    notes=${notes//"\`${PREVIEW_BASE_SHA:0:8}\`"/"\`${commit:0:8}\`"}
+  elif [[ ${GENERATE_NOTES:-0} == 1 && -n "$previous" ]]; then
     notes_flags=(--generate-notes --notes-start-tag "$previous")
   fi
   gh release create "$tag" -R "$repo" --draft --target "$commit" "${flags[@]}" \

@@ -132,7 +132,15 @@ impl Player {
             resume_notice: signal(None),
             notice_timer: Task::new(),
             watch: stored(None),
-            rates: stored(prefs.rates.clone()),
+            rates: stored({
+                let active =
+                    options.map_or(prefs.rate_percent, |s| (s.speed * 100.).round() as u16);
+                if shell.tv {
+                    prefs.rates.clone()
+                } else {
+                    mobile_client::preferences::mobile_rates(&prefs.rates, active)
+                }
+            }),
             speed: signal(options.map_or(f64::from(prefs.rate_percent) / 100., |s| s.speed)),
             picture: signal(options.map_or_else(Picture::default, |s| s.picture)),
             source_aspect: signal(media_core::playback::ASPECT_RATIO),
@@ -676,12 +684,7 @@ impl Player {
             .media_options(&mut props, detail.records_progress(), || {
                 self.playback_title()
             });
-        if self.shell.can_tune_playback() {
-            self.shell.preferences.with_untracked(|p| {
-                props["volumeGainDb"] = json!(source.volume_gain(p.volume_balance));
-                props["buffer"] = json!(p.vod_buffer);
-            });
-        }
+        self.shell.vod_tuning_options(&mut props, &source);
         self.quality.set(source.quality);
         self.media_navigation(&mut props);
         if let Some(kind) = self.offline {
@@ -705,7 +708,7 @@ impl Player {
         }
     }
 
-    pub(super) fn audio_only(self) -> bool {
+    pub(in crate::features) fn audio_only(self) -> bool {
         self.mode.get().audio_only()
     }
 
@@ -1044,7 +1047,7 @@ impl Player {
         if video.interactive {
             return self.story_title(&video.title);
         }
-        if video.parts().len() > 1
+        if video.parts.len() > 1
             && let Ok(part) = video.part(Some(self.part.get()))
         {
             if self.shell.policy_untracked().is_tablet() {
@@ -1582,6 +1585,12 @@ impl Player {
                 ),
                 Some(MoreToolAction::Danmaku),
             );
+            if self.is_fullscreen_untracked() && policy.is_phone() {
+                push(
+                    ToolEntry::action("more-danmaku-list", LIST, "弹幕列表"),
+                    Some(MoreToolAction::DanmakuList),
+                );
+            }
             push(
                 ToolEntry::submenu(
                     "more-captions",
@@ -1775,6 +1784,7 @@ impl Player {
             MoreToolAction::Danmaku => {
                 self.show_menu_from(Menu::Comments(None), None, Some(action))
             }
+            MoreToolAction::DanmakuList => self.open_drawer(FullscreenDrawerTab::Danmaku),
             MoreToolAction::Sound => self.show_menu_from(Menu::Sound, None, Some(action)),
             MoreToolAction::AudioDelay => {
                 self.show_menu_from(Menu::AudioDelay, Some(0), Some(action))
@@ -2047,7 +2057,6 @@ impl Player {
             Tool::Video => self.show_menu(Menu::Video),
             Tool::Rate => self.show_menu(Menu::Speed),
             Tool::More => self.open_more_tools(),
-            Tool::Fit => self.show_menu(Menu::Fit),
             Tool::Rotate if self.is_fullscreen_untracked() && !self.audio_only() => {
                 self.reveal();
                 self.shell
@@ -2176,13 +2185,7 @@ impl Player {
             Menu::Speed => self.rates.with(|rates| {
                 rates
                     .iter()
-                    .map(|&s| {
-                        if !self.shell.tv && s % 10 == 0 {
-                            format!("{:.1}×", f64::from(s) / 100.)
-                        } else {
-                            format!("{}×", f64::from(s) / 100.)
-                        }
-                    })
+                    .map(|&s| mobile_client::preferences::format_rate(s))
                     .collect()
             }),
             Menu::Fit => self.picture_labels(),

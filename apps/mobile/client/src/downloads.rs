@@ -235,15 +235,6 @@ fn queue_error(message: String) -> RequestError {
 impl Shared {
     fn start_update(&self, key: &Key) -> Result<(Entry, UpdateGuard<'_>), RequestError> {
         let mut queue = self.lock()?;
-        if !queue.lifecycle.is_foreground() {
-            return Err(failure("请在前台更新离线信息。"));
-        }
-        if matches!(
-            queue.lifecycle,
-            QueueLifecycle::Foreground { updating: Some(_) }
-        ) {
-            return Err(failure("已有更新正在进行，请稍后重试。"));
-        }
         let entry = Scheduler::refresh_entries(queue.store.as_ref(), std::slice::from_ref(key))
             .pop()
             .ok_or_else(|| failure("任务尚未完成或已删除。"))?;

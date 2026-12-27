@@ -108,9 +108,10 @@ impl Browser {
             let row = view()
                 .test_id("chart-title")
                 .flex_row()
-                .flex_1()
+                .flex_shrink(1.)
                 .min_w_0()
-                .h_full()
+                .h(px(34.))
+                .px(px(8.))
                 .items_center()
                 .gap(px(4.))
                 .child(
@@ -128,24 +129,32 @@ impl Browser {
                         .font_weight(FontWeight::MEDIUM)
                         .number_of_lines(1),
                 );
-            if channels::controls(&route).is_none() {
-                return row;
-            }
-            let focused = move || self.focused(Focus::Filter(0));
-            focus_chrome(
-                row.role(AccessibilityRole::Button)
-                    .label(title)
-                    .accessibility_state(move || selection(shows_focus(ctx.get(), focused())))
-                    .on_press(move || {
-                        self.shell.note_touch_input();
-                        channels::open(self);
-                    })
-                    .child(icon(CHEVRON_DOWN, 15., || tokens::MUTED.rgba())),
-                ctx,
-                focused,
-                || false,
-                tokens::radius::SM,
-            )
+            let inner = if channels::controls(&route).is_none() {
+                row
+            } else {
+                let focused = move || self.focused(Focus::Filter(0));
+                focus_chrome(
+                    row.role(AccessibilityRole::Button)
+                        .label(title)
+                        .accessibility_state(move || selection(shows_focus(ctx.get(), focused())))
+                        .on_press(move || {
+                            self.shell.note_touch_input();
+                            channels::open(self);
+                        })
+                        .child(icon(CHEVRON_DOWN, 15., || tokens::MUTED.rgba())),
+                    ctx,
+                    focused,
+                    || false,
+                    tokens::radius::SM,
+                )
+            };
+            view()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .flex_row()
+                .items_center()
+                .child(inner)
         });
         view()
             .w_full()
@@ -192,13 +201,15 @@ impl Browser {
                         .child(
                             text(title)
                                 .text_size(px(12.))
-                                .text_color(rgb(0xffffff).opacity(0.45))
+                                .text_color(WEEKLY_CAPTION_TONE)
                                 .number_of_lines(1),
                         )
                 })
             }))
     }
 }
+
+const WEEKLY_CAPTION_TONE: tokens::Tone = tokens::MUTED;
 
 fn weekly_caption(issue: &app_core::feed::WeeklyIssue, count: Option<usize>) -> String {
     let mut parts = vec![format!("第{}期", issue.number)];
@@ -217,7 +228,7 @@ fn weekly_caption(issue: &app_core::feed::WeeklyIssue, count: Option<usize>) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::weekly_caption;
+    use super::{WEEKLY_CAPTION_TONE, tokens, weekly_caption};
     use app_core::feed::{WeeklyIssue, WeeklyIssueDates};
 
     #[test]
@@ -238,5 +249,10 @@ mod tests {
             weekly_caption(&issue, Some(7)),
             "第35期 · 12.29 - 01.04 · 共7个视频"
         );
+    }
+
+    #[test]
+    fn weekly_caption_uses_muted_theme_token() {
+        assert_eq!(WEEKLY_CAPTION_TONE, tokens::MUTED);
     }
 }

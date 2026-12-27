@@ -3,7 +3,7 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$0")/../.."
 ROOT=$PWD
-MOBILE="$ROOT/.mobile"
+MOBILE="$ROOT/outputs/mobile"
 TOOLCHAINS="${GILIGILI_TOOLCHAINS_DIR:-$MOBILE/toolchains}"
 NSH=$(cat scripts/mobile/nsh.rev)
 NSH_DIR="${GILIGILI_NSH_SOURCE:-$MOBILE/build/sources/nsh}"
@@ -172,20 +172,21 @@ stage_java() {
     local java=crates/nsh-platform-android/java patch="$ROOT/patches/nsh/android-images.patch"
     local regions="$ROOT/patches/nsh/android-regions.patch"
     local refresh="$ROOT/patches/nsh/android-refresh.patch"
+    local modal_scroll="$ROOT/patches/nsh/android-modal-scroll.patch"
     local key staged
     case "${GILIGILI_IMAGES:-bounded}" in
         upstream) export GILIGILI_NSH_JAVA="$RUNTIME/$java" GILIGILI_IMAGES=upstream; return;;
         bounded) export GILIGILI_IMAGES=bounded;;
         *) fail 'GILIGILI_IMAGES must be upstream or bounded';;
     esac
-    key=$({ echo "$runtime_key"; cat "$patch" "$regions" "$refresh"; } | sha256sum | cut -d' ' -f1)
+    key=$({ echo "$runtime_key"; cat "$patch" "$regions" "$refresh" "$modal_scroll"; } | sha256sum | cut -d' ' -f1)
     if [[ ! -d "$MOBILE/build/java/$key" ]]; then
         mkdir -p "$MOBILE/build/java"
         staged=$(mktemp -d "$MOBILE/tmp/java.XXXXXX")
         mkdir -p "$staged/${java%/*}"
         cp -R "$RUNTIME/$java" "$staged/$java"
         (cd "$staged" && GIT_CEILING_DIRECTORIES="$MOBILE" git apply --no-index "$patch")
-        (cd "$staged" && GIT_CEILING_DIRECTORIES="$MOBILE" git apply --no-index "$regions" "$refresh")
+        (cd "$staged" && GIT_CEILING_DIRECTORIES="$MOBILE" git apply --no-index "$regions" "$refresh" "$modal_scroll")
         mv "$staged/$java" "$MOBILE/build/java/$key"
         rmdir "$staged/crates/nsh-platform-android" "$staged/crates" "$staged"
     fi
@@ -221,17 +222,7 @@ sdk_install() {
 
 host_setup() {
     [[ $(uname -sm) == 'Linux x86_64' ]] || fail 'The bootstrap targets Linux x86_64'
-    if [[ ! -d "$NSH_DIR/.git" ]]; then
-        git init -q "$NSH_DIR"
-        git -C "$NSH_DIR" remote add origin https://github.com/longbridge/nsh.git
-    fi
-    if [[ $(git -C "$NSH_DIR" rev-parse --verify -q HEAD) != "$NSH" ]]; then
-        [[ -z $(git -C "$NSH_DIR" status --porcelain) ]] || fail "NSH checkout has local changes: $NSH_DIR"
-        if ! git -C "$NSH_DIR" cat-file -e "$NSH^{commit}" 2>/dev/null; then
-            git -C "$NSH_DIR" fetch --depth=1 origin "$NSH"
-        fi
-        git -C "$NSH_DIR" checkout -q --detach "$NSH"
-    fi
+    scripts/mobile/nsh-checkout "$NSH_DIR" "$NSH"
     stage_runtime
     if [[ ! -x "$RUST_BIN/cargo" ]]; then
         rustup toolchain install "$RUST" --profile minimal --component clippy,rustfmt

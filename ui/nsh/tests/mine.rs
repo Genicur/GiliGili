@@ -103,7 +103,7 @@ fn mine_fits_a_narrow_window_and_uses_touch_navigation() -> Result<(), String> {
     ui.press("id:library-filters")?;
     expect(&mut ui, "text:仅显示未看完")?;
     ui.press("text:仅显示未看完")?;
-    expect(&mut ui, "text:稍后再看 · 未看完")?;
+    expect(&mut ui, "text:媒体库 · 未看完")?;
     ui.back()?;
     ui.press("id:mine-downloads")?;
     expect(&mut ui, "id:downloads-search")?;

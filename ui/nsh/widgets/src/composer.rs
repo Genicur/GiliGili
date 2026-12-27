@@ -88,13 +88,13 @@ impl Composer {
             .max_h(px(120.))
             .py(px(8.))
             .px(px(11.))
-            .rounded(px(7.))
+            .rounded(px(radius::SM))
             .border(move || px(1. / pixel_ratio().max(1.)))
             .border_color(move || {
                 if draft.focused.get() {
                     ACCENT.rgba()
                 } else {
-                    hairline_strong()
+                    BORDER.rgba()
                 }
             })
             .bg(CHROME)

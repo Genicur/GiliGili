@@ -1,5 +1,7 @@
 use crate::{
-    controls::{ButtonVariant, button, cover_scrim, icon_button, selection},
+    controls::{
+        ButtonVariant, SegmentedControl, SegmentedItem, button, cover_scrim, icon_button, selection,
+    },
     focus::{focus_chrome, shows_focus},
     icons::{DOWNLOAD, ERASE, icon},
     tokens::{self, ControlContext, ControlLayout},
@@ -119,32 +121,42 @@ pub fn filters(
     active: Signal<Filter>,
     change: impl Fn(Filter) + Copy + 'static,
 ) -> View {
-    view().flex_none().flex_row().justify_center().children(
-        [
-            (Filter::All, "全部"),
-            (Filter::Downloading, "下载中"),
-            (Filter::Completed, "已完成"),
-            (Filter::Failed, "失败"),
-        ]
+    const OPTIONS: [(Filter, &str); 4] = [
+        (Filter::All, "全部"),
+        (Filter::Downloading, "下载中"),
+        (Filter::Completed, "已完成"),
+        (Filter::Failed, "失败"),
+    ];
+    let items = OPTIONS
         .into_iter()
-        .map(move |(filter, label)| {
-            button(
-                ctx,
-                None,
-                label,
-                ButtonVariant::Ghost,
-                || false,
-                move || active.get() == filter,
-                || true,
-                move || change(filter),
-            )
-            .role(AccessibilityRole::Tab)
-            .px(px(8.))
-            .flex_1()
-            .min_w_0()
-            .max_w(px(106.))
-        }),
-    )
+        .map(|(_, label)| SegmentedItem::new(label))
+        .collect();
+    view()
+        .flex_none()
+        .flex_row()
+        .justify_center()
+        .px(px(tokens::space::MD))
+        .py(px(6.))
+        .child(
+            SegmentedControl::new()
+                .equal_width(true)
+                .full_width(true)
+                .max_item_width(106.)
+                .role(AccessibilityRole::Tab)
+                .view(
+                    ctx,
+                    items,
+                    move || OPTIONS.iter().position(|(f, _)| *f == active.get()),
+                    |_| false,
+                    || true,
+                    move |index| {
+                        if let Some((filter, _)) = OPTIONS.get(index) {
+                            change(*filter);
+                        }
+                    },
+                )
+                .max_w(px(430.)),
+        )
 }
 
 pub fn summary(
@@ -306,35 +318,23 @@ pub fn task_row(
         ))
         .child(when(
             move || !duration.get().is_empty(),
-            move || cover_scrim(28.),
-        ))
-        .child(when(
-            move || !duration.get().is_empty(),
             move || {
                 view()
                     .absolute()
-                    .bottom(px(5.))
-                    .right(px(5.))
-                    .rounded(px(tokens::radius::XS))
-                    .px(px(4.))
-                    .py(px(1.))
-                    .bg(rgb(0x080a0d).opacity(0.68))
-                    .child(
-                        text(move || duration.get())
-                            .text_size(move || px(ctx.get().controls().typography.badge))
-                            .text_color(rgb(0xffffff))
-                            .number_of_lines(1),
-                    )
+                    .inset_0()
+                    .pointer_events(PointerEvents::None)
+                    .child(cover_scrim(28.))
+                    .child(crate::VideoCard::duration(
+                        move || duration.get(),
+                        move || ctx.get().controls().typography.badge / 11.,
+                        rgb(tokens::player::SCRIM).opacity(tokens::player::COVER_SCRIM_ALPHA),
+                        rgb(0xffffff),
+                    ))
             },
         ))
         .child(
-            view()
-                .absolute()
-                .left(px(0.))
-                .bottom(px(0.))
-                .h(move || px(if tv() { 4. } else { 3. }))
-                .w(move || relative(data.with(|r| r.transfer.fraction())))
-                .bg(tokens::ACCENT),
+            crate::VideoCard::progress(move || data.with(|r| r.transfer.fraction()), 3.)
+                .h(move || px(if tv() { 4. } else { 3. })),
         );
     let main_row = focus_chrome(
         view()

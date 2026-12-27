@@ -55,17 +55,16 @@ pub mod tabs;
 pub(crate) mod transition;
 
 pub use controls::{
-    action_pill, cover_scrim, divider, grouped_row, grouped_surface, icon_button, inset_divider,
-    pill_button, section_header,
+    FilterItem, FilterStrip, SegmentedControl, SegmentedItem, action_pill, cover_scrim, divider,
+    grouped_row, grouped_surface, icon_button, inset_divider, pill_button, section_header,
 };
 pub use focus::{
-    focus_border_width, focus_card_chrome, focus_chrome, focus_ring_only, nav_icon_pill,
-    shows_focus,
+    focus_border_width, focus_card_chrome, focus_chrome, focus_ring_only, shows_focus,
 };
 pub use player_chrome::{
     QuickActionTile, ToolEntry, ToolEntryKind, bottom_scrim, floating_back_button,
     floating_pill_button, hud_bar_container, hud_chip, hud_icon_button, more_tools_key,
-    more_tools_sheet, more_tools_sheet_with_quick_actions, progress_bar, status_overlay, top_scrim,
+    more_tools_sheet_with_quick_actions, status_overlay, top_scrim,
 };
 pub use sheet::{SheetConfig, SheetPresentation, adaptive_sheet, sheet_key, sheet_row};
 pub use tabs::{ScrollableTabs, TabItem};

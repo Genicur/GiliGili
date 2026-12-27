@@ -472,6 +472,10 @@ impl DetailView {
         }
     }
 
+    pub(super) fn captions_loading(&self) -> bool {
+        matches!(self.subtitles.catalog, CatalogState::Loading { .. })
+    }
+
     pub(super) fn captions_available(&self) -> bool {
         !self.media.audio_only && !self.subtitles.tracks.is_empty()
     }
