@@ -120,6 +120,7 @@ impl Category {
                         AudioDelay,
                     ],
                 ),
+                ("解码设置", &[HardwareDecode, SuperResolution]),
                 (
                     "连播与跳过",
                     &[
@@ -830,7 +831,7 @@ impl Editor {
             | Setting::ManageAccounts => self.shell.secure_storage,
             Setting::WatchLaterAutoRemove => self.shell.tv && self.shell.secure_storage,
             Setting::Feedback | Setting::Repository => !self.shell.tv,
-            Setting::CopyInfo => self.shell.clipboard,
+            Setting::CopyInfo | Setting::SponsorCopyUserId => self.shell.clipboard,
             Setting::CardWidth(_)
             | Setting::FoldDepth
             | Setting::EnterFullscreen
@@ -839,6 +840,8 @@ impl Editor {
             Setting::DragCaptions => {
                 self.shell.caption_drag && self.shell.policy_untracked().is_tablet()
             }
+            Setting::HardwareDecode => !self.shell.policy_untracked().is_phone(),
+            Setting::SuperResolution => self.shell.policy_untracked().is_tablet(),
             Setting::VolumeBalance => self.shell.can_balance_volume(),
             Setting::AudioDelay => self.shell.tv,
             Setting::VodSize | Setting::VodDuration | Setting::LiveSize | Setting::LiveDuration => {
@@ -1276,6 +1279,8 @@ impl Editor {
                     | Setting::TrackButtons
                     | Setting::ProgressStyle
                     | Setting::PreferredCodec
+                    | Setting::HardwareDecode
+                    | Setting::SuperResolution
             )
     }
 
@@ -1379,7 +1384,11 @@ impl Editor {
             Setting::CopyInfo => return self.copy_info(),
             Setting::Repository | Setting::Feedback => return self.open_project(setting),
             Setting::SponsorCheck => return self.check_sponsor(),
-            Setting::SponsorMinimum | Setting::SponsorServer => return self.edit_text(setting),
+            Setting::SponsorCopyUserId => return self.copy_sponsor_user_id(),
+            Setting::SponsorRegenerateUserId => return self.regenerate_sponsor_user_id(),
+            Setting::SponsorMinimum | Setting::SponsorServer | Setting::SponsorUserId => {
+                return self.edit_text(setting);
+            }
             Setting::ClearCache => return self.ask(Confirm::Cache),
             Setting::ClearSearch => return self.ask(Confirm::SearchHistory),
             Setting::LocalHistory => return self.rail.open_history(),

@@ -1159,10 +1159,18 @@ impl Room {
             origin,
             status: LiveStatus::initial(id, play),
         });
+        let hardware_decode = if shell.policy_untracked().is_phone() {
+            media_core::playback::HardwareDecode::Auto
+        } else {
+            shell.preferences.with_untracked(|p| p.hardware_decode)
+        };
         let mut props = json!({
             "id": id, "video": source.urls, "audio": [], "videoMimeType": source.mime,
             "referer": source.referer, "userAgent": shell.client.get().user_agent(),
             "live": true, "playing": play,
+            "hardwareDecode": mobile_client::preferences::hardware_decode_wire(hardware_decode),
+            "superResolution": "off",
+            "hdr": true,
             "muted": self.levels.muted.get_untracked(),
         });
         shell.media_options(&mut props, true, || self.title.get_untracked());

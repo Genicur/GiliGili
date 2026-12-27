@@ -4,6 +4,7 @@ pub mod diagnostics;
 mod load_file;
 mod options;
 mod output;
+pub mod shaders;
 pub mod wake;
 #[cfg(test)]
 mod tests;

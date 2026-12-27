@@ -34,6 +34,8 @@ pub(super) enum Setting {
     AudioQualityChoice,
     LiveQualityChoice,
     PreferredCodec,
+    HardwareDecode,
+    SuperResolution,
     Hold,
     Quality,
     Remember,
@@ -79,6 +81,9 @@ pub(super) enum Setting {
     SponsorMinimum,
     SponsorServer,
     SponsorCheck,
+    SponsorUserId,
+    SponsorCopyUserId,
+    SponsorRegenerateUserId,
     Community(app_core::segments::Category),
     SubtitlePolicy,
     CaptionPosition,
@@ -255,6 +260,8 @@ impl Setting {
             Self::AudioQualityChoice => ("settings-audio-quality", "默认音质"),
             Self::LiveQualityChoice => ("settings-live-quality", "直播清晰度"),
             Self::PreferredCodec => ("settings-codec", "首选视频编码"),
+            Self::HardwareDecode => ("settings-hardware-decode", "硬件解码"),
+            Self::SuperResolution => ("settings-super-resolution", "超分辨率"),
             Self::Hold => ("settings-hold", "长按临时倍速"),
             Self::Quality => ("settings-quality", "默认清晰度"),
             Self::Proxy => ("settings-proxy", "代理服务器"),
@@ -310,6 +317,11 @@ impl Setting {
             Self::SponsorMinimum => ("settings-sponsor-minimum", "最短片段时长"),
             Self::SponsorServer => ("settings-sponsor-address", "空降助手服务器"),
             Self::SponsorCheck => ("settings-sponsor-check", "测试服务器连接"),
+            Self::SponsorUserId => ("settings-sponsor-user-id", "私人用户 ID"),
+            Self::SponsorCopyUserId => ("settings-sponsor-copy-user-id", "复制私人用户 ID"),
+            Self::SponsorRegenerateUserId => {
+                ("settings-sponsor-regenerate-user-id", "重新生成私人用户 ID")
+            }
             Self::Community(kind) => (sponsor::id(kind), kind.label()),
             Self::Credits(kind) => (
                 match kind {
@@ -386,6 +398,12 @@ impl Setting {
             }
             Self::Rates => "移除当前默认倍速后恢复为 1×。",
             Self::PreferredCodec => "仅使用设备支持的编码。首选编码不可用时按设备顺序回退。",
+            Self::HardwareDecode => {
+                "自动模式优先使用硬件解码，遇到画面异常可切换为兼容硬解或软件解码。"
+            }
+            Self::SuperResolution => {
+                "番剧与国创自动使用 Anime4K，其余视频使用通用增强。开启会增加 GPU 功耗。"
+            }
             Self::LiveQualityChoice => "自动模式下遇到持续卡顿会尝试降低清晰度。",
             Self::AudioQualityChoice => "不提供该音轨时选择接近的音质。",
             Self::Quality => "可用清晰度取决于片源和账号权限。",
@@ -427,6 +445,13 @@ impl Setting {
                 "播放普通视频时向社区服务器发送视频和分 P 标识，按标记跳过或静音。番剧使用官方标记。"
             }
             Self::SponsorMinimum => "更短的片段仅在进度条上标记。",
+            Self::SponsorUserId => {
+                "提交片段或投票时自动生成，也可填写已有 ID。仅保存在本机，不随设置备份导出。"
+            }
+            Self::SponsorCopyUserId => "复制当前私人用户 ID 到剪贴板，用于在其他设备恢复同一身份。",
+            Self::SponsorRegenerateUserId => {
+                "生成新的随机私人用户 ID。替换后原有投票和提交记录归属不会迁移。"
+            }
             Self::Community(app_core::segments::Category::Jumpscare) => {
                 "按社区标记临时静音，结束后恢复原音量。"
             }
@@ -671,6 +696,23 @@ impl Setting {
             Self::SponsorMinimum => Link(format!("{} 秒", p.sponsor.minimum())),
             Self::SponsorServer => Link(sponsor::address(p).into()),
             Self::SponsorCheck => Link(String::new()),
+            Self::SponsorUserId => Link(sponsor::user_id_summary(p)),
+            Self::SponsorCopyUserId => Link(
+                if p.sponsor.has_valid_user_id() {
+                    "复制"
+                } else {
+                    "未生成"
+                }
+                .into(),
+            ),
+            Self::SponsorRegenerateUserId => Link(
+                if p.sponsor.has_valid_user_id() {
+                    "重新生成"
+                } else {
+                    "立即生成"
+                }
+                .into(),
+            ),
             Self::Community(kind) => choices(
                 kind.visible_policy(kind.policy(&p.sponsor.categories)),
                 kind.policies()
@@ -880,6 +922,20 @@ impl Setting {
                 std::iter::once((None, "自动"))
                     .chain(Codec::ALL.iter().map(|&v| (Some(v), v.label()))),
                 |p, v| p.preferred_codec = v,
+            ),
+            Self::HardwareDecode => {
+                use media_core::playback::HardwareDecode as Mode;
+                choices(
+                    p.hardware_decode,
+                    [Mode::Auto, Mode::AutoCopy, Mode::Off]
+                        .map(|v| (v, mobile_client::preferences::hardware_decode_label(v))),
+                    |p, v| p.hardware_decode = v,
+                )
+            }
+            Self::SuperResolution => choices(
+                p.super_resolution,
+                mobile_client::preferences::SuperResolutionMode::ALL.map(|v| (v, v.label())),
+                |p, v| p.super_resolution = v,
             ),
             Self::SubtitlePolicy => choices(p.subtitle_policy, SubtitlePolicy::ALL, |p, v| {
                 p.subtitle_policy = v

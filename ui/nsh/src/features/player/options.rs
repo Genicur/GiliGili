@@ -1,8 +1,105 @@
 use super::*;
 use crate::kit::controls::switch_row;
 use crate::kit::sheet::{SheetConfig, adaptive_sheet, styled_row};
+use media_core::playback::{HardwareDecode, SuperResolution};
+use mobile_client::preferences::{SuperResolutionMode, hardware_decode_label};
+
+const DECODE_MODES: [HardwareDecode; 3] = [
+    HardwareDecode::Auto,
+    HardwareDecode::AutoCopy,
+    HardwareDecode::Off,
+];
 
 impl Player {
+    pub(super) fn active_hardware_decode(self) -> HardwareDecode {
+        if self.shell.policy_untracked().is_phone() {
+            return HardwareDecode::Auto;
+        }
+        self.decode_override
+            .get_untracked()
+            .unwrap_or_else(|| self.shell.preferences.with_untracked(|p| p.hardware_decode))
+    }
+
+    pub(super) fn active_super_resolution_mode(self) -> SuperResolutionMode {
+        if !self.shell.policy_untracked().is_tablet() {
+            return SuperResolutionMode::Off;
+        }
+        self.sr_override.get_untracked().unwrap_or_else(|| {
+            self.shell
+                .preferences
+                .with_untracked(|p| p.super_resolution)
+        })
+    }
+
+    pub(super) fn active_super_resolution(self) -> SuperResolution {
+        let anime = self.detail.get().is_anime();
+        self.active_super_resolution_mode().resolve(anime)
+    }
+
+    pub(super) fn decode_labels() -> Vec<String> {
+        DECODE_MODES
+            .into_iter()
+            .map(|mode| hardware_decode_label(mode).to_owned())
+            .collect()
+    }
+
+    pub(super) fn decode_index(self) -> usize {
+        let active = self.active_hardware_decode();
+        DECODE_MODES
+            .iter()
+            .position(|&mode| mode == active)
+            .unwrap_or(0)
+    }
+
+    pub(super) fn choose_decode(self, index: usize) {
+        let Some(&mode) = DECODE_MODES.get(index) else {
+            return;
+        };
+        if self.active_hardware_decode() == mode {
+            return;
+        }
+        self.decode_override.set(Some(mode));
+        self.message(format!("解码方式：{}", hardware_decode_label(mode)));
+        self.reload_video();
+    }
+
+    pub(super) fn super_resolution_labels(self) -> Vec<String> {
+        let kind = if self.detail.get().is_anime() {
+            "Anime4K"
+        } else {
+            "通用增强"
+        };
+        vec![
+            "关闭（原画）".to_owned(),
+            format!("性能 · {kind}"),
+            format!("质量 · {kind}"),
+        ]
+    }
+
+    pub(super) fn super_resolution_index(self) -> usize {
+        let active = self.active_super_resolution_mode();
+        SuperResolutionMode::ALL
+            .iter()
+            .position(|&mode| mode == active)
+            .unwrap_or(0)
+    }
+
+    pub(super) fn choose_super_resolution(self, index: usize) {
+        let Some(&mode) = SuperResolutionMode::ALL.get(index) else {
+            return;
+        };
+        if self.active_super_resolution_mode() == mode {
+            return;
+        }
+        self.sr_override.set(Some(mode));
+        self.message(if mode == SuperResolutionMode::Off {
+            "超分辨率已关闭".to_owned()
+        } else {
+            format!("超分辨率：{}", mode.label())
+        });
+        self.reload_video();
+    }
+
     pub(super) fn parent_title(self, menu: Menu) -> Option<&'static str> {
         match menu {
             Menu::Audio => Some("画质与音频"),

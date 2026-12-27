@@ -78,6 +78,8 @@ struct MediaTests {
         }
         try testPlaylist(origins: origins)
         try testIndexes()
+        try testLocalAndAudioOnlySources()
+        try testIncomingLinks()
         let relay = GiliGiliMediaRelay(source: source)
         let base = try await relay.start()
         let url = relay.localURL(base: base, track: "video", index: 0)
@@ -186,6 +188,162 @@ struct MediaTests {
         }
         let uneven = try IndexedTrack(prefix:sample(tick:3500),length:500)
         precondition((try? IndexedVideo(video:video,videoIndex:0,audio:uneven,audioIndex:0))==nil)
+
+        let explicitHdr = try IndexedVideo(video: video, videoIndex: 0, audio: audio, audioIndex: 0,
+                                           videoRange: "pq", codecs: "hvc1.2.4.L153.B0,mp4a.40.2")
+        let explicitMaster = String(decoding: explicitHdr.files["master.m3u8"]!, as: UTF8.self)
+        precondition(explicitMaster.contains("VIDEO-RANGE=PQ"))
+        precondition(explicitMaster.contains("CODECS=\"hvc1.2.4.L153.B0,mp4a.40.2\""))
+
+        let explicitHlg = try IndexedVideo(video: video, videoIndex: 0, audio: audio, audioIndex: 0,
+                                           videoRange: "hlg")
+        let hlgMaster = String(decoding: explicitHlg.files["master.m3u8"]!, as: UTF8.self)
+        precondition(hlgMaster.contains("VIDEO-RANGE=HLG"))
+
+        let colrPQ = box("colr", Data("nclx".utf8) + number(9, 2) + number(16, 2) + number(9, 2) + Data([0]))
+        let avcC = box("avcC", Data([1, 0x64, 0x00, 0x28, 0xff]))
+        let visualEntry = box("avc1", Data(repeating: 0, count: 78) + colrPQ + avcC)
+        let stsd = box("stsd", number(0, 4) + number(1, 4) + visualEntry)
+        let moovPQ = box("moov", box("trak", box("mdia", box("minf", box("stbl", stsd)))))
+        let initPQ = box("ftyp", Data("iso6".utf8)) + moovPQ
+        var sidxBody = number(0, 1) + number(0, 3) + number(1) + number(1000)
+        sidxBody.append(number(0, 4))
+        sidxBody.append(number(8, 4))
+        sidxBody.append(number(1))
+        sidxBody.append(number(240) + number(1755) + number(0x90000000))
+        let pqPrefix = initPQ + box("sidx", sidxBody)
+        let pqTrack = try IndexedTrack(prefix: pqPrefix, length: Int64(pqPrefix.count) + 300)
+        precondition(pqTrack.videoRange == "PQ" && pqTrack.codec == "avc1.640028")
+        let probedHdr = try IndexedVideo(video: pqTrack, videoIndex: 0, audio: audio, audioIndex: 0)
+        let probedMaster = String(decoding: probedHdr.files["master.m3u8"]!, as: UTF8.self)
+        precondition(probedMaster.contains("VIDEO-RANGE=PQ") && probedMaster.contains("CODECS=\"avc1.640028\""))
+    }
+
+    private static func testLocalAndAudioOnlySources() throws {
+        let fm = FileManager.default
+        let tempBase = fm.temporaryDirectory.appendingPathComponent("giligili-test-\(UUID().uuidString)", isDirectory: true)
+        let root = tempBase.appendingPathComponent("giligili", isDirectory: true)
+        let offlineDir = root.appendingPathComponent("data/offline/giligili-cache", isDirectory: true)
+        try fm.createDirectory(at: offlineDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempBase) }
+
+        let videoFile = offlineDir.appendingPathComponent("v.mp4")
+        let audioFile = offlineDir.appendingPathComponent("a.m4a")
+        let seg1 = offlineDir.appendingPathComponent("p1.mp4")
+        let seg2 = offlineDir.appendingPathComponent("p2.mp4")
+        let outsideFile = tempBase.appendingPathComponent("secret.mp4")
+        let symlinkEscape = offlineDir.appendingPathComponent("escape.mp4")
+        try Data("v".utf8).write(to: videoFile)
+        try Data("a".utf8).write(to: audioFile)
+        try Data("1".utf8).write(to: seg1)
+        try Data("2".utf8).write(to: seg2)
+        try Data("x".utf8).write(to: outsideFile)
+        try fm.createSymbolicLink(at: symlinkEscape, withDestinationURL: outsideFile)
+
+        let localSplit = try GiliGiliVideoSource([
+            "id": 10,
+            "video": [videoFile.absoluteString],
+            "audio": [audioFile.absoluteString],
+            "hardware": "auto",
+            "superResolution": "off",
+            "hdr": "auto"
+        ], localRoot: root)
+        precondition(localSplit.local && !localSplit.audioOnly && !localSplit.indexable)
+        precondition(localSplit.hardware == "auto" && localSplit.superResolution == "off")
+        precondition((try? GiliGiliVideoSource.verifiedLocalFile(videoFile, root: root)) != nil)
+        precondition((try? GiliGiliVideoSource.verifiedLocalFile(symlinkEscape, root: root)) == nil)
+
+        let localSegments = try GiliGiliVideoSource([
+            "id": 11,
+            "segments": [
+                ["uri": seg1.absoluteString, "durationMs": 4000],
+                ["uri": seg2.absoluteString, "durationMs": 5000]
+            ]
+        ], localRoot: root)
+        precondition(localSegments.local && !localSegments.audioOnly && localSegments.segments.count == 2)
+        precondition(localSegments.segmentDurationMs == 9000)
+        precondition(localSegments.alternative(to: 0, failed: nil, excluding: [0]) == nil)
+
+        let localAudio = try GiliGiliVideoSource([
+            "id": 12,
+            "video": [] as [String],
+            "audio": [audioFile.absoluteString]
+        ], localRoot: root)
+        precondition(localAudio.local && localAudio.audioOnly)
+
+        for bad: [String: Any] in [
+            ["id": 13, "video": [outsideFile.absoluteString]],
+            ["id": 14, "video": [root.absoluteString + "/../secret.mp4"]],
+            ["id": 15, "video": [videoFile.absoluteString], "referer": "https://bilibili.com"],
+            ["id": 16, "video": [videoFile.absoluteString], "audio": ["https://audio.bilivideo.com/a"]],
+            ["id": 17, "video": [videoFile.absoluteString], "segments": [["uri": seg1.absoluteString, "durationMs": 1000]]],
+            ["id": 18, "video": [] as [String], "audio": [audioFile.absoluteString, videoFile.absoluteString]],
+            ["id": 19, "segments": [["uri": seg1.absoluteString, "durationMs": 0]]],
+            ["id": 20, "segments": [["uri": seg1.absoluteString, "durationMs": 1000, "extra": 1]]]
+        ] {
+            precondition((try? GiliGiliVideoSource(bad, localRoot: root)) == nil)
+        }
+
+        let onlineAudio = try GiliGiliVideoSource([
+            "id": 21,
+            "video": [] as [String],
+            "audio": ["https://audio.bilivideo.com/a1", "https://audio2.bilivideo.com/a2"],
+            "audioOnly": true,
+            "title": "测试音频",
+            "systemMedia": true,
+            "pauseOnDisconnect": false,
+            "seekTrackKeys": true,
+            "skipSeconds": 15,
+            "hasPrevious": true,
+            "hasNext": true
+        ], localRoot: root)
+        precondition(!onlineAudio.local && onlineAudio.audioOnly && onlineAudio.title == "测试音频")
+        precondition(onlineAudio.systemMedia && !onlineAudio.pauseOnDisconnect && onlineAudio.seekTrackKeys)
+        precondition(onlineAudio.stepMs == 15_000 && onlineAudio.hasPrevious && onlineAudio.hasNext)
+        precondition(onlineAudio.alternative(to: 0, failed: .audio, excluding: [0]) == 1)
+        precondition(onlineAudio.alternative(to: 1, failed: .audio, excluding: [0, 1]) == nil)
+
+        let privateTitle = try GiliGiliVideoSource([
+            "id": 21,
+            "video": [] as [String],
+            "audio": ["https://audio.bilivideo.com/a1", "https://audio2.bilivideo.com/a2"],
+            "audioOnly": true,
+            "title": "私密标题",
+            "systemMedia": false
+        ], localRoot: root)
+        precondition(privateTitle.title == "GiliGili" && onlineAudio.sameMedia(privateTitle))
+
+        for badAudio: [String: Any] in [
+            ["id": 22, "video": [] as [String], "audio": ["https://audio.bilivideo.com/a1"]],
+            ["id": 23, "video": [] as [String], "audio": ["https://audio.bilivideo.com/a1"], "audioOnly": true, "preview": true],
+            ["id": 24, "video": [] as [String], "audio": ["https://audio.bilivideo.com/a1"], "audioOnly": true, "limitMs": 5000]
+        ] {
+            precondition((try? GiliGiliVideoSource(badAudio, localRoot: root)) == nil)
+        }
+    }
+
+    private static func testIncomingLinks() throws {
+        let direct = URL(string: "https://www.bilibili.com/video/BV1B7411m7LV")!
+        precondition(IncomingLink.resolve(direct) == direct.absoluteString)
+
+        let openShare = URL(string: "giligili://open?url=https%3A%2F%2Fb23.tv%2Fabc123")!
+        precondition(IncomingLink.resolve(openShare) == "https://b23.tv/abc123")
+
+        var shareComponents = URLComponents(string: "giligili://share")!
+        shareComponents.queryItems = [URLQueryItem(name: "text", value: "【好视频】 https://b23.tv/xyz99 快来观看")]
+        precondition(IncomingLink.resolve(shareComponents.url!) == "https://b23.tv/xyz99")
+
+        shareComponents.queryItems = [URLQueryItem(name: "text", value: "BV1B7411m7LV")]
+        precondition(IncomingLink.resolve(shareComponents.url!) == "https://www.bilibili.com/video/BV1B7411m7LV")
+
+        shareComponents.queryItems = [URLQueryItem(name: "text", value: "ep42")]
+        precondition(IncomingLink.resolve(shareComponents.url!) == "https://www.bilibili.com/bangumi/play/ep42")
+
+        shareComponents.queryItems = [URLQueryItem(name: "text", value: "just random prose")]
+        precondition(IncomingLink.resolve(shareComponents.url!) == "giligili://unsupported")
+
+        let evil = URL(string: "giligili://open?url=https%3A%2F%2Fevil.example%2Fvideo")!
+        precondition(IncomingLink.resolve(evil) == "giligili://unsupported")
     }
 
     @MainActor

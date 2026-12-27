@@ -143,6 +143,8 @@ impl Player {
             }),
             speed: signal(options.map_or(f64::from(prefs.rate_percent) / 100., |s| s.speed)),
             picture: signal(options.map_or_else(Picture::default, |s| s.picture)),
+            decode_override: signal(None),
+            sr_override: signal(None),
             source_aspect: signal(media_core::playback::ASPECT_RATIO),
             video: element_ref(),
             part: signal(
@@ -670,11 +672,26 @@ impl Player {
             PlaybackAccess::Partial { available, .. } => Some(available),
             _ => clip.expected(&detail),
         };
+        let audio_only = mode.audio_only();
+        let hardware_decode = if audio_only {
+            media_core::playback::HardwareDecode::Auto
+        } else {
+            self.active_hardware_decode()
+        };
+        let super_resolution = if audio_only {
+            media_core::playback::SuperResolution::Off
+        } else {
+            self.active_super_resolution()
+        };
         let mut props = json!({
             "id": id, "video": source.video, "audio": source.audio,
             "expectedMs": expected.map_or(0, |d| d.as_millis() as u64),
             "preview": matches!(source.access, PlaybackAccess::Preview { .. }),
-            "audioOnly": mode.audio_only(),
+            "audioOnly": audio_only,
+            "hardwareDecode": mobile_client::preferences::hardware_decode_wire(hardware_decode),
+            "superResolution": mobile_client::preferences::super_resolution_wire(super_resolution),
+            "hdr": !audio_only,
+            "hdrContent": !audio_only && source.hdr,
             "positionMs": position_ms,
             "playing": playing, "speed": self.speed.get_untracked(),
             "muted": self.levels.muted.get_untracked(),
@@ -1650,6 +1667,33 @@ impl Player {
                 ToolEntry::submenu("more-picture", ASPECT, "画面比例与方向", Some(pic_summary)),
                 Some(MoreToolAction::Fit),
             );
+            if !policy.is_phone() {
+                push(
+                    ToolEntry::submenu(
+                        "more-decode",
+                        SETTINGS,
+                        "解码方式",
+                        Some(
+                            mobile_client::preferences::hardware_decode_label(
+                                self.active_hardware_decode(),
+                            )
+                            .into(),
+                        ),
+                    ),
+                    Some(MoreToolAction::Decode),
+                );
+            }
+            if policy.is_tablet() {
+                push(
+                    ToolEntry::submenu(
+                        "more-super-resolution",
+                        FRAME,
+                        "超分辨率",
+                        Some(self.active_super_resolution_mode().label().into()),
+                    ),
+                    Some(MoreToolAction::SuperResolution),
+                );
+            }
         }
         push(
             ToolEntry::submenu("more-end", tokens::icons::REPEAT, "播完后", None),
@@ -1790,6 +1834,10 @@ impl Player {
                 self.show_menu_from(Menu::AudioDelay, Some(0), Some(action))
             }
             MoreToolAction::Fit => self.show_menu_from(Menu::Fit, None, Some(action)),
+            MoreToolAction::Decode => self.show_menu_from(Menu::Decode, None, Some(action)),
+            MoreToolAction::SuperResolution => {
+                self.show_menu_from(Menu::SuperResolution, None, Some(action))
+            }
             MoreToolAction::EndBehavior => {
                 self.end_options();
                 self.attach_menu_parent(action);
@@ -2189,6 +2237,8 @@ impl Player {
                     .collect()
             }),
             Menu::Fit => self.picture_labels(),
+            Menu::Decode => Self::decode_labels(),
+            Menu::SuperResolution => self.super_resolution_labels(),
             Menu::Caption(panel) => self.captions.labels(panel),
             Menu::Comments(None) => Self::comment_labels(),
             Menu::Comments(Some(c)) => self.danmaku.with_untracked(|p| c.labels(p)),
@@ -2204,6 +2254,8 @@ impl Player {
             Menu::Sound => self.sound_index(),
             Menu::AudioDelay => 0,
             Menu::Fit => self.picture_choice(),
+            Menu::Decode => self.decode_index(),
+            Menu::SuperResolution => self.super_resolution_index(),
             Menu::Caption(panel) => self.captions.current(panel),
             Menu::Comments(None) => 0,
             Menu::Comments(Some(c)) => c.selected(&self.danmaku.get_untracked()),
@@ -2305,6 +2357,8 @@ impl Player {
                 }
             }
             Menu::Fit => self.choose_picture(index),
+            Menu::Decode => self.choose_decode(index),
+            Menu::SuperResolution => self.choose_super_resolution(index),
             Menu::Caption(_) => self.choose_caption(index),
             Menu::Comments(control) => self.choose_comment(control, index),
             Menu::Video | Menu::Audio => {

@@ -400,6 +400,7 @@ impl Editor {
             .with_untracked(|prefs| match setting {
                 Setting::SponsorServer => sponsor::address(prefs).into(),
                 Setting::SponsorMinimum => prefs.sponsor.minimum().to_string(),
+                Setting::SponsorUserId => prefs.sponsor.user_id().to_owned(),
                 Setting::CardWidth(list) => prefs.card_width(list).to_string(),
                 Setting::WebAddress => self.backup.address.get_untracked(),
                 Setting::WebUser => self.backup.user.get_untracked(),
@@ -460,11 +461,15 @@ impl Editor {
             }
             return;
         }
-        if matches!(setting, Setting::SponsorServer | Setting::SponsorMinimum) {
-            let change = if setting == Setting::SponsorServer {
-                prefs.sponsor.set_address(value)
-            } else {
-                prefs.sponsor.set_minimum(value)
+        if matches!(
+            setting,
+            Setting::SponsorServer | Setting::SponsorMinimum | Setting::SponsorUserId
+        ) {
+            let change = match setting {
+                Setting::SponsorServer => prefs.sponsor.set_address(value),
+                Setting::SponsorMinimum => prefs.sponsor.set_minimum(value),
+                Setting::SponsorUserId => prefs.sponsor.set_user_id(value),
+                _ => Ok(()),
             };
             match change {
                 Ok(()) => self.persist_then(prefs, move || self.close_text()),
@@ -569,6 +574,11 @@ impl Editor {
                 "单位为秒。更短的片段仅做标记。",
                 12,
             ),
+            Setting::SponsorUserId => (
+                "settings-sponsor-user-id-input",
+                "至少 30 个字符且不含空白。留空可清除。",
+                128,
+            ),
             Setting::WebAddress => (
                 "settings-webdav-address-input",
                 "如 https://example.org/dav/。HTTP 连接会明文传输凭据和文件。",
@@ -614,6 +624,7 @@ impl Editor {
             }
             Setting::CdnVideo
             | Setting::SponsorServer
+            | Setting::SponsorUserId
             | Setting::WebAddress
             | Setting::WebUser
             | Setting::Proxy => Prompt::Credential(setting.title(), limit, self.text.input, false),
