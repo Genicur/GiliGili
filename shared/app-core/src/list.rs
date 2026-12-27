@@ -1,3 +1,6 @@
+mod merged_history;
+pub use merged_history::{HistoryKeys, MergedHistory};
+
 use crate::{
     Application, Episode, RequestError,
     accounts::Identity,
@@ -125,7 +128,7 @@ pub struct ListPage {
     pub categories: Option<Vec<HistoryCategory>>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct ListItem {
     pub title: String,
     pub subtitle: String,
