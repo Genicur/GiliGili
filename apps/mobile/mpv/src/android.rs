@@ -1,7 +1,7 @@
 use super::*;
 use jni::{
     JNIEnv, JavaVM,
-    objects::{GlobalRef, JClass, JObject, JString},
+    objects::{GlobalRef, JClass, JLongArray, JObject, JString},
     sys::{jlong, jstring},
 };
 use std::{ffi::c_void, path::Path};
@@ -170,13 +170,72 @@ extern "system" fn Java_io_github_giligili_MpvPlayer_control(
     control(id, op, value)
 }
 
+#[derive(Default)]
+pub(super) struct MetadataCache {
+    revision: Option<u64>,
+    info: Option<Arc<media_core::playback::PlaybackInfo>>,
+}
+
+impl MetadataCache {
+    pub(super) fn update(&mut self, status: &Status) -> bool {
+        if self.revision == Some(status.seek_revision) && self.info == status.info {
+            return false;
+        }
+        self.revision = Some(status.seek_revision);
+        self.info.clone_from(&status.info);
+        true
+    }
+}
+
+fn hot_state(snapshot: &Snapshot<'_>) -> [jlong; 12] {
+    let phase = match snapshot.phase {
+        "playing" => 1,
+        "paused" => 2,
+        "ended" => 3,
+        "failed" => 4,
+        _ => 5,
+    };
+    let [width, height] = snapshot
+        .size
+        .map(|size| size.map(jlong::from))
+        .unwrap_or([-1, -1]);
+    let optional = |value: Option<u64>| value.map_or(-1, |n| n as jlong);
+    [
+        phase,
+        snapshot.position as jlong,
+        snapshot.duration as jlong,
+        optional(snapshot.buffer_ms),
+        optional(snapshot.buffer_end),
+        snapshot.revision as jlong,
+        width,
+        height,
+        snapshot.dropped_frames as jlong,
+        jlong::from(snapshot.frame) | (jlong::from(snapshot.seekable) << 1),
+        optional(snapshot.video_bitrate),
+        optional(snapshot.audio_bitrate),
+    ]
+}
+
 #[unsafe(no_mangle)]
 extern "system" fn Java_io_github_giligili_MpvPlayer_poll(
     env: JNIEnv,
     _: JClass,
     id: jlong,
+    state: JLongArray,
 ) -> jstring {
-    poll(id)
+    let Some(update) = poll(id) else {
+        return std::ptr::null_mut();
+    };
+    let snapshot = snapshot(&update.status, update.frame);
+    if env
+        .set_long_array_region(&state, 0, &hot_state(&snapshot))
+        .is_err()
+        || !update.metadata_changed
+    {
+        return std::ptr::null_mut();
+    }
+    serde_json::to_string(&snapshot.metadata)
+        .ok()
         .and_then(|data| env.new_string(data).ok())
         .map(JString::into_raw)
         .unwrap_or(std::ptr::null_mut())
@@ -185,6 +244,75 @@ extern "system" fn Java_io_github_giligili_MpvPlayer_poll(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hot_poll_keeps_dynamic_values_out_of_metadata() {
+        let mut cache = MetadataCache::default();
+        let mut status = Status::default();
+        assert!(cache.update(&status));
+        assert_eq!(
+            hot_state(&snapshot(&status, false)),
+            [5, 0, 0, -1, -1, 0, -1, -1, 0, 0, -1, -1]
+        );
+        status.position = 2.25;
+        status.duration = 7.;
+        status.display_size = Some([640, 360]);
+        status.phase = Phase::Playing;
+        status.seekable = true;
+        status.stats.buffer_seconds = Some(0.5);
+        status.stats.buffer_end_seconds = Some(2.75);
+        status.stats.video_bitrate = Some(4000);
+        status.stats.audio_bitrate = Some(512);
+        status.stats.decoder_dropped_frames = Some(1);
+        status.stats.output_dropped_frames = Some(2);
+        assert!(!cache.update(&status));
+        assert_eq!(
+            hot_state(&snapshot(&status, true)),
+            [1, 2250, 7000, 500, 2750, 0, 640, 360, 3, 3, 4000, 512]
+        );
+        status.seek_revision = 1;
+        assert!(cache.update(&status));
+        assert_eq!(hot_state(&snapshot(&status, false))[5], 1);
+        status.info = Some(Arc::default());
+        assert!(cache.update(&status));
+        status.info = Some(Arc::default());
+        assert!(!cache.update(&status));
+        status.info = None;
+        assert!(cache.update(&status));
+    }
+
+    #[test]
+    fn metadata_tracks_hdr_and_codec_changes_at_the_same_revision() {
+        let mut cache = MetadataCache::default();
+        let mut status = Status {
+            info: Some(Arc::new(media_core::playback::PlaybackInfo {
+                video: Some(media_core::playback::VideoStreamInfo {
+                    codec: Some("hevc".into()),
+                    source_fps: Some(24.0),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        assert!(cache.update(&status));
+        let video = Arc::make_mut(status.info.as_mut().unwrap())
+            .video
+            .as_mut()
+            .unwrap();
+        video.color.dynamic_range = Some(DynamicRange::Hdr10);
+        assert!(cache.update(&status));
+        let value = snapshot(&status, true);
+        let metadata = serde_json::to_value(&value.metadata).unwrap();
+        assert_eq!(metadata["range"], "pq");
+        assert_eq!(metadata["videoCodec"], "hevc");
+        assert_eq!(metadata["sourceFps"], 24.);
+        assert!(metadata.get("position").is_none());
+        let full = serde_json::to_value(value).unwrap();
+        assert_eq!(full.as_object().unwrap().len(), 22);
+        assert_eq!(full["range"], "pq");
+        assert_eq!(full["frame"], true);
+    }
 
     #[test]
     fn android_validation_matches_zero_copy_gpu_and_software_modes() {

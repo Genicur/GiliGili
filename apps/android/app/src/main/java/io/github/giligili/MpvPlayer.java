@@ -41,7 +41,7 @@ import org.json.JSONObject;
 final class MpvPlayer extends SimpleBasePlayer implements SurfaceHolder.Callback, TextureView.SurfaceTextureListener {
     private static native long open(Surface surface, String request);
     private static native void control(long handle, int command, long value);
-    private static native String poll(long handle);
+    private static native String poll(long handle, long[] state);
 
     private static final int CLOSE = 0, PAUSE = 1, SEEK = 2, RATE = 3, VOLUME = 4, AUDIO_DELAY = 5, RESIZE = 6;
     private static final int AUDIO_DELAY_MIN_MS = -2000, AUDIO_DELAY_MAX_MS = 2000;
@@ -90,6 +90,8 @@ final class MpvPlayer extends SimpleBasePlayer implements SurfaceHolder.Callback
                 this.nativePaused = nativePaused;
             }
             @Override public Kind kind() { return Kind.RUNNING; }
+            JSONObject metadata;
+
             boolean queueOrDispatchSeek(long ms) {
                 if (loaded) {
                     revision++;
@@ -196,6 +198,11 @@ final class MpvPlayer extends SimpleBasePlayer implements SurfaceHolder.Callback
     private VideoSize size = VideoSize.UNKNOWN;
     private String ca;
     private CompletableFuture<Void> stopped = CompletableFuture.completedFuture(null);
+    private static final int PHASE = 0, POSITION = 1, DURATION = 2, BUFFER_MS = 3, BUFFER_END = 4,
+            REVISION = 5, WIDTH = 6, HEIGHT = 7, DROPPED = 8, FLAGS = 9, VIDEO_BITRATE = 10, AUDIO_BITRATE = 11;
+    private static final int FRAME = 1, SEEKABLE = 2;
+    private final long[] hot = new long[12];
+    private long dropped, videoBitrate = -1, audioBitrate = -1, bufferMs = -1;
     private JSONObject snapshot = new JSONObject();
 
     static boolean available() {
@@ -399,13 +406,21 @@ final class MpvPlayer extends SimpleBasePlayer implements SurfaceHolder.Callback
 
     private void update() {
         if (!(engine instanceof EngineState.Running running)) return;
-        String data = poll(running.handle);
-        if (data != null) {
+        hot[PHASE] = 0;
+        String data = poll(running.handle, hot);
+        if (hot[PHASE] != 0) {
             try {
-                JSONObject value = new JSONObject(data);
-                String phase = value.getString("phase");
+                String phase = switch ((int) hot[PHASE]) {
+                    case 1 -> "playing";
+                    case 2 -> "paused";
+                    case 3 -> "ended";
+                    case 5 -> "buffering";
+                    default -> "failed";
+                };
                 if ("failed".equals(phase)) { fail(); return; }
-                first |= value.optBoolean("frame");
+                if (data != null) running.metadata = new JSONObject(data);
+                if (running.metadata == null) { fail(); return; }
+                first |= (hot[FLAGS] & FRAME) != 0;
                 Long deferredSeek = running.markLoadedAndTakeSeek(phase);
                 if (deferredSeek != null) {
                     position = deferredSeek;
@@ -419,20 +434,23 @@ final class MpvPlayer extends SimpleBasePlayer implements SurfaceHolder.Callback
                     main.postDelayed(refresh, 16);
                     return;
                 }
-                if (value.optLong("revision") >= running.revision) {
+                if (hot[REVISION] >= running.revision) {
                     int previousState = state;
                     long previousDuration = duration;
                     boolean wasSeekable = seekable;
                     VideoSize previousSize = size;
-                    snapshot = value;
-                    position = Math.max(0, value.optLong("position"));
-                    duration = Math.max(0, value.optLong("duration"));
-                    buffered = value.optLong("bufferEnd", position + value.optLong("bufferMs"));
-                    seekable = value.optBoolean("seekable");
-                    JSONArray dimensions = value.optJSONArray("size");
-                    if (dimensions != null) {
-                        int width = dimensions.getInt(0), height = dimensions.getInt(1);
-                        if (size.width != width || size.height != height) size = new VideoSize(width, height);
+                    snapshot = running.metadata;
+                    position = hot[POSITION];
+                    duration = hot[DURATION];
+                    bufferMs = hot[BUFFER_MS];
+                    buffered = hot[BUFFER_END] >= 0 ? hot[BUFFER_END] : position + Math.max(0, bufferMs);
+                    seekable = (hot[FLAGS] & SEEKABLE) != 0;
+                    dropped = hot[DROPPED];
+                    videoBitrate = hot[VIDEO_BITRATE];
+                    audioBitrate = hot[AUDIO_BITRATE];
+                    int width = (int) hot[WIDTH], height = (int) hot[HEIGHT];
+                    if (width >= 0 && (size.width != width || size.height != height)) {
+                        size = new VideoSize(width, height);
                     }
                     state = switch (phase) {
                         case "playing", "paused" -> STATE_READY;
@@ -461,7 +479,7 @@ final class MpvPlayer extends SimpleBasePlayer implements SurfaceHolder.Callback
 
     String decoder() { return snapshot.isNull("decoder") ? "" : snapshot.optString("decoder"); }
     String audioDecoder() { return snapshot.isNull("audioCodec") ? "" : snapshot.optString("audioCodec"); }
-    long dropped() { return snapshot.optLong("droppedFrames"); }
+    long dropped() { return dropped; }
     double sourceFps() { return snapshot.isNull("sourceFps") ? 0 : snapshot.optDouble("sourceFps", 0); }
     String dynamicRange() { return snapshot.isNull("range") ? "" : snapshot.optString("range"); }
     boolean isHdr() {
@@ -482,8 +500,11 @@ final class MpvPlayer extends SimpleBasePlayer implements SurfaceHolder.Callback
     }
 
     void statistics(Map<String, Object> out) {
+        if (bufferMs >= 0) out.put("bufferMs", bufferMs);
+        if (videoBitrate >= 0) out.put("videoBitrate", videoBitrate);
+        if (audioBitrate >= 0) out.put("audioBitrate", audioBitrate);
         for (String field : List.of("videoCodec", "audioCodec", "sourceFps", "primaries", "range",
-                "channels", "sampleRate", "videoBitrate", "audioBitrate", "bitDepth", "bufferMs", "decoderKind")) {
+                "channels", "sampleRate", "bitDepth", "decoderKind")) {
             if (!snapshot.isNull(field)) out.put(field, snapshot.opt(field));
         }
     }

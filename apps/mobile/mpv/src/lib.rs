@@ -411,6 +411,8 @@ struct Player {
     commands: mpsc::Sender<Command>,
     worker: JoinHandle<()>,
     updates: Updates<()>,
+    #[cfg(not(any(target_os = "ios", target_os = "tvos")))]
+    metadata: android::MetadataCache,
     revision: u64,
 }
 
@@ -447,6 +449,8 @@ fn open(target: platform::Target, request: Request) -> i64 {
             commands,
             worker: handle,
             updates,
+            #[cfg(not(any(target_os = "ios", target_os = "tvos")))]
+            metadata: Default::default(),
             revision: 0,
         },
     );
@@ -503,6 +507,18 @@ struct Snapshot<'a> {
     revision: u64,
     size: Option<[u32; 2]>,
     seekable: bool,
+    #[serde(flatten)]
+    metadata: Metadata<'a>,
+    video_bitrate: Option<u64>,
+    audio_bitrate: Option<u64>,
+    buffer_ms: Option<u64>,
+    buffer_end: Option<u64>,
+    dropped_frames: u64,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Metadata<'a> {
     decoder: Option<&'a str>,
     decoder_kind: Option<&'a str>,
     video_codec: Option<&'a str>,
@@ -513,14 +529,9 @@ struct Snapshot<'a> {
     audio_codec: Option<&'a str>,
     channels: Option<u32>,
     sample_rate: Option<u32>,
-    video_bitrate: Option<u64>,
-    audio_bitrate: Option<u64>,
-    buffer_ms: Option<u64>,
-    buffer_end: Option<u64>,
-    dropped_frames: u64,
 }
 
-fn snapshot(status: Status, frame: bool) -> serde_json::Result<String> {
+fn snapshot(status: &Status, frame: bool) -> Snapshot<'_> {
     let phase = match status.phase {
         Phase::Failed(_) => "failed",
         Phase::Playing => "playing",
@@ -544,9 +555,9 @@ fn snapshot(status: Status, frame: bool) -> serde_json::Result<String> {
         ),
         None => (video.and_then(|v| v.decoder.as_deref()), None),
     };
-    let stats = status.stats;
+    let stats = &status.stats;
     let millis = |seconds: f64| (seconds * 1000.).round() as u64;
-    serde_json::to_string(&Snapshot {
+    Snapshot {
         phase,
         frame,
         position: millis(status.position),
@@ -554,29 +565,38 @@ fn snapshot(status: Status, frame: bool) -> serde_json::Result<String> {
         revision: status.seek_revision,
         size: status.display_size,
         seekable: status.seekable,
-        decoder,
-        decoder_kind,
-        video_codec: video.and_then(|v| v.codec.as_deref()),
-        range,
-        source_fps: video.and_then(|v| v.source_fps),
-        primaries: video.and_then(|v| v.color.primaries.as_deref()),
-        bit_depth: video.and_then(|v| v.color.bit_depth),
-        audio_codec: audio.and_then(|a| a.codec.as_deref()),
-        channels: audio.and_then(|a| a.channel_count),
-        sample_rate: audio.and_then(|a| a.sample_rate),
+        metadata: Metadata {
+            decoder,
+            decoder_kind,
+            video_codec: video.and_then(|v| v.codec.as_deref()),
+            range,
+            source_fps: video.and_then(|v| v.source_fps),
+            primaries: video.and_then(|v| v.color.primaries.as_deref()),
+            bit_depth: video.and_then(|v| v.color.bit_depth),
+            audio_codec: audio.and_then(|a| a.codec.as_deref()),
+            channels: audio.and_then(|a| a.channel_count),
+            sample_rate: audio.and_then(|a| a.sample_rate),
+        },
         video_bitrate: stats.video_bitrate,
         audio_bitrate: stats.audio_bitrate,
         buffer_ms: stats.buffer_seconds.map(millis),
         buffer_end: stats.buffer_end_seconds.map(millis),
         dropped_frames: stats.decoder_dropped_frames.unwrap_or(0)
             + stats.output_dropped_frames.unwrap_or(0),
-    })
+    }
 }
 
-fn poll(id: i64) -> Option<String> {
+struct Update {
+    status: Status,
+    frame: bool,
+    #[cfg(not(any(target_os = "ios", target_os = "tvos")))]
+    metadata_changed: bool,
+}
+
+fn poll(id: i64) -> Option<Update> {
+    let mut players = PLAYERS.lock().unwrap_or_else(|e| e.into_inner());
+    let player = players.get_mut(&id)?;
     let update = {
-        let mut players = PLAYERS.lock().unwrap_or_else(|e| e.into_inner());
-        let player = players.get_mut(&id)?;
         let mut cx = Context::from_waker(Waker::noop());
         let mut next = pin!(player.updates.next());
         match next.as_mut().poll(&mut cx) {
@@ -585,7 +605,13 @@ fn poll(id: i64) -> Option<String> {
         }
     };
 
-    snapshot(update.status?, update.frame.is_some()).ok()
+    let status = update.status?;
+    Some(Update {
+        #[cfg(not(any(target_os = "ios", target_os = "tvos")))]
+        metadata_changed: player.metadata.update(&status),
+        status,
+        frame: update.frame.is_some(),
+    })
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -751,8 +777,7 @@ mod tests {
             })),
             ..Default::default()
         };
-        let hw: serde_json::Value =
-            serde_json::from_str(&snapshot(hw_status, true).unwrap()).unwrap();
+        let hw: serde_json::Value = serde_json::to_value(snapshot(&hw_status, true)).unwrap();
         assert_eq!(hw["decoder"], "mediacodec");
         assert_eq!(hw["decoderKind"], "hardware");
 
@@ -767,8 +792,7 @@ mod tests {
             })),
             ..Default::default()
         };
-        let sw: serde_json::Value =
-            serde_json::from_str(&snapshot(sw_status, true).unwrap()).unwrap();
+        let sw: serde_json::Value = serde_json::to_value(snapshot(&sw_status, true)).unwrap();
         assert_eq!(sw["decoder"], "hevc");
         assert_eq!(sw["decoderKind"], "software");
     }

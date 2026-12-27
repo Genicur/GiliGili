@@ -17,6 +17,7 @@ final class MpvTest {
     private final Instrumentation runner;
     private final Activity host;
     private volatile Map<String, Object> state = Map.of();
+    private volatile Map<String, Object> statistics = Map.of();
     private VideoSurface video;
 
     MpvTest(Instrumentation runner, Activity host) {
@@ -70,6 +71,7 @@ final class MpvTest {
             runner.runOnMainSync(() -> {
                 video = new VideoSurface(host, (name, data) -> {
                     if ("status".equals(name)) state = data;
+                    if ("statistics".equals(name)) statistics = data;
                 });
                 host.setContentView(video.view());
                 video.onHostResume();
@@ -82,12 +84,21 @@ final class MpvTest {
             await("split", () -> yes("playing") && yes("firstFrame") && position() > 300
                     && !state.get("audioDecoder").equals(""));
             runner.runOnMainSync(() -> {
+                video.command("statistics", 1L);
+                video.command("volume", 0);
+                video.command("mute", false);
+                video.command("mute", true);
+                video.command("volume", 1);
                 video.setProp("audioDelayMs", 200);
                 video.command("audioDelayMs", 0);
                 video.command("pause", null);
                 video.command("seek", 2000);
                 video.command("seek", 5500);
             });
+            if (!"mpv".equals(statistics.get("engine")) || !statistics.containsKey("videoCodec")
+                    || !statistics.containsKey("audioCodec") || !statistics.containsKey("width")) {
+                throw new AssertionError("missing split track metadata");
+            }
             await("paused seek", () -> !yes("playing") && "ready".equals(state.get("phase"))
                     && Math.abs(position() - 5500) < 200);
             runner.runOnMainSync(() -> { video.command("rate", 1.5); video.command("play", null); });
@@ -104,6 +115,11 @@ final class MpvTest {
             });
             await("backward segment seek", () -> "ready".equals(state.get("phase"))
                     && !yes("playing") && Math.abs(position() - 1000) < 200);
+            runner.runOnMainSync(() -> {
+                video.command("seek", 8000);
+                video.command("play", null);
+            });
+            await("segment end", () -> "ended".equals(state.get("phase")));
         } finally {
             runner.runOnMainSync(() -> {
                 if (video != null) video.destroy();
