@@ -12,6 +12,7 @@ import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
@@ -168,6 +169,26 @@ final class MpvPlayer extends SimpleBasePlayer implements SurfaceHolder.Callback
     private long surfaceGeneration;
     private boolean background, playing, first, seekable;
     private long position, duration, buffered;
+    private PositionClock clock;
+
+    private static final class PositionClock implements PositionSupplier {
+        private final float rate;
+        private long anchor, time;
+
+        PositionClock(long position, float rate) {
+            this.rate = rate;
+            reset(position);
+        }
+
+        void reset(long position) {
+            anchor = position;
+            time = SystemClock.elapsedRealtime();
+        }
+
+        @Override public long get() {
+            return anchor + (long) ((SystemClock.elapsedRealtime() - time) * rate);
+        }
+    }
     private int state = STATE_IDLE;
     private float volume;
     private int audioDelayMs;
@@ -293,6 +314,8 @@ final class MpvPlayer extends SimpleBasePlayer implements SurfaceHolder.Callback
         var item = new MediaItemData.Builder(source.id()).setIsSeekable(seekable)
                 .setDurationUs(duration > 0 ? duration * 1000 : C.TIME_UNSET).build();
         PlaybackException currentError = engine instanceof EngineState.Failed failed ? failed.error() : null;
+        boolean advancing = playing && state == STATE_READY && audioFocus != AudioFocusState.TRANSIENT_LOSS;
+        clock = new PositionClock(position, advancing ? speed.speed : 0);
         var result = new State.Builder().setAvailableCommands(COMMANDS)
                 .setPlaylist(List.of(item)).setCurrentMediaItemIndex(0)
                 .setPlaybackState(state).setPlayerError(currentError)
@@ -300,7 +323,7 @@ final class MpvPlayer extends SimpleBasePlayer implements SurfaceHolder.Callback
                 .setPlaybackSuppressionReason(audioFocus == AudioFocusState.TRANSIENT_LOSS
                         ? PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS
                         : PLAYBACK_SUPPRESSION_REASON_NONE)
-                .setVolume(volume).setPlaybackParameters(speed).setContentPositionMs(position)
+                .setVolume(volume).setPlaybackParameters(speed).setContentPositionMs(clock)
                 .setContentBufferedPositionMs(() -> Math.max(position, buffered))
                 .setTotalBufferedDurationMs(() -> Math.max(0, buffered - position))
                 .setVideoSize(size).setNewlyRenderedFirstFrame(first).build();
@@ -397,20 +420,33 @@ final class MpvPlayer extends SimpleBasePlayer implements SurfaceHolder.Callback
                     return;
                 }
                 if (value.optLong("revision") >= running.revision) {
+                    int previousState = state;
+                    long previousDuration = duration;
+                    boolean wasSeekable = seekable;
+                    VideoSize previousSize = size;
                     snapshot = value;
                     position = Math.max(0, value.optLong("position"));
                     duration = Math.max(0, value.optLong("duration"));
                     buffered = value.optLong("bufferEnd", position + value.optLong("bufferMs"));
                     seekable = value.optBoolean("seekable");
                     JSONArray dimensions = value.optJSONArray("size");
-                    if (dimensions != null) size = new VideoSize(dimensions.getInt(0), dimensions.getInt(1));
+                    if (dimensions != null) {
+                        int width = dimensions.getInt(0), height = dimensions.getInt(1);
+                        if (size.width != width || size.height != height) size = new VideoSize(width, height);
+                    }
                     state = switch (phase) {
                         case "playing", "paused" -> STATE_READY;
                         case "ended" -> STATE_ENDED;
                         default -> STATE_BUFFERING;
                     };
                     if (state == STATE_ENDED) applyPlayback();
-                    invalidateState();
+                    if (first || previousState != state || previousDuration != duration
+                            || wasSeekable != seekable || previousSize != size
+                            || clock == null || Math.abs(clock.get() - position) >= 1000) {
+                        invalidateState();
+                    } else {
+                        clock.reset(position);
+                    }
                 }
             } catch (JSONException invalid) {
                 fail();
