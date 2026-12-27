@@ -48,17 +48,7 @@ impl VideoTile {
         };
         let art = self
             .cover
-            .render(
-                Format::Grid,
-                move || {
-                    if large {
-                        11. * geo.get().scale
-                    } else {
-                        TypeScale::for_distance(ctx.get().distance).badge
-                    }
-                },
-                move || geo.get().portrait,
-            )
+            .render(Format::Grid(geo))
             .w_full()
             .child(dynamic(move || {
                 if ranked() || geo.get().portrait {
