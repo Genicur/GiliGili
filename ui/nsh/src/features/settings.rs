@@ -916,7 +916,7 @@ impl Editor {
             }
             Setting::CellularQuality => !self.shell.tv,
             Setting::HardwareDecode => !self.shell.policy_untracked().is_phone(),
-            Setting::SuperResolution => self.shell.policy_untracked().is_tablet(),
+            Setting::SuperResolution => !self.shell.tv,
             Setting::VolumeBalance => self.shell.can_balance_volume(),
             Setting::AudioDelay => self.shell.tv,
             Setting::VodSize | Setting::VodDuration | Setting::LiveSize | Setting::LiveDuration => {
@@ -951,7 +951,7 @@ impl Editor {
             Setting::Message(item) => {
                 !self.shell.tv && self.messages.available(item, self.shell.tv)
             }
-            Setting::Shortcuts => self.shell.supports_keyboard_navigation(),
+            Setting::Shortcuts => self.shell.supports_shortcuts(),
             Setting::Space(_) => {
                 self.shell.secure_storage && !self.shell.tv && self.rail.has_browser()
             }

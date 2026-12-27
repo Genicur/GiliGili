@@ -95,6 +95,7 @@ fn directory_card(id: u64, name: &str, subtitle: &str) -> Card {
         published: None,
         owner_id: None,
         danmaku: None,
+        viewed_at: None,
         history_key: None,
         badge: None,
     }
@@ -846,6 +847,8 @@ fn phone_creator_space_separates_tabs_filters_stats_and_medals_notices() -> Resu
         );
     }
 
+    let follow = ui.screen().layout("id:follow-2002")?.ok_or("follow")?;
+    assert!((follow.bounds.size.width.0 - ui_nsh_widgets::UserCard::FOLLOW_WIDTH).abs() < 1.);
     let stats = ui.screen().layout("id:creator-stats")?.ok_or("stats")?;
     let bio = ui.screen().layout("id:creator-bio")?.ok_or("bio")?;
     assert!(

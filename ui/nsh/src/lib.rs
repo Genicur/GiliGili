@@ -222,6 +222,10 @@ impl Shell {
         self.family != UiFamily::Phone
     }
 
+    fn supports_shortcuts(self) -> bool {
+        self.family != UiFamily::Phone && !self.tv
+    }
+
     fn supports_playback_wheel(self) -> bool {
         self.family != UiFamily::Phone
     }
@@ -238,7 +242,7 @@ impl Shell {
     }
 
     fn on_shortcut(self, handler: impl Fn(&str) + 'static) {
-        if !self.supports_keyboard_navigation() {
+        if !self.supports_shortcuts() {
             return;
         }
         on_host_event("giligili.shortcut", move |event| {

@@ -933,7 +933,8 @@ fn Tier0FoundationWidgetFixture() -> impl IntoElement {
 }
 
 #[test]
-fn tier0_widgets_align_settings_compact_nav_pill_avatar_speed_grid_and_sheet_absorber() -> Result {
+fn tier0_widgets_align_settings_compact_nav_indicator_avatar_speed_grid_and_sheet_absorber()
+-> Result {
     let mut core = Core::new(
         ApproxTextEngine,
         Size {
@@ -984,13 +985,14 @@ fn tier0_widgets_align_settings_compact_nav_pill_avatar_speed_grid_and_sheet_abs
     assert_eq!(frame_of(&batch, avatar)?.size.height, px(24.));
 
     let mine_tab = find_by_test_id(&batch, "tab-mine")?;
-    assert!(style_of(&batch, mine_tab).is_err());
-    let mine_pill = *children_of(&batch, mine_tab)
-        .first()
-        .ok_or("missing nav icon pill")?;
-    assert_eq!(frame_of(&batch, mine_pill)?.size.width, px(52.));
-    assert_eq!(frame_of(&batch, mine_pill)?.size.height, px(28.));
-    assert!(style_of(&batch, mine_pill).is_ok());
+    assert!(style_of(&batch, mine_tab).is_ok());
+    let home_tab = find_by_test_id(&batch, "tab-home")?;
+    let tab_size = frame_of(&batch, mine_tab)?.size;
+    assert_eq!(tab_size, frame_of(&batch, home_tab)?.size);
+    assert!(tab_size.height >= px(48.));
+    let marker = find_by_test_id(&batch, "bottom-nav-indicator")?;
+    assert_eq!(frame_of(&batch, marker)?.size.width, px(28.));
+    assert_eq!(frame_of(&batch, marker)?.size.height, px(2.));
 
     let sheet_panel = find_by_test_id(&batch, "sheet-panel")?;
     let panel_absorbs_press = batch.items.iter().any(|item| {

@@ -53,6 +53,11 @@ pub fn section_header(
         )
 }
 
+pub fn with_card_menu(card: View, open: impl Fn() + Copy + 'static) -> View {
+    card.on_long_press(open)
+        .on_context_menu(move |_: &ContextMenuEvent| open())
+}
+
 pub fn divider() -> View {
     view().h(px(1.)).w_full().flex_none().bg(tokens::hairline)
 }

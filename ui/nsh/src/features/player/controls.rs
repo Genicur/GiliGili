@@ -24,41 +24,74 @@ impl Player {
         dynamic(move || {
             let time = state.get()?;
             let tv = self.shell.tv;
-            let (name, id, text) = match time {
-                Some(time) => {
-                    let action = if tv && self.is_fullscreen() {
-                        "按左键从头播放"
-                    } else {
-                        "从头播放"
-                    };
-                    (
-                        "从头播放",
-                        "resume-restart",
-                        format!("续播至 {}   {action}", clock(time)),
-                    )
-                }
-                None => ("播放下一季", "play-next-season", "播放下一季".into()),
+            let size = if tv { 18. } else { 14. };
+            let button = view()
+                .absolute()
+                .bg(tokens::player::floating_btn_bg())
+                .px(px(tokens::space::MD))
+                .py(px(10.))
+                .role(AccessibilityRole::Button);
+            let fallback = if tv { 134. } else { 76. };
+            let Some(time) = time else {
+                return Some(
+                    button
+                        .left(px(16.))
+                        .bottom(px(fallback))
+                        .rounded(px(tokens::radius::SM))
+                        .label("播放下一季")
+                        .test_id("play-next-season")
+                        .on_press(move || self.step(Move::Next))
+                        .child(label("播放下一季", size, tokens::player::INK)),
+                );
+            };
+            if self.shell.in_pip.get() || self.is_locked() || self.scrub.get().is_some() {
+                return None;
+            }
+            let action = if tv && self.is_fullscreen() {
+                "按左键从头播放"
+            } else {
+                "从头播放"
             };
             Some(
-                view()
-                    .absolute()
-                    .left(px(16.))
-                    .bottom(px(if tv { 134. } else { 76. }))
-                    .rounded(px(tokens::radius::SM))
-                    .bg(tokens::player::floating_btn_bg())
-                    .px(px(12.))
-                    .py(px(10.))
-                    .role(AccessibilityRole::Button)
-                    .label(name)
-                    .test_id(id)
-                    .on_press(move || {
-                        if time.is_some() {
-                            self.restart_resume()
+                button
+                    .test_id("resume-restart")
+                    .label("从头播放")
+                    .on_press(move || self.restart_resume())
+                    .rounded(px(tokens::radius::XS))
+                    .left(move || {
+                        px(if self.is_fullscreen() {
+                            self.shell.ui_ctx.get().playback_hud_insets().left
                         } else {
-                            self.step(Move::Next)
-                        }
+                            tokens::space::MD
+                        })
                     })
-                    .child(label(text, if tv { 18. } else { 14. }, tokens::player::INK)),
+                    .bottom(move || {
+                        let height = self.controls_height.get();
+                        px(if height > 0. {
+                            height + tokens::space::SM
+                        } else {
+                            fallback
+                        })
+                    })
+                    .flex_row()
+                    .items_center()
+                    .gap(px(tokens::space::MD))
+                    .min_h(px(44.))
+                    .child(label(
+                        format!("续播至 {}", clock(time)),
+                        size,
+                        tokens::player::MUTED,
+                    ))
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(tokens::space::XS))
+                            .child(icon(tokens::icons::RESTART, size, || {
+                                tokens::PLAYER_ACCENT.rgba()
+                            }))
+                            .child(label(action, size, tokens::PLAYER_ACCENT)),
+                    ),
             )
         })
     }
@@ -759,7 +792,7 @@ impl Player {
         );
     }
 
-    pub(super) fn played_fraction(self) -> f32 {
+    pub(in crate::features) fn played_fraction(self) -> f32 {
         self.session.with(|state| {
             let duration = state.duration_ms();
             self.scrub

@@ -221,14 +221,20 @@ pub fn destinations<T: Copy + 'static>(
                             }
                             None => icon(glyph, 23., tint).into_element(),
                         };
-                        let pill = focus::nav_icon_pill(ctx, active, focused)
+                        let icon_slot = view()
+                            .w(px(36.))
+                            .h(px(24.))
+                            .flex_none()
+                            .items_center()
+                            .justify_center()
                             .relative()
                             .child(visual)
                             .child(badge);
-                        view()
+                        let button = view()
+                            .relative()
                             .test_id(id)
                             .flex_1()
-                            .h(move || px(ctx.get().bottom_height - 4.))
+                            .h(move || px(ctx.get().bottom_height - 8.))
                             .flex_col()
                             .items_center()
                             .justify_center()
@@ -236,18 +242,43 @@ pub fn destinations<T: Copy + 'static>(
                             .role(AccessibilityRole::Button)
                             .label(label)
                             .accessibility_state(move || selection(active()))
-                            .active(|s| s.opacity(0.76))
-                            .on_press(move || {
-                                press(value);
-                            })
-                            .child(pill)
+                            .on_press(move || press(value))
+                            .child(when(active, || {
+                                view()
+                                    .absolute()
+                                    .top(px(-1.))
+                                    .left_0()
+                                    .right_0()
+                                    .items_center()
+                                    .pointer_events(PointerEvents::None)
+                                    .child(
+                                        view()
+                                            .test_id("bottom-nav-indicator")
+                                            .w(px(28.))
+                                            .h(px(2.))
+                                            .rounded(px(1.))
+                                            .bg(tokens::ACCENT),
+                                    )
+                            }))
+                            .child((glyph == icons::SEARCH).then(|| {
+                                view()
+                                    .absolute()
+                                    .left(px(-4.))
+                                    .top(px(12.))
+                                    .w(px(1.))
+                                    .h(px(22.))
+                                    .bg(tokens::hairline)
+                                    .pointer_events(PointerEvents::None)
+                            }))
+                            .child(icon_slot)
                             .child(
                                 text(label)
                                     .text_size(px(11.))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(tint)
                                     .number_of_lines(1),
-                            )
+                            );
+                        focus_chrome(button, ctx, focused, active, tokens::radius::SM)
                     })),
             );
     }

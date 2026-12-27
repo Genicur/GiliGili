@@ -1764,7 +1764,7 @@ impl Player {
                     Some(MoreToolAction::Decode),
                 );
             }
-            if policy.is_tablet() {
+            if !policy.is_tv() {
                 push(
                     ToolEntry::submenu(
                         "more-super-resolution",

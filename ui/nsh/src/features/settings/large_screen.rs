@@ -149,7 +149,7 @@ impl Editor {
     }
 
     pub(super) fn section_tabs(self, section: Section) -> &'static [Page] {
-        if section == Section::System && !self.shell.supports_keyboard_navigation() {
+        if section == Section::System && !self.shell.supports_shortcuts() {
             &[Page::General, Page::NetworkData]
         } else {
             section.tabs()

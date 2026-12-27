@@ -17,6 +17,8 @@ pub struct UserCard {
 }
 
 impl UserCard {
+    pub const FOLLOW_WIDTH: f32 = 84.;
+
     pub fn new(diameter: f32, name_size: f32, meta_size: f32) -> Self {
         Self {
             diameter,
@@ -82,6 +84,7 @@ impl UserCard {
                             .min_w_0()
                             .child(
                                 text(name)
+                                    .flex_shrink(1.)
                                     .min_w_0()
                                     .number_of_lines(1)
                                     .text_size(px(self.name_size))
@@ -141,6 +144,10 @@ impl UserCard {
             move || !following(),
             move || enabled() && !busy(),
             press,
+        )
+        .when(
+            ctx.get_untracked().controls().layout != tokens::ControlLayout::Tv,
+            |v| v.flex_none().w(px(Self::FOLLOW_WIDTH)),
         )
     }
 }

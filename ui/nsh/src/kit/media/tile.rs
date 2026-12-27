@@ -30,15 +30,14 @@ impl VideoTile {
         let editing = move || state.get().editing;
         let hovered = signal(false);
         let ctx = self.cover.ctx;
+        let policy = ctx.get_untracked();
+        let overflow = policy.card_shows_overflow_button();
         let has_menu = move || {
-            state.get().has_menu
-                && (ctx.get().card_shows_overflow_button() || focused() || hovered.get())
+            state.get().has_menu && (overflow || policy.is_tv() && (focused() || hovered.get()))
         };
         let geo = self.metrics;
-
-        let large = ctx.get_untracked().family() == UiFamily::LargeScreen;
+        let large = policy.family() == UiFamily::LargeScreen;
         let read = move || self.cover.data.get();
-        let compact_more = move || ctx.get().is_phone() || geo.get().width < 210.;
         let compact_stats = move || {
             let p = ctx.get();
             geo.get().width < if p.is_tv() { 245. } else { 226. }
@@ -59,7 +58,7 @@ impl VideoTile {
                     if large {
                         11. * geo.get().scale
                     } else {
-                        geo.get().metadata
+                        TypeScale::for_distance(ctx.get().distance).badge
                     }
                 },
                 move || geo.get().portrait,
@@ -67,6 +66,9 @@ impl VideoTile {
             .w_full()
             .child(dynamic(move || {
                 if ranked() || geo.get().portrait {
+                    return None;
+                }
+                if !ctx.get().is_tv() && read().history {
                     return None;
                 }
                 let badge = read().badge.clone()?;
@@ -137,17 +139,21 @@ impl VideoTile {
                     )
             }));
         let caption = if large {
-            self.large_caption(state, hovered, index, creator)
+            self.large_caption(state, hovered, index, creator, options)
         } else {
             view()
                 .child(
-                    text(move || read().title.clone())
-                        .mt(px(8.))
-                        .number_of_lines(2)
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(tokens::INK)
-                        .text_size(move || px(geo.get().title))
-                        .h(move || px(geo.get().title * 2.85)),
+                    ui_nsh_widgets::tile_title(
+                        text(move || read().title.clone()),
+                        move || ui_nsh_widgets::TitleMetrics {
+                            size: geo.get().title,
+                            line_height: geo.get().title_line(),
+                            single_line: state.get().single_line,
+                        },
+                        FontWeight(design::CARD_WEIGHT),
+                        tokens::INK,
+                    )
+                    .mt(px(design::TITLE_GAP)),
                 )
                 .child(
                     view()
@@ -155,14 +161,8 @@ impl VideoTile {
                         .gap(px(6.))
                         .items_center()
                         .h(move || px(geo.get().metadata * 2.))
-                        .pr(move || {
-                            px(if !has_menu() {
-                                0.
-                            } else if compact_more() {
-                                18.
-                            } else {
-                                32.
-                            })
+                        .when(overflow, |v| {
+                            v.pr(move || px(if has_menu() { 18. } else { 0. }))
                         })
                         .child(
                             text(move || read().owner.clone())
@@ -173,11 +173,13 @@ impl VideoTile {
                                 .text_size(move || px(geo.get().metadata)),
                         )
                         .child(when(
-                            move || read().views.is_some(),
+                            move || {
+                                !read().history && read().views.is_some() && geo.get().width >= 140.
+                            },
                             move || metric(geo, EYE, tokens::MUTED, move || read().views),
                         ))
                         .child(when(
-                            move || !compact_stats() && read().danmaku.is_some(),
+                            move || !read().history && !compact_stats() && read().danmaku.is_some(),
                             move || metric(geo, CHAT, tokens::MUTED, move || read().danmaku),
                         )),
                 )
@@ -192,7 +194,7 @@ impl VideoTile {
                             1.
                         }
                 } else {
-                    3.
+                    0.
                 })
             })
             .bind_test_id(move || format!("video-card-{}", index()))
@@ -220,10 +222,7 @@ impl VideoTile {
                 options,
             )
         } else {
-            let base = base
-                .on_press(open)
-                .on_long_press(options)
-                .on_context_menu(move |_: &ContextMenuEvent| options());
+            let base = with_card_menu(base.on_press(open), options);
             focus_card_chrome(base, ctx, focused, tokens::radius::LG).bg(move || {
                 if shows_focus(ctx.get(), focused()) {
                     tokens::FOCUS_SURFACE.rgba()
@@ -252,32 +251,27 @@ impl VideoTile {
                         .child(icon(MORE_HORIZ, 18., || tokens::MUTED.rgba()))
                 }));
         }
+        if !overflow {
+            return wrapper;
+        }
         wrapper.child(when(has_menu, move || {
-            let button = move || {
-                more_button("更多卡片操作", options)
-                    .bottom_0()
-                    .right_0()
-                    .bind_test_id(move || format!("card-more-{}", index()))
-            };
-            when(compact_more, move || {
-                button()
-                    .w(px(32.))
-                    .h(px(36.))
-                    .flex_row()
-                    .items_end()
-                    .justify_end()
-                    .pr(px(2.))
-                    .pb(move || px(((geo.get().metadata * 2. - 16.) / 2. + 3.).max(4.)))
-                    .child(icon(MORE_VERT, 16., || tokens::MUTED.rgba()))
-            })
-            .otherwise(move || {
-                button()
-                    .size(px(44.))
-                    .items_center()
-                    .justify_center()
-                    .pt(px(6.))
-                    .child(icon(MORE, 19., || tokens::MUTED.rgba()))
-            })
+            more_button("更多卡片操作", options)
+                .bottom_0()
+                .right_0()
+                .bind_test_id(move || format!("card-more-{}", index()))
+                .w(px(32.))
+                .h(px(36.))
+                .flex_row()
+                .items_end()
+                .justify_end()
+                .pr(px(2.))
+                .pb(move || {
+                    px(
+                        ((geo.get().metadata * 2. - 16.) / 2. + tokens::focus::POINTER_BORDER)
+                            .max(4.),
+                    )
+                })
+                .child(icon(MORE_VERT, 16., || tokens::MUTED.rgba()))
         }))
     }
     fn large_caption(
@@ -286,12 +280,15 @@ impl VideoTile {
         hovered: Signal<bool>,
         index: impl Fn() -> usize + Copy + 'static,
         creator: impl Fn() + Copy + 'static,
+        options: impl Fn() + Copy + 'static,
     ) -> View {
+        let policy = self.cover.ctx.get_untracked();
+        let reserve_menu = policy.is_tv() || policy.card_shows_overflow_button();
         let geo = self.metrics;
         let data = self.cover.data;
         let meta_height = move || design::METADATA_HEIGHT * geo.get().scale;
         let menu = move || {
-            if state.get().has_menu {
+            if reserve_menu && state.get().has_menu {
                 geo.get().menu_width()
             } else {
                 0.
@@ -376,6 +373,7 @@ impl VideoTile {
                             .label(move || format!("打开 {} 的主页", data.get().owner))
                             .tooltip(super::super::controls::icon_hint("打开 UP 主空间"))
                             .on_press(creator)
+                            .when(!reserve_menu, |v| with_card_menu(v, options))
                             .hover(|v| v.bg(tokens::SELECTION))
                             .child(owner())
                     },

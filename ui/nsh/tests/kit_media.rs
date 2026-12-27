@@ -105,7 +105,7 @@ fn MediaFixture() -> impl IntoElement {
                 rail.item(
                     &format!("item-{i}"),
                     video(),
-                    None::<fn()>,
+                    Some(move || pressed.set("横架菜单")),
                     || false,
                     move || pressed.set("横架"),
                 )
@@ -158,10 +158,14 @@ fn media_targets_react_independently_at_tablet_and_split_widths() -> Result<(), 
     assert!(ui.shows("加载中"));
     ui.press("id:card-owner-0")?;
     assert!(ui.shows("作者"));
-    ui.press("id:card-more-0")?;
+    assert!(ui.screen().id("id:card-more-0").is_err());
+    ui.long_press("id:video-card-0")?;
     assert!(ui.shows("菜单") && ui.shows("读取失败"));
     ui.press("role:button[重试]")?;
     assert!(ui.shows("空列表"));
+    assert!(ui.screen().id("id:item-0-more").is_err());
+    ui.long_press("id:item-0")?;
+    assert!(ui.shows("横架菜单"));
     ui.press("id:item-0")?;
     assert!(ui.shows("请登录"));
     ui.set_viewport(Size {
@@ -170,16 +174,29 @@ fn media_targets_react_independently_at_tablet_and_split_widths() -> Result<(), 
     })?;
     ui.press("id:related-1")?;
     assert!(ui.shows("关联播放"));
-    ui.press("id:related-more-1")?;
+    assert!(ui.screen().id("id:related-more-1").is_err());
+    ui.long_press("id:related-1")?;
     assert!(ui.shows("关联菜单"));
     ui.press("id:row")?;
     assert!(ui.shows("新标题"));
     assert!(ui.screen().accessibility_state("id:row")?.selected);
-    assert!(
-        ui.screen()
-            .layout("id:card-more-0")?
-            .is_some_and(|l| !l.clipped && !l.hidden)
-    );
+    assert!(ui.screen().id("id:card-more-0").is_err());
+    Ok(())
+}
+
+#[test]
+fn ios_keeps_the_card_menu_button() -> Result<(), String> {
+    let mut cfg = EngineConfig::new(windowed_root::<MediaFixture>());
+    cfg.environment.os = Os::Ios;
+    cfg.viewport = Size::new(px(800.), px(980.));
+    let mut ui = Headless::start(cfg).map_err(|e| e.to_string())?;
+    ui.first_render()?;
+    ui.press("id:card-more-0")?;
+    assert!(ui.shows("菜单"));
+    ui.press("id:item-0-more")?;
+    assert!(ui.shows("横架菜单"));
+    ui.press("id:related-more-1")?;
+    assert!(ui.shows("关联菜单"));
     Ok(())
 }
 
@@ -228,7 +245,8 @@ fn sidebar_updates_both_labels_and_keeps_the_menu_independent() -> Result<(), St
     let mut ui = Headless::start(cfg).map_err(|e| e.to_string())?;
     ui.first_render()?;
     assert!(ui.shows("山川") && ui.shows("小林"));
-    ui.press("id:detail-related-menu-4")?;
+    assert!(ui.screen().id("id:detail-related-menu-4").is_err());
+    ui.long_press("text:山川")?;
     assert!(ui.shows("已打开更多") && !ui.shows("下一条推荐"));
     ui.press("text:山川")?;
     assert!(ui.shows("下一条推荐") && ui.shows("新作者"));

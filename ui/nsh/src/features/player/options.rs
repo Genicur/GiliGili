@@ -22,7 +22,7 @@ impl Player {
     }
 
     pub(super) fn active_super_resolution_mode(self) -> SuperResolutionMode {
-        if !self.shell.policy_untracked().is_tablet() {
+        if self.shell.policy_untracked().is_tv() {
             return SuperResolutionMode::Off;
         }
         self.sr_override.get_untracked().unwrap_or_else(|| {
