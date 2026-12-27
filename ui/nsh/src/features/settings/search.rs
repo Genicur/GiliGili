@@ -65,7 +65,7 @@ impl Hit {
             Setting::SuperResolution => "超分 Anime4K 番剧 通用增强 画质 FSRCNNX ArtCNN",
             Setting::CheckVisibility => "评论 回复 发布后防吞检测",
             Setting::VolumeBalance => "响度 音量增益",
-            Setting::AudioDelay => "音频延迟 唇音同步 回音壁 蓝牙 音响 毫秒 audio delay sync ms",
+            Setting::AudioDelay => "音频延迟 唇音同步 回音壁 蓝牙 音响 耳机 毫秒 audio delay sync ms",
             Setting::DragCaptions => "拖拽字幕 字幕位置",
             Setting::ProgressStyle => "底部进度条 细线 隐藏",
             Setting::EnterFullscreen => "默认全屏 自动全屏",

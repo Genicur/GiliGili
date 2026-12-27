@@ -873,7 +873,7 @@ impl Editor {
             Setting::CellularQuality => !self.shell.tv,
             Setting::SuperResolution => !self.shell.tv,
             Setting::VolumeBalance => self.shell.can_balance_volume(),
-            Setting::AudioDelay => self.shell.tv,
+            Setting::AudioDelay => true,
             Setting::VodSize | Setting::VodDuration | Setting::LiveSize | Setting::LiveDuration => {
                 self.shell.can_tune_buffers()
             }

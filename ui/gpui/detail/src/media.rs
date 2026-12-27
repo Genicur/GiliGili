@@ -255,6 +255,7 @@ impl DetailView {
             && prefs.interpolation == self.media_prefs.interpolation
             && prefs.enhancement == self.media_prefs.enhancement
             && prefs.anime_repair == self.media_prefs.anime_repair
+            && prefs.audio_delay_ms == self.media_prefs.audio_delay_ms
         {
             return;
         }
@@ -262,6 +263,7 @@ impl DetailView {
         let previous_interpolation = self.media_prefs.interpolation;
         self.media_prefs.interpolation = prefs.interpolation;
         let previous_hdr = self.media_prefs.hdr;
+        let previous_audio_delay = self.media_prefs.audio_delay_ms;
         if let Some(scope) = self.anime_scope(cx)
             && prefs.anime_repair.contains(&scope)
             && !self.media_prefs.anime_repair.contains(&scope)
@@ -272,6 +274,7 @@ impl DetailView {
         self.media_prefs.anime_repair.clone_from(&prefs.anime_repair);
         self.media_prefs.enhancement = prefs.enhancement;
         self.media_prefs.hdr = prefs.hdr;
+        self.media_prefs.audio_delay_ms = prefs.audio_delay_ms;
         if let Some(active) = self.playback.active() {
             let mode = self.super_resolution(cx);
             if previous != mode {
@@ -289,7 +292,25 @@ impl DetailView {
                     .player
                     .send(Command::Video(VideoCommand::SetHdrOutput(prefs.hdr)));
             }
+            if previous_audio_delay != prefs.audio_delay_ms {
+                active
+                    .player
+                    .send(Command::SetAudioDelay(prefs.audio_delay_ms));
+            }
         }
+        cx.notify();
+    }
+
+    pub(super) fn set_audio_delay(&mut self, ms: i32, cx: &mut Context<Self>) {
+        let next = media_core::playback::normalize_audio_delay_ms(ms);
+        if self.media_prefs.audio_delay_ms == next {
+            return;
+        }
+        self.media_prefs.audio_delay_ms = next;
+        if let Some(active) = self.playback.active() {
+            active.player.send(Command::SetAudioDelay(next));
+        }
+        cx.emit(MediaChange::AudioDelay(next));
         cx.notify();
     }
 
