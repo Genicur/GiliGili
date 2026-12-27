@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 use crate::{
-    article::{self, social_card},
+    article::{self, social_card, video_card},
     catalog::{Card, Cursor, Loaded, Page, Target, image_source},
 };
 
@@ -140,7 +140,11 @@ impl Link {
             Self::Topic(id) => Stream::Topic { id, sort: None },
             Self::Following(id) => Stream::Following(id),
         };
-        Query { stream, title }
+        Query {
+            stream,
+            title,
+            video_only: false,
+        }
     }
 }
 
@@ -231,6 +235,7 @@ impl Stream {
 pub struct Query {
     pub stream: Stream,
     pub title: String,
+    pub video_only: bool,
 }
 
 impl From<Stream> for Query {
@@ -238,11 +243,27 @@ impl From<Stream> for Query {
         Self {
             stream,
             title: String::new(),
+            video_only: false,
         }
     }
 }
 
 impl Query {
+    pub fn video_timeline() -> Self {
+        Self {
+            stream: Stream::Timeline(Filter::Video),
+            title: String::new(),
+            video_only: true,
+        }
+    }
+
+    pub fn followed_videos(uid: NonZeroU64, title: String) -> Self {
+        Self {
+            stream: Stream::Following(uid),
+            title,
+            video_only: true,
+        }
+    }
     pub fn topics(keyword: &str) -> Self {
         let keyword = keyword
             .trim()
@@ -461,7 +482,13 @@ pub fn load(
                             FeedItem::Post(mut post) => {
                                 if filters.allows(&post, &|id| blocked.contains_key(&id)) {
                                     apply_cards(filters, &mut post);
-                                    items.push(social_card(*post, identity));
+                                    if query.video_only {
+                                        if let Some(card) = video_card(*post) {
+                                            items.push(card);
+                                        }
+                                    } else {
+                                        items.push(social_card(*post, identity));
+                                    }
                                 }
                             }
                             FeedItem::Folded(_) => order.folded = true,

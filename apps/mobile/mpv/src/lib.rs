@@ -26,8 +26,9 @@ use std::{
 use libmpv2::Mpv;
 use media_core::{
     playback::{
-        Buffer, Command, DynamicRange, HardwareDecoder, Mode, Options, OutputOptions, Phase, Start,
-        Status, VideoCommand, VideoOptions, Volume, session::Updates,
+        AUDIO_DELAY_MAX_MS, AUDIO_DELAY_MIN_MS, Buffer, Command, DynamicRange, HardwareDecoder,
+        Mode, Options, OutputOptions, Phase, Start, Status, VideoCommand, VideoOptions, Volume,
+        clamp_audio_delay_ms, session::Updates,
     },
     source::{AudioCandidates, LocalMedia, LocalTracks, Media, MediaCandidate, Source},
 };
@@ -55,6 +56,8 @@ struct Request {
     volume: u16,
     #[serde(default)]
     volume_gain_db: f64,
+    #[serde(default)]
+    audio_delay_ms: i32,
     buffer: Option<Buffer>,
 }
 
@@ -79,6 +82,7 @@ impl Request {
                 level: self.volume,
                 ..Volume::default()
             },
+            audio_delay_ms: clamp_audio_delay_ms(self.audio_delay_ms),
         };
         (output, gain)
     }
@@ -311,6 +315,9 @@ fn control(id: i64, op: i32, value: i64) {
         }
         3 => Command::SetSpeed(value as f64 / 100.),
         4 => Command::SetVolume(value.clamp(0, 100) as u16),
+        5 => Command::SetAudioDelay(
+            value.clamp(i64::from(AUDIO_DELAY_MIN_MS), i64::from(AUDIO_DELAY_MAX_MS)) as i32,
+        ),
         _ => return,
     };
     let _ = player.commands.send(command);
@@ -397,11 +404,18 @@ mod tests {
         let (output, gain) = request.output();
         assert_eq!(output.buffer, Buffer::VOD);
         assert_eq!(gain, 0.);
+        assert_eq!(output.audio_delay_ms, 0);
         request.live = true;
         request.volume_gain_db = 3.;
+        request.audio_delay_ms = -250;
         let (output, gain) = request.output();
         assert_eq!(output.buffer, Buffer::LIVE);
         assert_eq!(gain, 0.);
+        assert_eq!(output.audio_delay_ms, -250);
+        request.audio_delay_ms = 9000;
+        assert_eq!(request.output().0.audio_delay_ms, AUDIO_DELAY_MAX_MS);
+        request.audio_delay_ms = -9000;
+        assert_eq!(request.output().0.audio_delay_ms, AUDIO_DELAY_MIN_MS);
         Ok(())
     }
 
@@ -414,9 +428,11 @@ mod tests {
             seconds: 30,
         });
         request.volume_gain_db = -4.;
+        request.audio_delay_ms = -175;
         unsafe { libmpv2_sys::load(std::path::Path::new("libmpv.so.2"))? };
         let (output, gain) = request.output();
         assert_eq!(output.volume.level, 60);
+        assert_eq!(output.audio_delay_ms, -175);
         let mpv = Mpv::with_initializer(|init| {
             media_mpv::configure(&init, &output, &request.agent, true, request.live, gain)?;
             init.set_option("vo", "null")?;
@@ -427,6 +443,7 @@ mod tests {
             64 * 1024 * 1024
         );
         assert_eq!(mpv.get_property::<f64>("options/cache-secs")?, 30.);
+        assert!((mpv.get_property::<f64>("options/audio-delay")? - (-0.175)).abs() < 1e-6);
         if let Ok(db) = mpv.get_property::<f64>("options/volume-gain") {
             assert_eq!(db, -4.);
         } else {

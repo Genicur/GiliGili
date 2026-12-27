@@ -5,6 +5,7 @@ pub mod blocks;
 pub mod captions;
 pub mod catalog;
 pub mod comments;
+pub mod continue_watching;
 pub mod creator;
 pub mod downloads;
 pub mod history;
@@ -283,6 +284,12 @@ impl Client {
             .await
     }
 
+    pub async fn set_audio_delay_ms(&self, ms: i32) -> Result<Preferences, RequestError> {
+        let state = self.preferences.clone();
+        self.write(move |_| apply_audio_delay_patch(&state, ms, Preferences::save))
+            .await
+    }
+
     async fn save_preferences(
         &self,
         expected: Preferences,
@@ -398,6 +405,27 @@ impl Client {
         self.user_agent
     }
 
+    pub async fn check_update(
+        &self,
+        current_version: String,
+        platform: app_core::updates::UpdatePlatform,
+        channel: app_core::updates::UpdateChannel,
+        package: Option<app_core::updates::PackageKind>,
+    ) -> Result<app_core::updates::Check, String> {
+        self.read(Priority::Interactive, move |app| {
+            app_core::updates::check_update(
+                app.updates(),
+                &current_version,
+                platform,
+                channel,
+                package,
+            )
+            .map_err(RequestError::Retryable)
+        })
+        .await
+        .map_err(|error| error.to_string())
+    }
+
     pub async fn read<T: Send + 'static>(
         &self,
         priority: Priority,
@@ -455,6 +483,21 @@ fn apply_layout_patch(
     Ok(next)
 }
 
+fn apply_audio_delay_patch(
+    state: &Mutex<Preferences>,
+    ms: i32,
+    persist: impl FnOnce(&Preferences) -> Result<(), RequestError>,
+) -> Result<Preferences, RequestError> {
+    let current = state.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let mut next = current.clone();
+    next.audio_delay_ms = media_core::playback::normalize_audio_delay_ms(ms);
+    if next != current {
+        persist(&next)?;
+        *state.lock().unwrap_or_else(|e| e.into_inner()) = next.clone();
+    }
+    Ok(next)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -463,6 +506,43 @@ mod tests {
     fn channel_capacities_handle_rapid_transitions() {
         assert_eq!(FOREGROUND_QUEUE_CAPACITY, 32);
         assert_eq!(PLAYBACK_QUEUE_CAPACITY, 16);
+    }
+
+    #[test]
+    fn audio_delay_patch_normalizes_and_skips_redundant_writes() {
+        let state = Mutex::new(Preferences::default());
+        let mut writes = 0;
+        let saved = apply_audio_delay_patch(&state, -163, |prefs| {
+            writes += 1;
+            assert_eq!(prefs.audio_delay_ms, -175);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(saved.audio_delay_ms, -175);
+        assert_eq!(writes, 1);
+
+        let unchanged = apply_audio_delay_patch(&state, -175, |_| {
+            writes += 1;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(unchanged.audio_delay_ms, -175);
+        assert_eq!(writes, 1);
+
+        let clamped = apply_audio_delay_patch(&state, 9999, |prefs| {
+            writes += 1;
+            assert_eq!(
+                prefs.audio_delay_ms,
+                media_core::playback::AUDIO_DELAY_MAX_MS
+            );
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            clamped.audio_delay_ms,
+            media_core::playback::AUDIO_DELAY_MAX_MS
+        );
+        assert_eq!(writes, 2);
     }
 
     #[test]

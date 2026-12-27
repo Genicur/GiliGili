@@ -437,6 +437,61 @@ pub(crate) fn social_card(post: Post, identity: Identity) -> crate::catalog::Car
     card
 }
 
+pub(crate) fn video_card(post: Post) -> Option<crate::catalog::Card> {
+    if post.original.is_some() || post.folded.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+        return None;
+    }
+    let media = post.media.as_ref()?;
+    let MediaKind::Video { duration, .. } = &media.kind else {
+        return None;
+    };
+    let target = media_target(media)?;
+    if !matches!(
+        target,
+        Target::Online(_) | Target::Series(_) | Target::TimedSeries(..)
+    ) {
+        return None;
+    }
+    let title = {
+        let label = media.label.trim();
+        if !label.is_empty() && label != "查看内容" {
+            label.chars().take(150).collect()
+        } else {
+            summary(&post).filter(|s| !s.is_empty())?
+        }
+    };
+    let owner = match (
+        post.author
+            .as_ref()
+            .map(|p| p.name.trim().chars().take(128).collect::<String>())
+            .filter(|s| !s.is_empty()),
+        Some(post.published.trim()).filter(|s| !s.is_empty()),
+    ) {
+        (Some(name), Some(when)) => format!("{name} · {when}"),
+        (Some(name), None) => name,
+        (None, Some(when)) => when.chars().take(64).collect(),
+        (None, None) => String::new(),
+    };
+    let owner_id = post.author.as_ref().map(|p| p.id);
+    let cover = media.cover.as_deref().and_then(image_source);
+    Some(crate::catalog::Card {
+        target,
+        title,
+        owner,
+        cover,
+        badge: None,
+        document: None,
+        post: None,
+        published: None,
+        progress: None,
+        duration: *duration,
+        views: None,
+        owner_id,
+        danmaku: None,
+        history_key: None,
+    })
+}
+
 fn post_cover(post: &Post) -> Option<String> {
     post.pictures
         .first()

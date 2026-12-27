@@ -15,7 +15,11 @@ impl Target {
         init.set_option("gpu-context", "moltenvk")?;
         init.set_option("keepaspect", false)?;
         init.set_option("hwdec", "videotoolbox")?;
-        init.set_option("hwdec-codecs", "all")
+        init.set_option("hwdec-codecs", "all")?;
+        match init.set_option("target-colorspace-hint", "yes") {
+            Ok(()) | Err(libmpv2::Error::Raw(libmpv2::mpv_error::OptionNotFound)) => Ok(()),
+            Err(error) => Err(error),
+        }
     }
 }
 

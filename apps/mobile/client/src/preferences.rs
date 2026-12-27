@@ -15,6 +15,7 @@ use app_core::{
         AudioQuality, AudioQualityPreference, Codec, LiveQualityPreference, VideoQualityPreference,
         order_codecs,
     },
+    updates::UpdateChannel,
 };
 use media_core::{
     playback::{
@@ -150,6 +151,7 @@ pub struct Preferences {
     pub exit_fullscreen: bool,
     pub progress_style: ProgressStyle,
     pub volume_balance: bool,
+    pub audio_delay_ms: i32,
     pub vod_buffer: Buffer,
     pub live_buffer: Buffer,
     pub muted: bool,
@@ -176,7 +178,9 @@ pub struct Preferences {
     pub opening: Policy,
     pub ending: Policy,
     pub end_behavior: Option<EndBehavior>,
+    pub watch_later_auto_remove: bool,
     pub wifi_only_download: bool,
+    pub update_channel: UpdateChannel,
 }
 
 impl Default for Preferences {
@@ -209,6 +213,7 @@ impl Default for Preferences {
             exit_fullscreen: player.exit_fullscreen,
             progress_style: player.progress_style,
             volume_balance: Volume::default().balance,
+            audio_delay_ms: 0,
             vod_buffer: Buffer::VOD,
             live_buffer: Buffer::LIVE,
             muted: false,
@@ -234,7 +239,9 @@ impl Default for Preferences {
             opening: Policy::Manual,
             ending: Policy::Manual,
             end_behavior: player.end_behavior,
+            watch_later_auto_remove: false,
             wifi_only_download: false,
+            update_channel: UpdateChannel::installed(),
         }
     }
 }
@@ -417,6 +424,7 @@ impl Preferences {
         if !CAPTION_SCALES.contains(&self.caption_scale) {
             self.caption_scale = Self::default().caption_scale;
         }
+        self.audio_delay_ms = media_core::playback::normalize_audio_delay_ms(self.audio_delay_ms);
         self
     }
 
@@ -463,6 +471,7 @@ impl Preferences {
             exit_fullscreen: field(&map, "exit_fullscreen", default.exit_fullscreen),
             progress_style: field(&map, "progress_style", default.progress_style),
             volume_balance: field(&map, "volume_balance", default.volume_balance),
+            audio_delay_ms: field(&map, "audio_delay_ms", default.audio_delay_ms),
             vod_buffer: field(&map, "vod_buffer", default.vod_buffer),
             live_buffer: field(&map, "live_buffer", default.live_buffer),
             muted: field(&map, "muted", default.muted),
@@ -497,7 +506,13 @@ impl Preferences {
             } else {
                 field(&map, "continuous", false).then_some(EndBehavior::Advance)
             },
+            watch_later_auto_remove: field(
+                &map,
+                "watch_later_auto_remove",
+                default.watch_later_auto_remove,
+            ),
             wifi_only_download: field(&map, "wifi_only_download", default.wifi_only_download),
+            update_channel: field(&map, "update_channel", default.update_channel),
         }
         .normalized())
     }
@@ -546,15 +561,33 @@ mod tests {
     fn output_defaults_and_invalid_buffer_dimensions_are_isolated() {
         let defaults = Preferences::default();
         assert_eq!(defaults.volume_balance, Volume::default().balance);
+        assert_eq!(defaults.audio_delay_ms, 0);
         assert_eq!(defaults.vod_buffer, Buffer::VOD);
         assert_eq!(defaults.live_buffer, Buffer::LIVE);
         let stored = Preferences::decode(json!({
             "volume_balance": false,
+            "audio_delay_ms": -163,
             "vod_buffer": {"mib": 512, "seconds": 30},
             "live_buffer": {"mib": 16, "seconds": 0}
         }))
         .unwrap();
         assert!(!stored.volume_balance);
+        assert_eq!(stored.audio_delay_ms, -175);
+        assert_eq!(
+            Preferences::decode(json!({"audio_delay_ms": 9999}))
+                .unwrap()
+                .audio_delay_ms,
+            media_core::playback::AUDIO_DELAY_MAX_MS
+        );
+        assert_eq!(
+            Preferences::decode(json!({"audio_delay_ms": "invalid"}))
+                .unwrap()
+                .audio_delay_ms,
+            0
+        );
+        let saved = stored.encode(Value::Null).unwrap();
+        assert_eq!(saved["audio_delay_ms"], -175);
+        assert_eq!(Preferences::decode(saved).unwrap().audio_delay_ms, -175);
         assert_eq!(
             stored.vod_buffer,
             Buffer {
@@ -921,6 +954,28 @@ mod tests {
         let encoded = enabled.encode(Value::Null)?;
         assert_eq!(encoded["wifi_only_download"], true);
         assert!(Preferences::decode(encoded)?.wifi_only_download);
+        Ok(())
+    }
+
+    #[test]
+    fn watch_later_auto_remove_defaults_false_and_preserves_backward_compatibility()
+    -> Result<(), RequestError> {
+        assert!(!Preferences::default().watch_later_auto_remove);
+
+        let legacy = Preferences::decode(json!({"muted": true}))?;
+        assert!(legacy.muted);
+        assert!(!legacy.watch_later_auto_remove);
+
+        let malformed =
+            Preferences::decode(json!({"watch_later_auto_remove": "yes", "muted": true}))?;
+        assert!(malformed.muted);
+        assert!(!malformed.watch_later_auto_remove);
+
+        let enabled = Preferences::decode(json!({"watch_later_auto_remove": true}))?;
+        assert!(enabled.watch_later_auto_remove);
+        let encoded = enabled.encode(Value::Null)?;
+        assert_eq!(encoded["watch_later_auto_remove"], true);
+        assert!(Preferences::decode(encoded)?.watch_later_auto_remove);
         Ok(())
     }
 
