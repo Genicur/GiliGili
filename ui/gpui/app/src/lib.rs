@@ -2654,7 +2654,6 @@ impl Render for MainView {
                     {
                         cx.notify();
                         cx.stop_propagation();
-                        return;
                     }
                 }))
                 .on_action(cx.listener(|view, _: &Dismiss, window, cx| view.dismiss(window, cx)))
