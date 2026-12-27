@@ -112,6 +112,7 @@ fn package_index(previous: &EmotePackage, packages: &[EmotePackage]) -> Option<u
 pub(super) struct Composers {
     main: Composer,
     inline: Composer,
+    pub reveal_main: bool,
     pub emotes: Emotes,
     _reclaim: Subscription,
     pub target: Option<ReplyTo>,
@@ -124,6 +125,7 @@ impl Composers {
         Self {
             main: Composer::new(Editor::Main, window, cx),
             inline: Composer::new(Editor::Reply, window, cx),
+            reveal_main: false,
             emotes: Emotes::Idle,
             _reclaim: cx.observe_global::<ui_core::services::ReclaimCaches>(|view, _| {
                 if !view.composers.picker_open() {
@@ -421,7 +423,6 @@ impl CommentsView {
     }
 
     pub(super) fn focus_composer(&self, window: &mut Window, cx: &mut Context<Self>) {
-        scroll_to(&self.scroll.active().draft, window, cx);
         self.composers[Editor::Main]
             .input
             .update(cx, |input, cx| input.focus(window, cx));

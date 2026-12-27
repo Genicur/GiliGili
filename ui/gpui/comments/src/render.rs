@@ -21,7 +21,6 @@ use gpui_kit::{
     component::{
         ActiveTheme, Disableable, Icon, Selectable, Sizable, WindowExt,
         button::{Button, ButtonVariants},
-        collapsible::Collapsible,
         input::{Input, InputToken, Textarea},
         menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem},
         tab::Tab,
@@ -1731,6 +1730,7 @@ impl CommentsView {
                     MouseButton::Left,
                     cx.listener(|view, _, window, cx| {
                         if view.work.is_none() {
+                            view.composers.reveal_main = true;
                             view.focus_composer(window, cx);
                         }
                     }),
@@ -1769,6 +1769,12 @@ impl CommentsView {
             .id("comment-draft")
             .when(editor == Editor::Main, |element| self.scroll.active().draft.attach(element))
             .track_focus(&composer.focus)
+            .when(editor == Editor::Main && self.composers.reveal_main, |draft| {
+                let marker = self.reveal_marker(self.scroll.active().target.clone(), cx, |view, _| {
+                    std::mem::take(&mut view.composers.reveal_main)
+                });
+                draft.relative().child(marker.absolute().inset_0())
+            })
             .when(composer.picker == Some(Picker::Emotes), |draft| {
                 draft
                     .on_action(cx.listener(move |view, _: &Dismiss, window, cx| {
@@ -1949,13 +1955,7 @@ impl CommentsView {
                 })),
             );
         draft
-            .child(
-                Collapsible::new()
-                    .motion_id("comment-composer-tools")
-                    .w_full()
-                    .open(expanded)
-                    .content(tools),
-            )
+            .when(expanded, |draft| draft.child(tools))
             .children(match composer.picker {
                 Some(Picker::Emotes) => Some(
                     div()
