@@ -15,6 +15,7 @@ impl Player {
             | PlayerSurface::Story
             | PlayerSurface::SleepTimer
             | PlayerSurface::Statistics
+            | PlayerSurface::Cast
             | PlayerSurface::Drawer(_)
             | PlayerSurface::Transcript { .. } => true,
         };

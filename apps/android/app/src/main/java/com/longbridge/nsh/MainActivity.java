@@ -153,6 +153,7 @@ public final class MainActivity extends Activity {
         launch.put("tv", tv);
         launch.put("qr_scan", !tv);
         launch.put("voice_search", tv && VoiceSearchBridge.isAvailable(this));
+        launch.put("screenshot", !tv);
         launch.put("device_kind", tv ? "android_tv" : "handheld");
         int smallestWidth = config.smallestScreenWidthDp;
         if (!tv && (isInMultiWindowMode() || isInPictureInPictureMode() || smallestWidth <= 0)) {

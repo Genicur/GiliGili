@@ -76,7 +76,11 @@ impl Player {
 
     pub(super) fn menu_tool(self, menu: Menu) -> Option<Tool> {
         let tool = match menu {
-            Menu::Video | Menu::Audio => Tool::Video,
+            Menu::Video
+            | Menu::Audio
+            | Menu::VideoRoutes
+            | Menu::AudioRoutes
+            | Menu::Translation => Tool::Video,
             Menu::Speed => Tool::Rate,
             Menu::Caption(_) => Tool::Subtitles,
             Menu::Sound => Tool::Sound,
@@ -182,7 +186,11 @@ impl Player {
             _ if tool == Tool::More => 276.,
             Menu::Speed => 272.,
             Menu::Sound => 256.,
-            Menu::Video | Menu::Audio => 252.,
+            Menu::Video
+            | Menu::Audio
+            | Menu::VideoRoutes
+            | Menu::AudioRoutes
+            | Menu::Translation => 252.,
             _ => 264.,
         };
         let rows = self.option_rows(menu);

@@ -57,6 +57,8 @@ struct MediaTests {
         let hls: [String: Any] = ["id": 3, "live": true, "video": ["https://media.invalid/stream.m3u8"]]
         let stream = try GiliGiliVideoSource(hls)
         precondition(stream.hls && stream.live)
+        let liveAudio = try GiliGiliVideoSource(hls.merging(["audioOnly": true]) { _, value in value })
+        precondition(liveAudio.hls && liveAudio.audioOnly && !stream.sameMedia(liveAudio))
         for invalid in [["video": ["https://media.invalid/stream.flv"]] as [String: Any],
                         ["positionMs": 100], ["limitMs": 2000], ["speed": 2], ["audio": ["https://media.invalid/a"]]] {
             precondition((try? GiliGiliVideoSource(hls.merging(invalid) { _, v in v })) == nil)

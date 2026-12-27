@@ -1,6 +1,11 @@
 //! Comments and caption text are read independently. A delayed comment
 //! segment must not hold the catalog, cancel a track, or suppress captions.
-use std::{collections::VecDeque, num::NonZeroU64, ops::Range, sync::Arc};
+use std::{
+    collections::{HashSet, VecDeque},
+    num::NonZeroU64,
+    ops::Range,
+    sync::Arc,
+};
 
 use app_core::{
     Application,
@@ -166,7 +171,7 @@ pub struct Comment {
     pub mode: &'static str,
     pub text: String,
     pub color: u32,
-    own: bool,
+    pub own: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub advanced: Option<AdvancedPayload>,
 }
@@ -230,6 +235,7 @@ pub struct Window {
     end_ms: u64,
     chunks: Vec<Chunk>,
     owner: Option<NonZeroU64>,
+    recalled: HashSet<NonZeroU64>,
 }
 
 #[derive(Serialize)]
@@ -270,6 +276,26 @@ impl Window {
             end_ms: position.saturating_add(60_000),
             chunks: Vec::new(),
             owner: None,
+            recalled: HashSet::new(),
+        }
+    }
+
+    pub fn with_recalled(&self, id: NonZeroU64) -> Self {
+        let mut recalled = self.recalled.clone();
+        recalled.insert(id);
+        Self {
+            start_ms: self.start_ms,
+            end_ms: self.end_ms,
+            chunks: self
+                .chunks
+                .iter()
+                .map(|c| Chunk {
+                    data: c.data.clone(),
+                    range: c.range.clone(),
+                })
+                .collect(),
+            owner: self.owner,
+            recalled,
         }
     }
 
@@ -371,6 +397,8 @@ enum Origin {
 pub struct OverlayLoader {
     origin: Origin,
     segments: VecDeque<(u64, Arc<[Danmaku]>)>,
+    sent: Vec<Danmaku>,
+    recalled: HashSet<NonZeroU64>,
 }
 
 impl OverlayLoader {
@@ -378,6 +406,8 @@ impl OverlayLoader {
         Self {
             origin: Origin::Network { bvid, cid },
             segments: VecDeque::new(),
+            sent: Vec::new(),
+            recalled: HashSet::new(),
         }
     }
 
@@ -389,11 +419,27 @@ impl OverlayLoader {
                 comments: None,
             },
             segments: VecDeque::new(),
+            sent: Vec::new(),
+            recalled: HashSet::new(),
+        }
+    }
+
+    pub fn recall(&mut self, id: NonZeroU64) {
+        self.recalled.insert(id);
+        self.sent.retain(|row| row.id != id);
+    }
+
+    pub fn record_sent(&mut self, row: Danmaku) {
+        self.recalled.remove(&row.id);
+        if !self.sent.iter().any(|existing| existing.id == row.id) {
+            self.sent.push(row);
+            self.sent.sort_by_key(|c| (c.position, c.id));
         }
     }
 
     pub fn window(&mut self, app: &Application, position_ms: u64) -> Result<Window, String> {
         let mut timeline = Window::at(position_ms);
+        timeline.recalled = self.recalled.clone();
         if let Some(Identity::Saved(id)) = app
             .accounts()
             .ok()
@@ -443,6 +489,10 @@ impl OverlayLoader {
                 self.segments.pop_front();
             }
             self.segments.push_back((index, items));
+        }
+        if !self.sent.is_empty() {
+            let sent: Arc<[Danmaku]> = self.sent.clone().into();
+            extend_window(&mut timeline, &sent);
         }
         Ok(timeline)
     }
@@ -512,7 +562,8 @@ impl Window {
         let rows = self
             .chunks
             .iter()
-            .flat_map(|chunk| &chunk.data[chunk.range.clone()]);
+            .flat_map(|chunk| &chunk.data[chunk.range.clone()])
+            .filter(|row| !self.recalled.contains(&row.id));
         let cloud =
             cloud.filter(|rules| settings.sync_rules() && Some(rules.data.owner) == self.owner);
         let cues = settings.filter().select_with_cloud(

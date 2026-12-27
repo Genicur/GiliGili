@@ -57,10 +57,27 @@ impl Details {
                 let item = if let Some(panel) = self.workspace.actions().filter(|_| !self.shell.tv)
                 {
                     let more = move || panel.row_menu(self, at.index());
-                    item.on_long_press(more).child(
-                        icon_button(ctx, MORE_HORIZ, "弹幕操作", || false, || false, more)
-                            .bind_test_id(move || format!("danmaku-more-{}", at.index())),
-                    )
+                    item.on_long_press(more)
+                        .child(when(
+                            move || rows().get(at.index()).is_some_and(|row| row.own),
+                            move || {
+                                kit::controls::button(
+                                    ctx,
+                                    None,
+                                    "撤回",
+                                    kit::controls::ButtonVariant::Ghost,
+                                    || false,
+                                    || false,
+                                    || true,
+                                    move || panel.request_recall(self, at.index()),
+                                )
+                                .bind_test_id(move || format!("danmaku-recall-{}", at.index()))
+                            },
+                        ))
+                        .child(
+                            icon_button(ctx, MORE_HORIZ, "弹幕操作", || false, || false, more)
+                                .bind_test_id(move || format!("danmaku-more-{}", at.index())),
+                        )
                 } else {
                     item
                 };

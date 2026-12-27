@@ -190,6 +190,9 @@ impl Player {
             clear_hint: Task::new(),
             scrub: signal(None),
             guide: timeline::Guide::new(),
+            watched: timeline::Watched::new(shell.watched_epoch.get_untracked()),
+            cast: cast::CastState::new(),
+            translation_task: Task::new(),
             story: story::Story::new(returning.as_ref().map(|p| &p.story)),
             hold: hold::Hold::new(),
         };
@@ -333,6 +336,7 @@ impl Player {
             }
             PlayerSurface::None
             | PlayerSurface::Settings
+            | PlayerSurface::Cast
             | PlayerSurface::MoreTools
             | PlayerSurface::Drawer(_) => {}
         }
@@ -371,6 +375,12 @@ impl Player {
                 self.levels.clear();
                 self.end_sample();
                 self.statistics.open(self.video);
+            }
+            PlayerSurface::Cast => {
+                self.cancel_hold();
+                self.chrome.cancel_timer();
+                self.levels.clear();
+                self.end_sample();
             }
             PlayerSurface::MoreTools => {
                 self.cancel_hold();
@@ -477,11 +487,17 @@ impl Player {
         }
         self.shell.sleep.cancel_waiting();
         self.resume_check.cancel();
+        self.translation_task.cancel();
         self.persist();
+        self.flush_watched(true);
         if let Some(mut watch) = self.watch.replace(None) {
             watch.flush();
         }
         let changed = self.part.get_untracked() != part;
+        if changed {
+            self.end_cast();
+            self.watched.reset();
+        }
         if changed && self.session_id().is_some() {
             self.on_start.with(|start| start.cancel());
         }
@@ -532,10 +548,11 @@ impl Player {
             autoplay,
             pause_on_open: false,
         });
+        let network = self.shell.client.get().network();
         let streams = self
             .shell
             .preferences
-            .with_untracked(|p| p.streams(&self.shell.codecs.get()));
+            .with_untracked(|p| p.streams_for(&self.shell.codecs.get(), network));
         let choices = self.restore_choices.get();
         let resolving_clip = clip.clone();
         self.shell.load(
@@ -721,6 +738,7 @@ impl Player {
             source.audio.len()
         );
         if !self.audio_only() {
+            self.prepare_watched(position_ms as f64 / 1000.);
             self.prepare_layers();
         }
     }
@@ -732,6 +750,24 @@ impl Player {
     pub(super) fn status(self, event: &NativeEvent) {
         if event.name.as_ref() == "captionBounds" {
             self.caption_rect(&event.data);
+            return;
+        }
+        if event.name.as_ref() == "screenshot"
+            && let Some(active_id) = self.session_id()
+            && event.data.get("id").and_then(Value::as_i64) == Some(active_id)
+        {
+            let ok = event.data.get("ok").and_then(Value::as_bool) == Some(true);
+            let detail = event
+                .data
+                .get("message")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty());
+            self.message(match (ok, detail) {
+                (true, Some(msg)) => msg.to_owned(),
+                (true, None) => "截图已保存".to_owned(),
+                (false, Some(msg)) => format!("截图失败：{msg}"),
+                (false, None) => "截图失败".to_owned(),
+            });
             return;
         }
         if event.name.as_ref() == "backgroundUnavailable"
@@ -957,6 +993,9 @@ impl Player {
                 next.speed,
             )
         });
+        let confirmed_position =
+            ready && next_pending_seek.is_none() && !released && !next.is_error();
+        self.observe_watched(&next, confirmed_position);
         self.watch.with(|watch| {
             let Some(watch) = watch else { return };
             if self.protected_review() {
@@ -1249,6 +1288,9 @@ impl Player {
             && let Some(target) = value.as_u64()
         {
             self.credits.seek_started();
+            self.watched
+                .tracker
+                .with(mobile_client::watched::Tracker::seek_started);
             self.watch.with(|watch| {
                 if let Some(watch) = watch {
                     watch.sought();
@@ -1322,6 +1364,7 @@ impl Player {
             | PlayerSurface::Story
             | PlayerSurface::SleepTimer
             | PlayerSurface::Statistics
+            | PlayerSurface::Cast
             | PlayerSurface::Menu { .. }
             | PlayerSurface::Transcript { .. } => {}
         }
@@ -1408,6 +1451,7 @@ impl Player {
                 self.sleep_menu.back(|message| self.timer_done(message));
             }
             PlayerSurface::Statistics => self.hide_statistics(),
+            PlayerSurface::Cast => self.close_cast(),
             PlayerSurface::MoreTools => self.close_more_tools(),
             PlayerSurface::Drawer(_) => self.dismiss_drawer(),
             PlayerSurface::Menu { kind, .. } => self.menu_back(kind),
@@ -1471,6 +1515,7 @@ impl Player {
     pub fn leave(self) {
         self.flush_audio_delay();
         self.request.cancel();
+        self.translation_task.cancel();
         self.stall.cancel();
         self.chrome.hide();
         self.clear_hint.cancel();
@@ -1478,6 +1523,9 @@ impl Player {
         self.layers.reset();
         self.captions.reset();
         self.guide.reset();
+        self.flush_watched(true);
+        self.watched.reset();
+        self.end_cast();
         self.cancel_hold();
         self.end_sample();
         self.levels.clear();
@@ -1569,6 +1617,39 @@ impl Player {
                 ),
                 Some(MoreToolAction::Video),
             );
+            if self.has_video_routes() {
+                push(
+                    ToolEntry::submenu(
+                        "more-video-route",
+                        SETTINGS,
+                        "视频线路",
+                        Some(self.video_route_summary()),
+                    ),
+                    Some(MoreToolAction::VideoRoutes),
+                );
+            }
+            if self.has_audio_routes() {
+                push(
+                    ToolEntry::submenu(
+                        "more-audio-route",
+                        SOUND,
+                        "音频线路",
+                        Some(self.audio_route_summary()),
+                    ),
+                    Some(MoreToolAction::AudioRoutes),
+                );
+            }
+            if self.has_translations() {
+                push(
+                    ToolEntry::submenu(
+                        "more-translation",
+                        SUBTITLE,
+                        "原声翻译",
+                        Some(self.translation_summary()),
+                    ),
+                    Some(MoreToolAction::Translation),
+                );
+            }
         }
         if self.offline.is_none() && (self.can_listen() || audio) {
             push(
@@ -1692,6 +1773,18 @@ impl Player {
                         Some(self.active_super_resolution_mode().label().into()),
                     ),
                     Some(MoreToolAction::SuperResolution),
+                );
+            }
+            if self.shell.screenshot {
+                push(
+                    ToolEntry::action("more-screenshot", FRAME, "截图"),
+                    Some(MoreToolAction::Screenshot),
+                );
+            }
+            if self.can_cast() {
+                push(
+                    ToolEntry::submenu("more-cast", PICTURE, "投屏", None),
+                    Some(MoreToolAction::Cast),
                 );
             }
         }
@@ -1819,6 +1912,15 @@ impl Player {
     fn run_more_action(self, action: MoreToolAction) {
         match action {
             MoreToolAction::Video => self.show_menu_from(Menu::Video, None, Some(action)),
+            MoreToolAction::VideoRoutes => {
+                self.show_menu_from(Menu::VideoRoutes, None, Some(action))
+            }
+            MoreToolAction::AudioRoutes => {
+                self.show_menu_from(Menu::AudioRoutes, None, Some(action))
+            }
+            MoreToolAction::Translation => {
+                self.show_menu_from(Menu::Translation, None, Some(action))
+            }
             MoreToolAction::AudioOnly => self.toggle_audio(),
             MoreToolAction::Speed => self.show_menu_from(Menu::Speed, None, Some(action)),
             MoreToolAction::Captions => {
@@ -1838,6 +1940,8 @@ impl Player {
             MoreToolAction::SuperResolution => {
                 self.show_menu_from(Menu::SuperResolution, None, Some(action))
             }
+            MoreToolAction::Screenshot => self.capture_screenshot(),
+            MoreToolAction::Cast => self.open_cast(),
             MoreToolAction::EndBehavior => {
                 self.end_options();
                 self.attach_menu_parent(action);
@@ -1878,6 +1982,12 @@ impl Player {
             PlayerSurface::Statistics => {
                 self.statistics
                     .key(step_key(key, false), move || self.hide_statistics());
+                return true;
+            }
+            PlayerSurface::Cast => {
+                if matches!(key, "back" | "menu" | "escape") {
+                    self.close_cast();
+                }
                 return true;
             }
             PlayerSurface::MoreTools => {
@@ -2221,6 +2331,9 @@ impl Player {
     pub(super) fn options(self, menu: Menu) -> Vec<String> {
         match menu {
             Menu::Video | Menu::Audio => self.stream_labels(menu),
+            Menu::VideoRoutes => self.video_route_labels(),
+            Menu::AudioRoutes => self.audio_route_labels(),
+            Menu::Translation => self.translation_labels(),
             Menu::Time => self.time_labels(),
             Menu::Markers => self.marker_labels(),
             Menu::End => self.end_labels(),
@@ -2239,7 +2352,7 @@ impl Player {
             Menu::Fit => self.picture_labels(),
             Menu::Decode => Self::decode_labels(),
             Menu::SuperResolution => self.super_resolution_labels(),
-            Menu::Caption(panel) => self.captions.labels(panel),
+            Menu::Caption(panel) => self.captions.labels(panel, !self.shell.tv),
             Menu::Comments(None) => Self::comment_labels(),
             Menu::Comments(Some(c)) => self.danmaku.with_untracked(|p| c.labels(p)),
         }
@@ -2260,6 +2373,9 @@ impl Player {
             Menu::Comments(None) => 0,
             Menu::Comments(Some(c)) => c.selected(&self.danmaku.get_untracked()),
             Menu::Video | Menu::Audio => self.stream_index(menu),
+            Menu::VideoRoutes => self.video_route_index(),
+            Menu::AudioRoutes => self.audio_route_index(),
+            Menu::Translation => self.translation_index(),
         }
     }
 
@@ -2367,6 +2483,9 @@ impl Player {
                     self.attach_menu_parent(parent);
                 }
             }
+            Menu::VideoRoutes => self.choose_video_route(index),
+            Menu::AudioRoutes => self.choose_audio_route(index),
+            Menu::Translation => self.choose_translation(index),
         }
         self.reveal();
     }

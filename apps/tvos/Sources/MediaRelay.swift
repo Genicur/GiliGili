@@ -213,11 +213,11 @@ struct GiliGiliVideoSource: Equatable, Sendable {
         video = try urls(map["video"])
         audio = try urls(map["audio"])
         segments = try parseSegments(map["segments"])
-        audioOnly = video.isEmpty && segments.isEmpty
-        if audioOnly && audio.isEmpty { throw GiliGiliMediaFailure.invalid }
+        let standaloneAudio = video.isEmpty && segments.isEmpty
+        if standaloneAudio && audio.isEmpty { throw GiliGiliMediaFailure.invalid }
         if !segments.isEmpty && (!video.isEmpty || !audio.isEmpty) { throw GiliGiliMediaFailure.invalid }
-        local = !segments.isEmpty || (audioOnly ? audio[0].isFileURL : video[0].isFileURL)
-        if audioOnly && local && audio.count != 1 { throw GiliGiliMediaFailure.invalid }
+        local = !segments.isEmpty || (standaloneAudio ? audio[0].isFileURL : video[0].isFileURL)
+        if standaloneAudio && local && audio.count != 1 { throw GiliGiliMediaFailure.invalid }
         for url in video where url.isFileURL != local { throw GiliGiliMediaFailure.invalid }
         for url in audio where url.isFileURL != local { throw GiliGiliMediaFailure.invalid }
         referer = map["referer"] as? String ?? ""
@@ -247,15 +247,16 @@ struct GiliGiliVideoSource: Equatable, Sendable {
         speed = Float(rate)
         let mime = (map["videoMimeType"] as? String ?? map["mimeType"] as? String ?? "").lowercased()
         let audioMime = (map["audioMimeType"] as? String ?? "").lowercased()
-        hls = !audioOnly && !local && (mime.contains("mpegurl") || video.first?.pathExtension.lowercased() == "m3u8")
+        hls = !standaloneAudio && !local && (mime.contains("mpegurl") || video.first?.pathExtension.lowercased() == "m3u8")
         live = map["live"] as? Bool ?? false
+        audioOnly = standaloneAudio || (live && map["audioOnly"] as? Bool == true)
         if local {
             guard referer.isEmpty, map["userAgent"] == nil, map["headers"] == nil,
                   !mime.contains("mpegurl"), !audioMime.contains("mpegurl"), !live else {
                 throw GiliGiliMediaFailure.invalid
             }
         }
-        if audioOnly && !local {
+        if standaloneAudio && !local {
             guard map["audioOnly"] as? Bool == true, !live, limit == 0, !preview,
                   audio.allSatisfy({ $0.scheme?.lowercased() == "https" }) else {
                 throw GiliGiliMediaFailure.invalid
@@ -289,7 +290,7 @@ struct GiliGiliVideoSource: Equatable, Sendable {
         videoRange = optionString(["videoRange", "hdrRange", "dynamicRange"])
         codecs = optionString(["codecs", "videoCodecs"])
         guard !hls || audio.isEmpty else { throw GiliGiliMediaFailure.format }
-        guard !live || (hls && !local && !audioOnly && limit == 0 && position == 0 && rate == 1) else {
+        guard !live || (hls && !local && !standaloneAudio && limit == 0 && position == 0 && rate == 1) else {
             throw GiliGiliMediaFailure.format
         }
     }
@@ -1130,7 +1131,7 @@ extension GiliGiliVideoSource {
     /// If the composition failed, prefer a different origin for both tracks.
     func alternative(to current: Int, failed: MediaTrack?, excluding attempted: Set<Int>) -> Int? {
         if !segments.isEmpty { return nil }
-        if audioOnly {
+        if audioOnly && !live {
             return audio.indices.first { !attempted.contains($0) }
         }
         let stride = max(audio.count, 1)

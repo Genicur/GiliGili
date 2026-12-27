@@ -1,5 +1,6 @@
 import Metal
 import QuartzCore
+import UIKit
 import Foundation
 
 @MainActor
@@ -171,7 +172,7 @@ final class MpvPlayback {
             }
         } else {
             guard let server, let base else { return false }
-            if source.audioOnly {
+            if source.audioOnly && !source.live {
                 guard source.audio.indices.contains(candidate) else { return false }
                 request["primary"] = server.localURL(base: base, track: "audio", index: candidate).absoluteString
             } else {
@@ -288,6 +289,21 @@ final class MpvPlayback {
         guard case .running(let handle, _, _, _, _) = lifecycle else { return }
         giligili_mpv_control(handle, 5, Int64(clamped))
     }
+
+    #if os(iOS)
+    func captureImage(in view: UIView) -> UIImage? {
+        guard !audioOnly, firstFrame, !view.bounds.isEmpty else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = view.traitCollection.displayScale > 0 ? view.traitCollection.displayScale : 1
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(bounds: view.bounds, format: format)
+        return renderer.image { context in
+            if !view.drawHierarchy(in: view.bounds, afterScreenUpdates: false) {
+                layer.render(in: context.cgContext)
+            }
+        }
+    }
+    #endif
 
     func close() {
         switch lifecycle {

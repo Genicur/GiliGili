@@ -12,6 +12,7 @@ use ui_model::{
 enum Action {
     Seek,
     Share(String, Option<u64>),
+    ClearWatched,
 }
 
 #[derive(Clone, Copy)]
@@ -96,6 +97,10 @@ impl Player {
             labels.push("分享视频链接".to_owned());
             actions.push(Action::Share(address, None));
         }
+        if self.has_watched_ranges() {
+            labels.push("清除已看区间".to_owned());
+            actions.push(Action::ClearWatched);
+        }
         self.time.choices.replace(actions);
         labels
     }
@@ -105,6 +110,11 @@ impl Player {
         let Some(action) = tools.choices.with(|items| items.get(index).cloned()) else {
             return;
         };
+        if action == Action::ClearWatched {
+            self.set_surface(PlayerSurface::None);
+            self.clear_watched();
+            return;
+        }
         self.item.set(index);
         self.open_time_action(action, false);
     }
@@ -142,6 +152,7 @@ impl Player {
             } else {
                 format_time(self.position() as f64 / 1000.)
             }),
+            Action::ClearWatched => return,
             Action::Share(address, _) => {
                 let address = address.clone();
                 self.shell.load(
@@ -240,6 +251,7 @@ impl Player {
             self.close_time_action();
         };
         match tools.active.get()? {
+            Action::ClearWatched => None,
             Action::Seek => Some(filter_dialog(
                 self.shell,
                 tools.input,

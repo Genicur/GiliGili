@@ -1,6 +1,7 @@
 mod audio;
 mod caption_drag;
 mod captions;
+mod cast;
 mod chrome_touch;
 mod chrome_tv;
 mod comments;
@@ -355,6 +356,7 @@ enum PlayerSurface {
     Story,
     SleepTimer,
     Statistics,
+    Cast,
     MoreTools,
     Drawer(FullscreenDrawerTab),
     Menu {
@@ -372,6 +374,7 @@ impl PlayerSurface {
             Self::Settings
             | Self::SleepTimer
             | Self::Statistics
+            | Self::Cast
             | Self::MoreTools
             | Self::Drawer(_)
             | Self::Menu { .. } => true,
@@ -385,6 +388,7 @@ impl PlayerSurface {
             | Self::Story
             | Self::SleepTimer
             | Self::Statistics
+            | Self::Cast
             | Self::MoreTools
             | Self::Drawer(_)
             | Self::Menu { .. }
@@ -400,6 +404,7 @@ impl PlayerSurface {
             | Self::Story
             | Self::SleepTimer
             | Self::Statistics
+            | Self::Cast
             | Self::MoreTools
             | Self::Drawer(_)
             | Self::Menu { .. } => true,
@@ -414,6 +419,7 @@ impl PlayerSurface {
             | Self::LockShield
             | Self::SleepTimer
             | Self::Statistics
+            | Self::Cast
             | Self::MoreTools
             | Self::Drawer(_)
             | Self::Transcript { .. } => false,
@@ -428,6 +434,7 @@ impl PlayerSurface {
             | Self::Story
             | Self::SleepTimer
             | Self::Statistics
+            | Self::Cast
             | Self::MoreTools
             | Self::Drawer(_)
             | Self::Menu { .. }
@@ -443,6 +450,7 @@ impl PlayerSurface {
             | Self::Story
             | Self::SleepTimer
             | Self::Statistics
+            | Self::Cast
             | Self::MoreTools
             | Self::Drawer(_)
             | Self::Menu { .. } => true,
@@ -454,6 +462,7 @@ impl PlayerSurface {
             Self::MoreTools
             | Self::Drawer(_)
             | Self::SleepTimer
+            | Self::Cast
             | Self::Menu {
                 kind: Menu::Time, ..
             } => true,
@@ -803,6 +812,9 @@ impl PlaybackError {
 enum Menu {
     Video,
     Audio,
+    VideoRoutes,
+    AudioRoutes,
+    Translation,
     Speed,
     Time,
     Markers,
@@ -822,6 +834,9 @@ impl Menu {
         match self {
             Self::Video => "画质与编码",
             Self::Audio => "音轨",
+            Self::VideoRoutes => "视频线路",
+            Self::AudioRoutes => "音频线路",
+            Self::Translation => "原声翻译",
             Self::Speed => "播放速度",
             Self::Time => "时间与分享",
             Self::Markers => "片段标记",
@@ -862,6 +877,9 @@ impl FullscreenDrawerTab {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::features) enum MoreToolAction {
     Video,
+    VideoRoutes,
+    AudioRoutes,
+    Translation,
     AudioOnly,
     Speed,
     Captions,
@@ -872,6 +890,8 @@ pub(in crate::features) enum MoreToolAction {
     Fit,
     Decode,
     SuperResolution,
+    Screenshot,
+    Cast,
     EndBehavior,
     TimeShare,
     Markers,
@@ -1181,6 +1201,9 @@ pub(super) struct Player {
     clear_hint: Task,
     scrub: Signal<Option<u64>>,
     guide: timeline::Guide,
+    watched: timeline::Watched,
+    cast: cast::CastState,
+    translation_task: Task,
     story: story::Story,
 }
 
@@ -1246,6 +1269,7 @@ impl Player {
             | PlayerSurface::Story
             | PlayerSurface::SleepTimer
             | PlayerSurface::Statistics
+            | PlayerSurface::Cast
             | PlayerSurface::MoreTools
             | PlayerSurface::Menu { .. }
             | PlayerSurface::Transcript { .. } => None,
@@ -1261,6 +1285,7 @@ impl Player {
             | PlayerSurface::Story
             | PlayerSurface::SleepTimer
             | PlayerSurface::Statistics
+            | PlayerSurface::Cast
             | PlayerSurface::MoreTools
             | PlayerSurface::Menu { .. }
             | PlayerSurface::Transcript { .. } => None,
@@ -1280,6 +1305,7 @@ impl Player {
             | PlayerSurface::Story
             | PlayerSurface::SleepTimer
             | PlayerSurface::Statistics
+            | PlayerSurface::Cast
             | PlayerSurface::MoreTools
             | PlayerSurface::Drawer(_)
             | PlayerSurface::Transcript { .. } => None,
@@ -1295,6 +1321,7 @@ impl Player {
             | PlayerSurface::Story
             | PlayerSurface::SleepTimer
             | PlayerSurface::Statistics
+            | PlayerSurface::Cast
             | PlayerSurface::MoreTools
             | PlayerSurface::Drawer(_)
             | PlayerSurface::Transcript { .. } => None,
@@ -1310,6 +1337,7 @@ impl Player {
             | PlayerSurface::Story
             | PlayerSurface::SleepTimer
             | PlayerSurface::Statistics
+            | PlayerSurface::Cast
             | PlayerSurface::MoreTools
             | PlayerSurface::Drawer(_)
             | PlayerSurface::Transcript { .. } => None,
@@ -1608,6 +1636,7 @@ impl Player {
                     self.audio_only(),
                     move || self.hide_statistics(),
                 )),
+                PlayerSurface::Cast => Some(self.cast_panel()),
                 PlayerSurface::MoreTools => Some(kit::player_chrome::tools_menu(
                     ctx,
                     "更多播放工具",

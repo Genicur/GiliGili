@@ -39,6 +39,7 @@ const PORTABLE: &[&str] = &[
     "rate_percent",
     "hold_rate",
     "quality",
+    "cellular_quality",
     "audio_quality",
     "live_quality",
     "preferred_codec",
@@ -276,6 +277,8 @@ mod tests {
         source.theater_sidebar_open = true;
         source.watch_later_auto_remove = true;
         source.wifi_only_download = true;
+        source.cellular_quality =
+            app_core::streams::VideoQualityPreference::Fixed(app_core::streams::VideoQuality::P720);
         source.hardware_decode = media_core::playback::HardwareDecode::Off;
         source.super_resolution = crate::preferences::SuperResolutionMode::Quality;
         let tabs = [
@@ -319,7 +322,15 @@ mod tests {
         assert!(copy.watch_later_auto_remove);
         assert!(!reset(&copy).watch_later_auto_remove);
         assert!(copy.wifi_only_download);
+        assert_eq!(
+            copy.cellular_quality,
+            app_core::streams::VideoQualityPreference::Fixed(app_core::streams::VideoQuality::P720)
+        );
         assert!(!reset(&copy).wifi_only_download);
+        assert_eq!(
+            reset(&copy).cellular_quality,
+            app_core::streams::VideoQualityPreference::Automatic
+        );
         assert_eq!(
             copy.hardware_decode,
             media_core::playback::HardwareDecode::Off

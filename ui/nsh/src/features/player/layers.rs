@@ -126,6 +126,36 @@ impl Player {
         }
     }
 
+    pub(in crate::features) fn recall_danmaku_local(self, id: std::num::NonZeroU64) {
+        let layers = self.layers;
+        if let Some(loader) = layers.loader.get()
+            && let Ok(mut guard) = loader.lock()
+        {
+            guard.recall(id);
+        }
+        if let Some(window) = layers.comments.get() {
+            layers
+                .comments
+                .replace(Some(Arc::new(window.with_recalled(id))));
+        }
+        layers.browsing.replace(None);
+        layers.drawn.replace(None);
+        self.draw_layers(self.position());
+    }
+
+    pub(in crate::features) fn record_sent_danmaku(self, row: app_core::danmaku::Danmaku) {
+        let layers = self.layers;
+        if let Some(loader) = layers.loader.get()
+            && let Ok(mut guard) = loader.lock()
+        {
+            guard.record_sent(row);
+        }
+        layers.browsing.replace(None);
+        layers.requested.replace(None);
+        layers.drawn.replace(None);
+        self.check_layers(self.position());
+    }
+
     pub(super) fn prepare_layers(self) {
         let layers = self.layers;
         layers.draw.cancel();

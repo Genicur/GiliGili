@@ -120,10 +120,13 @@ build() {
         plutil -insert 'UISupportedInterfaceOrientations~ipad' -json '["UIInterfaceOrientationPortrait","UIInterfaceOrientationPortraitUpsideDown","UIInterfaceOrientationLandscapeLeft","UIInterfaceOrientationLandscapeRight"]' "$bundle/Info.plist"
         plutil -insert UIBackgroundModes -json '["audio"]' "$bundle/Info.plist"
         plutil -insert CFBundleURLTypes -json '[{"CFBundleURLName":"io.github.giligili.ios","CFBundleURLSchemes":["giligili"]}]' "$bundle/Info.plist"
+        plutil -insert NSPhotoLibraryAddUsageDescription -string "保存视频截图到系统相册" "$bundle/Info.plist"
+        plutil -insert NSLocalNetworkUsageDescription -string "在局域网内发现并连接 DLNA 与 Chromecast 投屏设备" "$bundle/Info.plist"
+        plutil -insert NSBonjourServices -json '["_googlecast._tcp"]' "$bundle/Info.plist"
     fi
     local -a extra_frameworks=()
     if [[ $OS == ios ]]; then
-        extra_frameworks+=(-framework MediaPlayer -framework AVKit -framework PhotosUI -framework Vision -framework UniformTypeIdentifiers)
+        extra_frameworks+=(-framework MediaPlayer -framework AVKit -framework Photos -framework PhotosUI -framework Vision -framework UniformTypeIdentifiers)
     else
         extra_frameworks+=(-framework MediaPlayer -Xlinker -needed_framework -Xlinker AVKit)
     fi

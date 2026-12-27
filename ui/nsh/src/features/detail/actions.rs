@@ -47,6 +47,8 @@ struct DanmakuKey {
 enum Action {
     CopyRow(String),
     RowVote(DanmakuKey, bool),
+    Recall(DanmakuKey, String),
+    ConfirmRecall(DanmakuKey),
     Report(DanmakuKey),
     Reason(DanmakuKey, i32),
     ConfirmReport(DanmakuKey, i32, String),
@@ -399,6 +401,12 @@ impl Panel {
         }
         if let Ok(cid) = d.player.active_clip().cid(&d.data.get()) {
             let key = DanmakuKey { cid, id: row.id };
+            if row.own {
+                items.push((
+                    Choice::new("撤回弹幕", "", false),
+                    Action::Recall(key, row.text.clone()),
+                ));
+            }
             let liked = self.liked_danmaku.with_untracked(|set| set.contains(&key));
             items.push((
                 Choice::new(if liked { "取消点赞" } else { "点赞" }, "", liked),
@@ -409,6 +417,55 @@ impl Panel {
         if !items.is_empty() {
             self.present("弹幕操作", items);
         }
+    }
+
+    pub(super) fn request_recall(self, d: Details, index: usize) {
+        let rows = d.player.danmaku_rows();
+        let Some(row) = rows.get(index) else { return };
+        if !row.own {
+            return;
+        }
+        let Ok(cid) = d.player.active_clip().cid(&d.data.get()) else {
+            return;
+        };
+        self.confirm_recall(DanmakuKey { cid, id: row.id }, row.text.clone());
+    }
+
+    fn confirm_recall(self, key: DanmakuKey, text: String) {
+        self.present(
+            "撤回这条弹幕？",
+            vec![
+                (Choice::new("取消", "", false), Action::Cancel),
+                (
+                    Choice::new("确认撤回", text, false),
+                    Action::ConfirmRecall(key),
+                ),
+            ],
+        );
+    }
+
+    fn recall_row(self, d: Details, key: DanmakuKey) {
+        let Some(actor) = self.actor(d) else { return };
+        let data = d.data.get();
+        if d.player.active_clip().cid(&data).ok() != Some(key.cid) {
+            return d.player.message("分集已切换，请重新选择弹幕");
+        }
+        self.commit(
+            d,
+            move |app| {
+                mobile_client::comments::recall_danmaku(
+                    app,
+                    &data.video.bvid,
+                    key.cid,
+                    key.id,
+                    actor,
+                )
+            },
+            move |_| {
+                d.player.recall_danmaku_local(key.id);
+                d.player.message("弹幕已撤回");
+            },
+        );
     }
 
     fn row_action(
@@ -807,11 +864,38 @@ impl Panel {
         if d.player.active_clip().cid(&data).ok() != Some(cid) {
             return d.player.message("分集已切换，请重新编辑");
         }
+        let sent_draft = draft.clone();
         self.commit(
             d,
             move |app| engagement::send(app, &data.video.bvid, cid, &draft, actor),
-            move |()| {
+            move |sent| {
                 self.text.set(String::new());
+                let mode = match sent_draft.mode {
+                    SendMode::Scroll => app_core::danmaku::Mode::Scroll,
+                    SendMode::Top => app_core::danmaku::Mode::Top,
+                    SendMode::Bottom => app_core::danmaku::Mode::Bottom,
+                };
+                let color = match sent_draft.color {
+                    SendColor::Rgb(rgb) => rgb,
+                    SendColor::Vip => 0xffffff,
+                };
+                d.player.record_sent_danmaku(app_core::danmaku::Danmaku {
+                    id: sent.id,
+                    position: sent_draft.position,
+                    mode,
+                    font_size: std::num::NonZeroU32::new(match sent_draft.size {
+                        SendSize::Small => 18,
+                        SendSize::Standard => 25,
+                    }),
+                    color,
+                    colorful: matches!(sent_draft.color, SendColor::Vip),
+                    likes: 0,
+                    user_hash: Some(app_core::danmaku::UserHash::from_uid(actor)),
+                    text: sent_draft.text,
+                    advanced: None,
+                    picture: sent.picture,
+                    weight: 10,
+                });
                 d.player.message("弹幕已发送");
             },
         );
@@ -1362,6 +1446,8 @@ impl Panel {
                     "已取消点赞"
                 },
             ),
+            Some(Action::Recall(key, text)) => self.confirm_recall(key, text),
+            Some(Action::ConfirmRecall(key)) => self.recall_row(d, key),
             Some(Action::Report(key)) => self.present(
                 "选择举报原因",
                 app_core::danmaku::REPORT_REASONS

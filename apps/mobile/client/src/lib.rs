@@ -3,6 +3,7 @@ pub mod article;
 pub mod backup;
 pub mod blocks;
 pub mod captions;
+pub mod cast;
 pub mod catalog;
 pub mod comments;
 pub mod continue_watching;
@@ -30,6 +31,7 @@ pub mod sponsor;
 pub mod subjects;
 pub mod timeline;
 pub mod watch;
+pub mod watched;
 
 pub use downloads::{NetworkKind, NetworkState};
 use preferences::Preferences;

@@ -645,10 +645,47 @@ impl Detail {
         app: &Application,
         clip: &Clip,
     ) -> Result<StreamCatalog, RequestError> {
+        self.stream_catalog_with_translation(app, clip, None)
+    }
+
+    pub(crate) fn stream_catalog_with_translation(
+        &self,
+        app: &Application,
+        clip: &Clip,
+        translation: Option<app_core::streams::AudioTranslation>,
+    ) -> Result<StreamCatalog, RequestError> {
         let cid = clip.cid(self)?;
         match &self.content {
-            Content::Upload => streams(app, &self.video, cid),
-            Content::Series(data) => series::streams(app, &data.info, data.selected),
+            Content::Upload => {
+                if self.video.redirected_episode.is_some() {
+                    return Err(RequestError::Unavailable("此投稿需要番剧播放入口。".into()));
+                }
+                CatalogRequest {
+                    bvid: self.video.bvid.clone(),
+                    cid,
+                    episode: None,
+                    episode_restriction: None,
+                    account: app.playback_account()?,
+                    translation,
+                }
+                .fetch(app.streams())
+            }
+            Content::Series(data) => {
+                if translation.is_none() {
+                    return series::streams(app, &data.info, data.selected);
+                }
+                let episode = series::episode(&data.info, data.selected)?;
+                let playback_episode = episode.playback(data.info.kind);
+                CatalogRequest {
+                    bvid: self.video.bvid.clone(),
+                    cid,
+                    episode: playback_episode,
+                    episode_restriction: episode.restriction,
+                    account: app.playback_account()?,
+                    translation,
+                }
+                .fetch(app.streams())
+            }
             Content::Offline(_) => Err(RequestError::Unavailable(
                 "离线分集不请求网络播放地址。".into(),
             )),
@@ -867,25 +904,6 @@ pub fn related(
             .collect(),
         next: None,
     })
-}
-
-fn streams(
-    app: &Application,
-    video: &VideoDetail,
-    cid: NonZeroU64,
-) -> Result<StreamCatalog, RequestError> {
-    if video.redirected_episode.is_some() {
-        return Err(RequestError::Unavailable("此投稿需要番剧播放入口。".into()));
-    }
-    CatalogRequest {
-        bvid: video.bvid.clone(),
-        cid,
-        episode: None,
-        episode_restriction: None,
-        account: app.playback_account()?,
-        translation: None,
-    }
-    .fetch(app.streams())
 }
 
 pub fn selection(

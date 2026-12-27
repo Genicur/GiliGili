@@ -58,6 +58,7 @@ impl Hit {
                 app_core::feed::preferences::FilterField::OwnerPattern,
             )) => "用户名 作者 UP主 UP 主 正则 关键词 屏蔽 过滤",
             Setting::Quality => "分辨率 HDR 4K 8K 杜比",
+            Setting::CellularQuality => "移动网络 蜂窝 流量 4G 5G 清晰度 分辨率",
             Setting::AudioQualityChoice => "Hi-Res 杜比 声音 比特率 kbps",
             Setting::PreferredCodec => "解码 HEVC AVC AV1 H264 H265",
             Setting::HardwareDecode => "硬解 软解 兼容硬解 解码方式 GPU CPU 硬件加速",

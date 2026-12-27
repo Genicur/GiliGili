@@ -38,6 +38,7 @@ pub(super) enum Setting {
     SuperResolution,
     Hold,
     Quality,
+    CellularQuality,
     Remember,
     Proxy,
     Http2,
@@ -267,6 +268,7 @@ impl Setting {
             Self::SuperResolution => ("settings-super-resolution", "超分辨率"),
             Self::Hold => ("settings-hold", "长按临时倍速"),
             Self::Quality => ("settings-quality", "默认清晰度"),
+            Self::CellularQuality => ("settings-cellular-quality", "移动网络清晰度"),
             Self::Proxy => ("settings-proxy", "代理服务器"),
             Self::Http2 => ("settings-http2", "启用 HTTP/2"),
             Self::RetryCount => ("settings-retry-count", "失败重试次数"),
@@ -413,6 +415,7 @@ impl Setting {
             Self::LiveQualityChoice => "自动模式下遇到持续卡顿会尝试降低清晰度。",
             Self::AudioQualityChoice => "不提供该音轨时选择接近的音质。",
             Self::Quality => "可用清晰度取决于片源和账号权限。",
+            Self::CellularQuality => "使用移动网络或计费网络时的默认清晰度。",
             Self::WatchSync => {
                 "使用观看记录账号续播并上报进度。游客、不记记录或云端暂停记录时不同步。"
             }
@@ -906,6 +909,18 @@ impl Setting {
                     )
                     .map(|v| (v, v.label())),
                 |p, v| p.quality = v,
+            ),
+            Self::CellularQuality => choices(
+                p.cellular_quality,
+                std::iter::once(VideoQualityPreference::Automatic)
+                    .chain(
+                        VideoQuality::ALL
+                            .iter()
+                            .copied()
+                            .map(VideoQualityPreference::Fixed),
+                    )
+                    .map(|v| (v, v.label())),
+                |p, v| p.cellular_quality = v,
             ),
             Self::AudioQualityChoice => choices(
                 p.audio_quality,

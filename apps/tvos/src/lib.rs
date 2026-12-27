@@ -136,6 +136,7 @@ pub unsafe extern "C" fn giligili_install(
         "incoming": !TV,
         "clipboard": !TV,
         "qr_scan": !TV,
+        "screenshot": !TV,
         "system_menu": TV,
         "fullscreen_input": TV,
     });

@@ -2,24 +2,39 @@ package io.github.giligili;
 
 import android.app.Activity;
 import android.app.Application;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.ComponentCallbacks2;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Rect;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.provider.MediaStore;
+import android.view.PixelCopy;
+import android.view.SurfaceView;
+import android.view.TextureView;
 import android.view.View;
 import android.widget.FrameLayout;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.OutputStream;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
 import androidx.media3.common.ColorInfo;
 import androidx.media3.common.Format;
-import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
@@ -70,6 +85,7 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
     private boolean danmakuEnabled = true;
     private boolean subtitlesEnabled = true;
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private static final ExecutorService SCREENSHOT_IO = Executors.newSingleThreadExecutor();
     private final Runnable progress = this::tick;
     private final Runnable releasePaused = this::onHostPause;
     enum StopAction { PAUSE_ACTIVE_LISTENING, RELEASE }
@@ -372,6 +388,10 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
             }
             case "statistics" -> {
                 if (args instanceof Number request && inForeground(hostVisibility) && attached) statistics(request.longValue());
+                return;
+            }
+            case "captureFrame" -> {
+                captureFrame(args);
                 return;
             }
             case "previous", "next" -> {
@@ -1596,6 +1616,11 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
                 || video.stream().anyMatch(uri -> !"https".equalsIgnoreCase(uri.getScheme())))) {
             throw new IllegalArgumentException();
         }
+        if (live && Boolean.TRUE.equals(map.get("audioOnly"))) {
+            audio = video;
+            audioMime = videoMime;
+            video = List.of();
+        }
         return new Source(id.longValue(), video, audio, referer, agent, title, videoMime, audioMime, segments, local, live,
                 position, !Boolean.FALSE.equals(map.get("playing")), (float) speed, Boolean.TRUE.equals(map.get("muted")), limitMs,
                 Boolean.TRUE.equals(map.get("hasPrevious")), Boolean.TRUE.equals(map.get("hasNext")),
@@ -1647,6 +1672,128 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
             systemPlayback.update(current, source.title, source.live ? -1 : duration, source.live,
                     seek || (skip && source.previous), seek || (skip && source.next), force);
         }
+    }
+
+    private void captureFrame(Object args) {
+        MediaSession session = media;
+        if (session == null) return;
+        long sessionId = session.source.id;
+        if (args instanceof Map<?, ?> map && map.get("id") instanceof Number num && num.longValue() != sessionId) {
+            return;
+        }
+        if (session.source.audioOnly() || !session.firstFrame || !inForeground(hostVisibility) || !attached) {
+            emitScreenshot(sessionId, false, "当前画面不可截图");
+            return;
+        }
+        String rawTitle = args instanceof Map<?, ?> map ? text(map.get("title"), "") : "";
+        View target = output.view();
+        if (target instanceof TextureView texture) {
+            Bitmap bitmap = texture.getBitmap();
+            if (bitmap == null) {
+                emitScreenshot(sessionId, false, "无法读取视频画面");
+                return;
+            }
+            saveScreenshotBitmap(sessionId, bitmap, rawTitle);
+            return;
+        }
+        if (target instanceof SurfaceView surface && surface.getHolder() != null
+                && surface.getHolder().getSurface() != null && surface.getHolder().getSurface().isValid()) {
+            int width = session.width > 0 ? session.width : surface.getWidth();
+            int height = session.height > 0 ? session.height : surface.getHeight();
+            if (width <= 0 || height <= 0) {
+                emitScreenshot(sessionId, false, "当前画面尺寸无效");
+                return;
+            }
+            int maxDim = 3840;
+            if (width > maxDim || height > maxDim) {
+                float scale = Math.min((float) maxDim / width, (float) maxDim / height);
+                width = Math.max(1, Math.round(width * scale));
+                height = Math.max(1, Math.round(height * scale));
+            }
+            Bitmap bitmap;
+            try {
+                bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+            } catch (OutOfMemoryError e) {
+                emitScreenshot(sessionId, false, "内存不足");
+                return;
+            }
+            try {
+                PixelCopy.request(surface, bitmap, result -> {
+                    if (result == PixelCopy.SUCCESS) {
+                        saveScreenshotBitmap(sessionId, bitmap, rawTitle);
+                    } else {
+                        bitmap.recycle();
+                        emitScreenshot(sessionId, false, "画面捕获失败");
+                    }
+                }, handler);
+            } catch (IllegalArgumentException e) {
+                bitmap.recycle();
+                emitScreenshot(sessionId, false, "画面暂未就绪");
+            }
+            return;
+        }
+        emitScreenshot(sessionId, false, "当前播放画面暂不支持截图");
+    }
+
+    private void saveScreenshotBitmap(long sessionId, Bitmap bitmap, String rawTitle) {
+        String safeTitle = rawTitle.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_").trim();
+        if (safeTitle.length() > 36) safeTitle = safeTitle.substring(0, 36);
+        String stamp = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
+        String filename = (safeTitle.isEmpty() ? "GiliGili_" : safeTitle + "_") + stamp + ".png";
+        SCREENSHOT_IO.execute(() -> {
+            boolean saved = false;
+            String message = "保存截图失败";
+            try {
+                ContentResolver resolver = application.getContentResolver();
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.Images.Media.DISPLAY_NAME, filename);
+                values.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
+                values.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/GiliGili");
+                values.put(MediaStore.Images.Media.IS_PENDING, 1);
+                Uri uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+                if (uri != null) {
+                    try (OutputStream out = resolver.openOutputStream(uri)) {
+                        if (out != null && bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) {
+                            ContentValues done = new ContentValues();
+                            done.put(MediaStore.Images.Media.IS_PENDING, 0);
+                            resolver.update(uri, done, null, null);
+                            saved = true;
+                            message = "截图已保存到相册 Pictures/GiliGili";
+                        } else {
+                            resolver.delete(uri, null, null);
+                        }
+                    } catch (Exception e) {
+                        resolver.delete(uri, null, null);
+                        throw e;
+                    }
+                }
+                if (!saved) {
+                    File dir = new File(application.getExternalFilesDir(Environment.DIRECTORY_PICTURES), "GiliGili");
+                    if (dir.exists() || dir.mkdirs()) {
+                        File outFile = new File(dir, filename);
+                        try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                            if (bitmap.compress(Bitmap.CompressFormat.PNG, 100, fos)) {
+                                saved = true;
+                                message = "截图已保存";
+                            }
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                android.util.Log.w("GiliGiliMedia", "screenshot failed", e);
+            } finally {
+                bitmap.recycle();
+            }
+            emitScreenshot(sessionId, saved, message);
+        });
+    }
+
+    private void emitScreenshot(long sessionId, boolean ok, String message) {
+        handler.post(() -> {
+            if (!destroyed()) {
+                events.emit("screenshot", Map.of("id", sessionId, "ok", ok, "message", message));
+            }
+        });
     }
 
     private boolean failedVideoTrack(MediaSession session, PlaybackException error) {

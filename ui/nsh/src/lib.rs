@@ -83,6 +83,8 @@ struct Platform {
     #[serde(default)]
     voice_search: bool,
     #[serde(default)]
+    screenshot: bool,
+    #[serde(default)]
     fullscreen_input: bool,
 }
 
@@ -139,7 +141,9 @@ struct Shell {
     clipboard: bool,
     qr_scan: bool,
     voice_search: bool,
+    screenshot: bool,
     fullscreen_input: bool,
+    watched_epoch: Signal<u64>,
     in_pip: Signal<bool>,
     tv: bool,
     family: UiFamily,
@@ -683,6 +687,7 @@ fn with_shell(page: fn(Shell) -> View) -> impl IntoElement {
                     clipboard,
                     qr_scan,
                     voice_search,
+                    screenshot,
                     fullscreen_input,
                 } = platform;
                 let tv = device_kind.is_tv();
@@ -754,7 +759,9 @@ fn with_shell(page: fn(Shell) -> View) -> impl IntoElement {
                     clipboard,
                     qr_scan: qr_scan && !tv,
                     voice_search: voice_search && tv,
+                    screenshot: screenshot && !tv,
                     fullscreen_input,
+                    watched_epoch: signal(0u64),
                     in_pip,
                     client: stored(client),
                     tv,

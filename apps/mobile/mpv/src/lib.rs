@@ -346,7 +346,9 @@ fn play(
     let (output, gain) = request.output();
     let runtime = target.runtime(&request);
     let mode = if request.live {
-        Mode::Live { audio_only: false }
+        Mode::Live {
+            audio_only: request.audio_only,
+        }
     } else {
         Mode::vod(request.audio_only)
     };
