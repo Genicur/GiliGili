@@ -1,3 +1,4 @@
+mod authorize;
 #[cfg(feature = "native-login")]
 mod native;
 
@@ -27,6 +28,12 @@ const QR_VALIDITY: Duration = Duration::from_secs(180);
 impl Authentication for Api {
     #[cfg(feature = "native-login")]
     fn native_login(&self) -> Option<&dyn app_core::accounts::auth::native::NativeLogin> {
+        Some(self)
+    }
+
+    fn device_authorization(
+        &self,
+    ) -> Option<&dyn app_core::accounts::auth::authorize::DeviceAuthorization> {
         Some(self)
     }
 

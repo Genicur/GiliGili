@@ -179,6 +179,24 @@ impl PlaybackHistory for HistoryStore {
         Ok(rows.collect::<Result<_>>()?)
     }
 
+    fn season_ids_for_bvids(&self, bvids: &[Bvid]) -> HistoryResult<HashMap<Bvid, NonZeroU64>> {
+        if bvids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let mut query = self.connection.prepare(
+            "SELECT bvid, season FROM season_metadata WHERE bvid IN (SELECT value FROM json_each(?1))",
+        )?;
+        let mut rows = query.query([serde_json::to_string(bvids)?])?;
+        let mut map = HashMap::new();
+        while let Some(row) = rows.next()? {
+            let bvid = Bvid::try_from(row.get::<_, String>(0)?)
+                .map_err(|error| Error::FromSqlConversionFailure(0, Type::Text, error.into()))?;
+            let season: NonZeroU64 = row.get(1)?;
+            map.entry(bvid).or_insert(season);
+        }
+        Ok(map)
+    }
+
     fn save_metadata(&self, detail: &app_core::VideoDetail, part: NonZeroU32) -> HistoryResult<()> {
         let duration = detail.parts.iter().find(|p| p.number == part).and_then(|p| p.duration);
         self.connection.execute(
@@ -530,5 +548,35 @@ fn read_progress(row: &Row<'_>, ms: usize) -> Result<WatchProgress> {
         position => u64::try_from(position)
             .map(|millis| WatchProgress::At(Duration::from_millis(millis)))
             .map_err(|_| Error::IntegralValueOutOfRange(ms, position)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn season_ids_for_bvids_returns_saved_season_mappings() -> HistoryResult<()> {
+        let dir = tempfile::tempdir()?;
+        let store = HistoryStore::open(dir.path().join("history.sqlite3"))?;
+        let bvid_a = Bvid::parse("BV1B7411m7LV").ok_or("bvid a")?;
+        let bvid_b = Bvid::parse("BV1et411b73Z").ok_or("bvid b")?;
+        let season = NonZeroU64::new(42).ok_or("season")?;
+        store.save_season_entry(
+            &bvid_a,
+            NonZeroU64::new(100).ok_or("cid")?,
+            SeasonEntry {
+                season,
+                episode: NonZeroU64::new(200).ok_or("episode")?,
+                number: NonZeroU32::new(3).ok_or("number")?,
+                total: NonZeroU32::new(12).ok_or("total")?,
+            },
+        )?;
+        let empty = store.season_ids_for_bvids(&[])?;
+        assert!(empty.is_empty());
+        let found = store.season_ids_for_bvids(&[bvid_a.clone(), bvid_b.clone()])?;
+        assert_eq!(found.get(&bvid_a), Some(&season));
+        assert!(!found.contains_key(&bvid_b));
+        Ok(())
     }
 }

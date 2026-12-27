@@ -453,6 +453,10 @@ fn play<T, V: VideoOutput>(
         mpv.set_property("speed", f64::from(video.rate) / 100.)?;
         mpv.set_property("video-rotate", i64::from(video.rotation))?;
         mpv.set_property("volume", f64::from(output.volume.level))?;
+        mpv.set_property(
+            "audio-delay",
+            f64::from(media_core::playback::clamp_audio_delay_ms(output.audio_delay_ms)) / 1000.,
+        )?;
         mpv.set_property("mute", false)?;
         mpv.set_property("sid", "no")?;
         if let Some(referer) = &referer {
@@ -839,6 +843,11 @@ impl<V: VideoOutput> Playback<'_, V> {
             Command::SetSegmentMute(muted) => self.segment_muted = muted,
             Command::SetVolume(volume) => {
                 mpv.set_property("volume", f64::from(volume))?;
+                changes.status = true;
+            }
+            Command::SetAudioDelay(ms) => {
+                let seconds = f64::from(media_core::playback::clamp_audio_delay_ms(ms)) / 1000.;
+                mpv.set_property("audio-delay", seconds)?;
                 changes.status = true;
             }
             Command::Rotate(degrees) => {
