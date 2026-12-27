@@ -1,4 +1,5 @@
 use ui_core::network::ReadExecutor;
+mod authorize;
 mod login;
 mod switcher;
 pub use switcher::switcher;
@@ -1105,9 +1106,24 @@ impl Render for AccountView {
                         child_rows(cx).child(row_inset().flex().flex_wrap().gap_3().children(purposes)),
                     )
                 });
+                let authorize_device = Button::new("open-device-authorize")
+                    .ghost()
+                    .small()
+                    .h(rems(26. / 14.))
+                    .accessibility_label("授权其他设备")
+                    .tooltip("使用本机账号扫码或识别图片，为桌面端、TV 或网页端授权登录")
+                    .child(div().text_size(rems(12. / 14.)).child("授权设备"))
+                    .disabled(self.pending.is_some())
+                    .on_click(|_, window, cx| authorize::open(window, cx));
+                let actions = div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(authorize_device)
+                    .child(add_account);
                 root.child(section(
                     "账号管理",
-                    Some(add_account.into_any_element()),
+                    Some(actions.into_any_element()),
                     account_rows.chain([scenarios.into_any_element()]),
                     cx,
                 ))

@@ -47,9 +47,6 @@ use ui_core::message_settings::{
 
 pub(super) const UNREAD_BADGES: &str = "未读红点标记";
 
-#[cfg(target_os = "linux")]
-pub(super) const NOTIFICATION_PREVIEW: &str = "预览消息正文";
-
 pub(crate) struct MessageSettings {
     client: Result<MessagesClient, RequestError>,
     revision: u64,

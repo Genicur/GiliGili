@@ -1,6 +1,8 @@
 use std::time::{Duration, Instant};
 
-use app_core::updates::{Check, DownloadOutcome, DownloadProgress, Release, UpdateChannel, check_update};
+use app_core::updates::{
+    Check, DownloadOutcome, DownloadProgress, Release, UpdateChannel, UpdatePlatform, check_update,
+};
 use chrono::{DateTime, Local};
 use gpui_kit::{
     App, Div, Global, Task,
@@ -487,7 +489,7 @@ fn start_check(cx: &mut App) {
                 } else {
                     UpdateChannel::Stable
                 };
-                check_update(app.updates(), VERSION, channel, kind)
+                check_update(app.updates(), VERSION, UpdatePlatform::Desktop, channel, kind)
             })
             .await;
         cx.update(|cx| {
@@ -665,6 +667,7 @@ mod tests {
         ] {
             let release = Release {
                 version: "1.2.3".parse().unwrap(),
+                build: None,
                 notes_url: "https://example.com/release".parse().unwrap(),
                 package: Some(Box::new(Package {
                     url: "https://example.com/package".parse().unwrap(),

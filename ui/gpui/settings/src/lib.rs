@@ -295,24 +295,6 @@ impl SettingsView {
                 "",
                 self.badge_choices(palette, cx).into_any_element(),
             ),
-            #[cfg(target_os = "linux")]
-            row(
-                Card::Privacy,
-                messages::NOTIFICATION_PREVIEW,
-                "",
-                ui::settings::settings_switch(
-                    "message-notification-preview",
-                    messages::NOTIFICATION_PREVIEW,
-                    settings.messages.notification_preview,
-                    cx,
-                )
-                .on_change(cx.listener(|view, &checked, window, cx| {
-                    view.edit_settings(window, cx, |settings| {
-                        settings.messages.notification_preview = checked
-                    })
-                }))
-                .into_any_element(),
-            ),
             row(
                 Card::Recommendations,
                 "首页推荐来源",

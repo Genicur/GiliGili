@@ -357,7 +357,7 @@ impl MainView {
         let blacklist = mine::Blacklist::new(window, cx);
         let account_view = cx.new(|cx| account_view::AccountView::new(startup.accounts, window, cx));
         let messages =
-            cx.new(|cx| MessagesView::monitor(settings.messages, primary, account_view.clone(), cx));
+            cx.new(|cx| MessagesView::monitor(settings.messages, account_view.clone(), cx));
         let message_events = cx.subscribe(&messages, |_, _, event: &MessageEvent, cx| {
             if matches!(event, MessageEvent::UnreadChanged) {
                 cx.notify();
@@ -889,7 +889,7 @@ impl MainView {
             }
             Page::Messages(_) => {
                 let messages =
-                    cx.new(|cx| MessagesView::new(settings.messages, false, account_view.clone(), cx));
+                    cx.new(|cx| MessagesView::new(settings.messages, account_view.clone(), cx));
                 let events = cx.subscribe_in(
                     &messages,
                     window,

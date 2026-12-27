@@ -667,6 +667,7 @@ pub(super) fn video_options(paused: bool) -> Options {
             interpolation: Default::default(),
             buffer: Buffer::VOD,
             volume: Default::default(),
+            audio_delay_ms: 0,
         },
         #[cfg(target_os = "macos")]
         target: Some(media_output::Target::CoreVideo),
