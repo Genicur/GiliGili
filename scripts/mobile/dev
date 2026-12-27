@@ -334,7 +334,11 @@ build_apk() {
     stage_java
     gradle --console=plain -p apps/android :app:clean ":app:assemble${variant^}"
     apk="apps/android/app/build/outputs/apk/$variant/app-$variant.apk"
-    apksigner verify --verbose "$apk"
+    if [[ $variant == release && ${GILIGILI_ANDROID_UNSIGNED:-0} == 1 ]]; then
+        apk="${apk%.apk}-unsigned.apk"
+    else
+        apksigner verify --verbose "$apk"
+    fi
     zipalign -c -P 16 4 "$apk"
     output=$(apk_path "$variant" "$arch")
     publish_apk "$apk" "$output"

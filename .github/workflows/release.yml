@@ -5,6 +5,12 @@ on:
     secrets:
       CI_RUNNERS_READ_TOKEN:
         required: false
+      ANDROID_KEYSTORE_BASE64:
+        required: false
+      ANDROID_KEYSTORE_PASSWORD:
+        required: false
+      ANDROID_KEY_ALIAS:
+        required: false
     inputs:
       runner:
         type: string
@@ -276,7 +282,7 @@ jobs:
     timeout-minutes: 90
     env:
       ANDROID_ABI: ${{ inputs.android_abi || 'universal' }}
-      ARTIFACT_NAME: giligili-android-${{ inputs.android_abi || 'universal' }}.apk
+      GILIGILI_ANDROID_UNSIGNED: '1'
       PREVIEW_VERSION: ${{ inputs.preview_version || '' }}
       GILIGILI_ANDROID_VERSION_CODE: ${{ needs.plan.outputs.android_build }}
     steps:
@@ -296,23 +302,22 @@ jobs:
       - name: Install Android build tools and NSH
         run: scripts/mobile/dev setup
 
-      - name: Build and verify APK
+      - name: Build unsigned APK
         run: |
           if [[ -n "$PREVIEW_VERSION" ]]; then
             RUSTUP_TOOLCHAIN=stable scripts/ci preview-version "$PREVIEW_VERSION"
           fi
           scripts/mobile/dev build release "$ANDROID_ABI"
-          cp "dist/GiliGili-release-$ANDROID_ABI.apk" "dist/$ARTIFACT_NAME"
           version=${PREVIEW_VERSION:-$(RUSTUP_TOOLCHAIN=stable scripts/ci version)}
           jq -n --arg platform android --arg version "$version" --argjson build "$GILIGILI_ANDROID_VERSION_CODE" \
             '{platform: $platform, version: $version, build: $build}' > dist/giligili-build-android.json
 
-      - &upload-installer
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: ${{ env.ARTIFACT_NAME }}
-          path: dist/${{ env.ARTIFACT_NAME }}
-          archive: false
+          name: android-signing-input
+          path: dist/GiliGili-release-${{ env.ANDROID_ABI }}.apk
+          compression-level: 0
+          retention-days: 1
           overwrite: true
           if-no-files-found: error
 
@@ -320,6 +325,58 @@ jobs:
         with:
           name: giligili-build-android.json
           path: dist/giligili-build-android.json
+          archive: false
+          overwrite: true
+          if-no-files-found: error
+
+  sign_android:
+    needs: android
+    if: "!cancelled() && needs.android.result == 'success' && github.ref == 'refs/heads/main'"
+    name: Sign Android APK
+    runs-on: ubuntu-24.04
+    environment: android-signing
+    timeout-minutes: 10
+    permissions: {}
+    env:
+      ANDROID_ABI: ${{ inputs.android_abi || 'universal' }}
+      ARTIFACT_NAME: giligili-android-${{ inputs.android_abi || 'universal' }}.apk
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: android-signing-input
+          path: input
+
+      - name: Sign APK and verify release certificate
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_CERT_SHA256: ${{ vars.ANDROID_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          : "${ANDROID_KEYSTORE_BASE64:?}" "${ANDROID_KEYSTORE_PASSWORD:?}" "${ANDROID_KEY_ALIAS:?}" "${ANDROID_CERT_SHA256:?}"
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          keystore=$(mktemp "$RUNNER_TEMP/android-release.XXXXXXXX")
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          unset ANDROID_KEYSTORE_BASE64
+          mkdir -p dist
+          apk="dist/$ARTIFACT_NAME"
+          "$tools/apksigner" sign --ks "$keystore" --ks-type PKCS12 \
+            --ks-key-alias "$ANDROID_KEY_ALIAS" --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+            --key-pass env:ANDROID_KEYSTORE_PASSWORD --v4-signing-enabled false \
+            --out "$apk" "input/GiliGili-release-$ANDROID_ABI.apk"
+          unset ANDROID_KEYSTORE_PASSWORD
+          "$tools/zipalign" -c -P 16 4 "$apk"
+          "$tools/apksigner" verify --verbose --print-certs "$apk" | tee "$RUNNER_TEMP/certificates.txt"
+          grep -Fxq "Signer #1 certificate SHA-256 digest: $ANDROID_CERT_SHA256" "$RUNNER_TEMP/certificates.txt"
+
+      - &upload-installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ${{ env.ARTIFACT_NAME }}
+          path: dist/${{ env.ARTIFACT_NAME }}
           archive: false
           overwrite: true
           if-no-files-found: error
