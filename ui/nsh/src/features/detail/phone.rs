@@ -194,25 +194,28 @@ impl Details {
 
     fn overview_items(self, panel: Panel) -> Vec<Item> {
         let mut items = Vec::new();
+        let data = self.data.get();
+        let has_creator_row = self.author().is_some() || !data.video.owner.trim().is_empty();
         if self.author().is_some() {
             items.push(Item::Author);
             if panel.following().is_some() {
                 items.push(Item::Button(Button::Follow));
             }
         }
-        if self.data.get().is_upload() {
+        if has_creator_row && data.is_upload() {
             items.push(Item::Button(Button::More));
         }
         items.push(Item::Title);
+        if !has_creator_row && data.is_upload() {
+            items.push(Item::Button(Button::More));
+        }
         items.extend(
             ACTIONS
                 .into_iter()
-                .filter(|b| {
-                    self.data.get().is_upload() || matches!(b, Button::Download | Button::Share)
-                })
+                .filter(|b| data.is_upload() || matches!(b, Button::Download | Button::Share))
                 .map(Item::Button),
         );
-        if self.about_expanded.get() && !self.data.get().description.choices.is_empty() {
+        if self.about_expanded.get() && !data.description.choices.is_empty() {
             items.push(Item::Links)
         }
         if !self.tablet_upload() {
@@ -291,7 +294,7 @@ impl Details {
                     self.focus.set(Focus::Phone(item));
                     let offset = if matches!(
                         item,
-                        Item::Title | Item::Author | Item::Button(Button::Follow)
+                        Item::Title | Item::Author | Item::Button(Button::Follow | Button::More)
                     ) {
                         0.
                     } else {
@@ -353,6 +356,7 @@ impl Details {
         let v = &data.video;
         let ctx = self.shell.ui_ctx;
         let has_owner = self.author().is_some();
+        let has_creator_row = has_owner || !v.owner.trim().is_empty();
         let line = stats(v.stats.as_ref(), v.published_at);
         let owner = view()
             .test_id("detail-creator")
@@ -436,6 +440,20 @@ impl Details {
                 }))
                 .child(self.credits(&data, 14.))
         };
+        let more_button = move || {
+            icon_button(
+                ctx,
+                MORE_HORIZ,
+                "更多操作",
+                move || self.phone_focused(Item::Button(Button::More)),
+                || false,
+                move || {
+                    self.shell.note_touch_input();
+                    panel.tap(self, Button::More)
+                },
+            )
+            .test_id("detail-more")
+        };
         let mut description = Some(when(self.about_expanded, expanded).otherwise(move || {
             widgets::description_preview(preview.clone(), move || {
                 self.activate_phone(panel, Item::Title)
@@ -451,7 +469,7 @@ impl Details {
                     .px(px(14.))
                     .pt(px(if tablet { 4. } else { 8. }))
                     .gap(px(if tablet { 2. } else { 4. }))
-                    .children((has_owner || !v.owner.trim().is_empty()).then(|| {
+                    .children(has_creator_row.then(|| {
                         view()
                             .flex_row()
                             .items_center()
@@ -514,32 +532,23 @@ impl Details {
                                     })
                                 })
                             }))
-                            .child(data.is_upload().then(|| {
-                                icon_button(
-                                    ctx,
-                                    MORE_HORIZ,
-                                    "更多操作",
-                                    move || self.phone_focused(Item::Button(Button::More)),
-                                    || false,
-                                    move || {
-                                        self.shell.note_touch_input();
-                                        panel.tap(self, Button::More)
-                                    },
-                                )
-                                .test_id("detail-more")
-                            }))
+                            .child(data.is_upload().then(more_button))
                     }))
                     .child(
-                        view().flex_row().items_center().child(focus_ring_only(
-                            view()
-                                .test_id("detail-description")
-                                .flex_1()
-                                .min_w_0()
-                                .child(title),
-                            ctx,
-                            move || self.phone_focused(Item::Title),
-                            tokens::radius::SM,
-                        )),
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .child(focus_ring_only(
+                                view()
+                                    .test_id("detail-description")
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(title),
+                                ctx,
+                                move || self.phone_focused(Item::Title),
+                                tokens::radius::SM,
+                            ))
+                            .child((!has_creator_row && data.is_upload()).then(more_button)),
                     )
                     .child(statistics(line, v.warning.clone()))
                     .child(if sidebar { description.take() } else { None })
@@ -571,7 +580,7 @@ impl Details {
                                 .w_full()
                                 .flex_col()
                                 .gap(px(6.))
-                                .pb(px(8.))
+                                .pb(px(4.))
                                 .children(sections.into_iter().map(move |tab| {
                                     let item = Item::Section(tab);
                                     let id = match tab {
@@ -737,21 +746,43 @@ impl Details {
 impl Details {
     pub(super) fn phone_workspace(self, panel: Option<Panel>) -> View {
         let tabs = if panel.is_some() {
-            view().flex_none().child(self.phone_tabs()).child(when(
-                move || !matches!(self.tab.get(), Tab::About | Tab::Comments),
-                move || {
-                    view()
-                        .h(px(38.))
+            view().flex_none().child(
+                when(
+                    move || matches!(self.tab.get(), Tab::About | Tab::Comments),
+                    move || self.phone_tabs(),
+                )
+                .otherwise(move || {
+                    let base = view()
+                        .h(px(44.))
                         .flex_row()
                         .items_center()
+                        .gap(px(6.))
                         .px(px(12.))
                         .role(AccessibilityRole::Button)
                         .label("返回简介")
-                        .on_press(move || self.select_tab(0))
-                        .child(icon(BACK, 16., || tokens::MUTED.rgba()))
-                        .child(label(self.tab.get().label(), 13., tokens::INK))
-                },
-            ))
+                        .on_press(move || {
+                            self.shell.note_touch_input();
+                            self.select_tab(0);
+                        })
+                        .child(icon(BACK, 18., || tokens::INK.rgba()))
+                        .child(
+                            label(move || self.tab.get().label(), 15., tokens::INK)
+                                .font_weight(FontWeight::MEDIUM),
+                        );
+                    view()
+                        .test_id("phone-detail-subheader")
+                        .flex_col()
+                        .flex_none()
+                        .child(focus_chrome(
+                            base,
+                            self.shell.ui_ctx,
+                            move || self.focus.get() == Focus::Tab(0),
+                            || false,
+                            tokens::radius::SM,
+                        ))
+                        .child(hairline())
+                }),
+            )
         } else {
             self.detail_tabs()
         };

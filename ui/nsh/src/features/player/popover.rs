@@ -79,7 +79,10 @@ impl Player {
             Menu::Speed => Tool::Rate,
             Menu::Caption(_) => Tool::Subtitles,
             Menu::Sound => Tool::Sound,
-            Menu::Comments(_) if self.toolbar().visible(Tool::DanmakuSettings) => {
+            Menu::Comments(_)
+                if self.toolbar().visible(Tool::DanmakuSettings)
+                    || self.centered_danmaku_compose() =>
+            {
                 Tool::DanmakuSettings
             }
             Menu::Comments(_) => Tool::Danmaku,

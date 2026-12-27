@@ -860,6 +860,7 @@ pub(in crate::features) enum MoreToolAction {
     Speed,
     Captions,
     Danmaku,
+    DanmakuList,
     Sound,
     Fit,
     EndBehavior,
@@ -962,7 +963,9 @@ impl Toolbar {
         match tool {
             Tool::Play | Tool::More => true,
             Tool::Next => self.has_next && !self.phone && !self.compact,
-            Tool::DanmakuList => self.full && !self.phone && (!self.offline || !self.audio_only),
+            Tool::DanmakuList => {
+                self.full && (!self.phone || !self.compact) && (!self.offline || !self.audio_only)
+            }
             Tool::DanmakuSettings => self.wide && !self.phone && !self.audio_only,
             Tool::Expand => !self.tv || !self.full,
             Tool::Sound => !self.compact || self.audio_only,
@@ -1649,7 +1652,13 @@ mod tests {
         assert_eq!(bar.step(Some(Tool::Forward), true), Some(Tool::Episodes));
         assert_eq!(bar.step(Some(Tool::Episodes), true), Some(Tool::Comments));
         bar.phone = true;
+        assert_eq!(
+            bar.step(Some(Tool::Episodes), true),
+            Some(Tool::DanmakuList)
+        );
+        bar.compact = true;
         assert_eq!(bar.step(Some(Tool::Episodes), true), Some(Tool::Danmaku));
+        bar.compact = false;
         bar.phone = false;
         bar.full = false;
         assert!(!bar.visible(Tool::Rewind));
@@ -1699,8 +1708,26 @@ mod tests {
             Some(Tool::DanmakuSettings)
         );
         assert!(
+            Toolbar {
+                phone: true,
+                compact: false,
+                ..wide
+            }
+            .visible(Tool::DanmakuList)
+        );
+        assert!(
             !Toolbar {
                 phone: true,
+                compact: true,
+                ..wide
+            }
+            .visible(Tool::DanmakuList)
+        );
+        assert!(
+            !Toolbar {
+                phone: true,
+                full: false,
+                compact: false,
                 ..wide
             }
             .visible(Tool::DanmakuList)

@@ -695,7 +695,7 @@ impl Player {
         }
     }
 
-    pub(super) fn audio_only(self) -> bool {
+    pub(in crate::features) fn audio_only(self) -> bool {
         self.mode.get().audio_only()
     }
 
@@ -1559,6 +1559,12 @@ impl Player {
                 ),
                 Some(MoreToolAction::Danmaku),
             );
+            if self.is_fullscreen_untracked() && policy.is_phone() {
+                push(
+                    ToolEntry::action("more-danmaku-list", LIST, "弹幕列表"),
+                    Some(MoreToolAction::DanmakuList),
+                );
+            }
             push(
                 ToolEntry::submenu(
                     "more-captions",
@@ -1739,6 +1745,7 @@ impl Player {
             MoreToolAction::Danmaku => {
                 self.show_menu_from(Menu::Comments(None), None, Some(action))
             }
+            MoreToolAction::DanmakuList => self.open_drawer(FullscreenDrawerTab::Danmaku),
             MoreToolAction::Sound => self.show_menu_from(Menu::Sound, None, Some(action)),
             MoreToolAction::Fit => self.show_menu_from(Menu::Fit, None, Some(action)),
             MoreToolAction::EndBehavior => {

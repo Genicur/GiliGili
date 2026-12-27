@@ -25,7 +25,7 @@ impl<T> State<T> {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct DanmakuKey {
     cid: std::num::NonZeroU64,
     id: std::num::NonZeroU64,
@@ -45,6 +45,7 @@ enum Action {
     Copy(String),
     Qr,
     Compose,
+    DanmakuList,
     Login,
     Unfollow(Follow),
     Watch,
@@ -87,6 +88,7 @@ pub(in crate::features::detail) struct Panel {
     text: Signal<String>,
     field: ElementRef,
     login: Signal<bool>,
+    liked_danmaku: Signal<std::collections::HashSet<DanmakuKey>>,
 }
 
 impl Panel {
@@ -116,6 +118,7 @@ impl Panel {
             text: signal(String::new()),
             field: element_ref(),
             login: signal(false),
+            liked_danmaku: signal(std::collections::HashSet::new()),
         }
     }
 
@@ -140,6 +143,7 @@ impl Panel {
                     .browser
                     .is_some_and(|b| b.has_watch_later_video(&d.data.get().video.bvid));
                 self.watch_later.set(in_watch_later.then_some(true));
+                self.liked_danmaku.update(std::collections::HashSet::clear);
                 if (d.workspace.phone().is_some() || d.tablet_upload())
                     && let Some(owner) = d.author()
                 {
@@ -186,6 +190,35 @@ impl Panel {
         if !self.busy.get_untracked() {
             self.read_status(d);
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_guest_for_test(self) {
+        self.read.cancel();
+        self.status.set(State::Guest);
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_ready_for_test(self, status: Status) {
+        self.read.cancel();
+        self.status.set(State::Ready(status));
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_danmaku_liked_for_test(
+        self,
+        cid: std::num::NonZeroU64,
+        id: std::num::NonZeroU64,
+        liked: bool,
+    ) {
+        let key = DanmakuKey { cid, id };
+        self.liked_danmaku.update(|set| {
+            if liked {
+                set.insert(key);
+            } else {
+                set.remove(&key);
+            }
+        });
     }
 
     pub(super) fn adjusted_count(
@@ -325,10 +358,10 @@ impl Panel {
         }
         if let Ok(cid) = d.player.active_clip().cid(&d.data.get()) {
             let key = DanmakuKey { cid, id: row.id };
-            items.push((Choice::new("点赞", "", false), Action::RowVote(key, true)));
+            let liked = self.liked_danmaku.with_untracked(|set| set.contains(&key));
             items.push((
-                Choice::new("取消点赞", "", false),
-                Action::RowVote(key, false),
+                Choice::new(if liked { "取消点赞" } else { "点赞" }, "", liked),
+                Action::RowVote(key, !liked),
             ));
             items.push((Choice::new("举报", "", false), Action::Report(key)));
         }
@@ -349,12 +382,25 @@ impl Panel {
         if d.player.active_clip().cid(&data).ok() != Some(key.cid) {
             return d.player.message("分集已切换，请重新选择弹幕");
         }
+        let vote = match action {
+            app_core::danmaku::Action::Like(like) => Some(like),
+            app_core::danmaku::Action::Report { .. } | app_core::danmaku::Action::Recall => None,
+        };
         self.commit(
             d,
             move |app| {
                 engagement::react_to_danmaku(app, &data.video.bvid, key.cid, key.id, action, actor)
             },
             move |result| {
+                if let Some(like) = vote {
+                    self.liked_danmaku.update(|set| {
+                        if like {
+                            set.insert(key);
+                        } else {
+                            set.remove(&key);
+                        }
+                    });
+                }
                 d.player.message(
                     if result == app_core::danmaku::ActionResult::AlreadyApplied {
                         "已处理过这条弹幕"
@@ -892,6 +938,9 @@ impl Panel {
             (Choice::new("选择收藏夹", "", false), Action::Folders),
         ];
         items.push((Choice::new("发送弹幕", "", false), Action::Compose));
+        if d.workspace.phone().is_some() && !d.player.audio_only() {
+            items.push((Choice::new("弹幕列表", "", false), Action::DanmakuList));
+        }
         if d.workspace.notes().is_some() {
             items.push((Choice::new("查看笔记", "", false), Action::Notes));
         }
@@ -1338,20 +1387,31 @@ impl Panel {
             Some(Action::React(Button::Share)) => self.share(d),
             Some(Action::React(button)) => self.tap(d, button),
             Some(Action::Compose) => self.compose(d),
+            Some(Action::DanmakuList) => {
+                d.switch(Tab::Danmaku);
+                if d.workspace.phone().is_some() {
+                    d.focus.set(Focus::Tab(0));
+                }
+            }
             Some(Action::Style(draft, actor, cid)) => self.style(draft, actor, cid),
             Some(Action::Send(draft, actor, cid)) => self.send_draft(d, draft, actor, cid),
             Some(Action::Notes) => {
                 if d.split_recommendations() {
                     d.toggle_notes()
                 } else {
-                    d.switch(Tab::Notes)
+                    d.switch(Tab::Notes);
+                    if d.workspace.phone().is_some() {
+                        d.focus.set(Focus::Tab(0));
+                    }
                 }
             }
             Some(Action::Web(url)) => {
-                spawn(async move {
-                    if !open_url(url).await {
-                        d.player.message("无法打开链接");
-                    }
+                self.write.owner.run(|| {
+                    spawn(async move {
+                        if !open_url(url).await {
+                            d.player.message("无法打开链接");
+                        }
+                    });
                 });
             }
             Some(Action::Reviews(kind, sort, cursor)) => self.review_page(d, kind, sort, cursor),

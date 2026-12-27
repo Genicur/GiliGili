@@ -74,6 +74,24 @@ impl Panel {
             self.fetch.set(Fetch::Idle);
         }
     }
+
+    #[cfg(test)]
+    pub(super) fn set_page_for_test(self, page: Option<Arc<Page>>) {
+        self.request.cancel();
+        self.fetch.set(Fetch::Idle);
+        self.page.set(page);
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_failed_for_test(self, page: NonZeroU32, message: impl Into<String>) {
+        self.request.cancel();
+        self.fetch.set(Fetch::Failed(page, message.into()));
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_loading_for_test(self) -> bool {
+        matches!(self.fetch.get_untracked(), Fetch::Loading(_))
+    }
 }
 
 impl Details {
@@ -125,12 +143,13 @@ impl Details {
                         {
                             if has_rows {
                                 self.focus.set(Focus::Row(0));
-                            } else if let Some(index) = self
-                                .tabs
-                                .get_untracked()
-                                .iter()
-                                .position(|tab| *tab == Tab::Notes)
-                            {
+                            } else {
+                                let index = self
+                                    .tabs
+                                    .get_untracked()
+                                    .iter()
+                                    .position(|tab| *tab == Tab::Notes)
+                                    .unwrap_or(0);
                                 self.focus.set(Focus::Tab(index));
                             }
                         }
@@ -172,6 +191,7 @@ impl Details {
         };
         view()
             .flex_1()
+            .min_h_0()
             .test_id("video-notes")
             .child(dynamic(move || {
                 let Some(page) = panel.page.get() else {
@@ -187,6 +207,9 @@ impl Details {
                     };
                 };
                 let total = len(&page);
+                if total == 0 {
+                    return Notice::Empty.panel(self.shell.ui_ctx, "暂无笔记", None);
+                }
                 let initial = match self.focus.get_untracked() {
                     Focus::Row(index) if index < total => index,
                     _ => 0,
@@ -196,6 +219,7 @@ impl Details {
                 let data = stored(page);
                 view()
                     .flex_1()
+                    .min_h_0()
                     .child(when(
                         move || empty || !matches!(panel.fetch.get(), Fetch::Idle),
                         move || {

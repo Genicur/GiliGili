@@ -692,6 +692,26 @@ impl Detail {
             history,
         })
     }
+
+    #[cfg(feature = "test-fixtures")]
+    pub fn upload_fixture(video: VideoDetail) -> Self {
+        let requested = VideoLink {
+            id: VideoId::Bv(video.bvid.clone()),
+            part: video.parts.first().map(|part| part.number),
+            start: None,
+        };
+        Self {
+            description: crate::rich::Prose::description(&video, true),
+            content: Content::Upload,
+            video,
+            requested,
+            resume: None,
+            collection_history: Default::default(),
+            part_history: Default::default(),
+            history: None,
+            recording: None,
+        }
+    }
 }
 
 pub fn detail(app: &Application, link: VideoLink, remember: bool) -> Result<Detail, RequestError> {

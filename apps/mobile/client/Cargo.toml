@@ -8,6 +8,9 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+test-fixtures = []
+
 [dependencies]
 adapter = { workspace = true, features = ["native-login"] }
 app-core.workspace = true

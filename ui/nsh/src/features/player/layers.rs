@@ -98,6 +98,34 @@ impl Player {
         }
     }
 
+    #[cfg(test)]
+    pub(in crate::features) fn set_danmaku_rows_for_test(self, rows: Arc<[Comment]>) {
+        self.layers.browsing.replace(None);
+        self.layers.rows.set(rows);
+        self.layers.timeline.set(Timeline::Ready);
+    }
+
+    #[cfg(test)]
+    pub(in crate::features) fn set_danmaku_loading_for_test(self) {
+        self.layers.browsing.replace(None);
+        self.layers.rows.set(Arc::default());
+        self.layers.timeline.set(Timeline::Loading);
+    }
+
+    #[cfg(test)]
+    pub(in crate::features) fn set_danmaku_unavailable_for_test(self) {
+        self.layers.browsing.replace(None);
+        self.layers.rows.set(Arc::default());
+        self.layers.timeline.set(Timeline::Unavailable);
+    }
+
+    #[cfg(test)]
+    pub(in crate::features) fn set_danmaku_enabled_for_test(self, enabled: bool) {
+        if self.danmaku.get_untracked().enabled() != enabled {
+            self.danmaku.update(|d| d.toggle());
+        }
+    }
+
     pub(super) fn prepare_layers(self) {
         let layers = self.layers;
         layers.draw.cancel();
@@ -253,7 +281,7 @@ impl Player {
                             frame.comments.len(),
                             frame.captions
                         );
-                        if self.shell.family == UiFamily::LargeScreen && ready {
+                        if ready {
                             layers.rows.set(frame.comments);
                             layers.timeline.set(Timeline::Ready);
                         }

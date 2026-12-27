@@ -8,6 +8,8 @@ mod locator;
 mod navigation;
 mod notes;
 mod phone;
+#[cfg(test)]
+mod phone_tests;
 mod queue;
 mod timeline;
 mod workflow;
@@ -117,13 +119,13 @@ struct Details {
 
 #[derive(Clone, Copy)]
 enum Workspace {
-    Phone(Option<actions::Panel>),
+    Phone(Option<notes::Panel>, Option<actions::Panel>),
     LargeScreen(Option<notes::Panel>, Option<actions::Panel>),
 }
 
 impl Workspace {
     fn phone(self) -> Option<actions::Panel> {
-        if let Self::Phone(panel) = self {
+        if let Self::Phone(_, panel) = self {
             panel
         } else {
             None
@@ -131,14 +133,12 @@ impl Workspace {
     }
     fn actions(self) -> Option<actions::Panel> {
         match self {
-            Self::Phone(p) | Self::LargeScreen(_, p) => p,
+            Self::Phone(_, p) | Self::LargeScreen(_, p) => p,
         }
     }
     fn notes(self) -> Option<notes::Panel> {
-        if let Self::LargeScreen(panel, _) = self {
-            panel
-        } else {
-            None
+        match self {
+            Self::Phone(panel, _) | Self::LargeScreen(panel, _) => panel,
         }
     }
 }
@@ -490,6 +490,8 @@ impl Details {
         );
         let workspace = match shell.family {
             UiFamily::Phone => Workspace::Phone(
+                (data.get().is_upload() && data.get().video.aid().is_some())
+                    .then(|| notes::Panel::new(shell)),
                 data.get()
                     .local()
                     .is_none()
@@ -829,7 +831,13 @@ impl Details {
             if phone.is_some()
                 && matches!(
                     current,
-                    Tab::Queue | Tab::Parts | Tab::Collection | Tab::Chapters | Tab::Seasons
+                    Tab::Queue
+                        | Tab::Parts
+                        | Tab::Collection
+                        | Tab::Chapters
+                        | Tab::Seasons
+                        | Tab::Danmaku
+                        | Tab::Notes
                 )
             {
                 return;
@@ -921,12 +929,12 @@ impl Details {
             tabs.push(Tab::Chapters);
         }
         if family == UiFamily::Phone {
-            tabs.insert(0, Tab::About)
+            tabs.insert(0, Tab::About);
         } else {
             tabs.push(Tab::About);
-            if is_video {
-                tabs.push(Tab::Danmaku);
-            }
+        }
+        if is_video {
+            tabs.push(Tab::Danmaku);
         }
         tabs.into()
     }
@@ -995,9 +1003,6 @@ impl Details {
     fn switch(self, tab: Tab) {
         if untracked(|| self.split_available()) {
             self.change_split(|layout, _| layout.select(self.lower, tab));
-            return;
-        }
-        if self.workspace.phone().is_some() && tab == Tab::Notes {
             return;
         }
         if tab == Tab::Chapters {
@@ -1237,10 +1242,9 @@ impl Details {
         if self.comments_enabled() {
             list.push(FullscreenDrawerTab::Comments);
         }
-        if self.shell.family == UiFamily::LargeScreen
-            && data
-                .local()
-                .is_none_or(|local| local.key.kind != app_core::offline::Kind::Audio)
+        if data
+            .local()
+            .is_none_or(|local| local.key.kind != app_core::offline::Kind::Audio)
         {
             list.push(FullscreenDrawerTab::Danmaku);
         }
@@ -1626,6 +1630,17 @@ impl Details {
         let ctx = self.shell.ui_ctx;
         let tv_inline_card =
             move || !self.player.fills_window() && (ctx.get().is_tv() || g.get().two_pane);
+        let left_bleed = move || {
+            let policy = ctx.get();
+            if !self.player.fills_window()
+                && policy.family() == UiFamily::Phone
+                && policy.window == crate::policy::WindowClass::ShortWide
+            {
+                g.get().x
+            } else {
+                0.
+            }
+        };
         view()
             .size_full()
             .bg(tokens::BG)
@@ -1635,11 +1650,13 @@ impl Details {
                     .accessibility_elements_hidden(move || self.modal_open())
                     .child(
                         view()
+                            .test_id("detail-player-surface")
                             .absolute()
-                            .left(move || px(g.get().x))
+                            .left(move || px(g.get().x - left_bleed()))
                             .top(move || px(g.get().y))
-                            .w(move || px(g.get().player_w))
+                            .w(move || px(g.get().player_w + left_bleed()))
                             .h(move || px(g.get().player_h))
+                            .pl(move || px(left_bleed()))
                             .rounded(move || {
                                 px(if tv_inline_card() {
                                     tokens::radius::SM
@@ -1693,7 +1710,7 @@ impl Details {
                             )),
                     )
                     .child(match self.workspace {
-                        Workspace::Phone(panel) => self.phone_workspace(panel),
+                        Workspace::Phone(_, panel) => self.phone_workspace(panel),
                         Workspace::LargeScreen(..) => self.large_workspace(),
                     }),
             )
@@ -3206,8 +3223,9 @@ mod tests {
         );
         assert!(
             Details::local_tabs(true, true, true, UiFamily::Phone).as_ref()
-                == [Tab::About, Tab::Queue, Tab::Chapters]
+                == [Tab::About, Tab::Queue, Tab::Chapters, Tab::Danmaku]
         );
+        assert!(Details::local_tabs(false, false, false, UiFamily::Phone).as_ref() == [Tab::About]);
         assert!(
             Details::local_tabs(false, false, false, UiFamily::LargeScreen).as_ref()
                 == [Tab::About]
