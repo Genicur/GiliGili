@@ -10,7 +10,7 @@ use features::{library, sleep_timer};
 use kit::{picker, status::Notice, style};
 pub use theme::tokens;
 
-use std::{future::Future, path::PathBuf, pin::Pin};
+use std::{any::Any, future::Future, path::PathBuf, pin::Pin};
 
 use app_core::{RequestError, network::Priority, streams::Codec};
 use mobile_client::{Client, preferences::navigation::Primary};
@@ -213,7 +213,8 @@ impl From<Shell> for kit::InputContext {
     }
 }
 
-type Load<T> = Box<dyn FnOnce(&app_core::Application) -> Result<T, RequestError> + Send>;
+type LoadResult = Result<Box<dyn Any + Send>, RequestError>;
+type Load = Box<dyn FnOnce(&app_core::Application) -> LoadResult + Send>;
 
 impl Shell {
     fn policy(self) -> policy::UiContext {
@@ -442,15 +443,27 @@ impl Shell {
         load: impl FnOnce(&app_core::Application) -> Result<T, RequestError> + Send + 'static,
         done: impl FnOnce(Result<T, RequestError>) + 'static,
     ) {
-        self.load_inner(task, priority, Box::new(load), Box::new(done));
+        self.load_any(
+            task,
+            priority,
+            Box::new(move |app| load(app).map(|value| Box::new(value) as Box<dyn Any + Send>)),
+            Box::new(move |result| {
+                done(result.and_then(|value| {
+                    value
+                        .downcast::<T>()
+                        .map(|value| *value)
+                        .map_err(|_| RequestError::InvalidResponse("加载结果类型不匹配".into()))
+                }))
+            }),
+        );
     }
 
-    fn load_inner<T: Send + 'static>(
+    fn load_any(
         self,
         task: Task,
         priority: Priority,
-        load: Load<T>,
-        done: Box<dyn FnOnce(Result<T, RequestError>)>,
+        load: Load,
+        done: Box<dyn FnOnce(LoadResult)>,
     ) {
         let client = self.client.get();
         task.start(async move {
