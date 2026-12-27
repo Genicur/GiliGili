@@ -6,7 +6,7 @@ use crate::{
     },
     picker::{Choice, Picker},
 };
-use app_core::space::relations::{FollowGroup, GroupId};
+use app_core::space::relations::{FollowGroup, GroupId, ReportContent, ReportReason};
 use mobile_client::creator::{self, BatchSummary, Query, Shelf};
 use std::{collections::BTreeSet, num::NonZeroU64};
 use ui_nsh_widgets::relations::{
@@ -26,6 +26,7 @@ enum GroupsLoad {
 #[derive(Clone, Copy)]
 pub(super) struct Follows {
     values: Signal<BTreeSet<NonZeroU64>>,
+    specials: Signal<BTreeSet<NonZeroU64>>,
     busy: Signal<Option<NonZeroU64>>,
     request: Task,
     groups_owner: Stored<Option<NonZeroU64>>,
@@ -43,7 +44,7 @@ pub(super) fn batch_actions_for_shelf(shelf: Shelf) -> Vec<RelationBatchAction> 
             RelationBatchAction::AssignGroups,
             RelationBatchAction::Unfollow,
         ],
-        Shelf::Fans => vec![RelationBatchAction::RemoveFan],
+        Shelf::Fans | Shelf::MutualFans => vec![RelationBatchAction::RemoveFan],
         Shelf::Blacklist => vec![RelationBatchAction::Unblock],
         _ => Vec::new(),
     }
@@ -77,6 +78,7 @@ impl Follows {
     pub(super) fn new() -> Self {
         Self {
             values: signal(Default::default()),
+            specials: signal(Default::default()),
             busy: signal(None),
             request: Task::new(),
             groups_owner: stored(None),
@@ -87,6 +89,34 @@ impl Follows {
             batch_running: signal(None),
             batch_banner: signal(None),
         }
+    }
+
+    pub(super) fn is_following(self, uid: NonZeroU64) -> bool {
+        self.values.with_untracked(|set| set.contains(&uid))
+    }
+
+    pub(super) fn is_special(self, uid: NonZeroU64) -> bool {
+        self.specials.with_untracked(|set| set.contains(&uid))
+    }
+
+    fn card_special(b: Browser, uid: NonZeroU64) -> Option<bool> {
+        b.rows.with(|r| {
+            r.items
+                .iter()
+                .find(|card| card.owner_id == Some(uid))
+                .map(|card| card.badge.as_deref() == Some("特别关注"))
+        })
+    }
+
+    fn card_name(b: Browser, uid: NonZeroU64) -> String {
+        b.rows
+            .with(|r| {
+                r.items
+                    .iter()
+                    .find(|card| card.owner_id == Some(uid))
+                    .map(|card| card.title.clone())
+            })
+            .unwrap_or_else(|| b.creator.title(uid))
     }
 
     pub(super) fn clear_management(self) {
@@ -322,6 +352,19 @@ impl Follows {
                         GroupsLoad::Failed(message) => error = Some(message),
                         GroupsLoad::Idle => {}
                     }
+                } else if shelf.is_fans() {
+                    chips.push(FollowGroupChip {
+                        id: None,
+                        label: "全部粉丝".into(),
+                        count: None,
+                        active: shelf == Shelf::Fans,
+                    });
+                    chips.push(FollowGroupChip {
+                        id: Some(1),
+                        label: "互相关注".into(),
+                        count: None,
+                        active: shelf == Shelf::MutualFans,
+                    });
                 }
                 group_filter_bar(
                     ctx,
@@ -333,9 +376,17 @@ impl Follows {
                     busy,
                     move |group_id| {
                         b.shell.note_touch_input();
-                        let next_shelf = match group_id {
-                            Some(id) => Shelf::FollowingGroup(id),
-                            None => Shelf::Following,
+                        let next_shelf = if shelf.is_fans() {
+                            if group_id.is_some() {
+                                Shelf::MutualFans
+                            } else {
+                                Shelf::Fans
+                            }
+                        } else {
+                            match group_id {
+                                Some(id) => Shelf::FollowingGroup(id),
+                                None => Shelf::Following,
+                            }
                         };
                         if next_shelf != shelf {
                             b.go(Browse::Creator(Query::mine(uid, next_shelf)));
@@ -1028,10 +1079,41 @@ impl Follows {
                 scope.replace(Some(key));
                 checked.replace(0);
                 self.values.set(Default::default());
+                self.specials.set(Default::default());
             }
             self.request.cancel();
             let Some(owner) = uid else { return };
             if self.busy.get().is_some() || b.detail.is_open() {
+                return;
+            }
+            if let Browse::Creator(q) = &route
+                && !q.mine
+                && q.at.uid != owner
+            {
+                let target = q.at.uid;
+                b.shell.load(
+                    self.request,
+                    Priority::Background,
+                    move |app| creator::relationship(app, owner, target),
+                    move |result| {
+                        if let Ok(rel) = result {
+                            self.values.update(|known| {
+                                if rel.follows() {
+                                    known.insert(target);
+                                } else {
+                                    known.remove(&target);
+                                }
+                            });
+                            self.specials.update(|known| {
+                                if rel.special {
+                                    known.insert(target);
+                                } else {
+                                    known.remove(&target);
+                                }
+                            });
+                        }
+                    },
+                );
                 return;
             }
             let end = if matches!(route, Browse::Search(_)) {
@@ -1039,8 +1121,7 @@ impl Follows {
             } else {
                 0
             };
-            let targets = match route {
-                Browse::Creator(q) if !q.mine => vec![q.at.uid],
+            let targets: Vec<NonZeroU64> = match route {
                 Browse::Search(q)
                     if b.shell.policy_untracked().is_tablet()
                         && matches!(
@@ -1238,6 +1319,11 @@ impl Follows {
                                 values.remove(&uid);
                             }
                         });
+                        if !status.following {
+                            self.specials.update(|set| {
+                                set.remove(&uid);
+                            });
+                        }
                         b.following.clear();
                         if b.route.with_untracked(social::timeline) {
                             b.following.load(b.shell, true);
@@ -1252,6 +1338,382 @@ impl Follows {
                 }
             })
         });
+    }
+
+    pub(super) fn toggle_special(self, b: Browser, uid: NonZeroU64) {
+        let Some(actor) = b.main_uid() else {
+            b.sheet
+                .set(Some(Sheet::AccountFor(app_core::accounts::Purpose::Main)));
+            return;
+        };
+        if self.busy.get_untracked().is_some() {
+            return;
+        }
+        let current = Self::card_special(b, uid).unwrap_or_else(|| self.is_special(uid));
+        let next = !current;
+        let epoch = b.shell.identity_epoch.get_untracked();
+        self.busy.set(Some(uid));
+        let client = b.shell.client.get();
+        Owner::detached().run(|| {
+            spawn(async move {
+                let result = client
+                    .write(move |app| creator::set_special_follow(app, actor, uid, next))
+                    .await;
+                if b.shell.identity_epoch.try_get() != Some(epoch)
+                    || self.busy.try_get() != Some(Some(uid))
+                {
+                    return;
+                }
+                self.busy.set(None);
+                match result {
+                    Ok(()) => {
+                        self.specials.update(|set| {
+                            if next {
+                                set.insert(uid);
+                            } else {
+                                set.remove(&uid);
+                            }
+                        });
+                        let removed_from_special_group = b.route.with_untracked(|route| {
+                            matches!(
+                                route,
+                                Browse::Creator(q)
+                                    if q.mine
+                                        && q.at.shelf == Shelf::FollowingGroup(GroupId::SPECIAL.0)
+                                        && !next
+                            )
+                        });
+                        if removed_from_special_group {
+                            b.remove_relation_cards(&BTreeSet::from([uid]));
+                        } else {
+                            b.rows.with(|rows| {
+                                for card in &mut rows.items {
+                                    if card.owner_id == Some(uid) {
+                                        let mut updated = (**card).clone();
+                                        updated.badge = next.then(|| "特别关注".to_owned());
+                                        *card = Rc::new(updated);
+                                    }
+                                }
+                            });
+                            b.revision.update(|r| *r += 1);
+                        }
+                        self.load_groups(b, actor, true);
+                        b.notify(if next {
+                            "已设为特别关注"
+                        } else {
+                            "已取消特别关注"
+                        });
+                    }
+                    Err(error) => b.notify(describe(&error)),
+                }
+            });
+        });
+    }
+
+    pub(super) fn user_menu(self, b: Browser, uid: NonZeroU64, shelf: Shelf) -> View {
+        #[derive(Clone, Copy)]
+        enum UserAction {
+            ToggleSpecial,
+            Unfollow,
+            RemoveFan,
+            Chat,
+            Report,
+        }
+        let name = Self::card_name(b, uid);
+        let special = Self::card_special(b, uid).unwrap_or_else(|| self.is_special(uid));
+        let mut entries = Vec::new();
+        let mut actions = Vec::new();
+        if shelf.is_following() {
+            entries.push(Choice::new(
+                if special {
+                    "取消特别关注"
+                } else {
+                    "设为特别关注"
+                },
+                "",
+                special,
+            ));
+            actions.push(UserAction::ToggleSpecial);
+            entries.push(Choice::new("取消关注", "", false));
+            actions.push(UserAction::Unfollow);
+        } else if shelf.is_fans() {
+            entries.push(Choice::new("移除粉丝", "", false));
+            actions.push(UserAction::RemoveFan);
+        }
+        if b.shell.secure_storage && b.main_uid() != Some(uid) {
+            entries.push(Choice::new("发私信", "", false));
+            actions.push(UserAction::Chat);
+            entries.push(Choice::new("举报用户", "", false));
+            actions.push(UserAction::Report);
+        }
+        let picker = Picker::for_shell(b.shell);
+        picker.set(name, entries, None);
+        let actions = stored(actions);
+        let close = move || b.sheet.set(None);
+        let choose = move |index| {
+            let Some(action) = actions.with(|list| list.get(index).copied()) else {
+                close();
+                return;
+            };
+            match action {
+                UserAction::ToggleSpecial => {
+                    close();
+                    self.toggle_special(b, uid);
+                }
+                UserAction::Unfollow => b.sheet.set(Some(Sheet::Unfollow(uid))),
+                UserAction::RemoveFan => b.sheet.set(Some(Sheet::RemoveFan(uid))),
+                UserAction::Chat => b.sheet.set(Some(Sheet::Chat(uid))),
+                UserAction::Report => b.sheet.set(Some(Sheet::ReportUser(uid))),
+            }
+        };
+        on_back_press(move || {
+            close();
+            true
+        });
+        on_host_event("giligili.key", move |event| {
+            if let Some(key) = event.as_str() {
+                picker.key(key, close, choose);
+            }
+        });
+        picker.view(close, choose)
+    }
+
+    pub(super) fn confirm_remove_fan(self, b: Browser, uid: NonZeroU64) -> View {
+        let name = Self::card_name(b, uid);
+        let picker = Picker::for_shell(b.shell);
+        picker.set(
+            format!("确认移除粉丝「{name}」？"),
+            vec![
+                Choice::new("取消", "", false),
+                Choice::new("移除粉丝", "对方将不再关注你", false),
+            ],
+            Some(0),
+        );
+        let close = move || b.sheet.set(None);
+        let choose = move |i| {
+            close();
+            if i == 1 {
+                self.remove_fan_now(b, uid);
+            }
+        };
+        on_back_press(move || {
+            close();
+            true
+        });
+        on_host_event("giligili.key", move |event| {
+            if let Some(key) = event.as_str() {
+                picker.key(key, close, choose);
+            }
+        });
+        picker.view(close, choose)
+    }
+
+    fn remove_fan_now(self, b: Browser, uid: NonZeroU64) {
+        let Some(actor) = b.main_uid() else {
+            return;
+        };
+        if self.busy.get_untracked().is_some() {
+            return;
+        }
+        let epoch = b.shell.identity_epoch.get_untracked();
+        self.busy.set(Some(uid));
+        let client = b.shell.client.get();
+        Owner::detached().run(|| {
+            spawn(async move {
+                let result = client
+                    .write(move |app| creator::remove_fan(app, actor, uid))
+                    .await;
+                if b.shell.identity_epoch.try_get() != Some(epoch)
+                    || self.busy.try_get() != Some(Some(uid))
+                {
+                    return;
+                }
+                self.busy.set(None);
+                match result {
+                    Ok(()) => {
+                        if b.route.with_untracked(
+                            |r| matches!(r, Browse::Creator(q) if q.mine && q.at.shelf.is_fans()),
+                        ) {
+                            b.remove_relation_cards(&BTreeSet::from([uid]));
+                        }
+                        b.space.load(b, actor, true);
+                        b.notify("已移除粉丝");
+                    }
+                    Err(error) => b.notify(describe(&error)),
+                }
+            });
+        });
+    }
+
+    pub(super) fn report_user_sheet(self, b: Browser, uid: NonZeroU64) -> View {
+        let ctx = b.shell.ui_ctx;
+        let selected_content = signal(BTreeSet::<ReportContent>::new());
+        let selected_reason = signal(None::<ReportReason>);
+        let busy = signal(false);
+        let error = signal(String::new());
+        let close = dismiss_sheet(b, busy);
+        let name = Self::card_name(b, uid);
+
+        let submit = move || {
+            let Some(actor) = b.main_uid() else {
+                b.sheet
+                    .set(Some(Sheet::AccountFor(app_core::accounts::Purpose::Main)));
+                return;
+            };
+            let content = selected_content.get_untracked();
+            if content.is_empty() {
+                error.set("请至少选择一项违规内容。".into());
+                return;
+            }
+            if busy.get_untracked() {
+                return;
+            }
+            let reason = selected_reason.get_untracked();
+            busy.set(true);
+            error.set(String::new());
+            let client = b.shell.client.get();
+            let epoch = b.shell.identity_epoch.get_untracked();
+            let owner = Owner::current();
+            Owner::detached().run(|| {
+                spawn(async move {
+                    let result = client
+                        .write(move |app| creator::report_user(app, actor, uid, content, reason))
+                        .await;
+                    if b.shell.identity_epoch.try_get() != Some(epoch) {
+                        return;
+                    }
+                    if owner.is_live() {
+                        busy.set(false);
+                    }
+                    match result {
+                        Ok(()) => {
+                            b.sheet.set(None);
+                            b.notify("举报已提交");
+                        }
+                        Err(err) if owner.is_live() => error.set(describe(&err)),
+                        Err(err) => b.notify(describe(&err)),
+                    }
+                });
+            });
+        };
+
+        let body =
+            view()
+                .w_full()
+                .p(px(16.))
+                .gap(px(12.))
+                .child(label(
+                    format!("举报对象：{name} (UID {uid})"),
+                    13.,
+                    tokens::MUTED,
+                ))
+                .child(label("违规内容（至少选一项）", 13., tokens::INK))
+                .child(controls::grouped_surface(
+                    ctx,
+                    view()
+                        .w_full()
+                        .children(ReportContent::ALL.into_iter().enumerate().map(
+                            |(index, item)| {
+                                let checked =
+                                    move || selected_content.with(|set| set.contains(&item));
+                                view()
+                                    .test_id(&format!("report-user-content-{index}"))
+                                    .w_full()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(10.))
+                                    .px(px(12.))
+                                    .py(px(10.))
+                                    .border_b_1()
+                                    .border_color(tokens::hairline)
+                                    .role(AccessibilityRole::Button)
+                                    .label(item.label())
+                                    .accessibility_state(move || selection(checked()))
+                                    .on_press(move || {
+                                        error.set(String::new());
+                                        selected_content.update(|set| {
+                                            if !set.remove(&item) {
+                                                set.insert(item);
+                                            }
+                                        });
+                                    })
+                                    .child(dynamic(move || selection_badge(checked())))
+                                    .child(
+                                        text(item.label())
+                                            .flex_1()
+                                            .text_size(px(14.))
+                                            .text_color(tokens::INK),
+                                    )
+                            },
+                        )),
+                ))
+                .child(label("违规原因（选填）", 13., tokens::INK))
+                .child(
+                    view().w_full().flex_row().flex_wrap().gap(px(6.)).children(
+                        ReportReason::ALL
+                            .into_iter()
+                            .enumerate()
+                            .map(|(index, item)| {
+                                let active = move || selected_reason.get() == Some(item);
+                                controls::pill_button(
+                                    ctx,
+                                    None,
+                                    item.label(),
+                                    || false,
+                                    active,
+                                    move || {
+                                        selected_reason.update(|current| {
+                                            *current = if *current == Some(item) {
+                                                None
+                                            } else {
+                                                Some(item)
+                                            };
+                                        });
+                                    },
+                                )
+                                .test_id(&format!("report-user-reason-{index}"))
+                            }),
+                    ),
+                )
+                .child(when(
+                    move || !error.with(String::is_empty),
+                    move || {
+                        text(move || error.get())
+                            .test_id("report-user-error")
+                            .text_size(px(13.))
+                            .text_color(tokens::status::DANGER)
+                    },
+                ))
+                .child(
+                    view()
+                        .flex_row()
+                        .justify_end()
+                        .gap(px(8.))
+                        .child(
+                            controls::pill_button(ctx, None, "取消", || false, || false, close)
+                                .test_id("report-user-cancel"),
+                        )
+                        .child(
+                            controls::button(
+                                ctx,
+                                None,
+                                "提交举报",
+                                ButtonVariant::Destructive,
+                                || false,
+                                || false,
+                                move || !busy.get() && selected_content.with(|set| !set.is_empty()),
+                                submit,
+                            )
+                            .test_id("report-user-submit"),
+                        ),
+                );
+
+        adaptive_sheet(
+            ctx,
+            SheetConfig::new("report-user-sheet", "举报用户"),
+            close,
+            scroll().flex_1().child(body),
+        )
     }
 }
 
@@ -1373,8 +1835,25 @@ mod tests {
                     Sheet::RelationBatchConfirm(uid, action) => {
                         Some(untracked(|| b.follows.confirm_batch_sheet(b, uid, action)))
                     }
+                    Sheet::RemoveFan(uid) => {
+                        Some(untracked(|| b.follows.confirm_remove_fan(b, uid)))
+                    }
+                    Sheet::ReportUser(uid) => {
+                        Some(untracked(|| b.follows.report_user_sheet(b, uid)))
+                    }
                     _ => None,
                 }))
+                .child({
+                    on_host_event("test.open_report", move |_| {
+                        b.sheet
+                            .set(Some(Sheet::ReportUser(NonZeroU64::new(101).unwrap())));
+                    });
+                    on_host_event("test.open_remove_fan", move |_| {
+                        b.sheet
+                            .set(Some(Sheet::RemoveFan(NonZeroU64::new(101).unwrap())));
+                    });
+                    view()
+                })
         })
     }
 
@@ -1384,7 +1863,7 @@ mod tests {
         let root = windowed_root::<RelationsPage>()
             .app_id("io.github.giligili.relations")
             .capabilities_json(
-                r#"{"host":["giligili.environment","giligili.getEnvironment","giligili.key","giligili.codecs","test.partial_batch","test.switch_shelf"]}"#,
+                r#"{"host":["giligili.environment","giligili.getEnvironment","giligili.key","giligili.codecs","test.partial_batch","test.switch_shelf","test.open_report","test.open_remove_fan"]}"#,
             );
         let mut cfg = EngineConfig::new(root);
         cfg.environment.os = Os::Android;
@@ -1494,9 +1973,32 @@ mod tests {
         ui.press("id:relation-batch-done")?;
 
         ui.send_host_event("test.switch_shelf", json!("fans"))?;
+        ui.wait_for("text:互相关注")?;
+        assert!(ui.shows("全部粉丝") && ui.shows("互相关注"));
         ui.press("id:relation-batch-toggle")?;
         ui.wait_for("id:relation-batch-remove-fan")?;
         ui.press("id:relation-batch-done")?;
+
+        ui.send_host_event("test.open_remove_fan", json!(null))?;
+        ui.wait_for("text:确认移除粉丝「测试UP一」？")?;
+        ui.send_host_event("giligili.key", json!("back"))?;
+
+        ui.send_host_event("test.open_report", json!(null))?;
+        ui.wait_for("id:report-user-sheet")?;
+        assert!(
+            ui.screen()
+                .accessibility_state("id:report-user-submit")?
+                .disabled
+        );
+        ui.press("id:report-user-content-0")?;
+        assert!(
+            !ui.screen()
+                .accessibility_state("id:report-user-submit")?
+                .disabled
+        );
+        ui.press("id:report-user-reason-0")?;
+        ui.press("id:report-user-cancel")?;
+        assert!(ui.screen().id("id:report-user-sheet").is_err());
 
         ui.send_host_event("test.switch_shelf", json!("blacklist"))?;
         ui.press("id:relation-batch-toggle")?;

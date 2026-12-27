@@ -1,10 +1,12 @@
 //! Topics work without a saved account. Personal feeds and the followed
 //! author list are offered only on a host with protected account storage.
 mod large_screen;
+pub(in crate::features) mod modals;
 use std::num::NonZeroU64;
 use ui_model::navigation::FeedTab;
 
-use mobile_client::social::{self, Filter, Heading, Link, Order, Query, Stream};
+use app_core::dynamics::{DynamicAction, DynamicId, Reservation, Topic, TopicAction};
+use mobile_client::social::{self, Filter, Heading, Link, Order, PostPreview, Query, Stream};
 use nsh_core::ResizeMode;
 
 use super::*;
@@ -198,13 +200,36 @@ pub(super) fn tile(
                 .min_w_0()
                 .gap(px(3.))
                 .child(
-                    text(title)
-                        .text_color(tokens::INK)
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_size(move || {
-                            px(TypeScale::for_distance(ctx.get().distance).card_title)
-                        })
-                        .number_of_lines(2),
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(6.))
+                        .min_w_0()
+                        .child(
+                            text(title)
+                                .text_color(tokens::INK)
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_size(move || {
+                                    px(TypeScale::for_distance(ctx.get().distance).card_title)
+                                })
+                                .number_of_lines(2)
+                                .flex_shrink(1.)
+                                .min_w_0(),
+                        )
+                        .child(dynamic(move || {
+                            let badge = read()?.badge.clone()?;
+                            Some(
+                                view()
+                                    .flex_none()
+                                    .px(px(6.))
+                                    .py(px(2.))
+                                    .rounded(px(tokens::radius::SM))
+                                    .bg(tokens::ACCENT.rgba().opacity(0.16))
+                                    .child(
+                                        text(badge).text_size(px(11.)).text_color(tokens::ACCENT),
+                                    ),
+                            )
+                        })),
                 )
                 .child(when(person, move || {
                     text(move || read().map_or_else(String::new, |c| c.owner.clone()))
@@ -221,6 +246,9 @@ pub(super) struct Header {
     id: Stored<Option<NonZeroU64>>,
     data: Signal<Option<Rc<Heading>>>,
     request: Task,
+    modal: Signal<Option<modals::DynamicModal>>,
+    topic_busy: Signal<bool>,
+    card_busy: Signal<Option<DynamicId>>,
 }
 
 impl Header {
@@ -229,6 +257,9 @@ impl Header {
             id: stored(None),
             data: signal_with(None, SignalEquals::Never),
             request: Task::new(),
+            modal: signal_with(None, SignalEquals::Never),
+            topic_busy: signal(false),
+            card_busy: signal(None),
         }
     }
 
@@ -236,6 +267,310 @@ impl Header {
         self.request.cancel();
         self.id.replace(None);
         self.data.set(None);
+        self.modal.set(None);
+        self.topic_busy.set(false);
+        self.card_busy.set(None);
+    }
+
+    pub(super) fn open_modal(self, b: Browser, modal: modals::DynamicModal) {
+        self.modal.set(Some(modal));
+        b.sheet.set(Some(Sheet::Social));
+    }
+
+    pub(super) fn open_compose(self, b: Browser, topic: Option<Topic>) {
+        if !b.shell.secure_storage {
+            b.notify("登录主账号后可发布动态");
+            return;
+        }
+        self.open_modal(
+            b,
+            modals::DynamicModal::Compose {
+                edit: None,
+                initial_topic: topic,
+            },
+        );
+    }
+
+    pub(super) fn compose_button(self, b: Browser) -> View {
+        let ctx = b.shell.ui_ctx;
+        crate::kit::controls::sized_icon_button(
+            ctx,
+            EDIT,
+            "发布动态",
+            40.,
+            || false,
+            || false,
+            move || {
+                b.shell.note_touch_input();
+                self.open_compose(b, None);
+            },
+        )
+        .test_id("social-compose")
+    }
+
+    pub(super) fn toggle_topic_action(self, b: Browser, action: TopicAction) {
+        let Some(current) = self.data.get_untracked() else {
+            return;
+        };
+        if !current.signed_in || !b.shell.secure_storage {
+            b.notify("登录主账号后可操作话题");
+            return;
+        }
+        if self.topic_busy.get_untracked() {
+            return;
+        }
+        let id = current.id;
+        self.topic_busy.set(true);
+        let client = b.shell.client.get();
+        let epoch = b.shell.identity_epoch.get_untracked();
+        spawn(async move {
+            let result = client
+                .write(move |app| social::topic_action(app, id, action))
+                .await;
+            if self.topic_busy.try_get().is_none()
+                || b.shell.identity_epoch.try_get() != Some(epoch)
+            {
+                return;
+            }
+            self.topic_busy.set(false);
+            match result {
+                Ok(()) => {
+                    if self.id.get() == Some(id)
+                        && let Some(prev) = self.data.get_untracked()
+                    {
+                        let mut next = (*prev).clone();
+                        match action {
+                            TopicAction::Like(liked) if next.liked != liked => {
+                                next.liked = liked;
+                                next.likes = if liked {
+                                    next.likes.saturating_add(1)
+                                } else {
+                                    next.likes.saturating_sub(1)
+                                };
+                            }
+                            TopicAction::Favorite(favorite) => {
+                                next.favorite = favorite;
+                            }
+                            _ => {}
+                        }
+                        self.data.set(Some(Rc::new(next)));
+                    }
+                    b.notify(match action {
+                        TopicAction::Like(true) => "已点赞话题",
+                        TopicAction::Like(false) => "已取消话题点赞",
+                        TopicAction::Favorite(true) => "已收藏话题",
+                        TopicAction::Favorite(false) => "已取消收藏话题",
+                    });
+                }
+                Err(error) => b.notify(modals::dynamic_error(&error)),
+            }
+        });
+    }
+
+    pub(super) fn report_topic(self, b: Browser) {
+        let Some(data) = self.data.get_untracked() else {
+            return;
+        };
+        let url = social::topic_report_url(data.id, &data.title);
+        spawn(async move {
+            if !open_url(url.to_string()).await {
+                b.notify("无法打开话题举报页");
+            }
+        });
+    }
+
+    pub(super) fn topic_actions_row(self, b: Browser) -> View {
+        let ctx = b.shell.ui_ctx;
+        view().w_full().child(dynamic(move || {
+            let data = self.data.get()?;
+            let liked = data.liked;
+            let favorite = data.favorite;
+            let likes = data.likes;
+            let topic_tag = Topic {
+                id: data.id,
+                name: data.title.clone(),
+            };
+            Some(
+                view()
+                    .test_id("topic-actions")
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(tokens::space::XS))
+                    .pb(px(6.))
+                    .child(
+                        crate::kit::controls::pill_button(
+                            ctx,
+                            Some(THUMB),
+                            format!("{} {}", if liked { "已赞" } else { "点赞" }, number(likes)),
+                            || false,
+                            move || liked,
+                            move || {
+                                b.shell.note_touch_input();
+                                self.toggle_topic_action(b, TopicAction::Like(!liked));
+                            },
+                        )
+                        .test_id("topic-like"),
+                    )
+                    .child(
+                        crate::kit::controls::pill_button(
+                            ctx,
+                            Some(STAR),
+                            if favorite {
+                                "已收藏"
+                            } else {
+                                "收藏话题"
+                            },
+                            || false,
+                            move || favorite,
+                            move || {
+                                b.shell.note_touch_input();
+                                self.toggle_topic_action(b, TopicAction::Favorite(!favorite));
+                            },
+                        )
+                        .test_id("topic-favorite"),
+                    )
+                    .child(b.shell.secure_storage.then(move || {
+                        let tag = topic_tag.clone();
+                        crate::kit::controls::pill_button(
+                            ctx,
+                            Some(EDIT),
+                            "发布动态",
+                            || false,
+                            || false,
+                            move || {
+                                b.shell.note_touch_input();
+                                self.open_compose(b, Some(tag.clone()));
+                            },
+                        )
+                        .test_id("topic-compose")
+                    }))
+                    .child(
+                        crate::kit::controls::pill_button(
+                            ctx,
+                            Some(SHIELD),
+                            "举报话题",
+                            || false,
+                            || false,
+                            move || {
+                                b.shell.note_touch_input();
+                                self.report_topic(b);
+                            },
+                        )
+                        .test_id("topic-report"),
+                    ),
+            )
+        }))
+    }
+
+    pub(super) fn like_post(self, b: Browser, id: DynamicId, liked: bool) {
+        if !b.shell.secure_storage {
+            b.notify("登录主账号后可点赞动态");
+            return;
+        }
+        if self.card_busy.get_untracked() == Some(id) {
+            return;
+        }
+        self.card_busy.set(Some(id));
+        let client = b.shell.client.get();
+        let epoch = b.shell.identity_epoch.get_untracked();
+        spawn(async move {
+            let result = client
+                .write(move |app| social::action(app, id, DynamicAction::Like(liked)))
+                .await;
+            if self.card_busy.try_get().is_none() || b.shell.identity_epoch.try_get() != Some(epoch)
+            {
+                return;
+            }
+            self.card_busy.set(None);
+            match result {
+                Ok(()) => {
+                    update_row_post(b, id, |post| {
+                        if post.stats.liked != liked {
+                            post.stats.liked = liked;
+                            post.stats.likes = if liked {
+                                post.stats.likes.saturating_add(1)
+                            } else {
+                                post.stats.likes.saturating_sub(1)
+                            };
+                        }
+                    });
+                }
+                Err(error) => b.notify(modals::dynamic_error(&error)),
+            }
+        });
+    }
+
+    pub(super) fn pin_post(self, b: Browser, id: DynamicId, pinned: bool) {
+        if self.card_busy.get_untracked() == Some(id) {
+            return;
+        }
+        self.card_busy.set(Some(id));
+        let client = b.shell.client.get();
+        let epoch = b.shell.identity_epoch.get_untracked();
+        spawn(async move {
+            let result = client
+                .write(move |app| social::action(app, id, DynamicAction::Pin(pinned)))
+                .await;
+            if self.card_busy.try_get().is_none() || b.shell.identity_epoch.try_get() != Some(epoch)
+            {
+                return;
+            }
+            self.card_busy.set(None);
+            match result {
+                Ok(()) => {
+                    update_row_post(b, id, |post| post.pinned = pinned);
+                    b.notify(if pinned {
+                        "已置顶动态"
+                    } else {
+                        "已取消置顶"
+                    });
+                    b.fetch(Load::Refresh);
+                }
+                Err(error) => b.notify(modals::dynamic_error(&error)),
+            }
+        });
+    }
+
+    pub(super) fn toggle_reservation(
+        self,
+        b: Browser,
+        post_id: DynamicId,
+        reservation: Reservation,
+    ) {
+        if !b.shell.secure_storage {
+            b.notify("登录主账号后可预约直播");
+            return;
+        }
+        if self.card_busy.get_untracked() == Some(post_id) {
+            return;
+        }
+        let res_id = reservation.id;
+        self.card_busy.set(Some(post_id));
+        let client = b.shell.client.get();
+        let epoch = b.shell.identity_epoch.get_untracked();
+        spawn(async move {
+            let result = client
+                .write(move |app| social::toggle_reservation(app, post_id, &reservation))
+                .await;
+            if self.card_busy.try_get().is_none() || b.shell.identity_epoch.try_get() != Some(epoch)
+            {
+                return;
+            }
+            self.card_busy.set(None);
+            match result {
+                Ok(update) => {
+                    update_row_reservation(b, res_id, &update);
+                    b.notify("已更新直播预约状态");
+                }
+                Err(error) => b.notify(modals::dynamic_error(&error)),
+            }
+        });
+    }
+
+    pub(super) fn is_card_busy(self, id: DynamicId) -> bool {
+        self.card_busy.get() == Some(id)
     }
 
     pub(super) fn load(self, shell: Shell, query: &Query, refresh: bool) {
@@ -296,16 +631,25 @@ impl Header {
             .child(when(
                 move || self.data.with(Option::is_some),
                 move || {
-                    text(subtitle)
-                        .text_size(move || px(TypeScale::for_distance(ctx.get().distance).meta))
-                        .text_color(tokens::MUTED)
-                        .number_of_lines(1)
-                        .pl(move || px(b.left_inset() + tokens::space::LG))
-                        .pr(move || px(ctx.get().overscan_padding().right + tokens::space::LG))
-                        .mt(px(5.))
-                        .mb(px(6.))
-                        .text_center()
-                        .test_id("topic-description")
+                    view()
+                        .w_full()
+                        .child(
+                            text(subtitle)
+                                .text_size(move || {
+                                    px(TypeScale::for_distance(ctx.get().distance).meta)
+                                })
+                                .text_color(tokens::MUTED)
+                                .number_of_lines(2)
+                                .pl(move || px(b.left_inset() + tokens::space::LG))
+                                .pr(move || {
+                                    px(ctx.get().overscan_padding().right + tokens::space::LG)
+                                })
+                                .mt(px(5.))
+                                .mb(px(6.))
+                                .text_center()
+                                .test_id("topic-description"),
+                        )
+                        .child(self.topic_actions_row(b))
                 },
             ))
             .child(dynamic(move || {
@@ -539,7 +883,10 @@ pub(super) fn activate(b: Browser, index: usize) {
             b.view_social(Stream::Timeline(filter).into(), Focus::Filter(index))
         }
         Action::Sort(sort) => b.sort_topic(q, sort, index),
-        Action::More => b.sheet.set(Some(Sheet::Social)),
+        Action::More => {
+            b.social.modal.set(None);
+            b.sheet.set(Some(Sheet::Social));
+        }
     }
 }
 
@@ -658,6 +1005,20 @@ impl Browser {
 }
 
 pub(super) fn more(b: Browser) -> View {
+    if let Some(modal) = b.social.modal.get_untracked() {
+        let cb = modals::DynamicCallbacks {
+            on_close: Rc::new(move || {
+                b.social.modal.set(None);
+                b.sheet.set(None);
+            }),
+            on_feedback: Rc::new(move |message| b.notify(message)),
+            on_open_target: Rc::new(move |target| b.open(target)),
+            on_published: Rc::new(move || b.fetch(Load::Refresh)),
+            on_edited: Rc::new(move |_| b.fetch(Load::Refresh)),
+            on_deleted: Rc::new(move |id| remove_row_post(b, id)),
+        };
+        return modals::render_modal(b.shell, modal, cb);
+    }
     let Some(q) = b.route.with_untracked(|route| match route {
         Browse::Social(query) => Some(query.clone()),
         _ => None,
@@ -689,6 +1050,19 @@ pub(super) fn more(b: Browser) -> View {
 }
 
 pub(super) fn post_menu(b: Browser, index: usize) -> View {
+    #[derive(Clone, Copy)]
+    enum Entry {
+        Open,
+        Reactions,
+        Repost,
+        ExportImage,
+        Edit,
+        Pin(bool),
+        Delete,
+        Report,
+        Author,
+        Copy,
+    }
     let close = move || b.sheet.set(None);
     let Some(post) = b
         .rows
@@ -697,28 +1071,237 @@ pub(super) fn post_menu(b: Browser, index: usize) -> View {
         return view();
     };
     let picker = Picker::for_shell(b.shell);
-    let mut choices = vec![Choice::new("查看动态", "", false)];
-    let author = post.author.as_ref().map(|p| p.id);
+    let mut choices = Vec::new();
+    let mut entries = Vec::new();
+    let mut push = |entry: Entry, label: &str| {
+        choices.push(Choice::new(label, "", false));
+        entries.push(entry);
+    };
+    let dynamic_id = post.source.dynamic_id();
+    let author = post.author.clone();
+    push(Entry::Open, "查看动态");
+    if dynamic_id.is_some() {
+        push(Entry::Reactions, "赞转名单");
+        if b.shell.secure_storage {
+            push(Entry::Repost, "转发动态");
+        }
+        if post.post.is_some() {
+            push(Entry::ExportImage, "保存动态长图");
+        }
+        if post.owned && b.shell.secure_storage {
+            if post.post.is_some() {
+                push(Entry::Edit, "编辑动态");
+            }
+            push(
+                Entry::Pin(!post.pinned),
+                if post.pinned {
+                    "取消置顶"
+                } else {
+                    "置顶动态"
+                },
+            );
+            push(Entry::Delete, "删除动态");
+        } else if author.is_some() && b.shell.secure_storage {
+            push(Entry::Report, "举报动态");
+        }
+    }
     if author.is_some() {
-        choices.push(Choice::new("作者主页", "", false));
+        push(Entry::Author, "作者主页");
     }
     if b.shell.clipboard {
-        choices.push(Choice::new("复制链接", "", false));
+        push(Entry::Copy, "复制链接");
     }
     picker.set("动态", choices, None);
-    let source = post.source;
+    let entries = stored(entries);
+    let post = stored(post);
     menu(b.shell, picker, close, move |i| {
-        close();
-        if i == 0 {
-            b.show(index);
-        } else if i == 1
-            && let Some(uid) = author
-        {
-            b.open(Target::Creator(uid.into()));
-        } else if b.shell.clipboard {
-            b.copy(source.url().to_string());
+        let Some(entry) = entries.with(|list| list.get(i).copied()) else {
+            close();
+            return;
+        };
+        let snapshot = post.get();
+        let source = snapshot.source;
+        let id = source.dynamic_id();
+        match entry {
+            Entry::Open => {
+                close();
+                b.show(index);
+            }
+            Entry::Reactions => {
+                if let Some(id) = id {
+                    b.social.open_modal(
+                        b,
+                        modals::DynamicModal::Reactions {
+                            id,
+                            initial: social::ReactionKind::Likes,
+                        },
+                    );
+                } else {
+                    close();
+                }
+            }
+            Entry::Repost => {
+                if let Some(id) = id {
+                    let author_name = snapshot
+                        .author
+                        .as_ref()
+                        .map(|p| p.name.clone())
+                        .unwrap_or_default();
+                    let snippet = if !snapshot.title.is_empty() {
+                        snapshot.title.clone()
+                    } else {
+                        snapshot.text.clone()
+                    };
+                    b.social.open_modal(
+                        b,
+                        modals::DynamicModal::Repost {
+                            id,
+                            author: author_name,
+                            snippet,
+                        },
+                    );
+                } else {
+                    close();
+                }
+            }
+            Entry::ExportImage => {
+                close();
+                if let Some(raw) = snapshot.post.clone() {
+                    modals::export_long_image(b.shell, raw, move |msg| b.notify(msg));
+                }
+            }
+            Entry::Edit => {
+                if let (Some(id), Some(raw)) = (id, snapshot.post.clone()) {
+                    b.social.open_modal(
+                        b,
+                        modals::DynamicModal::Compose {
+                            edit: Some((id, raw)),
+                            initial_topic: None,
+                        },
+                    );
+                } else {
+                    close();
+                }
+            }
+            Entry::Pin(pinned) => {
+                close();
+                if let Some(id) = id {
+                    b.social.pin_post(b, id, pinned);
+                }
+            }
+            Entry::Delete => {
+                if let Some(id) = id {
+                    b.social
+                        .open_modal(b, modals::DynamicModal::DeleteConfirm { id });
+                } else {
+                    close();
+                }
+            }
+            Entry::Report => {
+                if let (Some(id), Some(person)) = (id, snapshot.author.as_ref()) {
+                    b.social.open_modal(
+                        b,
+                        modals::DynamicModal::Report {
+                            id,
+                            author: person.id,
+                            author_name: person.name.clone(),
+                        },
+                    );
+                } else {
+                    close();
+                }
+            }
+            Entry::Author => {
+                close();
+                if let Some(person) = &snapshot.author {
+                    b.open(Target::Creator(person.id.into()));
+                }
+            }
+            Entry::Copy => {
+                close();
+                if b.shell.clipboard {
+                    b.copy(source.url().to_string());
+                }
+            }
         }
     })
+}
+
+fn update_row_post(b: Browser, id: DynamicId, update: impl Fn(&mut PostPreview)) {
+    let mut changed = false;
+    b.rows.with(|rows| {
+        for item in &mut rows.items {
+            if item.post.as_ref().and_then(|p| p.source.dynamic_id()) == Some(id) {
+                let mut card = (**item).clone();
+                if let Some(prev) = &card.post {
+                    let mut next = (**prev).clone();
+                    update(&mut next);
+                    card.post = Some(std::sync::Arc::new(next));
+                    *item = Rc::new(card);
+                    changed = true;
+                }
+            }
+        }
+    });
+    if changed {
+        b.revision.update(|r| *r = r.wrapping_add(1));
+    }
+}
+
+fn update_row_reservation(
+    b: Browser,
+    reservation_id: NonZeroU64,
+    update: &app_core::dynamics::ReservationUpdate,
+) {
+    fn patch_preview(
+        preview: &mut PostPreview,
+        reservation_id: NonZeroU64,
+        update: &app_core::dynamics::ReservationUpdate,
+    ) -> bool {
+        let mut changed = false;
+        if let Some(res) = preview.reservation.as_mut()
+            && res.id == reservation_id
+        {
+            social::apply_reservation_update(res, update);
+            changed = true;
+        }
+        if let Some(orig) = preview.original.as_deref_mut() {
+            changed |= patch_preview(orig, reservation_id, update);
+        }
+        changed
+    }
+    let mut changed = false;
+    b.rows.with(|rows| {
+        for item in &mut rows.items {
+            if let Some(prev) = &item.post {
+                let mut next = (**prev).clone();
+                if patch_preview(&mut next, reservation_id, update) {
+                    let mut card = (**item).clone();
+                    card.post = Some(std::sync::Arc::new(next));
+                    *item = Rc::new(card);
+                    changed = true;
+                }
+            }
+        }
+    });
+    if changed {
+        b.revision.update(|r| *r = r.wrapping_add(1));
+    }
+}
+
+fn remove_row_post(b: Browser, id: DynamicId) {
+    let before = b.rows.with(|rows| rows.items.len());
+    let key = mobile_client::article::Source::post(id).key();
+    let after = b.rows.with(|rows| {
+        rows.items
+            .retain(|item| item.post.as_ref().and_then(|p| p.source.dynamic_id()) != Some(id));
+        rows.keys.remove(&key);
+        rows.items.len()
+    });
+    if after != before {
+        b.count.set(after);
+        b.revision.update(|r| *r = r.wrapping_add(1));
+    }
 }
 
 fn menu(

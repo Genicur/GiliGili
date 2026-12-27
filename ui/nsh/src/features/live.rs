@@ -366,6 +366,7 @@ pub(super) enum LiveOverlay {
     Medals,
     MessageActions,
     ReportDanmaku,
+    ShareDm,
     MoreTools,
     Menu {
         kind: LiveMenuKind,
@@ -383,6 +384,7 @@ impl LiveOverlay {
             | Self::Medals
             | Self::MessageActions
             | Self::ReportDanmaku
+            | Self::ShareDm
             | Self::MoreTools
             | Self::Menu { .. } => true,
         }
@@ -399,6 +401,7 @@ impl LiveOverlay {
             | Self::Medals
             | Self::MessageActions
             | Self::ReportDanmaku
+            | Self::ShareDm
             | Self::MoreTools
             | Self::Menu { .. } => true,
         }
@@ -415,6 +418,7 @@ impl LiveOverlay {
             | Self::Medals
             | Self::MessageActions
             | Self::ReportDanmaku
+            | Self::ShareDm
             | Self::MoreTools
             | Self::Menu { .. } => true,
         }
@@ -431,7 +435,8 @@ impl LiveOverlay {
             | Self::Shields
             | Self::Medals
             | Self::MessageActions
-            | Self::ReportDanmaku => false,
+            | Self::ReportDanmaku
+            | Self::ShareDm => false,
         }
     }
 
@@ -446,7 +451,8 @@ impl LiveOverlay {
             | Self::Shields
             | Self::Medals
             | Self::MessageActions
-            | Self::ReportDanmaku => false,
+            | Self::ReportDanmaku
+            | Self::ShareDm => false,
         }
     }
 
@@ -461,6 +467,7 @@ impl LiveOverlay {
             | Self::Medals
             | Self::MessageActions
             | Self::ReportDanmaku
+            | Self::ShareDm
             | Self::MoreTools
             | Self::Menu { .. } => false,
         }
@@ -476,6 +483,7 @@ impl LiveOverlay {
             | Self::Medals
             | Self::MessageActions
             | Self::ReportDanmaku
+            | Self::ShareDm
             | Self::MoreTools
             | Self::Menu { .. } => false,
         }
@@ -492,6 +500,7 @@ impl LiveOverlay {
             | Self::Medals
             | Self::MessageActions
             | Self::ReportDanmaku
+            | Self::ShareDm
             | Self::Menu { .. } => false,
         }
     }
@@ -923,6 +932,7 @@ impl Room {
             | LiveOverlay::Medals
             | LiveOverlay::MessageActions
             | LiveOverlay::ReportDanmaku
+            | LiveOverlay::ShareDm
             | LiveOverlay::MoreTools
             | LiveOverlay::Menu { .. } => {}
         }
@@ -954,7 +964,8 @@ impl Room {
             LiveOverlay::Shields
             | LiveOverlay::Medals
             | LiveOverlay::MessageActions
-            | LiveOverlay::ReportDanmaku => {
+            | LiveOverlay::ReportDanmaku
+            | LiveOverlay::ShareDm => {
                 self.hide.cancel();
                 self.levels.clear();
             }
@@ -1139,6 +1150,7 @@ impl Room {
             | LiveOverlay::Medals
             | LiveOverlay::MessageActions
             | LiveOverlay::ReportDanmaku
+            | LiveOverlay::ShareDm
             | LiveOverlay::Menu { .. } => {}
         }
         self.levels.clear();
@@ -1960,7 +1972,8 @@ impl Room {
             LiveOverlay::Statistics
             | LiveOverlay::Shields
             | LiveOverlay::Medals
-            | LiveOverlay::MessageActions => {
+            | LiveOverlay::MessageActions
+            | LiveOverlay::ShareDm => {
                 self.set_overlay(LiveOverlay::None);
                 self.reveal();
             }
@@ -2146,6 +2159,11 @@ impl Room {
             }
             LiveOverlay::ReportDanmaku => {
                 self.chat.interactions.key_report(self, key);
+            }
+            LiveOverlay::ShareDm => {
+                if key == "back" {
+                    self.back();
+                }
             }
             LiveOverlay::MoreTools => {
                 let entries = self.more_entries.get_untracked();
@@ -2927,6 +2945,28 @@ impl Room {
                             ),
                             LiveOverlay::ReportDanmaku => {
                                 Some(self.chat.interactions.report_sheet(self).into_element())
+                            }
+                            LiveOverlay::ShareDm => {
+                                let id = self.room.get_untracked();
+                                let card = app_core::messages::ShareCard {
+                                    title: self.title.get_untracked(),
+                                    description: self.info.get_untracked(),
+                                    cover: None,
+                                    url: format!("https://live.bilibili.com/{id}"),
+                                    source: app_core::messages::ShareSource::Live,
+                                };
+                                Some(
+                                    crate::features::feed::notifications::share_modal(
+                                        self.shell,
+                                        card,
+                                        move || {
+                                            self.set_overlay(LiveOverlay::None);
+                                            self.reveal();
+                                        },
+                                        move |msg| self.notify(msg.to_owned()),
+                                    )
+                                    .into_element(),
+                                )
                             }
                             LiveOverlay::SleepTimer => Some(
                                 self.sleep_menu

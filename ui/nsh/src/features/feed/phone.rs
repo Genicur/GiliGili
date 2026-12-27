@@ -93,6 +93,10 @@ impl Browser {
                                 },
                             ))
                             .child(when(
+                                move || route.with(relations::Follows::relation_route).is_some(),
+                                move || view().px(px(12.)).child(b.follows.toolbar(b)),
+                            ))
+                            .child(when(
                                 move || {
                                     route.with(|r| {
                                         matches!(r, Browse::Social(_)) && social::topic(r)
@@ -184,6 +188,10 @@ impl Browser {
                     .items_center()
                     .h(px(48.))
                     .child(self.phone_tabs(social))
+                    .child(when(
+                        move || social && self.shell.secure_storage,
+                        move || self.social.compose_button(self),
+                    ))
                     .child(crate::kit::search::search_trigger(
                         ctx,
                         move || self.focused(Focus::Tool(SEARCH_TOOL)),

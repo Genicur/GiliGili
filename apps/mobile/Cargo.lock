@@ -2397,6 +2397,7 @@ dependencies = [
  "app-core",
  "async-channel",
  "chrono",
+ "cosmic-text",
  "danmaku-core",
  "futures-executor",
  "image",

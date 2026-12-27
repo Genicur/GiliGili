@@ -22,6 +22,7 @@ import io.github.giligili.VideoCodecs;
 import io.github.giligili.ListeningService;
 import io.github.giligili.WindowRotation;
 import io.github.giligili.CredentialStore;
+import io.github.giligili.MediaExport;
 import io.github.giligili.PlayerPictureInPicture;
 import java.io.File;
 import java.util.HashMap;
@@ -88,13 +89,17 @@ public final class MainActivity extends Activity {
         setContentView(app);
         // The engine fixes the local media roots before mounting the Rust UI.
         prepareStorage(getFilesDir().getAbsolutePath(), getCacheDir().getAbsolutePath());
-        if (state == null) receive(getIntent());
+        if (state == null) {
+            app.handleNotificationIntent(getIntent());
+            receive(getIntent());
+        }
         app.runRustApp("nsh");
         if (launchTiming != null) launchTiming.started();
     }
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        if (app != null) app.handleNotificationIntent(intent);
         receive(intent);
     }
 
@@ -195,6 +200,7 @@ public final class MainActivity extends Activity {
         app.handle("giligili.exportSettings", (value, reply) -> documents.create(this, value, reply));
         app.handle("giligili.scanQr", (ignored, reply) -> qrScan.start(this, reply));
         app.handle("giligili.voiceSearch", (value, reply) -> voiceSearch.start(this, value, reply));
+        app.handle("giligili.saveMedia", (value, reply) -> MediaExport.save(getApplication(), value, reply::resolve));
         app.handle("giligili.codecs", (ignored, reply) -> {
             Thread t = new Thread(() -> reply.resolve(VideoCodecs.discover()), "giligili-codecs");
             t.start();

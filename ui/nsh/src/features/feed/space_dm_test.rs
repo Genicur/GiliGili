@@ -720,6 +720,7 @@ fn PublicSpaceDmHarness() -> impl IntoElement {
                         Sheet::Chat(uid) => view().absolute().inset_0().child(notifications::page(
                             b,
                             Some(uid),
+                            None,
                             close,
                         )),
                         _ => view(),

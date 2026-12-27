@@ -116,7 +116,8 @@ impl Discussion {
             card = card
                 .action(CardAction::Like, number(row.likes), row.vote == Vote::Like)
                 .action(CardAction::Dislike, "", row.vote == Vote::Dislike)
-                .action(CardAction::Reply, "回复", false);
+                .action(CardAction::Reply, "回复", false)
+                .action(CardAction::More, "", false);
         } else {
             card.meta.push_str(&format!(" · {} 赞", number(row.likes)));
         }
@@ -129,13 +130,21 @@ impl Discussion {
             CardAction::Reply => Some(Interaction::Reply),
             _ => None,
         };
+        let menu_row = row.clone();
         card.render(
             ctx,
             move || !self.in_replies() && focused(index),
             move |kind| interaction(kind).is_some_and(|kind| action_focus(index, kind)),
             move |kind| {
                 self.shell.note_touch_input();
-                if let Some((kind, login)) = interaction(kind).zip(login) {
+                if kind == CardAction::More
+                    && let Some(login) = login
+                {
+                    if let Some(sharing) = self.sharing {
+                        sharing.with(|s| (s.focus)(index));
+                    }
+                    self.comment_menu(&menu_row, None, move || press(index), login);
+                } else if let Some((kind, login)) = interaction(kind).zip(login) {
                     self.interact(index, kind, login)
                 } else {
                     press(index)
@@ -195,6 +204,7 @@ impl Discussion {
                 writable.then_some(login),
             )
         })
+        .child(self.modal_layer(login))
     }
 }
 
@@ -313,6 +323,7 @@ mod tests {
             "id:comment-like-0",
             "id:comment-dislike-0",
             "id:comment-reply-0",
+            "id:comment-more-0",
         ] {
             let layout = ui.screen().layout(id)?.ok_or(id)?;
             assert!(!layout.hidden && !layout.clipped, "{id}");

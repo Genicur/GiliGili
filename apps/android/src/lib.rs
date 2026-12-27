@@ -84,9 +84,10 @@ pub extern "system" fn Java_io_github_giligili_QrScannerActivity_decodeImageByte
 
 fn root() -> nsh_core::element::Root {
     let mut capabilities = serde_json::json!({
-        "host": ["giligili.environment", "giligili.getEnvironment", "giligili.homeVisible", "giligili.codecs", "giligili.key", "giligili.keyUp", "giligili.shortcut", "giligili.fullscreen", "giligili.rotate", "giligili.canRotate", "giligili.secure", "giligili.exportSettings", "giligili.clearAppData", "giligili.finish", "giligili.pip", "giligili.pipMode", "giligili.scanQr", "giligili.voiceSearch"],
+        "host": ["giligili.environment", "giligili.getEnvironment", "giligili.homeVisible", "giligili.codecs", "giligili.key", "giligili.keyUp", "giligili.shortcut", "giligili.fullscreen", "giligili.rotate", "giligili.canRotate", "giligili.secure", "giligili.exportSettings", "giligili.clearAppData", "giligili.saveMedia", "giligili.finish", "giligili.pip", "giligili.pipMode", "giligili.scanQr", "giligili.voiceSearch"],
         "picker": true,
         "clipboard": true,
+        "notifications": true,
         "webview": {"hosts": []},
         "openUrl": {"schemes": ["https"]},
         "network": {"hosts": ["hdslb.com", "*.hdslb.com"]}

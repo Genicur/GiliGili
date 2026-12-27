@@ -57,6 +57,7 @@ enum Action {
     Send(Draft, std::num::NonZeroU64, std::num::NonZeroU64),
     Style(Draft, std::num::NonZeroU64, std::num::NonZeroU64),
     Copy(String),
+    ShareDm(app_core::messages::ShareCard),
     Qr,
     Compose,
     DanmakuList,
@@ -93,6 +94,7 @@ pub(in crate::features::detail) struct Panel {
     actions: Stored<Vec<Action>>,
     open: Signal<bool>,
     reviews: Reviews,
+    share_card: Signal<Option<app_core::messages::ShareCard>>,
     own_review: Signal<Option<OwnShortReview>>,
     review_editor: Signal<bool>,
     review_score: Signal<Option<ReviewScore>>,
@@ -130,6 +132,7 @@ impl Panel {
             actions: stored(Vec::new()),
             open: signal(false),
             reviews: Reviews::new(),
+            share_card: signal_with(None, SignalEquals::Never),
             own_review: signal_with(None, SignalEquals::Never),
             review_editor: signal(false),
             review_score: signal(None),
@@ -167,6 +170,7 @@ impl Panel {
                 self.composing.set(false);
                 self.text.set(String::new());
                 self.open.set(false);
+                self.share_card.set(None);
                 self.busy.set(false);
                 self.counts.set([0; 3]);
                 self.tags.set(Vec::new());
@@ -545,11 +549,45 @@ impl Panel {
         true
     }
 
+    fn share_card_for_detail(d: Details, address: &str) -> Option<app_core::messages::ShareCard> {
+        use app_core::messages::{ShareCard, ShareSource};
+        let data = d.data.get();
+        if let Some(series) = data.series()
+            && series.info.kind != app_core::pgc::SeasonKind::Course
+            && let Some(ep) = series.episode(series.active_index())
+        {
+            return Some(ShareCard {
+                title: format!("{} · {}", series.info.title, ep.title),
+                description: series.info.description.clone(),
+                cover: ep.cover.clone().or_else(|| series.info.cover.clone()),
+                url: app_core::pgc::SeasonLink::Episode(ep.id).address(),
+                source: ShareSource::Season(ep.id),
+            });
+        }
+        let aid = data.video.aid?;
+        Some(ShareCard {
+            title: data.video.title.clone(),
+            description: data.video.description.clone(),
+            cover: data.video.cover.clone(),
+            url: address.to_owned(),
+            source: ShareSource::Video(aid),
+        })
+    }
+
     pub(super) fn share(self, d: Details) {
         let Some(address) = d.player.public_address(None) else {
             return d.player.message("当前视频没有可分享的链接");
         };
         let mut rows = vec![];
+        if !d.shell.tv
+            && d.shell.secure_storage
+            && let Some(card) = Self::share_card_for_detail(d, &address)
+        {
+            rows.push((
+                Choice::new("通过私信分享", "", false),
+                Action::ShareDm(card),
+            ));
+        }
         if d.shell.clipboard {
             rows.push((
                 Choice::new("复制链接", "", false),
@@ -1467,6 +1505,7 @@ impl Panel {
                 "举报已提交",
             ),
             Some(Action::Copy(address)) => d.player.copy_address(address, false),
+            Some(Action::ShareDm(card)) => self.share_card.set(Some(card)),
             Some(Action::Qr) => d.player.share_video(),
             Some(Action::React(Button::Share)) => self.share(d),
             Some(Action::React(button)) => self.tap(d, button),
@@ -1603,12 +1642,20 @@ impl Panel {
     pub(in crate::features::detail) fn visible(self) -> bool {
         self.open.get()
             || self.reviews.visible()
+            || self.share_card.get().is_some()
             || self.report.get().is_some()
             || self.login.get()
             || self.composing.get()
             || self.review_editor.get()
     }
     pub(in crate::features::detail) fn key(self, d: Details, key: &str) -> bool {
+        if self.share_card.get_untracked().is_some() {
+            if key == "back" {
+                self.share_card.set(None);
+                dismiss_keyboard();
+            }
+            return true;
+        }
         if self.review_editor.get_untracked() {
             if key == "back" {
                 self.review_editor.set(false);
@@ -1659,6 +1706,17 @@ impl Panel {
                     .test_id("detail-actions-menu")
             }))
             .child(self.reviews.layer(d))
+            .child(dynamic(move || {
+                let card = self.share_card.get()?;
+                Some(untracked(move || {
+                    crate::features::feed::notifications::share_modal(
+                        d.shell,
+                        card,
+                        move || self.share_card.set(None),
+                        move |msg| d.player.message(msg.to_owned()),
+                    )
+                }))
+            }))
             .child(when(self.review_editor, move || {
                 self.review_editor_sheet(d)
             }))
