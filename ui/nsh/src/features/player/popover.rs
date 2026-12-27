@@ -153,6 +153,7 @@ impl Player {
             Menu::Comments(None) if !self.shell.tv => {
                 9 + usize::from(!self.danmaku.get_untracked().enabled())
             }
+            Menu::Speed if !self.shell.tv => self.menu_labels.with(|v| v.len().div_ceil(4).max(1)),
             _ => self.menu_labels.with(|v| v.len()),
         }
     }
@@ -172,7 +173,7 @@ impl Player {
             _ if tv => 352.,
             Menu::Comments(_) => 332.,
             _ if tool == Tool::More => 276.,
-            Menu::Speed => 128.,
+            Menu::Speed => 272.,
             Menu::Sound => 256.,
             Menu::Video | Menu::Audio => 252.,
             _ => 264.,

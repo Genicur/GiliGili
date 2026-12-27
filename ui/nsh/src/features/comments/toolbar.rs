@@ -1,6 +1,5 @@
 use super::*;
 use ui_nsh_widgets::comments::{self as widgets, Tool as Filter};
-pub(super) use widgets::sort_button;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::features) enum Tool {

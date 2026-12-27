@@ -689,9 +689,7 @@ fn browser(shell: Shell) -> Browser {
 pub(crate) fn page(shell: Shell) -> View {
     let b = browser(shell);
     let chrome = b.chrome;
-    if shell.family == UiFamily::LargeScreen {
-        b.mine_state.observe_account(shell);
-    }
+    b.mine_state.observe_account(shell);
     if shell.policy_untracked().is_tablet() {
         b.anime.listen(b);
         b.follows.observe(b);
@@ -2638,6 +2636,7 @@ impl Browser {
             },
         )
         .test_id("videos")
+        .scrollable(move || !self.covered())
         .content_padding_y(move || {
             px(if posts {
                 0.
@@ -2774,38 +2773,27 @@ impl Browser {
                                         Some(("登录后查看动态", "登录主账号"))
                                     }
                                     Browse::Live(mobile_client::live::Browse::Following, _) => {
-                                        Some(("登录后查看关注的直播", "账号与登录"))
+                                        Some(("登录后查看关注的直播", "登录主账号"))
                                     }
                                     _ => None,
                                 })
                             {
-                                use crate::kit::controls::{ButtonVariant, button};
                                 return Notice::SignIn
-                                    .panel(ctx, title, None)
-                                    .child(button(
-                                        ctx,
-                                        None,
-                                        caption,
-                                        ButtonVariant::Primary,
-                                        focused,
-                                        || false,
-                                        || true,
-                                        move || self.empty_action(),
-                                    ))
+                                    .action(ctx, title, caption, focused, move || {
+                                        self.empty_action()
+                                    })
                                     .test_id("library-sign-in")
                                     .into_element();
                             }
-                            let message = self.route.with(|route| match route {
+                            let (message, caption) = self.route.with(|route| match route {
                                 Browse::Library(
                                     mobile_client::library::Query::History { .. },
                                     _,
-                                ) => "请选择用于「观看记录」的账号",
-                                _ => "请登录并选择主账号",
+                                ) => ("请选择用于「观看记录」的账号", "选择账号"),
+                                _ => ("请登录并选择主账号", "登录主账号"),
                             });
                             return Notice::SignIn
-                                .action(ctx, message, "账号管理", focused, move || {
-                                    self.empty_action()
-                                })
+                                .action(ctx, message, caption, focused, move || self.empty_action())
                                 .test_id("library-sign-in")
                                 .into_element();
                         }

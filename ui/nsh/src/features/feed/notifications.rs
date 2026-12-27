@@ -976,26 +976,20 @@ impl Panel {
                         .child(Notice::Error.inline(ctx, message))
                         .child(pill_button(ctx, None, "重试", focused, || false, press)),
                 ),
-                _ if self.has_action() => Some(
-                    view().items_center().py(px(5.)).child(
-                        view()
-                            .border_1()
-                            .border_color(tokens::BORDER)
-                            .rounded(px(18.))
-                            .child(pill_button(
-                                ctx,
-                                None,
-                                if self.page.get().chronological() {
-                                    "更早的消息"
-                                } else {
-                                    "加载更多"
-                                },
-                                focused,
-                                || false,
-                                press,
-                            )),
-                    ),
-                ),
+                _ if self.has_action() => Some(view().items_center().py(px(5.)).child(button(
+                    ctx,
+                    None,
+                    if self.page.get().chronological() {
+                        "更早的消息"
+                    } else {
+                        "加载更多"
+                    },
+                    ButtonVariant::Outlined,
+                    focused,
+                    || false,
+                    || true,
+                    press,
+                ))),
                 _ if !history => Some(view().items_center().py(px(14.)).child(label(
                     "已加载全部",
                     12.,

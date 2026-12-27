@@ -171,7 +171,6 @@ impl State {
     pub(in crate::features::feed) fn observe_account(self, shell: Shell) {
         let account = Task::new();
         let summary = Task::new();
-        let large = shell.family == UiFamily::LargeScreen;
         let last_refresh = stored(self.refresh.get_untracked());
         effect(move || {
             let epoch = shell.identity_epoch.get();
@@ -187,7 +186,7 @@ impl State {
             shell.load(
                 account,
                 Priority::Interactive,
-                move |app| mobile_client::mine::main_account(app, large),
+                move |app| mobile_client::mine::main_account(app, true),
                 move |result| {
                     if !current() {
                         return;
@@ -219,7 +218,7 @@ impl State {
                         }
                         self.user.set(user);
                     }
-                    if large && (account.refresh || forced) {
+                    if account.refresh || forced {
                         shell.load(
                             summary,
                             Priority::Background,
@@ -240,9 +239,6 @@ impl State {
 
     pub(super) fn observe(self, b: Browser) {
         let shell = b.shell;
-        if shell.family == UiFamily::Phone {
-            self.observe_account(shell);
-        }
         let tasks: [Task; 2] = std::array::from_fn(|_| Task::new());
         effect(move || {
             self.refresh.get();

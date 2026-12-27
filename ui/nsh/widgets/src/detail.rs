@@ -36,7 +36,7 @@ pub fn statistics(line: [Option<String>; 3], warning: Option<String>) -> View {
         )
         .child(warning.filter(|s| !s.trim().is_empty()).map(|message| {
             view()
-                .rounded(px(8.))
+                .rounded(px(tokens::radius::XS))
                 .px(px(6.))
                 .py(px(2.))
                 .bg(tokens::ACCENT.rgba().opacity(0.09))
@@ -235,7 +235,7 @@ pub fn metadata(line: impl IntoReactive<SharedString>, warning: Option<String>, 
         )
         .child(warning.filter(|s| !s.trim().is_empty()).map(|message| {
             view()
-                .rounded(px(8.))
+                .rounded(px(tokens::radius::XS))
                 .px(px(6.))
                 .py(px(2.))
                 .bg(tokens::status::WARNING_TINT)
@@ -467,7 +467,7 @@ pub fn tags(names: Vec<String>, s: f32, open: impl Fn(usize) + Copy + 'static) -
             .label(label.clone())
             .focusable(true)
             .focus_visible(|v| v.border(px(1.)).border_color(tokens::FOCUS_RING))
-            .rounded(px(13. * s))
+            .rounded(px(tokens::radius::SM * s))
             .h(px(26. * s))
             .px(px(8. * s))
             .justify_center()

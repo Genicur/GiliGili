@@ -69,12 +69,14 @@ impl Player {
     }
 
     pub(super) fn buffering_message(self) -> impl IntoElement {
+        const WAIT_DELAY: Duration = Duration::from_millis(200);
         let loading = computed(move || {
             self.session.with(|state| match state {
                 SessionState::Idle | SessionState::Failed { .. } => false,
                 SessionState::CheckingResume { .. } | SessionState::Resolving { .. } => true,
                 SessionState::Active { native, .. } => {
                     !native.is_released()
+                        && !native.is_ended()
                         && !native.output_ready()
                         && !matches!(native.state, NativeState::Error { .. })
                 }
@@ -85,8 +87,29 @@ impl Player {
                 s.is_some_and(|s| s.output_ready() && matches!(s.state, NativeState::Buffering))
             })
         });
+        let pending = computed(move || {
+            (loading.get() || buffering.get()) && self.scrub.with(Option::is_none)
+        });
+        let visible = signal(false);
+        let delay = Task::new();
+        cleanup(move || delay.cancel());
+        effect(move || {
+            if pending.get() {
+                if !visible.get_untracked() {
+                    delay.start(async move {
+                        timer(WAIT_DELAY).await;
+                        if pending.get_untracked() {
+                            visible.set(true);
+                        }
+                    });
+                }
+            } else {
+                delay.cancel();
+                visible.set(false);
+            }
+        });
         when(
-            move || (loading.get() || buffering.get()) && self.scrub.with(Option::is_none),
+            move || visible.get() && pending.get(),
             move || {
                 ui_nsh_widgets::player::buffering_message(
                     buffering,
@@ -101,7 +124,7 @@ impl Player {
         self.active_menu().and_then(|menu| self.menu_tool(menu)) == Some(tool)
     }
 
-    fn hud_focused(self, tool: Tool) -> bool {
+    pub(super) fn hud_focused(self, tool: Tool) -> bool {
         self.tool.get() == Some(tool)
             && (self.shell.family == UiFamily::Phone
                 || (self.active_menu().is_none() && !self.more_open()))

@@ -80,9 +80,9 @@ impl VideoTile {
                         .items_center()
                         .gap(px(4.))
                         .px(px(6.))
-                        .rounded(px(12.))
+                        .rounded(px(tokens::radius::XS))
                         .bg(rgb(0x101318).opacity(0.76))
-                        .child(view().size(px(5.)).rounded(px(3.)).bg(rgb(0xff797d)))
+                        .child(view().size(px(5.)).rounded_full().bg(rgb(0xff797d)))
                 } else {
                     base.px(px(5.))
                         .rounded(px(4.))

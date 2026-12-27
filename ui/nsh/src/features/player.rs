@@ -76,6 +76,7 @@ struct RawStatus {
     height: u32,
     pixel_ratio: f32,
     decoder: String,
+    rendered_frames: u64,
     dropped_frames: u64,
     candidate: u32,
     released: bool,
@@ -128,6 +129,7 @@ struct NativeStatus {
     height: u32,
     pixel_ratio: f32,
     decoder: String,
+    rendered_frames: u64,
     dropped_frames: u64,
     candidate: u32,
 }
@@ -180,6 +182,7 @@ impl From<RawStatus> for NativeStatus {
             height: raw.height,
             pixel_ratio: raw.pixel_ratio,
             decoder: raw.decoder,
+            rendered_frames: raw.rendered_frames,
             dropped_frames: raw.dropped_frames,
             candidate: raw.candidate,
         }
@@ -208,13 +211,14 @@ impl NativeStatus {
             height: 0,
             pixel_ratio: 0.,
             decoder: String::new(),
+            rendered_frames: 0,
             dropped_frames: 0,
             candidate: 0,
         }
     }
 
     fn output_ready(&self) -> bool {
-        self.first_frame || self.audio_ready
+        self.first_frame || self.audio_ready || self.rendered_frames > 0
     }
 
     fn is_ready(&self) -> bool {
@@ -1892,6 +1896,16 @@ mod tests {
         });
         assert_eq!(ready_paused.state, NativeState::Paused);
         assert!(ready_paused.is_ready());
+        assert!(!ready_paused.output_ready());
+
+        let painted_early = NativeStatus::from(RawStatus {
+            id: 7,
+            phase: "loading".into(),
+            first_frame: false,
+            rendered_frames: 1,
+            ..RawStatus::default()
+        });
+        assert!(painted_early.output_ready());
 
         let buffering = NativeStatus::from(RawStatus {
             phase: "buffering".into(),

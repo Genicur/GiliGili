@@ -186,6 +186,9 @@ pub fn toolbar_at(
     let right = signal(0.);
     let shift = computed(move || {
         let p = ctx.get();
+        if p.is_phone() {
+            return 0.;
+        }
         let align = tablet || align_content();
         let offset = if align && !tablet { p.rail_width() } else { 0. };
         let minimum = if !p.is_phone() && align {

@@ -311,21 +311,16 @@ impl Header {
                                     px(ctx.get().overscan_padding().right + tokens::space::SM)
                                 })
                                 .gap(px(tokens::space::XS))
-                                .child(tabs.into_iter().enumerate().map(move |(i, tab)| {
-                                    let active = i == current;
-                                    let focus = move || b.focused(Focus::Filter(i));
-                                    ui_nsh_widgets::dynamics::category_tab(
-                                        ctx,
-                                        i,
-                                        tab.label,
-                                        active,
-                                        focus,
-                                        move || {
-                                            b.shell.note_touch_input();
-                                            activate(b, i);
-                                        },
-                                    )
-                                })),
+                                .child(ui_nsh_widgets::dynamics::category_bar(
+                                    ctx,
+                                    tabs.into_iter().map(|tab| tab.label).collect(),
+                                    move || current,
+                                    move |i| b.focused(Focus::Filter(i)),
+                                    move |i| {
+                                        b.shell.note_touch_input();
+                                        activate(b, i);
+                                    },
+                                )),
                         )
                         .when(folded, |v| {
                             v.child(

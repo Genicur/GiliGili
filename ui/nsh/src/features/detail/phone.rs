@@ -90,6 +90,108 @@ impl Details {
         .collect()
     }
 
+    fn section_summary(self, tab: Tab) -> (&'static str, String, String) {
+        let data = self.data.get();
+        match tab {
+            Tab::Collection => {
+                if let Some(c) = data.video.collection.as_ref() {
+                    let total = c.episodes.len();
+                    let progress = match data.collection_index(self.player.part.get()) {
+                        Some(i) => format!("{}/{total}", i + 1),
+                        None if total > 0 => format!("共 {total} 集"),
+                        None => String::new(),
+                    };
+                    ("合集", c.title.clone(), progress)
+                } else {
+                    ("合集", String::new(), String::new())
+                }
+            }
+            Tab::Parts => {
+                if let Some(series) = data.series() {
+                    let active = series.active_index();
+                    let total = series.len();
+                    let title = series
+                        .episode(active)
+                        .map(|ep| ep.title.clone())
+                        .unwrap_or_default();
+                    let progress = if total > 0 {
+                        format!("{}/{total}", active + 1)
+                    } else {
+                        String::new()
+                    };
+                    ("选集", title, progress)
+                } else {
+                    let part = self.player.part.get();
+                    let total = data.video.parts.len();
+                    let title = data
+                        .video
+                        .part(Some(part))
+                        .ok()
+                        .map(|p| p.title.clone())
+                        .unwrap_or_default();
+                    let current = data
+                        .video
+                        .parts
+                        .iter()
+                        .position(|p| p.number == part)
+                        .map_or(part.get() as usize, |i| i + 1);
+                    let progress = if total > 0 {
+                        format!("{current}/{total}")
+                    } else {
+                        String::new()
+                    };
+                    ("选集", title, progress)
+                }
+            }
+            Tab::Seasons => {
+                if let Some(series) = data.series() {
+                    let total = series.info.seasons.len();
+                    let active = series.active_season();
+                    let title = active
+                        .and_then(|i| series.info.seasons.get(i))
+                        .map(|s| s.title.clone())
+                        .unwrap_or_default();
+                    let progress = match active {
+                        Some(i) => format!("{}/{total}", i + 1),
+                        None if total > 0 => format!("共 {total} 季"),
+                        None => String::new(),
+                    };
+                    ("系列", title, progress)
+                } else {
+                    ("系列", String::new(), String::new())
+                }
+            }
+            Tab::Chapters => {
+                let total = self.player.chapter_count();
+                ("章节", format!("共 {total} 个章节"), String::new())
+            }
+            Tab::Queue => {
+                let (cur, total) = self.nav.playlist.queue_position().unwrap_or((0, 0));
+                let title = self
+                    .nav
+                    .playlist
+                    .queue
+                    .with(|q| {
+                        let list = q.as_ref()?.list();
+                        let source = ui_model::playlist::playback_position(
+                            cur,
+                            list.entries().len(),
+                            list.order(),
+                        );
+                        list.entries().get(source).map(|c| c.title().to_owned())
+                    })
+                    .unwrap_or_else(|| "播放列表".to_owned());
+                let progress = if total > 0 {
+                    format!("{}/{total}", cur + 1)
+                } else {
+                    String::new()
+                };
+                ("队列", title, progress)
+            }
+            _ => (tab.label(), String::new(), String::new()),
+        }
+    }
+
     fn overview_items(self, panel: Panel) -> Vec<Item> {
         let mut items = Vec::new();
         if self.author().is_some() {
@@ -223,6 +325,7 @@ impl Details {
         )
         .columns(self.related_columns(false) as u32)
         .test_id("detail-overview-feed")
+        .scrollable(move || !self.modal_open())
         .element_ref(&self.panel)
         .flex_1()
         .estimated_item_size(px(100.))
@@ -365,7 +468,7 @@ impl Details {
                                         let title = if following { "已关注" } else { "关注" };
                                         let base = view()
                                             .test_id("detail-follow")
-                                            .h(px(42.))
+                                            .h(px(44.))
                                             .justify_center()
                                             .role(AccessibilityRole::Button)
                                             .label(title)
@@ -376,7 +479,7 @@ impl Details {
                                             })
                                             .child(
                                                 view()
-                                                    .h(px(29.))
+                                                    .h(px(30.))
                                                     .px(px(12.))
                                                     .rounded(px(tokens::radius::SM))
                                                     .flex_row()
@@ -464,9 +567,9 @@ impl Details {
                         let sections = self.sections();
                         (!sections.is_empty()).then(|| {
                             view()
+                                .test_id("detail-sections")
                                 .w_full()
-                                .flex_row()
-                                .flex_wrap()
+                                .flex_col()
                                 .gap(px(6.))
                                 .pb(px(8.))
                                 .children(sections.into_iter().map(move |tab| {
@@ -478,28 +581,89 @@ impl Details {
                                         Tab::Collection => "detail-collection",
                                         _ => "detail-seasons",
                                     };
-                                    let base = view()
+                                    let (tag, title, progress) = self.section_summary(tab);
+                                    let a11y_label = if title.is_empty() {
+                                        tag.to_owned()
+                                    } else if progress.is_empty() {
+                                        format!("{tag} · {title}")
+                                    } else {
+                                        format!("{tag} · {title} {progress}")
+                                    };
+                                    let focused = move || self.phone_focused(item);
+                                    view()
                                         .test_id(id)
+                                        .w_full()
                                         .h(px(38.))
-                                        .px(px(8.))
+                                        .px(px(12.))
                                         .flex_row()
                                         .items_center()
-                                        .gap(px(5.))
+                                        .gap(px(8.))
+                                        .rounded(px(tokens::radius::SM))
+                                        .border(move || {
+                                            px(if shows_focus(ctx.get(), focused()) {
+                                                focus_border_width(ctx.get())
+                                            } else {
+                                                1.
+                                            })
+                                        })
+                                        .border_color(move || {
+                                            if shows_focus(ctx.get(), focused()) {
+                                                tokens::FOCUS_RING.rgba()
+                                            } else {
+                                                tokens::BORDER.rgba()
+                                            }
+                                        })
+                                        .bg(move || {
+                                            if shows_focus(ctx.get(), focused()) {
+                                                tokens::FOCUS_SURFACE.rgba()
+                                            } else {
+                                                tokens::SURFACE.rgba()
+                                            }
+                                        })
+                                        .hover(|s| s.bg(tokens::HOVER))
+                                        .active(|s| s.opacity(0.76))
                                         .role(AccessibilityRole::Button)
-                                        .label(tab.label())
+                                        .label(a11y_label)
                                         .on_press(move || {
                                             self.shell.note_touch_input();
                                             self.activate_phone(panel, item)
                                         })
-                                        .child(label(tab.label(), 13., tokens::INK))
-                                        .child(icon(CHEVRON_RIGHT, 14., || tokens::MUTED.rgba()));
-                                    focus_chrome(
-                                        base,
-                                        ctx,
-                                        move || self.phone_focused(item),
-                                        || true,
-                                        tokens::radius::SM,
-                                    )
+                                        .children((!title.is_empty()).then(|| {
+                                            text(format!("{tag} ·"))
+                                                .flex_none()
+                                                .text_size(px(12.5))
+                                                .text_color(tokens::MUTED)
+                                                .number_of_lines(1)
+                                        }))
+                                        .child(
+                                            text(if title.is_empty() {
+                                                tag.to_owned()
+                                            } else {
+                                                title
+                                            })
+                                            .flex_1()
+                                            .min_w_0()
+                                            .text_size(px(13.))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(tokens::INK)
+                                            .number_of_lines(1),
+                                        )
+                                        .children((!progress.is_empty()).then(|| {
+                                            view()
+                                                .flex_none()
+                                                .flex_row()
+                                                .items_center()
+                                                .gap(px(4.))
+                                                .child(icon(LIST, 13., || tokens::MUTED.rgba()))
+                                                .child(
+                                                    text(progress)
+                                                        .font_family("monospace")
+                                                        .text_size(px(12.))
+                                                        .text_color(tokens::MUTED)
+                                                        .number_of_lines(1),
+                                                )
+                                        }))
+                                        .child(icon(CHEVRON_RIGHT, 14., || tokens::MUTED.rgba()))
                                 }))
                         })
                     })),
@@ -545,11 +709,10 @@ impl Details {
     }
 
     fn phone_related(self, panel: Panel, at: Position) -> View {
-        let ctx = self.shell.ui_ctx;
         let focused = move || self.shell.keys.get() && self.focus.get() == Focus::Row(at.index());
         VideoRow {
             cover: self.related_cover(move || at.index(), 384),
-            width: computed(move || (ctx.get().safe_width() * 0.37).clamp(105., 158.)),
+            width: computed(move || (self.inline.get().panel().2 * 0.37).clamp(105., 158.)),
         }
         .compact(
             move || at.index(),

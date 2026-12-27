@@ -7,7 +7,7 @@ use ui_nsh_widgets::sheet::{SheetLayout, modal_backdrop, sheet};
 pub(crate) use ui_nsh_widgets::sheet::{back_row, styled_row};
 
 use crate::{
-    policy::{Inset, UiContext, UiFamily},
+    policy::{Inset, UiContext, UiFamily, WindowClass},
     tokens::{self, ControlScale, TypeScale},
 };
 
@@ -72,18 +72,26 @@ fn sheet_layout(
             },
             dim,
         },
-        SheetPresentation::RightDrawer => SheetLayout {
-            presentation,
-            width: drawer_width,
-            height: policy.viewport.height.0,
-            padding: Edges {
-                top: pad.top,
-                right: pad.right,
-                bottom: pad.bottom,
-                left: 0.,
-            },
-            dim,
-        },
+        SheetPresentation::RightDrawer => {
+            let top = pad.top.max(safe.top)
+                + if policy.window == WindowClass::ShortWide && safe.top > 0. {
+                    tokens::space::XS
+                } else {
+                    0.
+                };
+            SheetLayout {
+                presentation,
+                width: drawer_width,
+                height: policy.viewport.height.0,
+                padding: Edges {
+                    top,
+                    right: pad.right,
+                    bottom: pad.bottom,
+                    left: 0.,
+                },
+                dim,
+            }
+        }
     }
 }
 
@@ -122,6 +130,8 @@ pub fn adaptive_sheet(
         };
         let width = if reserved.right > 0. {
             reserved.right
+        } else if policy.family() == UiFamily::Phone && policy.window == WindowClass::ShortWide {
+            policy.phone_landscape_drawer_width()
         } else {
             let width = policy.sheet_drawer_width();
             let width = if config.translucent && !policy.is_tv() {
@@ -206,6 +216,7 @@ pub fn confirmation_dialog(
     .justify_center()
     .child(
         view()
+            .on_press(|| {})
             .w_full()
             .max_w(move || px(if ctx.get().is_tv() { 504. } else { 420. }))
             .p(px(tokens::space::LG))
@@ -313,5 +324,41 @@ mod tests {
             Some(540.),
         );
         assert_eq!(SheetPresentation::from(tv), SheetPresentation::RightDrawer);
+    }
+
+    #[test]
+    fn short_wide_right_drawer_respects_top_safe_area_and_aligns_over_right_pane() {
+        let safe = Inset::new(24., 16., 16., 48.);
+        let phone_l = UiContext::from_metrics(
+            DeviceKind::Handheld,
+            InputMode::Touch,
+            Size {
+                width: px(915.),
+                height: px(412.),
+            },
+            safe,
+            Some(412.),
+        );
+        assert_eq!(phone_l.window, WindowClass::ShortWide);
+        let drawer_w = phone_l.phone_landscape_drawer_width();
+        let player_w = phone_l.phone_landscape_player_width();
+        assert_eq!(915. - drawer_w, safe.left + player_w);
+        assert_eq!(
+            phone_l.playback_panel_insets(),
+            Inset::new(0., drawer_w, 0., 0.)
+        );
+
+        let layout = sheet_layout(
+            phone_l,
+            SheetPresentation::RightDrawer,
+            drawer_w,
+            260.,
+            false,
+        );
+        assert!(layout.padding.top >= safe.top);
+        assert_eq!(layout.padding.top, safe.top + tokens::space::XS);
+        assert_eq!(layout.padding.right, safe.right);
+        assert_eq!(layout.padding.bottom, safe.bottom);
+        assert_eq!(layout.width, drawer_w);
     }
 }

@@ -204,7 +204,7 @@ impl Menu {
         {
             rows.push((
                 Action::WithoutProgress,
-                Choice::new("不记进度播放", "本次不读写本机进度", false),
+                Choice::new("无痕播放", "不记录本次观看进度", false),
             ));
         }
         if self.browser.shell.online_audio {

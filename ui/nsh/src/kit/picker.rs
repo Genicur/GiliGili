@@ -449,7 +449,9 @@ pub(crate) fn filter_dialog(
                                     },
                                 )
                                 .px(px(tokens::space::MD))
-                                .rounded(px(tokens::radius::MD))
+                                .rounded(px(tokens::radius::SM))
+                                .border(move || px(1. / pixel_ratio().max(1.)))
+                                .border_color(tokens::BORDER)
                                 .flex_1()
                                 .bg(tokens::CHROME),
                         )

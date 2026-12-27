@@ -531,7 +531,7 @@ impl Panel {
                             .w_full()
                             .max_w(px(314.))
                             .bg(tokens::POPOVER)
-                            .rounded(px(10.))
+                            .rounded(px(tokens::radius::MD))
                             .border(hairline)
                             .border_color(tokens::hairline_strong)
                             .p(px(10.))
@@ -628,7 +628,7 @@ impl Panel {
                             .bg(tokens::POPOVER)
                             .border(hairline)
                             .border_color(tokens::hairline_strong)
-                            .rounded(px(10.))
+                            .rounded(px(tokens::radius::MD))
                             .p(px(7.))
                             .child(
                                 view()
@@ -671,7 +671,7 @@ impl Panel {
                                     .flex_1()
                                     .h(px(36.))
                                     .px(px(10.))
-                                    .rounded(px(7.))
+                                    .rounded(px(tokens::radius::SM))
                                     .bg(tokens::CHROME)
                                     .border(hairline)
                                     .border_color(move || {

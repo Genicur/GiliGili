@@ -42,8 +42,8 @@ pub mod tabs;
 pub(crate) mod transition;
 
 pub use controls::{
-    action_pill, cover_scrim, divider, grouped_row, grouped_surface, icon_button, inset_divider,
-    pill_button, section_header,
+    FilterItem, FilterStrip, SegmentedControl, SegmentedItem, action_pill, cover_scrim, divider,
+    grouped_row, grouped_surface, icon_button, inset_divider, pill_button, section_header,
 };
 pub use focus::{
     focus_border_width, focus_card_chrome, focus_chrome, focus_ring_only, shows_focus,

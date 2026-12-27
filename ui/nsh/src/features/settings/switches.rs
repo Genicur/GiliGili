@@ -91,7 +91,7 @@ impl Editor {
             .when(self.stacked(), |v| v.w_full().flex_wrap())
             .children(buttons);
         control_row(ctx, None, title, help, row, || false, self.stacked())
-            .px(px(16.))
+            .px(move || px(if ctx.get().is_phone() { 12. } else { 16. }))
             .py(px(5.))
     }
 

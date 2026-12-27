@@ -350,7 +350,7 @@ impl Setting {
             Self::PostWords => "检查标题、正文、附加卡片及转发原文。",
             Self::MentionLimit => "达到所选人数时隐藏评论。",
             Self::Source => "自动模式下，推荐账号有 App 凭据时使用 App 端，否则使用 Web 端。",
-            Self::Search(None) => "选择「本次不记」或「始终不记」时暂停保存，已有记录保留。",
+            Self::Search(None) => "关闭「本机观看和搜索记录」或暂停记录时暂停保存，已有记录保留。",
             Self::Search(Some(SearchHint::Suggestions)) => {
                 "仅在搜索页打开联想后，才会向哔哩哔哩发送输入中的关键词。"
             }
@@ -382,9 +382,7 @@ impl Setting {
             Self::Reset => "保留账号、记录与同步偏好、收藏夹关联和离线下载。",
             Self::WebAddress => "填写完整目录地址。地址和凭据只用于本次操作，离开此页后清除。",
             Self::WebUpload => "上传明文设置和过滤规则，使用独立的移动端备份文件。",
-            Self::Remember => {
-                "「本次不记」只在本次运行有效，「始终不记」在重启后仍生效。已有记录会保留。"
-            }
+            Self::Remember => "关闭后暂停保存本机观看与搜索记录，已有记录保留。",
             Self::SystemControls => {
                 "关闭后不在系统中显示播放状态。主动开启后台音频时仍保留播放通知。"
             }
@@ -772,36 +770,20 @@ impl Setting {
             Self::ClearCache => Link("清理".into()),
             Self::CopyInfo => Link("复制".into()),
             Self::Feedback | Self::Repository => Link("GitHub".into()),
-            Self::Remember => choices(
-                p.history_mode,
-                HistoryMode::ALL.map(|v| (v, v.label())),
-                |p, v| p.history_mode = v,
-            ),
+            Self::Remember => toggle(p.history_mode == HistoryMode::Remember, |p, remember| {
+                p.history_mode = HistoryMode::from(remember);
+            }),
             Self::EndBehavior => choices(p.end_behavior, END_BEHAVIORS, |p, v| p.end_behavior = v),
             Self::Hold => choices(
                 p.hold_rate,
-                p.rates
-                    .iter()
-                    .copied()
-                    .chain([200, 400].into_iter().filter(|r| !p.rates.contains(r)))
-                    .map(HoldRate::Fixed)
-                    .chain([HoldRate::Double])
-                    .map(|v| {
-                        (
-                            v,
-                            match v {
-                                HoldRate::Fixed(rate) => format!("{:.2}×", f64::from(rate) / 100.),
-                                HoldRate::Double => "当前速度的两倍，最高 4×".to_owned(),
-                            },
-                        )
-                    }),
+                HOLD_RATES.map(|rate| (HoldRate::Fixed(rate), format_rate(rate))),
                 |p, v| p.hold_rate = v,
             ),
             Self::Rate => choices(
                 p.rate_percent,
-                p.rates
-                    .iter()
-                    .map(|&v| (v, format!("{:.2}×", f64::from(v) / 100.))),
+                mobile_rates(&p.rates, p.rate_percent)
+                    .into_iter()
+                    .map(|v| (v, format_rate(v))),
                 |p, v| p.rate_percent = v,
             ),
             Self::Rates => Link(format!("{} 档", p.rates.len())),
@@ -842,7 +824,7 @@ impl Setting {
             ),
             Self::PreferredCodec => choices(
                 p.preferred_codec,
-                std::iter::once((None, "跟随设备"))
+                std::iter::once((None, "自动"))
                     .chain(Codec::ALL.iter().map(|&v| (Some(v), v.label()))),
                 |p, v| p.preferred_codec = v,
             ),
@@ -1094,7 +1076,13 @@ impl Editor {
         )
     }
 
-    pub(super) fn range(self, setting: Setting, field: Field, stacked: bool) -> View {
+    pub(super) fn range(
+        self,
+        setting: Setting,
+        field: Field,
+        stacked: bool,
+        compact: bool,
+    ) -> View {
         let Field::Menu { labels, .. } = field else {
             return view();
         };
@@ -1102,6 +1090,7 @@ impl Editor {
             setting.title(),
             labels,
             stacked,
+            compact,
             move || self.shell.preferences.with(|p| setting.field(p).selected()),
             move || self.shell.preferences.with(|p| setting.value(p)),
             move || !self.busy.get(),
@@ -1158,8 +1147,8 @@ impl Editor {
                 view()
                     .flex_row()
                     .items_center()
-                    .rounded(px(9.))
-                    .bg(move || tokens::INK.rgba().opacity(0.045))
+                    .rounded(px(tokens::radius::MD))
+                    .bg(tokens::SEGMENT_TROUGH)
                     .child(step("−", "缩小文字", -1))
                     .child(
                         view().min_w(px(68.)).items_center().child(

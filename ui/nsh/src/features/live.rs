@@ -2403,7 +2403,7 @@ impl Room {
                                 .bg(tokens::player::floating_btn_bg())
                                 .border_1()
                                 .border_color(tokens::hairline_strong)
-                                .rounded_full()
+                                .rounded(px(tokens::radius::MD))
                                 .child(
                                     text(move || message.get())
                                         .text_size(move || {

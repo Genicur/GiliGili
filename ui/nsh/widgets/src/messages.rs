@@ -80,7 +80,7 @@ impl Conversation {
                     )
                     .child((self.unread > 0 && !self.selected).then(|| {
                         view()
-                            .rounded_full()
+                            .rounded(px(radius::XS))
                             .px(px(5.))
                             .py(px(1.))
                             .bg(ACCENT)
@@ -292,7 +292,7 @@ pub fn composer(
                 .min_w(px(58.))
                 .items_center()
                 .justify_center()
-                .rounded(px(7.))
+                .rounded(px(radius::SM))
                 .disabled(move || !ready())
                 .bg(move || if ready() { ACCENT } else { HOVER }.rgba())
                 .on_press(move || {

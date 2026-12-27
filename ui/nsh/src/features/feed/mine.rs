@@ -141,6 +141,7 @@ impl Browser {
         view().test_id("mine-page").w_full().flex_1().child(
             scroll()
                 .test_id("media-library")
+                .scrollable(move || !self.covered())
                 .flex_1()
                 .content_offset(point(px(0.), px(state.offsets.get()[5])))
                 .on_scroll(move |e: &ScrollEvent| {

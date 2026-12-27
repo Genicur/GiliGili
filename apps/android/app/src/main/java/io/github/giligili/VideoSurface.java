@@ -825,6 +825,15 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
                     session.audioReady = session.source.audioOnly();
                     session.clearError();
                 }
+                if (!session.firstFrame && !session.source.audioOnly()
+                        && activeStats != null && activeStats.video.rendered() > 0) {
+                    output.firstFrame();
+                    session.firstFrame = true;
+                    cancelFirstFrame(active);
+                    if (session.firstFrameMs < 0) {
+                        session.firstFrameMs = SystemClock.elapsedRealtime() - session.openedAt;
+                    }
+                }
                 updateSystem(changes.contains(Player.EVENT_POSITION_DISCONTINUITY));
                 stage.setKeepScreenOn(!session.source.audioOnly() && current.isPlaying());
                 if (active.listeningState().isOpen()) {

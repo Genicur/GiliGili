@@ -1113,7 +1113,7 @@ impl Reader {
             Some(Block::Tag(label)) => view().flex_row().child(
                 view()
                     .bg(RAISED)
-                    .rounded_full()
+                    .rounded(px(tokens::radius::SM))
                     .px(px(9.))
                     .py(px(3.))
                     .child(text(label.clone()).text_size(px(12.)).text_color(MUTED)),

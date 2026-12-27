@@ -33,7 +33,8 @@ use app_core::streams::{
 };
 use mobile_client::comments::Control;
 use mobile_client::preferences::{
-    CAPTION_SCALES, CaptionPosition, CardDensity, CardList, HistoryMode, Preferences, SKIP_SECONDS,
+    CAPTION_SCALES, CaptionPosition, CardDensity, CardList, HOLD_RATES, HistoryMode, Preferences,
+    SKIP_SECONDS, format_rate, mobile_rates,
 };
 
 use super::feed::{Browser, PageRail};
@@ -507,7 +508,10 @@ pub(super) fn recording(shell: Shell, close: impl Fn() + Copy + 'static) -> View
         }
     };
     let choose = move |i| {
-        let prefs = Setting::Remember.apply(&shell.preferences.get_untracked(), i);
+        let mut prefs = shell.preferences.get_untracked();
+        if let Some(&mode) = HistoryMode::ALL.get(i) {
+            prefs.history_mode = mode;
+        }
         save_preferences(shell, save, busy, message, prefs, close, || {});
     };
     on_host_event("giligili.key", move |event| {
@@ -671,6 +675,31 @@ pub(super) fn page_for(
         }))
 }
 
+const SWATCH_SEGMENT_EXTRA: f32 = 41.;
+
+fn should_stack_setting(
+    tv: bool,
+    setting: Setting,
+    usable: f32,
+    has_wallpaper: bool,
+    label_w: f32,
+    control_width: f32,
+) -> bool {
+    if tv {
+        return false;
+    }
+    if usable < 296. {
+        return true;
+    }
+    if setting == Setting::Visual(Visual::Wallpaper) {
+        return usable < 460. && has_wallpaper;
+    }
+    if personal::has_swatch(setting) && usable < 460. {
+        return true;
+    }
+    label_w + 10. + control_width > usable
+}
+
 impl Editor {
     fn overlay_delegates_events(self) -> bool {
         self.overlay
@@ -803,6 +832,61 @@ impl Editor {
         !self.shell.tv && self.rail.content_width(self.shell.ui_ctx.get()) < 610.
     }
 
+    fn row_usable_width(self) -> (f32, f32) {
+        let ctx = self.shell.ui_ctx.get();
+        let inner = (self.rail.content_width(ctx) - if self.has_rail() { 124. } else { 0. })
+            .min(SETTINGS_WIDTH + 2. * tokens::space::XXL);
+        let outer_pad = if inner < 540. {
+            24.
+        } else {
+            2. * tokens::space::XXL
+        };
+        let row_pad = if ctx.is_phone() { 24. } else { 32. };
+        (inner, (inner - outer_pad - row_pad).max(0.))
+    }
+
+    fn row_stacked(
+        self,
+        setting: Setting,
+        title: &str,
+        has_help: bool,
+        control_width: f32,
+    ) -> bool {
+        if self.shell.tv {
+            return false;
+        }
+        let ctx = self.shell.ui_ctx.get();
+        let (_, usable) = self.row_usable_width();
+        if usable < 296. {
+            return true;
+        }
+        let scale = font_scale();
+        let body = TypeScale::for_distance(ctx.distance).body * scale;
+        let label_w = measure_text(&format!("400 {body}px sans-serif"), title).0
+            + if has_help { 24. } else { 0. };
+        should_stack_setting(
+            self.shell.tv,
+            setting,
+            usable,
+            self.visuals.get().wallpaper().is_some(),
+            label_w,
+            control_width,
+        )
+    }
+
+    fn segments_intrinsic_width(labels: &[String], swatch: bool) -> f32 {
+        let scale = font_scale();
+        let size = 13. * scale;
+        let per_pad = if labels.len() >= 4 { 14. } else { 18. };
+        let swatch_w = if swatch { SWATCH_SEGMENT_EXTRA } else { 0. };
+        let items: f32 = labels
+            .iter()
+            .map(|l| measure_text(&format!("500 {size}px sans-serif"), l).0 + per_pad + swatch_w)
+            .sum();
+        let gaps = 2. * labels.len().saturating_sub(1) as f32;
+        items + gaps + 6.
+    }
+
     fn settings_group(self, cat: Category) -> View {
         let ctx = self.shell.ui_ctx;
         let input = ctx.get().input;
@@ -922,10 +1006,30 @@ impl Editor {
             let slider = !self.shell.tv && setting.slider() && field.count() > 1;
             let stepper = !self.shell.tv && setting == Setting::FontSize;
             let inline = selector && self.inline_choices(setting) && field.count() <= 4;
-            let stacked = self.stacked()
-                && (slider || stepper || inline || setting == Setting::Visual(Visual::Wallpaper));
+            let (inner_w, _) = self.row_usable_width();
+            let compact_slider = inner_w < 560.;
+            let has_help = matches!(note, kit::controls::RowNote::Help(..));
+            let stacked = if slider {
+                let control_w = if compact_slider { 184. } else { 322. };
+                self.row_stacked(setting, title, has_help, control_w)
+            } else if stepper {
+                let control_w = 162. * font_scale().max(1.);
+                self.row_stacked(setting, title, has_help, control_w)
+            } else if inline {
+                let labels_now = match &field {
+                    Field::Menu { labels, .. } => labels.as_slice(),
+                    _ => &[],
+                };
+                let control_w =
+                    Self::segments_intrinsic_width(labels_now, personal::has_swatch(setting));
+                self.row_stacked(setting, title, has_help, control_w)
+            } else if setting == Setting::Visual(Visual::Wallpaper) {
+                self.row_stacked(setting, title, has_help, 0.)
+            } else {
+                false
+            };
             let mut trailing = if slider {
-                self.range(setting, field, stacked)
+                self.range(setting, field, stacked, compact_slider)
             } else if stepper {
                 self.font_stepper(field.count())
             } else if inline {
@@ -1104,9 +1208,9 @@ impl Editor {
                     | Setting::Visual(Visual::Colors)
                     | Setting::Source
                     | Setting::CaptionPosition
+                    | Setting::Hold
                     | Setting::Skip
                     | Setting::TrackButtons
-                    | Setting::Remember
                     | Setting::ProgressStyle
                     | Setting::PreferredCodec
             )
@@ -1310,7 +1414,7 @@ impl Editor {
     fn adjust(self, setting: Setting) {
         let prefs = self.shell.preferences.get_untracked();
         let field = setting.field(&prefs);
-        if matches!(field, Field::Link(_) | Field::Switch(..)) || setting == Setting::Remember {
+        if matches!(field, Field::Link(_) | Field::Switch(..)) {
             self.activate(setting);
             return;
         }
@@ -1403,11 +1507,59 @@ impl Editor {
             return view();
         };
         let count = labels.len();
-        let labels = stored(labels);
         let dismiss = move || {
             self.shell.note_touch_input();
             self.dismiss_overlay();
         };
+        if !self.shell.tv && setting == Setting::Rate {
+            let grid_rows = count.div_ceil(4).max(1);
+            let grid =
+                view()
+                    .w_full()
+                    .p(px(tokens::space::MD))
+                    .child(kit::controls::speed_chip_grid(
+                        ctx,
+                        "setting-choice",
+                        labels,
+                        move |index| index == selected,
+                        move |index| self.shell.keys.get() && self.choice.get() == index,
+                        move || !self.busy.get(),
+                        move |index| {
+                            self.shell.note_touch_input();
+                            self.choice.set(index);
+                            self.choose_option(setting, index);
+                        },
+                    ));
+            if self.shell.family == UiFamily::LargeScreen
+                && ctx.get_untracked().safe_width() >= 600.
+                && let Some(anchor) = self.anchors.with(|refs| refs.get(setting.id()).copied())
+            {
+                return Popover {
+                    id: "settings-picker",
+                    anchor,
+                    title: setting.title().into(),
+                    back: false,
+                    width: 284.,
+                    rows: grid_rows + 1,
+                }
+                .view(
+                    ctx,
+                    view().test_id("choice-panel").w_full().child(grid),
+                    |_| {},
+                    dismiss,
+                );
+            }
+            let header = choice_header(ctx, setting.title(), dismiss);
+            return choice_panel(
+                ctx,
+                "settings-picker",
+                move || grid_rows + 1,
+                header,
+                grid,
+                dismiss,
+            );
+        }
+        let labels = stored(labels);
 
         let rows = settings::choice_list(
             ctx,
@@ -1478,7 +1630,27 @@ mod tests {
     fn edits_change_only_the_selected_setting_and_keep_discrete_choices_valid() {
         let original = Preferences::default();
         assert!(Setting::Muted.apply(&original, 1).muted);
-        assert_eq!(Setting::Rate.apply(&original, 7).rate_percent, 250);
+        assert_eq!(Setting::Rate.apply(&original, 5).rate_percent, 200);
+        assert_eq!(Setting::Rate.apply(&original, 6).rate_percent, 300);
+        let mut legacy_rate = original.clone();
+        legacy_rate.rate_percent = 250;
+        let Field::Menu {
+            labels: legacy_labels,
+            selected: legacy_selected,
+            ..
+        } = Setting::Rate.field(&legacy_rate)
+        else {
+            panic!("rate field should be a menu");
+        };
+        assert_eq!(legacy_labels[legacy_selected], "2.5×");
+        let Field::Menu {
+            labels: hold_labels,
+            ..
+        } = Setting::Hold.field(&original)
+        else {
+            panic!("hold field should be a menu");
+        };
+        assert_eq!(hold_labels, ["1.5×", "2×", "2.5×", "3×"]);
         assert_eq!(
             Setting::Quality
                 .apply(
@@ -1492,11 +1664,25 @@ mod tests {
                 .quality,
             VideoQualityPreference::Fixed(VideoQuality::P720)
         );
-        let private = Setting::Remember.apply(&original, 1);
+        let private = Setting::Remember.apply(&original, 0);
         assert!(!private.remember());
-        assert_eq!(private.history_mode, HistoryMode::Paused);
+        assert_eq!(private.history_mode, HistoryMode::Disabled);
         assert_eq!(private.quality, original.quality);
         assert_eq!(private.rate_percent, original.rate_percent);
+        let restored = Setting::Remember.apply(&private, 1);
+        assert!(restored.remember());
+        assert_eq!(restored.history_mode, HistoryMode::Remember);
+        let mut paused = original.clone();
+        paused.history_mode = HistoryMode::Paused;
+        assert_eq!(Setting::Remember.field(&paused).selected(), 0);
+        assert_eq!(
+            Setting::Remember.apply(&paused, 1).history_mode,
+            HistoryMode::Remember
+        );
+        assert_eq!(
+            Setting::Remember.apply(&paused, 0).history_mode,
+            HistoryMode::Disabled
+        );
         assert_eq!(Setting::Skip.apply(&original, 99), original);
         for setting in Category::PHONE
             .into_iter()
@@ -1557,5 +1743,51 @@ mod tests {
 
         assert_eq!(route_surface(None, false), SurfaceAction::Base);
         assert_eq!(route_surface(None, true), SurfaceAction::BlockedByBusy);
+    }
+
+    #[test]
+    fn swatch_settings_stack_on_phone_portrait_while_compact_controls_stay_inline() {
+        let usable_411 = 411. - 24. - 24.;
+        assert!(should_stack_setting(
+            false,
+            Setting::DayTheme,
+            usable_411,
+            false,
+            56.,
+            260.
+        ));
+        assert!(should_stack_setting(
+            false,
+            Setting::NightTheme,
+            usable_411,
+            false,
+            56.,
+            280.
+        ));
+        assert!(!should_stack_setting(
+            false,
+            Setting::DayTheme,
+            640.,
+            false,
+            56.,
+            350.
+        ));
+        assert!(!should_stack_setting(
+            false,
+            Setting::ThemeMode,
+            usable_411,
+            false,
+            56.,
+            170.
+        ));
+        assert!(!should_stack_setting(
+            false,
+            Setting::PreferredCodec,
+            usable_411,
+            false,
+            108.,
+            200.
+        ));
+        assert_eq!(SWATCH_SEGMENT_EXTRA, 41.);
     }
 }

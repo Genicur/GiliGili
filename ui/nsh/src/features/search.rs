@@ -568,14 +568,14 @@ impl Search {
                             .min_w_0()
                             .h_full()
                             .pl(px(10.))
-                            .rounded(px(9.))
+                            .rounded(px(tokens::radius::SM))
                             .bg(tokens::CHROME)
-                            .border_1()
+                            .border(move || px(1. / pixel_ratio().max(1.)))
                             .border_color(move || {
                                 if self.active(Item::Field) {
                                     tokens::FOCUS_RING.rgba()
                                 } else {
-                                    tokens::hairline()
+                                    tokens::BORDER.rgba()
                                 }
                             })
                             .child(icon(SEARCH, 17., || tokens::MUTED.rgba()))

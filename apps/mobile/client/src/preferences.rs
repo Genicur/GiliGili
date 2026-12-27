@@ -30,6 +30,32 @@ const VERSION: u64 = 1;
 pub const BUFFER_MIB: [u16; 6] = [8, 16, 32, 64, 96, 128];
 pub const BUFFER_SECONDS: [u16; 11] = [3, 5, 8, 10, 12, 16, 20, 30, 45, 60, 90];
 pub const SKIP_SECONDS: [u16; 4] = [5, 10, 15, 30];
+pub const HOLD_RATES: [u16; 4] = [150, 200, 250, 300];
+pub const MOBILE_SPEED_PRESETS: [u16; 7] = [50, 75, 100, 125, 150, 200, 300];
+
+pub fn format_rate(rate: u16) -> String {
+    if rate.is_multiple_of(100) {
+        format!("{}×", rate / 100)
+    } else if rate.is_multiple_of(10) {
+        format!("{}.{}×", rate / 100, (rate % 100) / 10)
+    } else {
+        format!("{}.{:02}×", rate / 100, rate % 100)
+    }
+}
+
+pub fn mobile_rates(rates: &[u16], active: u16) -> Vec<u16> {
+    let mut list = if rates == DEFAULT_RATES {
+        MOBILE_SPEED_PRESETS.to_vec()
+    } else {
+        rates.to_vec()
+    };
+    if active > 0 && !list.contains(&active) {
+        list.push(active);
+        list.sort_unstable();
+        list.dedup();
+    }
+    list
+}
 pub const CAPTION_SCALES: [u16; 4] = [80, 100, 120, 140];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -401,11 +427,15 @@ impl Preferences {
         if !self.rates.contains(&self.rate_percent) {
             self.rate_percent = Self::default().rate_percent;
         }
-        if let HoldRate::Fixed(rate) = self.hold_rate
-            && !self.rates.contains(&rate)
-            && !matches!(rate, 200 | 400)
-        {
-            self.hold_rate = Self::default().hold_rate;
+        if let HoldRate::Fixed(rate) = self.hold_rate {
+            if rate <= 100 {
+                self.hold_rate = HoldRate::Fixed(200);
+            } else if !HOLD_RATES.contains(&rate)
+                && !self.rates.contains(&rate)
+                && !matches!(rate, 200 | 400)
+            {
+                self.hold_rate = Self::default().hold_rate;
+            }
         }
         if !SKIP_SECONDS.contains(&self.skip_seconds) {
             self.skip_seconds = Self::default().skip_seconds;
@@ -756,7 +786,25 @@ mod tests {
         let saved = options.encode(Value::Null).unwrap();
         assert_eq!(Preferences::decode(saved).unwrap(), options);
         options.hold_rate = HoldRate::Fixed(65000);
-        assert_eq!(options.normalized().held_rate(100), 200);
+        assert_eq!(options.clone().normalized().held_rate(100), 200);
+        for legacy in [50, 75, 100] {
+            let mut migrated = options.clone();
+            migrated.hold_rate = HoldRate::Fixed(legacy);
+            assert_eq!(migrated.normalized().hold_rate, HoldRate::Fixed(200));
+        }
+        assert_eq!(format_rate(50), "0.5×");
+        assert_eq!(format_rate(75), "0.75×");
+        assert_eq!(format_rate(100), "1×");
+        assert_eq!(format_rate(125), "1.25×");
+        assert_eq!(format_rate(150), "1.5×");
+        assert_eq!(format_rate(200), "2×");
+        assert_eq!(format_rate(250), "2.5×");
+        assert_eq!(format_rate(300), "3×");
+        assert_eq!(mobile_rates(DEFAULT_RATES, 100), MOBILE_SPEED_PRESETS);
+        assert_eq!(
+            mobile_rates(DEFAULT_RATES, 250),
+            vec![50, 75, 100, 125, 150, 200, 250, 300]
+        );
     }
     #[test]
     fn older_partial_settings_keep_valid_values_and_default_invalid_fields() {

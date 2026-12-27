@@ -100,13 +100,14 @@ impl Player {
     }
 
     pub(super) fn apply_rate(self, rate: u16) {
+        let formatted = mobile_client::preferences::format_rate(rate);
         let rate = f64::from(rate) / 100.;
         self.speed.set(rate);
         self.command("rate", json!(rate));
         if self.active_menu_untracked() != Some(Menu::Speed)
             || self.popover_tool(Menu::Speed).is_none()
         {
-            self.message(format!("播放速度 · {rate}×"));
+            self.message(format!("播放速度 · {formatted}"));
         }
     }
 }

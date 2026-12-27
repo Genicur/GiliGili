@@ -37,7 +37,7 @@ impl Hit {
             Setting::WifiOnlyDownload => "无线 流量 移动网络 蜂窝 离线下载 WiFi 仅Wi-Fi",
             Setting::LocalHistory => "管理 清空观看记录 历史 续播进度",
             Setting::ClearSearch => "清空搜索历史 删除记录",
-            Setting::Remember => "启动 开启 无痕模式 隐私 本次不记 始终不记",
+            Setting::Remember => "启动 开启 无痕模式 隐私 暂停 不记 本次不记 始终不记",
             Setting::WatchSync => "历史 跨端 云端 续播 记录",
             Setting::More(Detail::Badges) | Setting::Badge(_) => "消息 未读 红点 标记 计数",
             Setting::ManageAccounts => "登录 用途 游客",

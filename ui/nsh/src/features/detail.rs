@@ -570,7 +570,7 @@ impl Details {
                 layout.player_h = layout.player_h.min(layout.h * 0.35);
                 layout.summary_h = layout.h - layout.player_h;
             }
-            if ime && !layout.two_pane {
+            if ime && !layout.two_pane && layout.player_w >= layout.w {
                 layout.player_h = layout
                     .player_h
                     .min((layout.h - layout.summary_h - 164.).max(1.));
@@ -1612,6 +1612,15 @@ impl Details {
         }
     }
 
+    pub(super) fn modal_open(self) -> bool {
+        self.links.visible()
+            || self.workspace.actions().is_some_and(|p| p.visible())
+            || self.locator.visible()
+            || self.player.downloading.get()
+            || self.player.menu_open()
+            || self.player.showing_story()
+    }
+
     fn render(self) -> View {
         let g = self.layout;
         let ctx = self.shell.ui_ctx;
@@ -1623,14 +1632,7 @@ impl Details {
             .child(
                 view()
                     .size_full()
-                    .accessibility_elements_hidden(move || {
-                        self.links.visible()
-                            || self.workspace.actions().is_some_and(|p| p.visible())
-                            || self.locator.visible()
-                            || self.player.downloading.get()
-                            || self.player.menu_open()
-                            || self.player.showing_story()
-                    })
+                    .accessibility_elements_hidden(move || self.modal_open())
                     .child(
                         view()
                             .absolute()
@@ -2139,6 +2141,13 @@ impl Details {
                     0.
                 })
             })
+            .border_l(move || {
+                px(if !g.get().two_pane && g.get().player_w < g.get().w {
+                    1. / pixel_ratio().max(1.)
+                } else {
+                    0.
+                })
+            })
             .border_color(tokens::hairline)
             .left(move || {
                 px(if self.inspector_hidden() {
@@ -2464,6 +2473,7 @@ impl Details {
                     },
                 )
                 .element_ref(&self.panel)
+                .scrollable(move || !self.modal_open())
                 .on_scroll(move |event: &ScrollEvent| {
                     self.scroll.replace(*event);
                 })
@@ -2649,15 +2659,16 @@ impl Details {
             if drawer {
                 self.drawer_list(FullscreenDrawerTab::Related, list)
             } else {
-                list.on_scroll(move |event: &ScrollEvent| {
-                    self.recommendation_offset.replace(event.offset.y.0.max(0.));
-                })
-                .element_ref(if secondary {
-                    &self.recommendations
-                } else {
-                    &self.panel
-                })
-                .on_scroll_drag_start(move |_: &Point<Points>| self.shell.note_touch_input())
+                list.scrollable(move || !self.modal_open())
+                    .on_scroll(move |event: &ScrollEvent| {
+                        self.recommendation_offset.replace(event.offset.y.0.max(0.));
+                    })
+                    .element_ref(if secondary {
+                        &self.recommendations
+                    } else {
+                        &self.panel
+                    })
+                    .on_scroll_drag_start(move |_: &Point<Points>| self.shell.note_touch_input())
             }
             .into_element()
         })
@@ -2745,6 +2756,7 @@ impl Details {
             }))
         })
         .flex_1()
+        .scrollable(move || !self.modal_open())
         .estimated_item_size(move || px(if compact() { PART_HEIGHT } else { 60. }))
         .initial_scroll_index(start)
         .on_scroll(move |event: &ScrollEvent| {
@@ -2875,6 +2887,7 @@ impl Details {
         let size = TypeScale::for_distance(ctx.get_untracked().distance).body;
         scroll()
             .flex_1()
+            .scrollable(move || !self.modal_open())
             .element_ref(&self.panel)
             .on_scroll(move |event: &ScrollEvent| {
                 self.scroll.replace(*event);
@@ -3113,20 +3126,56 @@ mod tests {
         assert!(layout.two_pane && layout.summary_h > 150.);
         assert_eq!((layout.x, layout.y), (92., 73.));
         assert!((layout.player_w / layout.player_h - 16. / 9.).abs() < 0.01);
-        for (width, height) in [(412., 915.), (915., 412.), (985., 600.)] {
-            let ctx = make_ctx(
-                DeviceKind::Handheld,
-                InputMode::Touch,
-                width,
-                height,
-                Inset::ZERO,
-                Some(412.),
-            );
-            let layout = Layout::read(ctx, false, 16. / 9.);
-            assert!(!layout.two_pane);
-            assert_eq!(layout.summary_h, 0.);
-            assert_eq!(layout.player_w, width);
-        }
+        let portrait = make_ctx(
+            DeviceKind::Handheld,
+            InputMode::Touch,
+            412.,
+            915.,
+            Inset::ZERO,
+            Some(412.),
+        );
+        let portrait_layout = Layout::read(portrait, false, 16. / 9.);
+        assert!(!portrait_layout.two_pane);
+        assert_eq!(portrait_layout.summary_h, 0.);
+        assert_eq!(portrait_layout.player_w, 412.);
+        assert_eq!(portrait_layout.panel().1, portrait_layout.player_h);
+
+        let landscape = make_ctx(
+            DeviceKind::Handheld,
+            InputMode::Touch,
+            915.,
+            412.,
+            Inset::new(24., 16., 16., 48.),
+            Some(412.),
+        );
+        let landscape_layout = Layout::read(landscape, false, 16. / 9.);
+        assert!(!landscape_layout.two_pane);
+        assert_eq!(landscape_layout.summary_h, 0.);
+        assert_eq!(landscape_layout.player_h, landscape_layout.h);
+        assert!(landscape_layout.player_w < landscape_layout.w);
+        let (px_left, py_top, pw, ph) = landscape_layout.panel();
+        assert_eq!(px_left, landscape_layout.x + landscape_layout.player_w);
+        assert_eq!(py_top, landscape_layout.y);
+        assert_eq!(pw, landscape_layout.w - landscape_layout.player_w);
+        assert_eq!(ph, landscape_layout.h);
+        let landscape_full = Layout::read(landscape, true, 16. / 9.);
+        assert_eq!(
+            (landscape_full.player_w, landscape_full.player_h),
+            (915., 412.)
+        );
+
+        let wide_phone = make_ctx(
+            DeviceKind::Handheld,
+            InputMode::Touch,
+            985.,
+            600.,
+            Inset::ZERO,
+            Some(412.),
+        );
+        let wide_layout = Layout::read(wide_phone, false, 16. / 9.);
+        assert!(!wide_layout.two_pane);
+        assert_eq!(wide_layout.summary_h, 0.);
+        assert_eq!(wide_layout.player_w, 985.);
     }
 
     #[test]

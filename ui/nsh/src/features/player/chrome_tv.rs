@@ -103,7 +103,7 @@ impl Player {
                         .pointer_events(PointerEvents::None)
                         .child(
                             view()
-                                .rounded_full()
+                                .rounded(px(tokens::radius::MD))
                                 .px(px(tokens::space::XL))
                                 .py(px(tokens::space::SM + 2.))
                                 .bg(tokens::player::floating_btn_bg())
@@ -136,7 +136,7 @@ impl Player {
                         .bottom(px(tokens::space::MD))
                         .px(px(tokens::space::MD))
                         .py(px(tokens::space::XS + 2.))
-                        .rounded_full()
+                        .rounded(px(tokens::radius::SM))
                         .bg(tokens::player::floating_btn_bg())
                         .border_1()
                         .border_color(tokens::hairline_strong)

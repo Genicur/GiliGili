@@ -1,5 +1,5 @@
 use super::*;
-use crate::kit::controls::pill_button;
+use crate::kit::controls::{ButtonVariant, button};
 use mobile_client::social::{self, Link, Query, Stream};
 use ui_nsh_widgets::relations::Author as FollowedAuthor;
 
@@ -184,11 +184,13 @@ pub(super) fn guest(b: Browser) -> View {
                 .items_center()
                 .gap(px(tokens::space::MD))
                 .child(
-                    pill_button(
+                    button(
                         ctx,
                         None,
                         "登录",
+                        ButtonVariant::Primary,
                         move || b.focused(Focus::Card(0)),
+                        || false,
                         || true,
                         move || {
                             b.shell.note_touch_input();
@@ -198,12 +200,14 @@ pub(super) fn guest(b: Browser) -> View {
                     .test_id("social-login"),
                 )
                 .child(
-                    pill_button(
+                    button(
                         ctx,
                         None,
                         "浏览话题",
+                        ButtonVariant::Outlined,
                         move || b.focused(Focus::Topics),
                         || false,
+                        || true,
                         move || {
                             b.shell.note_touch_input();
                             b.search_topics("");

@@ -225,20 +225,27 @@ impl Form {
             )
             .child(field("昵称", "输入昵称", name))
             .child(field("个性签名", "输入个性签名", sign))
-            .child(row("性别").children(Sex::ALL.map(|s| {
-                controls::pill_button(
-                    ctx,
-                    None,
-                    s.label(),
-                    || false,
-                    move || sex.get() == s,
-                    move || {
-                        if !self.busy.get_untracked() {
-                            sex.set(s);
-                        }
-                    },
-                )
-            })))
+            .child(
+                row("性别").child(
+                    controls::SegmentedControl::new().view(
+                        ctx,
+                        Sex::ALL
+                            .into_iter()
+                            .map(|s| controls::SegmentedItem::new(s.label()))
+                            .collect(),
+                        move || Sex::ALL.iter().position(|s| *s == sex.get()),
+                        |_| false,
+                        move || !self.busy.get(),
+                        move |index| {
+                            if let Some(&s) = Sex::ALL.get(index)
+                                && !self.busy.get_untracked()
+                            {
+                                sex.set(s);
+                            }
+                        },
+                    ),
+                ),
+            )
             .child(field("出生日期", "YYYY-MM-DD", date))
             .child(controls::divider())
             .child(self.submit(

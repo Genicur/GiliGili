@@ -132,7 +132,15 @@ impl Player {
             resume_notice: signal(None),
             notice_timer: Task::new(),
             watch: stored(None),
-            rates: stored(prefs.rates.clone()),
+            rates: stored({
+                let active =
+                    options.map_or(prefs.rate_percent, |s| (s.speed * 100.).round() as u16);
+                if shell.tv {
+                    prefs.rates.clone()
+                } else {
+                    mobile_client::preferences::mobile_rates(&prefs.rates, active)
+                }
+            }),
             speed: signal(options.map_or(f64::from(prefs.rate_percent) / 100., |s| s.speed)),
             picture: signal(options.map_or_else(Picture::default, |s| s.picture)),
             source_aspect: signal(media_core::playback::ASPECT_RATIO),
@@ -2131,13 +2139,7 @@ impl Player {
             Menu::Speed => self.rates.with(|rates| {
                 rates
                     .iter()
-                    .map(|&s| {
-                        if !self.shell.tv && s % 10 == 0 {
-                            format!("{:.1}×", f64::from(s) / 100.)
-                        } else {
-                            format!("{}×", f64::from(s) / 100.)
-                        }
-                    })
+                    .map(|&s| mobile_client::preferences::format_rate(s))
                     .collect()
             }),
             Menu::Fit => self.picture_labels(),

@@ -639,10 +639,23 @@ impl UiContext {
         !self.is_phone() && stage_width >= 680.
     }
 
+    pub(crate) fn phone_landscape_player_width(&self) -> f32 {
+        let w = self.content_width();
+        (w * 0.54).round().clamp(260., (w - 240.).max(260.))
+    }
+
+    pub(crate) fn phone_landscape_drawer_width(&self) -> f32 {
+        let pad = self.overscan_padding();
+        (self.content_width() - self.phone_landscape_player_width()).max(240.) + pad.right
+    }
+
     pub(crate) fn playback_panel_insets(&self) -> Inset {
         let w = self.viewport.width.0;
         let h = self.viewport.height.0;
         match self.experience {
+            Experience::Phone if self.window == WindowClass::ShortWide => {
+                Inset::new(0., self.phone_landscape_drawer_width(), 0., 0.)
+            }
             Experience::Phone => Inset::ZERO,
             Experience::Tablet if !self.expanded() => {
                 let video =

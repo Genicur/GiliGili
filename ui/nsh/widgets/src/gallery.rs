@@ -524,7 +524,7 @@ impl Lightbox {
                                             .justify_center()
                                             .self_center()
                                             .px(px(6.))
-                                            .rounded_full()
+                                            .rounded(px(tokens::radius::MD))
                                             .border_1()
                                             .border_color(rgb(0xffffff).opacity(0.22))
                                             .bg(rgb(0x22252a).opacity(0.86))

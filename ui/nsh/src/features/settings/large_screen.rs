@@ -192,6 +192,7 @@ impl Editor {
                 move || {
                     self.rail.content_width(ctx.get()) - if self.has_rail() { 124. } else { 0. }
                 },
+                move || self.overlay.get().is_none(),
                 dynamic(move || match self.category.get() {
                     Category::Detail(page) => Some(self.detail_header(page)),
                     _ => tabs.get().map(|section| self.tabs(section)),

@@ -2,6 +2,7 @@ use nsh_core::prelude::*;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct UiPalette {
+    pub is_dark: bool,
     pub background: Rgba,
     pub chrome: Rgba,
     pub popover: Rgba,
@@ -25,11 +26,15 @@ pub struct UiPalette {
     pub warning: Rgba,
     pub warning_tint: Rgba,
     pub info_tint: Rgba,
+    pub segment_trough: Rgba,
+    pub segment_thumb: Rgba,
+    pub segment_thumb_border: Rgba,
 }
 
 impl Default for UiPalette {
     fn default() -> Self {
         Self {
+            is_dark: true,
             background: rgb(0x202429),
             chrome: rgb(0x191d21),
             popover: rgb(0x292e34),
@@ -53,6 +58,9 @@ impl Default for UiPalette {
             warning: rgb(0xe9bd73),
             warning_tint: rgb(0x392f21),
             info_tint: rgb(0x253644),
+            segment_trough: rgb(0x2c3239),
+            segment_thumb: rgb(0x373c41),
+            segment_thumb_border: rgb(0xffffff).opacity(0.08),
         }
     }
 }
@@ -62,6 +70,13 @@ struct Theme(Memo<UiPalette>);
 
 pub fn provide_palette(palette: Memo<UiPalette>) {
     provide_context(Theme(palette));
+}
+
+pub fn palette_is_dark() -> bool {
+    use_context::<Theme>().map_or_else(
+        || UiPalette::default().is_dark,
+        |theme| theme.0.with(|p| p.is_dark),
+    )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,6 +104,9 @@ pub enum Tone {
     Warning,
     WarningTint,
     InfoTint,
+    SegmentTrough,
+    SegmentThumb,
+    SegmentThumbBorder,
     Fixed(u32),
 }
 
@@ -118,6 +136,9 @@ impl Tone {
             Self::Warning => palette.warning,
             Self::WarningTint => palette.warning_tint,
             Self::InfoTint => palette.info_tint,
+            Self::SegmentTrough => palette.segment_trough,
+            Self::SegmentThumb => palette.segment_thumb,
+            Self::SegmentThumbBorder => palette.segment_thumb_border,
             Self::Fixed(color) => rgb(color),
         }
     }
