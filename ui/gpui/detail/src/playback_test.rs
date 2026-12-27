@@ -67,6 +67,7 @@ pub struct ControlSample {
     pub timeline: gpui_kit::Bounds<gpui_kit::Pixels>,
     pub shown: bool,
     pub holding: bool,
+    pub pending_click: bool,
     pub dragging: bool,
     pub revision: u64,
 }
@@ -84,6 +85,14 @@ impl DetailView {
         self.episode_scroll_handle()
     }
 
+    pub fn sample_fullscreen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.change_fullscreen(super::FullscreenMode::InApp, window, cx);
+    }
+
+    pub fn sampled_hint(&self) -> Option<&str> {
+        self.hint.active_text()
+    }
+
     pub fn sampled_volume(&self) -> (u16, bool) {
         (
             self.player_volume().level,
@@ -96,6 +105,7 @@ impl DetailView {
             timeline: self.slider.read(cx).bounds(),
             shown: self.controls_shown(window),
             holding: self.speed_hold.applied(),
+            pending_click: self.pending_stage_click.is_some(),
             dragging: self
                 .playback
                 .active()

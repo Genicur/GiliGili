@@ -599,6 +599,13 @@ impl Hint {
         self.visible = false;
     }
 
+    pub fn active_text(&self) -> Option<&str> {
+        match &self.content {
+            Some(HintContent::Text(text)) if self.visible => Some(text),
+            _ => None,
+        }
+    }
+
     pub fn active_volume(&self) -> Option<VolumeHint> {
         if !self.visible {
             return None;
