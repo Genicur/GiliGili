@@ -377,6 +377,15 @@ impl Preferences {
         self.hold_rate.resolve(selected).clamp(25, 400)
     }
 
+    pub fn has_custom_buffers(&self) -> bool {
+        self.vod_buffer != Buffer::VOD || self.live_buffer != Buffer::LIVE
+    }
+
+    pub fn reset_buffers(&mut self) {
+        self.vod_buffer = Buffer::VOD;
+        self.live_buffer = Buffer::LIVE;
+    }
+
     pub fn card_width(&self, list: CardList) -> u16 {
         self.card_widths.resolve(self.card_density, list)
     }
@@ -578,7 +587,8 @@ mod tests {
         assert_eq!(defaults.volume_balance, Volume::default().balance);
         assert_eq!(defaults.vod_buffer, Buffer::VOD);
         assert_eq!(defaults.live_buffer, Buffer::LIVE);
-        let stored = Preferences::decode(json!({
+        assert!(!defaults.has_custom_buffers());
+        let mut stored = Preferences::decode(json!({
             "volume_balance": false,
             "vod_buffer": {"mib": 512, "seconds": 30},
             "live_buffer": {"mib": 16, "seconds": 0}
@@ -599,6 +609,15 @@ mod tests {
                 seconds: Buffer::LIVE.seconds
             }
         );
+        assert!(stored.has_custom_buffers());
+        stored.reset_buffers();
+        assert!(!stored.has_custom_buffers());
+        assert_eq!(stored.vod_buffer, Buffer::VOD);
+        assert_eq!(stored.live_buffer, Buffer::LIVE);
+        assert!(!stored.volume_balance);
+        let reloaded = Preferences::decode(stored.encode(Value::Null).unwrap()).unwrap();
+        assert!(!reloaded.has_custom_buffers());
+        assert!(!reloaded.volume_balance);
     }
 
     #[test]

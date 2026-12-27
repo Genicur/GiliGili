@@ -236,8 +236,30 @@ impl Shell {
         source["skipSeconds"] = step.into();
     }
 
-    fn can_tune_playback(self) -> bool {
-        self.playback_tuning && self.policy_untracked().is_tablet()
+    fn can_balance_volume(self) -> bool {
+        playback_tuning_caps(self.playback_tuning, self.tv).0
+    }
+
+    fn can_tune_buffers(self) -> bool {
+        playback_tuning_caps(self.playback_tuning, self.tv).1
+    }
+
+    fn vod_tuning_options(self, source: &mut Value, media: &mobile_client::playback::Source) {
+        self.preferences.with_untracked(|p| {
+            apply_vod_tuning(
+                source,
+                self.can_balance_volume(),
+                self.can_tune_buffers(),
+                media,
+                p,
+            );
+        });
+    }
+
+    fn live_tuning_options(self, source: &mut Value) {
+        self.preferences.with_untracked(|p| {
+            apply_live_tuning(source, self.can_tune_buffers(), p);
+        });
     }
 
     fn supports(self, item: Primary) -> bool {
@@ -364,6 +386,35 @@ impl Shell {
             let result = client.read(priority, load).await;
             done(result);
         });
+    }
+}
+
+fn playback_tuning_caps(playback_tuning: bool, tv: bool) -> (bool, bool) {
+    (playback_tuning, playback_tuning && !tv)
+}
+
+fn apply_vod_tuning(
+    props: &mut Value,
+    balance_volume: bool,
+    tune_buffers: bool,
+    source: &mobile_client::playback::Source,
+    prefs: &mobile_client::preferences::Preferences,
+) {
+    if balance_volume {
+        props["volumeGainDb"] = serde_json::json!(source.volume_gain(prefs.volume_balance));
+    }
+    if tune_buffers {
+        props["buffer"] = serde_json::json!(prefs.vod_buffer);
+    }
+}
+
+fn apply_live_tuning(
+    props: &mut Value,
+    tune_buffers: bool,
+    prefs: &mobile_client::preferences::Preferences,
+) {
+    if tune_buffers {
+        props["buffer"] = serde_json::json!(prefs.live_buffer);
     }
 }
 
@@ -974,5 +1025,78 @@ mod tests {
                 "toggle", "lock", "lock", "unlock", "lock", "release", "lock", "lock"
             ]
         );
+    }
+
+    #[test]
+    fn playback_tuning_propagates_volume_balance_to_phone_tablet_tv_and_buffers_off_tv() {
+        use media_core::{
+            playback::Buffer,
+            source::{LocalMedia, LocalTracks, TrackVolume},
+        };
+        use mobile_client::{playback::Source, preferences::Preferences};
+
+        let sample_media = Source::local(
+            LocalMedia {
+                tracks: LocalTracks::Audio(PathBuf::from("/tmp/sample.m4a")),
+                volume: Some(TrackVolume {
+                    measured_i: -10.0,
+                    target_i: -16.0,
+                    measured_tp: -1.0,
+                    target_tp: -1.0,
+                }),
+            },
+            std::time::Duration::ZERO,
+        )
+        .unwrap();
+        let expected_gain = sample_media.volume_gain(true);
+        assert!(expected_gain < 0.);
+
+        let mut prefs = Preferences::default();
+        assert!(prefs.volume_balance);
+        prefs.vod_buffer = Buffer {
+            mib: 64,
+            seconds: 30,
+        };
+        prefs.live_buffer = Buffer {
+            mib: 16,
+            seconds: 10,
+        };
+
+        let (phone_vol, phone_buf) = playback_tuning_caps(true, false);
+        assert!(phone_vol && phone_buf);
+        let mut phone_vod = serde_json::json!({});
+        apply_vod_tuning(&mut phone_vod, phone_vol, phone_buf, &sample_media, &prefs);
+        assert_eq!(phone_vod["volumeGainDb"], expected_gain);
+        assert_eq!(phone_vod["buffer"], serde_json::json!(prefs.vod_buffer));
+        let mut phone_live = serde_json::json!({});
+        apply_live_tuning(&mut phone_live, phone_buf, &prefs);
+        assert!(phone_live.get("volumeGainDb").is_none());
+        assert_eq!(phone_live["buffer"], serde_json::json!(prefs.live_buffer));
+
+        let (tv_vol, tv_buf) = playback_tuning_caps(true, true);
+        assert!(tv_vol && !tv_buf);
+        let mut tv_vod = serde_json::json!({});
+        apply_vod_tuning(&mut tv_vod, tv_vol, tv_buf, &sample_media, &prefs);
+        assert_eq!(tv_vod["volumeGainDb"], expected_gain);
+        assert!(tv_vod.get("buffer").is_none());
+        let mut tv_live = serde_json::json!({});
+        apply_live_tuning(&mut tv_live, tv_buf, &prefs);
+        assert!(tv_live.get("volumeGainDb").is_none());
+        assert!(tv_live.get("buffer").is_none());
+
+        prefs.volume_balance = false;
+        let mut tv_vod_off = serde_json::json!({});
+        apply_vod_tuning(&mut tv_vod_off, tv_vol, tv_buf, &sample_media, &prefs);
+        assert_eq!(tv_vod_off["volumeGainDb"], 0.);
+
+        let (off_vol, off_buf) = playback_tuning_caps(false, false);
+        assert!(!off_vol && !off_buf);
+        let mut off_vod = serde_json::json!({});
+        apply_vod_tuning(&mut off_vod, off_vol, off_buf, &sample_media, &prefs);
+        assert!(off_vod.get("volumeGainDb").is_none());
+        assert!(off_vod.get("buffer").is_none());
+        let mut off_live = serde_json::json!({});
+        apply_live_tuning(&mut off_live, off_buf, &prefs);
+        assert!(off_live.get("buffer").is_none());
     }
 }

@@ -22,6 +22,7 @@ pub(super) enum Setting {
     LiveSize,
     VodDuration,
     LiveDuration,
+    ResetBuffers,
     PauseDisconnect,
     SystemControls,
     PrivateTitle,
@@ -239,6 +240,7 @@ impl Setting {
             Self::LiveSize => ("settings-live-buffer-size", "直播缓冲大小"),
             Self::VodDuration => ("settings-vod-buffer-duration", "点播缓冲时长"),
             Self::LiveDuration => ("settings-live-buffer-duration", "直播缓冲时长"),
+            Self::ResetBuffers => ("settings-reset-buffers", "恢复默认缓冲设置"),
             Self::PauseDisconnect => ("settings-pause-disconnect", "音频设备断开时自动暂停"),
             Self::SystemControls => ("settings-system-media", "接入系统媒体控制"),
             Self::PrivateTitle => ("settings-private-title", "隐藏锁屏和通知中的标题"),
@@ -336,9 +338,16 @@ impl Setting {
     pub(super) fn description(self, input: InputMode) -> &'static str {
         match self {
             Self::DragCaptions => "在视频中上下拖动字幕，松手后保存为默认位置。",
-            Self::VolumeBalance => "使用视频响度信息，减少切换视频时的音量落差。",
-            Self::VodSize => "调大缓冲可能增加内存占用。",
-            Self::LiveDuration => "缓冲时间越长，直播延迟可能越大。",
+            Self::VolumeBalance => {
+                "使用视频响度信息，减少切换视频时的音量落差。仅作用于点播，下次播放生效。"
+            }
+            Self::VodSize => "限制点播预读数据量，调大可能增加内存占用。下次播放生效。",
+            Self::VodDuration => "网络不稳定时可增加预读时长。下次播放生效。",
+            Self::LiveSize => "限制直播预读数据量，调大可能增加内存占用。下次进入直播间生效。",
+            Self::LiveDuration => {
+                "直播卡顿时可适当增加，缓冲越长直播延迟可能越大。下次进入直播间生效。"
+            }
+            Self::ResetBuffers => "恢复为点播 32 MiB / 16 秒、直播 32 MiB / 5 秒。",
             Self::Blocked(kind) => kind.description(),
             Self::Visual(item) => item.description(),
             Self::QuickFavorite => {
@@ -572,6 +581,7 @@ impl Setting {
                     },
                 )
             }
+            Self::ResetBuffers => Link("恢复默认".into()),
             Self::PauseDisconnect => toggle(p.system_media.pause_on_disconnect, |p, b| {
                 p.system_media.pause_on_disconnect = b
             }),

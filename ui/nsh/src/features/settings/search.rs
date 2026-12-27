@@ -56,6 +56,7 @@ impl Hit {
             Setting::EnterFullscreen => "默认全屏 自动全屏",
             Setting::VodDuration | Setting::LiveDuration => "预读时间 网络卡顿",
             Setting::VodSize | Setting::LiveSize => "缓冲区 内存",
+            Setting::ResetBuffers => "恢复默认 重置 缓冲",
             Setting::Hold => "加速",
             Setting::PauseDisconnect => "耳机 拔出 蓝牙 音频输出",
             Setting::SystemControls => "锁屏标题 通知 控制中心 耳机 媒体键",

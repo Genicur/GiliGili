@@ -136,7 +136,10 @@ impl Category {
                     "系统媒体控制",
                     &[PauseDisconnect, SystemControls, PrivateTitle, TrackButtons],
                 ),
-                ("播放缓冲", &[VodSize, VodDuration, LiveSize, LiveDuration]),
+                (
+                    "播放缓冲",
+                    &[VodSize, VodDuration, LiveSize, LiveDuration, ResetBuffers],
+                ),
             ],
             Self::Appearance if experience == Experience::Tv => &[
                 (
@@ -376,6 +379,7 @@ struct Editor {
     visuals: Memo<mobile_client::preferences::appearance::Local>,
     colors: Memo<mobile_client::preferences::appearance::Source>,
     system_controls: Memo<bool>,
+    custom_buffers: Memo<bool>,
     backup: backup::Panel,
     cloud: cloud::Panel,
     yes: Signal<bool>,
@@ -417,6 +421,7 @@ fn editor(shell: Shell, browser: Option<Browser>) -> Editor {
         visuals: computed(move || shell.preferences.with(|p| p.visuals)),
         colors: computed(move || shell.preferences.with(|p| p.appearance.source)),
         system_controls: computed(move || shell.preferences.with(|p| p.system_media.enabled)),
+        custom_buffers: computed(move || shell.preferences.with(Preferences::has_custom_buffers)),
         backup: backup::Panel::new(),
         cloud: cloud::Panel::new(shell),
         yes: signal(false),
@@ -798,11 +803,11 @@ impl Editor {
             Setting::DragCaptions => {
                 self.shell.caption_drag && self.shell.policy_untracked().is_tablet()
             }
-            Setting::VolumeBalance
-            | Setting::VodSize
-            | Setting::VodDuration
-            | Setting::LiveSize
-            | Setting::LiveDuration => self.shell.can_tune_playback(),
+            Setting::VolumeBalance => self.shell.can_balance_volume(),
+            Setting::VodSize | Setting::VodDuration | Setting::LiveSize | Setting::LiveDuration => {
+                self.shell.can_tune_buffers()
+            }
+            Setting::ResetBuffers => self.shell.can_tune_buffers() && self.custom_buffers.get(),
             Setting::PauseDisconnect => self.shell.audio_disconnect,
             Setting::SystemControls => self.shell.system_media,
             Setting::PrivateTitle | Setting::TrackButtons => {
@@ -1322,6 +1327,19 @@ impl Editor {
             Setting::LocalHistory => return self.rail.open_history(),
             Setting::OfflineMedia => return self.rail.select(Primary::Downloads),
             Setting::Reset => return self.ask(Confirm::Reset),
+            Setting::ResetBuffers => {
+                let mut prefs = self.shell.preferences.get_untracked();
+                if !prefs.has_custom_buffers() {
+                    return;
+                }
+                prefs.reset_buffers();
+                self.persist_then(prefs, move || {
+                    if self.focus.get_untracked() == FocusArea::Item(Setting::ResetBuffers) {
+                        self.focus_item(Setting::LiveDuration);
+                    }
+                });
+                return;
+            }
             Setting::Import | Setting::Export => return self.document(setting),
             Setting::WebCheck | Setting::WebUpload | Setting::WebRestore => {
                 return self.transfer(setting);
