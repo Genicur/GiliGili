@@ -648,3 +648,34 @@ func requestAppPiP(_ id: UInt64, _ parent: UInt, _ active: Bool) {
     giligili_pip_result(id, false)
     #endif
 }
+
+@_cdecl("giligili_clear_app_data")
+func clearAppData(_ id: UInt64, _ files: UnsafePointer<CChar>, _ cache: UnsafePointer<CChar>) {
+    let filesPath = String(cString: files)
+    let cachePath = String(cString: cache)
+    DispatchQueue.global(qos: .userInitiated).async {
+        let credentialsCleared = clearCredentials()
+        URLCache.shared.removeAllCachedResponses()
+        HTTPCookieStorage.shared.removeCookies(since: .distantPast)
+        let manager = FileManager.default
+        let cacheURL = URL(fileURLWithPath: cachePath, isDirectory: true)
+        if let items = try? manager.contentsOfDirectory(
+            at: cacheURL,
+            includingPropertiesForKeys: nil
+        ) {
+            for item in items where item.lastPathComponent != "giligili" {
+                try? manager.removeItem(at: item)
+            }
+        }
+        let filesURL = URL(fileURLWithPath: filesPath, isDirectory: true)
+        if let items = try? manager.contentsOfDirectory(
+            at: filesURL,
+            includingPropertiesForKeys: nil
+        ) {
+            for item in items where item.lastPathComponent != "giligili" {
+                try? manager.removeItem(at: item)
+            }
+        }
+        giligili_clear_app_data_result(id, credentialsCleared)
+    }
+}

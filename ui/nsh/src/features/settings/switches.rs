@@ -10,6 +10,7 @@ impl Setting {
             Self::Comment(Control::Top) => "顶部",
             Self::Comment(Control::Bottom) => "底部",
             Self::Comment(Control::Colored) => "彩色",
+            Self::Comment(Control::Advanced) => "高级",
             _ => self.title(),
         }
     }
@@ -39,6 +40,13 @@ impl Editor {
                 Comment(Control::Top),
                 Comment(Control::Bottom),
                 Comment(Control::Colored),
+            ]
+            | [
+                Comment(Control::Scroll),
+                Comment(Control::Top),
+                Comment(Control::Bottom),
+                Comment(Control::Colored),
+                Comment(Control::Advanced),
             ] => ("屏蔽弹幕类型", items),
             _ => return None,
         };

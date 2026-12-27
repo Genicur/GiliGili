@@ -10,6 +10,7 @@ pub(super) enum Confirm {
     SearchHistory,
     Block(mobile_client::blocks::Scope, std::num::NonZeroU64),
     Reset,
+    ClearAllData,
     Wallpaper,
     Font,
     Upload,
@@ -193,6 +194,12 @@ impl Editor {
                 },
                 "重置",
             ),
+            Confirm::ClearAllData => (
+                "settings-confirm-clear-all-data",
+                "清除全部数据？",
+                "将删除本机所有账号与凭据、观看历史、搜索记录、偏好设置、壁纸与字体、运行日志、缓存及离线下载，且无法撤销。重启应用后将完全生效。",
+                "清除全部数据",
+            ),
             Confirm::Upload => (
                 "settings-confirm-upload",
                 "上传到 WebDAV？",
@@ -255,6 +262,7 @@ impl Editor {
                 let defaults = self.shell.preferences.with_untracked(backup::reset);
                 self.persist_then(defaults, move || self.message.set("已重置".into()));
             }
+            Confirm::ClearAllData => self.clear_all_data(),
             Confirm::Upload => self.webdav(Operation::Upload),
             Confirm::Restore => {
                 if let Some((expected, next)) = candidate
@@ -272,6 +280,45 @@ impl Editor {
         self.close_overlay();
         self.backup.candidate.replace(Some((expected, next)));
         self.ask(Confirm::Restore);
+    }
+
+    fn clear_all_data(self) {
+        if self.shell.tv || self.busy.get_untracked() {
+            return;
+        }
+        self.busy.set(true);
+        self.message.set("正在清除全部数据…".into());
+        let client = self.shell.client.get();
+        let diagnostics = self.diagnostics;
+        self.save.start(async move {
+            let result = client.clear_all_data().await;
+            let host = match &result {
+                Ok(()) => Some(host_call("giligili.clearAppData", Value::Null).await),
+                Err(_) => None,
+            };
+            self.busy.set(false);
+            match result {
+                Ok(()) => {
+                    self.shell.preferences.set(client.preferences());
+                    self.shell
+                        .identity_epoch
+                        .update(|epoch| *epoch = epoch.wrapping_add(1));
+                    diagnostics.clear_state();
+                    let notice = match host {
+                        Some(Ok(Value::Bool(false))) => {
+                            mobile_client::maintenance::record_error(
+                                "系统凭据清理失败",
+                                "clearAppData returned false",
+                            );
+                            "已安排清除本地数据，系统凭据清理失败，请重启应用"
+                        }
+                        _ => "已清除全部数据，重启应用后生效",
+                    };
+                    self.message.set(notice.into());
+                }
+                Err(error) => self.settings_error(error),
+            }
+        });
     }
 
     pub(super) fn transfer(self, setting: Setting) {

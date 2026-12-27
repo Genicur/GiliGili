@@ -201,7 +201,8 @@ impl Editor {
                 | Overlay::Text(_)
                 | Overlay::Search
                 | Overlay::Rules
-                | Overlay::Feed,
+                | Overlay::Feed
+                | Overlay::ErrorLog,
             )
             | None => {}
         }

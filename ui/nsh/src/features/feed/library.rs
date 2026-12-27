@@ -287,7 +287,7 @@ impl Browser {
         });
     }
 
-    fn remove_cards(self, remove: impl Fn(&Card) -> bool) {
+    pub(super) fn remove_cards(self, remove: impl Fn(&Card) -> bool) {
         self.remove_cards_inner(remove, false);
     }
 

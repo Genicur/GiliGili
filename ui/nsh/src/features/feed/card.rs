@@ -26,7 +26,20 @@ impl Browser {
             }));
         }
         if directory {
-            return social::tile(self, at, read, focused);
+            let tile = social::tile(self, at, read, focused);
+            if !ctx.get_untracked().is_tablet() {
+                return tile;
+            }
+            return view().w_full().child(tile).child(when(
+                move || {
+                    self.follows.selecting.get()
+                        && self
+                            .route
+                            .with(relations::Follows::relation_route)
+                            .is_some()
+                },
+                move || self.follows.mark(self, at),
+            ));
         }
         let geo = self.geometry;
         let cover_size = computed(move || {
@@ -123,65 +136,126 @@ impl Browser {
                         && self.history.list_mode.get())
             })
         };
+        let is_dismissed = move || {
+            read().is_some_and(|c| {
+                let key = c.target.key();
+                self.dismissed.with(|map| map.contains_key(&key))
+            })
+        };
         let card = view().w_full().child(
-            when(list_mode, move || {
-                crate::kit::media::VideoRow {
-                    cover,
-                    width: computed(move || {
-                        if ctx.get().content_width() < 510. {
-                            112.
-                        } else {
-                            164.
-                        }
-                    }),
-                }
-                .render(
-                    false,
-                    focused,
-                    || false,
-                    move || {
-                        self.shell.note_touch_input();
-                        self.show(at.index())
-                    },
-                )
-                .bind_test_id(move || format!("video-card-{}", at.index()))
-                .on_long_press(move || {
-                    self.shell.note_touch_input();
-                    self.options(at.index());
-                })
-                .on_context_menu(move |_: &ContextMenuEvent| {
-                    self.shell.note_touch_input();
-                    self.options(at.index());
-                })
+            when(is_dismissed, move || {
+                let scale = TypeScale::for_distance(ctx.get().distance);
+                view()
+                    .w_full()
+                    .min_h(px(88.))
+                    .px(px(12.))
+                    .py(px(12.))
+                    .rounded(px(tokens::radius::MD))
+                    .bg(tokens::SURFACE)
+                    .border_1()
+                    .border_color(tokens::hairline)
+                    .items_center()
+                    .justify_center()
+                    .gap(px(8.))
+                    .bind_test_id(move || format!("feed-dismissed-{}", at.index()))
+                    .child(
+                        view()
+                            .flex_row()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_center()
+                            .gap(px(6.))
+                            .child(
+                                text("已减少类似推荐 ·")
+                                    .text_size(px(scale.meta))
+                                    .text_color(tokens::MUTED),
+                            )
+                            .child(
+                                view()
+                                    .px(px(10.))
+                                    .py(px(4.))
+                                    .rounded(px(tokens::radius::SM))
+                                    .bg(tokens::active_fill_rgba())
+                                    .hover(|s| s.bg(tokens::HOVER))
+                                    .role(AccessibilityRole::Button)
+                                    .label("撤销")
+                                    .bind_test_id(move || format!("feed-undo-{}", at.index()))
+                                    .on_press(move || {
+                                        self.shell.note_touch_input();
+                                        if let Some(card) = read() {
+                                            self.undo_dismiss(card.target.key());
+                                        }
+                                    })
+                                    .child(
+                                        text("撤销")
+                                            .text_size(px(scale.meta))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(tokens::ACCENT),
+                                    ),
+                            ),
+                    )
             })
             .otherwise(move || {
-                tile.grid(
-                    move || at.index(),
-                    move || TileState {
-                        focused: focused(),
-                        ranked: ranked(),
-                        editing: self.history.editing.get(),
-                        has_menu: has_menu(),
-                        creator: !self.history.editing.get()
-                            && read().is_some_and(|c| c.owner_id.is_some() && !c.owner.is_empty()),
-                        single_line: single.get(),
-                    },
-                    move || {
-                        self.shell.note_touch_input();
-                        self.show(at.index())
-                    },
-                    move || {
-                        self.shell.note_touch_input();
-                        self.options(at.index())
-                    },
-                    move || {
-                        if let Some(uid) = read().and_then(|c| c.owner_id) {
+                when(list_mode, move || {
+                    crate::kit::media::VideoRow {
+                        cover,
+                        width: computed(move || {
+                            if ctx.get().content_width() < 510. {
+                                112.
+                            } else {
+                                164.
+                            }
+                        }),
+                    }
+                    .render(
+                        false,
+                        focused,
+                        || false,
+                        move || {
                             self.shell.note_touch_input();
-                            self.focus.set(Focus::Card(at.index()));
-                            self.open(Target::Creator(uid.into()));
-                        }
-                    },
-                )
+                            self.show(at.index())
+                        },
+                    )
+                    .bind_test_id(move || format!("video-card-{}", at.index()))
+                    .on_long_press(move || {
+                        self.shell.note_touch_input();
+                        self.options(at.index());
+                    })
+                    .on_context_menu(move |_: &ContextMenuEvent| {
+                        self.shell.note_touch_input();
+                        self.options(at.index());
+                    })
+                })
+                .otherwise(move || {
+                    tile.grid(
+                        move || at.index(),
+                        move || TileState {
+                            focused: focused(),
+                            ranked: ranked(),
+                            editing: self.history.editing.get(),
+                            has_menu: has_menu(),
+                            creator: !self.history.editing.get()
+                                && read()
+                                    .is_some_and(|c| c.owner_id.is_some() && !c.owner.is_empty()),
+                            single_line: single.get(),
+                        },
+                        move || {
+                            self.shell.note_touch_input();
+                            self.show(at.index())
+                        },
+                        move || {
+                            self.shell.note_touch_input();
+                            self.options(at.index())
+                        },
+                        move || {
+                            if let Some(uid) = read().and_then(|c| c.owner_id) {
+                                self.shell.note_touch_input();
+                                self.focus.set(Focus::Card(at.index()));
+                                self.open(Target::Creator(uid.into()));
+                            }
+                        },
+                    )
+                })
             }),
         );
         let card = card.child(when(

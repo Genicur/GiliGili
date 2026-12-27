@@ -34,7 +34,7 @@ mod social;
 mod social_card;
 
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     rc::Rc,
 };
 
@@ -71,8 +71,16 @@ enum Sheet {
     Library(library::Mode),
     FavoriteDirectory,
     FavoriteFolder(Option<std::num::NonZeroU64>),
+    FavoriteFolderOrder,
+    FavoriteResourceOrder(std::num::NonZeroU64),
     FavoriteNote(usize),
     FavoriteBatch,
+    FollowGroups(std::num::NonZeroU64),
+    AssignFollowGroups(std::num::NonZeroU64),
+    RelationBatchConfirm(
+        std::num::NonZeroU64,
+        ui_nsh_widgets::relations::RelationBatchAction,
+    ),
     Space,
     Unfollow(std::num::NonZeroU64),
     Social,
@@ -492,6 +500,8 @@ pub(in crate::features) struct Browser {
     history: history::Manager,
     watch_later_removing: Signal<HashSet<String>>,
     watch_later_pref: Task,
+    dismissed: Signal<HashMap<String, Option<mobile_client::catalog::feed::FeedbackReceipt>>>,
+    undo_request: Task,
     confirm: confirm::Confirm,
     count: Signal<usize>,
     revision: Signal<u64>,
@@ -578,6 +588,8 @@ fn browser(shell: Shell) -> Browser {
         history,
         watch_later_removing: signal(HashSet::new()),
         watch_later_pref: Task::new(),
+        dismissed: signal(HashMap::new()),
+        undo_request: Task::new(),
         confirm: confirm::Confirm::new(),
         count: signal(0),
         revision: signal(0),
@@ -847,6 +859,7 @@ pub(crate) fn page(shell: Shell) -> View {
                 b.search.set(false);
                 b.mine_focus.replace(None);
                 b.space.clear();
+                b.follows.clear_management();
                 b.following.clear();
                 b.anime.clear();
                 b.continue_watching.clear();
@@ -950,8 +963,21 @@ pub(crate) fn page(shell: Shell) -> View {
                         Sheet::FavoriteDirectory => b.favorites.sheet(b).into_element(),
                         Sheet::FavoriteBatch => b.favorites.batch(b).into_element(),
                         Sheet::FavoriteFolder(id) => b.favorites.editor(b, id).into_element(),
+                        Sheet::FavoriteFolderOrder => {
+                            b.favorites.folder_order_sheet(b).into_element()
+                        }
+                        Sheet::FavoriteResourceOrder(folder) => {
+                            b.favorites.resource_order_sheet(b, folder).into_element()
+                        }
                         Sheet::FavoriteNote(index) => {
                             library::favorites::note(b, index).into_element()
+                        }
+                        Sheet::FollowGroups(uid) => b.follows.groups_sheet(b, uid).into_element(),
+                        Sheet::AssignFollowGroups(uid) => {
+                            b.follows.assign_groups_sheet(b, uid).into_element()
+                        }
+                        Sheet::RelationBatchConfirm(uid, action) => {
+                            b.follows.confirm_batch_sheet(b, uid, action).into_element()
                         }
                         Sheet::Space if b.route.with(mine::space::own) => {
                             b.space.menu(b).into_element()
@@ -1035,6 +1061,20 @@ pub(crate) fn page(shell: Shell) -> View {
 }
 
 impl Browser {
+    pub(super) fn remove_relation_cards(
+        self,
+        removed: &std::collections::BTreeSet<std::num::NonZeroU64>,
+    ) {
+        if removed.is_empty() {
+            return;
+        }
+        if self.load.with_untracked(FeedLoad::is_loading) {
+            self.request.cancel();
+            self.load.set(FeedLoad::Idle);
+        }
+        self.remove_cards(|card| card.owner_id.is_some_and(|uid| removed.contains(&uid)));
+    }
+
     fn adjacent(&self, room: std::num::NonZeroU64, forward: bool) -> Option<usize> {
         self.rows.with(|rows| {
             let current = rows
@@ -1077,6 +1117,7 @@ impl Browser {
     fn reset_grid(self) {
         self.collection_request.cancel();
         self.favorites.finish_batch();
+        self.follows.clear_selection_for_route();
         self.confirm.cancel();
         self.history.reset();
         self.request.cancel();
@@ -1135,7 +1176,12 @@ impl Browser {
         match route {
             Browse::Home(Home::Recommended) => self.continue_watching.load(self, refresh),
             Browse::Home(Home::Anime) => self.anime.load(self, refresh),
-            Browse::Creator(query) if query.mine => self.space.load(self, query.at.uid, refresh),
+            Browse::Creator(query) if query.mine => {
+                self.space.load(self, query.at.uid, refresh);
+                if self.shell.policy_untracked().is_tablet() && query.at.shelf.is_following() {
+                    self.follows.load_groups(self, query.at.uid, refresh);
+                }
+            }
             Browse::Creator(query) => self.creator.load(self.shell, query.at.uid, refresh),
             Browse::Social(query) => {
                 if self.shell.secure_storage && social::timeline(route) {
@@ -1427,6 +1473,9 @@ impl Browser {
             rows.items.len()
         });
         if !append {
+            if !retain {
+                self.dismissed.update(|map| map.clear());
+            }
             self.revision.update(|n| *n += 1);
             self.list.scroll_to_offset(px(0.), false);
             self.anchor.replace(0);
@@ -1774,6 +1823,9 @@ impl Browser {
         if self.favorites.toggle(self, index) {
             return;
         }
+        if self.follows.toggle(self, index) {
+            return;
+        }
         if self.history.editing.get_untracked() {
             self.ask_remove(index);
             return;
@@ -1785,6 +1837,12 @@ impl Browser {
             .rows
             .with(|rows| rows.items.get(index).map(|item| item.target.clone()))
         {
+            if self
+                .dismissed
+                .with_untracked(|map| map.contains_key(&target.key()))
+            {
+                return;
+            }
             self.focus.set(Focus::Card(index));
             if matches!(target, Target::Note(_)) {
                 if !self.shell.tv {
@@ -1892,7 +1950,7 @@ impl Browser {
         } else if self.favorites.expanded.get_untracked() {
             self.favorites.expanded.set(false);
             self.focus.set(Focus::Filter(0));
-        } else if self.favorites.finish_batch() {
+        } else if self.favorites.finish_batch() || self.follows.finish_batch() {
             self.focus.set(Focus::Filter(0));
         } else if self.history.back()
             || (self.shell.family == UiFamily::LargeScreen && self.travel(false))

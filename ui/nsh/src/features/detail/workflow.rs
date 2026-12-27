@@ -47,7 +47,12 @@ impl Details {
             let wide = self.inline.get().two_pane;
             let visible = !self.player.fills_window();
             untracked(|| {
-                if wide && visible && !self.tablet_upload() && self.comments_enabled() {
+                if wide
+                    && visible
+                    && !self.tablet_upload()
+                    && self.comments_enabled()
+                    && !self.data.get().is_course()
+                {
                     self.discussion.show();
                 }
                 let focus = self.focus.get_untracked();
@@ -132,7 +137,9 @@ impl Details {
         }
         self.player.reload_video();
         self.focus.set(Focus::Refresh);
-        if self.comments_enabled() {
+        if self.comments_enabled()
+            && (!self.data.get().is_course() || self.course_comments_opened.get_untracked())
+        {
             self.discussion
                 .activate(CommentTool::Refresh, self.main_comments);
         }
@@ -140,6 +147,7 @@ impl Details {
             panel.refresh(self);
         }
         if self.data.get().local().is_none() {
+            self.load_online_viewers();
             self.load_related();
         }
     }
@@ -232,7 +240,9 @@ impl Details {
                 actions.push(Focus::Action(Button::Follow));
             }
         }
+        let course = self.data.get().is_course();
         if let Some(series) = self.data.get().series()
+            && !course
             && self.workspace.actions().is_some()
         {
             actions.push(Focus::Action(Button::Subscribe));
@@ -240,7 +250,8 @@ impl Details {
                 actions.push(Focus::Action(Button::Reviews));
             }
         }
-        if self.workspace.actions().is_some() && self.data.get().video.target().is_some() {
+        if !course && self.workspace.actions().is_some() && self.data.get().video.target().is_some()
+        {
             actions.extend([Button::Like, Button::Coin, Button::Favorite].map(Focus::Action));
         }
         if self.can_download() {

@@ -54,11 +54,14 @@ pub(super) enum Setting {
     LocalHistory,
     ClearSearch,
     CopyInfo,
+    ErrorLog,
+    ClearErrorLog,
     Repository,
     Feedback,
     Export,
     Import,
     Reset,
+    ClearAllData,
     WebAddress,
     WebUser,
     WebPassword,
@@ -279,11 +282,14 @@ impl Setting {
             Self::LocalHistory => ("settings-local-history", "本机观看历史"),
             Self::ClearSearch => ("settings-clear-search", "本机搜索记录"),
             Self::CopyInfo => ("settings-copy-info", "复制诊断信息"),
+            Self::ErrorLog => ("settings-error-log", "查看运行日志"),
+            Self::ClearErrorLog => ("settings-clear-error-log", "清理运行日志"),
             Self::Repository => ("settings-repository", "项目主页"),
             Self::Feedback => ("settings-feedback", "问题反馈"),
             Self::Export => ("settings-export", "导出设置"),
             Self::Import => ("settings-import", "从文件恢复"),
             Self::Reset => ("settings-reset", "恢复默认设置"),
+            Self::ClearAllData => ("settings-clear-all-data", "清除全部数据"),
             Self::WebAddress => ("settings-webdav-address", "WebDAV 目录地址"),
             Self::WebUser => ("settings-webdav-user", "用户名"),
             Self::WebPassword => ("settings-webdav-password", "密码"),
@@ -417,11 +423,16 @@ impl Setting {
             Self::ClearOfflineFiles => "删除此前已下载到本机的残留离线缓存文件。",
             Self::WifiOnlyDownload => "开启后仅在 Wi-Fi 或有线网络下下载，使用移动网络时自动暂停。",
             Self::CopyInfo => "仅复制上方环境信息，不含账号、播放记录或网络地址。",
+            Self::ErrorLog => "仅记录本机运行警告、错误与异常位置，不含账号凭据或签名链接。",
+            Self::ClearErrorLog => "清除本机保存的运行日志，不影响账号、观看记录或设置。",
             Self::Export => {
                 "包含外观、导航、播放、空降助手、过滤和网络请求规则。文件为明文，不含账号、历史和缓存上限。"
             }
             Self::Import => "仅支持移动端导出的 JSON 文件。",
-            Self::Reset => "保留账号、记录与同步偏好和收藏夹关联。",
+            Self::Reset => "保留账号、记录与同步偏好、收藏夹关联和离线下载。",
+            Self::ClearAllData => {
+                "删除本机账号、观看与搜索历史、偏好设置、壁纸与字体、运行日志及离线下载，重启应用后生效。"
+            }
             Self::WebAddress => "填写完整目录地址。地址和凭据只用于本次操作，离开此页后清除。",
             Self::WebUpload => {
                 "上传明文设置、空降助手、过滤和网络请求规则，使用独立的移动端备份文件。"
@@ -852,6 +863,7 @@ impl Setting {
             | Self::WebUpload
             | Self::WebRestore
             | Self::Reset
+            | Self::ErrorLog
             | Self::CdnVideo
             | Self::CdnStart
             | Self::OfflineMedia
@@ -859,7 +871,8 @@ impl Setting {
             | Self::CacheUsage => Link(String::new()),
             Self::LocalHistory => Link("管理".into()),
             Self::ClearSearch => Link("清空".into()),
-            Self::ClearCache => Link("清理".into()),
+            Self::ClearCache | Self::ClearErrorLog => Link("清理".into()),
+            Self::ClearAllData => Link("清除".into()),
             Self::CopyInfo => Link("复制".into()),
             Self::Feedback | Self::Repository => Link("GitHub".into()),
             Self::Remember => toggle(p.history_mode == HistoryMode::Remember, |p, remember| {
@@ -1160,6 +1173,7 @@ fn comment_setting(control: Control) -> (&'static str, &'static str) {
         Control::Top => ("settings-dm-top", ""),
         Control::Bottom => ("settings-dm-bottom", ""),
         Control::Colored => ("settings-dm-colored", ""),
+        Control::Advanced => ("settings-dm-advanced", ""),
     }
 }
 

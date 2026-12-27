@@ -1,7 +1,7 @@
 use super::*;
 use crate::kit::focus::focus_chrome;
 use actions::{Button, Panel};
-use widgets::{statistics, title_row};
+use widgets::{statistics_with_online, title_row};
 
 pub(super) const TABS: [Tab; 2] = [Tab::About, Tab::Comments];
 
@@ -192,17 +192,30 @@ impl Details {
         }
     }
 
+    fn phone_actions(self) -> Vec<Button> {
+        let data = self.data.get();
+        if data.is_course() {
+            return vec![Button::Share];
+        }
+        ACTIONS
+            .into_iter()
+            .filter(|b| {
+                data.video.target().is_some() || matches!(b, Button::Download | Button::Share)
+            })
+            .collect()
+    }
+
     fn overview_items(self, panel: Panel) -> Vec<Item> {
         let data = self.data.get();
         let mut items = Vec::new();
         let has_creator_row = data.series().is_none()
             && (self.author().is_some() || !data.video.owner.trim().is_empty());
-        if let Some(series) = data.series() {
+        if let Some(series) = data.series().filter(|_| !data.is_course()) {
             items.push(Item::Button(Button::Subscribe));
             if series.info.media_id.is_some() {
                 items.push(Item::Button(Button::Reviews));
             }
-        } else if self.author().is_some() {
+        } else if has_creator_row && self.author().is_some() {
             items.push(Item::Author);
             if panel.following().is_some() {
                 items.push(Item::Button(Button::Follow));
@@ -215,15 +228,8 @@ impl Details {
         if !has_creator_row && data.is_upload() {
             items.push(Item::Button(Button::More));
         }
-        items.extend(
-            ACTIONS
-                .into_iter()
-                .filter(|b| {
-                    data.video.target().is_some() || matches!(b, Button::Download | Button::Share)
-                })
-                .map(Item::Button),
-        );
-        if self.about_expanded.get() && !data.description.choices.is_empty() {
+        items.extend(self.phone_actions().into_iter().map(Item::Button));
+        if self.about_expanded.get() && !self.data.get().description.choices.is_empty() {
             items.push(Item::Links)
         }
         if !self.tablet_upload() {
@@ -441,7 +447,7 @@ impl Details {
                 .child(self.bvid(v.bvid.to_string(), 12.))
                 .children(
                     (!v.description.trim().is_empty())
-                        .then(|| self.links.prose(&data.description, 14.)),
+                        .then(|| self.description_body(&data.description, 14.)),
                 )
                 .children((!data.description.choices.is_empty()).then(|| {
                     view()
@@ -489,7 +495,7 @@ impl Details {
                     .px(px(14.))
                     .pt(px(if tablet { 4. } else { 8. }))
                     .gap(px(if tablet { 2. } else { 4. }))
-                    .children(data.series().map(|series| {
+                    .children(data.series().filter(|_| !data.is_course()).map(|series| {
                         let verb = actions::season_verb(&data);
                         let has_reviews = series.info.media_id.is_some();
                         let rating_label = series.info.rating.map_or_else(
@@ -696,7 +702,11 @@ impl Details {
                             ))
                             .child((!has_creator_row && data.is_upload()).then(more_button)),
                     )
-                    .child(statistics(line, v.warning.clone()))
+                    .child(statistics_with_online(
+                        line,
+                        Some(self.online_viewers),
+                        v.warning.clone(),
+                    ))
                     .child(if sidebar { description.take() } else { None })
                     .child(
                         view()
@@ -704,12 +714,8 @@ impl Details {
                             .flex_row()
                             .items_center()
                             .children(
-                                ACTIONS
+                                self.phone_actions()
                                     .into_iter()
-                                    .filter(|button| {
-                                        data.video.target().is_some()
-                                            || matches!(button, Button::Download | Button::Share)
-                                    })
                                     .map(|button| self.action_button(panel, button)),
                             ),
                     )

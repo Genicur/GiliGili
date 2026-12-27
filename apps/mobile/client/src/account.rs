@@ -152,6 +152,41 @@ fn saved_session(
     Ok((session, buvid))
 }
 
+pub fn recheck_session(app: &Application, mid: NonZeroU64) -> Result<Account, AccountError> {
+    let store = app.accounts().map_err(|_| AccountError::Storage)?;
+    let session = store
+        .session(mid)
+        .map_err(|_| AccountError::Storage)?
+        .ok_or(AccountError::State)?;
+    let buvid = store
+        .buvid(Identity::Saved(mid))
+        .map_err(|_| AccountError::Storage)?;
+    let checked = app
+        .authentication()
+        .recheck_session(&session, buvid.as_ref())
+        .map_err(AccountError::Authentication)?;
+    Ok(checked.account().clone())
+}
+
+pub fn logout_cloud(app: &Application, mid: NonZeroU64) -> Result<bool, app_core::RequestError> {
+    let store = app
+        .accounts()
+        .map_err(|_| app_core::RequestError::Unavailable(AccountError::Storage.to_string()))?;
+    let session = store
+        .session(mid)
+        .map_err(|_| app_core::RequestError::Unavailable(AccountError::Storage.to_string()))?
+        .ok_or_else(|| app_core::RequestError::Unavailable("本机未找到该账号凭据。".into()))?;
+    let buvid = store
+        .buvid(Identity::Saved(mid))
+        .map_err(|_| app_core::RequestError::Unavailable(AccountError::Storage.to_string()))?;
+    let removed = app
+        .logout(&session, buvid.as_ref())
+        .map_err(app_core::RequestError::Unavailable)?;
+    crate::history::invalidate();
+    crate::snapshots::invalidate();
+    Ok(removed)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AccountError {
     Cancelled,

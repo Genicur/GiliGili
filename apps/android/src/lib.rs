@@ -34,7 +34,10 @@ pub extern "system" fn Java_com_longbridge_nsh_MainActivity_prepareStorage(
         {
             return Err(());
         }
-        mobile_client::set_roots(files, cache).map_err(|_| ())
+        mobile_client::set_roots(files, cache).map_err(|_| ())?;
+        mobile_client::maintenance::install_diagnostics();
+        let _ = mobile_client::maintenance::run_pending_reset();
+        Ok(())
     })();
     if result.is_err() {
         let _ = env.exception_clear();
@@ -81,7 +84,7 @@ pub extern "system" fn Java_io_github_giligili_QrScannerActivity_decodeImageByte
 
 fn root() -> nsh_core::element::Root {
     let mut capabilities = serde_json::json!({
-        "host": ["giligili.environment", "giligili.getEnvironment", "giligili.homeVisible", "giligili.codecs", "giligili.key", "giligili.keyUp", "giligili.shortcut", "giligili.fullscreen", "giligili.rotate", "giligili.canRotate", "giligili.secure", "giligili.exportSettings", "giligili.finish", "giligili.pip", "giligili.pipMode", "giligili.scanQr", "giligili.voiceSearch"],
+        "host": ["giligili.environment", "giligili.getEnvironment", "giligili.homeVisible", "giligili.codecs", "giligili.key", "giligili.keyUp", "giligili.shortcut", "giligili.fullscreen", "giligili.rotate", "giligili.canRotate", "giligili.secure", "giligili.exportSettings", "giligili.clearAppData", "giligili.finish", "giligili.pip", "giligili.pipMode", "giligili.scanQr", "giligili.voiceSearch"],
         "picker": true,
         "clipboard": true,
         "webview": {"hosts": []},

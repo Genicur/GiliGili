@@ -85,6 +85,8 @@ enum Action {
 fn group(s: Shelf) -> Shelf {
     if s.posts() {
         Shelf::Posts
+    } else if s.is_following() {
+        Shelf::Following
     } else if s.directory() || matches!(s, Shelf::Account(_)) {
         s
     } else {
@@ -464,6 +466,7 @@ impl Space {
             Shelf::Account(AccountSection::Privacy),
             Shelf::Account(AccountSection::Security),
             Shelf::Account(AccountSection::Coins),
+            Shelf::Blacklist,
         ];
         if self.info.get_untracked().medals {
             sections.push(Shelf::Medals);
@@ -840,6 +843,10 @@ impl Space {
             }))
             .child(primary_row)
             .child(subfilter_row)
+            .child(when(
+                move || ctx.get().is_tablet() && s.supports_relation_batch(),
+                move || view().px(move || px(margin())).child(b.follows.toolbar(b)),
+            ))
     }
 }
 

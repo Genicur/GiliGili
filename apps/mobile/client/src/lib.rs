@@ -191,10 +191,17 @@ impl Client {
         if let Some(client) = process.as_ref() {
             return Ok(client.clone());
         }
+        maintenance::install_diagnostics();
+        if let Err(error) = maintenance::run_pending_reset() {
+            log::warn!("pending reset incomplete ({error})");
+        }
         #[expect(deprecated, reason = "Keep the mobile ring provider shared with NSH")]
         let _ = rustls::crypto::ring::default_provider().install_default();
         let preferences = Preferences::load().unwrap_or_else(|_| {
-            log::warn!("using safe defaults for unreadable preferences");
+            maintenance::warn(
+                "mobile_client::preferences",
+                "using safe defaults for unreadable preferences",
+            );
             Preferences {
                 muted: true,
                 autoplay: false,
@@ -217,11 +224,17 @@ impl Client {
                 downloads::Downloads::open(app.clone())
                     .inspect(|queue| {
                         if let Err(error) = queue.set_wifi_only(preferences.wifi_only_download) {
-                            log::warn!("offline wifi policy ({})", error.diagnostic());
+                            maintenance::warn(
+                                "mobile_client::downloads",
+                                format!("offline wifi policy ({})", error.diagnostic()),
+                            );
                         }
                     })
                     .map_err(|error| {
-                        log::warn!("offline queue unavailable ({})", error.diagnostic());
+                        maintenance::warn(
+                            "mobile_client::downloads",
+                            format!("offline queue unavailable ({})", error.diagnostic()),
+                        );
                     })
                     .ok()
             })
@@ -236,12 +249,18 @@ impl Client {
                         if let Some(network) = network
                             && let Err(e) = queue.set_network(network)
                         {
-                            log::warn!("offline network ({})", e.diagnostic());
+                            maintenance::warn(
+                                "mobile_client::downloads",
+                                format!("offline network ({})", e.diagnostic()),
+                            );
                         }
                         if let Some(visible) = visible
                             && let Err(e) = queue.set_foreground(visible)
                         {
-                            log::warn!("offline lifecycle ({})", e.diagnostic());
+                            maintenance::warn(
+                                "mobile_client::downloads",
+                                format!("offline lifecycle ({})", e.diagnostic()),
+                            );
                         }
                     }
                 })
@@ -338,7 +357,10 @@ impl Client {
                 && let Some(queue) = &downloads
                 && let Err(error) = queue.set_wifi_only(value.wifi_only_download)
             {
-                log::warn!("offline wifi policy ({})", error.diagnostic());
+                maintenance::warn(
+                    "mobile_client::downloads",
+                    format!("offline wifi policy ({})", error.diagnostic()),
+                );
             }
             if expected.remember() != value.remember() {
                 value.apply_history(app);
@@ -464,6 +486,36 @@ impl Client {
         result
     }
 
+    pub async fn clear_all_data(&self) -> Result<(), RequestError> {
+        let preferences = self.preferences.clone();
+        let watch = self.watch.clone();
+        let sponsor = self.sponsor.clone();
+        let downloads = self.downloads.clone();
+        self.write(move |app| {
+            if let Some(queue) = &downloads {
+                let _ = queue.set_paused(true);
+                if let Ok(snapshot) = queue.snapshot("") {
+                    for row in snapshot.rows.into_iter().chain(snapshot.hidden_complete) {
+                        let _ = queue.remove(&row.key);
+                    }
+                }
+            }
+            maintenance::clear_all_data(app)?;
+            let defaults = Preferences::default();
+            let current = preferences
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            maintenance::apply(app, &current.network, &defaults.network);
+            watch.configure(&defaults);
+            sponsor.configure(&defaults.sponsor);
+            defaults.apply_history(app);
+            *preferences.lock().unwrap_or_else(|e| e.into_inner()) = defaults;
+            Ok(())
+        })
+        .await
+    }
+
     pub fn save(
         &self,
         write: impl FnOnce(&Application) -> Result<(), RequestError> + Send + 'static,
@@ -471,7 +523,10 @@ impl Client {
         self.writes
             .try_send(Box::new(move |app| {
                 if let Err(e) = write(app) {
-                    log::warn!("save failed ({})", e.diagnostic());
+                    maintenance::warn(
+                        "mobile_client::save",
+                        format!("save failed ({})", e.diagnostic()),
+                    );
                 }
             }))
             .map_err(|_| failure())

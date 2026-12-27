@@ -1,5 +1,6 @@
 mod batch;
 mod editor;
+mod reorder;
 use super::*;
 use crate::kit::paging::{LoadPhase, TailState};
 use app_core::{
@@ -466,6 +467,25 @@ impl Directory {
                                         .flex_row()
                                         .items_center()
                                         .child(row.min_w_0().flex_1())
+                                        .child(when(
+                                            move || self.can_sort_folders(),
+                                            move || {
+                                                crate::kit::controls::sized_icon_button(
+                                                    ctx,
+                                                    MOVE_UP,
+                                                    "排序收藏夹",
+                                                    34.,
+                                                    || false,
+                                                    || false,
+                                                    move || {
+                                                        b.shell.note_touch_input();
+                                                        b.sheet
+                                                            .set(Some(Sheet::FavoriteFolderOrder));
+                                                    },
+                                                )
+                                                .test_id("sort-folders")
+                                            },
+                                        ))
                                         .child(
                                             crate::kit::controls::sized_icon_button(
                                                 ctx,
@@ -676,6 +696,7 @@ enum Control {
     Play,
     Layout,
     Manage,
+    Reorder(NonZeroU64),
     All,
     Batch,
     Done,
@@ -782,6 +803,16 @@ impl Directory {
                     && c.search_all.is_none()
                     && self.data.with(|d| d.folders.iter().any(|f| f.id == id))
                 {
+                    let sortable = b.count.get() >= 2
+                        || self.data.with(|d| {
+                            d.folders
+                                .iter()
+                                .find(|f| f.id == id)
+                                .is_some_and(|f| f.media_count >= 2)
+                        });
+                    if !b.load.with(FeedLoad::is_refreshing) && sortable {
+                        controls.push(Control::Reorder(id));
+                    }
                     controls.push(Control::Edit(id));
                 }
             }
@@ -850,6 +881,7 @@ impl Directory {
                 self.selecting.set(true);
                 b.focus.set(Focus::Filter(0));
             }
+            Control::Reorder(id) => b.sheet.set(Some(Sheet::FavoriteResourceOrder(id))),
             Control::All => self.select_all(b),
             Control::Batch => {
                 if self.selected.with_untracked(|s| !s.is_empty()) {
@@ -1040,6 +1072,7 @@ impl Directory {
                         ))),
                         Control::Play => line.child(playlist::button(b, index)),
                         Control::Manage => line.child(button("批量管理", "favorite-manage")),
+                        Control::Reorder(_) => line.child(button("手动排序", "favorite-reorder")),
                         Control::All => line.child(button(
                             if self.all_selected(b) {
                                 "取消全选"
@@ -1268,6 +1301,11 @@ impl Directory {
                                             .test_id("edit-folder")
                                             .px(px(8.)),
                                         ),
+                                        Control::Reorder(_) => line.child(pill(
+                                            "手动排序".into(),
+                                            false,
+                                            "favorite-reorder",
+                                        )),
                                         Control::Manage => line.child(pill(
                                             "批量管理".into(),
                                             false,
@@ -1415,6 +1453,12 @@ mod tests {
                     default_folder: false,
                     ..data.folders[0].clone()
                 });
+                data.folders.push(Folder {
+                    id: NonZeroU64::new(3).unwrap(),
+                    title: "音乐收藏夹".into(),
+                    default_folder: false,
+                    ..data.folders[0].clone()
+                });
                 data.subscriptions.push(Entry {
                     row: Row::Collection(SubscriptionId::Season(uid)),
                     name: "测试合集".into(),
@@ -1476,6 +1520,12 @@ mod tests {
                 .child(dynamic(move || match b.sheet.get()? {
                     Sheet::FavoriteFolder(id) => Some(untracked(|| b.favorites.editor(b, id))),
                     Sheet::Library(mode) => Some(untracked(|| super::super::page(b, mode))),
+                    Sheet::FavoriteFolderOrder => {
+                        Some(untracked(|| b.favorites.folder_order_sheet(b)))
+                    }
+                    Sheet::FavoriteResourceOrder(id) => {
+                        Some(untracked(|| b.favorites.resource_order_sheet(b, id)))
+                    }
                     Sheet::FavoriteBatch => Some(untracked(|| b.favorites.batch(b))),
                     _ => None,
                 }))
@@ -1564,11 +1614,11 @@ mod tests {
         ui.wait_for("text:最近投稿")?;
         assert!(ui.shows("最多播放") && ui.shows("倒序"));
         ui.send_host_event("giligili.key", json!("back"))?;
-        ui.press("id:favorites-entry-3")?;
+        ui.press("id:favorites-entry-4")?;
         ui.wait_for("text:测试合集")?;
         assert!(
             !ui.screen()
-                .accessibility_state("id:favorites-entry-4")?
+                .accessibility_state("id:favorites-entry-5")?
                 .selected
         );
         ui.press("id:favorites-layout")?;
@@ -1597,14 +1647,14 @@ mod tests {
                 .accessibility_state("id:favorites-entry-1")?
                 .selected
         );
-        ui.press("id:favorites-entry-4")?;
+        ui.press("id:favorites-entry-5")?;
         ui.wait_for("text:倒序")?;
         assert!(
             ui.screen()
-                .accessibility_state("id:favorites-entry-4")?
+                .accessibility_state("id:favorites-entry-5")?
                 .selected
         );
-        ui.press("id:favorites-entry-6")?;
+        ui.press("id:favorites-entry-7")?;
         ui.wait_for("text:在看")?;
         assert!(ui.shows("想看") && ui.shows("看过"));
         assert!(ui.screen().id("id:favorites-search").is_err());
@@ -2229,6 +2279,93 @@ mod tests {
         ui.wait_for("text:订阅收藏夹")?;
         assert!(ui.shows("我的收藏夹") && ui.shows("最近收藏") && ui.shows("最多播放"));
         assert!(ui.screen().id("id:library-section-0").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn tablet_manual_folder_and_resource_reorder_sheets() -> Result<(), String> {
+        let private = tempfile::tempdir().unwrap();
+        let root = windowed_root::<FavoritesPage>()
+            .app_id("io.github.giligili.favorites.reorder")
+            .capabilities_json(
+                r#"{"host":["giligili.environment","giligili.getEnvironment","giligili.key","giligili.codecs"]}"#,
+            );
+        let mut cfg = EngineConfig::new(root);
+        cfg.environment.os = Os::Android;
+        cfg.viewport = Size {
+            width: px(1280.),
+            height: px(800.),
+        };
+        cfg.support_dir = Some(private.path().join("runtime"));
+        cfg.data_dir = Some(private.path().join("state"));
+        cfg.host
+            .send(
+                "giligili.environment",
+                json!({"tv":false,"smallest_width_dp":800,"secure_storage":false,
+                    "files":crate::fixture_storage().join("files"),
+                    "cache":crate::fixture_storage().join("cache")}),
+            )
+            .unwrap();
+        cfg.host
+            .handle("giligili.codecs", |call| call.resolve(json!(["video/avc"])));
+        let mut ui = Headless::start(cfg).unwrap();
+        ui.first_render()?;
+
+        ui.wait_for("id:sort-folders")?;
+        ui.press("id:sort-folders")?;
+        ui.wait_for("id:favorite-folder-order")?;
+        assert!(ui.shows("固定"));
+        assert!(
+            ui.screen()
+                .accessibility_state("id:favorite-reorder-save")?
+                .disabled
+        );
+        assert!(ui.screen().accessibility_state("id:reorder-up-1")?.disabled);
+        assert!(
+            !ui.screen()
+                .accessibility_state("id:reorder-down-1")?
+                .disabled
+        );
+        ui.press("id:reorder-down-1")?;
+        assert!(
+            !ui.screen()
+                .accessibility_state("id:favorite-reorder-save")?
+                .disabled
+        );
+        ui.press("id:reorder-top-2")?;
+        assert!(
+            ui.screen()
+                .accessibility_state("id:favorite-reorder-save")?
+                .disabled
+        );
+        ui.press("id:favorite-reorder-cancel")?;
+        assert!(ui.screen().id("id:favorite-folder-order").is_err());
+
+        ui.wait_for("id:favorite-reorder")?;
+        ui.press("id:favorite-reorder")?;
+        ui.wait_for("id:favorite-resource-order")?;
+        assert!(
+            ui.screen()
+                .accessibility_state("id:favorite-reorder-save")?
+                .disabled
+        );
+        ui.press("id:reorder-down-0")?;
+        assert!(
+            !ui.screen()
+                .accessibility_state("id:favorite-reorder-save")?
+                .disabled
+        );
+        ui.press("id:reorder-bottom-1")?;
+        assert!(
+            !ui.screen()
+                .accessibility_state("id:favorite-reorder-save")?
+                .disabled
+        );
+        ui.press("id:favorite-reorder-save")?;
+        ui.wait_for("id:favorite-reorder-error")?;
+        assert!(ui.screen().id("id:favorite-resource-order").is_ok());
+        ui.press("id:favorite-reorder-cancel")?;
+        assert!(ui.screen().id("id:favorite-resource-order").is_err());
         Ok(())
     }
 }

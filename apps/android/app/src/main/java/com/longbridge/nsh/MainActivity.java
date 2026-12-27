@@ -227,7 +227,46 @@ public final class MainActivity extends Activity {
             reply.resolve(mode != null && (releasing || fullscreen) && rotation.request(mode));
         });
         app.handle("giligili.pip", (value, reply) -> reply.resolve(Boolean.TRUE.equals(value) && pip.request()));
+        app.handle("giligili.clearAppData", (ignored, reply) -> {
+            File cacheDir = getCacheDir();
+            Thread t = new Thread(() -> {
+                boolean cleared = CredentialStore.clear();
+                clearHostCaches(cacheDir);
+                reply.resolve(cleared);
+            }, "giligili-clear-data");
+            t.start();
+        });
         app.handle("giligili.finish", (ignored, reply) -> finish());
+    }
+
+    private static void clearHostCaches(File cacheDir) {
+        try {
+            android.webkit.CookieManager cookies = android.webkit.CookieManager.getInstance();
+            cookies.removeAllCookies(null);
+            cookies.flush();
+            android.webkit.WebStorage.getInstance().deleteAllData();
+        } catch (RuntimeException | LinkageError ignored) {
+        }
+        if (cacheDir == null) return;
+        File[] children = cacheDir.listFiles();
+        if (children == null) return;
+        for (File child : children) {
+            if ("giligili".equals(child.getName())) continue;
+            deleteRecursively(child);
+        }
+    }
+
+    private static void deleteRecursively(File target) {
+        if (target == null) return;
+        if (target.isDirectory()) {
+            File[] children = target.listFiles();
+            if (children != null) {
+                for (File child : children) {
+                    deleteRecursively(child);
+                }
+            }
+        }
+        target.delete();
     }
 
     private void nudgeLaunchFrame(String reason, boolean alwaysNudge) {

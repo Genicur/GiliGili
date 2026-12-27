@@ -123,6 +123,11 @@ impl Reviews {
         }
     }
 
+    pub(super) fn refresh_short(self, d: Details) {
+        self.kind.set(ReviewKind::Short);
+        self.fetch(d, false);
+    }
+
     fn set_kind(self, d: Details, kind: ReviewKind) {
         if self.kind.get_untracked() == kind {
             return;
@@ -398,6 +403,24 @@ impl Reviews {
                         )
                     })),
             )
+            .child(when(
+                move || !ctx.get().is_tv(),
+                move || {
+                    view()
+                        .test_id("reviews-edit-short")
+                        .role(AccessibilityRole::Button)
+                        .label("写短评")
+                        .h(px(36.))
+                        .items_center()
+                        .justify_center()
+                        .on_press(move || {
+                            if let Some(panel) = d.workspace.actions() {
+                                panel.open_review_editor(d);
+                            }
+                        })
+                        .child(label("写短评", 13., tokens::ACCENT))
+                },
+            ))
     }
 
     fn controls(self, d: Details) -> View {

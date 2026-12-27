@@ -117,6 +117,9 @@ struct Details {
     related: Signal<Vec<Card>>,
     related_state: Signal<RelatedState>,
     get_related: Task,
+    online_viewers: Signal<Option<String>>,
+    get_online: Task,
+    course_comments_opened: Signal<bool>,
     discussion: Discussion,
     workspace: Workspace,
     links: rich::Links,
@@ -250,8 +253,10 @@ pub(super) fn page(
                     }
                     Ok(detail)
                 }
-                Target::Course(_)
-                | Target::Note(_)
+                Target::Course(id) => {
+                    catalog::open_season(app, SeasonLink::Course(id), None, remember, sync, None)
+                }
+                Target::Note(_)
                 | Target::Reading(_)
                 | Target::Live(_)
                 | Target::Creator(_)
@@ -417,7 +422,13 @@ impl Details {
                     | Shortcut::Favorite
                     | Shortcut::ToggleOwnerFollow
                     | Shortcut::WatchLater
-                    | Shortcut::ComposeDanmaku => self
+                        if !self.data.get().is_course() =>
+                    {
+                        self.workspace
+                            .actions()
+                            .is_some_and(|panel| panel.shortcut(self, action))
+                    }
+                    Shortcut::ComposeDanmaku => self
                         .workspace
                         .actions()
                         .is_some_and(|panel| panel.shortcut(self, action)),
@@ -713,7 +724,12 @@ impl Details {
                 tabs.iter()
                     .copied()
                     .filter(|t| comments_enabled || *t != Tab::Comments)
-                    .chain(data.get().series().map(|_| Tab::Related))
+                    .chain(
+                        data.get()
+                            .series()
+                            .filter(|s| s.info.kind != app_core::pgc::SeasonKind::Course)
+                            .map(|_| Tab::Related),
+                    )
                     .chain([Tab::Danmaku])
                     .collect()
             } else if !comments_enabled {
@@ -775,6 +791,9 @@ impl Details {
             related,
             related_state: signal(RelatedState::Idle),
             get_related: Task::new(),
+            online_viewers: signal(None),
+            get_online: Task::new(),
+            course_comments_opened: signal(false),
             workspace,
             discussion,
             links,
@@ -853,16 +872,24 @@ impl Details {
             this.discussion.show();
         } else if phone.is_some() {
             this.tab.set(Tab::About);
-            if data
-                .get()
-                .video
-                .stats
-                .as_ref()
-                .and_then(|s| s.replies)
-                .is_none()
+            if !data.get().is_course()
+                && data
+                    .get()
+                    .video
+                    .stats
+                    .as_ref()
+                    .and_then(|s| s.replies)
+                    .is_none()
             {
                 this.discussion.show();
             }
+        }
+        if this.data.get().local().is_none() && !shell.tv {
+            effect(move || {
+                let _ = this.player.part.get();
+                let _ = shell.identity_epoch.get();
+                untracked(|| this.load_online_viewers());
+            });
         }
         if tablet_upload {
             this.observe_split(sidebar);
@@ -910,7 +937,7 @@ impl Details {
                 this.focus.set(Focus::Tab(active.unwrap_or_default()));
             }
         });
-        if this.data.get().local().is_none() {
+        if this.data.get().local().is_none() && !this.data.get().is_course() {
             effect(move || {
                 let tab = this.tab.get();
                 let wants_related = tab == Tab::Related
@@ -1025,9 +1052,56 @@ impl Details {
         tabs.into()
     }
 
-    fn load_related(self) {
-        self.related_state.set(RelatedState::Loading);
+    pub(super) fn load_online_viewers(self) {
+        if self.shell.tv || self.data.get().local().is_some() {
+            self.online_viewers.set(None);
+            return;
+        }
+        let part = self.player.part.get_untracked();
         let data = self.data.get();
+        let Ok(video_part) = data.video.part(Some(part)) else {
+            self.online_viewers.set(None);
+            return;
+        };
+        let bvid = data.video.bvid.clone();
+        let cid = video_part.cid;
+        let epoch = self.shell.identity_epoch.get_untracked();
+        self.shell.load(
+            self.get_online,
+            Priority::Background,
+            move |app| catalog::online_total(app, &bvid, cid),
+            move |result| {
+                if self.player.part.get_untracked() != part
+                    || self.shell.identity_epoch.get_untracked() != epoch
+                {
+                    return;
+                }
+                self.online_viewers.set(
+                    result
+                        .ok()
+                        .map(|total| total.trim().to_owned())
+                        .filter(|total| !total.is_empty()),
+                );
+            },
+        );
+    }
+
+    pub(super) fn description_body(self, prose: &mobile_client::rich::Prose, size: f32) -> View {
+        widgets::selectable_description(
+            self.links.prose(prose, size),
+            !self.shell.tv,
+            move |term| self.search_tag(term),
+        )
+    }
+
+    fn load_related(self) {
+        let data = self.data.get();
+        if data.is_course() {
+            self.related.set(Vec::new());
+            self.related_state.set(RelatedState::Ready);
+            return;
+        }
+        self.related_state.set(RelatedState::Loading);
         let filters = self
             .shell
             .preferences
@@ -1238,9 +1312,15 @@ impl Details {
                     if let Some(episode) = series.episode(index)
                         && episode.id != series.selected
                     {
-                        let link = SeasonLink::Episode(episode.id);
+                        let link = if series.info.kind == app_core::pgc::SeasonKind::Course {
+                            SeasonLink::Lesson(episode.id)
+                        } else {
+                            SeasonLink::Episode(episode.id)
+                        };
                         let target = match series.info.viewing.history.status(index) {
-                            Some(app_core::list::Progress::Elapsed(time)) => {
+                            Some(app_core::list::Progress::Elapsed(time))
+                                if series.info.kind != app_core::pgc::SeasonKind::Course =>
+                            {
                                 Target::TimedSeries(link, time)
                             }
                             _ => Target::Series(link),
@@ -1267,7 +1347,7 @@ impl Details {
             && self.shell.offline
             && self
                 .data
-                .with(|data| data.local().is_none() && !data.video.interactive)
+                .with(|data| data.local().is_none() && !data.video.interactive && !data.is_course())
     }
 
     fn comments_enabled(self) -> bool {
@@ -1286,7 +1366,7 @@ impl Details {
         if self.player.has_episodes() {
             list.push(FullscreenDrawerTab::Episodes);
         }
-        if data.local().is_none() {
+        if data.local().is_none() && !data.is_course() {
             list.push(FullscreenDrawerTab::Related);
         }
         if self.comments_enabled() {
@@ -3065,6 +3145,10 @@ impl Details {
                                     .into_iter()
                                     .map(|stat| label(stat, size - 1., tokens::MUTED)),
                             )
+                            .child(dynamic(move || {
+                                let count = self.online_viewers.get()?;
+                                Some(label(format!("{count} 人正在看"), size - 1., tokens::MUTED))
+                            }))
                     }))
                     .child((!data.description.choices.is_empty()).then(|| {
                         view()
@@ -3085,7 +3169,7 @@ impl Details {
                                 tokens::ACCENT,
                             ))
                     }))
-                    .child(self.links.prose(&data.description, size))
+                    .child(self.description_body(&data.description, size))
                     .child(self.credits(&data, size)),
             )
     }
