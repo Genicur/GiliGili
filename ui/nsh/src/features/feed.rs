@@ -3097,25 +3097,55 @@ impl Browser {
         let focused = move || self.focused(Focus::Card(0));
         let geo = self.geometry;
         let tv_home = computed(move || self.route.with(|r| tv_home_grid(ctx.get(), r)));
+        let layout = move || {
+            let g = geo.get();
+            ui_nsh_widgets::browse::Grid {
+                columns: g.columns as u32,
+                estimated_height: g.estimated,
+                margin: g.margin,
+                gap: g.spacing,
+                row_gap: if self.shell.family == UiFamily::LargeScreen && !posts && !tv_home.get() {
+                    g.metrics.row_gap()
+                } else {
+                    g.spacing
+                },
+            }
+        };
+        let skeleton = computed(move || {
+            !directory
+                && !posts
+                && !ctx.get().is_tv()
+                && self.count.get() == 0
+                && self.load.with(FeedLoad::is_loading)
+                && self.route.with(|route| {
+                    matches!(
+                        route,
+                        Browse::Home(_) | Browse::Live(..) | Browse::Search(_) | Browse::Channel(_)
+                    )
+                })
+        });
+        let padding = move || {
+            px(if posts {
+                0.
+            } else if self.shell.family == UiFamily::LargeScreen {
+                if self.route.with(|route| {
+                    tv_home.get()
+                        || matches!(route.tab(), Some(Home::Ranking | Home::Weekly))
+                        || matches!(route, Browse::Channel(_))
+                }) {
+                    9.
+                } else {
+                    (ctx.get().grid_margin() - TileMetrics::INSET).max(0.)
+                }
+            } else if geo.get().compact {
+                10.
+            } else {
+                18.
+            })
+        };
         let items = ui_nsh_widgets::browse::grid(
             self.list,
-            move || {
-                let g = geo.get();
-                ui_nsh_widgets::browse::Grid {
-                    columns: g.columns as u32,
-                    estimated_height: g.estimated,
-                    margin: g.margin,
-                    gap: g.spacing,
-                    row_gap: if self.shell.family == UiFamily::LargeScreen
-                        && !posts
-                        && !tv_home.get()
-                    {
-                        g.metrics.row_gap()
-                    } else {
-                        g.spacing
-                    },
-                }
-            },
+            layout,
             move || {
                 self.history_sections.with(|s| {
                     s.as_ref()
@@ -3140,26 +3170,8 @@ impl Browser {
             },
         )
         .test_id("videos")
-        .scrollable(move || !self.covered())
-        .content_padding_y(move || {
-            px(if posts {
-                0.
-            } else if self.shell.family == UiFamily::LargeScreen {
-                if self.route.with(|route| {
-                    tv_home.get()
-                        || matches!(route.tab(), Some(Home::Ranking | Home::Weekly))
-                        || matches!(route, Browse::Channel(_))
-                }) {
-                    9.
-                } else {
-                    (ctx.get().grid_margin() - TileMetrics::INSET).max(0.)
-                }
-            } else if geo.get().compact {
-                10.
-            } else {
-                18.
-            })
-        })
+        .scrollable(move || !self.covered() && (header == GridHeader::Anime || !skeleton.get()))
+        .content_padding_y(padding)
         .on_viewable_items_change(move |v: &ViewableItems| {
             // List visibility follows layout. A successful response by
             // itself does not mean the first card can be selected yet.
@@ -3206,19 +3218,30 @@ impl Browser {
                 self.fetch(Load::More);
             }
         });
-        let items = if self.shell.family == UiFamily::Phone {
+        let popular = move || {
+            self.shell.family == UiFamily::Phone && self.route.get() == Browse::Home(Home::Popular)
+        };
+        let items = if popular() {
+            items.header(when(
+                move || self.count.get() > 0 || skeleton.get(),
+                move || self.popular_entries(),
+            ))
+        } else if self.shell.family == UiFamily::Phone
+            && self.route.get() == Browse::Home(Home::Recommended)
+        {
             items.header(
                 when(
                     move || geo.get().featured && self.count.get() > 0,
                     move || self.video_card(|| 0, None, false),
                 )
                 .otherwise(move || {
-                    when(
-                        move || {
-                            self.route.get() == Browse::Home(Home::Popular) && self.count.get() > 0
-                        },
-                        move || self.popular_entries(),
-                    )
+                    dynamic(move || {
+                        if !skeleton.get() {
+                            return None;
+                        }
+                        featured_placeholder(geo.get(), ctx.get())
+                            .map(|metrics| view().flex_row().child(metrics.skeleton(false)))
+                    })
                 }),
             )
         } else if header == GridHeader::Anime {
@@ -3268,8 +3291,17 @@ impl Browser {
                     ))
             })
         }));
+        let loading = dynamic(move || {
+            skeleton.get().then(|| {
+                let policy = ctx.get();
+                let metrics = geo.get().metrics;
+                layout().skeleton(policy.content_height(), move || {
+                    metrics.skeleton(policy.is_tablet())
+                })
+            })
+        });
         let empty = when(
-            move || self.count.get() == 0,
+            move || self.count.get() == 0 && !skeleton.get(),
             move || {
                 view()
                     .when(header == GridHeader::Anime, |v| v.h(px(180.)))
@@ -3287,18 +3319,12 @@ impl Browser {
                         |v| v.absolute().inset_0(),
                     )
                     .bg(tokens::BG)
-                    .child(when(
-                        move || {
-                            self.shell.family == UiFamily::Phone
-                                && self.route.get() == Browse::Home(Home::Popular)
-                        },
-                        move || {
-                            view()
-                                .px(move || px(geo.get().margin))
-                                .pt(px(10.))
-                                .child(self.popular_entries())
-                        },
-                    ))
+                    .child(when(popular, move || {
+                        view()
+                            .px(move || px(geo.get().margin))
+                            .pt(padding)
+                            .child(self.popular_entries())
+                    }))
                     .child(dynamic(move || {
                         if self.load.with(FeedLoad::is_loading) {
                             return Notice::Loading.panel(ctx, "正在加载…", None).into_element();
@@ -3376,7 +3402,7 @@ impl Browser {
                                 })
                             })
                         {
-                            return Notice::Empty
+                            return Notice::Restricted
                                 .panel(ctx, message, None)
                                 .test_id("grid-empty")
                                 .into_element();
@@ -3489,11 +3515,18 @@ impl Browser {
             },
         );
         if matches!(header, GridHeader::Anime | GridHeader::ContinueWatching) {
-            view().flex_1().child(items.empty(empty))
+            view()
+                .flex_1()
+                .child(items.empty(view().w_full().child(loading).child(empty)))
         } else {
-            view().flex_1().child(items).child(empty)
+            view().flex_1().child(items.empty(loading)).child(empty)
         }
     }
+}
+
+fn featured_placeholder(mut layout: Geometry, ctx: UiContext) -> Option<TileMetrics> {
+    layout.feature_first(ctx, layout.columns);
+    layout.featured.then(|| layout.card_metrics(ctx, 0))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -3854,6 +3887,8 @@ mod tests {
         let mut geo = Geometry::from_policy(ctx, false, 7, CardDensity::Standard);
         let mut only = geo;
         only.feature_first(ctx, 1);
+        assert_eq!(featured_placeholder(geo, ctx), Some(only.metrics));
+        assert_eq!(featured_placeholder(only, ctx), None);
         assert_eq!(only.list_index(1), 1);
         assert_eq!(only.columns, 1);
         geo.feature_first(ctx, 4);

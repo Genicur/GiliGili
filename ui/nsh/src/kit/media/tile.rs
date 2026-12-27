@@ -38,10 +38,6 @@ impl VideoTile {
         let geo = self.metrics;
         let large = policy.family() == UiFamily::LargeScreen;
         let read = move || self.cover.data.get();
-        let compact_stats = move || {
-            let p = ctx.get();
-            geo.get().width < if p.is_tv() { 245. } else { 226. }
-        };
         let summary = move || {
             let summary = self.cover.data.get().summary();
             if ranked() {
@@ -156,32 +152,15 @@ impl VideoTile {
                     .mt(px(design::TITLE_GAP)),
                 )
                 .child(
-                    view()
-                        .flex_row()
-                        .gap(px(6.))
-                        .items_center()
-                        .h(move || px(geo.get().metadata * 2.))
-                        .when(overflow, |v| {
-                            v.pr(move || px(if has_menu() { 18. } else { 0. }))
-                        })
-                        .child(
-                            text(move || read().owner.clone())
-                                .number_of_lines(1)
-                                .flex_1()
-                                .min_w_0()
-                                .text_color(tokens::MUTED)
-                                .text_size(move || px(geo.get().metadata)),
-                        )
-                        .child(when(
-                            move || {
-                                !read().history && read().views.is_some() && geo.get().width >= 140.
-                            },
-                            move || metric(geo, EYE, tokens::MUTED, move || read().views),
-                        ))
-                        .child(when(
-                            move || !read().history && !compact_stats() && read().danmaku.is_some(),
-                            move || metric(geo, CHAT, tokens::MUTED, move || read().danmaku),
-                        )),
+                    self.metadata(
+                        state,
+                        text(move || read().owner.clone())
+                            .number_of_lines(1)
+                            .flex_1()
+                            .min_w_0()
+                            .text_color(tokens::MUTED)
+                            .text_size(move || px(geo.get().metadata)),
+                    ),
                 )
         };
         let base = VideoCard::content(summary, art, caption)
@@ -287,46 +266,6 @@ impl VideoTile {
         let geo = self.metrics;
         let data = self.cover.data;
         let meta_height = move || design::METADATA_HEIGHT * geo.get().scale;
-        let menu = move || {
-            if reserve_menu && state.get().has_menu {
-                geo.get().menu_width()
-            } else {
-                0.
-            }
-        };
-        let extras = computed(move || {
-            let video = data.get();
-            let g = geo.get();
-            let font = format!("{}px sans-serif", g.metadata);
-            let width = |count| measure_text(&font, &number(count)).0 + g.metadata + 8.;
-            let views = video.views.map_or(0., width);
-            let minimum = if video.owner.is_empty() {
-                0.
-            } else {
-                5. * 12. * g.scale
-            };
-            let mut remaining = g.width - 2. * TileMetrics::INSET - menu() - views - minimum - 8.;
-            let chat = video.danmaku.filter(|&count| {
-                let needed = width(count);
-                if needed > remaining {
-                    return false;
-                }
-                remaining -= needed;
-                true
-            });
-            let date = video
-                .published
-                .as_ref()
-                .map(|date| {
-                    if video.views.is_some() || chat.is_some() {
-                        format!("· {date}")
-                    } else {
-                        date.clone()
-                    }
-                })
-                .filter(|text| measure_text(&font, text).0 <= remaining);
-            (chat, date)
-        });
         let owner = move || {
             dynamic(move || {
                 let portrait = geo.get().portrait;
@@ -354,12 +293,8 @@ impl VideoTile {
                 })
                 .rgba()
             },
-            ui_nsh_widgets::tile_metadata(
-                move || px(if geo.get().width < 210. { 2. } else { 4. }),
-                move || px(meta_height()),
-                move || px(menu()),
-            )
-            .child(
+            self.metadata(
+                state,
                 when(
                     move || state.get().creator,
                     move || {
@@ -379,26 +314,103 @@ impl VideoTile {
                     },
                 )
                 .otherwise(move || view().flex_1().min_w_0().child(owner())),
-            )
-            .child(when(
-                move || data.get().views.is_some(),
-                move || metric(geo, EYE, tokens::MUTED, move || data.get().views),
-            ))
-            .child(when(
-                move || extras.with(|(chat, _)| chat.is_some()),
-                move || metric(geo, CHAT, tokens::MUTED, move || extras.get().0),
-            ))
-            .child(when(
-                move || extras.with(|(_, date)| date.is_some()),
-                move || {
-                    text(move || extras.get().1.unwrap_or_default())
-                        .number_of_lines(1)
-                        .text_color(tokens::MUTED)
-                        .text_size(move || px(geo.get().metadata))
-                },
-            )),
+            ),
         )
         .mt(move || px(design::TITLE_GAP * geo.get().scale))
+    }
+    fn metadata(self, state: Memo<TileState>, owner: impl IntoElement) -> View {
+        let geo = self.metrics;
+        let policy = self.cover.ctx.get_untracked();
+        let phone = policy.is_phone();
+        let reserve_menu = policy.is_tv() || policy.card_shows_overflow_button();
+        let menu = move || {
+            if !reserve_menu || !state.get().has_menu {
+                0.
+            } else if phone {
+                18.
+            } else {
+                geo.get().menu_width()
+            }
+        };
+        let gap = move || {
+            if phone {
+                6.
+            } else if geo.get().width < 210. {
+                2.
+            } else {
+                4.
+            }
+        };
+        let extras = computed(move || {
+            let video = self.cover.data.get();
+            if (phone && video.history)
+                || (video.views.is_none()
+                    && video.danmaku.is_none()
+                    && (phone || video.published.is_none()))
+            {
+                return (None, None, None);
+            }
+            let g = geo.get();
+            let scale = font_scale();
+            let font = format!("{}px sans-serif", g.metadata * scale);
+            let owner_size = if phone { g.metadata } else { 12. * g.scale };
+            let owner_width = video.owner.chars().take(5).count() as f32 * owner_size * scale;
+            let mut remaining = g.inner_width - menu() - owner_width;
+            let mut fits = |count: &u64| {
+                let needed = measure_text(&font, &number(*count)).0 + g.metadata + 3. + gap();
+                if needed > remaining {
+                    return false;
+                }
+                remaining -= needed;
+                true
+            };
+            let views = video.views.filter(|n| fits(n) || policy.is_tv());
+            let chat = video
+                .danmaku
+                .filter(|n| (video.views.is_none() || views.is_some()) && fits(n));
+            let date = video
+                .published
+                .as_ref()
+                .filter(|_| !phone)
+                .map(|date| {
+                    if views.is_some() || chat.is_some() {
+                        format!("· {date}")
+                    } else {
+                        date.clone()
+                    }
+                })
+                .filter(|date| measure_text(&font, date).0 + gap() <= remaining);
+            (views, chat, date)
+        });
+        ui_nsh_widgets::tile_metadata(
+            move || px(gap()),
+            move || {
+                px(if phone {
+                    geo.get().metadata * 2.
+                } else {
+                    design::METADATA_HEIGHT * geo.get().scale
+                })
+            },
+            move || px(menu()),
+        )
+        .child(owner)
+        .child(when(
+            move || extras.with(|e| e.0.is_some()),
+            move || metric(geo, EYE, tokens::MUTED, move || extras.with(|e| e.0)),
+        ))
+        .child(when(
+            move || extras.with(|e| e.1.is_some()),
+            move || metric(geo, CHAT, tokens::MUTED, move || extras.with(|e| e.1)),
+        ))
+        .child(when(
+            move || extras.with(|e| e.2.is_some()),
+            move || {
+                text(move || extras.get().2.unwrap_or_default())
+                    .number_of_lines(1)
+                    .text_color(tokens::MUTED)
+                    .text_size(move || px(geo.get().metadata))
+            },
+        ))
     }
 }
 

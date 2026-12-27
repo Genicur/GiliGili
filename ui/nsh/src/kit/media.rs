@@ -233,11 +233,7 @@ impl VideoCover {
                 }
             })
         });
-        let radius = if large {
-            design::COVER_RADIUS
-        } else {
-            tokens::radius::SM
-        };
+        let radius = TileMetrics::cover_radius(large);
         let art = VideoCard::image(
             move || data.with(|v| v.cover.clone()),
             move || {
@@ -282,12 +278,11 @@ impl VideoCover {
         VideoCard::cover(art, radius)
             .bg(tokens::RAISED)
             .aspect_ratio(move || {
-                if portrait() {
-                    0.75_f32
-                } else if compact {
+                let portrait = portrait();
+                if compact && !portrait {
                     1.6
                 } else {
-                    16. / 9.
+                    TileMetrics::aspect_ratio(portrait)
                 }
             })
             .child(
@@ -401,7 +396,7 @@ pub struct TileMetrics {
     pub width: f32,
     pub portrait: bool,
     pub title: f32,
-    title_width: f32,
+    inner_width: f32,
     pub metadata: f32,
     pub scale: f32,
     pub estimated: f32,
@@ -409,6 +404,48 @@ pub struct TileMetrics {
 
 impl TileMetrics {
     pub const INSET: f32 = 5.;
+    fn aspect_ratio(portrait: bool) -> f32 {
+        if portrait { 0.75 } else { 16. / 9. }
+    }
+
+    fn cover_radius(large: bool) -> f32 {
+        if large {
+            design::COVER_RADIUS
+        } else {
+            tokens::radius::SM
+        }
+    }
+
+    pub(crate) fn skeleton(self, large: bool) -> View {
+        let bar = |width: f32, height: f32| {
+            view()
+                .w(relative(width))
+                .h(px(height))
+                .rounded(px(tokens::radius::XS))
+                .bg(tokens::hairline)
+        };
+        view()
+            .flex_1()
+            .min_w_0()
+            .p(px(Self::inset(large)))
+            .h(px(self.estimated))
+            .child(
+                VideoCard::cover(view(), Self::cover_radius(large))
+                    .aspect_ratio(Self::aspect_ratio(self.portrait))
+                    .w_full()
+                    .flex_none()
+                    .bg(tokens::hairline),
+            )
+            .child(
+                view()
+                    .flex_1()
+                    .justify_evenly()
+                    .child(bar(0.9, self.title * 0.8))
+                    .child(bar(0.65, self.title * 0.8))
+                    .child(bar(0.42, self.metadata * 0.8)),
+            )
+    }
+
     fn menu_width(self) -> f32 {
         if self.width / self.scale >= 208. {
             28. * self.scale
@@ -419,10 +456,14 @@ impl TileMetrics {
     pub fn fits_title(self, title: &str) -> bool {
         !title.contains('\n')
             && measure_text(
-                &format!("{} {}px sans-serif", design::CARD_WEIGHT, self.title),
+                &format!(
+                    "{} {}px sans-serif",
+                    design::CARD_WEIGHT,
+                    self.title * font_scale()
+                ),
                 title,
             )
-            .0 <= self.title_width - 2.
+            .0 <= self.inner_width - 2.
     }
     pub fn title_line(self) -> f32 {
         self.title * design::TITLE_LINE / design::CARD_TITLE
@@ -431,14 +472,18 @@ impl TileMetrics {
         design::ROW_GAP * self.scale - 2. * Self::INSET
     }
 
-    pub fn new(ctx: UiContext, width: f32, portrait: bool) -> Self {
-        let ratio = if portrait { 4. / 3. } else { 9. / 16. };
-        let large = ctx.family() == UiFamily::LargeScreen;
-        let inset = if large {
+    fn inset(large: bool) -> f32 {
+        if large {
             Self::INSET
         } else {
             tokens::focus::POINTER_BORDER
-        };
+        }
+    }
+
+    pub fn new(ctx: UiContext, width: f32, portrait: bool) -> Self {
+        let ratio = Self::aspect_ratio(portrait).recip();
+        let large = ctx.family() == UiFamily::LargeScreen;
+        let inset = Self::inset(large);
         let inner = (width - 2. * inset).max(1.);
         let (title, metadata, estimated, scale) = if large {
             let distance = if ctx.is_tv() { 1.2 } else { 1. };
@@ -477,7 +522,7 @@ impl TileMetrics {
             width,
             portrait,
             title,
-            title_width: inner,
+            inner_width: inner,
             metadata,
             estimated,
             scale,

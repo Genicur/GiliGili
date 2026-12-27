@@ -201,6 +201,71 @@ fn ios_keeps_the_card_menu_button() -> Result<(), String> {
 }
 
 #[component]
+fn PhoneGridFixture() -> impl IntoElement {
+    let ctx = reactive_context(DeviceKind::Handheld, signal(false), Some(360.));
+    let cover = VideoCover::new(ctx, || Video {
+        title: "长标题".repeat(24),
+        owner: "很长的作者昵称需要保留".into(),
+        views: Some(85_000_000),
+        danmaku: Some(95_000_000),
+        ..Default::default()
+    });
+    let metrics =
+        computed(move || TileMetrics::new(ctx.get(), ctx.get().viewport.width.0 / 2., false));
+    let menu = signal(false);
+    view()
+        .size_full()
+        .child(
+            view()
+                .w(move || px(metrics.get().width))
+                .child(VideoTile { cover, metrics }.grid(
+                    || 0,
+                    || TileState {
+                        has_menu: true,
+                        ..Default::default()
+                    },
+                    || {},
+                    move || menu.set(true),
+                    || {},
+                )),
+        )
+        .child(when(move || menu.get(), || text("已打开菜单")))
+}
+
+#[test]
+fn android_grid_prioritizes_the_author_and_reflows_counts_on_rotation() -> Result<(), String> {
+    let mut cfg = EngineConfig::new(windowed_root::<PhoneGridFixture>());
+    cfg.environment.os = Os::Android;
+    cfg.viewport = Size::new(px(204.), px(600.));
+    let mut ui = Headless::start(cfg).map_err(|e| e.to_string())?;
+    ui.first_render()?;
+    assert!(ui.screen().id("id:card-more-0").is_err());
+    let author = |ui: &Headless| -> Result<f32, String> {
+        let label = ui
+            .screen()
+            .layout("text:很长的作者昵称需要保留")?
+            .ok_or("missing owner")?;
+        Ok(label.bounds.size.width.0)
+    };
+    assert!(author(&ui)? >= 55.);
+    assert!(!ui.shows("8500.0万") && !ui.shows("9500.0万"));
+    let card = ui
+        .screen()
+        .accessibility(Some("id:video-card-0"))?
+        .ok_or("missing card")?;
+    assert!(card.name.contains("8500.0万") && card.name.contains("9500.0万"));
+    ui.long_press("id:video-card-0")?;
+    assert!(ui.shows("已打开菜单"));
+    ui.set_viewport(Size::new(px(320.), px(720.)))?;
+    assert!(author(&ui)? >= 55.);
+    assert!(ui.shows("8500.0万") && !ui.shows("9500.0万"));
+    ui.set_viewport(Size::new(px(640.), px(360.)))?;
+    assert!(author(&ui)? >= 60.);
+    assert!(ui.shows("8500.0万") && ui.shows("9500.0万"));
+    Ok(())
+}
+
+#[component]
 fn RelatedFixture() -> impl IntoElement {
     related_fixture_for_device(DeviceKind::Handheld)
 }
