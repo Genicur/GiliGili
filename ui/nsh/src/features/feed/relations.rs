@@ -1205,6 +1205,7 @@ impl Follows {
     }
 
     pub(super) fn creator_button(self, b: Browser, uid: NonZeroU64, on_scrim: bool) -> View {
+        let width = move || px(ui_nsh_widgets::UserCard::follow_width(b.shell.ui_ctx.get()));
         let following = move || self.values.with(|values| values.contains(&uid));
         let busy = move || self.busy.get() == Some(uid);
         let enabled = move || self.busy.get().is_none();
@@ -1238,7 +1239,7 @@ impl Follows {
                         move || enabled() && !busy(),
                         press,
                     )
-                    .w(px(ui_nsh_widgets::UserCard::FOLLOW_WIDTH))
+                    .w(width)
                     .test_id(&format!("follow-{uid}"))
                 } else {
                     view().flex_none().child(dynamic(move || {
@@ -1257,7 +1258,7 @@ impl Follows {
                             move || enabled() && !busy(),
                             press,
                         )
-                        .w(px(ui_nsh_widgets::UserCard::FOLLOW_WIDTH))
+                        .w(width)
                         .test_id(&format!("follow-{uid}"))
                     }))
                 }

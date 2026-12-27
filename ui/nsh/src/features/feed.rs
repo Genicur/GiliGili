@@ -1445,32 +1445,37 @@ impl Browser {
             match result {
                 Err(error) => {
                     log::warn!("browse: {}", error.diagnostic());
-                    let (medals, own_medals) = match self.route.get_untracked() {
+                    let route = self.route.get_untracked();
+                    let restricted = match &route {
                         Browse::Creator(q)
                             if q.at.shelf == mobile_client::creator::Shelf::Medals =>
                         {
-                            (true, q.mine)
-                        }
-                        _ => (false, false),
-                    };
-                    if medals && matches!(error, RequestError::PermissionDenied) {
-                        self.rows.replace(Rows::default());
-                        self.count.set(0);
-                        self.focus.set(Focus::Card(0));
-                        self.load.set(FeedLoad::Restricted(
-                            if own_medals {
+                            Some(if q.mine {
                                 "暂未公开粉丝勋章"
                             } else {
                                 "UP 主未公开粉丝勋章"
-                            }
-                            .into(),
-                        ));
+                            })
+                        }
+                        Browse::Creator(q)
+                            if q.at.shelf == mobile_client::creator::Shelf::Mutual =>
+                        {
+                            Some("对方的关注列表不可见。")
+                        }
+                        _ => None,
+                    };
+                    if let Some(message) = restricted
+                        && matches!(error, RequestError::PermissionDenied)
+                    {
+                        self.rows.replace(Rows::default());
+                        self.count.set(0);
+                        self.focus.set(Focus::Card(0));
+                        self.load.set(FeedLoad::Restricted(message.into()));
                         return;
                     }
                     let needs_sign_in = error.needs_sign_in()
-                        && (medals
+                        && (restricted.is_some()
                             || matches!(
-                                self.route.get_untracked(),
+                                route,
                                 Browse::Library(..)
                                     | Browse::Social(_)
                                     | Browse::Live(mobile_client::live::Browse::Following, _)

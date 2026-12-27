@@ -954,7 +954,12 @@ impl DetailView {
         let (card, hint) =
             detail_preview(&link, open.playlist.as_ref().map(|list| list.current()), card);
         open.card = card;
+        let origin = open.list_origin;
+        let pages = open.pages.take();
         let mut view = Self::build(PlaybackMode::vod(link), open, timer, window, cx);
+        if let Some(origin) = origin {
+            view.open_playlist(origin, pages, cx);
+        }
         if view.options.autoplay {
             view.playback = PlaybackSession::PendingAutoplay;
         }
@@ -1030,7 +1035,7 @@ impl DetailView {
 
     fn build(
         mode: PlaybackMode,
-        VideoOpen { card, playlist, anchor, play_now, audio_only }: VideoOpen,
+        VideoOpen { card, playlist, anchor, play_now, audio_only, .. }: VideoOpen,
         timer: Entity<shutdown::Timer>,
         window: &mut Window,
         cx: &mut Context<Self>,
