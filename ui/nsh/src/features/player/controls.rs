@@ -76,7 +76,7 @@ impl Player {
                     .flex_row()
                     .items_center()
                     .gap(px(tokens::space::MD))
-                    .min_h(px(44.))
+                    .min_h(px(tokens::MIN_TOUCH_TARGET))
                     .child(label(
                         format!("续播至 {}", clock(time)),
                         size,
@@ -252,7 +252,7 @@ impl Player {
                     size().0 * 7.6
                 })
             })
-            .h(px(44.))
+            .h(px(tokens::MIN_TOUCH_TARGET))
             .on_press(move || {
                 if !self.shell.tv {
                     self.shell.note_touch_input();
@@ -392,7 +392,17 @@ impl Player {
                         .gradient_via(rgb(tokens::player::SCRIM).opacity(0.62))
                 }
             }))
-            .child(view().w_full().px(px(7.)).child(self.progress_bar()))
+            .child(
+                view()
+                    .w_full()
+                    .h(px(tokens::MIN_TOUCH_TARGET))
+                    .px(px(7.))
+                    .pointer_events(PointerEvents::BoxNone)
+                    .child(when(
+                        move || tv || !self.has_error(),
+                        move || self.progress_bar(),
+                    )),
+            )
             .child(row)
     }
     pub(super) fn centered_danmaku_compose(self) -> bool {
@@ -521,7 +531,7 @@ impl Player {
         view()
             .flex_1()
             .min_w_0()
-            .h(px(44.))
+            .h(px(tokens::MIN_TOUCH_TARGET))
             .px(px(4.))
             .flex_row()
             .items_center()
@@ -819,7 +829,7 @@ impl Player {
         let bar = stored(1.0_f32);
         view()
             .w_full()
-            .h(px(44.))
+            .h_full()
             .pb(px(6.))
             .justify_end()
             .pointer_events(PointerEvents::BoxOnly)
