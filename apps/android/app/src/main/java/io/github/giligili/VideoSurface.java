@@ -17,6 +17,7 @@ import android.view.View;
 import android.widget.FrameLayout;
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
+import androidx.media3.common.Format;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
@@ -201,7 +202,9 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
     private int pictureFit;
     private static native long pictureSize(int fit, int width, int height, int sourceWidth, int sourceHeight);
     private float volume = 1;
+    private int audioDelayMs;
     private final WindowLight light = new WindowLight();
+    private final DisplayMatch displayMatch = new DisplayMatch();
     private int requestedLight;
     private int systemLight;
     private boolean lightScheduled;
@@ -232,6 +235,7 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
         stage = new Stage(this.context);
         stage.setBackgroundColor(Color.BLACK);
         output = new VideoOutput(stage);
+        output.onDirectSurfaceReady(this::updateDisplayMatch);
         overlay = new VideoOverlay(this.context);
         overlay.onCaptionBounds(bounds -> events.emit("captionBounds", bounds));
         stage.addView(overlay, new FrameLayout.LayoutParams(-1, -1));
@@ -255,6 +259,7 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
         if (destroyed()) return;
         switch (name) {
             case "volume" -> { setVolume(value); return; }
+            case "audioDelayMs" -> { setAudioDelayMs(value); return; }
             case "windowBrightness" -> {
                 requestedLight = value instanceof Number n && Double.isFinite(n.doubleValue())
                         ? Math.max(0, Math.min(100, n.intValue())) : 0;
@@ -270,6 +275,7 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
                 if (!orientation.equals(next)) {
                     orientation = next;
                     updateOutput();
+                    updateDisplayMatch();
                 }
                 return;
             }
@@ -437,6 +443,7 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
                 return;
             }
             case "volume" -> { setVolume(args); return; }
+            case "audioDelayMs" -> { setAudioDelayMs(args); return; }
             case "mute" -> {
                 if (!(args instanceof Boolean next)) return;
                 media.muted = next;
@@ -666,6 +673,7 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
         active.releasePending = true;
         handler.removeCallbacks(progress);
         stage.setKeepScreenOn(false);
+        displayMatch.restore();
         active.player.pause();
         updateSystem(false);
         emit();
@@ -692,6 +700,7 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
             }
             case ACTIVE -> {
                 refreshLight();
+                updateDisplayMatch();
                 updateSystem(false);
                 emit();
                 if (!retained) schedule();
@@ -736,6 +745,20 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
         else current.setVolume(outputVolume(current));
     }
 
+    static int parseAudioDelayMs(Object value) {
+        if (!(value instanceof Number n) || !Double.isFinite(n.doubleValue())) return 0;
+        long rounded = Math.round(n.doubleValue());
+        return MpvPlayer.clampAudioDelayMs((int) Math.max(-2000, Math.min(2000, rounded)));
+    }
+
+    private void setAudioDelayMs(Object value) {
+        int next = parseAudioDelayMs(value);
+        if (audioDelayMs == next) return;
+        audioDelayMs = next;
+        Player current = activePlayer();
+        if (current instanceof MpvPlayer mpv) mpv.setAudioDelayMs(audioDelayMs);
+    }
+
     private boolean hasDisplayControl() {
         Activity host = activity();
         return !destroyed() && attached && hostVisibility == HostVisibility.FOREGROUND && host != null && activePlayer() != null
@@ -770,6 +793,32 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
         light.restore();
     }
 
+    private void updateDisplayMatch() {
+        if (destroyed() || media == null || media.source.audioOnly()) {
+            displayMatch.restore();
+            return;
+        }
+        Player current = activePlayer();
+        if (current == null) {
+            displayMatch.restore();
+            return;
+        }
+        double fps = 0;
+        String range = "";
+        if (current instanceof MpvPlayer mpv) {
+            fps = mpv.sourceFps();
+            range = mpv.dynamicRange();
+        } else if (current instanceof ExoPlayer exo) {
+            Format format = exo.getVideoFormat();
+            if (format != null) {
+                fps = format.frameRate;
+                range = DisplayMatch.rangeForFormat(format);
+            }
+        }
+        displayMatch.apply(activity(), output.directSurface(), fps, range,
+                attached, hostVisibility == HostVisibility.FOREGROUND, true);
+    }
+
     private void applyAudio() {
         Player current = activePlayer();
         if (current == null || media == null) return;
@@ -799,9 +848,10 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
                 && source.audio.stream().allMatch(VideoSurface::supportedUri) && MpvPlayer.available();
         int bufferMs = source.output().customBuffer() ? source.output().seconds() * 1000 : 16000;
         Player current = nativePlayback
-                ? new MpvPlayer(application, source, session.candidate, session.positionMs, session.desiredPlaying, session.rate, session.muted ? 0 : volume)
+                ? new MpvPlayer(application, source, session.candidate, session.positionMs, session.desiredPlaying, session.rate, session.muted ? 0 : volume, audioDelayMs)
                 : new ExoPlayer.Builder(context)
                 .setWakeMode(C.WAKE_MODE_NONE)
+                .setVideoChangeFrameRateStrategy(DisplayMatch.exoChangeFrameRateStrategy(DisplayMatch.isTelevision(context)))
                 .setAudioAttributes(MEDIA_AUDIO, !session.muted && volume > 0)
                 .setHandleAudioBecomingNoisy(source.pauseOnDisconnect)
                 .setLoadControl(new DefaultLoadControl.Builder()
@@ -824,6 +874,7 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
                     session.decoder = mpv.decoder();
                     session.audioDecoder = mpv.audioDecoder();
                 }
+                updateDisplayMatch();
                 session.desiredPlaying = playRequested(current);
                 if (session.heldRate == 0) session.rate = current.getPlaybackParameters().speed;
                 if (changes.contains(Player.EVENT_TIMELINE_CHANGED)) session.durationEstimated = LocalMedia.estimated(current.getCurrentTimeline());
@@ -860,6 +911,7 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
                 session.width = size.width;
                 session.height = size.height;
                 session.pixelRatio = size.pixelWidthHeightRatio;
+                updateDisplayMatch();
                 stage.requestLayout();
                 if (session.width > 0 && session.height > 0 && pipGeometryListener != null) pipGeometryListener.run();
             }
@@ -869,6 +921,7 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
                 session.firstFrame = true;
                 cancelFirstFrame(active);
                 if (session.firstFrameMs < 0) session.firstFrameMs = SystemClock.elapsedRealtime() - session.openedAt;
+                updateDisplayMatch();
                 emit();
             }
             @Override public void onPlayerError(PlaybackException error) {
@@ -1075,6 +1128,7 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
 
     private void release(boolean pauseLive, boolean destroying) {
         releaseLight();
+        displayMatch.restore();
         if (media != null) media.heldRate = 0;
         handler.removeCallbacks(progress);
         handler.removeCallbacks(releasePaused);
@@ -1256,6 +1310,7 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
     @Override public void destroy() {
         if (destroyed()) return;
         pipGeometryListener = null;
+        output.onDirectSurfaceReady(null);
         release(false, true);
         hostVisibility = HostVisibility.HIDDEN;
         media = null;
@@ -1315,10 +1370,12 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
         else if (lifecycle.keepPlaying(activity, this)) {
             hostVisibility = HostVisibility.PIP;
             updateOutput();
+            updateDisplayMatch();
             updateSystem(false);
         } else if (lifecycle.keepMultiWindow(activity)) {
             hostVisibility = HostVisibility.FOREGROUND;
             updateOutput();
+            updateDisplayMatch();
             updateSystem(false);
         } else pauseForTransition();
     }

@@ -1,5 +1,7 @@
 package io.github.giligili;
 
+import android.view.Surface;
+import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.TextureView;
 import android.view.View;
@@ -42,12 +44,31 @@ final class VideoOutput {
     private final SurfaceView direct;
     private Mode mode = Mode.Hidden.INSTANCE;
     private final Runnable finish = this::retire;
+    private Runnable surfaceReady;
 
     VideoOutput(FrameLayout stage) {
         this.stage = stage;
         direct = new SurfaceView(stage.getContext());
         direct.setVisibility(View.GONE);
+        direct.getHolder().addCallback(new SurfaceHolder.Callback() {
+            @Override public void surfaceCreated(SurfaceHolder holder) {
+                if (surfaceReady != null) surfaceReady.run();
+            }
+            @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {}
+            @Override public void surfaceDestroyed(SurfaceHolder holder) {}
+        });
         add(direct, 0);
+    }
+
+    void onDirectSurfaceReady(Runnable listener) {
+        surfaceReady = listener;
+    }
+
+    Surface directSurface() {
+        return switch (mode.kind()) {
+            case DIRECT, SWITCHING_TO_DIRECT -> direct.getHolder().getSurface();
+            case HIDDEN, TEXTURE_PENDING, TEXTURE, SWITCHING_TO_TEXTURE -> null;
+        };
     }
 
     private void add(View view, int index) {

@@ -29,9 +29,12 @@ import java.util.Map;
 
 public final class MainActivity extends Activity {
     private static native void prepareStorage(String files, String cache);
-    private record Retained(NshView app, SettingsDocument documents) {}
+    private record Retained(NshView app, SettingsDocument documents, QrScanBridge qrScan, VoiceSearchBridge voiceSearch, boolean keyboardNavigation) {}
     private NshView app;
     private SettingsDocument documents;
+    private QrScanBridge qrScan;
+    private VoiceSearchBridge voiceSearch;
+    private boolean keyboardNavigation;
     private boolean fullscreen;
     private WindowRotation rotation;
     private Boolean canRotate;
@@ -57,6 +60,9 @@ public final class MainActivity extends Activity {
         if (retained instanceof Retained previous) {
             app = previous.app();
             documents = previous.documents();
+            qrScan = previous.qrScan();
+            voiceSearch = previous.voiceSearch();
+            keyboardNavigation = previous.keyboardNavigation();
             retainedView = true;
             if (state != null && state.getBoolean("secure")) {
                 getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
@@ -71,6 +77,8 @@ public final class MainActivity extends Activity {
         // A cold restart has no retained player, even with saved window state.
         rotation.release();
         documents = new SettingsDocument();
+        qrScan = new QrScanBridge();
+        voiceSearch = new VoiceSearchBridge();
         app = new NshView(new MutableContextWrapper(this));
         app.useStandaloneLimits();
         app.ownSystemBars();
@@ -123,10 +131,14 @@ public final class MainActivity extends Activity {
 
     private Map<String, Object> environmentPayload() {
         Map<String, Object> launch = new HashMap<>();
+        Configuration config = getResources().getConfiguration();
+        int mode = config.uiMode & Configuration.UI_MODE_TYPE_MASK;
+        boolean tv = mode == Configuration.UI_MODE_TYPE_TELEVISION
+                || getPackageManager().hasSystemFeature(PackageManager.FEATURE_LEANBACK);
         launch.put("report_home", launchTiming != null);
         launch.put("secure_storage", CredentialStore.initialize());
-        launch.put("offline", true);
-        launch.put("online_audio", true);
+        launch.put("offline", !tv);
+        launch.put("online_audio", !tv);
         launch.put("system_media", true);
         launch.put("audio_disconnect", true);
         launch.put("playback_tuning", true);
@@ -140,11 +152,9 @@ public final class MainActivity extends Activity {
         launch.put("can_rotate", canRotate);
         launch.put("files", getFilesDir().getAbsolutePath());
         launch.put("cache", getCacheDir().getAbsolutePath());
-        Configuration config = getResources().getConfiguration();
-        int mode = config.uiMode & Configuration.UI_MODE_TYPE_MASK;
-        boolean tv = mode == Configuration.UI_MODE_TYPE_TELEVISION
-                || getPackageManager().hasSystemFeature(PackageManager.FEATURE_LEANBACK);
         launch.put("tv", tv);
+        launch.put("qr_scan", !tv);
+        launch.put("voice_search", tv && VoiceSearchBridge.isAvailable(this));
         launch.put("device_kind", tv ? "android_tv" : "handheld");
         int smallestWidth = config.smallestScreenWidthDp;
         if (!tv && (isInMultiWindowMode() || isInPictureInPictureMode() || smallestWidth <= 0)) {
@@ -160,11 +170,19 @@ public final class MainActivity extends Activity {
         return launch;
     }
 
+    static boolean supportsKeyboardNavigation(boolean tv, int smallestWidthDp) {
+        return tv || smallestWidthDp >= 600;
+    }
+
     private void connect(boolean starting) {
         if (starting) {
             // NshView queues events until the app starts. A retained engine
             // keeps its launch configuration and receives rotation updates.
-            app.send("giligili.environment", environmentPayload());
+            Map<String, Object> launch = environmentPayload();
+            boolean tv = Boolean.TRUE.equals(launch.get("tv"));
+            int smallestWidth = launch.get("smallest_width_dp") instanceof Number n ? n.intValue() : 0;
+            keyboardNavigation = supportsKeyboardNavigation(tv, smallestWidth);
+            app.send("giligili.environment", launch);
         }
         // Always serve pull requests even when reattaching a retained NshView so
         // bootstrap cannot stall if the initial push arrived across a wake/config change.
@@ -176,6 +194,8 @@ public final class MainActivity extends Activity {
             if (launchTiming != null && app != null) launchTiming.visible(this, app, value);
         });
         app.handle("giligili.exportSettings", (value, reply) -> documents.create(this, value, reply));
+        app.handle("giligili.scanQr", (ignored, reply) -> qrScan.start(this, reply));
+        app.handle("giligili.voiceSearch", (value, reply) -> voiceSearch.start(this, value, reply));
         app.handle("giligili.codecs", (ignored, reply) -> {
             Thread t = new Thread(() -> reply.resolve(VideoCodecs.discover()), "giligili-codecs");
             t.start();
@@ -285,6 +305,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
+        if (!keyboardNavigation) return super.dispatchKeyEvent(e);
         if (confirmDown != KeyEvent.KEYCODE_UNKNOWN && e.getKeyCode() == confirmDown
                 && e.getAction() == KeyEvent.ACTION_UP) {
             confirmDown = KeyEvent.KEYCODE_UNKNOWN;
@@ -338,6 +359,7 @@ public final class MainActivity extends Activity {
             case KeyEvent.KEYCODE_PAGE_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> "pageDown";
             case KeyEvent.KEYCODE_ESCAPE, KeyEvent.KEYCODE_BUTTON_B -> "back";
             case KeyEvent.KEYCODE_SEARCH -> "search";
+            case KeyEvent.KEYCODE_VOICE_ASSIST -> "voiceSearch";
             case KeyEvent.KEYCODE_MENU -> "menu";
             default -> null;
         };
@@ -381,11 +403,21 @@ public final class MainActivity extends Activity {
             documents.finish(getApplicationContext().getContentResolver(), result, data);
             return;
         }
+        if (request == QrScanBridge.SCAN_QR) {
+            qrScan.finish(result, data);
+            return;
+        }
+        if (request == VoiceSearchBridge.VOICE_SEARCH) {
+            voiceSearch.finish(result, data);
+            return;
+        }
         super.onActivityResult(request, result, data);
     }
 
     @Override public Object onRetainNonConfigurationInstance() {
-        return app != null && app.canMove() ? new Retained(app, documents) : null;
+        return app != null && app.canMove()
+                ? new Retained(app, documents, qrScan, voiceSearch, keyboardNavigation)
+                : null;
     }
 
     @Override protected void onDestroy() {

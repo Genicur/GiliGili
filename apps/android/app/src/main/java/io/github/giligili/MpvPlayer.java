@@ -41,7 +41,8 @@ final class MpvPlayer extends SimpleBasePlayer implements SurfaceHolder.Callback
     private static native void control(long handle, int command, long value);
     private static native String poll(long handle);
 
-    private static final int CLOSE = 0, PAUSE = 1, SEEK = 2, RATE = 3, VOLUME = 4;
+    private static final int CLOSE = 0, PAUSE = 1, SEEK = 2, RATE = 3, VOLUME = 4, AUDIO_DELAY = 5;
+    private static final int AUDIO_DELAY_MIN_MS = -2000, AUDIO_DELAY_MAX_MS = 2000;
     private static final Commands COMMANDS = new Commands.Builder().addAll(COMMAND_PLAY_PAUSE,
             COMMAND_PREPARE, COMMAND_RELEASE, COMMAND_SET_VIDEO_SURFACE, COMMAND_SET_VOLUME,
             COMMAND_SET_SPEED_AND_PITCH, COMMAND_GET_CURRENT_MEDIA_ITEM,
@@ -167,6 +168,7 @@ final class MpvPlayer extends SimpleBasePlayer implements SurfaceHolder.Callback
     private long position, duration, buffered;
     private int state = STATE_IDLE;
     private float volume;
+    private int audioDelayMs;
     private PlaybackParameters speed;
     private VideoSize size = VideoSize.UNKNOWN;
     private String ca;
@@ -182,8 +184,12 @@ final class MpvPlayer extends SimpleBasePlayer implements SurfaceHolder.Callback
         }
     }
 
+    static int clampAudioDelayMs(int ms) {
+        return Math.max(AUDIO_DELAY_MIN_MS, Math.min(AUDIO_DELAY_MAX_MS, ms));
+    }
+
     MpvPlayer(Context app, VideoSurface.Source source, int candidate, long position,
-              boolean playing, float rate, float volume) {
+              boolean playing, float rate, float volume, int audioDelayMs) {
         super(Looper.getMainLooper());
         context = app;
         this.source = source;
@@ -192,6 +198,7 @@ final class MpvPlayer extends SimpleBasePlayer implements SurfaceHolder.Callback
         this.playing = playing;
         this.speed = new PlaybackParameters(rate);
         this.volume = volume;
+        this.audioDelayMs = clampAudioDelayMs(audioDelayMs);
         audio = app.getSystemService(AudioManager.class);
         focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                 .setAudioAttributes(new android.media.AudioAttributes.Builder()
@@ -339,6 +346,7 @@ final class MpvPlayer extends SimpleBasePlayer implements SurfaceHolder.Callback
                     .put("ca", ca).put("position", source.live() ? 0 : position).put("paused", paused)
                     .put("buffer", new JSONObject().put("mib", source.output().mib()).put("seconds", source.output().seconds()))
                     .put("volumeGainDb", source.output().gainDb())
+                    .put("audioDelayMs", audioDelayMs)
                     .put("rate", Math.round(speed.speed * 100)).put("volume", Math.round(volume * 100));
             long opened = open(targetSurface, request.toString());
             if (opened == 0) main.post(this::fail);
@@ -409,6 +417,8 @@ final class MpvPlayer extends SimpleBasePlayer implements SurfaceHolder.Callback
     String decoder() { return snapshot.isNull("decoder") ? "" : snapshot.optString("decoder"); }
     String audioDecoder() { return snapshot.isNull("audioCodec") ? "" : snapshot.optString("audioCodec"); }
     long dropped() { return snapshot.optLong("droppedFrames"); }
+    double sourceFps() { return snapshot.isNull("sourceFps") ? 0 : snapshot.optDouble("sourceFps", 0); }
+    String dynamicRange() { return snapshot.isNull("range") ? "" : snapshot.optString("range"); }
 
     void statistics(Map<String, Object> out) {
         for (String field : List.of("videoCodec", "audioCodec", "sourceFps", "primaries", "range",
@@ -463,6 +473,15 @@ final class MpvPlayer extends SimpleBasePlayer implements SurfaceHolder.Callback
         }
         applyPlayback();
         return Futures.immediateVoidFuture();
+    }
+
+    void setAudioDelayMs(int ms) {
+        int clamped = clampAudioDelayMs(ms);
+        if (audioDelayMs == clamped) return;
+        audioDelayMs = clamped;
+        if (engine instanceof EngineState.Running running) {
+            control(running.handle, AUDIO_DELAY, audioDelayMs);
+        }
     }
 
     private void detach() {
