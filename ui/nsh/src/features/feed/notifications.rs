@@ -5,7 +5,7 @@ use super::*;
 use crate::kit::{
     ScrollableTabs,
     controls::{ButtonVariant, button, pill_button},
-    focus::focus_card_chrome,
+    focus::{focus_card_chrome, focus_ring_only},
     navigation::{toolbar, toolbar_button},
 };
 use crate::picker::Picker;
@@ -223,7 +223,7 @@ pub(super) fn page(
             );
         }
     });
-    let initial = stored(peer);
+    let self_chat_closed = stored(false);
     effect(move || {
         let _ = shell.identity_epoch.get();
         untracked(move || {
@@ -233,8 +233,17 @@ pub(super) fn page(
             p.stack.with(Vec::clear);
             p.owner.set(None);
             p.sending.set(false);
+            if let Some(uid) = peer
+                && b.main_uid() == Some(uid)
+            {
+                if !self_chat_closed.replace(true) {
+                    b.notify("无法给自己发私信");
+                    close();
+                }
+                return;
+            }
             p.reset_page();
-            if let Some(uid) = initial.replace(None) {
+            if let Some(uid) = peer {
                 p.selected.set(Some(MessagePage::Chat(
                     app_core::messages::ConversationId::Direct(uid),
                     b.creator.title(uid),
@@ -242,7 +251,20 @@ pub(super) fn page(
             }
         });
     });
+    if let Some(uid) = peer {
+        effect(move || {
+            if (b.main_uid() == Some(uid) || chat.owner.get() == Some(uid))
+                && !self_chat_closed.replace(true)
+            {
+                untracked(move || {
+                    b.notify("无法给自己发私信");
+                    close();
+                });
+            }
+        });
+    }
     effect(move || {
+        let _ = shell.identity_epoch.get();
         let selected = p.selected.get();
         untracked(move || {
             dismiss_keyboard();
@@ -610,10 +632,19 @@ impl Panel {
     }
 
     fn selected_avatar(self) -> Option<String> {
-        self.with_selected_row(|row| match row {
-            Row::Item(item) => item.avatar.clone(),
-            Row::Notice(_) => None,
-        })?
+        if let Some(avatar) = self
+            .with_selected_row(|row| match row {
+                Row::Item(item) => item.avatar.clone(),
+                Row::Notice(_) => None,
+            })
+            .flatten()
+        {
+            return Some(avatar);
+        }
+        if let Some(MessagePage::Chat(id, _)) = self.selected.get() {
+            return self.browser.get().creator.avatar(id.uid());
+        }
+        None
     }
 
     fn focused(self, focus: Focus) -> bool {
@@ -1068,8 +1099,10 @@ impl Panel {
                     content,
                     timestamp,
                     outgoing,
+                    system,
                     cover,
                     runs,
+                    system_segments,
                     ..
                 } = *item;
                 let avatar = self.selected_avatar();
@@ -1082,19 +1115,41 @@ impl Panel {
                     Some(Action::Image(p)) => Some(p.url.clone()),
                     _ => None,
                 };
+                let body = if system {
+                    if !system_segments.is_empty() && !ctx.get_untracked().is_tv() {
+                        system_segments
+                            .into_iter()
+                            .map(|segment| match segment {
+                                app_core::messages::SystemNoticeSegment::Link { label, target } => {
+                                    RichRun::link(label, target)
+                                }
+                                other => RichRun::Plain(other.text().to_owned()),
+                            })
+                            .collect()
+                    } else if content.is_empty() {
+                        vec![]
+                    } else {
+                        vec![RichRun::Plain(content)]
+                    }
+                } else if picture.is_none() {
+                    inline_runs(content, runs)
+                } else {
+                    vec![]
+                };
+                let outgoing = outgoing && !system;
                 let card = workspace::Bubble {
                     outgoing,
-                    name: (!outgoing && self.page.with(|p| p.title() != title)).then_some(title),
-                    avatar: if outgoing { None } else { avatar },
+                    system,
+                    name: (!system && !outgoing && self.page.with(|p| p.title() != title))
+                        .then_some(title),
+                    avatar: if system || outgoing { None } else { avatar },
                     timestamp: show_time.then_some(timestamp),
                     cover,
-                    body: if picture.is_none() {
-                        inline_runs(content, runs)
-                    } else {
-                        vec![]
-                    },
+                    body,
                     image: picture,
-                    hint: if matches!(action, Some(Action::Target(MessageTarget::Web(_)))) {
+                    hint: if !system
+                        && matches!(action, Some(Action::Target(MessageTarget::Web(_))))
+                    {
                         "在浏览器打开 ↗".into()
                     } else {
                         String::new()
@@ -1108,7 +1163,11 @@ impl Panel {
                     14.,
                     move |target| self.open(Action::Target(target)),
                 );
-                focus_card_chrome(card, ctx, focused, tokens::radius::SM)
+                if system {
+                    focus_ring_only(card, ctx, focused, tokens::radius::SM)
+                } else {
+                    focus_card_chrome(card, ctx, focused, tokens::radius::SM)
+                }
             }
         };
         let card = if let Some(action) = action {

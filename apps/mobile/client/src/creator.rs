@@ -475,6 +475,9 @@ pub(crate) fn filtered_page(
                     badge: None,
                 };
             let (items, next) = if shelf == Shelf::Medals {
+                if reader.is_none() {
+                    return Err(RequestError::SignIn("登录主账号后可查看粉丝勋章。".into()));
+                }
                 let items = space
                     .medals(uid)?
                     .into_iter()

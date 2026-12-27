@@ -27,9 +27,8 @@ impl PageRail {
         active: Primary,
         busy: impl Fn() -> bool + 'static,
     ) -> Self {
-        let browser = browser.filter(|b| b.shell.family == UiFamily::LargeScreen);
         let focus = signal(None);
-        if let Some(b) = browser {
+        if let Some(b) = browser.filter(|b| b.shell.family == UiFamily::LargeScreen) {
             effect(move || {
                 if !b.shell.keys.get() {
                     focus.set(None);
@@ -42,6 +41,16 @@ impl PageRail {
             focus,
             busy: computed(busy),
         }
+    }
+
+    pub(in crate::features) fn has_browser(self) -> bool {
+        self.browser.is_some()
+    }
+
+    fn rail_browser(self) -> Option<Browser> {
+        self.browser
+            .map(|browser| browser.get())
+            .filter(|b| b.shell.family == UiFamily::LargeScreen)
     }
 
     pub(in crate::features) fn open_history(self) {
@@ -60,12 +69,17 @@ impl PageRail {
         let Some(browser) = self.browser else { return };
         let browser = browser.get();
         browser.sheet.set(None);
-        browser.go(Browse::Creator(Query::mine(uid, Shelf::Account(section))));
+        let route = Browse::Creator(Query::mine(uid, Shelf::Account(section)));
+        if browser.shell.family == UiFamily::Phone {
+            browser.open_grid(route, None);
+        } else {
+            browser.go(route);
+        }
     }
 
     pub(in crate::features) fn content_width(self, ctx: UiContext) -> f32 {
         ctx.content_width()
-            - if self.browser.is_some() {
+            - if self.rail_browser().is_some() {
                 ctx.rail_width()
             } else {
                 0.
@@ -78,7 +92,7 @@ impl PageRail {
         content: View,
         covered: impl Fn() -> bool + Copy + 'static,
     ) -> View {
-        let Some(b) = self.browser.map(|browser| browser.get()) else {
+        let Some(b) = self.rail_browser() else {
             return content.pl(move || px(ctx.get().overscan_padding().left));
         };
         crate::kit::navigation::workspace_body(
@@ -92,7 +106,7 @@ impl PageRail {
     }
 
     pub(in crate::features) fn key(self, key: &str, at_back: bool) -> bool {
-        let Some(b) = self.browser.map(|browser| browser.get()) else {
+        let Some(b) = self.rail_browser() else {
             return false;
         };
         let key = if key == "left" && at_back && !self.focused() {
@@ -104,7 +118,7 @@ impl PageRail {
     }
 
     pub(in crate::features) fn select(self, item: Primary) {
-        let Some(b) = self.browser.map(|browser| browser.get()) else {
+        let Some(b) = self.rail_browser() else {
             return;
         };
         if self.busy.get_untracked() {

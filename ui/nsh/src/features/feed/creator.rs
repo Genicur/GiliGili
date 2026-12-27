@@ -16,14 +16,25 @@ struct Profile {
     avatar: Option<String>,
     banner: Option<String>,
     level: Option<u8>,
+    stats: String,
+    bio: String,
     subtitle: String,
+    medals_visible: bool,
     room: Option<NonZeroU64>,
+}
+
+fn compact_stats(followers: Option<u64>, following: Option<u64>) -> String {
+    [(followers, "粉丝"), (following, "关注")]
+        .into_iter()
+        .filter_map(|(value, label)| value.map(|n| format!("{} {label}", number(n))))
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
 #[derive(Clone, Copy)]
 pub(super) struct Header {
     data: Signal<Profile>,
-    owner: Stored<Option<NonZeroU64>>,
+    pub(super) owner: Stored<Option<NonZeroU64>>,
     request: Task,
 }
 
@@ -148,6 +159,12 @@ impl Header {
         }
     }
 
+    pub(super) fn avatar(self, uid: NonZeroU64) -> Option<String> {
+        (self.owner.get() == Some(uid))
+            .then(|| self.data.with_untracked(|p| p.avatar.clone()))
+            .flatten()
+    }
+
     pub(super) fn room(self) -> Option<NonZeroU64> {
         self.data.with_untracked(|profile| profile.room)
     }
@@ -170,16 +187,21 @@ impl Header {
         );
     }
 
+    pub(super) fn medals_hidden(self, uid: NonZeroU64) -> bool {
+        self.owner.get() == Some(uid) && self.data.with(|p| !p.name.is_empty() && !p.medals_visible)
+    }
+
     fn failed(self, e: &RequestError) {
         log::warn!("creator profile unavailable ({})", e.diagnostic());
         self.data.set(Profile {
             name: "UP 主空间".into(),
+            bio: "资料暂时无法加载".into(),
             subtitle: "资料暂时无法加载".into(),
             ..Default::default()
         });
     }
 
-    fn apply(self, profile: &creator::Profile) {
+    pub(super) fn apply(self, profile: &creator::Profile) {
         let avatar = profile
             .avatar
             .as_deref()
@@ -190,6 +212,8 @@ impl Header {
             .as_ref()
             .filter(|room| room.online)
             .map(|room| room.room);
+        let stats = compact_stats(profile.followers, profile.following);
+        let bio = profile.description.trim().to_owned();
         let subtitle = ui_nsh_widgets::space::Stats {
             following: profile.following,
             fans: profile.followers,
@@ -215,7 +239,10 @@ impl Header {
             banner: profile.banner.as_deref().and_then(catalog::image_source),
             level: profile.level,
             avatar,
+            stats,
+            bio,
             subtitle,
+            medals_visible: profile.medals_visible,
             room,
         });
     }
@@ -278,35 +305,151 @@ impl Header {
     }
 
     fn tabs(self, b: Browser, shelf: Shelf) -> Tabs {
-        self.data.with_untracked(|p| {
-            Tabs::new(
-                if b.shell.policy_untracked().is_tablet() {
-                    &p.tabs
-                } else {
-                    &[]
-                },
-                shelf,
-            )
-        })
+        self.data
+            .with_untracked(|p| Tabs::new(if !b.shell.tv { &p.tabs } else { &[] }, shelf))
     }
 
     pub(super) fn swipe(self, b: Browser, shelf: Shelf, swipe: Swipe) {
-        let index = if b.shell.family == UiFamily::LargeScreen {
-            let tabs = self.tabs(b, shelf);
-            let items = &tabs.items[..tabs.primary];
-            swipe.index(items, items[tabs.current])
-        } else {
-            swipe.index(&Shelf::MAIN, shelf.parent())
-        };
+        let tabs = self.tabs(b, shelf);
+        let items = &tabs.items[..tabs.primary];
+        let index = items
+            .get(tabs.current)
+            .and_then(|&current| swipe.index(items, current));
         if let Some(i) = index {
             self.activate(b, i);
         }
     }
 
+    fn banner_actions(
+        self,
+        browser: Browser,
+        q: Query,
+        room: Option<NonZeroU64>,
+        on_scrim: bool,
+    ) -> Option<View> {
+        let ctx = browser.shell.ui_ctx;
+        let uid = q.at.uid;
+        let other = browser.main_uid() != Some(uid);
+        let show_follow = other && browser.shell.secure_storage;
+        let show_whisper = other && browser.shell.secure_storage;
+        let show_more = browser.shell.clipboard || browser.shell.secure_storage;
+        if !(show_follow || show_whisper || room.is_some() || show_more) {
+            return None;
+        }
+        let follow = browser.follows.creator_button(browser, uid, on_scrim);
+        let whisper = show_whisper.then(|| {
+            let press = move || {
+                browser.shell.note_touch_input();
+                browser.sheet.set(Some(Sheet::Chat(uid)));
+            };
+            if on_scrim {
+                ui_nsh_widgets::space::scrim_button(
+                    ctx,
+                    None,
+                    "私信",
+                    || false,
+                    || false,
+                    || true,
+                    press,
+                )
+            } else {
+                ui_nsh_widgets::controls::button(
+                    ctx,
+                    None,
+                    "私信",
+                    ui_nsh_widgets::controls::ButtonVariant::Outlined,
+                    || false,
+                    || false,
+                    || true,
+                    press,
+                )
+            }
+            .test_id("creator-whisper")
+        });
+        let live = room.map(|room| {
+            let focused = move || {
+                browser.focused(Focus::Filter(
+                    self.tabs(browser, q.at.shelf).items.len() + usize::from(q.at.shelf.playable()),
+                ))
+            };
+            let press = move || browser.open(Target::Live(room));
+            if on_scrim {
+                ui_nsh_widgets::space::scrim_button(
+                    ctx,
+                    Some(LIVE),
+                    "直播中",
+                    focused,
+                    || false,
+                    || true,
+                    press,
+                )
+            } else {
+                ui_nsh_widgets::controls::button(
+                    ctx,
+                    Some(LIVE),
+                    "直播中",
+                    ui_nsh_widgets::controls::ButtonVariant::Quiet,
+                    focused,
+                    || true,
+                    || true,
+                    press,
+                )
+            }
+            .test_id("creator-live")
+        });
+        let more = show_more.then(|| {
+            let press = move || {
+                browser.shell.note_touch_input();
+                browser.sheet.set(Some(Sheet::Space));
+            };
+            if on_scrim {
+                ui_nsh_widgets::space::scrim_icon_button(
+                    ctx,
+                    MORE_HORIZ,
+                    "空间操作",
+                    || false,
+                    press,
+                )
+            } else {
+                ui_nsh_widgets::space::outlined_icon_button(
+                    ctx,
+                    MORE_HORIZ,
+                    "空间操作",
+                    || false,
+                    press,
+                )
+            }
+            .test_id("creator-actions")
+        });
+        let bar = if on_scrim {
+            ui_nsh_widgets::space::scrim_actions()
+        } else {
+            view().flex_row().items_center().gap(px(6.))
+        };
+        Some(
+            bar.test_id("creator-banner-actions")
+                .child(follow)
+                .child(whisper)
+                .child(live)
+                .child(more),
+        )
+    }
+
     fn tablet(self, browser: Browser) -> View {
         let ctx = browser.shell.ui_ctx;
-        let bar = crate::kit::navigation::SectionBar::new(browser.shell);
+        let primary_tabs = crate::kit::tabs::ScrollableTabs::new().leading(true);
         let margin = move || ctx.get().grid_margin();
+        let content_pad = move || margin().max(tokens::space::LG);
+        let is_narrow = move || {
+            let policy = ctx.get();
+            let available = policy.content_width()
+                - if browser.geometry.get().bottom {
+                    0.
+                } else {
+                    policy.rail_width()
+                };
+            available < 650.
+        };
         view()
             .w_full()
             .flex_none()
@@ -327,76 +470,37 @@ impl Header {
                         } else {
                             profile.name
                         };
+                        let policy = ctx.get();
+                        let compact_height = policy.content_height() <= 460.;
+                        let meta = if compact_height && !profile.stats.is_empty() {
+                            format!("UID {uid} · {}", profile.stats)
+                        } else {
+                            format!("UID {uid}")
+                        };
                         let row = ui_nsh_widgets::space::Identity {
                             name,
                             avatar: profile.avatar,
                             level: profile.level,
                         }
-                        .view(label(format!("UID {uid}"), 12., white));
-                        let metrics = view()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(4.))
-                            .rounded(px(6.))
-                            .bg(tokens::CHROME)
-                            .child(browser.follows.button(browser, uid))
-                            .child(
-                                (browser.shell.secure_storage
-                                    && browser.main_uid() != Some(uid)
-                                    && ctx.get().content_width() - ctx.get().rail_width() >= 650.)
-                                    .then(|| {
-                                        ui_nsh_widgets::space::whisper_button(
-                                            ctx,
-                                            || false,
-                                            move || {
-                                                browser.shell.note_touch_input();
-                                                browser.sheet.set(Some(Sheet::Chat(uid)));
-                                            },
-                                        )
-                                    }),
-                            )
-                            .child(profile.room.map(|room| {
-                                crate::kit::controls::pill_button(
-                                    ctx,
-                                    Some(LIVE),
-                                    "直播中",
-                                    move || {
-                                        browser.focused(Focus::Filter(
-                                            self.tabs(browser, q.at.shelf).items.len()
-                                                + usize::from(q.at.shelf.playable()),
-                                        ))
-                                    },
-                                    || false,
-                                    move || browser.open(Target::Live(room)),
-                                )
-                            }))
-                            .child(
-                                (browser.shell.clipboard || browser.shell.secure_storage).then(
-                                    || {
-                                        crate::kit::controls::icon_button(
-                                            ctx,
-                                            MORE_HORIZ,
-                                            "空间操作",
-                                            || false,
-                                            || false,
-                                            move || {
-                                                browser.shell.note_touch_input();
-                                                browser.sheet.set(Some(Sheet::Space));
-                                            },
-                                        )
-                                        .test_id("creator-actions")
-                                    },
-                                ),
-                            );
-                        let policy = ctx.get();
-                        let narrow = policy.content_width() - policy.rail_width() < 650.;
+                        .view(
+                            text(meta)
+                                .text_size(px(12.))
+                                .text_color(rgb(white))
+                                .number_of_lines(1)
+                                .test_id("creator-banner-meta"),
+                        );
+                        let narrow = is_narrow();
                         let height = if policy.content_height() < 460. {
                             if narrow { 118. } else { 86. }
                         } else {
                             150.
                         };
+                        let actions = (!narrow)
+                            .then(|| self.banner_actions(browser, q, profile.room, true))
+                            .flatten();
                         Some(
-                            ui_nsh_widgets::space::banner(profile.banner, narrow, row, metrics)
+                            ui_nsh_widgets::space::banner(profile.banner, narrow, row, actions)
+                                .test_id("creator-banner")
                                 .min_h(px(height))
                                 .h(px(height)),
                         )
@@ -404,55 +508,172 @@ impl Header {
             )
             .child(when(
                 move || {
-                    self.data.with(|p| !p.subtitle.is_empty()) && ctx.get().content_height() > 460.
+                    let has_meta = self.data.with(|p| !p.stats.is_empty() || !p.bio.is_empty())
+                        && ctx.get().content_height() > 460.;
+                    is_narrow() || has_meta
                 },
                 move || {
-                    label(
-                        move || self.data.with(|p| p.subtitle.clone()),
-                        13.,
-                        tokens::MUTED,
-                    )
-                    .px(move || px(margin()))
-                    .pt(px(6.))
+                    view()
+                        .px(move || px(content_pad()))
+                        .pt(px(8.))
+                        .pb(px(4.))
+                        .gap(px(6.))
+                        .test_id("creator-summary")
+                        .child(dynamic(move || {
+                            if !is_narrow() {
+                                return None;
+                            }
+                            let Browse::Creator(q) = browser.route.get() else {
+                                return None;
+                            };
+                            let room = self.data.with(|p| p.room);
+                            self.banner_actions(browser, q, room, false)
+                        }))
+                        .child(when(
+                            move || {
+                                self.data.with(|p| !p.stats.is_empty() || !p.bio.is_empty())
+                                    && ctx.get().content_height() > 460.
+                            },
+                            move || {
+                                view()
+                                    .gap(px(3.))
+                                    .child(when(
+                                        move || self.data.with(|p| !p.stats.is_empty()),
+                                        move || {
+                                            text(move || self.data.with(|p| p.stats.clone()))
+                                                .text_size(px(13.))
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(tokens::INK)
+                                                .number_of_lines(1)
+                                                .test_id("creator-stats")
+                                        },
+                                    ))
+                                    .child(when(
+                                        move || self.data.with(|p| !p.bio.is_empty()),
+                                        move || {
+                                            text(move || self.data.with(|p| p.bio.clone()))
+                                                .text_size(px(12.))
+                                                .text_color(tokens::MUTED)
+                                                .number_of_lines(2)
+                                                .test_id("creator-bio")
+                                        },
+                                    ))
+                            },
+                        ))
                 },
             ))
-            .child(bar.view(
-                margin,
-                dynamic(move || {
-                    let Browse::Creator(q) = browser.route.get() else {
-                        return view();
-                    };
-                    let tabs = self.data.with(|p| Tabs::new(&p.tabs, q.at.shelf));
-                    let mut line = bar.line();
-                    for (i, &(_, label, active)) in tabs.items.iter().enumerate() {
-                        if i == tabs.primary {
-                            line = line.child(view().flex_1().min_w(px(12.)));
-                        }
-                        line = line.child(ui_nsh_widgets::browse::tab(
-                            ctx,
-                            &format!("space-tab-{i}"),
-                            label,
-                            active,
-                            move || browser.focused(Focus::Filter(i)),
-                            move || {
-                                browser.shell.note_touch_input();
-                                self.activate(browser, i)
-                            },
-                        ));
-                    }
-                    if q.at.shelf.playable() && browser.count.get() > 0 {
-                        if tabs.primary == tabs.items.len() {
-                            line = line.child(view().flex_1());
-                        }
-                        line = line.child(playlist::button(browser, tabs.items.len()));
-                    }
-                    line
-                }),
-            ))
+            .child(
+                view()
+                    .flex_none()
+                    .flex_row()
+                    .items_center()
+                    .min_w_0()
+                    .pl(move || px(margin()))
+                    .pr(move || px(margin() + ctx.get().overscan_padding().right))
+                    .border_b_1()
+                    .border_color(tokens::hairline)
+                    .test_id("creator-primary-tabs")
+                    .child(primary_tabs.view(
+                        ctx,
+                        move || {
+                            let Browse::Creator(q) = browser.route.get() else {
+                                return Vec::new();
+                            };
+                            self.data.with(|p| {
+                                let tabs = Tabs::new(&p.tabs, q.at.shelf);
+                                tabs.items[..tabs.primary]
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(i, &(_, label, _))| {
+                                        crate::kit::tabs::TabItem::new(label)
+                                            .with_test_id(format!("space-tab-{i}"))
+                                    })
+                                    .collect()
+                            })
+                        },
+                        move || {
+                            let Browse::Creator(q) = browser.route.get() else {
+                                return None;
+                            };
+                            Some(self.data.with(|p| Tabs::new(&p.tabs, q.at.shelf).current))
+                        },
+                        move || match browser.focus.get() {
+                            Focus::Filter(i) => {
+                                let primary = browser.route.with(|r| match r {
+                                    Browse::Creator(q) => self.tabs(browser, q.at.shelf).primary,
+                                    _ => 0,
+                                });
+                                (i < primary).then_some(i)
+                            }
+                            _ => None,
+                        },
+                        move |i| {
+                            browser.shell.note_touch_input();
+                            self.activate(browser, i);
+                        },
+                    ))
+                    .child(dynamic(move || {
+                        let Browse::Creator(q) = browser.route.get() else {
+                            return None;
+                        };
+                        let tabs = self.data.with(|p| Tabs::new(&p.tabs, q.at.shelf));
+                        (tabs.items.len() == tabs.primary
+                            && q.at.shelf.playable()
+                            && browser.count.get() > 0)
+                            .then(|| playlist::button(browser, tabs.items.len()))
+                    })),
+            )
+            .child(dynamic(move || {
+                let Browse::Creator(q) = browser.route.get() else {
+                    return None;
+                };
+                let tabs = self.data.with(|p| Tabs::new(&p.tabs, q.at.shelf));
+                if tabs.items.len() <= tabs.primary {
+                    return None;
+                }
+                let filter_items: Vec<_> = tabs
+                    .items
+                    .iter()
+                    .enumerate()
+                    .skip(tabs.primary)
+                    .map(|(i, &(_, title, active))| SubfilterItem {
+                        id: format!("space-tab-{i}").into(),
+                        label: title,
+                        active,
+                        focus_index: i,
+                    })
+                    .collect();
+                let filters = subfilter_bar(
+                    ctx,
+                    filter_items,
+                    move |index| browser.focused(Focus::Filter(index)),
+                    move |index| {
+                        browser.shell.note_touch_input();
+                        self.activate(browser, index);
+                    },
+                );
+                let queue = (q.at.shelf.playable() && browser.count.get() > 0)
+                    .then(|| playlist::button(browser, tabs.items.len()));
+                Some(
+                    view()
+                        .flex_none()
+                        .flex_row()
+                        .items_center()
+                        .min_w_0()
+                        .gap(px(6.))
+                        .pl(move || px(content_pad()))
+                        .pr(move || px(content_pad() + ctx.get().overscan_padding().right))
+                        .border_b_1()
+                        .border_color(tokens::hairline)
+                        .test_id("creator-subfilters")
+                        .child(filters)
+                        .child(queue),
+                )
+            }))
     }
 
     pub(super) fn view(self, browser: Browser) -> View {
-        if browser.shell.policy_untracked().is_tablet() {
+        if !browser.shell.tv {
             return self.tablet(browser);
         }
         let ctx = browser.shell.ui_ctx;
@@ -612,18 +833,12 @@ impl Header {
     }
 
     pub(super) fn controls(self, b: Browser, shelf: Shelf) -> (usize, usize) {
-        if b.shell.family == UiFamily::LargeScreen {
-            let tabs = self.tabs(b, shelf);
-            return (
-                tabs.current,
-                tabs.items.len() - 1
-                    + usize::from(shelf.playable())
-                    + usize::from(self.room().is_some()),
-            );
-        }
+        let tabs = self.tabs(b, shelf);
         (
-            shelf.index(),
-            4 + usize::from(shelf.playable()) + usize::from(self.room().is_some()),
+            tabs.current,
+            tabs.items.len().saturating_sub(1)
+                + usize::from(shelf.playable())
+                + usize::from(self.room().is_some()),
         )
     }
 
@@ -631,22 +846,10 @@ impl Header {
         let Browse::Creator(query) = b.route.get_untracked() else {
             return;
         };
-        if b.shell.family == UiFamily::LargeScreen {
-            let tabs = self.tabs(b, query.at.shelf);
-            if let Some(&(shelf, _, _)) = tabs.items.get(index) {
-                b.change_shelf(shelf);
-            } else if index == tabs.items.len() && query.at.shelf.playable() {
-                b.offer_queue(None);
-            } else if let Some(room) = self.room() {
-                b.open(Target::Live(room));
-            }
-            return;
-        }
-        if let Some(shelf) = Shelf::MAIN.get(index) {
-            b.change_shelf(*shelf);
-        } else if index == 4 {
-            b.sheet.set(Some(Sheet::Space));
-        } else if index == 5 && query.at.shelf.playable() {
+        let tabs = self.tabs(b, query.at.shelf);
+        if let Some(&(shelf, _, _)) = tabs.items.get(index) {
+            b.change_shelf(shelf);
+        } else if index == tabs.items.len() && query.at.shelf.playable() {
             b.offer_queue(None);
         } else if let Some(room) = self.room() {
             b.open(Target::Live(room));
@@ -656,6 +859,82 @@ impl Header {
 
 pub(super) fn searchable(route: &Browse) -> bool {
     matches!(route,Browse::Creator(query) if query.at.shelf.searchable())
+}
+
+#[derive(Clone)]
+pub(in crate::features::feed) struct SubfilterItem {
+    pub(in crate::features::feed) id: SharedString,
+    pub(in crate::features::feed) label: &'static str,
+    pub(in crate::features::feed) active: bool,
+    pub(in crate::features::feed) focus_index: usize,
+}
+
+pub(in crate::features::feed) fn subfilter_bar(
+    ctx: Memo<crate::policy::UiContext>,
+    items: Vec<SubfilterItem>,
+    focused: impl Fn(usize) -> bool + Copy + 'static,
+    on_select: impl Fn(usize) + Copy + 'static,
+) -> View {
+    let selected = items.iter().position(|item| item.active);
+    let focus_indices: Vec<usize> = items.iter().map(|item| item.focus_index).collect();
+    let focus_indices = stored(focus_indices);
+    let item_focused = move |index: usize| {
+        focus_indices
+            .with(|indices| indices.get(index).copied())
+            .is_some_and(focused)
+    };
+    let select = move |index: usize| {
+        if let Some(focus_index) = focus_indices.with(|indices| indices.get(index).copied()) {
+            on_select(focus_index);
+        }
+    };
+    if (2..=4).contains(&items.len()) {
+        let seg_items = items
+            .into_iter()
+            .map(|item| crate::kit::controls::SegmentedItem::new(item.label).with_test_id(item.id))
+            .collect();
+        return view().flex_1().min_w_0().child(
+            scroll().horizontal().scrollbar(false).w_full().child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .py(move || px(if ctx.get().is_phone() { 5. } else { 4. }))
+                    .child(
+                        crate::kit::controls::SegmentedControl::new()
+                            .role(AccessibilityRole::Tab)
+                            .view(
+                                ctx,
+                                seg_items,
+                                move || selected,
+                                item_focused,
+                                || true,
+                                select,
+                            )
+                            .test_id("space-subfilters-segmented"),
+                    ),
+            ),
+        );
+    }
+    let filter_items: Vec<_> = items
+        .into_iter()
+        .map(|item| crate::kit::controls::FilterItem::new(item.label).with_test_id(item.id))
+        .collect();
+    let filter_items = stored(filter_items);
+    view()
+        .flex_1()
+        .min_w_0()
+        .test_id("space-subfilters-strip")
+        .child(
+            crate::kit::controls::FilterStrip::new()
+                .role(AccessibilityRole::Tab)
+                .view(
+                    ctx,
+                    move || filter_items.with(|items| items.clone()),
+                    move || selected,
+                    item_focused,
+                    select,
+                ),
+        )
 }
 
 impl Browser {
@@ -703,11 +982,7 @@ impl Browser {
                 return;
             }
         }
-        let focus = Focus::Filter(if self.shell.family == UiFamily::LargeScreen {
-            self.creator.tabs(self, shelf).current
-        } else {
-            shelf.index()
-        });
+        let focus = Focus::Filter(self.creator.tabs(self, shelf).current);
         if query.at.shelf == shelf && query.keyword.is_empty() {
             self.list.scroll_to_offset(px(0.), true);
             self.anchor.replace(0);
@@ -726,7 +1001,7 @@ impl Browser {
 }
 
 pub(super) fn more(b: Browser) -> View {
-    if b.shell.policy_untracked().is_tablet()
+    if !b.shell.tv
         && let Browse::Creator(q) = b.route.get_untracked()
     {
         let uid = q.at.uid;

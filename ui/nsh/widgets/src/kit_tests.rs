@@ -481,6 +481,7 @@ fn light_glacier_palette() -> UiPalette {
         danger_tint: rgb(0xf5e6e5),
         warning: rgb(0x7c5117),
         warning_tint: rgb(0xf5eddc),
+        success: rgb(0x1f7a4c),
         info_tint: rgb(0xe6eff5),
         segment_trough: rgb(0x192e40).opacity(0.06),
         segment_thumb: rgb(0xfafcff),

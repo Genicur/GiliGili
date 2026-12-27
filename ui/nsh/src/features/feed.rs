@@ -22,6 +22,8 @@ mod navigation;
 mod notifications;
 mod phone;
 mod phone_tabs;
+#[cfg(test)]
+mod space_dm_test;
 mod travel;
 use navigation::Chrome;
 pub(super) use navigation::PageRail;
@@ -378,6 +380,7 @@ enum FeedLoad {
         message: String,
         needs_sign_in: bool,
     },
+    Restricted(String),
 }
 
 impl FeedLoad {
@@ -408,7 +411,14 @@ impl FeedLoad {
     fn error(&self) -> Option<&str> {
         match self {
             Self::Failed { message, .. } => Some(message.as_str()),
-            Self::Idle | Self::Loading { .. } => None,
+            Self::Idle | Self::Loading { .. } | Self::Restricted(_) => None,
+        }
+    }
+
+    fn restricted(&self) -> Option<&str> {
+        match self {
+            Self::Restricted(message) => Some(message.as_str()),
+            Self::Idle | Self::Loading { .. } | Self::Failed { .. } => None,
         }
     }
 
@@ -421,6 +431,7 @@ impl FeedLoad {
             } => Some(message.as_str()),
             Self::Idle
             | Self::Loading { .. }
+            | Self::Restricted(_)
             | Self::Failed {
                 mode: Load::Open | Load::Refresh,
                 ..
@@ -441,14 +452,14 @@ impl FeedLoad {
     fn needs_sign_in(&self) -> bool {
         match self {
             Self::Failed { needs_sign_in, .. } => *needs_sign_in,
-            Self::Idle | Self::Loading { .. } => false,
+            Self::Idle | Self::Loading { .. } | Self::Restricted(_) => false,
         }
     }
 
     fn retry_mode(&self) -> Option<Load> {
         match self {
             Self::Failed { mode, .. } => Some(*mode),
-            Self::Idle | Self::Loading { .. } => None,
+            Self::Idle | Self::Loading { .. } | Self::Restricted(_) => None,
         }
     }
 }
@@ -691,9 +702,11 @@ pub(crate) fn page(shell: Shell) -> View {
     let b = browser(shell);
     let chrome = b.chrome;
     b.mine_state.observe_account(shell);
+    if !shell.tv {
+        b.follows.observe(b);
+    }
     if shell.policy_untracked().is_tablet() {
         b.anime.listen(b);
-        b.follows.observe(b);
     }
     b.confirm.listen(b);
     b.history.listen(b);
@@ -1129,7 +1142,7 @@ impl Browser {
             self.favorites.finish_batch();
             self.history.cancel_update();
             if let Browse::Creator(query) = &route
-                && self.shell.policy_untracked().is_tablet()
+                && !self.shell.tv
                 && matches!(
                     query.at.shelf,
                     mobile_client::creator::Shelf::Start | mobile_client::creator::Shelf::Overview
@@ -1210,14 +1223,37 @@ impl Browser {
             match result {
                 Err(error) => {
                     log::warn!("browse: {}", error.diagnostic());
+                    let (medals, own_medals) = match self.route.get_untracked() {
+                        Browse::Creator(q)
+                            if q.at.shelf == mobile_client::creator::Shelf::Medals =>
+                        {
+                            (true, q.mine)
+                        }
+                        _ => (false, false),
+                    };
+                    if medals && matches!(error, RequestError::PermissionDenied) {
+                        self.rows.replace(Rows::default());
+                        self.count.set(0);
+                        self.focus.set(Focus::Card(0));
+                        self.load.set(FeedLoad::Restricted(
+                            if own_medals {
+                                "暂未公开粉丝勋章"
+                            } else {
+                                "UP 主未公开粉丝勋章"
+                            }
+                            .into(),
+                        ));
+                        return;
+                    }
                     let needs_sign_in = error.needs_sign_in()
-                        && matches!(
-                            self.route.get_untracked(),
-                            Browse::Library(..)
-                                | Browse::Social(_)
-                                | Browse::Live(mobile_client::live::Browse::Following, _)
-                                | Browse::Channel(Channel::Following(_))
-                        );
+                        && (medals
+                            || matches!(
+                                self.route.get_untracked(),
+                                Browse::Library(..)
+                                    | Browse::Social(_)
+                                    | Browse::Live(mobile_client::live::Browse::Following, _)
+                                    | Browse::Channel(Channel::Following(_))
+                            ));
                     if needs_sign_in {
                         self.rows.replace(Rows::default());
                         self.count.set(0);
@@ -1597,12 +1633,12 @@ impl Browser {
     fn open_grid(self, mut route: Browse, video: Option<detail::ReturnPath>) {
         if let Browse::Creator(q) = &mut route
             && q.at.shelf == mobile_client::creator::Shelf::Start
-            && !self.shell.policy_untracked().is_tablet()
+            && self.shell.tv
         {
             q.at.shelf = mobile_client::creator::Shelf::Videos;
         }
         let old = self.route.get_untracked();
-        if matches!((&old,&route),(Browse::Creator(a),Browse::Creator(b)) if a.at == b.at)
+        if matches!((&old,&route),(Browse::Creator(a),Browse::Creator(b)) if a.at == b.at && a.mine == b.mine)
             && video.is_none()
         {
             return;
@@ -1817,6 +1853,10 @@ impl Browser {
             self.go(library::with_keyword(self.route.get_untracked(), ""));
         } else if self.shell.family == UiFamily::Phone && self.travel(false) {
             return true;
+        } else if self.shell.family == UiFamily::Phone
+            && self.route.with_untracked(mine::space::own)
+        {
+            self.go(Browse::Mine);
         } else if self.shell.family == UiFamily::Phone && self.route.with_untracked(chart) {
             self.home(Tab::Feed(Home::Popular));
         } else if let Browse::Channel(channel) = self.route.get_untracked() {
@@ -2023,7 +2063,14 @@ impl Browser {
         } else if active_rail != Primary::Home
             && (self.shell.family == UiFamily::LargeScreen || active_rail != Primary::Live)
         {
-            vec![BACK_TOOL, SEARCH_TOOL]
+            let mut list = vec![BACK_TOOL];
+            if self.shell.family == UiFamily::LargeScreen
+                || !matches!(route, Browse::Creator(_))
+                || creator::searchable(&route)
+            {
+                list.push(SEARCH_TOOL);
+            }
+            list
         } else {
             self.home_tools(&nav)
         };
@@ -2059,7 +2106,8 @@ impl Browser {
                 MEDIA_TOOL + self.mine_primary(&route).unwrap_or_default()
             }
             Primary::History if !desktop || self.can_travel(false) => BACK_TOOL,
-            _ => SEARCH_TOOL,
+            _ if tools.contains(&SEARCH_TOOL) => SEARCH_TOOL,
+            _ => BACK_TOOL,
         };
         let restore = || {
             let index = self.anchor.get().min(n.saturating_sub(1));
@@ -2511,6 +2559,27 @@ impl Browser {
         let ctx = self.shell.ui_ctx;
         dynamic(move || {
             let (heading, id) = match self.route.get() {
+                Browse::Creator(q) if q.mine => {
+                    use mobile_client::creator::{Section, Shelf};
+                    let title = if !q.keyword.is_empty() || matches!(q.at.shelf, Shelf::List(_)) {
+                        q.title()
+                    } else if q.at.shelf.directory()
+                        || matches!(
+                            q.at.shelf,
+                            Shelf::Account(
+                                Section::Privacy
+                                    | Section::Security
+                                    | Section::Coins
+                                    | Section::Experience
+                            )
+                        )
+                    {
+                        q.at.shelf.label().to_owned()
+                    } else {
+                        "个人空间".to_owned()
+                    };
+                    (title, "creator-heading")
+                }
                 Browse::Creator(q) => (q.title(), "creator-heading"),
                 Browse::Social(q) => (
                     if matches!(&q.stream,mobile_client::social::Stream::Topics(s) if s.is_empty())
@@ -2781,11 +2850,41 @@ impl Browser {
                                     mobile_client::library::Query::History { .. },
                                     _,
                                 ) => ("请选择用于「观看记录」的账号", "选择账号"),
+                                Browse::Creator(q)
+                                    if q.at.shelf == mobile_client::creator::Shelf::Medals =>
+                                {
+                                    ("登录后查看粉丝勋章", "登录主账号")
+                                }
                                 _ => ("请登录并选择主账号", "登录主账号"),
                             });
                             return Notice::SignIn
                                 .action(ctx, message, caption, focused, move || self.empty_action())
                                 .test_id("library-sign-in")
+                                .into_element();
+                        }
+                        if let Some(message) = self
+                            .load
+                            .with(|l| l.restricted().map(str::to_owned))
+                            .or_else(|| {
+                                self.route.with(|route| match route {
+                                    Browse::Creator(q)
+                                        if q.at.shelf == mobile_client::creator::Shelf::Medals =>
+                                    {
+                                        if q.mine && self.space.medals_hidden() {
+                                            Some("暂未公开粉丝勋章".into())
+                                        } else if !q.mine && self.creator.medals_hidden(q.at.uid) {
+                                            Some("UP 主未公开粉丝勋章".into())
+                                        } else {
+                                            None
+                                        }
+                                    }
+                                    _ => None,
+                                })
+                            })
+                        {
+                            return Notice::Empty
+                                .panel(ctx, message, None)
+                                .test_id("grid-empty")
                                 .into_element();
                         }
                         let error = self.load.with(|l| l.error().map(str::to_owned));
@@ -2836,6 +2935,12 @@ impl Browser {
                                     "此栏目没有匹配结果".into()
                                 }
                                 Browse::Creator(q) if q.at.shelf.posts() => "暂无动态".into(),
+                                Browse::Creator(q)
+                                    if q.mine
+                                        && q.at.shelf == mobile_client::creator::Shelf::Medals =>
+                                {
+                                    "暂无粉丝勋章".into()
+                                }
                                 Browse::Creator(q) if q.mine => "暂无内容".into(),
                                 Browse::Creator(q) => {
                                     format!("{}中暂无可查看的内容", q.at.shelf.label())

@@ -29,7 +29,7 @@ fn apply(user: &mut User, badges: mobile_client::mine::Badges) {
 }
 #[derive(Clone, Copy)]
 pub(in crate::features::feed) struct State {
-    pub(super) user: Signal<User>,
+    pub(in crate::features::feed) user: Signal<User>,
     pub(super) preview: Signal<Preview>,
     pub(super) scroll: ElementRef,
     pub(super) refresh: Signal<u32>,

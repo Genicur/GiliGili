@@ -827,7 +827,7 @@ impl Editor {
             Setting::Visual(item) => !self.shell.tv && item.available(self.visuals.get()),
             Setting::Message(item) => self.messages.available(item),
             Setting::Space(_) => {
-                self.shell.secure_storage && self.shell.policy_untracked().is_tablet()
+                self.shell.secure_storage && !self.shell.tv && self.rail.has_browser()
             }
             _ => true,
         }

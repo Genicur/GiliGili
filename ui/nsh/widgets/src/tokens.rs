@@ -48,8 +48,8 @@ pub mod focus {
 /// Semantic status colors (matching desktop `StatusColors::DARK`).
 pub mod status {
     pub use super::Tone::{
-        Danger as DANGER, DangerTint as DANGER_TINT, InfoTint as INFO_TINT, Warning as WARNING,
-        WarningTint as WARNING_TINT,
+        Danger as DANGER, DangerTint as DANGER_TINT, InfoTint as INFO_TINT, Success as SUCCESS,
+        Warning as WARNING, WarningTint as WARNING_TINT,
     };
 }
 

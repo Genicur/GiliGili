@@ -54,10 +54,11 @@ impl Follows {
             let targets = match route {
                 Browse::Creator(q) if !q.mine => vec![q.at.uid],
                 Browse::Search(q)
-                    if matches!(
-                        q.category,
-                        app_core::search::Category::User | app_core::search::Category::All
-                    ) =>
+                    if b.shell.policy_untracked().is_tablet()
+                        && matches!(
+                            q.category,
+                            app_core::search::Category::User | app_core::search::Category::All
+                        ) =>
                 {
                     b.rows.with(|r| {
                         let start = checked.get().min(end);
@@ -97,6 +98,23 @@ impl Follows {
         });
     }
 
+    fn press_follow(
+        self,
+        b: Browser,
+        uid: NonZeroU64,
+        action: ui_nsh_widgets::relations::ConnectionAction,
+    ) {
+        b.shell.note_touch_input();
+        if b.main_uid().is_none() {
+            b.sheet
+                .set(Some(Sheet::AccountFor(app_core::accounts::Purpose::Main)));
+        } else if action == ui_nsh_widgets::relations::ConnectionAction::Unfollow {
+            b.sheet.set(Some(Sheet::Unfollow(uid)));
+        } else {
+            self.change(b, uid, true);
+        }
+    }
+
     pub(super) fn button(self, b: Browser, uid: NonZeroU64) -> View {
         let following = move || self.values.with(|values| values.contains(&uid));
         view().flex_none().child(when(
@@ -107,19 +125,68 @@ impl Follows {
                     following,
                     move || self.busy.get() == Some(uid),
                     move || self.busy.get().is_none(),
-                    move |action| {
-                        b.shell.note_touch_input();
-                        if b.main_uid().is_none() {
-                            b.sheet
-                                .set(Some(Sheet::AccountFor(app_core::accounts::Purpose::Main)));
-                        } else if action == ui_nsh_widgets::relations::ConnectionAction::Unfollow {
-                            b.sheet.set(Some(Sheet::Unfollow(uid)))
-                        } else {
-                            self.change(b, uid, true)
-                        }
-                    },
+                    move |action| self.press_follow(b, uid, action),
                 )
                 .test_id(&format!("follow-{uid}"))
+            },
+        ))
+    }
+
+    pub(super) fn creator_button(self, b: Browser, uid: NonZeroU64, on_scrim: bool) -> View {
+        let following = move || self.values.with(|values| values.contains(&uid));
+        let busy = move || self.busy.get() == Some(uid);
+        let enabled = move || self.busy.get().is_none();
+        let caption = move || {
+            if busy() {
+                "处理中"
+            } else if following() {
+                "已关注"
+            } else {
+                "＋ 关注"
+            }
+        };
+        let press = move || {
+            let action = if following() {
+                ui_nsh_widgets::relations::ConnectionAction::Unfollow
+            } else {
+                ui_nsh_widgets::relations::ConnectionAction::Follow
+            };
+            self.press_follow(b, uid, action);
+        };
+        view().flex_none().child(when(
+            move || b.main_uid() != Some(uid) && b.shell.secure_storage,
+            move || {
+                if on_scrim {
+                    ui_nsh_widgets::space::scrim_button(
+                        b.shell.ui_ctx,
+                        None,
+                        caption,
+                        || false,
+                        move || !following(),
+                        move || enabled() && !busy(),
+                        press,
+                    )
+                    .test_id(&format!("follow-{uid}"))
+                } else {
+                    view().flex_none().child(dynamic(move || {
+                        let variant = if following() {
+                            ui_nsh_widgets::controls::ButtonVariant::Outlined
+                        } else {
+                            ui_nsh_widgets::controls::ButtonVariant::Primary
+                        };
+                        ui_nsh_widgets::controls::button(
+                            b.shell.ui_ctx,
+                            None,
+                            caption,
+                            variant,
+                            || false,
+                            || false,
+                            move || enabled() && !busy(),
+                            press,
+                        )
+                        .test_id(&format!("follow-{uid}"))
+                    }))
+                }
             },
         ))
     }

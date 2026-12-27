@@ -23,7 +23,7 @@ impl Browser {
         })
     }
 
-    fn open_mine(self, entry: Entry) {
+    pub(super) fn open_mine(self, entry: Entry) {
         self.focus.set(Focus::Mine(entry));
         let state = self.mine_state;
         match entry {
@@ -82,7 +82,7 @@ impl Browser {
             Space => {
                 if let Some(uid) = state.user.with_untracked(|user| user.id) {
                     self.mine_focus.replace(Some(Focus::Mine(Space)));
-                    if self.shell.policy_untracked().is_tablet() {
+                    if !self.shell.tv {
                         self.go(self.space.start(uid));
                     } else {
                         self.open(Target::Creator(uid.into()));

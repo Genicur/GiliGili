@@ -60,7 +60,20 @@ impl Browser {
                             ))
                             .child(when(
                                 move || matches!(route.get(), Browse::Creator(_)),
-                                move || b.creator.view(b),
+                                move || {
+                                    view()
+                                        .w_full()
+                                        .flex_none()
+                                        .pl(move || px(b.left_inset()))
+                                        .pr(move || px(ctx.get().overscan_padding().right))
+                                        .child(dynamic(move || {
+                                            if b.route.with(mine::space::own) {
+                                                b.space.header(b)
+                                            } else {
+                                                b.creator.view(b)
+                                            }
+                                        }))
+                                },
                             ))
                             .child(when(
                                 move || {
@@ -89,7 +102,9 @@ impl Browser {
                                     })
                                     .pr(move || px(ctx.get().overscan_padding().right))
                                     .pb(move || {
-                                        if b.geometry.get().bottom {
+                                        if b.geometry.get().bottom
+                                            || route.with(|r| mine::space::account(r).is_some())
+                                        {
                                             px(0.)
                                         } else {
                                             px(ctx.get().overscan_padding().bottom)
@@ -102,26 +117,33 @@ impl Browser {
                                                     .flex_1()
                                                     .min_w_0()
                                                     .min_h_0()
-                                                    .child(
-                                                        when(
-                                                            move || route.with(social::directory),
-                                                            move || b.grid(true, false),
-                                                        )
-                                                        .otherwise(move || {
-                                                            when(
-                                                                move || route.with(social::posts),
-                                                                move || b.grid(false, true),
-                                                            )
-                                                            .otherwise(move || b.grid(false, false))
-                                                        }),
-                                                    )
+                                                    .child(dynamic(move || {
+                                                        if let Some((uid, section)) =
+                                                            route.with(mine::space::account)
+                                                        {
+                                                            return untracked(|| {
+                                                                b.space.account(b, uid, section)
+                                                            });
+                                                        }
+                                                        if route.with(social::directory) {
+                                                            b.grid(true, false)
+                                                        } else if route.with(social::posts) {
+                                                            b.grid(false, true)
+                                                        } else {
+                                                            b.grid(false, false)
+                                                        }
+                                                    }))
                                             }),
                                     ),
                             ),
                     ),
             )
             .child(when(
-                move || b.geometry.get().bottom,
+                move || {
+                    b.geometry.get().bottom
+                        && !(route.with(|r| mine::space::account(r).is_some())
+                            && keyboard_height().0 > 0.)
+                },
                 move || dynamic(move || b.rail(true)),
             ))
     }
@@ -320,7 +342,17 @@ impl Browser {
                                 move || self.history_tools(),
                             )
                             .otherwise(move || {
-                                self.tool_icon(SEARCH_TOOL, SEARCH, "搜索", "search-open")
+                                when(
+                                    move || {
+                                        self.route.with(|r| {
+                                            !matches!(r, Browse::Creator(_))
+                                                || creator::searchable(r)
+                                        })
+                                    },
+                                    move || {
+                                        self.tool_icon(SEARCH_TOOL, SEARCH, "搜索", "search-open")
+                                    },
+                                )
                             }),
                         )
                 }),

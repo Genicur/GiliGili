@@ -65,7 +65,7 @@ pub fn checks_fit<'a>(
         <= available
 }
 
-fn phone_hit_slop(ctx: impl ControlContext) -> EdgeInsets {
+pub(crate) fn phone_hit_slop(ctx: impl ControlContext) -> EdgeInsets {
     if ctx.controls().layout == ControlLayout::Phone {
         EdgeInsets {
             top: px(6.),

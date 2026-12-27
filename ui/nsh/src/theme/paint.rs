@@ -91,6 +91,7 @@ fn widget_palette(p: Palette) -> UiPalette {
         danger_tint: rgb(p.status.danger.tint),
         warning: rgb(p.status.warning.ink),
         warning_tint: rgb(p.status.warning.tint),
+        success: rgb(p.status.success.ink),
         info_tint: rgb(p.status.info.tint),
         segment_trough,
         segment_thumb,

@@ -272,17 +272,52 @@ pub fn profile_field(title: &'static str) -> View {
                 .w(px(68.)),
         )
 }
-pub fn record(title: String, details: String) -> View {
+pub fn record_header(title: &'static str) -> View {
+    view().w_full().px(px(12.)).pt(px(14.)).pb(px(6.)).child(
+        text(title)
+            .text_color(tokens::MUTED)
+            .text_size(px(12.))
+            .font_weight(FontWeight::MEDIUM)
+            .number_of_lines(1),
+    )
+}
+
+pub fn record_entry(
+    title: String,
+    details: String,
+    trailing: Option<(String, tokens::Tone)>,
+) -> View {
     view()
         .w_full()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(px(8.))
         .p(px(12.))
         .border_b_1()
         .border_color(tokens::hairline)
         .min_w_0()
-        .gap(px(4.))
-        .child(text(title).text_color(tokens::INK).text_size(px(14.)))
         .child(
-            (!details.is_empty())
-                .then(|| text(details).text_color(tokens::MUTED).text_size(px(13.))),
+            view()
+                .flex_1()
+                .min_w_0()
+                .gap(px(4.))
+                .child(text(title).text_color(tokens::INK).text_size(px(14.)))
+                .child(
+                    (!details.is_empty())
+                        .then(|| text(details).text_color(tokens::MUTED).text_size(px(13.))),
+                ),
         )
+        .child(trailing.map(|(caption, tone)| {
+            text(caption)
+                .flex_none()
+                .text_color(tone)
+                .text_size(px(13.))
+                .font_weight(FontWeight::MEDIUM)
+                .number_of_lines(1)
+        }))
+}
+
+pub fn record(title: String, details: String) -> View {
+    record_entry(title, details, None)
 }

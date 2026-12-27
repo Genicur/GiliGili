@@ -12,6 +12,7 @@ use crate::{
 mod button;
 mod filter_strip;
 mod segmented;
+pub(crate) use button::phone_hit_slop;
 pub use button::{
     ButtonVariant, action_pill, button, check_button, checks_fit, icon_button, icon_button_base,
     icon_hint, pill_button, render_icon_button, sized_icon_button,

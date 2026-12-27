@@ -145,10 +145,12 @@ pub enum Row {
 pub struct MessageItem {
     pub avatar: Option<String>,
     pub outgoing: bool,
+    pub system: bool,
     pub title: String,
     pub content: String,
     pub cover: Option<String>,
     pub runs: Vec<Run>,
+    pub system_segments: Vec<SystemNoticeSegment>,
     pub timestamp: String,
     pub unread: u64,
     commands: Vec<Command>,
@@ -236,8 +238,10 @@ impl Row {
         Self::Item(Box::new(MessageItem {
             avatar,
             outgoing: false,
+            system: false,
             cover: None,
             runs: Vec::new(),
+            system_segments: Vec::new(),
             title,
             content,
             unread,
@@ -255,6 +259,9 @@ impl Row {
         emotes: &BTreeMap<String, Emote>,
         mut commands: Vec<Command>,
     ) -> Self {
+        let system = matches!(body, MessageBody::System(_));
+        let outgoing = outgoing && !system;
+        let mut system_segments = Vec::new();
         let mut cover = None;
         let (content, action) = match body {
             MessageBody::Image { url, width, height } => {
@@ -293,18 +300,24 @@ impl Row {
             }
             MessageBody::System(segments) => {
                 commands.extend(links(&segments));
-                (
-                    segments.iter().map(SystemNoticeSegment::text).collect(),
-                    None,
-                )
+                let text = segments.iter().map(SystemNoticeSegment::text).collect();
+                system_segments = segments;
+                (text, None)
             }
             body => (body.preview(), None),
+        };
+        let runs = if system {
+            Vec::new()
+        } else {
+            inline_runs(&content, emotes)
         };
         Self::Item(Box::new(MessageItem {
             avatar: None,
             cover,
-            runs: inline_runs(&content, emotes),
+            runs,
+            system_segments,
             outgoing,
+            system,
             title,
             content,
             timestamp: time(timestamp, false),
@@ -643,5 +656,30 @@ mod tests {
             NoticeKind::ALL.map(NoticeKind::label)
         );
         assert!(notice(true).commands().is_empty());
+    }
+
+    #[test]
+    fn system_messages_are_never_outgoing_and_keep_segments() {
+        let row = Row::message(
+            true,
+            "我".into(),
+            0,
+            MessageBody::System(vec![
+                SystemNoticeSegment::Text("对方主动回复或关注你前，最多发送1条消息".into()),
+                SystemNoticeSegment::Link {
+                    label: "了解更多".into(),
+                    target: MessageTarget::FanGroupAssistant,
+                },
+            ]),
+            &BTreeMap::new(),
+            Vec::new(),
+        );
+        let Row::Item(item) = &row else {
+            panic!("expected message item");
+        };
+        assert!(item.system);
+        assert!(!item.outgoing);
+        assert_eq!(item.system_segments.len(), 2);
+        assert_eq!(row.commands().len(), 1);
     }
 }
