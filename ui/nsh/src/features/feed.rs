@@ -60,13 +60,15 @@ const REFRESH_TOOL: usize = SEARCH_TOOL + 1;
 const FORWARD_TOOL: usize = SEARCH_TOOL + 6;
 const GLOBAL_TOOL: usize = SEARCH_TOOL + 7;
 const BACK_TOOL: usize = SEARCH_TOOL + 2;
-const MEDIA_TOOL: usize = SEARCH_TOOL + 8;
+const DIRECTORY_TOOL: usize = SEARCH_TOOL + 8;
+const MEDIA_TOOL: usize = SEARCH_TOOL + 9;
 const FIND_TOOL: usize = SEARCH_TOOL + 3;
 const RECORD_TOOL: usize = SEARCH_TOOL + 4;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Sheet {
-    Library,
+    Library(library::Mode),
+    FavoriteDirectory,
     FavoriteFolder(Option<std::num::NonZeroU64>),
     FavoriteNote(usize),
     FavoriteBatch,
@@ -600,12 +602,13 @@ fn browser(shell: Shell) -> Browser {
             let previous = previous_grid
                 .get()
                 .and_then(|(k, d, n)| (k == kind && d == density).then_some(n));
+            let pane = if favorite {
+                library::favorites::pane_width(ctx)
+            } else {
+                0.
+            };
             let mut geometry = Geometry::for_pane(
-                if favorite {
-                    library::favorites::width(ctx)
-                } else {
-                    0.
-                },
+                pane,
                 ctx,
                 kind,
                 if in_chart.get() { 0 } else { primary_count },
@@ -619,12 +622,12 @@ fn browser(shell: Shell) -> Browser {
                 geometry.columns = 1;
                 geometry.estimated = 104.;
                 let space = ctx.content_width()
-                    - ctx.rail_width()
-                    - if favorite {
-                        library::favorites::width(ctx)
-                    } else {
+                    - if geometry.bottom {
                         0.
-                    };
+                    } else {
+                        ctx.rail_width()
+                    }
+                    - pane;
                 geometry.margin =
                     ((space - 880.) * 0.5).max(ctx.grid_margin()) - TileMetrics::INSET;
             } else if let Some((width, minimum)) = grid_width.manual(shell) {
@@ -928,7 +931,8 @@ pub(crate) fn page(shell: Shell) -> View {
                 untracked(|| {
                     let content = match sheet {
                         Sheet::Find => b.find().into_element(),
-                        Sheet::Library => library::page(b).into_element(),
+                        Sheet::Library(mode) => library::page(b, mode).into_element(),
+                        Sheet::FavoriteDirectory => b.favorites.sheet(b).into_element(),
                         Sheet::FavoriteBatch => b.favorites.batch(b).into_element(),
                         Sheet::FavoriteFolder(id) => b.favorites.editor(b, id).into_element(),
                         Sheet::FavoriteNote(index) => {
@@ -1152,7 +1156,9 @@ impl Browser {
                 return;
             }
             self.load_header(&route, mode == Load::Refresh);
-            if self.shell.policy_untracked().is_tablet() && route == library::section(2) {
+            if library::favorites::active(self.shell.policy_untracked(), &route)
+                && route == library::section(2)
+            {
                 return;
             }
             if mine::space::account(&route).is_some() {
@@ -1501,7 +1507,9 @@ impl Browser {
             if let Some(index) = swipe.index(&nav.tabs, nav.primary_tab(tab)) {
                 self.home(nav.tabs[index]);
             }
-        } else if let Some((current, _)) = library::controls(&route, self.shell.secure_storage) {
+        } else if !library::favorites::active(self.shell.policy_untracked(), &route)
+            && let Some((current, _)) = library::controls(&route, self.shell.secure_storage)
+        {
             let next = if self.shell.family == UiFamily::LargeScreen {
                 library::swipe_target(swipe, current, self.shell.secure_storage)
             } else {
@@ -1899,6 +1907,7 @@ impl Browser {
                 self.offer_queue(None)
             }
             i if i >= MEDIA_TOOL => self.select_mine_section(i - MEDIA_TOOL),
+            DIRECTORY_TOOL => self.sheet.set(Some(Sheet::FavoriteDirectory)),
             RECORD_TOOL => self.sheet.set(Some(Sheet::Recording)),
             FIND_TOOL => self.sheet.set(Some(Sheet::Find)),
             SEARCH_TOOL
@@ -1938,7 +1947,8 @@ impl Browser {
             SEARCH_TOOL
                 if self.route.with_untracked(|r| {
                     library::keyword(r).is_some()
-                        && !library::favorites::active(self.shell.policy_untracked(), r)
+                        && !(self.shell.policy_untracked().is_tablet()
+                            && library::favorites::active(self.shell.policy_untracked(), r))
                 }) =>
             {
                 self.sheet.set(Some(Sheet::Find))
@@ -2059,8 +2069,21 @@ impl Browser {
         let guest = timeline && self.load.with_untracked(FeedLoad::needs_sign_in);
         let mut tools: Vec<usize> = if timeline_tab.is_some() {
             vec![SEARCH_TOOL]
+        } else if self.shell.family == UiFamily::Phone && library::favorites::active(ctx, &route) {
+            let mut list = vec![BACK_TOOL];
+            if !self.load.with_untracked(FeedLoad::needs_sign_in) {
+                list.push(DIRECTORY_TOOL);
+                if library::keyword(&route).is_some() {
+                    list.push(SEARCH_TOOL);
+                }
+            }
+            list
         } else if matches!(route, Browse::History(_)) && !self.history.editing.get_untracked() {
-            vec![BACK_TOOL, FIND_TOOL, SEARCH_TOOL]
+            let mut list = vec![BACK_TOOL, FIND_TOOL];
+            if n > 0 {
+                list.push(SEARCH_TOOL);
+            }
+            list
         } else if active_rail != Primary::Home
             && (self.shell.family == UiFamily::LargeScreen || active_rail != Primary::Live)
         {
@@ -2556,7 +2579,10 @@ impl Browser {
                 view()
                     .flex_row()
                     .child(self.tool_icon(FIND_TOOL, SEARCH, "搜索本机历史", "history-find"))
-                    .child(self.tool_icon(SEARCH_TOOL, EDIT, "管理历史", "history-edit"))
+                    .child(when(
+                        move || self.count.get() > 0,
+                        move || self.tool_icon(SEARCH_TOOL, EDIT, "管理历史", "history-edit"),
+                    ))
             }),
         )
     }
@@ -2600,9 +2626,10 @@ impl Browser {
                 Browse::History(_) if self.history.editing.get() => {
                     ("选择记录移除".into(), "history-heading")
                 }
-                route @ (Browse::History(_) | Browse::Library(..)) => {
-                    (library::heading(&route), "history-heading")
-                }
+                route @ (Browse::History(_) | Browse::Library(..)) => (
+                    library::heading(&route, self.shell.secure_storage),
+                    "history-heading",
+                ),
                 _ => return None,
             };
             Some(

@@ -58,7 +58,7 @@ impl Browser {
             ),
             Creator(uid) => self.open(Target::Creator(uid.into())),
             Folder(id) => {
-                use mobile_client::library::{Collection, Query};
+                use mobile_client::library::{Collection, FolderKey, Query, Sort};
                 if let Some(uid) = self.main_uid()
                     && let Some(title) = state.preview.with_untracked(|preview| {
                         preview
@@ -68,13 +68,19 @@ impl Browser {
                             .map(|f| f.1.clone())
                     })
                 {
-                    self.go(Browse::Library(
+                    let query = if self.shell.policy_untracked().is_tv() {
+                        Query::Favorites {
+                            folder: Some(FolderKey { account: uid, id }),
+                            order: Sort::Added,
+                            keyword: String::new(),
+                        }
+                    } else {
                         Query::Collection(Collection::new(
                             uid,
                             app_core::favorites::SubscriptionId::Folder(id),
-                        )),
-                        title,
-                    ));
+                        ))
+                    };
+                    self.go(Browse::Library(query, title));
                 }
             }
 

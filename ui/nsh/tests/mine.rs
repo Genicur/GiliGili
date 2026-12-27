@@ -102,7 +102,7 @@ fn mine_fits_a_narrow_window_and_restores_keyboard_focus() -> Result<(), String>
     ui.press("id:library-filters")?;
     expect(&mut ui, "text:仅显示未看完")?;
     key(&mut ui, "ok")?;
-    expect(&mut ui, "text:稍后再看 · 未看完")?;
+    expect(&mut ui, "text:媒体库 · 未看完")?;
     key(&mut ui, "back")?;
     ui.press("id:mine-downloads")?;
     expect(&mut ui, "id:downloads-search")?;

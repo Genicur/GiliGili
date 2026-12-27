@@ -23,6 +23,7 @@ pub(crate) struct Choice {
     pub detail: String,
     pub selected: bool,
     pub submenu: bool,
+    pub enabled: bool,
     checked: Option<bool>,
 }
 
@@ -33,6 +34,7 @@ impl Choice {
             detail: detail.into(),
             selected,
             submenu: false,
+            enabled: true,
             checked: None,
         }
     }
@@ -40,6 +42,13 @@ impl Choice {
     pub fn submenu(mut self, submenu: bool) -> Self {
         self.submenu = submenu;
         self
+    }
+
+    pub fn disabled(label: impl Into<String>, detail: impl Into<String>) -> Self {
+        Self {
+            enabled: false,
+            ..Self::new(label, detail, false)
+        }
     }
 
     pub fn toggle(label: impl Into<String>, checked: bool) -> Self {
@@ -179,6 +188,7 @@ impl Picker {
             )
             .otherwise(move || {
                 let submenu = move || row().is_some_and(|item| item.submenu);
+                let enabled = move || row().is_none_or(|item| item.enabled);
                 let build = move |has_submenu: bool| {
                     option_row(
                         ctx,
@@ -188,7 +198,7 @@ impl Picker {
                         focused,
                         selected,
                         has_submenu,
-                        || true,
+                        enabled,
                         press,
                     )
                     .h(move || px(ctx.get().sheet_row_height()))

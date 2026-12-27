@@ -48,8 +48,17 @@ impl Browser {
                             ))
                             .child(when(in_chart, move || b.chart_header()))
                             .child(when(
-                                move || route.with(|r| library::keyword(r).is_some()),
+                                move || {
+                                    route.with(|r| {
+                                        library::keyword(r).is_some()
+                                            && !library::favorites::active(ctx.get(), r)
+                                    })
+                                },
                                 move || library::bar(b),
+                            ))
+                            .child(when(
+                                move || route.with(|r| library::favorites::active(ctx.get(), r)),
+                                move || b.favorites.phone_bar(b),
                             ))
                             .child(when(
                                 move || {
@@ -338,32 +347,124 @@ impl Browser {
                     move || filters::search_toolbar(self, self.search_tabs),
                 )
                 .otherwise(move || {
-                    view()
-                        .flex_row()
-                        .h(move || px(ctx.get().top_bar_height()))
-                        .items_center()
-                        .child(self.tool_icon(BACK_TOOL, BACK, "返回", "browse-back"))
-                        .child(self.page_title())
-                        .child(
-                            when(
-                                move || matches!(self.route.get(), Browse::History(_)),
-                                move || self.history_tools(),
-                            )
-                            .otherwise(move || {
+                    when(
+                        move || {
+                            self.route
+                                .with(|r| library::favorites::active(ctx.get(), r))
+                        },
+                        move || self.phone_favorites_bar(),
+                    )
+                    .otherwise(move || {
+                        view()
+                            .flex_row()
+                            .h(move || px(ctx.get().top_bar_height()))
+                            .items_center()
+                            .child(self.tool_icon(BACK_TOOL, BACK, "返回", "browse-back"))
+                            .child(self.page_title())
+                            .child(
                                 when(
-                                    move || {
-                                        self.route.with(|r| {
-                                            !matches!(r, Browse::Creator(_))
-                                                || creator::searchable(r)
-                                        })
-                                    },
-                                    move || {
-                                        self.tool_icon(SEARCH_TOOL, SEARCH, "搜索", "search-open")
-                                    },
+                                    move || matches!(self.route.get(), Browse::History(_)),
+                                    move || self.history_tools(),
                                 )
-                            }),
-                        )
+                                .otherwise(move || {
+                                    when(
+                                        move || {
+                                            self.route.with(|r| {
+                                                !matches!(r, Browse::Creator(_))
+                                                    || creator::searchable(r)
+                                            })
+                                        },
+                                        move || {
+                                            self.tool_icon(
+                                                SEARCH_TOOL,
+                                                SEARCH,
+                                                "搜索",
+                                                "search-open",
+                                            )
+                                        },
+                                    )
+                                }),
+                            )
+                    })
                 }),
             )
+    }
+
+    fn phone_favorites_bar(self) -> View {
+        let ctx = self.shell.ui_ctx;
+        let guest = move || self.load.with(FeedLoad::needs_sign_in);
+        let searchable = move || !guest() && self.route.with(|r| library::keyword(r).is_some());
+        let trigger = view()
+            .flex_1()
+            .min_w_0()
+            .flex_row()
+            .items_center()
+            .child(when(guest, move || {
+                text("收藏与订阅")
+                    .test_id("favorites-heading")
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(move || px(TypeScale::for_distance(ctx.get().distance).section))
+                    .text_color(tokens::INK)
+                    .font_weight(tokens::TITLE_WEIGHT)
+                    .number_of_lines(1)
+            }))
+            .child(when(
+                move || !guest(),
+                move || {
+                    let focused = move || self.focused(Focus::Tool(DIRECTORY_TOOL));
+                    let visual = crate::kit::focus::focus_chrome(
+                        view()
+                            .min_w_0()
+                            .h(px(34.))
+                            .px(px(6.))
+                            .flex_row()
+                            .items_center()
+                            .gap(px(4.))
+                            .child(
+                                text(move || self.favorites.phone_title(self))
+                                    .test_id("favorites-heading")
+                                    .flex_shrink(1.)
+                                    .min_w_0()
+                                    .text_size(move || {
+                                        px(TypeScale::for_distance(ctx.get().distance).section)
+                                    })
+                                    .text_color(tokens::INK)
+                                    .font_weight(tokens::TITLE_WEIGHT)
+                                    .number_of_lines(1),
+                            )
+                            .child(icon(CHEVRON_DOWN, 14., || tokens::MUTED.rgba())),
+                        ctx,
+                        focused,
+                        || false,
+                        tokens::radius::SM,
+                    )
+                    .pointer_events(PointerEvents::None);
+                    view()
+                        .test_id("favorites-toggle")
+                        .min_w_0()
+                        .h(px(44.))
+                        .justify_center()
+                        .role(AccessibilityRole::Button)
+                        .label(move || self.favorites.phone_title(self))
+                        .accessibility_state(move || selection(focused()))
+                        .active(|s| s.opacity(0.76))
+                        .on_press(move || {
+                            self.shell.note_touch_input();
+                            self.select_tool(DIRECTORY_TOOL);
+                        })
+                        .child(visual)
+                },
+            ));
+        view()
+            .flex_row()
+            .h(move || px(ctx.get().top_bar_height()))
+            .items_center()
+            .gap(px(4.))
+            .child(self.tool_icon(BACK_TOOL, BACK, "返回", "browse-back"))
+            .child(trigger)
+            .child(when(searchable, move || {
+                self.tool_icon(SEARCH_TOOL, SEARCH, "搜索收藏夹", "favorites-search")
+            }))
     }
 }

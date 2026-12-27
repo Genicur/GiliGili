@@ -222,7 +222,7 @@ impl Browser {
                     .child(icon(CLOSE, 15., || rgb(tokens::player::INK)))
             },
         ));
-        if !ctx.get_untracked().is_tablet() {
+        if ctx.get_untracked().is_tv() {
             return card;
         }
         card.child(when(
