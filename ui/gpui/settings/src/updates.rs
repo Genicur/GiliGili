@@ -421,7 +421,7 @@ impl SettingsView {
             },
             cx,
         )
-        .dropdown(rems(8.))
+        .dropdown(super::controls::SELECT_WIDTH)
         .disabled(busy(cx))
     }
 
@@ -440,14 +440,11 @@ impl SettingsView {
 }
 
 fn update_button() -> Button {
-    Button::new("app-update").small().font_features(tabular_numbers())
+    crate::controls::action_button("app-update").font_features(tabular_numbers())
 }
 
 fn cancel_button(label: &'static str) -> Button {
-    Button::new("cancel-app-update")
-        .small()
-        .secondary()
-        .outline()
+    crate::controls::secondary_button("cancel-app-update")
         .label(label)
         .on_click(|_, _, cx| cx.update_global::<AppUpdate, _>(|update, _| update.0.cancel()))
 }
