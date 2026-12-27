@@ -76,6 +76,46 @@ pub fn step_rate(rates: &[u16], current: u16, direction: Direction) -> Option<u1
     .copied()
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SubtitleDelay(i16);
+
+impl SubtitleDelay {
+    pub const STEP: Self = Self(100);
+    const LIMIT_MS: i16 = 10_000;
+
+    pub fn step(self, direction: Direction) -> Self {
+        let next = match direction {
+            Direction::Backward => self.0 - Self::STEP.0,
+            Direction::Forward => self.0 + Self::STEP.0,
+        };
+        Self(next.clamp(-Self::LIMIT_MS, Self::LIMIT_MS))
+    }
+
+    pub fn seconds(self) -> f64 {
+        f64::from(self.0) / 1000.
+    }
+
+    fn magnitude(self) -> Duration {
+        Duration::from_millis(u64::from(self.0.unsigned_abs()))
+    }
+
+    pub fn playback_time(self, cue: Duration) -> Duration {
+        if self.0 < 0 {
+            cue.saturating_sub(self.magnitude())
+        } else {
+            cue.saturating_add(self.magnitude())
+        }
+    }
+
+    pub fn subtitle_time(self, playback: Duration) -> Option<Duration> {
+        if self.0 < 0 {
+            playback.checked_add(self.magnitude())
+        } else {
+            playback.checked_sub(self.magnitude())
+        }
+    }
+}
+
 #[derive(Clone)]
 pub enum SubtitleFile {
     Local(PathBuf),
@@ -113,7 +153,9 @@ pub enum Command<C = std::convert::Infallible> {
     TogglePause,
     SetPaused(bool),
     Suspend,
-    Resume { paused: bool },
+    Resume {
+        paused: bool,
+    },
     SetSpeed(f64),
     SetVolume(u16),
     SetAudioDelay(i32),
@@ -121,9 +163,19 @@ pub enum Command<C = std::convert::Infallible> {
     Video(VideoCommand),
     CaptureFrame(C),
     Rotate(u16),
-    SetSubtitle { file: Option<SubtitleFile>, revision: u64 },
-    SeekTo { position: f64, revision: u64 },
-    Replay { revision: u64 },
+    SetSubtitle {
+        file: Option<SubtitleFile>,
+        delay: SubtitleDelay,
+        revision: u64,
+    },
+    SetSubtitleDelay(SubtitleDelay),
+    SeekTo {
+        position: f64,
+        revision: u64,
+    },
+    Replay {
+        revision: u64,
+    },
 }
 
 pub enum VideoCommand {

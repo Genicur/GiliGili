@@ -527,6 +527,7 @@ impl DetailView {
     pub(super) fn cancel_player_input(&mut self, cx: &mut Context<Self>) {
         self.held_key = HeldKey::Released;
         self.pending_stage_click.take();
+        self.subtitles.cancel_delay_repeat();
         self.playback_scroll = PlaybackScroll::default();
         self.overlay.cancel_pan();
         self.release_speed_hold(cx);
