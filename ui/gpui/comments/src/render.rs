@@ -51,7 +51,7 @@ use ui_core::{
 };
 use ui_kit::ui::{
     self,
-    keycaps::shortcut_keycaps,
+    keycaps::{render_caps, shortcut_keycaps},
     picture_input::{PictureInput, PictureSource},
     rem,
     scroll_latch::NestedListRouting,
@@ -1270,19 +1270,7 @@ impl CommentsView {
             .overflow_hidden()
             .child(name)
             .when(is_publisher, |bar| {
-                let accent = rgb(palette.accent);
-                bar.child(
-                    div()
-                        .flex_none()
-                        .px_1()
-                        .rounded_sm()
-                        .border_1()
-                        .border_color(palette.accent_fill(0.24))
-                        .bg(palette.accent_fill(0.08))
-                        .text_xs()
-                        .text_color(accent)
-                        .child("UP"),
-                )
+                bar.child(ui::badge(palette, "UP", Some(palette.info), false).id("comment-publisher").role(gpui_kit::Role::Image).aria_label("UP"))
             })
             .when_some(row.author.level.filter(|_| self.prefs.show_level), |bar, level| {
                 bar.child(ui::caption(palette).flex_none().text_xs().child(format!("LV{level}")))
@@ -1750,17 +1738,19 @@ impl CommentsView {
             return trigger.into_any_element();
         }
         let platform = cx.platform_info();
+        let send_key = if platform.is_mac() {
+            "cmd-enter"
+        } else {
+            "ctrl-enter"
+        };
         let keys = cx
             .global::<CurrentSettings>()
             .0
             .shortcuts
             .fixed_keys(&SEND_COMMENT_SHORTCUT)
+            .filter(|key| *key == send_key)
             .collect::<Vec<_>>();
-        let shortcut = shortcut_keycaps(&keys, platform.os)
-            .into_iter()
-            .map(|caps| caps.join(if platform.is_mac() { "" } else { "+" }))
-            .collect::<Vec<_>>()
-            .join(" / ");
+        let shortcut = shortcut_keycaps(&keys, platform.os);
         let math = if composer.math_on(cx) {
             "恢复 LaTeX 原文"
         } else {
@@ -1824,17 +1814,22 @@ impl CommentsView {
                     }),
             )
             .children(self.composers.for_editor(editor).map(|reply| {
-                flow()
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
                     .px_2()
+                    .pb_1()
                     .child(
                         div()
+                            .min_w_0()
+                            .truncate()
                             .text_sm()
                             .text_color(rgb(self.palette.accent))
                             .child(format!("回复 @{}", reply.name)),
                     )
                     .child(
-                        Button::new("cancel-reply")
-                            .ghost()
+                        ui::secondary_button("cancel-reply")
                             .label("取消回复")
                             .disabled(busy)
                             .on_click(cx.listener(move |view, _, _, cx| {
@@ -1886,12 +1881,10 @@ impl CommentsView {
                 )))
             });
         let emotes_open = composer.picker == Some(Picker::Emotes);
-        let emote_button = ui::chip("pick-emotes", "", emotes_open, self.palette)
-            .icon(Icon::empty().path("iconoir/emoji-satisfied.svg").size(rem(15.)))
+        let tool = |id, icon, label, active| ui::composer_tool(id, icon, label, active, self.palette);
+        let emote_button = tool("pick-emotes", "emoji-satisfied", "表情", emotes_open)
             .track_focus(&composer.emote_trigger)
             .aria_expanded(emotes_open)
-            .tooltip("表情")
-            .accessibility_label("表情")
             .disabled(busy)
             .on_click(cx.listener(move |view, _, window, cx| {
                 view.toggle_picker(editor, Picker::Emotes, window, cx)
@@ -1905,7 +1898,7 @@ impl CommentsView {
             .border_t_1()
             .border_color(self.palette.panel_border())
             .child(
-                self.action_icon("pick-pictures", "image", "添加图片，也可直接粘贴", false)
+                tool("pick-pictures", "image", "添加图片，也可直接粘贴", false)
                     .disabled(
                         busy || composer.picture_import.is_some()
                             || composer.pictures.len() >= MAX_PICTURES,
@@ -1922,19 +1915,14 @@ impl CommentsView {
                     .child(emote_button),
             )
             .child(
-                self.action_icon(
-                    "pick-user",
-                    "at-sign",
-                    "@ 用户",
-                    composer.picker == Some(Picker::Users),
-                )
-                .disabled(busy)
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    view.toggle_picker(editor, Picker::Users, window, cx)
-                })),
+                tool("pick-user", "at-sign", "@ 用户", composer.picker == Some(Picker::Users))
+                    .disabled(busy)
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        view.toggle_picker(editor, Picker::Users, window, cx)
+                    })),
             )
             .child(
-                self.action_icon("comment-math", "asterisk", math, composer.math_on(cx))
+                tool("comment-math", "asterisk", math, composer.math_on(cx))
                     .disabled(busy)
                     .on_click(
                         cx.listener(move |view, _, window, cx| view.toggle_math(editor, window, cx)),
@@ -1942,13 +1930,7 @@ impl CommentsView {
             )
             .child(div().flex_1().min_w_0())
             .when(!shortcut.is_empty(), |tools| {
-                tools.child(
-                    div()
-                        .px_1()
-                        .text_xs()
-                        .text_color(rgb(self.palette.muted))
-                        .child(shortcut),
-                )
+                tools.child(render_caps(&shortcut, cx).mr_1().opacity(0.75))
             })
             .child(
                 ui::submit_button(
@@ -1962,7 +1944,6 @@ impl CommentsView {
                         || self.thread_request.is_some()
                         || composer.picture_import.is_some(),
                 )
-                .small()
                 .on_click(cx.listener(move |view, _, window, cx| {
                     view.send(destination, SendOrigin::Button, window, cx)
                 })),

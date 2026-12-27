@@ -875,14 +875,16 @@ impl DetailView {
         } else {
             rows
         };
-        let picker = (work.seasons.len() > 1).then(|| {
+        let mut picker = (work.seasons.len() > 1).then(|| {
             let current = work.id;
             let remote = self.episode_queue.remote_history();
             let choices = work.clone();
             let view = cx.weak_entity();
             let label = format!("{}（共 {} 季）", work.title, choices.seasons.len());
             ui::chip("season-picker", "", false, palette)
+                .h(ui::CONTROL_HEIGHT)
                 .w_full()
+                .bg(palette.control_fill())
                 .accessibility_label(label.clone())
                 .child(div().min_w_0().flex_1().truncate().child(label))
                 .child(Icon::new(IconName::ChevronDown).size(px(14.)))
@@ -924,6 +926,8 @@ impl DetailView {
                     menu.max_h(px(360.)).scrollable(true)
                 })
         });
+        let multiple_sections = work.sections.len() > 1;
+        let inline_picker = if multiple_sections { None } else { picker.take() };
         Some(
             div()
                 .w_full()
@@ -937,30 +941,43 @@ impl DetailView {
                 .child(
                     div()
                         .flex()
-                        .items_start()
+                        .items_center()
                         .gap_1()
                         .pb_1()
                         .border_b_1()
                         .border_color(palette.panel_border())
-                        .child(div().flex().flex_1().min_w_0().flex_wrap().children(
-                            work.sections.iter().enumerate().map(|(index, section)| {
-                                ui::chip(
-                                    ("season-group", index),
-                                    &section.title,
-                                    group == index,
-                                    palette,
-                                )
-                                .on_click(cx.listener(
-                                    move |view, _, _, cx| {
-                                        if let Some(season) = view.mode.season_mut() {
-                                            season.shown_section = index;
-                                            season.scroll = UniformListScrollHandle::new();
-                                            cx.notify();
-                                        }
-                                    },
-                                ))
-                            }),
-                        ))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_1()
+                                .min_w_0()
+                                .items_center()
+                                .gap_1()
+                                .flex_wrap()
+                                .children(inline_picker)
+                                .when(multiple_sections, |groups| {
+                                    groups.children(work.sections.iter().enumerate().map(
+                                        |(index, section)| {
+                                            ui::chip(
+                                                ("season-group", index),
+                                                &section.title,
+                                                group == index,
+                                                palette,
+                                            )
+                                            .h(ui::rem(24.))
+                                            .on_click(
+                                                cx.listener(move |view, _, _, cx| {
+                                                    if let Some(season) = view.mode.season_mut() {
+                                                        season.shown_section = index;
+                                                        season.scroll = UniformListScrollHandle::new();
+                                                        cx.notify();
+                                                    }
+                                                }),
+                                            )
+                                        },
+                                    ))
+                                }),
+                        )
                         .children(latest.map(|(section, index)| {
                             let scroll = match layout {
                                 EpisodeListLayout::Popover(handle) => handle,
@@ -990,6 +1007,8 @@ impl DetailView {
                         }))
                         .child(
                             ui::chip("season-order", order_label, false, palette)
+                                .h(ui::CONTROL_HEIGHT)
+                                .text_color(rgb(palette.muted))
                                 .flex_none()
                                 .child(
                                     Icon::empty()
