@@ -58,9 +58,10 @@ impl LiveEvents for Api {
         let (sender, receiver) = async_channel::bounded(128);
         #[cfg(feature = "memory-soak")]
         if matches!(self.transport.replay, Some(super::soak::Replay::Screenshots)) {
-            for (index, text) in ["画面清晰", "颜色正常，声音也同步", "这是测试信号吗？", "下一站去看灯塔"]
-                .into_iter()
-                .enumerate()
+            for (index, text) in
+                ["画面清晰", "颜色正常，声音也同步", "这是测试信号吗？", "下一站去看灯塔"]
+                    .into_iter()
+                    .enumerate()
             {
                 let packet = serde_json::json!({
                     "cmd": "DANMU_MSG",

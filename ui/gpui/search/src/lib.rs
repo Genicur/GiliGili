@@ -106,7 +106,8 @@ struct SearchKey {
 }
 
 #[cfg(feature = "playback-test")]
-type FetchSearch = dyn Fn(&str, Category) -> ui_core::network::ReadTask<Result<SearchPage, RequestError>>;
+type FetchSearch =
+    dyn Fn(&str, Category) -> ui_core::network::ReadTask<Result<SearchPage, RequestError>>;
 
 #[cfg(feature = "playback-test")]
 pub struct SearchFixture(pub Box<FetchSearch>);

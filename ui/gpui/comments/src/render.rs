@@ -1269,7 +1269,12 @@ impl CommentsView {
             .overflow_hidden()
             .child(name)
             .when(is_publisher, |bar| {
-                bar.child(ui::badge(palette, "UP", Some(palette.info), false).id("comment-publisher").role(gpui_kit::Role::Image).aria_label("UP"))
+                bar.child(
+                    ui::badge(palette, "UP", Some(palette.info), false)
+                        .id("comment-publisher")
+                        .role(gpui_kit::Role::Image)
+                        .aria_label("UP"),
+                )
             })
             .when_some(row.author.level.filter(|_| self.prefs.show_level), |bar, level| {
                 bar.child(ui::caption(palette).flex_none().text_xs().child(format!("LV{level}")))

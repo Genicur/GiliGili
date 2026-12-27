@@ -546,7 +546,9 @@ impl LiveView {
         self.frame.read(cx).current.is_some()
             && self.messages.chat(None).next().is_some()
             && self.message_error().is_none()
-            && self.active().is_some_and(|active| active.status.phase == Phase::Playing)
+            && self
+                .active()
+                .is_some_and(|active| active.status.phase == Phase::Playing)
     }
 
     fn active(&self) -> Option<&Active> {

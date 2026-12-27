@@ -1076,7 +1076,9 @@ impl DetailView {
         palette: ui::Palette,
     ) -> Button {
         ui::player::detail_tool_button(id, icon, label).when(selected, |button| {
-            button.bg(palette.selection_fill()).text_color(rgb(palette.selection_ink()))
+            button
+                .bg(palette.selection_fill())
+                .text_color(rgb(palette.selection_ink()))
         })
     }
 

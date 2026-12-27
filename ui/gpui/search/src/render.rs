@@ -577,7 +577,9 @@ impl SearchView {
             .child(
                 div()
                     .when(stacked, |details| {
-                        details.w_full().when(menu.is_some(), |details| details.pr(ui::rem(18.)))
+                        details
+                            .w_full()
+                            .when(menu.is_some(), |details| details.pr(ui::rem(18.)))
                     })
                     .when(!stacked, |details| details.flex_1())
                     .min_w_0()
