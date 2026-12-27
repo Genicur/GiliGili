@@ -20,10 +20,11 @@ impl Hit {
         }
     }
 
-    fn matches(self, query: &str, input: InputMode, keyboard_navigation: bool) -> bool {
+    fn matches(self, query: &str, input: InputMode, keyboard_navigation: bool, tv: bool) -> bool {
         let aliases = match self.setting {
             Setting::More(Detail::Navigation) => "启动页 首页 导航栏 侧栏宽度",
             Setting::More(Detail::Sponsor) => "社区 片段 空降助手 赞助 推广 跳过 标记",
+            Setting::SponsorEnabled => "社区 片段 空降助手 SponsorBlock 赞助 推广 跳过 标记 WebDAV",
             Setting::SponsorUserId
             | Setting::SponsorCopyUserId
             | Setting::SponsorRegenerateUserId => "空降助手 SponsorBlock 私人用户 ID 提交 投票",
@@ -98,7 +99,7 @@ impl Hit {
             self.location(),
             self.page.title(),
             self.setting.title(),
-            self.setting.description(input, keyboard_navigation)
+            self.setting.description(input, keyboard_navigation, tv)
         )
         .to_lowercase();
         query.split_whitespace().all(|word| keys.contains(word))
@@ -171,7 +172,12 @@ impl Editor {
                         setting,
                     };
                     if (q.is_empty()
-                        || hit.matches(&q, ctx.input, ctx.supports_keyboard_navigation()))
+                        || hit.matches(
+                            &q,
+                            ctx.input,
+                            ctx.supports_keyboard_navigation(),
+                            self.shell.tv,
+                        ))
                         && seen.insert(setting.id())
                     {
                         hits.push(hit);

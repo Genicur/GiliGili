@@ -363,7 +363,12 @@ impl Setting {
         }
     }
 
-    pub(super) fn description(self, input: InputMode, keyboard_navigation: bool) -> &'static str {
+    pub(super) fn description(
+        self,
+        input: InputMode,
+        keyboard_navigation: bool,
+        tv: bool,
+    ) -> &'static str {
         match self {
             Self::DragCaptions => "在视频中上下拖动字幕，松手后保存为默认位置。",
             Self::VolumeBalance => {
@@ -457,6 +462,9 @@ impl Setting {
             Self::CloudCopy => "支持复制关键词和兼容的正则。账号屏蔽的用户仅在云端生效。",
             Self::CloudUpload => "逐条选择并确认。不会自动上传本机规则。",
             Self::CloudRemove => "影响同一账号的其他设备，不会删除本机副本。",
+            Self::SponsorEnabled if tv => {
+                "开启后使用默认社区服务器与跳过策略；细项策略与自定义服务器可通过 WebDAV 同步。"
+            }
             Self::SponsorEnabled => {
                 "播放普通视频时向社区服务器发送视频和分 P 标识，按标记跳过或静音。番剧使用官方标记。"
             }
