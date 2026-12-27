@@ -38,7 +38,7 @@ use crate::{
     ui::{feedback::Feedback, reveal::CoverReveal},
 };
 
-use ui_kit::ui::grid::BrowseColumns;
+use ui_kit::{gallery::CardOpen, ui::grid::BrowseColumns};
 use actions::CardActions;
 
 const RECOMMENDATION_REFRESH_INTERVAL: Duration = Duration::from_millis(500);
@@ -1320,12 +1320,12 @@ impl MainView {
         &mut self,
         feed: Feed,
         target: &CardTarget,
-        play_now: bool,
+        open: CardOpen,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match target {
-            CardTarget::Video(id) => self.open_feed_video(feed, id, play_now, None, window, cx),
+            CardTarget::Video(id) => self.open_feed_video(feed, id, open, window, cx),
             CardTarget::Season(url) => self.open_pgc_url(url, window, cx),
             CardTarget::Dynamic(url) => {
                 if let Some(source) = app_core::comments::Source::from_url(url) {
@@ -1339,8 +1339,7 @@ impl MainView {
         &mut self,
         feed: Feed,
         id: &VideoId,
-        play_now: bool,
-        mode: Option<ui_core::actions::WindowMode>,
+        open: CardOpen,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1360,16 +1359,16 @@ impl MainView {
             let card = cards[index].0.preview();
             drop(feed_state);
             let link = playlist.current().playback_link(false);
-            let open = VideoOpen {
+            let options = VideoOpen {
                 card,
                 playlist: Some(playlist),
-                play_now,
+                play_now: open == CardOpen::Play,
                 ..Default::default()
             };
-            if let Some(mode) = mode {
-                self.open_video_window(link, open, mode, window, cx);
+            if open == CardOpen::NewWindow {
+                self.open_video_window(link, options, window, cx);
             } else {
-                self.open_detail(link, open, window, cx);
+                self.open_detail(link, options, window, cx);
             }
         }
     }

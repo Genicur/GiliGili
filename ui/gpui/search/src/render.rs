@@ -20,7 +20,7 @@ use app_core::{
 use ui_core::{content_links::NativePageLink, network::Priority};
 
 use ui_kit::{
-    gallery::{CardMenu, VideoCardMenu, VideoCreator, VideoTile},
+    gallery::{CardMenu, CardOpen, VideoCardMenu, VideoCreator, VideoTile},
     ui::{
         self,
         browse::{BrowseSections, StripPlacement, sub_tab, sub_tab_bar, sub_tab_row},
@@ -484,11 +484,11 @@ impl SearchView {
             menu.metrics(video.duration, video.views, None)
                 .on_window(cx.listener({
                     let target = target.clone();
-                    move |view, mode, _, cx| view.open_result(index, &target, false, Some(*mode), cx)
+                    move |view, _, _, cx| view.open_result(index, &target, CardOpen::NewWindow, cx)
                 }))
-                .on_play(
-                    cx.listener(move |view, _, _, cx| view.open_result(index, &target, true, None, cx)),
-                ),
+                .on_play(cx.listener(move |view, _, _, cx| {
+                    view.open_result(index, &target, CardOpen::Play, cx)
+                })),
         )
     }
 

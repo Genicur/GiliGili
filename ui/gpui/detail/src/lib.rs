@@ -998,9 +998,7 @@ impl DetailView {
                 play_now: start.is_some()
                     || matches!(
                         open,
-                        content_links::SeasonOpen::Resume(_)
-                            | content_links::SeasonOpen::Advance
-                            | content_links::SeasonOpen::PlayerWindow
+                        content_links::SeasonOpen::Resume(_) | content_links::SeasonOpen::Advance
                     ),
                 ..Default::default()
             },
@@ -1008,9 +1006,6 @@ impl DetailView {
             window,
             cx,
         );
-        if matches!(open, content_links::SeasonOpen::PlayerWindow) {
-            view.cancel_auto_fullscreen();
-        }
         view.prepare_season_episode(cx);
         if matches!(open, ui_core::content_links::SeasonOpen::Episodes) {
             view.sidebar_tab = Some(SidebarTab::Season);

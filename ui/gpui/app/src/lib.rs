@@ -872,11 +872,11 @@ impl MainView {
                                     cx,
                                 );
                             }
-                            OpenContent::NewWindow(target, open, mode) => match target {
+                            OpenContent::NewWindow(target, open) => match target {
                                 LinkTarget::Video(link) => {
-                                    view.open_video_window(link.clone(), open.clone(), *mode, window, cx)
+                                    view.open_video_window(link.clone(), open.clone(), window, cx)
                                 }
-                                _ => view.open_content_window(target.clone(), *mode, window, cx),
+                                _ => view.open_link_in_new_window(target.clone(), window, cx),
                             },
                             OpenContent::Category(category) => {
                                 view.open_subpage(Subpage::Search(*category), window, cx);
@@ -2572,13 +2572,13 @@ impl Render for MainView {
                     }
                 }))
                 .on_action(cx.listener(|view, action: &ui_core::actions::OpenInWindow, window, cx| {
-                    view.open_content_window(action.0.clone(), action.1, window, cx)
+                    view.open_link_in_new_window(action.0.clone(), window, cx)
                 }))
                 .on_action(cx.listener(|view, _: &ui_core::actions::DetachPlayer, window, cx| {
                     view.detach_player(window, cx)
                 }))
                 .on_action(cx.listener(|view, _: &NewWindow, window, cx| {
-                    view.launch_window(ui_core::actions::WindowMode::Browser, window, cx, |_, _, _| {})
+                    view.launch_window(platform::desktop::WindowMode::Browser, window, cx, |_, _, _| {})
                 }))
                 .on_action(cx.listener(|view, _: &ui_core::actions::DuplicatePage, window, cx| {
                     view.duplicate_page(window, cx)

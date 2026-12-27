@@ -42,6 +42,7 @@ use ui_core::{
     shortcuts::GridCommand,
     snapshot::Read,
 };
+use ui_kit::gallery::CardOpen;
 use ui_kit::ui::{
     Palette,
     browse::near_scroll_end,
@@ -58,7 +59,7 @@ const SEARCH_WAIT_DELAY: Duration = Duration::from_millis(150);
 pub enum OpenContent {
     Video(VideoLink, VideoOpen),
     Link { target: LinkTarget, play_now: bool },
-    NewWindow(LinkTarget, VideoOpen, ui_core::actions::WindowMode),
+    NewWindow(LinkTarget, VideoOpen),
     Category(Category),
     CancelPendingLink,
 }
@@ -833,14 +834,10 @@ impl SearchView {
                 drop(keyboard);
                 let target = ready.items[index].target.clone();
                 match command {
-                    GridCommand::Open => self.open_result(index, &target, true, None, cx),
-                    GridCommand::OpenInNewWindow => self.open_result(
-                        index,
-                        &target,
-                        false,
-                        Some(ui_core::actions::WindowMode::Browser),
-                        cx,
-                    ),
+                    GridCommand::Open => self.open_result(index, &target, CardOpen::Play, cx),
+                    GridCommand::OpenInNewWindow => {
+                        self.open_result(index, &target, CardOpen::NewWindow, cx)
+                    }
                     _ => self.results_focus.focus(window, cx),
                 }
             }
@@ -1004,8 +1001,7 @@ impl SearchView {
         &mut self,
         index: usize,
         target: &LinkTarget,
-        play_now: bool,
-        mode: Option<ui_core::actions::WindowMode>,
+        open: CardOpen,
         cx: &mut Context<Self>,
     ) {
         let Some(Results { key, ready, .. }) = &self.results else {
@@ -1043,14 +1039,13 @@ impl SearchView {
         } else {
             None
         };
-        if let Some(mode) = mode {
+        if open == CardOpen::NewWindow {
             cx.emit(OpenContent::NewWindow(
                 target,
                 VideoOpen { card, playlist, ..Default::default() },
-                mode,
             ));
         } else {
-            self.open_target(target, card, playlist, play_now, cx);
+            self.open_target(target, card, playlist, open == CardOpen::Play, cx);
         }
     }
 

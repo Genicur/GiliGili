@@ -23,7 +23,7 @@ use gpui_kit::{
 use crate::{
     MainView, PageState,
     content::{CardGrid, PaginationTrigger, TitleLayout, plain_browse_grid},
-    gallery::{CardMenu, CardOverlay, LaterAction, VideoCardMenu, VideoCreator, VideoTile},
+    gallery::{CardMenu, CardOpen, CardOverlay, LaterAction, VideoCardMenu, VideoCreator, VideoTile},
     navigation::HomeTab,
     shortcuts::GridCommand,
     ui::{
@@ -153,18 +153,11 @@ impl MainView {
         match command {
             GridCommand::Open => {
                 *page.resume_focus.borrow_mut() = Some(self.grid_focus.clone());
-                self.open_card(feed, &target, true, window, cx);
+                self.open_card(feed, &target, CardOpen::Play, window, cx);
             }
             GridCommand::OpenInNewWindow => {
                 if let CardTarget::Video(id) = &target {
-                    self.open_feed_video(
-                        feed,
-                        id,
-                        false,
-                        Some(ui_core::actions::WindowMode::Browser),
-                        window,
-                        cx,
-                    );
+                    self.open_feed_video(feed, id, CardOpen::NewWindow, window, cx);
                 } else {
                     self.open_link_in_new_window(card_link(&target), window, cx);
                 }
@@ -600,7 +593,7 @@ impl MainView {
                     return;
                 }
                 *page.resume_focus.borrow_mut() = Some(play_focus.clone());
-                view.open_card(feed, &target, false, window, cx);
+                view.open_card(feed, &target, CardOpen::Default, window, cx);
             }
         });
         let visual = cover.visual;
@@ -706,11 +699,11 @@ impl MainView {
             VideoCreator::known(card.owner_id, &card.owner),
         )
         .metrics(card.duration.map(Duration::from_secs), card.views, card.danmaku)
-        .on_window(cx.listener(move |view, mode, window, cx| {
-            view.open_feed_video(feed, &new_window, false, Some(*mode), window, cx);
+        .on_window(cx.listener(move |view, _, window, cx| {
+            view.open_feed_video(feed, &new_window, CardOpen::NewWindow, window, cx);
         }))
         .on_play(cx.listener(move |view, _, window, cx| {
-            view.open_feed_video(feed, &play, true, None, window, cx);
+            view.open_feed_video(feed, &play, CardOpen::Play, window, cx);
         }))
         .with_watch_later(card.aid, cx)
     }
