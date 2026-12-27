@@ -51,7 +51,7 @@ fn affected(path: &str) -> Jobs {
     if path.starts_with("tools/ci/") {
         return all();
     }
-    if path.starts_with("tools/bench/src/platform/macos/") {
+    if under(&["tools/bench/src/platform/macos/", "tools/bench/src/adapters/chrome/"]) {
         return Jobs::from(["macos"]);
     }
     if path.starts_with("tools/bench/") {
@@ -285,6 +285,7 @@ mod tests {
                 Jobs::from(["linux"]),
             ),
             ("tools/bench/src/platform/macos/footprint.rs", Jobs::from(["macos"])),
+            ("tools/bench/src/adapters/chrome/profile.rs", Jobs::from(["macos"])),
             ("tools/bench/src/perf/android/mod.rs", Jobs::from(["linux"])),
             ("tools/bench/src/perf/apple.rs", Jobs::from(["linux", "macos"])),
             ("tools/xtask/src/bundle/windows.rs", Jobs::from(["windows"])),
