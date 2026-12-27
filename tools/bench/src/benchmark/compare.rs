@@ -73,6 +73,7 @@ fn playback_timing(data: &Benchmark, client: &Client) -> PlaybackTiming {
         .unwrap_or(PlaybackTiming { warmup: HOME_SETTLE_SECS, seconds: data.seconds })
 }
 
+#[cfg(target_os = "linux")]
 pub fn render_single_markdown(data: &Benchmark) -> Result<String> {
     let client = data.validate_giligili()?;
     let summary = summarize(client)?;
