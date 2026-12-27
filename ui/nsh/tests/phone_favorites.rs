@@ -129,6 +129,16 @@ fn adaptive_sheet_preserves_ime_bottom_padding_and_short_wide_right_drawer_safe_
     let mut ui = Headless::start(cfg).map_err(|e| e.to_string())?;
     ui.first_render()?;
     ui.wait_for("id:coexist-save")?;
+    ui.set_environment("asymmetric insets", |env| {
+        env.safe_area.left = px(32.);
+        env.safe_area.right = px(8.);
+    })?;
+    let handle = ui
+        .screen()
+        .layout("id:sheet-handle")?
+        .ok_or("sheet handle")?
+        .bounds;
+    assert!((handle.origin.x.0 + handle.size.width.0 / 2. - 195.).abs() < 1.);
     let before = ui
         .screen()
         .layout("id:coexist-save")?
@@ -165,6 +175,7 @@ fn adaptive_sheet_preserves_ime_bottom_padding_and_short_wide_right_drawer_safe_
             left: px(48.),
         };
     })?;
+    assert!(ui.screen().id("id:sheet-handle").is_err());
     let safe = Inset::new(24., 16., 16., 48.);
     let expected_ctx = UiContext::from_metrics(
         DeviceKind::Handheld,

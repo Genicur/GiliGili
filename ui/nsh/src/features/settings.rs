@@ -675,6 +675,8 @@ pub(super) fn page_for(
                 .child(match shell.family {
                     UiFamily::Phone => {
                         settings::phone(editor.categories(false), editor.settings_body())
+                            .pl(move || px(ctx.get().safe_area.left))
+                            .pr(move || px(ctx.get().safe_area.right))
                     }
                     UiFamily::LargeScreen => {
                         let rail = view().child(when(
@@ -698,8 +700,6 @@ pub(super) fn page_for(
             })
         }))
 }
-
-const SWATCH_SEGMENT_EXTRA: f32 = 41.;
 
 fn should_stack_setting(
     tv: bool,
@@ -914,21 +914,28 @@ impl Editor {
         }
     }
 
-    fn stacked(self) -> bool {
-        !self.shell.tv && self.rail.content_width(self.shell.ui_ctx.get()) < 610.
+    fn detail_width(self) -> f32 {
+        let ctx = self.shell.ui_ctx.get();
+        let rail = if self.has_rail() {
+            settings::RAIL_WIDTH
+        } else {
+            0.
+        };
+        let limit = if ctx.is_tv() {
+            SETTINGS_WIDTH
+        } else {
+            tokens::space::SETTINGS_MAX_WIDTH
+        };
+        (self.rail.content_width(ctx) - rail).clamp(0., limit + 2. * tokens::space::XXL)
     }
 
-    fn row_usable_width(self) -> (f32, f32) {
+    fn row_usable_width(self) -> f32 {
         let ctx = self.shell.ui_ctx.get();
-        let inner = (self.rail.content_width(ctx) - if self.has_rail() { 124. } else { 0. })
-            .min(SETTINGS_WIDTH + 2. * tokens::space::XXL);
-        let outer_pad = if inner < 540. {
-            24.
-        } else {
-            2. * tokens::space::XXL
-        };
-        let row_pad = if ctx.is_phone() { 24. } else { 32. };
-        (inner, (inner - outer_pad - row_pad).max(0.))
+        let width = self.detail_width();
+        let inset = settings::detail_padding(width)
+            + settings::row_padding(ctx)
+            + ui_nsh_widgets::focus::focus_border_width(ctx);
+        (width - 2. * inset).max(0.)
     }
 
     fn row_stacked(
@@ -942,14 +949,14 @@ impl Editor {
             return false;
         }
         let ctx = self.shell.ui_ctx.get();
-        let (_, usable) = self.row_usable_width();
+        let usable = self.row_usable_width();
         if usable < 296. {
             return true;
         }
         let scale = font_scale();
         let body = TypeScale::for_distance(ctx.distance).body * scale;
         let label_w = measure_text(&format!("400 {body}px sans-serif"), title).0
-            + if has_help { 24. } else { 0. };
+            + if has_help { 26. } else { 0. };
         should_stack_setting(
             self.shell.tv,
             setting,
@@ -958,19 +965,6 @@ impl Editor {
             label_w,
             control_width,
         )
-    }
-
-    fn segments_intrinsic_width(labels: &[String], swatch: bool) -> f32 {
-        let scale = font_scale();
-        let size = 13. * scale;
-        let per_pad = if labels.len() >= 4 { 14. } else { 18. };
-        let swatch_w = if swatch { SWATCH_SEGMENT_EXTRA } else { 0. };
-        let items: f32 = labels
-            .iter()
-            .map(|l| measure_text(&format!("500 {size}px sans-serif"), l).0 + per_pad + swatch_w)
-            .sum();
-        let gaps = 2. * labels.len().saturating_sub(1) as f32;
-        items + gaps + 6.
     }
 
     fn settings_group(self, cat: Category) -> View {
@@ -1100,8 +1094,7 @@ impl Editor {
             let slider = !self.shell.tv && setting.slider() && field.count() > 1;
             let stepper = !self.shell.tv && setting == Setting::FontSize;
             let inline = selector && self.inline_choices(setting) && field.count() <= 4;
-            let (inner_w, _) = self.row_usable_width();
-            let compact_slider = inner_w < 560.;
+            let compact_slider = self.detail_width() < 560.;
             let has_help = matches!(note, kit::controls::RowNote::Help(..));
             let stacked = if slider {
                 let control_w = if compact_slider { 184. } else { 322. };
@@ -1114,8 +1107,7 @@ impl Editor {
                     Field::Menu { labels, .. } => labels.as_slice(),
                     _ => &[],
                 };
-                let control_w =
-                    Self::segments_intrinsic_width(labels_now, personal::has_swatch(setting));
+                let control_w = settings::segments_width(labels_now, personal::has_swatch(setting));
                 self.row_stacked(setting, title, has_help, control_w)
             } else if setting == Setting::Visual(Visual::Wallpaper) {
                 self.row_stacked(setting, title, has_help, 0.)
@@ -1802,9 +1794,19 @@ mod tests {
                 .contains("快捷键")
         );
         assert!(
-            Setting::Rates
+            !Setting::Rates
                 .description(InputMode::Touch, true)
                 .contains("快捷键")
+        );
+        assert!(
+            Setting::Rates
+                .description(InputMode::PointerKeyboard, true)
+                .contains("快捷键")
+        );
+        assert!(
+            !Setting::Hold
+                .description(InputMode::PointerKeyboard, false)
+                .contains("方向键")
         );
     }
 
@@ -1971,6 +1973,5 @@ mod tests {
             108.,
             200.
         ));
-        assert_eq!(SWATCH_SEGMENT_EXTRA, 41.);
     }
 }

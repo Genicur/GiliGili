@@ -195,12 +195,12 @@ impl Editor {
             .min_h_0()
             .items_center()
             .min_w_0()
-            .pr(move || px(ctx.get().overscan_padding().right))
+            .when(self.shell.family == UiFamily::LargeScreen, |body| {
+                body.pr(move || px(ctx.get().overscan_padding().right))
+            })
             .pb(move || px(ctx.get().overscan_padding().bottom))
             .child(settings::detail(
-                move || {
-                    self.rail.content_width(ctx.get()) - if self.has_rail() { 124. } else { 0. }
-                },
+                move || self.detail_width(),
                 move || self.overlay.get().is_none(),
                 dynamic(move || match self.category.get() {
                     Category::Detail(page) => Some(self.detail_header(page)),
