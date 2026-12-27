@@ -871,18 +871,37 @@ fn tablet_upload_non_regression_menus_and_action_bar() -> Result<(), String> {
 }
 
 #[test]
-fn phone_player_more_exposes_super_resolution_without_manual_decode() -> Result<(), String> {
+fn phone_player_more_exposes_manual_decode_and_super_resolution() -> Result<(), String> {
     let (_dir, mut ui) = start_fixture::<PhoneWithOwner>(390., 844., 390)?;
     ui.wait_for("id:player-more")?;
     ui.press("id:player-more")?;
     ui.wait_for("id:player-more-tools")?;
-    assert!(ui.screen().id("id:more-decode").is_err());
+    ui.wait_for("id:more-decode")?;
+    ui.press("id:more-decode")?;
+    ui.wait_for("id:player-options")?;
+    assert!(ui.shows("自动硬解"));
+    assert!(ui.shows("兼容硬解"));
+    assert!(ui.shows("软件解码"));
+    send_key(&mut ui, "back")?;
     ui.wait_for("id:more-super-resolution")?;
     ui.press("id:more-super-resolution")?;
     ui.wait_for("id:player-options")?;
     assert!(ui.shows("关闭（原画）"));
     assert!(ui.shows("性能 · 通用增强"));
     assert!(ui.shows("质量 · 通用增强"));
+    Ok(())
+}
+
+#[test]
+fn phone_player_inline_danmaku_exposes_advanced_toggle() -> Result<(), String> {
+    let (_dir, mut ui) = start_fixture::<PhoneWithOwner>(390., 844., 390)?;
+    ui.wait_for("id:player-more")?;
+    ui.press("id:player-more")?;
+    ui.wait_for("id:player-more-tools")?;
+    ui.press("id:more-danmaku")?;
+    ui.wait_for("id:player-options")?;
+    let advanced = ui.screen().layout("label:高级")?.ok_or("label:高级")?;
+    assert!(!advanced.hidden && !advanced.clipped);
     Ok(())
 }
 

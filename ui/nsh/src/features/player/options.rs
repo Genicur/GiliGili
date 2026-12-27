@@ -13,9 +13,6 @@ const DECODE_MODES: [HardwareDecode; 3] = [
 
 impl Player {
     pub(super) fn active_hardware_decode(self) -> HardwareDecode {
-        if self.shell.policy_untracked().is_phone() {
-            return HardwareDecode::Auto;
-        }
         self.decode_override
             .get_untracked()
             .unwrap_or_else(|| self.shell.preferences.with_untracked(|p| p.hardware_decode))

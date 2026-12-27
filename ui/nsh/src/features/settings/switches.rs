@@ -40,12 +40,6 @@ impl Editor {
                 Comment(Control::Top),
                 Comment(Control::Bottom),
                 Comment(Control::Colored),
-            ]
-            | [
-                Comment(Control::Scroll),
-                Comment(Control::Top),
-                Comment(Control::Bottom),
-                Comment(Control::Colored),
                 Comment(Control::Advanced),
             ] => ("屏蔽弹幕类型", items),
             _ => return None,

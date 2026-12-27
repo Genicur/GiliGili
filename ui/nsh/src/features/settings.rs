@@ -148,48 +148,6 @@ impl Category {
                 &[("外观与启动", &[FontSize, Navigation])]
             }
             Self::Appearance => personal::GROUPS,
-            Self::Danmaku if experience == Experience::Phone => &[
-                (
-                    "弹幕与屏蔽",
-                    &[Comment(Control::Enabled), Rules, More(Detail::Cloud)],
-                ),
-                (
-                    "显示效果",
-                    &[
-                        Comment(Control::Style),
-                        More(Detail::Typeface),
-                        Comment(Control::Opacity),
-                        Comment(Control::Area),
-                        Comment(Control::Subjects),
-                    ],
-                ),
-                (
-                    "速度与时长",
-                    &[
-                        Comment(Control::Duration),
-                        Comment(Control::FixedDuration),
-                        Comment(Control::FixedSpeed),
-                    ],
-                ),
-                (
-                    "过滤与处理",
-                    &[
-                        Comment(Control::Merge),
-                        Comment(Control::Convert),
-                        Comment(Control::Massive),
-                        Comment(Control::Weight),
-                    ],
-                ),
-                (
-                    "弹幕类型",
-                    &[
-                        Comment(Control::Scroll),
-                        Comment(Control::Top),
-                        Comment(Control::Bottom),
-                        Comment(Control::Colored),
-                    ],
-                ),
-            ],
             Self::Danmaku => &[
                 (
                     "弹幕与屏蔽",
@@ -911,11 +869,8 @@ impl Editor {
             | Setting::EnterFullscreen
             | Setting::ExitFullscreen
             | Setting::ProgressStyle => self.shell.policy_untracked().is_tablet(),
-            Setting::DragCaptions => {
-                self.shell.caption_drag && self.shell.policy_untracked().is_tablet()
-            }
+            Setting::DragCaptions => self.shell.caption_drag && !self.shell.tv,
             Setting::CellularQuality => !self.shell.tv,
-            Setting::HardwareDecode => !self.shell.policy_untracked().is_phone(),
             Setting::SuperResolution => !self.shell.tv,
             Setting::VolumeBalance => self.shell.can_balance_volume(),
             Setting::AudioDelay => self.shell.tv,
