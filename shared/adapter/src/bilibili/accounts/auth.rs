@@ -38,6 +38,14 @@ impl Authentication for Api {
     }
 
     fn begin_qr(&self) -> Result<QrChallenge, AuthError> {
+        #[cfg(feature = "memory-soak")]
+        if matches!(self.transport.replay, Some(crate::bilibili::soak::Replay::Screenshots)) {
+            return Ok(QrChallenge::new(
+                "https://example.invalid/preview".parse().unwrap(),
+                "preview".into(),
+                Instant::now() + QR_VALIDITY,
+            ));
+        }
         let started_at = Instant::now();
         let mut response = self.qr_request(
             QR_GENERATE,
@@ -54,6 +62,10 @@ impl Authentication for Api {
     }
 
     fn poll_qr(&self, challenge: &QrChallenge) -> Result<QrPoll, AuthError> {
+        #[cfg(feature = "memory-soak")]
+        if matches!(self.transport.replay, Some(crate::bilibili::soak::Replay::Screenshots)) {
+            return Ok(QrPoll::WaitingForScan);
+        }
         if Instant::now() >= challenge.expires_at() {
             return Ok(QrPoll::Expired);
         }
