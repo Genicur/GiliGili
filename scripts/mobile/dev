@@ -132,7 +132,10 @@ stage_runtime() {
     [[ -z "${runtime_key:-}" ]] || return 0
     verify_nsh
     local staged link
-    local -a patches=("$ROOT/patches/nsh/core-test-id.patch")
+    local -a patches=(
+        "$ROOT/patches/nsh/core-test-id.patch"
+        "$ROOT/patches/nsh/android-bridge-diagnostics.patch"
+    )
     case "${GILIGILI_WHEEL:-enabled}" in
         upstream) ;;
         enabled) patches+=("$ROOT/patches/nsh/android-wheel.patch");;

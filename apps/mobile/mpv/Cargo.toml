@@ -10,6 +10,13 @@ publish = false
 [lib]
 crate-type = ["cdylib"]
 
+[lints.clippy]
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+unwrap_used = "deny"
+
 [target.'cfg(not(any(target_os = "ios", target_os = "tvos")))'.dependencies]
 jni = "0.21.1"
 

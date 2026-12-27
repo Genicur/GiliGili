@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
+
 #[cfg(any(target_os = "ios", target_os = "tvos"))]
 mod apple;
 #[cfg(any(target_os = "ios", target_os = "tvos"))]
@@ -469,7 +471,7 @@ fn control(id: i64, op: i32, value: i64) {
     let command = match op {
         1 => Command::SetPaused(value != 0),
         2 => {
-            player.revision += 1;
+            player.revision = player.revision.wrapping_add(1);
             Command::SeekTo {
                 position: value.max(0) as f64 / 1000.,
                 revision: player.revision,
@@ -540,8 +542,12 @@ fn snapshot(status: Status, frame: bool) -> String {
         "audioBitrate": stats.audio_bitrate,
         "bufferMs": stats.buffer_seconds.map(millis),
         "bufferEnd": stats.buffer_end_seconds.map(millis),
-        "droppedFrames": stats.decoder_dropped_frames.unwrap_or(0) + stats.output_dropped_frames.unwrap_or(0)
-    }).to_string()
+        "droppedFrames": stats
+            .decoder_dropped_frames
+            .unwrap_or(0)
+            .saturating_add(stats.output_dropped_frames.unwrap_or(0))
+    })
+    .to_string()
 }
 
 fn poll(id: i64) -> Option<String> {

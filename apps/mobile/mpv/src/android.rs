@@ -134,6 +134,50 @@ impl Target {
     }
 }
 
+#[cfg(target_os = "android")]
+fn install_panic_log() {
+    use std::sync::OnceLock;
+    static INSTALLED: OnceLock<()> = OnceLock::new();
+    INSTALLED.get_or_init(|| {
+        #[link(name = "log")]
+        unsafe extern "C" {
+            fn __android_log_write(
+                prio: std::ffi::c_int,
+                tag: *const std::ffi::c_char,
+                text: *const std::ffi::c_char,
+            ) -> std::ffi::c_int;
+        }
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            let location = info
+                .location()
+                .map_or_else(String::new, ToString::to_string);
+            let mode = if cfg!(panic = "abort") {
+                "abort"
+            } else {
+                "unwind"
+            };
+            let text = std::ffi::CString::new(
+                format!("gili-mpv panic mode={mode} at={location}").replace('\0', " "),
+            )
+            .unwrap_or_default();
+            unsafe {
+                __android_log_write(6, c"gili-mpv".as_ptr(), text.as_ptr());
+            }
+            previous(info);
+        }));
+    });
+}
+
+#[cfg(not(target_os = "android"))]
+fn install_panic_log() {}
+
+fn clear_jni_exception(env: &JNIEnv) {
+    if env.exception_check().unwrap_or(false) {
+        let _ = env.exception_clear();
+    }
+}
+
 #[unsafe(no_mangle)]
 extern "system" fn Java_io_github_giligili_MpvPlayer_open(
     mut env: JNIEnv,
@@ -141,8 +185,13 @@ extern "system" fn Java_io_github_giligili_MpvPlayer_open(
     surface: JObject,
     data: JString,
 ) -> jlong {
-    let Ok(vm) = env.get_java_vm() else { return 0 };
+    install_panic_log();
+    let Ok(vm) = env.get_java_vm() else {
+        clear_jni_exception(&env);
+        return 0;
+    };
     let Ok(data) = env.get_string(&data) else {
+        clear_jni_exception(&env);
         return 0;
     };
     let Ok(request) = serde_json::from_str::<Request>(&String::from(data)) else {
@@ -151,7 +200,13 @@ extern "system" fn Java_io_github_giligili_MpvPlayer_open(
     let surface = if surface.is_null() {
         None
     } else {
-        env.new_global_ref(surface).ok()
+        match env.new_global_ref(surface) {
+            Ok(global) => Some(global),
+            Err(_) => {
+                clear_jni_exception(&env);
+                None
+            }
+        }
     };
     if request.audio_only != surface.is_none() {
         return 0;
@@ -176,10 +231,13 @@ extern "system" fn Java_io_github_giligili_MpvPlayer_poll(
     _: JClass,
     id: jlong,
 ) -> jstring {
-    poll(id)
-        .and_then(|data| env.new_string(data).ok())
-        .map(JString::into_raw)
-        .unwrap_or(std::ptr::null_mut())
+    match poll(id).and_then(|data| env.new_string(data).ok()) {
+        Some(value) => value.into_raw(),
+        None => {
+            clear_jni_exception(&env);
+            std::ptr::null_mut()
+        }
+    }
 }
 
 #[cfg(test)]
