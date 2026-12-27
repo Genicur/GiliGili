@@ -117,6 +117,16 @@ impl UserCard {
             )
     }
 
+    pub fn follow_width(ctx: impl ControlContext) -> f32 {
+        let style = ctx.controls();
+        let padding = if style.layout == tokens::ControlLayout::Tv {
+            tokens::space::LG
+        } else {
+            tokens::space::MD
+        };
+        (style.typography.label * font_scale() * 3.5 + 2. * (padding + 1.)).ceil()
+    }
+
     pub fn follow_button(
         ctx: Memo<impl ControlContext>,
         following: impl Fn() -> bool + Copy + 'static,
@@ -142,5 +152,6 @@ impl UserCard {
             move || enabled() && !busy(),
             press,
         )
+        .w(move || px(Self::follow_width(ctx.get())))
     }
 }
