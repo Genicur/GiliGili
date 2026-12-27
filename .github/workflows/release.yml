@@ -27,18 +27,6 @@ on:
       android_abi:
         type: string
         default: universal
-      desktop_build:
-        type: string
-        default: ''
-      android_build:
-        type: string
-        default: ''
-      ios_build:
-        type: string
-        default: ''
-      tvos_build:
-        type: string
-        default: ''
   workflow_dispatch:
     inputs:
       runner:
@@ -94,10 +82,7 @@ jobs:
           PLATFORMS: ${{ inputs.platforms || '' }}
           PREVIEW_VERSION: ${{ inputs.preview_version || '' }}
           OVERRIDE_BUILD: ${{ inputs.build_number || '' }}
-          DESKTOP_BUILD_IN: ${{ inputs.desktop_build || '' }}
-          ANDROID_BUILD_IN: ${{ inputs.android_build || '' }}
-          IOS_BUILD_IN: ${{ inputs.ios_build || '' }}
-          TVOS_BUILD_IN: ${{ inputs.tvos_build || '' }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           desktop=false linux=false linux_arm64_core=false windows=false macos=false
           android=false ios=false tvos=false
@@ -136,20 +121,23 @@ jobs:
           apple_matrix="[$(IFS=,; echo "${apple_items[*]}")]"
 
           version=${PREVIEW_VERSION:-$(scripts/ci version)}
+          preview_tags=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq 'add' | jq -c -f .github/preview-tags.jq)
           resolve_build() {
-            local platform=$1 preset=$2
-            if [[ -n "$preset" ]]; then
-              echo "$preset"
-              return
-            fi
+            local platform=$1 stable_build preview_tag preview_build
             local args=("$platform" --attempt "$GITHUB_RUN_ATTEMPT")
-            for ch in stable preview; do
-              local b
-              b=$(curl -fsS --max-time 10 "https://download.giligili.wenmou.top/updates/$platform/$ch.json" 2>/dev/null | jq -r '.build // empty' || true)
-              if [[ "$b" =~ ^[1-9][0-9]*$ ]]; then
-                args+=(--published "$b")
-              fi
-            done
+            stable_build=$(curl -fsS --max-time 10 "https://download.giligili.wenmou.top/updates/$platform/stable.json" 2>/dev/null | jq -r '.build // empty' || true)
+            if [[ "$stable_build" =~ ^[1-9][0-9]*$ ]]; then
+              args+=(--published "$stable_build")
+            fi
+            preview_tag=$(jq -r --arg platform "$platform" '.[$platform] // empty' <<< "$preview_tags")
+            if [[ -n "$preview_tag" ]]; then
+              preview_build=$(gh release download "$preview_tag" --repo "$GITHUB_REPOSITORY" \
+                --pattern "giligili-build-$platform.json" --output - |
+                jq -er --arg tag "$preview_tag" --arg platform "$platform" '
+                  select(.platform == $platform and ("v" + .version) == $tag) | .build')
+              args+=(--published "$preview_build")
+            fi
             if [[ -n "$OVERRIDE_BUILD" ]]; then
               args+=(--override "$OVERRIDE_BUILD")
             fi
@@ -159,18 +147,18 @@ jobs:
           desktop_build='' android_build='' ios_build='' tvos_build=''
           mkdir -p meta
           if [[ "$desktop" == true || "$macos" == true ]]; then
-            desktop_build=$(resolve_build desktop "$DESKTOP_BUILD_IN")
+            desktop_build=$(resolve_build desktop)
             jq -n --arg platform desktop --arg version "$version" --argjson build "$desktop_build" \
               '{platform: $platform, version: $version, build: $build}' > meta/giligili-build-desktop.json
           fi
           if [[ "$android" == true ]]; then
-            android_build=$(resolve_build android "$ANDROID_BUILD_IN")
+            android_build=$(resolve_build android)
           fi
           if [[ "$ios" == true ]]; then
-            ios_build=$(resolve_build ios "$IOS_BUILD_IN")
+            ios_build=$(resolve_build ios)
           fi
           if [[ "$tvos" == true ]]; then
-            tvos_build=$(resolve_build tvos "$TVOS_BUILD_IN")
+            tvos_build=$(resolve_build tvos)
           fi
 
           {

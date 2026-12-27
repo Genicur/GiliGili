@@ -40,10 +40,6 @@ jobs:
       stable: ${{ steps.plan.outputs.stable }}
       base_tag: ${{ steps.plan.outputs.base_tag }}
       platforms: ${{ steps.plan.outputs.platforms }}
-      desktop_build: ${{ steps.plan.outputs.desktop_build }}
-      android_build: ${{ steps.plan.outputs.android_build }}
-      ios_build: ${{ steps.plan.outputs.ios_build }}
-      tvos_build: ${{ steps.plan.outputs.tvos_build }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -89,7 +85,6 @@ jobs:
           parse_plan "${plan_args[@]}"
 
           selected=()
-          desktop_build='' android_build='' ios_build='' tvos_build=''
           base_tag=$stable
 
           if [[ "$unified" != true ]]; then
@@ -111,13 +106,12 @@ jobs:
               done
             fi
 
+            preview_tags=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+              jq 'add' | jq -c -f .github/preview-tags.jq)
             for platform in desktop android ios tvos; do
               stable_json=$(curl -fsS --max-time 10 "https://download.giligili.wenmou.top/updates/$platform/stable.json" 2>/dev/null || true)
-              preview_json=$(curl -fsS --max-time 10 "https://download.giligili.wenmou.top/updates/$platform/preview.json" 2>/dev/null || true)
               stable_p_tag=$(jq -r '.tag // empty' <<< "$stable_json" 2>/dev/null || true)
-              preview_p_tag=$(jq -r '.tag // empty' <<< "$preview_json" 2>/dev/null || true)
-              stable_p_build=$(jq -r '.build // empty' <<< "$stable_json" 2>/dev/null || true)
-              preview_p_build=$(jq -r '.build // empty' <<< "$preview_json" 2>/dev/null || true)
+              preview_p_tag=$(jq -r --arg platform "$platform" '.[$platform] // empty' <<< "$preview_tags")
 
               p_base=$stable
               for candidate in "$stable_p_tag" "$preview_p_tag"; do
@@ -140,11 +134,6 @@ jobs:
 
               if [[ "$should_build" == true ]]; then
                 selected+=("$platform")
-                b_args=("$platform" --attempt "$GITHUB_RUN_ATTEMPT")
-                [[ "$stable_p_build" =~ ^[1-9][0-9]*$ ]] && b_args+=(--published "$stable_p_build")
-                [[ "$preview_p_build" =~ ^[1-9][0-9]*$ ]] && b_args+=(--published "$preview_p_build")
-                next_build=$(scripts/ci build-number "${b_args[@]}")
-                printf -v "${platform}_build" '%s' "$next_build"
               fi
             done
 
@@ -181,10 +170,6 @@ jobs:
             echo "unified=$unified"
             echo "base_tag=$base_tag"
             echo "platforms=$platforms_csv"
-            echo "desktop_build=$desktop_build"
-            echo "android_build=$android_build"
-            echo "ios_build=$ios_build"
-            echo "tvos_build=$tvos_build"
           } >> "$GITHUB_OUTPUT"
 
   build:
@@ -194,10 +179,6 @@ jobs:
     with:
       preview_version: ${{ needs.plan.outputs.version }}
       platforms: ${{ needs.plan.outputs.platforms }}
-      desktop_build: ${{ needs.plan.outputs.desktop_build }}
-      android_build: ${{ needs.plan.outputs.android_build }}
-      ios_build: ${{ needs.plan.outputs.ios_build }}
-      tvos_build: ${{ needs.plan.outputs.tvos_build }}
       runner: ${{ inputs.runner || 'auto' }}
     secrets:
       CI_RUNNERS_READ_TOKEN: ${{ secrets.CI_RUNNERS_READ_TOKEN }}
@@ -226,7 +207,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          pattern: '{giligili-*.AppImage,giligili-*.exe,giligili-*.dmg,giligili-android-*.apk,giligili-ios-*.app.zip,giligili-tvos-*.app.zip}'
+          pattern: '{giligili-build-*.json,giligili-*.AppImage,giligili-*.exe,giligili-*.dmg,giligili-android-*.apk,giligili-ios-*.app.zip,giligili-tvos-*.app.zip}'
           merge-multiple: true
           skip-decompress: true
           path: packages
@@ -251,6 +232,9 @@ jobs:
                 files+=(packages/giligili-tvos-arm64.app.zip)
                 ;;
             esac
+            if [[ "$UNIFIED" == true ]]; then
+              files+=("packages/giligili-build-$platform.json")
+            fi
           done
           notes=$(scripts/ci release-notes \
             --tag "$TAG" \
@@ -262,101 +246,20 @@ jobs:
             --preview-commit "$GITHUB_SHA")
           bash .github/publish-release "$TAG" "$GITHUB_SHA" "$STABLE" "$notes" "${files[@]}"
 
-      - name: Keep only the latest legacy desktop preview
-        if: env.UNIFIED != 'true'
+      - name: Keep the latest preview for each platform
         shell: bash
         run: |
-          older=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq 'add' |
-            scripts/ci stale-previews --prefix "$PREFIX" --current-run "$GITHUB_RUN_NUMBER")
-          while read -r tag; do
-            if [[ -n "$tag" ]]; then
-              gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
-            fi
-          done <<< "$older"
-
-  update_manifests:
-    needs: [plan, publish]
-    if: needs.plan.outputs.unified == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    environment: cloudflare-r2
-    permissions:
-      contents: write
-    env:
-      RUSTUP_TOOLCHAIN: stable
-      GH_TOKEN: ${{ github.token }}
-      R2_BUCKET: ${{ vars.R2_BUCKET }}
-      R2_ENDPOINT: ${{ vars.R2_ENDPOINT }}
-      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-      TAG: ${{ needs.plan.outputs.tag }}
-      VERSION: ${{ needs.plan.outputs.version }}
-      PREFIX: ${{ needs.plan.outputs.prefix }}
-      PLATFORMS: ${{ needs.plan.outputs.platforms }}
-      DESKTOP_BUILD: ${{ needs.plan.outputs.desktop_build }}
-      ANDROID_BUILD: ${{ needs.plan.outputs.android_build }}
-      IOS_BUILD: ${{ needs.plan.outputs.ios_build }}
-      TVOS_BUILD: ${{ needs.plan.outputs.tvos_build }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - name: Update per-platform preview manifests and clean stale previews
-        shell: bash
-        run: |
-          : "${R2_BUCKET:?Set the R2_BUCKET environment variable.}"
-          : "${R2_ENDPOINT:?Set the R2_ENDPOINT environment variable.}"
-          : "${AWS_ACCESS_KEY_ID:?Set the R2_ACCESS_KEY_ID environment secret.}"
-          : "${AWS_SECRET_ACCESS_KEY:?Set the R2_SECRET_ACCESS_KEY environment secret.}"
-
-          assets="$RUNNER_TEMP/preview-assets"
-          manifests="$RUNNER_TEMP/manifests"
-          mkdir -p "$assets" "$manifests/current" "$manifests/next"
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$assets"
-          published_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-
-          IFS=',' read -ra list <<< "$PLATFORMS"
-          for platform in "${list[@]}"; do
-            build_var="${platform^^}_BUILD"
-            build=${!build_var}
-            existing="$manifests/current/$platform-preview.json"
-            next="$manifests/next/$platform-preview.json"
-            aws s3 cp "s3://$R2_BUCKET/updates/$platform/preview.json" "$existing" \
-              --endpoint-url "$R2_ENDPOINT" --region auto --no-progress 2>/dev/null || rm -f "$existing"
-            args=(
-              --platform "$platform"
-              --channel preview
-              --version "$VERSION"
-              --tag "$TAG"
-              --build "$build"
-              --repo "$GITHUB_REPOSITORY"
-              --published-at "$published_at"
-              --assets-dir "$assets"
-              --output "$next"
-            )
-            if [[ -f "$existing" ]]; then
-              args+=(--existing "$existing")
-            fi
-            scripts/ci manifest "${args[@]}"
-            aws s3 cp "$next" "s3://$R2_BUCKET/updates/$platform/preview.json" \
-              --endpoint-url "$R2_ENDPOINT" --region auto \
-              --content-type application/json --cache-control no-cache --no-progress
-          done
-
-          keep_args=(--keep-tag "$TAG")
-          for platform in desktop android ios tvos; do
-            active="$manifests/active-$platform.json"
-            if aws s3 cp "s3://$R2_BUCKET/updates/$platform/preview.json" "$active" \
-              --endpoint-url "$R2_ENDPOINT" --region auto --no-progress 2>/dev/null; then
-              pinned=$(jq -r '.tag // empty' "$active" || true)
-              if [[ -n "$pinned" ]]; then
-                keep_args+=(--keep-tag "$pinned")
-              fi
-            fi
-          done
-
-          older=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq 'add' |
-            scripts/ci stale-previews --prefix "$PREFIX" --current-run "$GITHUB_RUN_NUMBER" "${keep_args[@]}")
+          releases=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq 'add')
+          keep_args=()
+          if [[ "$UNIFIED" == true ]]; then
+            tags=$(jq -c -f .github/preview-tags.jq <<< "$releases")
+            jq -e --arg tag "$TAG" --arg platforms "$PLATFORMS" '
+              . as $tags | all($platforms | split(",")[]; $tags[.] == $tag)' <<< "$tags" >/dev/null
+            while read -r tag; do
+              keep_args+=(--keep-tag "$tag")
+            done < <(jq -r '.[]' <<< "$tags")
+          fi
+          older=$(scripts/ci stale-previews --prefix "$PREFIX" --current-run "$GITHUB_RUN_NUMBER" "${keep_args[@]}" <<< "$releases")
           while read -r tag; do
             if [[ -n "$tag" ]]; then
               gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
