@@ -1,7 +1,6 @@
 //! Topics work without a saved account. Personal feeds and the followed
 //! author list are offered only on a host with protected account storage.
 mod large_screen;
-mod later;
 pub(in crate::features) mod modals;
 use std::num::NonZeroU64;
 use ui_model::navigation::FeedTab;
@@ -269,7 +268,6 @@ pub(super) fn tile(
 
 #[derive(Clone, Copy)]
 pub(super) struct Header {
-    later: later::Later,
     id: Stored<Option<NonZeroU64>>,
     data: Signal<Option<Rc<Heading>>>,
     request: Task,
@@ -281,7 +279,6 @@ pub(super) struct Header {
 impl Header {
     pub(super) fn new() -> Self {
         Self {
-            later: later::Later::new(),
             id: stored(None),
             data: signal_with(None, SignalEquals::Never),
             request: Task::new(),
@@ -638,9 +635,6 @@ impl Header {
     }
 
     pub(super) fn load(self, shell: Shell, query: &Query, refresh: bool) {
-        if refresh {
-            self.invalidate_later();
-        }
         let Stream::Topic { id, .. } = query.stream else {
             self.reset();
             return;

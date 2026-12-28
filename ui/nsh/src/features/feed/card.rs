@@ -311,6 +311,30 @@ impl Browser {
                 })
             }),
         );
+        let card = if self.shell.secure_storage && !self.shell.tv {
+            card.child(dynamic(move || {
+                if list_mode()
+                    || self
+                        .route
+                        .with(|route| library::watch_later(route) || library::history(route))
+                    || self.history.editing.get()
+                    || self.favorites.selecting.get()
+                    || is_dismissed()
+                {
+                    return None;
+                }
+                let card = read()?;
+                let Target::Online(link) = &card.target else {
+                    return None;
+                };
+                let index = index();
+                self.later
+                    .button(self, index, &link.id)
+                    .map(|button| button.test_id(&format!("watch-later-toggle-{index}")))
+            }))
+        } else {
+            card
+        };
         if position.is_none() {
             return card;
         }

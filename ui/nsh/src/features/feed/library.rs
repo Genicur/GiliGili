@@ -185,7 +185,7 @@ impl Browser {
     }
 
     pub(in crate::features) fn watch_later_changed(self) {
-        self.social.invalidate_later();
+        self.later.invalidate();
         self.invalidate_creators(watch_later);
     }
 
@@ -212,7 +212,7 @@ impl Browser {
     }
 
     fn remove_watch_later_where(self, remove: impl Fn(&Card) -> bool) {
-        self.social.invalidate_later();
+        self.later.invalidate();
         self.invalidate_creators(watch_later);
         self.mine_state.remove_later(&remove);
         if !self.route.with_untracked(watch_later) {

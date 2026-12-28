@@ -1,10 +1,68 @@
 use crate::controls::selection;
-use crate::{tokens, video_tile};
+use crate::{
+    icons::{CLOCK, DONE, icon},
+    tokens::{self, player, radius},
+    video_tile,
+};
 use nsh_core::{element::ImageSrc, prelude::*};
 
 pub struct VideoCard;
 
 impl VideoCard {
+    pub fn watch_later_button(
+        saved: impl Fn() -> bool + Copy + 'static,
+        busy: impl Fn() -> bool + Copy + 'static,
+        press: impl Fn() + 'static,
+    ) -> View {
+        let label = move || {
+            if saved() {
+                "移出稍后再看"
+            } else {
+                "加入稍后再看"
+            }
+        };
+        view()
+            .absolute()
+            .top_0()
+            .right_0()
+            .size(px(44.))
+            .items_center()
+            .justify_center()
+            .role(AccessibilityRole::Button)
+            .label(label)
+            .tooltip(crate::controls::icon_hint(label))
+            .accessibility_state(move || AccessibilityState {
+                disabled: busy(),
+                ..selection(saved())
+            })
+            .on_press(move || {
+                if !busy() {
+                    press();
+                }
+            })
+            .active(|v| v.opacity(0.72))
+            .child(
+                view()
+                    .size(px(26.))
+                    .rounded(px(radius::SM))
+                    .items_center()
+                    .justify_center()
+                    .bg(rgb(player::SCRIM).opacity(player::COVER_ICON_BG_ALPHA))
+                    .hover(|v| v.bg(rgb(player::SCRIM).opacity(0.6)))
+                    .opacity(move || if busy() { 0.45_f32 } else { 1. })
+                    .child(dynamic(move || {
+                        let alpha = if saved() {
+                            player::COVER_ICON_ACTIVE_ALPHA
+                        } else {
+                            player::COVER_ICON_ALPHA
+                        };
+                        icon(if saved() { DONE } else { CLOCK }, 15., move || {
+                            rgb(0xffffff).opacity(alpha)
+                        })
+                    })),
+            )
+    }
+
     pub fn content(
         summary: impl IntoReactive<SharedString>,
         cover: impl IntoElement,

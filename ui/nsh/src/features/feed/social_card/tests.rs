@@ -126,19 +126,21 @@ fn Fixture() -> impl IntoElement {
                             activate,
                             move |id, video| {
                                 assert_eq!(video, &VideoId::Av(NonZeroU64::MIN));
-                                Some(d::watch_later_button(
-                                    id,
-                                    move || saved.get(),
-                                    || false,
-                                    move || {
-                                        saved.update(|value| *value = !*value);
-                                        selected.set(if saved.get_untracked() {
-                                            "已加入"
-                                        } else {
-                                            "已移出"
-                                        });
-                                    },
-                                ))
+                                Some(
+                                    ui_nsh_widgets::VideoCard::watch_later_button(
+                                        move || saved.get(),
+                                        || false,
+                                        move || {
+                                            saved.update(|value| *value = !*value);
+                                            selected.set(if saved.get_untracked() {
+                                                "已加入"
+                                            } else {
+                                                "已移出"
+                                            });
+                                        },
+                                    )
+                                    .test_id(&format!("social-later-{id}")),
+                                )
                             },
                         ))
                 }),

@@ -191,7 +191,11 @@ impl Browser {
                             grid,
                             busy,
                             activate,
-                            move |id, video| self.social.later_button(self, index, id, video),
+                            move |id, video| {
+                                self.later
+                                    .button(self, index, video)
+                                    .map(|button| button.test_id(&format!("social-later-{id}")))
+                            },
                         ))
                     }
                     true => base

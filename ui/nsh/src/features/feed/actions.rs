@@ -281,7 +281,9 @@ impl Menu {
             engagement::interaction_account,
             move |result| {
                 self.later.replace(Some(match result {
-                    Ok(uid) if watch_later => Action::RemoveLater(uid),
+                    Ok(uid) if watch_later || self.source.with(|card| {
+                        matches!(&card.target, Target::Online(link) if link.id.bvid().is_some_and(|key| self.browser.later.saved(self.epoch, &key)))
+                    }) => Action::RemoveLater(uid),
                     Ok(uid) => Action::Later(uid),
                     Err(RequestError::SignIn(_)) => Action::Login,
                     Err(_) => Action::Retry,
@@ -312,7 +314,7 @@ impl Menu {
                 Action::Retry => "重试读取账号",
                 _ => "",
             };
-            let title = if watch_later {
+            let title = if watch_later || matches!(action, Action::RemoveLater(_)) {
                 "移出稍后再看"
             } else {
                 "加入稍后再看"
@@ -1199,6 +1201,11 @@ mod tests {
         for width in [800u16, 390] {
             let (_dir, mut ui) = open_watch_later(false, width)?;
             assert!(ui.screen().id("id:watch-later-remove-0").is_err());
+            ui.wait_for("id:watch-later-toggle-0")?;
+            ui.press("id:watch-later-toggle-0")?;
+            ui.wait_for("id:account-prompt")?;
+            ui.press("id:account-prompt")?;
+            ui.wait_for_gone("id:account-prompt", std::time::Duration::from_secs(2))?;
             assert!(ui.screen().id("id:card-more-0").is_err());
             ui.long_press("id:video-card-0")?;
             ui.wait_for("text:加入稍后再看")?;
@@ -1212,6 +1219,7 @@ mod tests {
 
             ui.send_host_event("giligili.testWatchLaterRoute", json!(true))?;
             ui.wait_for("id:watch-later-remove-0")?;
+            assert!(ui.screen().id("id:watch-later-toggle-0").is_err());
             let remove_layout = ui
                 .screen()
                 .layout("id:watch-later-remove-0")?
@@ -1243,6 +1251,7 @@ mod tests {
         }
 
         let (_dir, mut tv_ui) = open_watch_later(true, 1280)?;
+        assert!(tv_ui.screen().id("id:watch-later-toggle-0").is_err());
         tv_ui.send_host_event("giligili.testWatchLaterRoute", json!(true))?;
         assert!(tv_ui.screen().id("id:watch-later-remove-0").is_err());
         tv_ui.long_press("id:video-card-0")?;

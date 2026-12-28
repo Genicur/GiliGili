@@ -13,6 +13,7 @@ mod history;
 mod incoming;
 mod keyboard;
 mod large_screen;
+mod later;
 mod library;
 #[cfg(test)]
 mod listen_test;
@@ -521,6 +522,7 @@ pub(in crate::features) struct Browser {
     forward: Stored<VecDeque<Origin>>,
     creator: creator::Header,
     space: mine::space::Space,
+    later: later::Later,
     social: social::Header,
     follows: relations::Follows,
     following: following::Following,
@@ -734,6 +736,7 @@ fn browser(shell: Shell) -> Browser {
         forward: stored(VecDeque::new()),
         creator: creator::Header::new(),
         space: mine::space::Space::new(),
+        later: later::Later::new(),
         social: social::Header::new(),
         follows: relations::Follows::new(),
         following: following::Following::new(),
@@ -1338,6 +1341,9 @@ impl Browser {
     }
 
     fn load_header(self, route: &Browse, refresh: bool) {
+        if refresh {
+            self.later.invalidate();
+        }
         if self.shell.family == UiFamily::LargeScreen {
             self.sections.load(self, route, refresh);
         }
