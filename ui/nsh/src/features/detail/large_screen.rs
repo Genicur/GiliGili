@@ -578,7 +578,7 @@ impl Details {
                             let active = self.player.is_theater();
                             chrome::toolbar_button(
                                 ctx,
-                                if active { SMALL } else { FRAME },
+                                MEDIA_VIDEO,
                                 if active {
                                     "退出影院模式"
                                 } else {

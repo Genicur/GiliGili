@@ -1041,7 +1041,7 @@ impl Chat {
             .child(
                 sized_icon_button(
                     ctx,
-                    STAR,
+                    MEDAL,
                     "粉丝勋章",
                     36.,
                     || false,

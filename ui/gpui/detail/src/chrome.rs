@@ -266,7 +266,7 @@ impl DetailView {
                     ))
                     .group_hover("poster-play", |circle| circle.inset_0()),
             )
-            .child(Icon::empty().path("iconoir/play-solid.svg").size(px(34.)));
+            .child(Icon::empty().path("iconoir/play.svg").size(px(34.)));
         div()
             .absolute()
             .inset_0()

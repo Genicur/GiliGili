@@ -1702,7 +1702,7 @@ impl Room {
         push(
             ToolEntry::submenu(
                 "live-more-quality",
-                SETTINGS,
+                HD_DISPLAY,
                 "画质与线路",
                 Some(if self.audio_only.get_untracked() {
                     "仅听".into()
@@ -1716,7 +1716,7 @@ impl Room {
             push(
                 ToolEntry::toggle(
                     "live-more-audio-only",
-                    BROADCAST,
+                    HEADSET,
                     "仅听直播",
                     self.audio_only.get_untracked(),
                 ),
@@ -1739,7 +1739,7 @@ impl Room {
                     .map(|item| format!("{} Lv.{}", item.name, item.level))
             });
             push(
-                ToolEntry::submenu("live-more-medals", STAR, "粉丝勋章", medal_summary),
+                ToolEntry::submenu("live-more-medals", MEDAL, "粉丝勋章", medal_summary),
                 Some(MoreAction::Medals),
             );
         }
@@ -1770,7 +1770,7 @@ impl Room {
                 .preferences
                 .with_untracked(|p| media_core::playback::format_audio_delay_ms(p.audio_delay_ms));
             push(
-                ToolEntry::submenu("live-more-audio-delay", ACTIVITY, "音画同步", Some(delay)),
+                ToolEntry::submenu("live-more-audio-delay", SOUND, "音画同步", Some(delay)),
                 Some(MoreAction::AudioDelay),
             );
         }
@@ -1801,7 +1801,7 @@ impl Room {
             );
         }
         push(
-            ToolEntry::submenu("live-more-timer", CLOCK, "定时暂停", shell.sleep.summary()),
+            ToolEntry::submenu("live-more-timer", TIMER, "定时暂停", shell.sleep.summary()),
             Some(MoreAction::Timer),
         );
         push(
@@ -2378,7 +2378,7 @@ impl Room {
                         if playing.get() {
                             HudAction::new(PAUSE, "暂停直播")
                         } else {
-                            HudAction::new(PLAY, "回到直播")
+                            HudAction::new(PLAY_SOLID, "回到直播")
                         }
                     },
                     focused,

@@ -388,7 +388,7 @@ impl DetailView {
                 panel
                     .child(self.tool_submenu(
                         button("picture-options", "画面调整"),
-                        "frame",
+                        "aspect",
                         None,
                         ControlPanel::Picture,
                         Some(self.picture.summary()),
@@ -485,7 +485,7 @@ impl DetailView {
                     submenu(
                         "overflow-quality",
                         label,
-                        "image",
+                        "hd-display",
                         Some(Shortcut::Quality),
                         ControlPanel::Quality,
                     )

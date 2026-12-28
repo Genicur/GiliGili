@@ -817,13 +817,13 @@ impl LiveView {
             .when(active && !self.audio_only, |tools| {
                 tools
                     .child(
-                        player::menu_row(Button::new("live-audio").label("仅播放音频"), "sound-high")
+                        player::menu_row(Button::new("live-audio").label("仅播放音频"), "headset")
                             .children(player::menu_shortcut(Shortcut::AudioOnly, cx))
                             .on_click(cx.listener(|view, _, window, cx| {
                                 view.set_audio_only(true, window, cx);
                             })),
                     )
-                    .child(self.tool_page(ToolPage::Picture, "resize-corner", "画面比例", palette, cx))
+                    .child(self.tool_page(ToolPage::Picture, "aspect", "画面比例", palette, cx))
                     .child(
                         self.tool_page(ToolPage::AudioDelay, "sound-high", "音画同步", palette, cx)
                             .child(
@@ -864,7 +864,7 @@ impl LiveView {
             })
             .child(self.tool_page(ToolPage::Timer, "timer", &self.timer.read(cx).label(), palette, cx))
             .children(
-                active.then(|| self.tool_page(ToolPage::Info, "info-circle", "播放信息", palette, cx)),
+                active.then(|| self.tool_page(ToolPage::Info, "chart-pie", "播放信息", palette, cx)),
             )
             .children(
                 fullscreen.then(|| self.tool_page(ToolPage::Share, "share-ios", "分享", palette, cx)),

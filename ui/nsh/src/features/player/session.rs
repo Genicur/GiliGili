@@ -1655,7 +1655,7 @@ impl Player {
             push(
                 ToolEntry::submenu(
                     "more-quality",
-                    SETTINGS,
+                    HD_DISPLAY,
                     if audio {
                         "音质与画面"
                     } else {
@@ -1669,7 +1669,7 @@ impl Player {
                 push(
                     ToolEntry::submenu(
                         "more-video-route",
-                        SETTINGS,
+                        NETWORK,
                         "视频线路",
                         Some(self.video_route_summary()),
                     ),
@@ -1774,7 +1774,7 @@ impl Player {
                 .preferences
                 .with_untracked(|p| media_core::playback::format_audio_delay_ms(p.audio_delay_ms));
             push(
-                ToolEntry::submenu("more-audio-delay", ACTIVITY, "音画同步", Some(delay)),
+                ToolEntry::submenu("more-audio-delay", SOUND, "音画同步", Some(delay)),
                 Some(MoreToolAction::AudioDelay),
             );
         }
@@ -1795,7 +1795,7 @@ impl Player {
             push(
                 ToolEntry::submenu(
                     "more-decode",
-                    SETTINGS,
+                    CPU,
                     "解码方式",
                     Some(
                         mobile_client::preferences::hardware_decode_label(
@@ -1836,7 +1836,7 @@ impl Player {
         );
         if self.has_markers() {
             push(
-                ToolEntry::submenu("more-markers", CLOCK, "片段标记", None),
+                ToolEntry::submenu("more-markers", PLAYLIST, "片段标记", None),
                 Some(MoreToolAction::Markers),
             );
         }

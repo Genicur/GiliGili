@@ -162,7 +162,7 @@ impl<T: PipSource> MiniPlayer<T> {
                 right = right.child(Self::action_button(
                     cx,
                     "pip-danmaku",
-                    if enabled { "chat-lines" } else { "chat-lines-off" },
+                    if enabled { "danmaku-on" } else { "danmaku-off" },
                     if enabled { "关闭弹幕" } else { "开启弹幕" },
                     !enabled,
                     PipAction::ToggleDanmaku,

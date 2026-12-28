@@ -1272,7 +1272,7 @@ impl Interactions {
                         };
                         sheet_row(
                             ctx,
-                            Some(STAR),
+                            Some(MEDAL),
                             title,
                             detail,
                             || false,

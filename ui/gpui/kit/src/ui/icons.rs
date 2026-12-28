@@ -11,28 +11,6 @@ pub const RATING_STAR: &str = "rating-star.svg";
 pub const RATING_SPARKLE: &str = "rating-sparkle.svg";
 pub const APP_LOGO: &str = "giligili-logo.svg";
 
-gpui_kit::assets::icon_assets!(
-    AdditionalIcons,
-    [
-        ArrowUpDown,
-        Circle,
-        Clipboard,
-        Hash,
-        ImageDown,
-        Link2,
-        Lock,
-        LockOpen,
-        Maximize2,
-        Medal,
-        MessageCircle,
-        Pin,
-        PinOff,
-        Repeat2,
-        RotateCcw,
-        ScanLine
-    ]
-);
-
 macro_rules! icons {
     ($($name:literal => $asset:literal),+ $(,)?) => {
         const ICONS: &[(&str, &[u8])] = &[
@@ -62,9 +40,13 @@ custom_icons! {
     "danmaku-scroll" => "danmaku-scroll",
     "danmaku-settings" => "danmaku-settings",
     "danmaku-top" => "danmaku-top",
+    "image-down" => "image-down",
     "lock" => "lock",
+    "lock-open" => "unlock",
     "picture-in-picture" => "picture-in-picture",
+    "repeat-2" => "repost",
     "restart" => "restart",
+    "rotate-ccw" => "restart",
     "rotate-ccw-clock" => "history",
     "rotate-screen" => "rotate-screen",
     "speed" => "speed",
@@ -81,6 +63,7 @@ icons! {
     "arrow-left" => "arrow-left",
     "arrow-right" => "arrow-right",
     "arrow-up" => "arrow-up",
+    "arrow-up-down" => "data-transfer-both",
     "asterisk" => "asterisk",
     "at-sign" => "at-sign",
     "ban" => "prohibition",
@@ -91,6 +74,7 @@ icons! {
     "battery-medium" => "battery-50",
     "battery-warning" => "battery-warning",
     "bell" => "bell",
+    "bell-off" => "bell-off",
     "book-open" => "open-book",
     "bookmark" => "bookmark",
     "bookmark-solid" => "bookmark-solid",
@@ -103,12 +87,14 @@ icons! {
     "chat-lines" => "chat-lines",
     "chat-lines-off" => "chat-lines-off",
     "check" => "check",
+    "check-check" => "double-check",
     "check-circle" => "check-circle",
     "chevron-down" => "nav-arrow-down",
     "chevron-left" => "nav-arrow-left",
     "chevron-right" => "nav-arrow-right",
     "chevron-up" => "nav-arrow-up",
     "chevrons-up-down" => "expand",
+    "circle" => "circle",
     "circle-alert" => "warning-circle",
     "circle-check" => "check-circle",
     "circle-help" => "help-circle",
@@ -116,6 +102,7 @@ icons! {
     "circle-user" => "user-circle",
     "circle-x" => "xmark-circle",
     "clapperboard" => "cinema-old",
+    "clipboard" => "paste-clipboard",
     "clock" => "clock",
     "clock-rotate-right" => "clock-rotate-right",
     "close" => "xmark",
@@ -136,6 +123,7 @@ icons! {
     "external-link" => "open-new-window",
     "eye" => "eye",
     "eye-off" => "eye-closed",
+    "face-slightly-smiling" => "emoji-satisfied",
     "file" => "page",
     "file-text" => "page-edit",
     "fire-flame" => "fire-flame",
@@ -143,6 +131,7 @@ icons! {
     "flash" => "flash",
     "folder" => "folder",
     "folder-closed" => "folder",
+    "folder-cog" => "folder-settings",
     "folder-open" => "folder",
     "frame" => "frame",
     "funnel" => "filter",
@@ -150,6 +139,7 @@ icons! {
     "github" => "github",
     "globe" => "globe",
     "hard-drive" => "hard-drive",
+    "hash" => "hashtag",
     "hd-display" => "hd-display",
     "headset" => "headset",
     "heart" => "heart",
@@ -165,16 +155,20 @@ icons! {
     "key-command" => "key-command",
     "layout-dashboard" => "view-grid",
     "link" => "link",
+    "link-2" => "link",
     "list-video" => "playlist-play",
     "loader" => "refresh",
     "loader-circle" => "refresh",
     "log-in" => "log-in",
     "map" => "map",
     "maximize" => "expand",
+    "maximize-2" => "expand",
+    "medal" => "medal",
     "media-video" => "media-video",
     "memory-stick" => "cpu-warning",
     "menu" => "menu",
     "menu-scale" => "menu-scale",
+    "message-circle" => "chat-bubble-empty",
     "message-square" => "chat-lines",
     "messages-square" => "chat-bubble",
     "mic" => "microphone",
@@ -195,9 +189,12 @@ icons! {
     "panel-right-open" => "layout-right",
     "pause" => "pause-solid",
     "pencil" => "edit-pencil",
+    "pin" => "pin",
+    "pin-off" => "pin-slash",
     "play" => "play-solid",
     "play-outline" => "play",
     "plus" => "plus",
+    "qr-code" => "qr-code",
     "radio" => "antenna-signal",
     "redo" => "redo-action",
     "redo-2" => "redo-action",
@@ -207,14 +204,15 @@ icons! {
     "replace" => "switch-off",
     "resize-corner" => "expand",
     "rotate-cw" => "refresh",
+    "scan-line" => "scan-qr-code",
     "search" => "search",
     "send" => "send-diagonal",
     "settings" => "settings",
     "settings-2" => "settings",
-    "share-android" => "share-android",
     "share-ios" => "share-ios",
     "share-ios-solid" => "share-ios-solid",
     "shield" => "shield",
+    "shield-off" => "shield-xmark",
     "skip-next" => "skip-next",
     "skip-prev" => "skip-prev",
     "sliders-horizontal" => "filter-list",
@@ -231,6 +229,7 @@ icons! {
     "star-off" => "star",
     "step-back" => "skip-prev",
     "step-forward" => "skip-next",
+    "sticky-note" => "notes",
     "subtitles" => "closed-captions-tag",
     "sun" => "sun-light",
     "thumbs-down" => "thumbs-down",
@@ -291,7 +290,7 @@ impl AssetSource for Icons {
                 return Ok(Some(Cow::Borrowed(bytes)));
             }
         }
-        AdditionalIcons.load(path)
+        Ok(None)
     }
 
     fn list(&self, prefix: &str) -> Result<Vec<SharedString>> {
@@ -341,7 +340,32 @@ mod tests {
     #[test]
     fn resolve_every_embedded_icon() {
         assert!(ICONS.windows(2).all(|pair| pair[0].0 < pair[1].0));
-        for icon in [IconName::ScanLine, IconName::Clipboard, IconName::Image] {
+        for icon in [
+            IconName::ArrowUpDown,
+            IconName::BellOff,
+            IconName::CheckCheck,
+            IconName::Circle,
+            IconName::Clipboard,
+            IconName::FaceSlightlySmiling,
+            IconName::FolderCog,
+            IconName::Hash,
+            IconName::Image,
+            IconName::ImageDown,
+            IconName::Link2,
+            IconName::Lock,
+            IconName::LockOpen,
+            IconName::Maximize2,
+            IconName::Medal,
+            IconName::MessageCircle,
+            IconName::Pin,
+            IconName::PinOff,
+            IconName::QrCode,
+            IconName::Repeat2,
+            IconName::RotateCcw,
+            IconName::ScanLine,
+            IconName::ShieldOff,
+            IconName::StickyNote,
+        ] {
             let path = icon.path();
             assert!(Icons.load(&path).unwrap().is_some(), "{path}");
         }

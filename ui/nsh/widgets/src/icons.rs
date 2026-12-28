@@ -1,8 +1,6 @@
 use nsh_core::{element::ImageSrc, prelude::*};
 
-pub const COMMENT: &str = include_str!("../../../../assets/icons/lucide/message-circle.svg");
-pub const SCAN_LINE: &str = include_str!("../../../../assets/icons/lucide/scan-line.svg");
-pub const REPOST: &str = include_str!("../../../../assets/icons/lucide/repeat-2.svg");
+pub const REPOST: &str = include_str!("../../../../assets/icons/custom/repost.svg");
 pub const SOCIAL: &str = include_str!("../../../../assets/icons/custom/social.svg");
 pub const ASPECT: &str = include_str!("../../../../assets/icons/custom/aspect.svg");
 pub const RESTART: &str = include_str!("../../../../assets/icons/custom/restart.svg");
@@ -30,7 +28,8 @@ macro_rules! icons {
 }
 
 icons!(
-    INFO: "info-circle", THUMB: "thumbs-up", LIKED: "thumbs-up-solid", STAR: "star", STAR_SOLID: "star-solid", HEART: "heart", HEART_SOLID: "heart-solid", SHARE: "share-android",
+    INFO: "info-circle", THUMB: "thumbs-up", LIKED: "thumbs-up-solid", STAR: "star", STAR_SOLID: "star-solid", HEART: "heart", HEART_SOLID: "heart-solid", SHARE: "share-ios",
+    COMMENT: "chat-bubble-empty", SCAN_LINE: "scan-qr-code", MEDAL: "medal", NOTES: "notes", QR_CODE: "qr-code", CPU: "cpu", NETWORK: "network-right",
     PLUS: "plus", CHEVRON_UP: "nav-arrow-up", CHEVRON_DOWN: "nav-arrow-down",
     TROPHY: "trophy", CALENDAR: "calendar", FLAME: "fire-flame",
     MEDIA_IMAGE: "media-image",

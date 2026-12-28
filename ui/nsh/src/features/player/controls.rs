@@ -243,7 +243,7 @@ impl Player {
     pub(super) fn more_button(self) -> View {
         hud_icon_button(
             self.shell.ui_ctx,
-            MORE_VERT,
+            SETTINGS,
             "更多工具",
             move || self.hud_focused(Tool::More),
             move || self.more_open(),

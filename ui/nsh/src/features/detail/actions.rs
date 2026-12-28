@@ -88,7 +88,7 @@ impl Action {
             Self::Send(..) | Self::ShareDm(_) => SEND,
             Self::Style(..) => KEYWORD,
             Self::Copy(_) => LINK,
-            Self::Qr => FRAME,
+            Self::Qr => QR_CODE,
             Self::Compose => COMPOSE,
             Self::DanmakuList => DANMAKU_ON,
             Self::Login => LOG_IN,
@@ -96,7 +96,7 @@ impl Action {
             Self::Watch => WATCH_LATER,
             Self::Folders => STAR,
             Self::Dislike | Self::Edit(_, Edit::Dislike) => DISLIKE,
-            Self::Notes => EDIT,
+            Self::Notes => NOTES,
             Self::Web(_) => EXTERNAL,
             Self::Subscribe(..) => HEART,
             Self::Edit(_, Edit::Coin(CoinAmount::Two) | Edit::CoinLike(CoinAmount::Two)) => {

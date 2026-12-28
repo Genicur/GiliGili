@@ -364,7 +364,7 @@ impl Player {
                         move || {
                             floating_icon_button(
                                 ctx,
-                                FRAME,
+                                MEDIA_VIDEO,
                                 "影院模式",
                                 || false,
                                 || false,
@@ -439,7 +439,7 @@ impl Player {
                                 {
                                     floating_icon_button(
                                         ctx,
-                                        MORE_VERT,
+                                        SETTINGS,
                                         "更多工具",
                                         move || self.hud_focused(Tool::More),
                                         move || self.more_open(),
