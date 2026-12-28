@@ -1392,6 +1392,13 @@ impl Player {
         self.session.with_untracked(SessionState::session_id)
     }
 
+    pub(in crate::features) fn stream_access(self) -> Option<PlaybackAccess> {
+        let access = self.access.get();
+        self.session
+            .with_untracked(SessionState::catalog)
+            .map(|_| access)
+    }
+
     fn with_catalog<R>(self, f: impl FnOnce(Option<&Playback>) -> R) -> R {
         let catalog = self.session.with_untracked(SessionState::catalog);
         match catalog {

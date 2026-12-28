@@ -49,6 +49,7 @@ fn sample_upload(with_owner: bool) -> Arc<Detail> {
             shares: Some(9),
         }),
         staff: vec![],
+        supporter: Default::default(),
         warning: None,
         description: "视频简介".into(),
         cover: None,
@@ -1141,6 +1142,7 @@ fn PhoneWithSectionsAndWarning() -> impl IntoElement {
                 shares: Some(3),
             }),
             staff: vec![],
+            supporter: app_core::SupporterAccess::Preview,
             warning: Some("含AI生成内容".into()),
             description: "视频简介".into(),
             cover: None,
@@ -1218,6 +1220,14 @@ fn phone_section_rows_show_full_width_collection_and_parts_info_bars() -> Result
     ui.wait_for("id:detail-collection")?;
     ui.wait_for("id:detail-parts")?;
     ui.wait_for("id:detail-warning")?;
+    ui.wait_for("id:detail-supporter")?;
+    assert!(ui.shows("充电专属"));
+    ui.answer_dialogs_myself();
+    ui.press("id:detail-supporter")?;
+    ui.wait_until("supporter notice", Duration::from_secs(2), |s| {
+        !s.dialogs().is_empty()
+    })?;
+    ui.answer_dialog(nsh_testing::DialogAnswer::Press("关闭".into()))?;
 
     let container = ui
         .screen()

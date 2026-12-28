@@ -63,6 +63,7 @@ enum Focus {
     Phone(phone::Item),
     Action(actions::Button),
     Description,
+    Supporter,
     Notes,
     CommentHeading,
     Editor,
@@ -397,6 +398,61 @@ pub(super) fn page(
 }
 
 impl Details {
+    fn supporter_info(self) -> Option<String> {
+        ui_model::format::supporter_info(
+            self.data.get().video.supporter,
+            self.player.stream_access(),
+        )
+    }
+
+    fn show_supporter(self) {
+        let Some(info) = self.supporter_info() else {
+            return;
+        };
+        let answer = nsh_base::alert_dialog()
+            .title("充电专属")
+            .description(info)
+            .close_on_escape(true)
+            .close_on_backdrop_press(true)
+            .cancel("close", "关闭")
+            .show();
+        spawn(async move {
+            let _ = answer.await;
+        });
+    }
+
+    fn supporter_badge(self) -> impl IntoElement {
+        dynamic(move || {
+            let info = self.supporter_info()?;
+            let focused = self.shell.tv && self.focus.get() == Focus::Supporter;
+            let label = if focused {
+                info
+            } else {
+                "充电专属".to_owned()
+            };
+            Some(
+                view()
+                    .test_id("detail-supporter")
+                    .role(AccessibilityRole::Button)
+                    .label("充电专属")
+                    .max_w_full()
+                    .rounded(px(tokens::radius::XS))
+                    .px(px(6.))
+                    .py(px(2.))
+                    .bg(tokens::ACCENT.rgba().opacity(0.1))
+                    .when(focused, |v| v.border_1().border_color(tokens::FOCUS_RING))
+                    .on_press(move || self.show_supporter())
+                    .child(text(label).text_color(tokens::ACCENT).text_size(px(
+                        if self.shell.tv {
+                            TypeScale::TEN_FOOT.meta
+                        } else {
+                            12.
+                        },
+                    ))),
+            )
+        })
+    }
+
     fn toggle_player_sidebar(self) -> bool {
         if !self.shell.policy_untracked().is_tablet() {
             return false;

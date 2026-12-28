@@ -2,7 +2,7 @@
 use std::{borrow::Cow, time::Duration};
 use app_core::list::Progress;
 use app_core::pgc_browse::{BrowseKind, FollowedSeason};
-use app_core::streams::{QualityAvailability, StreamCatalog, VideoQuality};
+use app_core::streams::{PartialReason, PlaybackAccess, QualityAvailability, StreamCatalog, VideoQuality};
 use chrono::{DateTime, Datelike, Local};
 
 pub fn search_matches(word: &str, query: &str) -> Vec<std::ops::Range<usize>> {
@@ -114,9 +114,92 @@ pub fn playable_video_qualities(catalog: &StreamCatalog) -> impl Iterator<Item =
         .map(|option| (option.quality, video_label(option.quality, option.label)))
 }
 
-pub fn partial_source(available: Duration, total: Duration) -> String {
-    let time = |d: Duration| clock(d.as_secs_f64().round() as u64);
-    format!("片源 {} / 标注 {} · 不记进度", time(available), time(total))
+#[derive(Clone, Copy)]
+pub struct PartialSource {
+    available: Duration,
+    total: Duration,
+    reason: PartialReason,
+}
+
+impl PartialSource {
+    pub fn from_access(access: PlaybackAccess) -> Option<Self> {
+        let PlaybackAccess::Partial { available, total, reason } = access else {
+            return None;
+        };
+        Some(Self { available, total, reason })
+    }
+
+    pub fn is_supporter_preview(self) -> bool {
+        self.reason == PartialReason::SupporterPreview
+    }
+
+    pub fn is_preview(self) -> bool {
+        self.reason != PartialReason::Unknown
+    }
+
+    pub fn badge(self) -> &'static str {
+        if self.is_preview() { "试看" } else { "片段" }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self.reason {
+            PartialReason::SupporterPreview => "充电专属试看",
+            PartialReason::PaidPreview => "付费试看",
+            PartialReason::Unknown => "片源不完整",
+        }
+    }
+
+    pub fn notice(self) -> String {
+        let time = clock(self.available.as_secs_f64().round() as u64);
+        format!("{} {} · 不记录进度", self.label(), time)
+    }
+
+    pub fn duration(self) -> String {
+        let time = |d: Duration| clock(d.as_secs_f64().round() as u64);
+        let total = if self.is_preview() { "全片" } else { "标注" };
+        format!("可播放 {} · {total} {}", time(self.available), time(self.total))
+    }
+
+    pub fn ending(self) -> &'static str {
+        if self.is_preview() {
+            "试看结束"
+        } else {
+            "当前片段已播完"
+        }
+    }
+}
+
+pub fn supporter_info(
+    detail: app_core::SupporterAccess,
+    playback: Option<PlaybackAccess>,
+) -> Option<String> {
+    use app_core::SupporterAccess;
+    let source = playback.and_then(PartialSource::from_access);
+    if detail == SupporterAccess::Unspecified && !source.is_some_and(PartialSource::is_supporter_preview)
+    {
+        return None;
+    }
+    if let Some(source) = source {
+        let time = |d: Duration| clock(d.as_secs_f64().round() as u64);
+        let label = if source.is_supporter_preview() {
+            "试看"
+        } else {
+            "可播放"
+        };
+        return Some(format!("{label} {} / 全片 {}", time(source.available), time(source.total)));
+    }
+    Some(match playback {
+        Some(PlaybackAccess::Full) => "已解锁全片".into(),
+        Some(PlaybackAccess::Preview { limit: Some(limit), .. }) => {
+            format!("试看 {}", clock(limit.as_secs_f64().round() as u64))
+        }
+        Some(PlaybackAccess::Preview { .. }) => "仅可试看".into(),
+        _ => match detail {
+            SupporterAccess::Unlocked => "已解锁全片".into(),
+            SupporterAccess::Preview => "可试看".into(),
+            _ => "充电后可看全片".into(),
+        },
+    })
 }
 
 pub fn clock(seconds: u64) -> String {
@@ -287,9 +370,39 @@ mod tests {
     }
 
     #[test]
+    fn supporter_details_follow_the_playing_source() {
+        use app_core::SupporterAccess::*;
+        let preview = PlaybackAccess::Partial {
+            available: Duration::from_millis(999991),
+            total: Duration::from_millis(4137795),
+            reason: PartialReason::SupporterPreview,
+        };
+        assert!(supporter_info(Unspecified, None).is_none());
+        assert_eq!(
+            supporter_info(Unspecified, Some(preview)).as_deref(),
+            Some("试看 16:40 / 全片 1:08:58")
+        );
+        assert_eq!(
+            supporter_info(Preview, Some(PlaybackAccess::Full)).as_deref(),
+            Some("已解锁全片")
+        );
+    }
+
+    #[test]
     fn partial_source_shows_nearest_seconds_and_preserves_hours() {
-        let label = partial_source(Duration::from_millis(814998), Duration::from_secs(4500));
-        assert_eq!(label, "片源 13:35 / 标注 1:15:00 · 不记进度");
+        let mut source = PartialSource::from_access(PlaybackAccess::Partial {
+            available: Duration::from_millis(999991),
+            total: Duration::from_millis(4137795),
+            reason: PartialReason::SupporterPreview,
+        })
+        .unwrap();
+        assert_eq!(source.notice(), "充电专属试看 16:40 · 不记录进度");
+        assert_eq!(source.duration(), "可播放 16:40 · 全片 1:08:58");
+        assert_eq!(source.ending(), "试看结束");
+        source.reason = PartialReason::Unknown;
+        assert_eq!(source.ending(), "当前片段已播完");
+        assert_eq!(source.label(), "片源不完整");
+        assert!(PartialSource::from_access(PlaybackAccess::Full).is_none());
     }
 
     #[test]

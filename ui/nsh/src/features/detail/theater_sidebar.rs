@@ -1661,6 +1661,7 @@ impl Details {
                                     ),
                                     v.warning.clone(),
                                 )
+                                .child(self.supporter_badge())
                                 .test_id("detail-stats-line"),
                             )
                             .child(details_toggle),
@@ -2255,6 +2256,7 @@ mod tests {
             cover: None,
             published_at: Some(1_735_000_000),
             description: "这是视频简介正文内容，用于验证展开与收起。".into(),
+            supporter: Default::default(),
             warning: None,
             stats: Some(VideoStats {
                 views: Some(25_600),

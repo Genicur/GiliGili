@@ -659,7 +659,10 @@ impl Player {
         let playing = !pause_on_open && playing && !hold;
         if hold {
             self.message(match source.access {
-                PlaybackAccess::Partial { .. } => "下一集片源不完整，按播放继续",
+                PlaybackAccess::Partial {
+                    reason: app_core::streams::PartialReason::Unknown,
+                    ..
+                } => "下一集片源不完整，按播放继续",
                 _ => "下一集仅可试看，按播放继续",
             });
         }
@@ -1037,6 +1040,14 @@ impl Player {
             self.credits.seek_started();
         }
         if ready && !released && visible && !ended {
+            if !had_output
+                && self.hint.get_untracked().is_none()
+                && let Some(source) =
+                    ui_model::format::PartialSource::from_access(self.access.get_untracked())
+                && !source.is_supporter_preview()
+            {
+                self.message(source.notice());
+            }
             self.check_credits();
         } else if released || ended || !visible {
             self.credits.release();
@@ -1405,10 +1416,13 @@ impl Player {
     }
 
     pub(in crate::features) fn ended(self) -> bool {
+        !self.access.get().is_limited() && self.video_ended()
+    }
+
+    pub(super) fn video_ended(self) -> bool {
         !self.shell.in_pip.get()
             && !self.audio_only()
             && !self.showing_story()
-            && !self.access.get().is_limited()
             && self.session.with(|state| match state {
                 SessionState::Active { native, .. } => {
                     native.is_ended() && !native.is_released() && native.foreground
@@ -2282,7 +2296,10 @@ impl Player {
     pub fn request_download(self) {
         if self.access.get_untracked().is_limited() {
             self.message(match self.access.get_untracked() {
-                PlaybackAccess::Partial { .. } => "片源不完整，无法离线下载",
+                PlaybackAccess::Partial {
+                    reason: app_core::streams::PartialReason::Unknown,
+                    ..
+                } => "片源不完整，无法离线下载",
                 _ => "试看内容不能离线下载",
             });
         } else if self.shell.offline && self.download_quality().is_some() {

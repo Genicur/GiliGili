@@ -21,6 +21,7 @@ use gpui_kit::{
     Animation, AnimationExt, AnyElement, App, AvailableSpace, ClipboardItem, Context, Div, FocusHandle,
     FontWeight, IntoElement, RenderOnce, Task, Window,
     component::{
+        tooltip::{ManagedTooltipExt, Tooltip},
         ActiveTheme, Disableable, FocusableExt, Icon, Sizable, WindowExt,
         button::{Button, ButtonVariants},
     },
@@ -427,8 +428,7 @@ impl DetailView {
                 )
             }
         };
-        let warning = video.warning.as_ref().map(|message| {
-            let warning = palette.warning;
+        let badge = |icon, ink, tint| {
             div()
                 .min_w_0()
                 .max_w_full()
@@ -437,15 +437,25 @@ impl DetailView {
                 .py_0p5()
                 .text_xs()
                 .line_height(gpui_kit::relative(1.4))
-                .text_color(rgb(warning.ink))
-                .bg(rgb(warning.tint).opacity(palette.interface_alpha()))
+                .text_color(rgb(ink))
+                .bg(rgb(tint).opacity(palette.interface_alpha()))
                 .flex()
                 .items_center()
                 .gap_1()
-                .child(video_icon("info-circle", 12.).flex_none())
+                .child(video_icon(icon, 12.).flex_none())
+        };
+        let warning = video.warning.as_ref().map(|message| {
+            badge("info-circle", palette.warning.ink, palette.warning.tint)
                 .child(div().min_w_0().child(message.clone()))
         });
-        (text.is_some() || warning.is_some()).then(|| {
+        let supporter = ui_core::format::supporter_info(video.supporter, self.media.stream_access())
+            .map(|info| {
+                badge("flash", palette.info.ink, palette.info.tint)
+                    .id(("supporter-badge", usize::from(compact)))
+                    .child("充电专属")
+                    .managed_tooltip(move |window, cx| Tooltip::new(info.clone()).build(window, cx))
+            });
+        (text.is_some() || warning.is_some() || supporter.is_some()).then(|| {
             button_row()
                 .gap_y_1()
                 .children(text.map(|text| {
@@ -454,6 +464,7 @@ impl DetailView {
                         .min_w_0()
                         .max_w_full()
                 }))
+                .children(supporter)
                 .children(warning)
         })
     }

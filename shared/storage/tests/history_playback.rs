@@ -656,6 +656,7 @@ fn metadata_restore_enriches_only_existing_guest_activity() -> HistoryResult<()>
         published_at: None,
         stats: None,
         staff: vec![],
+        supporter: Default::default(),
         warning: None,
         description: String::new(),
         cover: Some("https://i0.hdslb.com/example.jpg".into()),

@@ -82,17 +82,6 @@ pub fn sidebar_follow(following: bool, press: impl Fn() + 'static) -> View {
         .rounded(px(tokens::radius::SM))
         .items_center()
         .justify_center()
-        .bg(if following {
-            tokens::SURFACE.rgba()
-        } else {
-            tokens::SELECTION.rgba()
-        })
-        .border_1()
-        .border_color(if following {
-            tokens::hairline()
-        } else {
-            tokens::ACCENT.rgba().opacity(0.35)
-        })
         .role(AccessibilityRole::Button)
         .label(if following { "已关注" } else { "关注" })
         .accessibility_state(move || selection(following))
@@ -103,11 +92,7 @@ pub fn sidebar_follow(following: bool, press: impl Fn() + 'static) -> View {
             text(if following { "已关注" } else { "关注" })
                 .text_size(px(14.))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(if following {
-                    tokens::MUTED.rgba()
-                } else {
-                    tokens::ACCENT.rgba()
-                })
+                .text_color(if following { tokens::MUTED } else { tokens::INK })
                 .number_of_lines(1),
         )
 }

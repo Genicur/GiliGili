@@ -98,6 +98,7 @@ impl ControlLayout {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ControlPanel {
+    Source,
     Speed,
     Tools,
     Quality,
@@ -182,7 +183,7 @@ impl ControlPanel {
     fn opens_on_hover(self) -> bool {
         matches!(
             self,
-            Self::Quality | Self::Speed | Self::Subtitles | Self::Tools | Self::Volume
+            Self::Source | Self::Quality | Self::Speed | Self::Subtitles | Self::Tools | Self::Volume
         )
     }
 }
@@ -403,8 +404,11 @@ impl DetailView {
         let picker = self.episode_picker(controls, window, cx);
         let navigation = next.is_some() || picker.is_some();
         let height = player::vod_strip_height(scale(window));
-        let layout =
-            ControlLayout::for_strip(width / scale(window), docked, next.is_some(), picker.is_some());
+        let source = active
+            .filter(|s| s.phase != Phase::Ended)
+            .and_then(|_| ui_core::format::PartialSource::from_access(self.media.access()));
+        let available = width / scale(window) - if source.is_some() { 52. } else { 0. };
+        let layout = ControlLayout::for_strip(available, docked, next.is_some(), picker.is_some());
         let compact = layout.compact();
         let compact_navigation = layout == ControlLayout::CompactMedia;
         progress.set_compact(compact, cx);
@@ -501,6 +505,33 @@ impl DetailView {
                                 ))
                             }))
                             .child(progress.time.clone())
+                            .children(source.map(|source| {
+                                let trigger = vod::text_button("source-info", source.badge(), cx)
+                                    .accessibility_label(source.label());
+                                let panel = (self.control_menu.active() == Some(ControlPanel::Source))
+                                    .then(|| {
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap_2()
+                                            .p_2()
+                                            .rounded_md()
+                                            .bg(gpui_kit::rgba(player_color::OVERLAY))
+                                            .text_sm()
+                                            .child(source.label())
+                                            .child(source.duration())
+                                            .child("本次播放不会覆盖观看进度")
+                                            .child(self.partial_actions(cx))
+                                    });
+                                self.control_popover(
+                                    "source-popover",
+                                    ControlPanel::Source,
+                                    trigger,
+                                    popup_width.min(256. * scale(window)),
+                                    panel,
+                                    cx,
+                                )
+                            }))
                             .when(
                                 docked
                                     && (!compact && self.options.show_interactions

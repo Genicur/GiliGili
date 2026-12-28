@@ -27,8 +27,8 @@ use super::{
     pgc::{PlaybackEpisode, SeasonCatalog, SeasonLink},
     segments::pgc_kind,
     streams::{
-        AudioQuality, AudioTranslation, PlaybackAccess, PlaybackRestriction, TranslationCode,
-        VideoQuality, WireTranslations,
+        AudioQuality, AudioTranslation, PartialReason, PlaybackAccess, PlaybackRestriction,
+        TranslationCode, VideoQuality, WireTranslations,
     },
 };
 use crate::bilibili::network::{HttpError, ResponseRead};
@@ -378,7 +378,7 @@ impl Api {
             if matches!(format, PlaybackFormat::Progressive) {
                 query.extend([("platform", "html5"), ("high_quality", "1")]);
             }
-            if id.translation.is_some() {
+            if id.translation.is_some() || matches!(format, PlaybackFormat::WebDash) {
                 query.push(("web_location", "1315873"));
                 let signed = self.sign_wbi_query(
                     query.into_iter().map(|(key, value)| (key, value.to_owned())),
@@ -762,13 +762,14 @@ pub(super) fn playback_referer(bvid: &Bvid, episode: Option<PlaybackEpisode>) ->
 #[derive(Clone, Copy)]
 pub(super) enum PlaybackFormat {
     Dash { try_look: bool },
+    WebDash,
     Progressive,
 }
 
 impl PlaybackFormat {
     fn fnval(self) -> &'static str {
         match self {
-            Self::Dash { .. } => "4048",
+            Self::Dash { .. } | Self::WebDash => "4048",
             Self::Progressive => "0",
         }
     }
@@ -967,6 +968,7 @@ impl Playback {
         }
         match cutoff {
             Some(ms) => PlaybackAccess::Partial {
+                reason: PartialReason::Unknown,
                 available: Duration::from_millis(ms),
                 total: Duration::from_millis(total),
             },
@@ -984,6 +986,14 @@ impl Playback {
 
     fn error_codes(&self) -> impl Iterator<Item = i32> + use<> {
         self.error_code.into_iter().chain(self.code).filter(|&code| code != 0)
+    }
+
+    pub(super) fn covers_duration(&self, total: Duration) -> bool {
+        let available = match &self.dash {
+            Some(dash) => dash.duration.map(Duration::from_secs),
+            None => self.preview_duration(),
+        };
+        available.is_some_and(|length| length.abs_diff(total) <= Duration::from_secs(2))
     }
 
     fn preview_duration(&self) -> Option<Duration> {
@@ -1385,6 +1395,7 @@ mod tests {
     #[test]
     fn partial_progressive_is_not_a_complete_episode_or_an_inferred_trial() {
         let partial = PlaybackAccess::Partial {
+            reason: PartialReason::Unknown,
             available: Duration::from_millis(814998),
             total: Duration::from_millis(2577109),
         };

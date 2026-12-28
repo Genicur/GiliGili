@@ -374,6 +374,7 @@ impl Details {
                     .items_center()
                     .gap(px(tokens::space::XS))
                     .child(author)
+                    .child(self.supporter_badge())
                     .child(actions),
             )
             .child(when(
@@ -470,23 +471,26 @@ impl Details {
                 let items = self.workspace_actions();
                 untracked(|| self.action_bar(items, width))
             }))
-            .child(widgets::metadata(
-                move || {
-                    let mut parts = Vec::with_capacity(3);
-                    if !metadata.is_empty() {
-                        parts.push(metadata.clone());
-                    }
-                    if let Some(count) = self.online_viewers.get() {
-                        parts.push(format!("{count} 人正在看"));
-                    }
-                    if multi {
-                        parts.push(format!("第 {} P", self.player.part.get()));
-                    }
-                    parts.join("  ·  ")
-                },
-                warning,
-                scale.meta,
-            ))
+            .child(
+                widgets::metadata(
+                    move || {
+                        let mut parts = Vec::with_capacity(3);
+                        if !metadata.is_empty() {
+                            parts.push(metadata.clone());
+                        }
+                        if let Some(count) = self.online_viewers.get() {
+                            parts.push(format!("{count} 人正在看"));
+                        }
+                        if multi {
+                            parts.push(format!("第 {} P", self.player.part.get()));
+                        }
+                        parts.join("  ·  ")
+                    },
+                    warning,
+                    scale.meta,
+                )
+                .child(self.supporter_badge()),
+            )
     }
 
     fn stacked_summary(self) -> View {
@@ -762,11 +766,12 @@ impl Details {
         };
         let control = |&item| self.action_control(item, width, compact);
         if self.shell.tv {
-            return base
-                .flex_row()
-                .gap(px(2.))
-                .items_center()
-                .children(items.iter().map(control));
+            return base.flex_row().gap(px(2.)).items_center().children(
+                items
+                    .iter()
+                    .filter(|item| **item != Focus::Supporter)
+                    .map(control),
+            );
         }
         let tools = &items[leading..];
         let reactions = tools.partition_point(|item| {
@@ -865,8 +870,9 @@ impl Details {
             Focus::Description if tv && !compact => Some(name.to_owned()),
             _ => None,
         };
+        let highlighted = move || subscribe || (!is_follow && active());
         let tint = move || {
-            (if active() || is_follow {
+            (if highlighted() {
                 tokens::ACCENT
             } else {
                 tokens::INK
@@ -961,13 +967,7 @@ impl Details {
                     .text_size(px(scale.meta))
                     .number_of_lines(1)
             }));
-        focus_chrome(
-            row,
-            ctx,
-            focused,
-            move || active() || is_follow,
-            tokens::radius::SM,
-        )
+        focus_chrome(row, ctx, focused, highlighted, tokens::radius::SM)
     }
 
     fn main_conversation(self, byline: View) -> View {

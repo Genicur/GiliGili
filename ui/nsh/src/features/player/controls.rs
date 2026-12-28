@@ -1,10 +1,87 @@
 use super::*;
 use crate::tokens::TypeScale;
+use ui_model::format::PartialSource;
 use ui_nsh_widgets::player::{
     HudAction, bottom_scrim, hud_action, hud_chip, hud_icon_button, hud_switch, timeline::Rail,
 };
 
 impl Player {
+    pub(super) fn access_badge(self) -> impl IntoElement {
+        dynamic(move || {
+            let access = self.access.get();
+            if !access.is_limited() {
+                return None;
+            }
+            let source = PartialSource::from_access(access);
+            let tv = self.shell.ui_ctx.get().is_tv();
+            let size = if tv { TypeScale::TEN_FOOT.badge } else { 12. };
+            let caption = source.map_or("试看", PartialSource::badge);
+            Some(
+                view()
+                    .when_some(source, |badge, source| {
+                        badge
+                            .test_id("partial-source")
+                            .label(source.label())
+                            .when(!tv, |badge| {
+                                badge.role(AccessibilityRole::Button).on_press(move || {
+                                    self.message(format!(
+                                        "{} · {}",
+                                        source.label(),
+                                        source.duration()
+                                    ));
+                                })
+                            })
+                    })
+                    .px(px(tokens::space::SM))
+                    .py(px(if tv { tokens::space::XS } else { 2. }))
+                    .rounded(px(tokens::radius::XS))
+                    .bg(tokens::status::WARNING_TINT)
+                    .child(label(caption, size, tokens::status::WARNING)),
+            )
+        })
+    }
+
+    pub(super) fn partial_ending(self) -> impl IntoElement {
+        let ctx = self.shell.ui_ctx;
+        dynamic(move || {
+            let source = PartialSource::from_access(self.access.get())?;
+            if self.surface.get() != PlayerSurface::None || !self.video_ended() {
+                return None;
+            }
+            let message = format!("{} · {}", source.ending(), source.duration());
+            let action = if ctx.get().is_tv() {
+                None
+            } else if source.is_preview() {
+                self.detail
+                    .get()
+                    .share_address(self.part.get(), None)
+                    .map(|url| {
+                        (
+                            "在 B 站查看",
+                            Rc::new(move || {
+                                let url = url.clone();
+                                spawn(async move {
+                                    if !open_url(url).await {
+                                        self.message("无法打开链接");
+                                    }
+                                });
+                            }) as Rc<dyn Fn()>,
+                        )
+                    })
+            } else {
+                Some((
+                    "重新获取",
+                    Rc::new(move || self.reload_video()) as Rc<dyn Fn()>,
+                ))
+            };
+            let (caption, callback) = action.unzip();
+            Some(
+                crate::kit::player_chrome::status_overlay(ctx, message, caption, callback)
+                    .test_id("partial-ending"),
+            )
+        })
+    }
+
     pub(super) fn resume_button(self) -> impl IntoElement {
         let state = computed(move || {
             if self.surface.get() != PlayerSurface::None {

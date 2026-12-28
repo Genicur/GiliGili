@@ -516,6 +516,7 @@ impl Details {
                             }),
                             video.warning.clone(),
                         )
+                        .child(self.supporter_badge())
                         .on_layout(move |bounds: &Bounds<Points>| {
                             wrap.set(bounds.size.width.0 + 0.5 < needed);
                         }),

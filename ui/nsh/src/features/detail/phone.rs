@@ -768,6 +768,7 @@ impl Details {
                                 Some(self.online_viewers),
                                 warning.clone(),
                             )
+                            .when(!sidebar, |row| row.child(self.supporter_badge()))
                             .when(sidebar, |row| row.test_id("detail-extra-stats"))
                             .child(dynamic(move || {
                                 let data = self.data.get();

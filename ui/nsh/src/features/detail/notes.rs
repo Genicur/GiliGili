@@ -378,6 +378,7 @@ mod tests {
             stats: None,
             published_at: None,
             staff: vec![],
+            supporter: Default::default(),
             warning: None,
             collection: None,
             interactive,

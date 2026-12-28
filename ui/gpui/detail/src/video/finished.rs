@@ -73,6 +73,18 @@ impl DetailView {
             .flex()
             .items_center()
             .justify_center();
+        if let Some(source) = ui_core::format::PartialSource::from_access(self.media.access()) {
+            return overlay.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_2()
+                    .child(div().font_weight(FontWeight::MEDIUM).child(source.ending()))
+                    .child(div().text_sm().child(source.duration()))
+                    .child(replay.child(self.partial_actions(cx))),
+            );
+        }
         let Some(RecommendationRow { count, card_width }) = RecommendationRow::fit(
             [(width - sidebar_inset) / scale, height / scale],
             fullscreen.is_some(),

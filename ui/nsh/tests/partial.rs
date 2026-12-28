@@ -47,7 +47,14 @@ fn a_short_source_keeps_completion_and_resume_out_of_history() -> Result<(), &'s
             }),
         )
         .map_err(|_| "status")?;
+        if phase == "ready" {
+            ui.wait_for_gone("id:partial-source", Duration::from_secs(8))
+                .map_err(|_| "source badge stayed visible")?;
+            ui.press("id:player-stage").map_err(|_| "show controls")?;
+            expect(&mut ui, "id:partial-source")?;
+        }
     }
+    expect(&mut ui, "id:partial-ending")?;
     assert_eq!(media_id(ui.screen()), Some(id));
     assert!(!ui.screen().commands().iter().any(|(_, c)| matches!(c,
         Command::Native {name,..} if name.as_ref()=="play")));
@@ -55,7 +62,7 @@ fn a_short_source_keeps_completion_and_resume_out_of_history() -> Result<(), &'s
     expect(&mut ui, "id:video-card-0")?;
     ui.press("id:rail-account").map_err(|_| "media")?;
     ui.press("id:mine-history").map_err(|_| "history")?;
-    expect(&mut ui, "id:library-sections")?;
+    expect(&mut ui, "id:history-heading")?;
     expect(&mut ui, "id:grid-empty")?;
     Ok(())
 }

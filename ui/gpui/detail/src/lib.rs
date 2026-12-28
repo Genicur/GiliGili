@@ -2673,6 +2673,11 @@ impl DetailView {
                 }
             });
             if first_frame {
+                if let Some(source) = ui_core::format::PartialSource::from_access(access)
+                    && !source.is_supporter_preview()
+                {
+                    self.player_hint(source.notice(), window, cx);
+                }
                 self.load_timeline_after_draw(window, cx);
             }
             if first_frame && update.status.is_none() {
@@ -2829,6 +2834,9 @@ impl DetailView {
             self.visibility_changed(WindowVisibility::Hidden, cx);
         }
         if finished {
+            if self.control_menu.active() == Some(chrome::ControlPanel::Source) {
+                self.close_control_panel();
+            }
             self.cancel_player_input(cx);
         }
         let branching = interaction_status

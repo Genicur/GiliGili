@@ -119,6 +119,7 @@ impl Player {
                     }),
             )
             .child(self.buffering_message())
+            .child(self.partial_ending())
             .child(dynamic(move || {
                 let (message, cta) = self.error_snapshot()?.notice();
                 Some(status_overlay(
@@ -327,17 +328,7 @@ impl Player {
                         move || !is_full(),
                         || view().flex_1().pointer_events(PointerEvents::None),
                     ))
-                    .child(when(
-                        move || matches!(self.access.get(), PlaybackAccess::Preview { .. }),
-                        || {
-                            view()
-                                .px(px(tokens::space::SM))
-                                .py(px(2.))
-                                .rounded(px(tokens::radius::XS))
-                                .bg(tokens::status::WARNING_TINT)
-                                .child(label("试看", 12., tokens::status::WARNING))
-                        },
-                    ))
+                    .child(self.access_badge())
                     .child(self.shell.sleep.badge(ctx))
                     .child(when(
                         move || {
@@ -465,33 +456,5 @@ impl Player {
                         },
                     )),
             )
-            .child(dynamic(move || {
-                let PlaybackAccess::Partial { available, total } = self.access.get() else {
-                    return None;
-                };
-                Some(
-                    view()
-                        .pointer_events(PointerEvents::None)
-                        .items_start()
-                        .pl(left)
-                        .pr(right)
-                        .child(
-                            view()
-                                .test_id("partial-source")
-                                .max_w_full()
-                                .bg(tokens::player::floating_btn_bg())
-                                .border_1()
-                                .border_color(tokens::hairline)
-                                .rounded(px(tokens::radius::XS))
-                                .px(px(tokens::space::SM))
-                                .py(px(tokens::space::XS))
-                                .child(label(
-                                    ui_model::format::partial_source(available, total),
-                                    13.,
-                                    tokens::player::INK,
-                                )),
-                        ),
-                )
-            }))
     }
 }

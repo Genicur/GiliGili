@@ -47,7 +47,7 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::value::RawValue;
 use url::Url;
 
-use app_core::CoverSize;
+use app_core::{CoverSize, SupporterAccess};
 use app_core::network::{NetworkFailure, NetworkPrefs};
 pub(crate) use app_core::{
     Collection, Episode, RequestError, SITE, VideoDetail, VideoPart, bili_image_host, https_url,
@@ -578,11 +578,28 @@ struct Detail {
     redirect_url: Option<String>,
     rights: Option<Rights>,
     is_chargeable_season: Option<bool>,
-    is_upower_exclusive: Option<bool>,
-    is_upower_preview: Option<bool>,
+    is_upower_exclusive: Option<Flag>,
+    is_charge_video: Option<Flag>,
+    is_upower_preview: Option<Flag>,
+    is_upower_play: Option<Flag>,
 }
 
 impl Detail {
+    fn supporter_access(&self) -> SupporterAccess {
+        if !self.is_upower_exclusive.is_some_and(Flag::enabled)
+            && !self.is_charge_video.is_some_and(Flag::enabled)
+            && !self.is_upower_preview.is_some_and(Flag::enabled)
+        {
+            SupporterAccess::Unspecified
+        } else if self.is_upower_play.is_some_and(Flag::enabled) {
+            SupporterAccess::Unlocked
+        } else if self.is_upower_preview.is_some_and(Flag::enabled) {
+            SupporterAccess::Preview
+        } else {
+            SupporterAccess::Exclusive
+        }
+    }
+
     fn checked_id(self, id: &VideoId) -> Result<Self, RequestError> {
         let matches = match id {
             VideoId::Bv(bvid) => self.bvid == bvid.as_str(),
@@ -603,6 +620,7 @@ impl Detail {
         } else {
             self.check_playback()
         };
+        let supporter = self.supporter_access();
         let mut pages = self.pages.unwrap_or_default();
         pages.sort_unstable_by_key(|page| page.page);
         let parts = pages
@@ -625,9 +643,10 @@ impl Detail {
                 })
             })
             .collect();
-        let preview = self.is_upower_preview == Some(true)
-            || self.rights.as_ref().is_some_and(|rights| rights.ugc_pay_preview != 0);
+        let preview = supporter == SupporterAccess::Unspecified
+            && self.rights.as_ref().is_some_and(|rights| rights.ugc_pay_preview != 0);
         Ok(VideoDetail {
+            supporter,
             bvid,
             aid: self.aid.and_then(NonZeroU64::new),
             title: self.title,
@@ -652,6 +671,17 @@ impl Detail {
         })
     }
 
+    fn partial_reason(&self) -> streams::PartialReason {
+        use streams::PartialReason;
+        if self.supporter_access() == SupporterAccess::Preview {
+            PartialReason::SupporterPreview
+        } else if self.rights.as_ref().is_some_and(|rights| rights.ugc_pay_preview != 0) {
+            PartialReason::PaidPreview
+        } else {
+            PartialReason::Unknown
+        }
+    }
+
     fn check_redirect(&self) -> Result<(), &'static str> {
         if self.redirect_url.as_ref().is_some_and(|url| !url.is_empty()) {
             return Err("此视频需要跳转到哔哩哔哩的其他页面。");
@@ -674,12 +704,12 @@ impl Detail {
     fn check_playback(&self) -> Result<(), &'static str> {
         self.check_redirect()?;
         let rights = self.rights.as_ref();
-        if self.is_upower_preview == Some(true)
+        if matches!(self.supporter_access(), SupporterAccess::Preview | SupporterAccess::Unlocked)
             || rights.is_some_and(|rights| rights.ugc_pay_preview != 0)
         {
             return Ok(());
         }
-        if self.is_upower_exclusive == Some(true) {
+        if self.supporter_access() == SupporterAccess::Exclusive {
             return Err("此视频为充电专属。");
         }
         if self.is_chargeable_season == Some(true) || rights.is_some_and(Rights::requires_payment) {
@@ -1172,6 +1202,20 @@ mod tests {
             "cid": 11,
             "pages": [{"page": 1, "cid": 11}, {"page": 2, "cid": 22}]
         })
+    }
+
+    #[test]
+    fn supporter_preview_requires_explicit_detail_flags() {
+        use app_core::streams::PartialReason;
+        let mut data: Detail = serde_json::from_value(detail()).unwrap();
+        assert_eq!(data.partial_reason(), PartialReason::Unknown);
+        data.is_upower_exclusive = Some(super::Flag::Boolean(true));
+        assert_eq!(data.partial_reason(), PartialReason::Unknown);
+        data.is_upower_preview = Some(super::Flag::Boolean(true));
+        data.is_upower_play = Some(super::Flag::Boolean(false));
+        assert_eq!(data.partial_reason(), PartialReason::SupporterPreview);
+        data.is_upower_play = Some(super::Flag::Boolean(true));
+        assert_eq!(data.partial_reason(), PartialReason::Unknown);
     }
 
     #[test]

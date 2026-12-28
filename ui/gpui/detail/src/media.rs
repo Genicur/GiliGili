@@ -182,9 +182,11 @@ impl MediaState {
     }
 
     pub(super) fn access(&self) -> PlaybackAccess {
-        self.streams
-            .as_ref()
-            .map_or(PlaybackAccess::Full, |streams| streams.catalog.access)
+        self.stream_access().unwrap_or(PlaybackAccess::Full)
+    }
+
+    pub(super) fn stream_access(&self) -> Option<PlaybackAccess> {
+        self.streams.as_ref().map(|streams| streams.catalog.access)
     }
 
     pub(super) fn cancel_translation(&mut self) {

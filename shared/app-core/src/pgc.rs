@@ -415,6 +415,7 @@ impl SeasonEpisode {
             published_at: None,
             stats: None,
             staff: Vec::new(),
+            supporter: Default::default(),
             warning: self.preview.clone(),
             description: season.description.clone(),
             cover: self.cover.clone().or_else(|| season.cover.clone()),
