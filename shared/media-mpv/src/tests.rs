@@ -462,7 +462,21 @@ fn session_reuses_mpv_across_jobs_with_different_gains_and_supports_labeled_af()
         session.set_gain(expected_gain);
         session.play(job, |_, _| Ok(NullOutput)).unwrap();
         observer.join().unwrap();
-        assert_eq!(mpv.get_property::<f64>("volume-gain").unwrap(), expected_gain);
+        match mpv.get_property::<f64>("volume-gain") {
+            Ok(actual) => assert_eq!(actual, expected_gain),
+            Err(MpvError::Raw(mpv_error::PropertyNotFound)) => {
+                let af = mpv.get_property::<String>("af").unwrap();
+                if expected_gain == 0.0 {
+                    assert!(!af.contains("gili-gain"), "expected gain filter removed, got {af:?}");
+                } else {
+                    assert!(
+                        af.contains("gili-gain") && af.contains(&format!("{expected_gain}dB")),
+                        "expected gain filter for {expected_gain}, got {af:?}"
+                    );
+                }
+            }
+            Err(error) => panic!("unexpected volume-gain error: {error:?}"),
+        }
         mpv.command("stop", &[]).unwrap();
         while mpv.wait_event(0.).is_some() {}
     }

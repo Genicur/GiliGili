@@ -8,7 +8,7 @@ use std::{
     time::Instant,
 };
 
-use libmpv2::events::Event;
+use libmpv2::{Error as MpvError, events::Event, mpv_error};
 use media_core::{
     playback::{Buffer, HardwareDecode, OutputOptions, Phase, Start, Status},
     source::{AudioCandidates, LocalMedia, LocalTracks, Media, MediaCandidate, TrackVolume},
@@ -45,7 +45,13 @@ fn audio_meter_tracks_real_pcm_and_detaches_without_changing_gain() {
     wav.write_all(&[160, 128, 96, 128].repeat(8000)).unwrap();
     let (mpv, configured) = initialize_mpv(|init| {
         init.set_option("vid", "no")?;
-        init.set_option("volume-gain", -3_f64)
+        match init.set_option("volume-gain", -3_f64) {
+            Ok(()) => Ok(()),
+            Err(MpvError::Raw(mpv_error::OptionNotFound)) => {
+                init.set_option("af", "@gili-gain:volume=-3dB")
+            }
+            Err(error) => Err(error),
+        }
     })
     .unwrap();
     configured.unwrap();
@@ -75,7 +81,14 @@ fn audio_meter_tracks_real_pcm_and_detaches_without_changing_gain() {
     drop(rx);
     assert!(meter.sample(&mpv, &gate, true).is_none());
     assert!(!gate.levels_requested());
-    assert_eq!(mpv.get_property::<f64>("volume-gain").unwrap(), -3.);
+    match mpv.get_property::<f64>("volume-gain") {
+        Ok(actual) => assert_eq!(actual, -3.),
+        Err(MpvError::Raw(mpv_error::PropertyNotFound)) => {
+            let af = mpv.get_property::<String>("af").unwrap();
+            assert!(af.contains("gili-gain") && af.contains("-3dB"), "unexpected af: {af:?}");
+        }
+        Err(error) => panic!("unexpected volume-gain error: {error:?}"),
+    }
     assert!(!mpv.get_property::<String>("af").unwrap().contains("gili-level"));
 }
 
@@ -115,6 +128,20 @@ fn fade_changes_only_gain_and_delays_pause_until_silent() {
 
     let mut pause = PlaybackPause::default();
     pause.begin_fade(&mpv, -4., false);
+    if matches!(
+        mpv.get_property::<f64>("volume-gain"),
+        Err(MpvError::Raw(mpv_error::PropertyNotFound))
+    ) {
+        let af = mpv.get_property::<String>("af").unwrap();
+        assert!(af.contains("gili-gain") && af.contains("-4dB"), "unexpected af: {af:?}");
+        assert!(pause.tick(&mpv, true, Instant::now()).unwrap().is_none());
+        pause.set_paused(&mpv, true).unwrap();
+        assert!(read_flag(&mpv, "pause").unwrap());
+        pause.resume(&mpv, false).unwrap();
+        assert!(!read_flag(&mpv, "pause").unwrap());
+        assert_eq!(mpv.get_property::<f64>("volume").unwrap(), 61.);
+        return;
+    }
     let gain = || mpv.get_property::<f64>("volume-gain").unwrap();
     assert!(gain() <= -90.);
     let now = Instant::now();
@@ -1322,7 +1349,14 @@ fn switching_modes_starts_at_compensated_gain_and_preserves_mute_and_rate() {
     let mut pause = PlaybackPause::new(&mpv, false, None);
     pause.begin_fade(&mpv, -3., true);
     assert!(pause.tick(&mpv, true, Instant::now()).unwrap().is_none());
-    assert_eq!(mpv.get_property::<f64>("volume-gain").unwrap(), -3.);
+    match mpv.get_property::<f64>("volume-gain") {
+        Ok(actual) => assert_eq!(actual, -3.),
+        Err(MpvError::Raw(mpv_error::PropertyNotFound)) => {
+            let af = mpv.get_property::<String>("af").unwrap();
+            assert!(af.contains("gili-gain") && af.contains("-3dB"), "unexpected af: {af:?}");
+        }
+        Err(error) => panic!("unexpected volume-gain error: {error:?}"),
+    }
     assert!(read_flag(&mpv, "mute").unwrap());
     assert_eq!(mpv.get_property::<f64>("speed").unwrap(), 1.25);
 }
