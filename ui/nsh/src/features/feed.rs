@@ -1024,10 +1024,14 @@ pub(crate) fn page(shell: Shell) -> View {
                 .flex_1()
                 .flex_col()
                 .accessibility_elements_hidden(move || b.covered())
-                .map(crate::kit::transition::changes(
+                .map(crate::kit::transition::reveal(
                     ctx,
                     opaque_covered,
-                    |_, covered| if *covered { 0. } else { -10. },
+                    move || {
+                        b.sheet.get().is_some()
+                            || b.history.confirming()
+                            || b.detail.audio_queue_open.get()
+                    },
                 ))
                 .style_when(opaque_covered, |s| s.invisible())
                 .child(match shell.family {
@@ -1165,7 +1169,7 @@ pub(crate) fn page(shell: Shell) -> View {
                         }
                         Sheet::Account => account::page(shell, Some(b), true, close).into_element(),
                     };
-                    if b.page_open() {
+                    if b.page_open() && !matches!(sheet, Sheet::Account | Sheet::AccountFor(_)) {
                         crate::kit::transition::page(ctx).bg(tokens::BG)
                     } else {
                         view()

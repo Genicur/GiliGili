@@ -175,6 +175,7 @@ pub(super) fn page(
             },
         );
     };
+    let returning = restored.is_some();
     if let Some(saved) = restored {
         state.set(Some(Ok(saved)));
     } else {
@@ -201,7 +202,7 @@ pub(super) fn page(
             }
         }
     });
-    crate::kit::transition::page(shell.ui_ctx)
+    crate::kit::transition::navigate(shell.ui_ctx, returning)
         .test_id("article")
         .absolute()
         .inset_0()

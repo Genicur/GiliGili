@@ -246,18 +246,25 @@ impl Search {
                             })),
                     ),
             );
-        view().absolute().inset_0().bg(tokens::BG).child(bar).child(
-            rail.body(
-                ctx,
-                view()
-                    .flex_1()
-                    .min_h_0()
-                    .pr(move || px(ctx.get().overscan_padding().right))
-                    .pb(move || px(ctx.get().overscan_padding().bottom.max(keyboard_height().0)))
-                    .child(contents),
-                || false,
-            ),
-        )
+        crate::kit::transition::page(ctx)
+            .absolute()
+            .inset_0()
+            .bg(tokens::BG)
+            .child(bar)
+            .child(
+                rail.body(
+                    ctx,
+                    view()
+                        .flex_1()
+                        .min_h_0()
+                        .pr(move || px(ctx.get().overscan_padding().right))
+                        .pb(move || {
+                            px(ctx.get().overscan_padding().bottom.max(keyboard_height().0))
+                        })
+                        .child(contents),
+                    || false,
+                ),
+            )
     }
 
     fn switch(self, tab: Tab, title: &'static str) -> View {

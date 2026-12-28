@@ -370,7 +370,7 @@ fn open_page(
     let in_authorize = move || page.mode.with(AccountMode::is_authorize);
     let in_subpage = move || in_login() || in_authorize();
 
-    view()
+    crate::kit::transition::page(ctx)
         .absolute()
         .inset_0()
         .bg(tokens::BG)
@@ -441,6 +441,11 @@ fn open_page(
             page.rail.body(
                 ctx,
                 view()
+                    .map(crate::kit::transition::changes(
+                        ctx,
+                        in_subpage,
+                        crate::kit::transition::ordered,
+                    ))
                     .flex_1()
                     .min_h_0()
                     .child(when(

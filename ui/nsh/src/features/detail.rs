@@ -170,7 +170,7 @@ pub(super) fn page(
             }
             Some(navigation::Previous::Video(resume)) => {
                 let resume = *resume;
-                return crate::kit::transition::page(shell.ui_ctx)
+                return crate::kit::transition::navigate(shell.ui_ctx, true)
                     .absolute()
                     .inset_0()
                     .bg(tokens::BG)
@@ -2248,6 +2248,20 @@ impl Details {
         })
         .flex_1()
         .min_h_0()
+        .map(crate::kit::transition::changes(
+            self.shell.ui_ctx,
+            move || self.tab.get(),
+            move |old, new| {
+                let tabs = self.tabs.get_untracked();
+                let index = |tab| tabs.iter().position(|t| *t == tab);
+                match (index(*old), index(*new)) {
+                    (Some(a), Some(b)) => crate::kit::transition::ordered(&a, &b),
+                    (Some(_), None) => 16.,
+                    (None, Some(_)) => -12.,
+                    _ => 0.,
+                }
+            },
+        ))
         .child(dynamic(move || render(self.tab.get())))
     }
 

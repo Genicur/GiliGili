@@ -179,10 +179,17 @@ impl Editor {
             .map(crate::kit::transition::changes(
                 ctx,
                 move || self.category.get(),
-                |old, new| match (old, new) {
-                    (_, Category::Detail(_)) => 12.,
-                    (Category::Detail(_), _) => -10.,
-                    _ => 0.,
+                move |old, new| {
+                    let position = |category: &Category| {
+                        let page = category.page();
+                        let section = page.category();
+                        (
+                            self.sections().position(|s| s == section),
+                            self.section_tabs(section).iter().position(|p| *p == page),
+                            matches!(category, Category::Detail(_)),
+                        )
+                    };
+                    crate::kit::transition::ordered(&position(old), &position(new))
                 },
             ))
             .flex_1()

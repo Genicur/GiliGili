@@ -411,6 +411,11 @@ fn page_inner(
             view()
                 .flex_1()
                 .flex_col()
+                .map(crate::kit::transition::reveal(
+                    ctx,
+                    move || !embedded && covered(),
+                    move || manager.modal(),
+                ))
                 .accessibility_elements_hidden(move || manager.modal())
                 .child(if embedded {
                     view()

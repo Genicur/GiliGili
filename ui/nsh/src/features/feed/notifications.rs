@@ -469,6 +469,11 @@ pub(super) fn page(
         .child(
             view()
                 .flex_1()
+                .map(crate::kit::transition::reveal(
+                    ctx,
+                    move || p.account.get(),
+                    move || p.menu.get() || p.contacts_open.get() || p.report_target.get().is_some(),
+                ))
                 .accessibility_elements_hidden(move || p.account.get() || p.menu.get())
                 .child(toolbar(
                     ctx,
@@ -619,6 +624,10 @@ pub(super) fn page(
                                     .flex_1()
                                     .min_h_0()
                                     .justify_center()
+                                    .map(crate::kit::transition::changes(ctx,
+                                        move || (p.tab.get(), p.nested(), single()),
+                                        crate::kit::transition::ordered,
+                                    ))
                                     .child(when(
                                         move || !single(),
                                         move || {
@@ -772,6 +781,10 @@ pub(super) fn page(
                                                             )
                                                             .child(more())
                                                     }))
+                                                    .map(crate::kit::transition::changes(ctx,
+                                                        move || p.selected.get(),
+                                                        |_, _| 0.,
+                                                    ))
                                                     .child(chat.content())
                                                     .child(when(
                                                         move || {

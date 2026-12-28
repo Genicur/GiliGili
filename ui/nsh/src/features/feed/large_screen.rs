@@ -27,6 +27,7 @@ impl Browser {
                     ctx,
                     move || route.get(),
                     |old, new| match (old, new) {
+                        (Browse::Search(a), Browse::Search(b)) => filters::slide(a, b),
                         (_, Browse::Creator(_)) => 12.,
                         (Browse::Creator(_), _) => -10.,
                         _ => 0.,

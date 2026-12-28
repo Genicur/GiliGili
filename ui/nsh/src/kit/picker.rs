@@ -269,6 +269,7 @@ pub(crate) fn choice_panel(
 ) -> View {
     if ctx.get_untracked().family() == UiFamily::LargeScreen {
         let panel = view()
+            .map(crate::kit::transition::dialog(ctx))
             .test_id("choice-panel")
             .w(move || {
                 px((ctx.get().safe_width() - 24.)
@@ -307,22 +308,26 @@ pub(crate) fn choice_panel(
     }
     .layout(ctx, count);
     let bottom = move || layout.get().presentation == SheetPresentation::BottomSheet;
-    let panel = sheet_surface(view(), layout, tokens::radius::XL)
-        .bg(move || {
-            if bottom() {
-                tokens::POPOVER
-                    .rgba()
-                    .opacity(tokens::player::SHEET_OPAQUE_ALPHA)
-            } else {
-                tokens::CHROME.rgba()
-            }
-        })
-        .border_l(move || px(if bottom() { 0. } else { 1. }))
-        .border_l_color(tokens::hairline)
-        .border_t(move || px(if bottom() { 1. } else { 0. }))
-        .border_t_color(tokens::hairline)
-        .child(header)
-        .child(view().flex_1().min_h_0().child(rows));
+    let panel = sheet_surface(
+        crate::kit::transition::panel(ctx),
+        layout,
+        tokens::radius::XL,
+    )
+    .bg(move || {
+        if bottom() {
+            tokens::POPOVER
+                .rgba()
+                .opacity(tokens::player::SHEET_OPAQUE_ALPHA)
+        } else {
+            tokens::CHROME.rgba()
+        }
+    })
+    .border_l(move || px(if bottom() { 0. } else { 1. }))
+    .border_l_color(tokens::hairline)
+    .border_t(move || px(if bottom() { 1. } else { 0. }))
+    .border_t_color(tokens::hairline)
+    .child(header)
+    .child(view().flex_1().min_h_0().child(rows));
 
     sheet_backdrop(id, layout, dismiss, panel)
 }
@@ -439,6 +444,7 @@ fn filter_dialog_inner(
         .items_center()
         .child(
             view()
+                .map(crate::kit::transition::dialog(ctx))
                 .w_full()
                 .max_w(px(620.))
                 .bg(move || {

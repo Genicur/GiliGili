@@ -16,6 +16,9 @@ fn slide(old: &Browse, new: &Browse) -> f32 {
         }
         (route == &Browse::Mine).then_some((2, 0))
     }
+    if let (Browse::Search(a), Browse::Search(b)) = (old, new) {
+        return filters::slide(a, b);
+    }
     match (position(old), position(new)) {
         (Some(a), Some(b)) if a < b => 16.,
         (Some(a), Some(b)) if a > b => -16.,
@@ -34,18 +37,24 @@ impl Browser {
         let in_chart = computed(move || route.with(chart));
         let embedded_downloads = move || b.phone_downloads.get() && shell.offline;
         let embedded_search = move || b.search.get() && !embedded_downloads();
+        let workspace = view()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .map(crate::kit::transition::changes(
+                ctx,
+                move || (embedded_search(), embedded_downloads()),
+                |_, next| if next.0 || next.1 { 18. } else { -12. },
+            ));
+        let row = view().flex_1().min_h_0().flex_row().child(when(
+            move || !b.geometry.get().bottom && !in_chart.get(),
+            move || dynamic(move || b.rail(false)),
+        ));
         view()
             .flex_1()
             .child(
-                view()
-                    .flex_1()
-                    .min_h_0()
-                    .flex_row()
-                    .child(when(
-                        move || !b.geometry.get().bottom && !in_chart.get(),
-                        move || dynamic(move || b.rail(false)),
-                    ))
-                    .child(
+                row.child(
+                    workspace.child(
                         when(embedded_downloads, move || {
                             downloads::embedded_page(
                                 shell,
@@ -227,6 +236,7 @@ impl Browser {
                             })
                         }),
                     ),
+                ),
             )
             .child(when(
                 move || {

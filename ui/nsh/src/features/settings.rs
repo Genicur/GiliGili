@@ -608,7 +608,12 @@ pub(super) fn page_for(
     } else if shell.policy_untracked().is_tablet() && shell.secure_storage {
         editor.select(Category::Accounts);
     }
-    let root = view().size_full();
+    let root = if browser.is_none() {
+        crate::kit::transition::page(shell.ui_ctx)
+    } else {
+        view()
+    }
+    .size_full();
     #[cfg(feature = "screenshots")]
     let root = if let Some(route) = shell.screenshot_route.get() {
         let category = match route.as_str() {
@@ -655,6 +660,16 @@ pub(super) fn page_for(
             view()
                 .flex_1()
                 .flex_col()
+                .map(crate::kit::transition::reveal(
+                    ctx,
+                    move || {
+                        matches!(
+                            editor.overlay.get(),
+                            Some(Overlay::Rules | Overlay::Account(_))
+                        )
+                    },
+                    move || editor.overlay.get().is_some(),
+                ))
                 .accessibility_elements_hidden(move || editor.overlay.get().is_some())
                 .child(toolbar(
                     ctx,
