@@ -2806,7 +2806,7 @@ impl Browser {
                 }
             }
             (Focus::Tool(_) | Focus::Filter(_), "down") if pgc_kind.is_some() => {
-                self.anime.entries(pgc_kind.unwrap())[0]
+                Focus::Anime(anime::Entry::All)
             }
             (Focus::Card(i), "up") if i < columns && pgc_kind.is_some() => {
                 Focus::Anime(anime::Entry::Index)

@@ -2,7 +2,7 @@ mod common;
 use common::*;
 
 #[test]
-#[ignore = "uses public weekly issues, schedules and film filters"]
+#[ignore = "uses public weekly issues and film filters"]
 fn toolbar_and_in_page_choices_restore_the_selected_query() -> Result<(), String> {
     let (_guest, mut ui) = guest()?;
     expect(&mut ui, "id:home-tab-3")?;

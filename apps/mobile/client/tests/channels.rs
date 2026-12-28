@@ -3,7 +3,7 @@ mod common;
 
 use app_core::{
     feed::RankCategory,
-    pgc_browse::{FilmCategory, IndexCategory},
+    pgc_browse::{BrowseKind, FilmCategory, IndexCategory},
 };
 use common::{guest, public};
 use mobile_client::{
@@ -21,10 +21,12 @@ fn directories_and_paged_indexes() -> Result<(), &'static str> {
     let rank = open(Channel::Rank(RankCategory::Tech))?;
     assert!(!rank.items.is_empty() && rank.next.is_none());
     eprintln!("rank items={}", rank.items.len());
-    let days = public(channels::schedule(&app))?;
-    let episodes: usize = days.iter().map(|day| day.page.items.len()).sum();
-    eprintln!("days={} scheduled={episodes}", days.len());
-    assert!(episodes > 0);
+    let anime = public(series::recommendations(
+        &app,
+        BrowseKind::Anime,
+        std::num::NonZeroU32::MIN,
+    ))?;
+    assert!(!anime.items.is_empty());
     for (i, category) in [
         IndexCategory::Anime,
         IndexCategory::Film(FilmCategory::Movie),
