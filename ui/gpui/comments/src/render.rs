@@ -7,7 +7,7 @@ use app_core::{
     RequestError,
     accounts::Purpose,
     download,
-    comments::{Action, Comment, Pin, Sort, Source, Vote},
+    comments::{Action, Comment, Pin, ReplyPreview, Sort, Source, Vote},
     links::{CommentAnchor, SpaceLink},
 };
 use gpui_kit::{
@@ -649,6 +649,8 @@ impl CommentsView {
                         self.thread_panel(
                             thread.root,
                             0,
+                            false,
+                            &[],
                             Some(thread),
                             self.content_width(window),
                             window,
@@ -747,10 +749,21 @@ impl CommentsView {
             .child(self.card(row, 0, false, width, window, cx))
             .when(has_replies, |item| {
                 let width = width - reply_indent.to_pixels(window.rem_size());
+                let owner = self.content().and_then(|content| content.owner);
+                let author_replied = ui_model::comments::has_owner_reply(row, owner);
                 item.child(
-                    self.thread_panel(row.id, row.reply_count, active, width, window, cx)
-                        .ml(reply_indent)
-                        .mt_1p5(),
+                    self.thread_panel(
+                        row.id,
+                        row.reply_count,
+                        author_replied,
+                        &row.previews,
+                        active,
+                        width,
+                        window,
+                        cx,
+                    )
+                    .ml(reply_indent)
+                    .mt_1p5(),
                 )
             })
             .children(active.and_then(|thread| {
@@ -819,25 +832,30 @@ impl CommentsView {
             )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn thread_panel(
         &self,
         root: Id,
         reply_count: u64,
+        author_replied: bool,
+        previews: &[ReplyPreview],
         thread: Option<&Thread>,
         width: Pixels,
         window: &Window,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let expanded = thread.is_some();
+        let in_sidebar = self.scroll.presentation == super::CommentsPresentation::PlayerSidebar;
         let total = match thread.map(|thread| &thread.data) {
             Some(Load::Ready(data)) if reply_count == 0 => data.replies.root.reply_count,
             _ => reply_count,
         };
-        let label = match (expanded, total) {
-            (true, 0) => "收起回复".into(),
-            (true, total) => format!("收起 {} 条回复", ui::abbreviated_count(total)),
-            (false, total) => format!("查看 {} 条回复", ui::abbreviated_count(total)),
+        let count = if total > 0 {
+            ui::abbreviated_count(total)
+        } else {
+            String::new()
         };
+        let label = ui_model::comments::reply_thread_label(&count, author_replied, expanded);
         let header = flow().flex_none().pr_2().items_start().justify_between().child(
             self.row_button("toggle-comment-thread")
                 .pl_0()
@@ -870,12 +888,116 @@ impl CommentsView {
                 })),
         );
         let border = self.palette.panel_border();
+        let preview_limit = if in_sidebar { 1 } else { 2 };
+        let preview_rows: Vec<_> = if expanded {
+            Vec::new()
+        } else {
+            previews.iter().take(preview_limit).collect()
+        };
         div()
             .id(("inline-replies", root.get()))
             .min_w_0()
             .flex()
             .flex_col()
             .map(|panel| match thread {
+                None if !preview_rows.is_empty() => {
+                    let palette = self.palette;
+                    let owner = self.content().and_then(|content| content.owner);
+                    let rem_size = window.rem_size();
+                    let hover = palette.hover_fill();
+                    panel.child(
+                        div()
+                            .id(("comment-previews", root.get()))
+                            .w_full()
+                            .max_w(BODY_MAX_WIDTH)
+                            .rounded_md()
+                            .border_1()
+                            .border_color(border.opacity(0.65))
+                            .bg(palette.surface_fill())
+                            .px_2p5()
+                            .py_2()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .children(preview_rows.into_iter().map(|preview| {
+                                let is_owner = owner.is_some() && preview.author_id == owner;
+                                let (prefix, body_text) = preview
+                                    .message
+                                    .strip_prefix("回复 @")
+                                    .or_else(|| preview.message.strip_prefix("回复@"))
+                                    .and_then(|rest| rest.split_once(['：', ':']))
+                                    .filter(|(name, _)| !name.is_empty() && name.chars().count() <= 32)
+                                    .map_or_else(
+                                        || (None, preview.message.as_str()),
+                                        |(name, body)| (Some(name), body.trim_start()),
+                                    );
+                                let message = super::inline::Message::preview(
+                                    body_text,
+                                    &preview.emotes,
+                                    rem_size,
+                                );
+                                let inline = message.has_images();
+                                let line_height = rem(20.).to_pixels(rem_size).round();
+                                let rendered = message.into_text(Vec::new(), false, palette);
+                                div()
+                                    .id(("comment-preview", preview.id.get()))
+                                    .min_w_0()
+                                    .rounded_sm()
+                                    .px_1()
+                                    .py_0p5()
+                                    .cursor_pointer()
+                                    .hover(move |row| row.bg(hover))
+                                    .on_click(cx.listener(move |view, _, window, cx| {
+                                        view.open_thread_from_list(root, window, cx);
+                                    }))
+                                    .flex()
+                                    .items_start()
+                                    .gap_1()
+                                    .text_xs()
+                                    .line_height(line_height)
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1()
+                                            .child(
+                                                div()
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(rgb(palette.muted))
+                                                    .child(preview.author.clone()),
+                                            )
+                                            .when(is_owner, |author| {
+                                                author.child(ui::badge(
+                                                    palette,
+                                                    "UP",
+                                                    Some(palette.info),
+                                                    false,
+                                                ))
+                                            })
+                                            .when_some(prefix, |author, target| {
+                                                author.child(
+                                                    div()
+                                                        .text_color(rgb(palette.muted))
+                                                        .child(format!("回复 @{target}")),
+                                                )
+                                            })
+                                            .child(div().text_color(rgb(palette.muted)).child("：")),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .text_color(rgb(palette.ink))
+                                            .overflow_hidden()
+                                            .when(inline, |text| text.max_h(line_height * 2.))
+                                            .when(!inline, |text| text.line_clamp(2).text_ellipsis())
+                                            .child(rendered),
+                                    )
+                            }))
+                            .child(header.pt_0p5()),
+                    )
+                }
                 None => panel.child(header),
                 Some(thread) => {
                     let (height, measurement) = self.scroll.active().thread_viewport(window);
@@ -1226,8 +1348,35 @@ impl CommentsView {
                 )
             })
             .when_some(row.author.level.filter(|_| self.prefs.show_level), |bar, level| {
-                bar.child(ui::caption(palette).flex_none().text_xs().child(format!("LV{level}")))
+                bar.child(ui::badge(palette, format!("LV{level}"), None, false))
             })
+            .when_some(
+                row.author.medal.as_ref().filter(|_| !in_sidebar),
+                |bar, medal| {
+                    bar.child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .min_h(rem(18.))
+                            .px(rem(5.))
+                            .rounded(rem(4.))
+                            .border_1()
+                            .border_color(palette.panel_border().opacity(0.75))
+                            .bg(palette.surface_fill())
+                            .text_size(rem(11.))
+                            .line_height(rem(16.))
+                            .child(div().text_color(muted).child(medal.name.clone()))
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(palette.ink))
+                                    .child(medal.level.to_string()),
+                            ),
+                    )
+                },
+            )
             .when(self.prefs.show_vip && row.author.vip, |bar| {
                 bar.child(ui::caption(palette).flex_none().text_xs().child("大会员"))
             })
@@ -1238,9 +1387,14 @@ impl CommentsView {
                         .flex()
                         .items_center()
                         .gap_0p5()
-                        .text_xs()
-                        .text_color(muted)
-                        .child(Icon::new(IconName::Pin).size(rem(11.)))
+                        .min_h(rem(18.))
+                        .px(rem(4.))
+                        .rounded(rem(4.))
+                        .bg(rgb(palette.info.tint).opacity(palette.interface_alpha()))
+                        .text_size(rem(11.))
+                        .line_height(rem(16.))
+                        .text_color(rgb(palette.info.ink))
+                        .child(Icon::new(IconName::Pin).size(rem(10.)))
                         .child("置顶"),
                 )
             });

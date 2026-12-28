@@ -644,6 +644,7 @@ mod tests {
             folded: false,
             pin: None,
             author_liked: false,
+            author_replied: false,
             commercial: false,
         }
     }

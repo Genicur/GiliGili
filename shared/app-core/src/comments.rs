@@ -143,8 +143,10 @@ pub enum Pin {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReplyPreview {
     pub id: NonZeroU64,
+    pub author_id: Option<NonZeroU64>,
     pub author: String,
     pub message: String,
+    pub likes: u64,
     pub emotes: BTreeMap<String, Emote>,
 }
 
@@ -168,6 +170,7 @@ pub struct Comment {
     pub folded: bool,
     pub pin: Option<Pin>,
     pub author_liked: bool,
+    pub author_replied: bool,
     pub commercial: bool,
 }
 
@@ -185,6 +188,12 @@ pub enum CommentLinkKind {
     WordSearch { match_once: bool },
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FanMedal {
+    pub name: String,
+    pub level: u32,
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Author {
     pub id: Option<NonZeroU64>,
@@ -193,6 +202,7 @@ pub struct Author {
     pub level: Option<u32>,
     pub vip: bool,
     pub verified: bool,
+    pub medal: Option<FanMedal>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -425,6 +435,7 @@ mod reply_export_tests {
             folded: false,
             pin: None,
             author_liked: false,
+            author_replied: false,
             commercial: false,
         }
     }

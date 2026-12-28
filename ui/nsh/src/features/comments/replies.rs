@@ -202,6 +202,21 @@ impl Panel {
             scroll: stored(ScrollEvent::default()),
             epoch: shell.identity_epoch.get_untracked(),
         };
+        let supports_tree =
+            shell.policy_untracked().is_tablet() || shell.tv;
+        let _ = supports_tree;
+        effect(move || {
+            if !this.supports_tree() && this.order.get_untracked() == Order::Tree {
+                this.stop_fill();
+                this.order.set(Order::Time);
+                this.thread.with(|thread| {
+                    if let Some(thread) = thread {
+                        thread.ordered(false);
+                    }
+                });
+                this.rebuild();
+            }
+        });
         effect(move || {
             if this.shell.identity_epoch.get() != this.epoch {
                 this.request.cancel();
@@ -437,12 +452,20 @@ impl Panel {
         }
     }
 
+    fn supports_tree(self) -> bool {
+        self.shell.policy().is_tablet() || self.shell.tv
+    }
+
+    fn supports_tree_untracked(self) -> bool {
+        self.shell.policy_untracked().is_tablet() || self.shell.tv
+    }
+
     fn rebuild(self) {
         let focus = self.focus.get_untracked();
         let order = self.order.get_untracked();
         let mode = match self.context.get_untracked() {
             Some(id) => ThreadMode::Context(id),
-            None if order == Order::Tree => ThreadMode::Tree,
+            None if order == Order::Tree && self.supports_tree_untracked() => ThreadMode::Tree,
             None => ThreadMode::List,
         };
         let old_index = if let Some(id) = focus.id() {
@@ -676,6 +699,9 @@ impl Panel {
         match focus {
             Focus::Close | Focus::End => self.back(),
             Focus::Order(order) => {
+                if order == Order::Tree && !self.supports_tree_untracked() {
+                    return;
+                }
                 if self.order.get_untracked() != order {
                     self.stop_fill();
                     self.order.set(order);
@@ -823,15 +849,24 @@ impl Panel {
             self.rows
                 .with_untracked(|rows| rows.last().map_or(controls, |row| Focus::Row(row.id)))
         };
+        let last_order = if self.supports_tree_untracked() {
+            Order::Tree
+        } else {
+            Order::Hot
+        };
         let target = match (current, key) {
             (_, "ok") => return self.activate(current),
             (Focus::Close, "left") if !context && self.show_refresh() => Focus::Refresh,
-            (Focus::Close | Focus::Refresh, "left") if !context => Focus::Order(Order::Tree),
+            (Focus::Close | Focus::Refresh, "left") if !context => Focus::Order(last_order),
             (Focus::Order(Order::Time), "right") | (Focus::Order(Order::Tree), "left") => {
                 Focus::Order(Order::Hot)
             }
             (Focus::Order(Order::Hot), "left") => Focus::Order(Order::Time),
-            (Focus::Order(Order::Hot), "right") => Focus::Order(Order::Tree),
+            (Focus::Order(Order::Hot), "right") if self.supports_tree_untracked() => {
+                Focus::Order(Order::Tree)
+            }
+            (Focus::Order(Order::Hot), "right") if self.show_refresh() => Focus::Refresh,
+            (Focus::Order(Order::Hot), "right") => Focus::Close,
             (Focus::Order(Order::Tree), "right") if self.show_refresh() => Focus::Refresh,
             (Focus::Order(Order::Tree) | Focus::Refresh, "right") => Focus::Close,
             (Focus::Order(_) | Focus::Refresh | Focus::Close, "up" | "pageUp") => root,

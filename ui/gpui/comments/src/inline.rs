@@ -23,7 +23,11 @@ use super::{
 };
 
 const PADDING: Rems = rem(1.);
+const LARGE_EMOTE_PADDING: Rems = rem(2.);
 const LINE_HEIGHT: Rems = rem(22.);
+const LARGE_EMOTE_SIZE: Rems = rem(40.);
+const LARGE_LINE_HEIGHT: Rems = rem(44.);
+const PREVIEW_EMOTE_SIZE: Rems = rem(18.);
 const LINK_ICON_SIZE: Rems = rem(14.);
 const WEB_ICON_SIZE: Rems = rem(12.);
 const SEARCH_ICON_SIZE: Rems = rem(10.);
@@ -66,20 +70,37 @@ impl Message {
         Self::from_fragments(emote_parts(message, emotes), rem_size)
     }
 
+    pub fn preview(message: &str, emotes: &BTreeMap<String, Emote>, rem_size: Pixels) -> Self {
+        Self::from_fragments_sized(emote_parts(message, emotes), rem_size, true)
+    }
+
     pub(super) fn from_fragments(fragments: Vec<Fragment<'_>>, rem_size: Pixels) -> Self {
+        Self::from_fragments_sized(fragments, rem_size, false)
+    }
+
+    fn from_fragments_sized(
+        fragments: Vec<Fragment<'_>>,
+        rem_size: Pixels,
+        compact_emotes: bool,
+    ) -> Self {
         let (mut text, mut images, mut targets) = (String::new(), Vec::new(), Vec::new());
         let padding = PADDING.to_pixels(rem_size);
+        let large_padding = LARGE_EMOTE_PADDING.to_pixels(rem_size);
         let mut has_large_emote = false;
         for fragment in fragments {
             let start = text.len();
             match fragment {
                 Fragment::Text(value) => text.push_str(value),
                 Fragment::Emote(emote) => {
-                    let size = match emote.size {
-                        EmoteSize::Small => rem(20.),
-                        EmoteSize::Large => {
-                            has_large_emote = true;
-                            rem(28.)
+                    let (size, emote_padding) = if compact_emotes {
+                        (PREVIEW_EMOTE_SIZE, padding)
+                    } else {
+                        match emote.size {
+                            EmoteSize::Small => (rem(20.), padding),
+                            EmoteSize::Large => {
+                                has_large_emote = true;
+                                (LARGE_EMOTE_SIZE, large_padding)
+                            }
                         }
                     };
                     let emote = emote.clone();
@@ -88,7 +109,7 @@ impl Message {
                             start,
                             ImageSource::Emote(ui::emote::inline_source(&emote.url)),
                             size.to_pixels(rem_size),
-                            padding,
+                            emote_padding,
                         )
                         .copy_as(emote.token.clone())
                         .tooltip(move |palette, _, cx| emote_preview(&emote, palette, cx)),
@@ -144,7 +165,7 @@ impl Message {
 
     pub(super) fn line_height(&self) -> Pixels {
         if self.has_large_emote {
-            rem(30.)
+            LARGE_LINE_HEIGHT
         } else {
             LINE_HEIGHT
         }

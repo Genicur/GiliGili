@@ -60,14 +60,25 @@ impl Links {
         emotes: &std::collections::BTreeMap<String, app_core::comments::Emote>,
         font: f32,
     ) -> Text {
-        let (prefix, message) = message
+        self.reply_preview_row(author, false, message, emotes, font)
+    }
+
+    fn reply_preview_row(
+        self,
+        author: &str,
+        owner: bool,
+        message: &str,
+        emotes: &std::collections::BTreeMap<String, app_core::comments::Emote>,
+        font: f32,
+    ) -> Text {
+        let (target, message) = message
             .strip_prefix("回复 @")
             .or_else(|| message.strip_prefix("回复@"))
             .and_then(|rest| rest.split_once(['：', ':']))
             .filter(|(name, _)| !name.is_empty() && name.chars().count() <= 32)
             .map_or_else(
-                || (format!("{author}："), message),
-                |(name, body)| (format!("{author} 回复 @{name}："), body.trim_start()),
+                || (None, message),
+                |(name, body)| (Some(name), body.trim_start()),
             );
         let mut body = prose::Prose::preview(message, emotes);
         for run in &mut body.runs {
@@ -75,18 +86,28 @@ impl Links {
                 *large = false;
             }
         }
-        text("")
-            .text_size(px(font))
-            .child(
-                text(prefix)
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(0x90b8d5)),
-            )
-            .child(
-                self.prose(&body, font)
-                    .line_height(px(font * 1.42))
-                    .text_color(rgb(0xd2d6dc)),
-            )
+        let mut line = text("").text_size(px(font)).child(
+            text(author.to_owned())
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(tokens::MUTED),
+        );
+        if owner {
+            line = line.child(
+                text(" UP ")
+                    .text_size(px((font - 1.5).max(10.)))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(ACCENT),
+            );
+        }
+        let colon = match target {
+            Some(name) => format!(" 回复 @{name}："),
+            None => "：".to_owned(),
+        };
+        line.child(text(colon).text_color(tokens::MUTED)).child(
+            self.prose(&body, font)
+                .line_height(px(font * 1.42))
+                .text_color(tokens::INK),
+        )
     }
 }
 
@@ -161,6 +182,7 @@ pub(super) struct Discussion {
     unavailable: Signal<bool>,
     request: Task,
     replying: Signal<Option<Arc<Comment>>>,
+    expanded: Signal<HashSet<NonZeroU64>>,
     thread: Signal<Option<replies::Panel>>,
     epoch: EpochGate,
     bound: Signal<Option<Topic>>,
@@ -191,6 +213,7 @@ impl Discussion {
             unavailable: signal(false),
             request: Task::new(),
             replying: signal(None),
+            expanded: signal_with(HashSet::new(), SignalEquals::Never),
             thread: signal_with(None, SignalEquals::Never),
             epoch: EpochGate::new(shell.identity_epoch.get_untracked()),
             bound: signal_with(None, SignalEquals::Never),
@@ -207,6 +230,7 @@ impl Discussion {
                         || this.bound.get_untracked().is_some();
                     this.close_replies();
                     this.phone.clear();
+                    this.expanded.set(HashSet::new());
                     this.bound.set(None);
                     this.sent.set(SentComments::default());
                     this.mine.set(false);
@@ -455,36 +479,78 @@ impl Discussion {
             .avatar
             .as_deref()
             .and_then(|url| prose::thumbnail(url, 96));
-        let desktop = self.shell.policy_untracked().is_tablet();
-        card.author_liked = desktop && row.author_liked;
+        let owner = self.topic.and_then(Topic::owner);
+        card.author_liked = row.author_liked;
+        card.level = row.author.level;
+        if !self.shell.tv {
+            card.medal = row
+                .author
+                .medal
+                .as_ref()
+                .map(|medal| (medal.name.clone(), medal.level));
+        }
         card.badges = [
-            (row.author.id.is_some() && row.author.id == self.topic.and_then(Topic::owner))
-                .then_some("UP"),
+            (row.author.id.is_some() && row.author.id == owner).then_some("UP"),
             pinned.then_some(if child {
                 "指定回复"
             } else {
                 "指定评论"
             }),
             row.pin.is_some().then_some("置顶"),
-            (!desktop && row.author_liked).then_some("UP 主觉得很赞"),
             row.commercial.then_some("推广"),
         ]
         .into_iter()
         .flatten()
         .map(str::to_owned)
         .collect();
-        if let Some(level) = row.author.level {
-            card.badges.push(if desktop {
-                format!("LV{level}")
-            } else {
-                format!("Lv{level}")
-            });
+        if self.shell.tv && let Some(level) = row.author.level {
+            card.badges.push(format!("Lv{level}"));
+            card.level = None;
         }
         if row.author.vip {
             card.badges.push("大会员".to_owned());
         }
         if !self.shell.tv && !row.folded && !row.pictures.is_empty() {
-            card.media = Some(self.links.gallery_grid(&prose::pictures(row), 76.));
+            card.media = Some(self.links.gallery_grid(&prose::pictures(row), 84.));
+        }
+        if !child && !self.shell.tv && !row.folded {
+            let count = if row.reply_count > 0 {
+                number(row.reply_count)
+            } else {
+                String::new()
+            };
+            let author_replied = ui_model::comments::has_owner_reply(row, owner);
+            if row.reply_count > 0 || author_replied {
+                card.thread_label = Some(ui_model::comments::reply_thread_label(
+                    &count,
+                    author_replied,
+                    false,
+                ));
+            }
+            if !row.previews.is_empty() {
+                let preview_font = if self.shell.policy_untracked().is_tablet() {
+                    12.5
+                } else {
+                    13.
+                };
+                card.previews = Some(
+                    view()
+                        .w_full()
+                        .gap(px(4.))
+                        .children(row.previews.iter().take(2).map(|preview| {
+                            let is_owner = owner.is_some() && preview.author_id == owner;
+                            self.links
+                                .reply_preview_row(
+                                    &preview.author,
+                                    is_owner,
+                                    &preview.message,
+                                    &preview.emotes,
+                                    preview_font,
+                                )
+                                .number_of_lines(2)
+                        })),
+                );
+            }
         }
         card
     }
@@ -498,7 +564,7 @@ impl Discussion {
                 .is_some_and(|a| a.root == Some(row.id) && a.id != row.id)
     }
 
-    fn actions(card: Card, row: &Comment, top_level: bool, desktop: bool) -> Card {
+    fn actions(card: Card, row: &Comment, top_level: bool) -> Card {
         let count = |value| {
             if value > 0 {
                 number(value)
@@ -506,37 +572,42 @@ impl Discussion {
                 String::new()
             }
         };
-        let card = card.action(CardAction::Like, count(row.likes), row.vote == Vote::Like);
-        if desktop {
-            let mut card = card
-                .action(CardAction::Dislike, "", row.vote == Vote::Dislike)
-                .action(CardAction::Reply, "", false);
-            if top_level && row.reply_count > 0 {
-                card = card.action(CardAction::Thread, count(row.reply_count), false);
-            }
-            return card.action(CardAction::More, "", false);
+        let mut card = card
+            .action(CardAction::Like, count(row.likes), row.vote == Vote::Like)
+            .action(CardAction::Dislike, "", row.vote == Vote::Dislike)
+            .action(CardAction::Reply, "", false);
+        if top_level && row.reply_count > 0 {
+            card = card.action(CardAction::Thread, count(row.reply_count), false);
         }
-        let card = if top_level && row.reply_count > 0 {
-            card.action(CardAction::Thread, count(row.reply_count), false)
-        } else {
-            card.action(CardAction::Reply, "", false)
-        };
-        card.action(CardAction::Dislike, "", row.vote == Vote::Dislike)
-            .action(CardAction::More, "", false)
+        card.action(CardAction::More, "", false)
     }
 
-    fn comment_body(self, row: &Comment, font: f32) -> Text {
-        if row.folded {
-            return label(comment_label(row).to_owned(), font, MUTED);
+    fn comment_body(self, row: &Comment, font: f32, show_folded: bool) -> (Text, bool) {
+        if row.folded && !show_folded {
+            return (label(comment_label(row).to_owned(), font, MUTED), false);
         }
-        self.links.prose(
-            &prose::Prose::comment(
-                row,
-                self.topic.is_some_and(Topic::supports_timestamps),
-                self.links.follow,
-            ),
-            font,
-        )
+        let body = prose::Prose::comment(
+            row,
+            self.topic.is_some_and(Topic::supports_timestamps),
+            self.links.follow,
+        );
+        let has_large_emote = body.has_large_emote();
+        (self.links.prose(&body, font), has_large_emote)
+    }
+
+    pub(super) fn is_expanded(self, id: NonZeroU64) -> bool {
+        self.expanded.with_untracked(|set| set.contains(&id))
+    }
+
+    pub(super) fn toggle_expanded(self, id: NonZeroU64) -> bool {
+        let mut next = false;
+        self.expanded.update(|set| {
+            if !set.remove(&id) {
+                set.insert(id);
+                next = true;
+            }
+        });
+        next
     }
     fn list_status(self, focused: impl Fn(usize) -> bool + Copy + 'static) -> impl IntoElement {
         dynamic(move || {
@@ -720,6 +791,7 @@ impl Discussion {
             }
             self.located.set(None);
             self.unavailable.set(false);
+            self.expanded.set(HashSet::new());
             self.rows.set(vec![]);
             self.load.set(DiscussionLoad::LoadingInitial);
             if self.mine.get_untracked() {

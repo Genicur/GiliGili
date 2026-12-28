@@ -89,11 +89,58 @@ impl Discussion {
     ) -> View {
         let ctx = self.shell.ui_ctx;
         let scale = tokens::TypeScale::for_distance(ctx.get_untracked().distance);
-        let body = self
-            .comment_body(&row, scale.body)
-            .max_w(move || px(ui_model::design::COMMENT_BODY_WIDTH * ctx.get().rail_scale()))
-            .line_height(px(scale.body * 1.45))
-            .number_of_lines(if self.shell.tv { 0 } else { self.lines() });
+        let id = row.id;
+        let (comment_text, has_large_emote) = self.comment_body(&row, scale.body, false);
+        let line_height = ui_nsh_widgets::rich_text::line_height_for(scale.body, has_large_emote);
+        let body = if self.shell.tv {
+            comment_text
+                .max_w(move || px(ui_model::design::COMMENT_BODY_WIDTH * ctx.get().rail_scale()))
+                .line_height(px(line_height))
+                .number_of_lines(0)
+                .into_element()
+        } else {
+            let expanded = signal(self.is_expanded(id));
+            let lines = self.lines();
+            let folded = row.folded;
+            let content = if folded {
+                let row_for_fold = row.clone();
+                let font = scale.body;
+                let toggle = move || {
+                    let next = self.toggle_expanded(id);
+                    expanded.set(next);
+                };
+                view().min_w_0().child(dynamic(move || {
+                    let is_open = expanded.get();
+                    let (rendered, large) = self.comment_body(&row_for_fold, font, is_open);
+                    let lh = ui_nsh_widgets::rich_text::line_height_for(font, large);
+                    ui_nsh_widgets::rich_text::expandable(
+                        rendered,
+                        id.to_string(),
+                        lines,
+                        lh,
+                        expanded,
+                        true,
+                        toggle,
+                    )
+                }))
+            } else {
+                ui_nsh_widgets::rich_text::expandable(
+                    comment_text,
+                    id.to_string(),
+                    lines,
+                    line_height,
+                    expanded,
+                    false,
+                    move || {
+                        let next = self.toggle_expanded(id);
+                        expanded.set(next);
+                    },
+                )
+            };
+            content
+                .max_w(move || px(ui_model::design::COMMENT_BODY_WIDTH * ctx.get().rail_scale()))
+                .into_element()
+        };
         let mut card = self.item(&row, index, false, pinned, body);
         card.meta = prose::posted(row.posted_at);
         if let Some(ip) = &row.ip_location {
@@ -101,7 +148,7 @@ impl Discussion {
         }
         let desktop = ctx.get_untracked().is_tablet();
         if login.is_some() {
-            card = Self::actions(card, &row, true, desktop);
+            card = Self::actions(card, &row, true);
         } else {
             card.meta.push_str(&format!(" · {} 赞", number(row.likes)));
             if !self.shell.tv && self.has_thread(&row) {

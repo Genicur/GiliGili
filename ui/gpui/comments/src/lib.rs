@@ -76,6 +76,28 @@ fn history_comment_bytes(comment: &Comment) -> usize {
         + comment.message.len()
         + comment.author.name.len()
         + comment.author.avatar.as_ref().map_or(0, String::len)
+        + comment.author.medal.as_ref().map_or(0, |medal| medal.name.len())
+        + comment
+            .previews
+            .iter()
+            .map(|preview| {
+                std::mem::size_of_val(preview)
+                    + preview.author.len()
+                    + preview.message.len()
+                    + preview
+                        .emotes
+                        .iter()
+                        .map(|(token, emote)| {
+                            std::mem::size_of::<String>()
+                                + token.len()
+                                + std::mem::size_of_val(emote)
+                                + emote.token.len()
+                                + emote.url.len()
+                                + emote.label.len()
+                        })
+                        .sum::<usize>()
+            })
+            .sum::<usize>()
         + comment
             .pictures
             .iter()

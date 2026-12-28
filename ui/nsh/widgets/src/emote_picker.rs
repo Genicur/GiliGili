@@ -89,7 +89,7 @@ pub(super) fn popover(
     send: impl Fn(Action) + Copy + 'static,
 ) -> impl IntoElement {
     let body = match panel {
-        Data::Loading => Notice::Loading.inline(style, "正在加载表情…"),
+        Data::Loading => Notice::spinner("正在加载表情"),
         Data::Failed(message) => Notice::Error.action(
             style,
             message,

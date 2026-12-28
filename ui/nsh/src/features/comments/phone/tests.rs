@@ -60,8 +60,10 @@ pub(in crate::features::comments) fn item() -> Comment {
         reply_count: 9,
         previews: vec![ReplyPreview {
             id: NonZeroU64::new(2).unwrap(),
+            author_id: None,
             author: "用户".into(),
             message: "一条预览[赞]".into(),
+            likes: 0,
             emotes: emotes.clone(),
         }],
         pictures: vec![],
@@ -71,6 +73,7 @@ pub(in crate::features::comments) fn item() -> Comment {
         folded: false,
         pin: None,
         author_liked: false,
+        author_replied: false,
         commercial: false,
     }
 }
@@ -215,14 +218,15 @@ fn tablet_shares_raw_long_comments_only_when_available() -> Result<(), String> {
 fn phone_comments_keep_guest_actions_local_and_reset_draft_on_account_change() -> Result<(), String>
 {
     let (_dir, mut ui) = comments_ui(320, false)?;
-    assert_eq!(ui.screen().count("label:[赞]")?, 1);
+    assert_eq!(ui.screen().count("label:[赞]")?, 2);
     for text in [
         "热门",
         "最新",
         "评论 · 1.2万",
         "UP",
         "通栏评论正文\u{fffc}",
-        "9",
+        "用户：一条预览\u{fffc}",
+        "查看 9 条回复",
     ] {
         assert!(ui.shows(text), "{text}");
     }
@@ -234,8 +238,10 @@ fn phone_comments_keep_guest_actions_local_and_reset_draft_on_account_change() -
         "id:comment-sort-new",
         "id:comment-refresh",
         "id:comment-thread-1",
+        "id:comment-previews-1",
         "id:comment-like-1",
         "id:comment-dislike-1",
+        "id:comment-reply-1",
         "id:comment-more-1",
         "id:comment-input",
     ] {
@@ -247,10 +253,13 @@ fn phone_comments_keep_guest_actions_local_and_reset_draft_on_account_change() -
     assert_eq!(refresh.size.height.0, 30.);
     assert_eq!(refresh.size.height.0, sort.size.height.0 + 4.);
     let like = ui.screen().layout("id:comment-like-1")?.unwrap().bounds;
+    let dislike = ui.screen().layout("id:comment-dislike-1")?.unwrap().bounds;
+    let reply = ui.screen().layout("id:comment-reply-1")?.unwrap().bounds;
+    let more = ui.screen().layout("id:comment-more-1")?.unwrap().bounds;
     let thread = ui.screen().layout("id:comment-thread-1")?.unwrap().bounds;
-    assert_eq!(like.origin.y, thread.origin.y);
-    assert!(like.origin.x.0 + like.size.width.0 <= thread.origin.x.0);
-    assert!(ui.screen().id("id:comment-reply-1").is_err());
+    assert!(more.origin.y.0 < like.origin.y.0);
+    assert!(like.origin.x.0 < dislike.origin.x.0 && dislike.origin.x.0 < reply.origin.x.0);
+    assert!(thread.origin.y.0 > like.origin.y.0);
     assert!(ui.screen().id("label:查看 9 条回复").is_ok());
     assert!(!ui.shows("共 9 条回复"));
     let field = ui.screen().layout("id:comment-input")?.unwrap().bounds;
@@ -272,10 +281,24 @@ fn phone_comments_keep_guest_actions_local_and_reset_draft_on_account_change() -
     assert!(!ui.shows("最新评论 · 1.2万"));
     assert!(ui.shows("评论 · 1.2万"));
     assert!(ui.screen().id("label:查看 9 条回复").is_ok());
+    let expand = ui.screen().layout("id:comment-expand-1")?.unwrap().bounds;
+    assert!(expand.size.height.0 <= 24.);
+    assert_eq!(
+        ui.screen().accessibility_state("id:comment-expand-1")?.expanded,
+        Some(false)
+    );
     ui.press("id:comment-expand-1")?;
     assert!(ui.shows("收起"));
+    assert_eq!(
+        ui.screen().accessibility_state("id:comment-expand-1")?.expanded,
+        Some(true)
+    );
     ui.press("id:comment-expand-1")?;
     assert!(ui.shows("展开全文"));
+    assert_eq!(
+        ui.screen().accessibility_state("id:comment-expand-1")?.expanded,
+        Some(false)
+    );
     ui.type_text("id:comment-input", "草稿")?;
     assert!(!ui.screen().accessibility_state("id:comment-send")?.disabled);
     ui.send_host_event("giligili.testSent", json!(true))?;
@@ -585,5 +608,93 @@ fn composer_tools_and_comment_management_actions_work_end_to_end() -> Result<(),
         Duration::from_secs(3),
     )?;
     assert!(ui.screen().id("id:comment-more-102").is_err());
+    Ok(())
+}
+
+#[component]
+fn RichDisplayFixture() -> impl IntoElement {
+    with_shell(|shell| {
+        let mut video = video();
+        let owner = NonZeroU64::new(77).unwrap();
+        video.owner_id = Some(owner);
+        let topic = Topic::phone_video(&video).unwrap();
+        let d = Discussion::new(shell, Some(topic), Links::new(shell, true, || {}));
+        let panel = element_ref();
+        let mut row = item();
+        row.author.id = Some(NonZeroU64::new(88).unwrap());
+        row.author.name = "粑粑柑的诚c".into();
+        row.author.level = Some(5);
+        row.author.medal = Some(app_core::comments::FanMedal {
+            name: "辞九門".into(),
+            level: 13,
+        });
+        row.author_liked = true;
+        row.author_replied = true;
+        row.previews = vec![ReplyPreview {
+            id: NonZeroU64::new(20).unwrap(),
+            author_id: Some(owner),
+            author: "辞九门Ya".into(),
+            message: "哦~那个那个".into(),
+            likes: 58,
+            emotes: Default::default(),
+        }];
+        shell.load(
+            Task::new(),
+            Priority::Interactive,
+            move |app| topic.bind(app, None),
+            move |result| {
+                d.bound.set(Some(result.unwrap()));
+                d.rows.set(vec![Arc::new(row.clone())]);
+            },
+        );
+        view()
+            .size_full()
+            .child(d.phone_view(panel, |_| false, |_| {}, || {}))
+    })
+}
+
+#[test]
+fn phone_comment_shows_medal_level_author_liked_and_owner_reply_preview() -> Result<(), String> {
+    let private = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let dir = private.path();
+    let root = windowed_root::<RichDisplayFixture>().capabilities_json(
+        r#"{"host":["giligili.environment","giligili.getEnvironment","giligili.codecs"]}"#,
+    );
+    let mut cfg = EngineConfig::new(root);
+    cfg.environment.os = Os::Android;
+    cfg.viewport = Size {
+        width: px(360.),
+        height: px(660.),
+    };
+    cfg.support_dir = Some(dir.join("runtime"));
+    cfg.data_dir = Some(dir.join("state"));
+    cfg.host
+        .send(
+            "giligili.environment",
+            json!({
+                "tv": false,
+                "smallest_width_dp": 360,
+                "secure_storage": false,
+                "files": crate::fixture_storage().join("files"),
+                "cache": crate::fixture_storage().join("cache")
+            }),
+        )
+        .map_err(|_| "launch")?;
+    cfg.host
+        .handle("giligili.codecs", |call| call.resolve(json!(["video/avc"])));
+    let mut ui = Headless::start(cfg).map_err(|e| e.to_string())?;
+    ui.first_render()?;
+    ui.wait_for_within("id:comment-previews-1", Duration::from_secs(5))?;
+    for expected in [
+        "LV5",
+        "辞九門",
+        "13",
+        "UP 主觉得很赞",
+        "辞九门Ya UP ：哦~那个那个",
+        "UP 主等人 共 9 条回复",
+    ] {
+        assert!(ui.shows(expected), "{expected}");
+    }
+    assert!(ui_nsh_widgets::rich_text::line_height_for(15., true) > 15. * 2.4);
     Ok(())
 }

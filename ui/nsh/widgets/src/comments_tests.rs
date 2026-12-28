@@ -24,9 +24,10 @@ fn topic_and_article_boundaries_keep_surrounding_text() {
 
 #[test]
 fn attachments_fit_without_dividing_by_zero() {
-    assert_eq!(thumbnail_size(false, None, 76.), (76., 76.));
-    assert_eq!(thumbnail_size(true, Some((0, 0)), 76.), (156., 156.));
-    assert_eq!(thumbnail_size(true, Some((4, 1)), 76.).0, 192.);
+    assert_eq!(thumbnail_size(false, None, 84.), (84., 84.));
+    assert_eq!(thumbnail_size(true, Some((0, 0)), 84.), (180., 180.));
+    assert_eq!(thumbnail_size(true, Some((4, 1)), 84.).0, 256.);
+    assert_eq!(thumbnail_size(true, Some((1, 4)), 84.), (148., 220.));
 }
 
 #[test]

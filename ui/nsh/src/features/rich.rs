@@ -54,6 +54,14 @@ impl Links {
     }
 
     fn activate(self, action: Action) {
+        if let Action::Web(url) = action {
+            if !self.tv {
+                spawn(async move {
+                    let _ = open_url(url).await;
+                });
+            }
+            return;
+        }
         if let Some(choose) = self.handler.get() {
             choose(action);
         }
@@ -117,12 +125,15 @@ impl Links {
                 && matches!(
                     &item.action,
                     Action::Open(Target::Reading(_) | Target::Social(_) | Target::Note(_))
+                        | Action::Web(_)
                 )
             {
                 continue;
             }
             let (hint, icon) = match &item.action {
                 Action::Jump(_) => ("跳到视频位置", icons::CLOCK),
+                Action::Search(_) => ("搜索", icons::SEARCH),
+                Action::Web(_) => ("网页链接", icons::EXTERNAL),
                 Action::Open(Target::Creator(_)) => ("主页", icons::PROFILE),
                 Action::Open(Target::Social(_)) => ("话题", icons::SOCIAL),
                 Action::Open(Target::Comment(..)) => ("打开评论", icons::COMMENT),
@@ -208,7 +219,11 @@ impl Links {
                     }))
                 }
                 Run::Text(s) => runs.push(Span::Plain(s.clone())),
-                Run::Link(label, index) => runs.push(body.choices.get(*index).map_or_else(
+                Run::Link {
+                    label,
+                    icon: link_icon,
+                    index,
+                } => runs.push(body.choices.get(*index).map_or_else(
                     || Span::Plain(label.clone()),
                     |item| {
                         if self.tv
@@ -216,12 +231,18 @@ impl Links {
                                 &item.action,
                                 Action::Open(
                                     Target::Reading(_) | Target::Social(_) | Target::Note(_)
-                                )
+                                ) | Action::Web(_)
                             )
                         {
                             Span::Plain(label.clone())
                         } else {
-                            Span::link(label, item.action.clone())
+                            let icon = link_icon.map(|icon| match icon {
+                                rich::LinkIcon::Search => rich_text::LinkIcon::Search,
+                                rich::LinkIcon::Link => rich_text::LinkIcon::Link,
+                                rich::LinkIcon::Video => rich_text::LinkIcon::Video,
+                                rich::LinkIcon::Comment => rich_text::LinkIcon::Comment,
+                            });
+                            Span::link_with_icon(label, icon, item.action.clone())
                         }
                     },
                 )),
@@ -255,7 +276,7 @@ impl Links {
                     (h * 3.).ceil() as u16,
                 )
                 .unwrap_or_else(|| picture.url.clone());
-                (thumb, (w, h))
+                (thumb, (w, h), picture.badge())
             }),
             move |index| self.pictures((*originals).clone(), index),
         )

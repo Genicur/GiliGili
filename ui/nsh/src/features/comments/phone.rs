@@ -182,28 +182,48 @@ impl Discussion {
         };
         let lines = if root == Some(id) { 0 } else { self.lines() };
         let folded = row.folded;
-        let line_height = body * 1.45;
-        let expanded = signal(false);
-        let text = ui_nsh_widgets::rich_text::expandable(
-            self.comment_body(row, body),
-            id.to_string(),
-            lines,
-            line_height,
-            expanded,
-            folded,
-            move || {
-                if folded {
-                    press()
-                } else {
-                    expanded.update(|v| *v = !*v)
-                }
-            },
-        );
+        let expanded = signal(self.is_expanded(id));
+        let (comment_text, has_large_emote) = self.comment_body(row, body, folded && expanded.get_untracked());
+        let line_height = ui_nsh_widgets::rich_text::line_height_for(body, has_large_emote);
+        let text = if folded {
+            let row_for_fold = row.clone();
+            let toggle = move || {
+                let next = self.toggle_expanded(id);
+                expanded.set(next);
+            };
+            view().min_w_0().child(dynamic(move || {
+                let is_open = expanded.get();
+                let (rendered, large) = self.comment_body(&row_for_fold, body, is_open);
+                let lh = ui_nsh_widgets::rich_text::line_height_for(body, large);
+                ui_nsh_widgets::rich_text::expandable(
+                    rendered,
+                    id.to_string(),
+                    lines,
+                    lh,
+                    expanded,
+                    true,
+                    toggle,
+                )
+            }))
+        } else {
+            ui_nsh_widgets::rich_text::expandable(
+                comment_text,
+                id.to_string(),
+                lines,
+                line_height,
+                expanded,
+                false,
+                move || {
+                    let next = self.toggle_expanded(id);
+                    expanded.set(next);
+                },
+            )
+        };
         let mut card = self.item(row, id, child, pinned, text);
         card.meta = posted;
         card.quote = panel.and_then(|p| p.quote(row));
         if writable {
-            card = Self::actions(card, row, root.is_none(), desktop);
+            card = Self::actions(card, row, root.is_none());
         } else {
             card.meta.push_str(&format!(" · {} 赞", number(row.likes)));
         }

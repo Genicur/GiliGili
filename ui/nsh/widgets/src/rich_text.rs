@@ -1,6 +1,14 @@
-use crate::tokens::*;
+use crate::{icons::*, tokens::*};
 use nsh_core::{ResizeMode, element::ImageSrc, prelude::*};
 use std::rc::Rc;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkIcon {
+    Search,
+    Link,
+    Video,
+    Comment,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Run<A> {
@@ -12,6 +20,7 @@ pub enum Run<A> {
     },
     Link {
         label: String,
+        icon: Option<LinkIcon>,
         action: A,
     },
 }
@@ -20,6 +29,15 @@ impl<A> Run<A> {
     pub fn link(label: impl Into<String>, action: A) -> Self {
         Self::Link {
             label: label.into(),
+            icon: None,
+            action,
+        }
+    }
+
+    pub fn link_with_icon(label: impl Into<String>, icon: Option<LinkIcon>, action: A) -> Self {
+        Self::Link {
+            label: label.into(),
+            icon,
             action,
         }
     }
@@ -84,8 +102,10 @@ pub fn references<A>(plain: &str, resolve: impl Fn(&str) -> Option<A>) -> Vec<Ru
 
 pub fn emote(source: String, label: String, size: f32) -> impl IntoElement {
     let failed = signal(false);
+    let margin = if size >= 28. { 2. } else { 1. };
     view()
         .size(px(size))
+        .mx(px(margin))
         .copy_text(label.clone())
         .align_middle()
         .items_center()
@@ -107,6 +127,14 @@ pub fn emote(source: String, label: String, size: f32) -> impl IntoElement {
         }))
 }
 
+pub fn line_height_for(font: f32, has_large_emote: bool) -> f32 {
+    if has_large_emote {
+        (font * 2.4 + 6.).max(font * 1.45)
+    } else {
+        font * 1.45
+    }
+}
+
 pub fn paragraph<A: Clone + 'static>(
     runs: impl IntoIterator<Item = Run<A>>,
     font: f32,
@@ -114,10 +142,19 @@ pub fn paragraph<A: Clone + 'static>(
     activate: impl Fn(A) + 'static,
 ) -> Text {
     let activate = Rc::new(activate);
+    let runs: Vec<_> = runs.into_iter().collect();
+    let has_large_emote = runs
+        .iter()
+        .any(|run| matches!(run, Run::Emote { large: true, .. }));
+    let line_height = if has_large_emote {
+        (font * 2.4 + 6.).max(font * 1.56)
+    } else {
+        font * 1.56
+    };
     text("")
         .text_color(INK)
         .text_size(px(font))
-        .line_height(px(font * 1.56))
+        .line_height(px(line_height))
         .selectable(selectable)
         .children(runs.into_iter().map(move |run| match run {
             Run::Plain(s) => text(s).into_element(),
@@ -129,16 +166,58 @@ pub fn paragraph<A: Clone + 'static>(
                 if source.is_empty() {
                     text(label).into_element()
                 } else {
-                    emote(source, label, font * if large { 1.65 } else { 1.2 }).into_element()
+                    emote(source, label, font * if large { 2.4 } else { 1.25 }).into_element()
                 }
             }
-            Run::Link { label, action } => {
+            Run::Link {
+                label,
+                icon: link_icon,
+                action,
+            } => {
                 let activate = activate.clone();
-                text(label)
-                    .text_color(ACCENT)
-                    .underline()
-                    .on_press(move || activate(action.clone()))
-                    .into_element()
+                let trigger = move || activate(action.clone());
+                let inline_icon = |glyph: &'static str, size: f32, ml: f32, mr: f32| {
+                    let trigger = trigger.clone();
+                    view()
+                        .size(px(size))
+                        .ml(px(ml))
+                        .mr(px(mr))
+                        .align_middle()
+                        .items_center()
+                        .justify_center()
+                        .on_press(trigger)
+                        .child(icon(glyph, size, || ACCENT.rgba()))
+                };
+                match link_icon {
+                    Some(LinkIcon::Search) => {
+                        let span = text(label)
+                            .text_color(ACCENT)
+                            .on_press(trigger.clone());
+                        text("")
+                            .child(span)
+                            .child(inline_icon(SEARCH, (font * 0.72).max(10.), 1.5, 1.))
+                            .into_element()
+                    }
+                    Some(kind) => {
+                        let glyph = match kind {
+                            LinkIcon::Link => LINK,
+                            LinkIcon::Video => PLAY,
+                            LinkIcon::Comment => COMMENT,
+                            LinkIcon::Search => SEARCH,
+                        };
+                        let span = text(label)
+                            .text_color(ACCENT)
+                            .on_press(trigger.clone());
+                        text("")
+                            .child(inline_icon(glyph, (font * 0.78).max(11.), 0., 2.))
+                            .child(span)
+                            .into_element()
+                    }
+                    None => text(label)
+                        .text_color(ACCENT)
+                        .on_press(trigger)
+                        .into_element(),
+                }
             }
         }))
 }
@@ -164,24 +243,60 @@ pub fn expandable(
             })
         });
     let toggle = Rc::new(toggle);
-    view().min_w_0().child(body).child(when(more, move || {
-        let toggle = toggle.clone();
-        view()
-            .test_id(&format!("comment-expand-{id}"))
-            .role(AccessibilityRole::Button)
-            .h(px(32.))
-            .justify_center()
-            .on_press(move || toggle())
-            .child(
-                text(move || {
-                    if expanded.get() {
-                        "收起"
-                    } else {
-                        "展开全文"
-                    }
-                })
-                .text_size(px(13.))
-                .text_color(ACCENT),
-            )
-    }))
+    view()
+        .min_w_0()
+        .child(body)
+        .child(when(more, move || {
+            let toggle = toggle.clone();
+            view()
+                .flex_row()
+                .pt(px(2.))
+                .child(
+                    view()
+                        .test_id(&format!("comment-expand-{id}"))
+                        .role(AccessibilityRole::Button)
+                        .label(move || {
+                            if expanded.get() {
+                                "收起"
+                            } else {
+                                "展开全文"
+                            }
+                        })
+                        .accessibility_state(move || AccessibilityState {
+                            expanded: Some(expanded.get()),
+                            ..Default::default()
+                        })
+                        .flex_row()
+                        .items_center()
+                        .gap(px(2.))
+                        .hit_slop(EdgeInsets {
+                            top: px(8.),
+                            bottom: px(8.),
+                            left: px(4.),
+                            right: px(12.),
+                        })
+                        .on_press(move || toggle())
+                        .child(dynamic(move || {
+                            let is_expanded = expanded.get();
+                            let tint = if is_expanded { MUTED } else { ACCENT };
+                            let glyph = if is_expanded {
+                                CHEVRON_UP
+                            } else {
+                                CHEVRON_DOWN
+                            };
+                            let label_text = if is_expanded { "收起" } else { "展开全文" };
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(2.))
+                                .child(
+                                    text(label_text)
+                                        .text_size(px(13.))
+                                        .line_height(px(18.))
+                                        .text_color(tint),
+                                )
+                                .child(icon(glyph, 12., move || tint.rgba()))
+                        })),
+                )
+        }))
 }

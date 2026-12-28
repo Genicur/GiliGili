@@ -215,9 +215,13 @@ fn touch_order_context_and_back_keep_the_conversation() -> Result<(), String> {
         assert!(position(&ui, other).y < position(&ui, child).y);
         ui.press("id:reply-hot")?;
         assert!(position(&ui, "id:comment-reply-5").y < position(&ui, child).y);
-        ui.press("id:reply-tree")?;
-        assert!(position(&ui, child).y < position(&ui, other).y);
-        assert!(position(&ui, child).x > position(&ui, other).x);
+        if width == 320. {
+            assert!(ui.screen().id("id:reply-tree").is_err());
+        } else {
+            ui.press("id:reply-tree")?;
+            assert!(position(&ui, child).y < position(&ui, other).y);
+            assert!(position(&ui, child).x >= position(&ui, other).x + px(24.));
+        }
         ui.press("id:reply-context-5")?;
         assert!(ui.shows("对话上下文"));
         assert!(!ui.shows("其他讨论"));
@@ -227,10 +231,11 @@ fn touch_order_context_and_back_keep_the_conversation() -> Result<(), String> {
         if width == 320. {
             ui.send_host_event("giligili.key", json!("back"))?;
             assert!(!ui.screen().accessibility_state("id:reply-2")?.selected);
+            assert!(ui.screen().accessibility_state("id:reply-hot")?.selected);
         } else {
             ui.press("id:reply-context-back")?;
+            assert!(ui.screen().accessibility_state("id:reply-tree")?.selected);
         }
-        assert!(ui.screen().accessibility_state("id:reply-tree")?.selected);
         assert!(ui.shows("其他讨论"));
     }
     Ok(())
@@ -385,13 +390,17 @@ fn tablet_tree_uses_current_depth_for_reloads_and_located_replies() -> Result<()
 }
 
 #[test]
-fn phone_and_tv_ignore_imported_tablet_depth() -> Result<(), String> {
-    for (tv, width) in [(false, 390.), (true, 1280.)] {
-        let mut ui = start_ui(tv, width)?;
-        ui.send_host_event("giligili.testDepth", json!({"depth":1}))?;
-        ui.press("id:reply-tree")?;
-        assert!(ui.shows("第三层"));
-        assert!(ui.screen().id("id:reply-branch-2").is_err());
-    }
+fn phone_hides_tree_and_tv_ignores_imported_tablet_depth() -> Result<(), String> {
+    let mut phone = start_ui(false, 390.)?;
+    phone.send_host_event("giligili.testDepth", json!({"depth":1}))?;
+    assert!(phone.screen().id("id:reply-tree").is_err());
+    assert!(phone.shows("第三层"));
+    assert!(phone.screen().id("id:reply-branch-2").is_err());
+
+    let mut tv = start_ui(true, 1280.)?;
+    tv.send_host_event("giligili.testDepth", json!({"depth":1}))?;
+    tv.press("id:reply-tree")?;
+    assert!(tv.shows("第三层"));
+    assert!(tv.screen().id("id:reply-branch-2").is_err());
     Ok(())
 }

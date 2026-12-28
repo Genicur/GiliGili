@@ -728,9 +728,59 @@ fn posted_time(seconds: u64) -> Option<NaiveDateTime> {
         })
 }
 
+pub fn has_owner_reply(row: &app_core::comments::Comment, owner: Option<NonZeroU64>) -> bool {
+    row.author_replied
+        || owner.is_some_and(|uid| row.previews.iter().any(|preview| preview.author_id == Some(uid)))
+}
+
+pub fn reply_thread_label(count: &str, author_replied: bool, expanded: bool) -> String {
+    if expanded {
+        if count.is_empty() {
+            "收起回复".into()
+        } else {
+            format!("收起 {count} 条回复")
+        }
+    } else if count.is_empty() {
+        if author_replied {
+            "UP 主回复".into()
+        } else {
+            "查看回复".into()
+        }
+    } else if author_replied {
+        format!("UP 主等人 共 {count} 条回复")
+    } else {
+        format!("查看 {count} 条回复")
+    }
+}
+
+pub fn picture_badge(url: &str, size: Option<(u32, u32)>) -> Option<&'static str> {
+    let path = url.split(['?', '#']).next().unwrap_or(url);
+    let path = path.split('@').next().unwrap_or(path);
+    if path.len() >= 4 && path[path.len() - 4..].eq_ignore_ascii_case(".gif") {
+        return Some("GIF");
+    }
+    if let Some((width, height)) = size.filter(|&(w, h)| w > 0 && h > 0)
+        && height as f32 / width as f32 > 2.2
+    {
+        return Some("长图");
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thread_labels_and_picture_badges_match_expected_rules() {
+        assert_eq!(reply_thread_label("10", false, false), "查看 10 条回复");
+        assert_eq!(reply_thread_label("10", true, false), "UP 主等人 共 10 条回复");
+        assert_eq!(reply_thread_label("10", true, true), "收起 10 条回复");
+        assert_eq!(reply_thread_label("", false, true), "收起回复");
+        assert_eq!(picture_badge("https://i0.hdslb.com/a.gif@100w.webp", None), Some("GIF"));
+        assert_eq!(picture_badge("https://i0.hdslb.com/a.png", Some((100, 260))), Some("长图"));
+        assert_eq!(picture_badge("https://i0.hdslb.com/a.png", Some((160, 100))), None);
+    }
 
     #[test]
     fn math_keeps_non_formula_text_and_preserves_unknown_macros() {
