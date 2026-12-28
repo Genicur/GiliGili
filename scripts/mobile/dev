@@ -349,6 +349,27 @@ build_mpv() {
     llvm-strip --strip-unneeded -o "$GILIGILI_NATIVE_LIBS/$abi/libgili_mpv.so" "$CARGO_TARGET_DIR/$triple/$variant/libgili_mpv.so"
 }
 
+android_gradle() (
+    local -a cmd=(gradle --console=plain -p apps/android "$@")
+    if [[ ${GITHUB_ACTIONS:-} != true ]]; then
+        exec "${cmd[@]}"
+    fi
+    local log status
+    log=$(mktemp)
+    trap 'rm -f "$log"' EXIT
+    if "${cmd[@]}" 2>&1 | tee "$log"; then
+        return 0
+    else
+        status=$?
+    fi
+    grep -Eq 'Could not (GET|HEAD) ' "$log" &&
+        grep -Eq 'Remote host terminated the handshake|Connection reset|Read timed out|Connect timed out' "$log" ||
+        return "$status"
+    echo 'Retrying Gradle after a dependency download was interrupted' >&2
+    sleep 5
+    "${cmd[@]}"
+)
+
 build_apk() {
     local variant=$1 arch=${2:-x86_64} abi triple
     local -a flags=() app_flags=() abis
@@ -391,11 +412,11 @@ build_apk() {
     flock 9
     stage_java
     if [[ $variant == release && ${GILIGILI_TABLET_PREVIEW:-0} != 1 ]]; then
-        gradle --console=plain -p apps/android :app:clean :app:assembleRelease :app:assembleTv
+        android_gradle :app:clean :app:assembleRelease :app:assembleTv
         finish_apk release "$arch"
         finish_apk tv "$arch"
     else
-        gradle --console=plain -p apps/android :app:clean ":app:assemble${variant^}"
+        android_gradle :app:clean ":app:assemble${variant^}"
         finish_apk "$variant" "$arch" "${3:-}"
     fi
     exec 9>&-
@@ -421,7 +442,7 @@ finish_apk() {
         publish_apk "$apk" "$output"
     fi
     if [[ ${3:-} == instrument ]]; then
-        gradle --console=plain -p apps/android :app:assembleDebugAndroidTest
+        android_gradle :app:assembleDebugAndroidTest
         publish_apk "$apk" "$MOBILE/build/instrument.apk"
         publish_apk apps/android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$MOBILE/build/instrument-test.apk"
     fi

@@ -17,6 +17,9 @@ on:
         default: auto
   workflow_call:
     inputs:
+      reuse_linux_libmpv:
+        type: boolean
+        default: false
       linux:
         type: boolean
         default: true
@@ -58,13 +61,12 @@ jobs:
       - id: select
         shell: bash
         env:
-          EVENT_NAME: ${{ github.event_name }}
           SCOPE: ${{ inputs.scope || 'all' }}
           IN_LINUX: ${{ inputs.linux }}
           IN_MACOS: ${{ inputs.macos }}
           IN_MOBILE: ${{ inputs.mobile }}
         run: |
-          if [[ "$EVENT_NAME" == workflow_call ]]; then
+          if [[ -n "$IN_LINUX" ]]; then
             linux=$IN_LINUX
             macos=$IN_MACOS
             mobile=$IN_MOBILE
@@ -172,14 +174,16 @@ jobs:
 
   libmpv:
     needs: plan
-    if: needs.plan.outputs.linux == 'true'
+    if: needs.plan.outputs.linux == 'true' && !inputs.reuse_linux_libmpv
     uses: ./.github/workflows/linux-libmpv.yml
     with:
       runner: ubuntu-24.04
 
   linux-playback:
     needs: [plan, libmpv]
-    if: needs.plan.outputs.linux == 'true'
+    if: >-
+      !cancelled() && needs.plan.outputs.linux == 'true' &&
+      (inputs.reuse_linux_libmpv || needs.libmpv.result == 'success')
     runs-on: ${{ needs.plan.outputs.linux_runner }}
     timeout-minutes: 60
     steps:

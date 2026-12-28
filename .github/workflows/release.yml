@@ -343,6 +343,13 @@ jobs:
           path: outputs/mobile/build/libmpv
           key: ${{ steps.android-libmpv.outputs.cache-primary-key }}
 
+      - name: Cache Gradle dependencies
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: outputs/mobile/build/gradle/caches/modules-2
+          key: android-gradle-${{ hashFiles('apps/android/**/*.gradle', 'apps/android/gradle.properties', 'scripts/mobile/dev') }}
+          restore-keys: android-gradle-
+
       - name: Build unsigned Android and Android TV APKs
         run: |
           if [[ -n "$PREVIEW_VERSION" ]]; then
@@ -539,10 +546,9 @@ jobs:
           cache-bin: 'false'
           save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
 
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      - uses: ./.github/actions/use-linux-libmpv
         with:
-          name: linux-libmpv-${{ runner.arch }}
-          path: ${{ runner.temp }}/mpv/build
+          runtime: 'false'
 
       - name: Cache AppImage tools
         uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809
@@ -572,7 +578,7 @@ jobs:
 
       - name: Build Linux AppImage
         env:
-          MPV_DIR: ${{ runner.temp }}/mpv/build
+          MPV_DIR: ${{ runner.temp }}/mpv
           GILIGILI_SOURCE_CACHE: ${{ runner.temp }}/appimage-tools
         shell: bash
         run: |
@@ -1082,16 +1088,18 @@ jobs:
           retention-days: 7
 
   verify_full:
-    needs: plan
+    needs: [plan, libmpv_x64]
     if: >-
-      needs.plan.outputs.linux == 'true' ||
-      needs.plan.outputs.macos == 'true' ||
-      needs.plan.outputs.android == 'true' ||
-      needs.plan.outputs.ios == 'true' ||
-      needs.plan.outputs.tvos == 'true'
+      !cancelled() && needs.plan.result == 'success' &&
+      (needs.libmpv_x64.result == 'success' ||
+       needs.plan.outputs.macos == 'true' ||
+       needs.plan.outputs.android == 'true' ||
+       needs.plan.outputs.ios == 'true' ||
+       needs.plan.outputs.tvos == 'true')
     uses: ./.github/workflows/full-tests.yml
     with:
-      linux: ${{ needs.plan.outputs.linux == 'true' }}
+      reuse_linux_libmpv: ${{ needs.libmpv_x64.result == 'success' }}
+      linux: ${{ needs.libmpv_x64.result == 'success' }}
       macos: ${{ needs.plan.outputs.macos == 'true' }}
       mobile: ${{ needs.plan.outputs.android == 'true' || needs.plan.outputs.ios == 'true' || needs.plan.outputs.tvos == 'true' }}
       runner: ${{ inputs.runner || 'auto' }}
