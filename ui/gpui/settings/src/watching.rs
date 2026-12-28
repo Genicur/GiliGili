@@ -72,6 +72,16 @@ pub(super) fn matches_setting(card: Card, title: &str, query: &str) -> bool {
                         "sync",
                         "ms",
                     ])
+                || title == playback::ONLINE_VIEWERS
+                    && any(&[
+                        "在看人数",
+                        "正在看",
+                        "同时观看",
+                        "在线人数",
+                        "同时在线",
+                        "左上角",
+                        "角标",
+                    ])
         }
         Card::AutoSkip => title == segments::SPONSOR_BLOCK_TITLE && segments::matches(query),
         Card::Screenshot => screenshot::matches_setting(title, query),
@@ -285,6 +295,8 @@ mod tests {
             (Card::PlaybackBehavior, playback::AUDIO_DELAY_TITLE, "音频延迟"),
             (Card::PlaybackBehavior, playback::AUDIO_DELAY_TITLE, "回音壁"),
             (Card::PlaybackBehavior, playback::AUDIO_DELAY_TITLE, "audio delay"),
+            (Card::PlaybackBehavior, playback::ONLINE_VIEWERS, "在看人数"),
+            (Card::PlaybackBehavior, playback::ONLINE_VIEWERS, "正在看"),
             (Card::DanmakuDefaults, danmaku::STYLE, "自定义弹幕样式"),
             (Card::DanmakuDefaults, danmaku::SCROLL_SPEED, "滚动弹幕时长"),
             (Card::DanmakuDefaults, danmaku::SCROLL_SPEED, "倍速"),

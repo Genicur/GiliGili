@@ -253,6 +253,10 @@ impl DetailView {
     }
 
     pub fn sync_picture_preferences(&mut self, prefs: &MediaPrefs, cx: &mut Context<Self>) {
+        if self.media_prefs.show_online_viewers != prefs.show_online_viewers {
+            self.media_prefs.show_online_viewers = prefs.show_online_viewers;
+            cx.notify();
+        }
         if prefs.hdr == self.media_prefs.hdr
             && prefs.interpolation == self.media_prefs.interpolation
             && prefs.enhancement == self.media_prefs.enhancement

@@ -530,6 +530,35 @@ impl DetailView {
             )
     }
 
+    pub(super) fn viewer_overlay(&self, fullscreen: bool) -> Option<Div> {
+        let total = self.overlay_viewer_count()?;
+        let label = gpui_kit::SharedString::from(format!("{total} 人正在看"));
+        let header = if fullscreen {
+            player::FULLSCREEN_HEADER_HEIGHT
+        } else {
+            0.
+        };
+        Some(
+            div()
+                .absolute()
+                .top(ui::rem(header + 16.))
+                .left(ui::rem(16.))
+                .text_size(ui::rem(12.))
+                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                .font_features(ui::tabular_numbers())
+                .text_color(white().opacity(0.75))
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(1.))
+                        .left_0()
+                        .text_color(gpui_kit::black().opacity(0.45))
+                        .child(label.clone()),
+                )
+                .child(label),
+        )
+    }
+
     fn fullscreen_action_panel(&self, window: &Window, cx: &Context<Self>) -> Option<impl IntoElement> {
         let feedback = self.video_feedback();
         let relation = self
