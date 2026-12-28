@@ -160,7 +160,7 @@ fn tablet_workspace_handles_rail_hybrid_input_and_live_ime() -> Result<(), Strin
         .layout("id:live-input")?
         .ok_or("live input layout")?
         .bounds;
-    assert!(input.origin.y.0 + input.size.height.0 <= 380.);
+    assert!(input.origin.y.0 + input.size.height.0 <= 380. - 260.);
 
     ui.set_environment("hide tablet ime", |env| env.keyboard_height = px(0.))?;
     ui.set_viewport(Size {

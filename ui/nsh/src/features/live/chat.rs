@@ -1021,6 +1021,13 @@ impl Chat {
             }
         });
         let side = move || drawer || r.split();
+        let compact = move || {
+            let ctx = ctx.get();
+            let keyboard = keyboard_height().0;
+            keyboard > ctx.safe_area.bottom
+                && ctx.viewport.height.0 - ctx.safe_area.top - keyboard < 240.
+        };
+        let cover_stage = move || side() || compact();
         let body = if drawer {
             crate::kit::transition::sheet(ctx, crate::kit::sheet::SheetPresentation::RightDrawer)
         } else {
@@ -1030,7 +1037,7 @@ impl Chat {
             .absolute()
             .right(px(0.))
             .bottom(px(0.))
-            .top(move || px(if side() { 0. } else { r.stage_height() }))
+            .top(move || px(if cover_stage() { 0. } else { r.stage_height() }))
             .w(move || {
                 px(if drawer {
                     ctx.get().safe_width().min(380.)
@@ -1040,7 +1047,13 @@ impl Chat {
                     ctx.get().viewport.width.0
                 })
             })
-            .pt(move || px(if side() { ctx.get().safe_area.top } else { 0. }))
+            .pt(move || {
+                px(if cover_stage() {
+                    ctx.get().safe_area.top
+                } else {
+                    0.
+                })
+            })
             .pb(move || px(ctx.get().safe_area.bottom.max(keyboard_height().0)))
             .pr(move || px(ctx.get().safe_area.right))
             .bg(tokens::SURFACE)
@@ -1053,7 +1066,7 @@ impl Chat {
             })
             .border_color(tokens::hairline_strong)
             .child(dynamic(move || {
-                widgets::anchor_bar(style, self.header(r), send)
+                (!compact()).then(|| widgets::anchor_bar(style, self.header(r), send))
             }))
             .child(widgets::chat_panel(style, model, self.draft, send).map(
                 crate::kit::transition::changes(
