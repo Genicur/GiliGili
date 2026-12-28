@@ -424,6 +424,11 @@ impl Palette {
         )
     }
 
+    pub fn navigation_center(self) -> Rgba {
+        let [highlight, shadow, _] = self.mica_colors(self.navigation_fill());
+        highlight.blend(shadow.alpha(0.5))
+    }
+
     pub fn audio_material(self) -> Background {
         let [_, start, shade] = self.mica_colors(self.navigation_fill());
         let end = start.blend(shade);

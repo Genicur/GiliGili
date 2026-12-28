@@ -2690,7 +2690,7 @@ impl Render for MainView {
                     .children(mini_player),
             ))
             .children(bar)
-            .children(search_width.and_then(|width| self.search_layer(width, palette, cx)))
+            .children(search_width.and_then(|width| self.search_layer(width, palette, window, cx)))
             .children(self.gallery.clone())
             .children(self.lightbox.clone())
             .children(self.scale_hud(player_fullscreen, window, cx));
