@@ -83,9 +83,7 @@ impl DetailView {
                                 .items_center()
                                 .gap_1()
                                 .children(glyph.map(|name| {
-                                    Icon::empty()
-                                        .path(format!("iconoir/{name}.svg"))
-                                        .size(ui::rem(14.))
+                                    Icon::empty().path(format!("iconoir/{name}.svg")).size(ui::rem(14.))
                                 }))
                                 .child(div().child(label).when(!shown, |label| {
                                     label.text_color(rgb(palette.muted)).line_through()

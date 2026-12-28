@@ -118,11 +118,8 @@ impl Device {
         if self.serial.is_some() {
             return None;
         }
-        let usb = mobile::capture(
-            self.base_command().args(["-d", "get-state"]),
-            Duration::from_secs(3),
-            1024,
-        );
+        let usb =
+            mobile::capture(self.base_command().args(["-d", "get-state"]), Duration::from_secs(3), 1024);
         if usb.is_ok_and(|bytes| String::from_utf8_lossy(&bytes).trim() == "device") {
             let _ = self.resolved_serial.set(None);
             return None;
@@ -142,9 +139,7 @@ impl Device {
                 if state != "device" {
                     return None;
                 }
-                parts
-                    .any(|token| token == "model:PJE110")
-                    .then(|| serial.to_owned())
+                parts.any(|token| token == "model:PJE110").then(|| serial.to_owned())
             });
             let first = matches.next()?;
             matches.next().is_none().then_some(first)

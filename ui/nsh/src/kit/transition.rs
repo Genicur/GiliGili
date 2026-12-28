@@ -163,10 +163,9 @@ fn on_change<V: Element, T: PartialEq + 'static>(
                     } else {
                         125.
                     };
-                    let enter =
-                        MotionSpec::new(KeyframeTiming::new(ms).easing(Easing::EaseOut))
-                            .values(MotionChannel::Opacity, [0.88, 1.])
-                            .values(MotionChannel::TranslateX, [x, 0.]);
+                    let enter = MotionSpec::new(KeyframeTiming::new(ms).easing(Easing::EaseOut))
+                        .values(MotionChannel::Opacity, [0.88, 1.])
+                        .values(MotionChannel::TranslateX, [x, 0.]);
                     let _ = transition.play(enter);
                 }
             });

@@ -463,10 +463,7 @@ impl ScrollableTabs {
             )
             .child(when(
                 move || {
-                    !self.tinted
-                        && layout == ControlLayout::Tv
-                        && self.leading
-                        && is_selected()
+                    !self.tinted && layout == ControlLayout::Tv && self.leading && is_selected()
                 },
                 move || {
                     view()

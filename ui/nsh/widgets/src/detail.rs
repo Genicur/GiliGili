@@ -360,8 +360,10 @@ pub fn hold_to_triple(
         })
         .on_press_up(move || cancel_charge())
         .on_touch(move |e: &nsh_core::TouchEvent| {
-            if matches!(e.phase, nsh_core::TouchPhase::Cancel | nsh_core::TouchPhase::End)
-                || e.points.len() != 1
+            if matches!(
+                e.phase,
+                nsh_core::TouchPhase::Cancel | nsh_core::TouchPhase::End
+            ) || e.points.len() != 1
             {
                 cancel_charge();
             }
@@ -449,23 +451,19 @@ pub fn reaction(
         .role(AccessibilityRole::Button)
         .label(name)
         .accessibility_state(move || selection(selected()))
-        .child(
-            view()
-                .bind_scale(&scale)
-                .child(dynamic(move || {
-                    icon(
-                        button.glyph(selected()),
-                        if tablet { 18. } else { 22. },
-                        move || {
-                            if tablet && !selected() {
-                                tokens::INK.rgba()
-                            } else {
-                                tint()
-                            }
-                        },
-                    )
-                })),
-        )
+        .child(view().bind_scale(&scale).child(dynamic(move || {
+            icon(
+                button.glyph(selected()),
+                if tablet { 18. } else { 22. },
+                move || {
+                    if tablet && !selected() {
+                        tokens::INK.rgba()
+                    } else {
+                        tint()
+                    }
+                },
+            )
+        })))
         .child(
             text(caption)
                 .text_size(px(if tablet { 12. } else { 11. }))

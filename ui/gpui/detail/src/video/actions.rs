@@ -643,18 +643,22 @@ impl DetailView {
         Some(
             self.tool_button(
                 "video-dislike",
-                if disliked { "thumbs-down-solid" } else { "thumbs-down" },
+                if disliked {
+                    "thumbs-down-solid"
+                } else {
+                    "thumbs-down"
+                },
                 label,
                 disliked,
             )
-                .when(show_label, |button| button.label(label))
-                .disabled(busy)
-                .when(busy && !disliked, |button| button.text_color(cx.theme().secondary_foreground))
-                .toggled(disliked)
-                .on_click(cx.listener(|view, event, window, cx| {
-                    ui_kit::ui::player::input::focus_after_pointer(event, &view.focus, window, cx);
-                    view.run_video_change(Change::ToggleDislike, window, cx);
-                })),
+            .when(show_label, |button| button.label(label))
+            .disabled(busy)
+            .when(busy && !disliked, |button| button.text_color(cx.theme().secondary_foreground))
+            .toggled(disliked)
+            .on_click(cx.listener(|view, event, window, cx| {
+                ui_kit::ui::player::input::focus_after_pointer(event, &view.focus, window, cx);
+                view.run_video_change(Change::ToggleDislike, window, cx);
+            })),
         )
     }
 

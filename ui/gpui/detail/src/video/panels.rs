@@ -588,7 +588,11 @@ impl DetailView {
                     menu = menu.item(
                         PopupMenuItem::new(label)
                             .icon(video_icon(
-                                if disliked { "thumbs-down-solid" } else { "thumbs-down" },
+                                if disliked {
+                                    "thumbs-down-solid"
+                                } else {
+                                    "thumbs-down"
+                                },
                                 14.,
                             ))
                             .disabled(view.video_busy())

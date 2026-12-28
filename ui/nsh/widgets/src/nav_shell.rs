@@ -215,11 +215,13 @@ pub fn destinations<T: Copy + 'static>(
                                                 }),
                                         )
                                         .into_element(),
-                                    None => if active() {
-                                        crate::icons::icon_bold(glyph, 23., tint).into_element()
-                                    } else {
-                                        icon(glyph, 23., tint).into_element()
-                                    },
+                                    None => {
+                                        if active() {
+                                            crate::icons::icon_bold(glyph, 23., tint).into_element()
+                                        } else {
+                                            icon(glyph, 23., tint).into_element()
+                                        }
+                                    }
                                 })
                                 .into_element()
                             }

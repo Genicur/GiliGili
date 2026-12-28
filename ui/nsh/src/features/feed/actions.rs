@@ -320,7 +320,10 @@ impl Menu {
             } else {
                 "加入稍后再看"
             };
-            (action, Choice::new(title, detail, false).icon(icons::WATCH_LATER))
+            (
+                action,
+                Choice::new(title, detail, false).icon(icons::WATCH_LATER),
+            )
         });
         let favorite_entry = self.later.get().and_then(|action| match action {
             Action::Later(uid) | Action::RemoveLater(uid) => Some((

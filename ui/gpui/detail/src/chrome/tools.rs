@@ -512,7 +512,11 @@ impl DetailView {
                     self.menu_row(
                         ui::button("overflow-danmaku-toggle", self.danmaku_toggle_label(), false)
                             .on_click(cx.listener(|view, _, _, cx| view.toggle_danmaku(cx))),
-                        if self.danmaku_enabled() { "danmaku-on" } else { "danmaku-off" },
+                        if self.danmaku_enabled() {
+                            "danmaku-on"
+                        } else {
+                            "danmaku-off"
+                        },
                         Some(Shortcut::Danmaku),
                         cx,
                     ),
@@ -699,16 +703,16 @@ impl DetailView {
                         .children(dislike.map(|button| {
                             row(
                                 button,
-                                if disliked { "thumbs-down-solid" } else { "thumbs-down" },
+                                if disliked {
+                                    "thumbs-down-solid"
+                                } else {
+                                    "thumbs-down"
+                                },
                                 None,
                             )
                         }))
                         .children(subscription.map(|button| {
-                            row(
-                                button,
-                                if subscribed { "bookmark-solid" } else { "bookmark" },
-                                None,
-                            )
+                            row(button, if subscribed { "bookmark-solid" } else { "bookmark" }, None)
                         }))
                 }))
             })

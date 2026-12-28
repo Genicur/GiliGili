@@ -126,7 +126,10 @@ impl AppStateGuard {
         device.stop()?;
         let use_root = device.is_ace3() && has_su(device);
         if !use_root {
-            ensure!(has_run_as(device), "设备缺少 su 且当前安装包不可使用 run-as，无法注入离线缓存");
+            ensure!(
+                has_run_as(device),
+                "设备缺少 su 且当前安装包不可使用 run-as，无法注入离线缓存"
+            );
         }
         device.push(db_path, REMOTE_DB)?;
         device.push(images_tar, REMOTE_TAR)?;
@@ -167,10 +170,7 @@ impl AppStateGuard {
             guard.restore();
             return Err(err).context("注入离线首页数据失败");
         }
-        let _ = device.shell_script(
-            &format!("rm -f {REMOTE_DB} {REMOTE_TAR}"),
-            Duration::from_secs(10),
-        );
+        let _ = device.shell_script(&format!("rm -f {REMOTE_DB} {REMOTE_TAR}"), Duration::from_secs(10));
         Ok(guard)
     }
 
@@ -499,9 +499,7 @@ fn ensure_images_tar(cards: usize) -> Result<PathBuf> {
 }
 
 fn now_epoch_ns() -> i64 {
-    let dur = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default();
+    let dur = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
     i64::try_from(dur.as_nanos()).unwrap_or(i64::MAX)
 }
 
@@ -520,19 +518,12 @@ impl ProcClock {
         ])?;
         let (at, stat) = raw.split_once('\n').context("无法读取进程 CPU 计数")?;
         let (ticks, start) = parse::parse_proc(stat).context("解析 /proc/pid/stat 失败")?;
-        Ok(Self {
-            uptime: at.trim().parse()?,
-            ticks,
-            start,
-        })
+        Ok(Self { uptime: at.trim().parse()?, ticks, start })
     }
 
     fn cpu_percent(self, next: Self, hz: u64) -> Result<f64> {
         ensure!(
-            self.start == next.start
-                && self.ticks <= next.ticks
-                && self.uptime < next.uptime
-                && hz > 0,
+            self.start == next.start && self.ticks <= next.ticks && self.uptime < next.uptime && hz > 0,
             "采样期间进程或时钟发生变化"
         );
         Ok((next.ticks - self.ticks) as f64 * 100.0 / hz as f64 / (next.uptime - self.uptime))
@@ -557,14 +548,7 @@ fn swipe(device: &Device, x1: u32, y1: u32, x2: u32, y2: u32, ms: u32) -> Result
         ms.to_string(),
     ];
     device.capture(&[
-        "shell",
-        "input",
-        "swipe",
-        &args[0],
-        &args[1],
-        &args[2],
-        &args[3],
-        &args[4],
+        "shell", "input", "swipe", &args[0], &args[1], &args[2], &args[3], &args[4],
     ])?;
     Ok(())
 }
@@ -611,8 +595,9 @@ fn run_scroll_metrics_phase(
         true,
     );
 
-    let initial_pss = parse::parse_memory(&device.read(&["shell", "dumpsys", "meminfo", "--local", PACKAGE]))
-        ["pss_kib"]
+    let initial_pss = parse::parse_memory(
+        &device.read(&["shell", "dumpsys", "meminfo", "--local", PACKAGE]),
+    )["pss_kib"]
         .as_u64()
         .context("缺少初始内存样本")?;
 
@@ -699,9 +684,7 @@ fn run_scroll_metrics_phase(
 
     let clock_end = ProcClock::read(device, pid);
     stop.store(true, Ordering::Release);
-    let summary = sampler
-        .join()
-        .map_err(|_| anyhow::anyhow!("采样线程异常退出"))?;
+    let summary = sampler.join().map_err(|_| anyhow::anyhow!("采样线程异常退出"))?;
     gesture_result?;
     guard_foreground(device, pid)?;
 
@@ -758,7 +741,15 @@ fn decode_video_frames(path: &Path, width: u32, height: u32) -> Result<(Vec<f64>
     let decode = Command::new("ffmpeg")
         .args(["-v", "error", "-i"])
         .arg(path)
-        .args(["-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"])
+        .args([
+            "-fps_mode",
+            "passthrough",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+            "pipe:1",
+        ])
         .output()
         .context("调用 ffmpeg 解码录屏失败")?;
     ensure!(
@@ -895,9 +886,7 @@ fn analyze_fling_clip(
             let (r, g, b) = (frame[idx], frame[idx + 1], frame[idx + 2]);
             let (fr, fg, fb) = (final_frame[idx], final_frame[idx + 1], final_frame[idx + 2]);
             let chroma = r.max(g).max(b) - r.min(g).min(b);
-            let dist = u16::from(r.abs_diff(fr))
-                + u16::from(g.abs_diff(fg))
-                + u16::from(b.abs_diff(fb));
+            let dist = u16::from(r.abs_diff(fr)) + u16::from(g.abs_diff(fg)) + u16::from(b.abs_diff(fb));
             if chroma >= 35 && dist <= 30 {
                 matched += 1;
             }
@@ -1018,15 +1007,7 @@ fn run_settle_probe_phase(
     ];
     let mut observations = Vec::with_capacity(flings.len());
     for (kind, y1, y2) in flings {
-        observations.push(record_single_fling(
-            device,
-            pid,
-            (rec_w, rec_h),
-            x,
-            y1,
-            y2,
-            kind,
-        )?);
+        observations.push(record_single_fling(device, pid, (rec_w, rec_h), x, y1, y2, kind)?);
     }
     let median_ms = crate::metrics::median(observations.iter().map(|o| o.settle_image_ms))
         .context("无法计算停稳出图耗时中位数")?;
@@ -1038,9 +1019,7 @@ fn round4(v: f64) -> f64 {
 }
 
 fn summarize_rounds(rounds: &[RoundReport]) -> Result<CoreMetrics> {
-    let pick = |f: fn(&CoreMetrics) -> f64| {
-        crate::metrics::median(rounds.iter().map(|r| f(&r.metrics)))
-    };
+    let pick = |f: fn(&CoreMetrics) -> f64| crate::metrics::median(rounds.iter().map(|r| f(&r.metrics)));
     Ok(CoreMetrics {
         cpu_percent: round4(pick(|m| m.cpu_percent).context("缺少 CPU 样本")?),
         frame_p95_ms: round4(pick(|m| m.frame_p95_ms).context("缺少帧耗时样本")?),
@@ -1066,10 +1045,7 @@ fn format_delta(base: f64, now: f64, pp: bool) -> String {
     )
 }
 
-fn render_comparison_markdown(
-    baseline: &HomeScrollReport,
-    candidate: &HomeScrollReport,
-) -> String {
+fn render_comparison_markdown(baseline: &HomeScrollReport, candidate: &HomeScrollReport) -> String {
     let rows = [
         (
             "处理器占用",
@@ -1156,9 +1132,7 @@ pub(super) fn run(options: Options) -> Result<()> {
     let info = Info::read(&device)?;
     let hz = device.tick_hz().context("无法读取设备 CLK_TCK")?;
     let (width, height) = parse_wm_size(&device.capture(&["shell", "wm", "size"])?)?;
-    let refresh_hz = device.refresh()["hz"]
-        .as_f64()
-        .map(|hz| (hz * 10.0).round() / 10.0);
+    let refresh_hz = device.refresh()["hz"].as_f64().map(|hz| (hz * 10.0).round() / 10.0);
     let profile = match options.profile {
         Some(custom) => custom,
         None => {

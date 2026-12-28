@@ -600,10 +600,7 @@ impl Player {
                     hud_switch(
                         ctx,
                         move || {
-                            HudAction::new(
-                                if enabled() { DANMAKU_ON } else { DANMAKU_OFF },
-                                "弹幕",
-                            )
+                            HudAction::new(if enabled() { DANMAKU_ON } else { DANMAKU_OFF }, "弹幕")
                         },
                         move || self.hud_focused(Tool::Danmaku),
                         enabled,

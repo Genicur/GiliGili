@@ -215,8 +215,7 @@ impl Player {
                                 })
                             })
                         };
-                        tile
-                            .flex_1()
+                        tile.flex_1()
                             .h(px(28.))
                             .bg(move || {
                                 if active() {

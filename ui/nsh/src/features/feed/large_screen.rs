@@ -117,9 +117,8 @@ impl Browser {
                                                         directory,
                                                         posts,
                                                         header,
-                                                    } => self.grid_with_header(
-                                                        directory, posts, header,
-                                                    ),
+                                                    } => self
+                                                        .grid_with_header(directory, posts, header),
                                                 })
                                             }),
                                         )
