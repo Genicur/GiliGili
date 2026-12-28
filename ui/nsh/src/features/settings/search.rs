@@ -70,6 +70,7 @@ impl Hit {
             Setting::DragCaptions => "拖拽字幕 字幕位置",
             Setting::ProgressStyle => "底部进度条 细线 隐藏",
             Setting::EnterFullscreen => "默认全屏 自动全屏",
+            Setting::Comment(Control::Duration) => "滚动弹幕时长 倍速 秒",
             Setting::VodDuration | Setting::LiveDuration => "预读时间 网络卡顿",
             Setting::VodSize | Setting::LiveSize => "缓冲区 内存",
             Setting::ResetBuffers => "恢复默认 重置 缓冲",

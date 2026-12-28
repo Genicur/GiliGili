@@ -1188,7 +1188,7 @@ fn comment_setting(control: Control) -> (&'static str, &'static str) {
         Control::Opacity => ("settings-dm-opacity", ""),
         Control::Area => ("settings-dm-area", ""),
         Control::Subjects => ("settings-dm-subjects", "下载在线遮罩会额外消耗流量。"),
-        Control::Duration => ("settings-dm-duration", ""),
+        Control::Duration => ("settings-dm-duration", "默认 1× 为 7 秒滚过屏幕。"),
         Control::FixedDuration => ("settings-dm-fixed-duration", ""),
         Control::FixedSpeed => ("settings-dm-speed", "长弹幕会停留更久。"),
         Control::Merge => (
