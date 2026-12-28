@@ -167,6 +167,8 @@ jobs:
     if: needs.scope.outputs.linux == 'true'
     runs-on: ${{ needs.scope.outputs.linux_runner }}
     timeout-minutes: 30
+    env:
+      GILIGILI_TEST_STOCK_LIBMPV: '1'
     steps:
       - *checkout
       - &install-rust
@@ -212,6 +214,8 @@ jobs:
     if: needs.scope.outputs.macos == 'true'
     runs-on: ${{ needs.scope.outputs.macos_runner }}
     timeout-minutes: 30
+    env:
+      GILIGILI_TEST_STOCK_LIBMPV: '1'
     steps:
       - *checkout
       - name: Test tvOS media handling
