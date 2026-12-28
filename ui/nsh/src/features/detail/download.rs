@@ -101,7 +101,6 @@ fn step(
 enum Dialog {
     Choices(Field),
     Find,
-    Confirm,
 }
 
 #[derive(Clone, Copy)]
@@ -420,8 +419,7 @@ impl Panel {
                     self.reveal_current();
                 }
             }
-            Dialog::Confirm if index == 1 => self.commit(),
-            _ => {}
+            Dialog::Find => {}
         }
     }
 
@@ -444,24 +442,7 @@ impl Panel {
                 .set(format!("每批最多下载 {MAX_BATCH} 集，请减少选择"));
             return;
         }
-        let quality = self
-            .read(|s| {
-                if s.audio_only() {
-                    format!("仅音频 · {}", s.label(Field::Audio))
-                } else {
-                    s.label(Field::Quality).to_owned()
-                }
-            })
-            .unwrap_or_default();
-        self.picker.set(
-            format!("下载 {count} 集 · {quality}"),
-            vec![
-                Choice::new("取消", "", false),
-                Choice::new("确认下载", "退到后台会暂停", false),
-            ],
-            Some(0),
-        );
-        self.dialog.set(Some(Dialog::Confirm));
+        self.commit();
     }
 
     fn commit(self) {
@@ -681,7 +662,7 @@ impl Panel {
             .child(dynamic(move || {
                 self.dialog.get().map(|dialog| match dialog {
                     Dialog::Find => self.find(),
-                    _ => self
+                    Dialog::Choices(_) => self
                         .picker
                         .view(move || self.back(), move |i| self.choose(dialog, i)),
                 })

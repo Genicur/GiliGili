@@ -73,6 +73,8 @@ impl SheetCache {
 pub(super) struct Guide {
     started: Stored<bool>,
     chapters: Signal<Option<Result<Arc<[Chapter]>, ()>>>,
+    heat_data: Stored<Option<Heatmap>>,
+    heat_duration_ms: Stored<u64>,
     heat: Signal<Option<ImageSrc>>,
     board: Stored<Option<Storyboard>>,
     load_chapters: Task,
@@ -93,6 +95,8 @@ impl Guide {
         Self {
             started: stored(false),
             chapters: signal(None),
+            heat_data: stored(None),
+            heat_duration_ms: stored(0),
             heat: signal(None),
             board: stored(None),
             load_chapters: Task::new(),
@@ -120,6 +124,8 @@ impl Guide {
         self.discard.cancel();
         self.started.replace(false);
         self.chapters.set(None);
+        self.heat_data.replace(None);
+        self.heat_duration_ms.replace(0);
         self.heat.set(None);
         self.board.replace(None);
         self.gesture.replace(ActiveGesture::Idle {
@@ -128,6 +134,22 @@ impl Guide {
         self.pinch_by_touch.replace(false);
         self.scrub_chapter.replace(None);
         self.drop_sheet();
+    }
+
+    pub(super) fn sync_heat(self, duration_ms: u64) {
+        if duration_ms == 0 {
+            return;
+        }
+        if self.heat_duration_ms.get() == duration_ms && self.heat.with_untracked(Option::is_some) {
+            return;
+        }
+        let markup = self
+            .heat_data
+            .with(|heat| heat.as_ref().and_then(|heat| graph(heat, duration_ms)));
+        if let Some(markup) = markup {
+            self.heat_duration_ms.replace(duration_ms);
+            self.heat.set(Some(ImageSrc::svg_markup(&markup)));
+        }
     }
 
     fn drop_sheet(self) {
@@ -201,15 +223,14 @@ impl Player {
             return;
         }
         let heat = index.clone();
-        let duration = self.duration_ms_untracked();
         self.shell.load(
             guide.load_heat,
             Priority::Background,
-            move |app| Ok(heat.heat(app)?.and_then(|heat| graph(&heat, duration))),
+            move |app| heat.heat(app),
             move |result| {
-                if let Ok(Some(markup)) = result {
-                    guide.heat.set(Some(ImageSrc::svg_markup(&markup)));
-                }
+                guide.heat_data.replace(result.ok().flatten());
+                guide.heat_duration_ms.replace(0);
+                self.sync_heat(self.duration_ms_untracked());
             },
         );
         self.shell.load(
@@ -586,7 +607,12 @@ impl Player {
             });
             if let ActiveGesture::Vertical { vertical, .. } = gesture {
                 match vertical {
-                    Some(Vertical::Level(_)) => self.levels.finish_touch(),
+                    Some(Vertical::Level(level)) => {
+                        if level.channel() == crate::features::output::Channel::Volume {
+                            self.levels.commit_volume();
+                        }
+                        self.levels.finish_touch();
+                    }
                     Some(Vertical::Caption(_)) => self.finish_caption_drag(),
                     None => {}
                 }
@@ -703,10 +729,14 @@ impl Player {
             ))
     }
 
+    pub(super) fn sync_heat(self, duration_ms: u64) {
+        self.guide.sync_heat(duration_ms);
+    }
+
     pub(super) fn heat_strip(self, offset: f32) -> impl IntoElement {
         dynamic(move || {
             self.guide.heat.get().map(|picture| {
-                timeline::heat_strip(picture, offset, if self.shell.tv { 19. } else { 15. })
+                timeline::heat_strip(picture, offset, if self.shell.tv { 22. } else { 18. })
             })
         })
     }
@@ -1080,6 +1110,45 @@ mod tests {
         let graph = graph(&heat, 5_000_000).unwrap();
         assert_eq!(graph.matches('L').count(), 251);
         assert!(graph.contains("L250 1L") && graph.len() < 4096);
+        assert!(graph.contains("stroke="));
+    }
+
+    #[test]
+    fn guide_rebuilds_heat_strip_when_duration_arrives_later() -> Result<(), String> {
+        use nsh_core::platform::Os;
+        use nsh_engine::EngineConfig;
+        use nsh_testing::{Headless, windowed_root};
+
+        #[component]
+        fn HeatSyncFixture() -> impl IntoElement {
+            let guide = Guide::new();
+            let heat = Heatmap::normalize(1., vec![1., 4., 2.]).unwrap().unwrap();
+            guide.heat_data.replace(Some(heat));
+            guide.sync_heat(0);
+            view()
+                .size_full()
+                .child(
+                    view()
+                        .size(px(44.))
+                        .test_id("set-duration")
+                        .on_press(move || guide.sync_heat(3000)),
+                )
+                .child(dynamic(move || {
+                    guide
+                        .heat
+                        .get()
+                        .map(|pic| timeline::heat_strip(pic, 9., 18.))
+                }))
+        }
+
+        let mut config = EngineConfig::new(windowed_root::<HeatSyncFixture>());
+        config.environment.os = Os::Android;
+        let mut ui = Headless::start(config).map_err(|e| e.to_string())?;
+        ui.first_render()?;
+        assert!(ui.screen().id("id:player-heat-strip").is_err());
+        ui.press("id:set-duration")?;
+        ui.wait_for("id:player-heat-strip")?;
+        Ok(())
     }
 
     #[test]

@@ -164,8 +164,8 @@ impl Player {
             sleep_menu: sleep_timer::Menu::new(shell, !detail.get().video.interactive),
             time: time::Tools::new(),
             levels: crate::features::output::Levels::new(
+                shell,
                 options.map_or(prefs.muted, |s| s.muted),
-                options.map(|s| s.volume),
                 options.and_then(|s| s.light),
             ),
             credits: credits::Credits::new(prefs.segments()),
@@ -226,6 +226,7 @@ impl Player {
         });
         effect(move || {
             if lifecycle() == Lifecycle::Background || p.shell.in_pip.get() {
+                p.levels.flush_volume();
                 p.on_start.with(|start| start.cancel());
                 p.end_sample();
                 p.credits.release();
@@ -320,6 +321,22 @@ impl Player {
                     }
                 ) {
                     self.time.close();
+                }
+                if !matches!(next, PlayerSurface::Menu { .. }) {
+                    self.triggers.pin();
+                }
+            }
+            PlayerSurface::Menu {
+                kind: Menu::Sound, ..
+            } => {
+                if !matches!(
+                    next,
+                    PlayerSurface::Menu {
+                        kind: Menu::Sound,
+                        ..
+                    }
+                ) {
+                    self.levels.flush_volume();
                 }
                 if !matches!(next, PlayerSurface::Menu { .. }) {
                     self.triggers.pin();
@@ -765,6 +782,10 @@ impl Player {
     }
 
     pub(super) fn status(self, event: &NativeEvent) {
+        if event.name.as_ref() == "systemBrightness" {
+            self.levels.follow_system_light();
+            return;
+        }
         if event.name.as_ref() == "captionBounds" {
             self.caption_rect(&event.data);
             return;
@@ -993,7 +1014,7 @@ impl Player {
         }
         if ready && !had_output && self.resume_notice.get_untracked().is_some() {
             self.notice_timer.start(async move {
-                timer(Duration::from_secs(5)).await;
+                timer(Duration::from_millis(3500)).await;
                 self.resume_notice.set(None);
             });
         }
@@ -1036,6 +1057,7 @@ impl Player {
             && self
                 .on_start
                 .with(|start| start.take_on_start(&next.playback_phase()));
+        let duration_ms = next.duration_ms;
         self.session.set(SessionState::Active {
             session_id: active_id,
             clip,
@@ -1043,6 +1065,9 @@ impl Player {
             native: next,
             pending_seek: next_pending_seek,
         });
+        if !released && duration_ms > 0 {
+            self.sync_heat(duration_ms);
+        }
         if fullscreen && self.can_auto_fullscreen() {
             self.set_full(true);
         }
@@ -1211,7 +1236,7 @@ impl Player {
         self.levels.clear();
         self.hint.set(Some(s.into()));
         self.clear_hint.start(async move {
-            timer(Duration::from_secs(2)).await;
+            timer(Duration::from_millis(1300)).await;
             self.hint.set(None);
         });
     }
@@ -1548,7 +1573,6 @@ impl Player {
             story: self.story.bookmark(),
             position: Duration::from_millis(position),
             muted: self.levels.muted.get_untracked(),
-            volume: self.levels.volume.get_untracked(),
             light: self.levels.light.get_untracked(),
             speed: self.speed.get_untracked(),
             picture: self.picture.get_untracked(),
@@ -1564,6 +1588,7 @@ impl Player {
     }
 
     pub fn leave(self) {
+        self.levels.flush_volume();
         self.flush_audio_delay();
         self.request.cancel();
         self.translation_task.cancel();
@@ -1644,6 +1669,7 @@ impl Player {
             pip: self.shell.pip,
             rotate: self.shell.can_rotate.get_untracked(),
             full,
+            floating_player_only: policy.floating_player_only(),
             has_next: self.shell.family == UiFamily::LargeScreen && self.can_step(true),
             wide: stage_w >= if policy.is_tv() { 920. } else { 740. },
             has_captions: self.captions_available(),
@@ -2276,11 +2302,13 @@ impl Player {
             Tool::Danmaku => {
                 self.danmaku.update(|d| d.toggle());
                 self.comments_changed();
-                self.message(if self.danmaku.get_untracked().enabled() {
-                    "弹幕已开启"
-                } else {
-                    "弹幕已关闭"
-                });
+                if !self.chrome.is_visible_untracked() {
+                    self.message(if self.danmaku.get_untracked().enabled() {
+                        "弹幕已开启"
+                    } else {
+                        "弹幕已关闭"
+                    });
+                }
             }
             Tool::Subtitles => self.subtitle_menu(),
             Tool::Video => self.show_menu(Menu::Video),
@@ -2295,21 +2323,8 @@ impl Player {
             Tool::Rotate => {}
             Tool::OrientationLock if self.is_fullscreen_untracked() && !self.audio_only() => {
                 self.reveal();
-                self.shell.toggle_orientation_lock(
-                    move |locked| {
-                        let msg = if locked {
-                            if self.shell.policy_untracked().is_landscape() {
-                                "已锁定横屏"
-                            } else {
-                                "已锁定竖屏"
-                            }
-                        } else {
-                            "已解除方向锁定"
-                        };
-                        self.message(msg);
-                    },
-                    move || self.message("当前窗口无法锁定方向"),
-                );
+                self.shell
+                    .toggle_orientation_lock(|_| {}, move || self.message("当前窗口无法锁定方向"));
             }
             Tool::OrientationLock => {}
             Tool::Lock => self.set_locked(!self.is_locked_untracked()),

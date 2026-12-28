@@ -8,6 +8,7 @@ import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.ComponentCallbacks2;
 import android.content.res.Configuration;
+import android.database.ContentObserver;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Rect;
@@ -18,6 +19,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.MediaStore;
+import android.provider.Settings;
 import android.view.PixelCopy;
 import android.view.SurfaceView;
 import android.view.TextureView;
@@ -227,6 +229,8 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
     private final DisplayMatch displayMatch = new DisplayMatch();
     private int requestedLight;
     private int systemLight;
+    private WindowLight.Snapshot observedLight;
+    private ContentObserver lightObserver;
     private boolean lightScheduled;
     private long lightQuery;
     private final Runnable applyLight = this::updateLight;
@@ -265,10 +269,12 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
         stage.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
             @Override public void onViewAttachedToWindow(View view) {
                 attached = true;
+                registerLightObserver();
                 open();
             }
             @Override public void onViewDetachedFromWindow(View view) {
                 attached = false;
+                unregisterLightObserver();
                 release();
             }
         });
@@ -806,20 +812,68 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
         else light.restore();
     }
 
+    private void registerLightObserver() {
+        if (lightObserver != null || destroyed() || HostDevice.isTelevision(context)) return;
+        ContentObserver observer = new ContentObserver(handler) {
+            @Override public void onChange(boolean selfChange) {
+                querySystemLight();
+            }
+        };
+        try {
+            ContentResolver resolver = application.getContentResolver();
+            Uri brightnessUri = Settings.System.getUriFor(Settings.System.SCREEN_BRIGHTNESS);
+            Uri modeUri = Settings.System.getUriFor(Settings.System.SCREEN_BRIGHTNESS_MODE);
+            if (brightnessUri != null) resolver.registerContentObserver(brightnessUri, false, observer);
+            if (modeUri != null) resolver.registerContentObserver(modeUri, false, observer);
+            if (brightnessUri != null || modeUri != null) lightObserver = observer;
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    private void unregisterLightObserver() {
+        if (lightObserver == null) return;
+        ContentObserver observer = lightObserver;
+        lightObserver = null;
+        try {
+            application.getContentResolver().unregisterContentObserver(observer);
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    private void querySystemLight() {
+        if (destroyed() || HostDevice.isTelevision(context)) return;
+        long query = ++lightQuery;
+        WindowLight.readState(application, snapshot -> {
+            if (query != lightQuery || destroyed()) return;
+            boolean changed = snapshot.changedFrom(observedLight);
+            if (snapshot.valid()) observedLight = snapshot;
+            boolean percentChanged = snapshot.percent() > 0 && systemLight != snapshot.percent();
+            if (percentChanged) systemLight = snapshot.percent();
+            if (changed) {
+                boolean hadOverride = requestedLight > 0;
+                requestedLight = 0;
+                if (lightScheduled) {
+                    stage.removeCallbacks(applyLight);
+                    lightScheduled = false;
+                }
+                light.restore();
+                if (hadOverride) {
+                    events.emit("systemBrightness",
+                            systemLight > 0 ? Map.of("level", systemLight) : Map.of());
+                }
+            }
+            if (changed || (percentChanged && hasDisplayControl())) emit();
+        });
+    }
+
     private void refreshLight() {
         if (!hasDisplayControl()) { releaseLight(); return; }
         if (lightScheduled) stage.removeCallbacks(applyLight);
         updateLight();
-        long query = ++lightQuery;
-        WindowLight.read(application, level -> {
-            if (query != lightQuery || !hasDisplayControl() || systemLight == level) return;
-            systemLight = level;
-            emit();
-        });
+        querySystemLight();
     }
 
     private void releaseLight() {
-        ++lightQuery;
         if (lightScheduled) stage.removeCallbacks(applyLight);
         lightScheduled = false;
         light.restore();
@@ -1400,6 +1454,8 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
 
     @Override public void destroy() {
         if (destroyed()) return;
+        ++lightQuery;
+        unregisterLightObserver();
         pipGeometryListener = null;
         output.onDirectSurfaceReady(null);
         release(false, true);

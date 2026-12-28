@@ -975,6 +975,7 @@ struct Toolbar {
     pip: bool,
     rotate: bool,
     full: bool,
+    floating_player_only: bool,
     has_next: bool,
     wide: bool,
     has_captions: bool,
@@ -995,7 +996,9 @@ impl Toolbar {
         }
         match tool {
             Tool::Play | Tool::More => true,
-            Tool::Fullscreen => !self.tv && !self.audio_only,
+            Tool::Fullscreen => {
+                !self.tv && !self.audio_only && (!self.floating_player_only || self.full)
+            }
             Tool::Next => self.has_next && !self.phone && !self.compact,
             Tool::DanmakuList => {
                 !self.tv
@@ -1090,7 +1093,6 @@ pub(super) struct Checkpoint {
     story: story::Bookmark,
     position: Duration,
     muted: bool,
-    volume: media_core::playback::Volume,
     light: Option<u8>,
     speed: f64,
     picture: Picture,
@@ -1853,6 +1855,34 @@ mod tests {
         assert!(!phone.visible(Tool::Statistics));
         assert!(!phone.visible(Tool::Timer));
         assert!(!phone.visible(Tool::Lock));
+    }
+
+    #[test]
+    fn floating_player_only_toolbar_hides_enter_fullscreen_until_fullscreen_active() {
+        let normal = Toolbar {
+            phone: true,
+            full: false,
+            floating_player_only: false,
+            ..Toolbar::default()
+        };
+        assert!(normal.visible(Tool::Fullscreen));
+
+        let floating = Toolbar {
+            phone: true,
+            full: false,
+            floating_player_only: true,
+            ..Toolbar::default()
+        };
+        assert!(!floating.visible(Tool::Fullscreen));
+        assert_eq!(floating.step(Some(Tool::More), true), None);
+
+        let floating_full = Toolbar {
+            phone: true,
+            full: true,
+            floating_player_only: true,
+            ..Toolbar::default()
+        };
+        assert!(floating_full.visible(Tool::Fullscreen));
     }
 
     #[test]

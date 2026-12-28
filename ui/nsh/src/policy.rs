@@ -229,6 +229,7 @@ pub struct UiContext {
     pub safe_area: Inset,
     pub smallest_width_dp: Option<f32>,
     pub sidebars: SidebarWidths,
+    pub multi_window: bool,
 }
 
 impl ui_nsh_widgets::tokens::ControlContext for UiContext {
@@ -306,7 +307,13 @@ impl UiContext {
             safe_area,
             smallest_width_dp: sw,
             sidebars: Default::default(),
+            multi_window: false,
         }
+    }
+
+    pub const fn with_multi_window(mut self, multi_window: bool) -> Self {
+        self.multi_window = multi_window;
+        self
     }
 
     // ---- Core identity & input queries ----
@@ -642,14 +649,31 @@ impl UiContext {
         self.is_tv()
     }
 
+    pub fn floating_player_only(&self) -> bool {
+        if !self.multi_window || self.is_tv() || self.detail_two_pane() {
+            return false;
+        }
+        let w = self.safe_width();
+        let h = self.safe_height();
+        if h >= 480. {
+            return false;
+        }
+        let video_h = w / media_core::playback::ASPECT_RATIO;
+        w >= h || h - video_h < 180.
+    }
+
     /// On Phone with rotation available, entering fullscreen on a landscape video (`aspect >= 1.15`)
     /// automatically requests landscape orientation while keeping portrait videos upright.
     pub fn auto_landscape_fullscreen(&self, can_rotate: bool, source_aspect: f32) -> bool {
-        self.is_phone() && can_rotate && source_aspect.is_finite() && source_aspect >= 1.15
+        self.is_phone()
+            && !self.multi_window
+            && can_rotate
+            && source_aspect.is_finite()
+            && source_aspect >= 1.15
     }
 
     pub const fn supports_orientation_controls(&self, can_rotate: bool) -> bool {
-        !self.is_tv() && can_rotate
+        !self.is_tv() && !self.multi_window && can_rotate
     }
 
     /// Whether the inline/fullscreen HUD has room for +/-15s skip buttons.
@@ -1202,5 +1226,102 @@ mod tests {
 
         assert!(!tv.supports_orientation_controls(true));
         assert!(!tv.auto_landscape_fullscreen(true, 16. / 9.));
+    }
+
+    #[test]
+    fn floating_player_only_policy_across_multi_window_shapes() {
+        let phone = |w, h, safe, multi| {
+            ctx(
+                DeviceKind::Handheld,
+                InputMode::Touch,
+                w,
+                h,
+                safe,
+                Some(390.),
+            )
+            .with_multi_window(multi)
+        };
+        let tablet = |w, h, multi| {
+            ctx(
+                DeviceKind::Handheld,
+                InputMode::Touch,
+                w,
+                h,
+                Inset::ZERO,
+                Some(800.),
+            )
+            .with_multi_window(multi)
+        };
+
+        assert!(!phone(390., 844., Inset::ZERO, false).floating_player_only());
+        assert!(!phone(915., 412., Inset::ZERO, false).floating_player_only());
+        assert!(!phone(360., 203., Inset::ZERO, false).floating_player_only());
+
+        for (w, h) in [
+            (320., 180.),
+            (360., 203.),
+            (360., 240.),
+            (360., 270.),
+            (300., 300.),
+            (360., 360.),
+            (320., 340.),
+            (412., 300.),
+            (640., 360.),
+        ] {
+            assert!(
+                phone(w, h, Inset::ZERO, true).floating_player_only(),
+                "expected floating_player_only for phone {w}x{h}"
+            );
+        }
+
+        for (w, h) in [
+            (280., 520.),
+            (300., 560.),
+            (320., 460.),
+            (390., 420.),
+            (412., 440.),
+        ] {
+            assert!(
+                !phone(w, h, Inset::ZERO, true).floating_player_only(),
+                "expected detail visible for tall/split phone {w}x{h}"
+            );
+        }
+
+        assert!(phone(360., 240., Inset::new(28., 0., 0., 0.), true).floating_player_only());
+        assert!(!phone(320., 480., Inset::new(28., 0., 0., 0.), true).floating_player_only());
+
+        for (w, h) in [(480., 270.), (640., 360.), (420., 420.), (800., 450.)] {
+            assert!(
+                tablet(w, h, true).floating_player_only(),
+                "expected floating_player_only for tablet {w}x{h}"
+            );
+        }
+        for (w, h) in [
+            (800., 600.),
+            (640., 744.),
+            (400., 700.),
+            (960., 600.),
+            (1280., 800.),
+        ] {
+            assert!(
+                !tablet(w, h, true).floating_player_only(),
+                "expected detail visible for tablet {w}x{h}"
+            );
+        }
+
+        let tv = ctx(
+            DeviceKind::AndroidTv,
+            InputMode::DpadRemote,
+            360.,
+            203.,
+            Inset::ZERO,
+            Some(540.),
+        )
+        .with_multi_window(true);
+        assert!(!tv.floating_player_only());
+
+        let mw_phone = phone(360., 203., Inset::ZERO, true);
+        assert!(!mw_phone.supports_orientation_controls(true));
+        assert!(!mw_phone.auto_landscape_fullscreen(true, 16. / 9.));
     }
 }

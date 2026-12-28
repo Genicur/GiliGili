@@ -86,6 +86,7 @@ pub fn chapter_ticks(
 
 pub fn heat_strip(picture: ImageSrc, offset: f32, height: f32) -> impl IntoElement {
     image(picture)
+        .test_id("player-heat-strip")
         .absolute()
         .left_0()
         .bottom(px(offset))
@@ -177,9 +178,10 @@ pub fn heat_graph(values: &[f32], step: f64, seconds: f64) -> Option<String> {
         let x = (i * 1000 + 500) / bins;
         let _ = write!(&mut path, "L{x} {}", 30 - height);
     }
-    let alpha = 0.22;
+    let fill_alpha = 0.28;
+    let stroke_alpha = 0.56;
     Some(format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="30" viewBox="0 0 1000 30" preserveAspectRatio="none"><path d="{path}L1000 30Z" fill="#a4d9ff" fill-opacity="{alpha:.2}"/></svg>"##
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="30" viewBox="0 0 1000 30" preserveAspectRatio="none"><path d="{path}L1000 30Z" fill="#a4d9ff" fill-opacity="{fill_alpha:.2}" stroke="#d9f0ff" stroke-opacity="{stroke_alpha:.2}" stroke-width="1.6" stroke-linejoin="round"/></svg>"##
     ))
 }
 pub fn time_readout(

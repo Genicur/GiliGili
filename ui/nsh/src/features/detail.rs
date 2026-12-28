@@ -565,7 +565,7 @@ impl Details {
                         || self.discussion.in_replies()
                         || self.player.downloading.get()
                         || self.player.selecting()
-                        || self.player.fills_window()
+                        || self.player_fills_window()
                 })
                 && self.inline.get_untracked().two_pane
             {
@@ -851,8 +851,26 @@ impl Details {
         });
         let layout = computed(move || {
             let policy = shell.policy();
+            let floating_only = policy.floating_player_only()
+                && !shell.in_pip.get()
+                && !player.audio_only()
+                && keyboard_height().0 <= policy.safe_area.bottom;
             let mut layout = if player.fills_window() {
                 Layout::read(policy, true, player.inline_aspect())
+            } else if floating_only {
+                let pad = policy.overscan_padding();
+                let w = (policy.viewport.width.0 - pad.horizontal()).max(1.);
+                let h = (policy.viewport.height.0 - pad.vertical()).max(1.);
+                Layout {
+                    x: pad.left,
+                    y: pad.top,
+                    w,
+                    h,
+                    player_w: w,
+                    player_h: h,
+                    summary_h: 0.,
+                    two_pane: false,
+                }
             } else {
                 inline.get()
             };
@@ -860,6 +878,7 @@ impl Details {
                 && player.is_theater()
                 && !player.is_fullscreen()
                 && !shell.in_pip.get()
+                && !floating_only
             {
                 let pad = policy.overscan_padding();
                 let viewport_w = (policy.viewport.width.0 - pad.horizontal()).max(1.);
@@ -887,7 +906,8 @@ impl Details {
             if player.showing_story() {
                 layout.story(policy.is_tv())
             } else {
-                if (player.drawer_tab().is_some() || player.reading() && player.fills_window())
+                if (player.drawer_tab().is_some()
+                    || player.reading() && (player.fills_window() || floating_only))
                     && !shell.in_pip.get()
                 {
                     let panel = policy.playback_panel_insets();
@@ -1180,7 +1200,7 @@ impl Details {
             effect(move || {
                 let tab = this.tab.get();
                 let wants_related = tab == Tab::Related
-                    || (this.inline.get().two_pane && !player.fills_window())
+                    || (this.inline.get().two_pane && !this.player_fills_window())
                     || ((phone.is_some() || tablet_upload) && tab == Tab::About)
                     || player.drawer_tab() == Some(FullscreenDrawerTab::Related)
                     || player.needs_recommendations()
@@ -1415,19 +1435,18 @@ impl Details {
         {
             return;
         }
-        if self.discussion.key("back") {
+        let fills = untracked(|| self.player_fills_window());
+        let floating_only = untracked(|| self.floating_player_only());
+        if (!fills || self.player.drawer_tab_untracked().is_some()) && self.discussion.key("back") {
             return;
         }
         if let Focus::CommentAction(index, _) = self.focus.get_untracked()
-            && !self.player.fills_window()
+            && !fills
         {
             self.focus.set(Focus::MainComment(index));
             return;
         }
-        if self.tab.get_untracked() == Tab::Notes
-            && self.split_recommendations()
-            && !self.player.fills_window()
-        {
+        if self.tab.get_untracked() == Tab::Notes && self.split_recommendations() && !fills {
             self.toggle_notes();
             return;
         }
@@ -1447,16 +1466,23 @@ impl Details {
             self.focus.set(Focus::Description);
             return;
         }
-        if self.read_comments.get_untracked() && !self.player.fills_window() {
+        if self.read_comments.get_untracked() && !fills {
             self.read_comments.set(false);
             self.main_comments.scroll_to_offset(px(0.), false);
             self.focus.set(Focus::CommentHeading);
             return;
         }
+        let was_full = self.player.is_fullscreen_untracked();
+        let was_theater = self.player.is_theater_untracked();
         if self.player.back() {
-            return;
+            let exited_presentation = (was_full && !self.player.is_fullscreen_untracked())
+                || (!was_full && was_theater && !self.player.is_theater_untracked());
+            if !floating_only || !exited_presentation {
+                return;
+            }
         }
-        if self.workspace.phone().is_some()
+        if !floating_only
+            && self.workspace.phone().is_some()
             && !matches!(self.tab.get_untracked(), Tab::About | Tab::Comments)
         {
             self.select_tab(0);
@@ -1796,7 +1822,7 @@ impl Details {
         if let Some(drawer_tab) = self.player.drawer_tab_untracked() {
             return self.drawer_key(key, drawer_tab);
         }
-        if self.player.fills_window()
+        if untracked(|| self.player_fills_window())
             || self.player.selecting()
             || matches!(
                 key,
@@ -2034,10 +2060,10 @@ impl Details {
         let g = self.layout;
         let ctx = self.shell.ui_ctx;
         let tv_inline_card =
-            move || !self.player.fills_window() && (ctx.get().is_tv() || g.get().two_pane);
+            move || !self.player_fills_window() && (ctx.get().is_tv() || g.get().two_pane);
         let left_bleed = move || {
             let policy = ctx.get();
-            if !self.player.fills_window()
+            if !self.player_fills_window()
                 && policy.family() == UiFamily::Phone
                 && policy.window == crate::policy::WindowClass::ShortWide
             {
@@ -2624,8 +2650,20 @@ impl Details {
             ))
     }
 
+    pub(super) fn floating_player_only(self) -> bool {
+        let policy = self.shell.policy();
+        policy.floating_player_only()
+            && !self.shell.in_pip.get()
+            && !self.player.audio_only()
+            && keyboard_height().0 <= policy.safe_area.bottom
+    }
+
+    pub(super) fn player_fills_window(self) -> bool {
+        self.player.fills_window() || self.floating_player_only()
+    }
+
     fn inspector_hidden(self) -> bool {
-        self.player.fills_window()
+        self.player_fills_window()
     }
 
     fn inspector(self, tabs: View, body: View, replies: impl IntoElement) -> View {
@@ -2696,7 +2734,7 @@ impl Details {
                 },
             ))
             .child(when(
-                move || self.player.reading() && !self.player.fills_window(),
+                move || self.player.reading() && !self.player_fills_window(),
                 move || self.player.reader_view(),
             ))
     }
@@ -2707,7 +2745,7 @@ impl Details {
             if self.shell.in_pip.get() {
                 return None;
             }
-            if self.player.fills_window() && self.player.reading() {
+            if self.player_fills_window() && self.player.reading() {
                 let mut config = SheetConfig::new("fullscreen-reader", "字幕列表").without_header();
                 config.alongside_video = true;
                 return Some(

@@ -368,6 +368,7 @@ impl Player {
     }
 
     fn transfer_to(self, target: Target, intent: Intent) {
+        self.levels.flush_volume();
         self.persist();
         let transfer = Transfer {
             state: self.checkpoint(),

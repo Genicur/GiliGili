@@ -250,7 +250,9 @@ final class GiliGiliVideoSurface: UIView {
     private weak var pipHostController: GiliGiliController?
     private var pendingPipHandoff: ((Bool) -> Void)?
     private var pipHandoffTimeout: ManagedTask?
-    private lazy var windowLight = WindowLight { [weak self] _ in self?.emitStatus() }
+    private lazy var windowLight = WindowLight { [weak self] level, external in
+        self?.handleSystemBrightness(level: level, external: external)
+    }
     private var requestedLight: Int = 0
 
     private var allowsPlayback: Bool {
@@ -489,6 +491,17 @@ final class GiliGiliVideoSurface: UIView {
 
     private func updateOverlay() {
         overlay.setActive(foreground && window != nil && !isHidden && hasPlayer && !pip.isActive && source?.audioOnly != true)
+    }
+
+    private func handleSystemBrightness(level: Int, external: Bool) {
+        if external && requestedLight > 0 {
+            requestedLight = 0
+            windowLight.restore()
+            var payload: [String: Any] = [:]
+            if level > 0 { payload["level"] = level }
+            emitEvent("systemBrightness", payload)
+        }
+        emitStatus()
     }
 
     private func applyWindowBrightness() {

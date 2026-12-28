@@ -1,8 +1,8 @@
-use super::{INK, TRACK, floating_btn_bg};
+use super::{INK, TRACK, floating_btn_bg, floating_icon_button};
 use crate::{
     controls::selection,
-    focus::{focus_border_width, shows_focus},
-    icons::{self, icon},
+    focus::shows_focus,
+    icons,
     tokens::{self, ControlContext, ControlLayout},
 };
 use nsh_core::prelude::*;
@@ -71,48 +71,22 @@ pub fn sleep_badge(ctx: Memo<impl ControlContext>, caption: Signal<String>) -> V
 }
 pub fn unlock_button(ctx: Memo<impl ControlContext>, unlock: impl Fn() + 'static) -> View {
     let focused = move || shows_focus(ctx.get(), true);
-    view()
-        .test_id("unlock-controls")
-        .role(AccessibilityRole::Button)
-        .label("解锁控件")
-        .accessibility_state(move || selection(focused()))
-        .flex_row()
-        .items_center()
-        .justify_center()
-        .h(move || px(ctx.get().controls().scale.button))
-        .px(px(tokens::space::LG))
-        .gap(px(tokens::space::SM))
-        .rounded(px(tokens::radius::MD))
+    floating_icon_button(ctx, icons::LOCK, "解锁控件", focused, || true, unlock)
         .bg(move || {
             if focused() {
                 tokens::FOCUS_SURFACE.rgba()
             } else {
-                floating_btn_bg()
+                tokens::PLAYER_ACCENT.rgba().opacity(0.28)
             }
         })
-        .border(move || px(focus_border_width(ctx.get())))
         .border_color(move || {
             if focused() {
                 tokens::FOCUS_RING.rgba()
             } else {
-                rgb(0xffffff).opacity(0.14)
+                tokens::PLAYER_ACCENT.rgba()
             }
         })
-        .hover(|v| v.bg(rgb(0x292e34).opacity(0.86)))
-        .on_press(move || {
-            unlock();
-        })
-        .child(dynamic(move || {
-            let size = ctx.get().controls().scale.icon;
-            icon(icons::UNLOCK, size, || tokens::ACCENT.rgba())
-        }))
-        .child(
-            text("解锁控件")
-                .text_size(move || px(ctx.get().controls().typography.label))
-                .text_color(rgb(INK))
-                .font_weight(FontWeight::MEDIUM)
-                .number_of_lines(1),
-        )
+        .test_id("unlock-controls")
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ReportPhase {

@@ -43,6 +43,7 @@ public final class MainActivity extends Activity {
     private boolean fullscreen;
     private WindowRotation rotation;
     private Boolean canRotate;
+    private Boolean multiWindow;
     private boolean rightDown;
     private int confirmDown = KeyEvent.KEYCODE_UNKNOWN;
     private int secureGeneration;
@@ -83,6 +84,7 @@ public final class MainActivity extends Activity {
             fullscreen = state != null && state.getBoolean("fullscreen");
             setFullscreen(fullscreen);
             updateRotation();
+            updateMultiWindow();
             return;
         }
         // A cold restart has no retained player, even with saved window state.
@@ -196,6 +198,8 @@ public final class MainActivity extends Activity {
         launch.put("pip", pip.supported());
         canRotate = rotation.available();
         launch.put("can_rotate", canRotate);
+        multiWindow = isInMultiWindowMode();
+        launch.put("multi_window", multiWindow);
         launch.put("files", getFilesDir().getAbsolutePath());
         launch.put("cache", getCacheDir().getAbsolutePath());
         launch.put("tv", tv);
@@ -353,6 +357,7 @@ public final class MainActivity extends Activity {
         super.onResume();
         DownloadService.onForeground(getApplicationContext());
         if (pip != null) pip.onResumed();
+        updateMultiWindow();
         nudgeLaunchFrame("resume", true);
     }
 
@@ -370,6 +375,18 @@ public final class MainActivity extends Activity {
         if (canRotate == null || canRotate != allowed) {
             canRotate = allowed;
             app.send("giligili.canRotate", allowed);
+        }
+    }
+
+    private void updateMultiWindow() {
+        updateMultiWindow(isInMultiWindowMode());
+    }
+
+    private void updateMultiWindow(boolean active) {
+        if (app == null) return;
+        if (multiWindow == null || multiWindow != active) {
+            multiWindow = active;
+            app.send("giligili.multiWindow", active);
         }
     }
 
@@ -499,6 +516,7 @@ public final class MainActivity extends Activity {
         super.onConfigurationChanged(config);
         syncWindowChrome();
         updateRotation();
+        updateMultiWindow();
     }
 
     @Override @SuppressWarnings("deprecation")
@@ -557,6 +575,7 @@ public final class MainActivity extends Activity {
         super.onMultiWindowModeChanged(mode, configuration);
         syncWindowChrome();
         updateRotation();
+        updateMultiWindow(mode);
         VideoSurface.onMultiWindowChanged(this, mode);
     }
 
@@ -565,6 +584,7 @@ public final class MainActivity extends Activity {
         if (pip != null) pip.changed(mode);
         syncWindowChrome();
         updateRotation();
+        updateMultiWindow();
     }
 
     @Override public boolean onPictureInPictureRequested() { return true; }

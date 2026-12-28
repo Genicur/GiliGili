@@ -458,18 +458,16 @@ impl Player {
             })
             .child(dynamic(move || {
                 if tv {
-                    bottom_scrim(152.)
+                    bottom_scrim(116.)
                 } else {
                     let height = if self.is_fullscreen() {
-                        136. + ctx.get().safe_area.bottom
+                        98. + ctx.get().safe_area.bottom
                     } else if ctx.get().is_tablet() {
-                        132.
+                        96.
                     } else {
-                        104.
+                        84.
                     };
                     bottom_scrim(height)
-                        .gradient_from(rgb(tokens::player::SCRIM).opacity(0.92))
-                        .gradient_via(rgb(tokens::player::SCRIM).opacity(0.62))
                 }
             }))
             .child(
@@ -938,10 +936,7 @@ impl Player {
             })
             .test_id("player-progress")
             .on_touch(move |event: &TouchEvent| self.scrub_input(event, Some(bar.get()), 0.))
-            .child(when(
-                move || inline() || self.scrub.with(Option::is_some),
-                move || self.heat_strip(8.),
-            ))
+            .child(self.heat_strip(9.))
             .child(
                 self.progress_track()
                     .h(px(3.))

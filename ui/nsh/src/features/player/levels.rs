@@ -14,9 +14,13 @@ impl Drag {
         self.0.step(dy)
     }
 
+    pub(super) fn channel(self) -> Channel {
+        self.0.channel()
+    }
+
     pub fn cancel(self, player: Player) {
         match self.0.channel() {
-            Channel::Volume => player.set_level(self.0.initial()),
+            Channel::Volume => player.preview_level(self.0.initial()),
             Channel::Brightness => player.levels.light.set(self.0.previous_light()),
         }
         player.levels.clear();
@@ -35,7 +39,7 @@ impl Drag {
             crate::kit::trigger_haptic(player.shell.policy_untracked(), Haptic::Selection);
         }
         match self.0.channel() {
-            Channel::Volume => player.set_level(next),
+            Channel::Volume => player.preview_level(next),
             Channel::Brightness => {
                 levels.light.set(if next == self.0.initial() {
                     self.0.previous_light()
@@ -116,6 +120,12 @@ impl Player {
         }
     }
 
+    pub(super) fn preview_level(self, level: u16) {
+        if self.levels.preview_level(level) {
+            self.mute_changed();
+        }
+    }
+
     pub(super) fn set_level(self, level: u16) {
         if self.levels.set_level(level) {
             self.mute_changed();
@@ -161,6 +171,7 @@ impl Player {
             Some(SoundStep::ToggleMute) => self.toggle_mute(),
             Some(SoundStep::Level(level)) => {
                 self.set_level(level);
+                self.levels.flush_volume();
                 let suffix = if self.levels.muted.get_untracked() {
                     " · 已静音"
                 } else {

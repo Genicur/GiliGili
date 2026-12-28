@@ -326,14 +326,18 @@ final class GiliGiliVideoOverlay: UIView {
     }
 
     func setCaptionLayout(position: String, top: CGFloat, bottom: CGFloat, custom: CGFloat?, draggable: Bool) {
+        let nextCustom = custom.flatMap { (0...1).contains($0) ? $0 : nil }
+        let nextTop = max(0, min(1, top))
+        let nextBottom = max(0, min(1, bottom))
+        guard placement != position || self.draggable != draggable || customPosition != nextCustom
+                || controlsTop != nextTop || controlsBottom != nextBottom else { return }
         placement = position
         self.draggable = draggable
-        customPosition = custom.flatMap { (0...1).contains($0) ? $0 : nil }
-        controlsTop = max(0, min(1, top))
-        controlsBottom = max(0, min(1, bottom))
-        switch layoutState {
-        case .ready, .live: refresh()
-        case .empty, .preparing, .disposed: break
+        customPosition = nextCustom
+        controlsTop = nextTop
+        controlsBottom = nextBottom
+        if subtitlesEnabled, case .ready(let layout, _, _) = layoutState, !layout.subtitles.isEmpty {
+            refresh()
         }
     }
 
@@ -717,7 +721,7 @@ final class GiliGiliVideoOverlay: UIView {
             refresh()
             return
         }
-        let now = position()
+        let now = isAnimating ? position() : reported
         if ((!moving.isEmpty || advancedAnimating) && !isAnimating) || now < lastPosition || now >= nextChange { refresh() }
     }
 
@@ -759,9 +763,6 @@ final class GiliGiliVideoOverlay: UIView {
         state.items.removeAll { $0.comment.end <= now }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let stageHeight = superview?.bounds.height ?? frame.maxY
-        let upper = max(0, controlsTop * stageHeight - frame.minY)
-        let lower = max(0, controlsBottom * stageHeight - (stageHeight - frame.maxY))
         var keep: Set<Int> = []
         moving.removeAll(keepingCapacity: true)
         var bytes = 0.0
@@ -774,7 +775,6 @@ final class GiliGiliVideoOverlay: UIView {
             if comment.end <= now { continue }
             nextChange = min(nextChange, comment.end)
             let frame = comment.frame(now: now)
-            if frame.minY < upper || frame.maxY > bounds.height - lower { continue }
             let cost = Double(comment.glyph.width * comment.glyph.height * preparedScale * preparedScale * 4)
             guard keep.count < 64, bytes + cost <= 16 * 1024 * 1024 else { continue }
             bytes += cost
@@ -880,7 +880,7 @@ final class GiliGiliVideoOverlay: UIView {
                 switch placement {
                 case "top": y = bounds.height * 0.05 + layout.captionMargin
                 case "raised": y = bounds.height * 0.78 - height - layout.captionMargin
-                default: y = bounds.height - max(20, bounds.height * 0.05) - height - layout.captionMargin
+                default: y = bounds.height - max(12, bounds.height * 0.04) - height - layout.captionMargin
                 }
             }
             subtitleFrame = CGRect(x: (bounds.width - cue.glyph.width) / 2,
@@ -910,7 +910,6 @@ final class GiliGiliVideoOverlay: UIView {
                 if comment.end <= now { continue }
                 nextChange = min(nextChange, comment.end)
                 let frame = comment.frame(now: now)
-                if frame.minY < upper || frame.maxY > bounds.height - lower { continue }
                 // Reserve the whole lane. A moving glyph can cross the
                 // subtitle between refreshes without a new boundary event.
                 if !subtitleFrame.isNull && frame.minY < subtitleFrame.maxY && frame.maxY > subtitleFrame.minY { continue }
@@ -1044,6 +1043,7 @@ final class GiliGiliVideoOverlay: UIView {
             link.add(to: .main, forMode: .common)
             renderSchedule = .displayLink(link)
         } else {
+            motion.reset()
             if case .displayLink(let link) = renderSchedule {
                 link.invalidate()
                 renderSchedule = .idle
@@ -1347,14 +1347,22 @@ private actor GiliGiliOverlayPreparation {
         let scale = CGFloat(max(80, min(140, timeline.captionScale))) / 100
         let caption = timeline.captionStyle
         let weights: [UIFont.Weight] = [.ultraLight, .thin, .light, .regular, .medium, .semibold, .bold, .heavy, .black]
-        let captionWeight = weights[max(1, min(9, (caption?.weight ?? 400) / 100)) - 1]
+        let captionWeight = weights[max(1, min(9, (caption?.weight ?? 600) / 100)) - 1]
         let captionTraits = [kCTFontWeightTrait as String: captionWeight.rawValue]
         let captionDescriptor = CTFontDescriptorCreateWithAttributes([kCTFontTraitsAttribute as String: captionTraits] as CFDictionary)
-        let subtitleFont = CTFontCreateCopyWithAttributes(defaultFont, base * 1.1 * scale, nil, captionDescriptor)
+        #if os(tvOS)
+        let subtitleBase = max(26, min(40, size.height / 22))
+        #else
+        let subtitleBase = max(16, min(28, size.height / 20))
+        #endif
+        let subtitleSize = subtitleBase * scale
+        let subtitleFont = CTFontCreateCopyWithAttributes(defaultFont, subtitleSize, nil, captionDescriptor)
         let side = CGFloat(max(2, min(20, caption?.sideMargin ?? 5))) / 100
         let margin = size.height * CGFloat(max(0, min(15, caption?.bottomMargin ?? 0))) / 100
-        let background = CGFloat(max(0, min(100, caption?.opacity ?? 70))) / 100
-        let outline = 7.0 * Double(max(0, min(4, caption?.outline ?? 1)))
+        let background = CGFloat(max(0, min(100, caption?.opacity ?? 35))) / 100
+        let outlineSteps = Double(max(0, min(4, caption?.outline ?? 1)))
+        let outlineWidth = max(1.2, Double(subtitleSize) * 0.055) * outlineSteps
+        let outline = subtitleSize > 0 ? outlineWidth / Double(subtitleSize) * 100.0 : 0.0
         var subtitles: [GiliGiliOverlayCue] = []
         for cue in timeline.subtitles.sorted(by: { $0.startMs < $1.startMs }) {
             try Task.checkCancellation()
@@ -1380,7 +1388,7 @@ private actor GiliGiliOverlayPreparation {
         let fontSize = CTFontGetSize(font)
         let lane = fontSize * CGFloat(max(10, min(30, style?.lineHeight ?? 16))) / 10
         let area = size.height * CGFloat(max(10, min(100, style?.area ?? 50))) / 100
-        let available = captionHeight == 0 ? size.height : size.height - captionHeight - max(20, size.height * 0.05)
+        let available = captionHeight == 0 ? size.height : size.height - captionHeight - max(12, size.height * 0.04)
         let stroke = 7.0 * Double(max(0, min(50, style?.outline ?? 15))) / 15
         // See apps/mobile/overlay for the one-batch-per-window placement contract.
         var batch: [Double] = [1, Double(size.width), Double(max(1, min(area, available))), Double(lane),
@@ -1594,7 +1602,7 @@ private actor GiliGiliOverlayPreparation {
         let outline = CTTypesetterCreateWithAttributedString(NSAttributedString(string: text, attributes: contour) as CFAttributedString)
         let attributed = NSAttributedString(string: text, attributes: attributes)
         let typesetter = CTTypesetterCreateWithAttributedString(attributed as CFAttributedString)
-        var result: [GiliGiliOverlayTextLine] = []
+        var rawLines: [(line: CTLine, outline: CTLine, width: CGFloat, ascent: CGFloat, descent: CGFloat)] = []
         var offset = 0
         repeat {
             let count = multiline ? CTTypesetterSuggestLineBreak(typesetter, offset, Double(width)) : attributed.length
@@ -1608,15 +1616,37 @@ private actor GiliGiliOverlayPreparation {
             let line = makeLine(typesetter, attributes)
             var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
             let measured = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
-            result.append(GiliGiliOverlayTextLine(line: line, outline: makeLine(outline, contour), width: min(width, max(1, measured)), ascent: ascent))
+            rawLines.append((line: line, outline: makeLine(outline, contour), width: min(width, max(1, measured)), ascent: ascent, descent: descent))
             offset += count
-        } while multiline && offset < attributed.length && result.count < 3
-        let lineHeight = ceil(CTFontGetSize(font) * 1.35)
+        } while multiline && offset < attributed.length && rawLines.count < 3
+        let fontSize = CTFontGetSize(font)
+        let lineHeight: CGFloat
+        let insetX: CGFloat
+        let insetY: CGFloat
+        let result: [GiliGiliOverlayTextLine]
+        if multiline {
+            let maxGlyphHeight = rawLines.map { $0.ascent + $0.descent }.max() ?? 0
+            lineHeight = max(ceil(fontSize * 1.24), ceil(maxGlyphHeight))
+            let strokePoints = stroke > 0 ? fontSize * CGFloat(stroke) / 100 : 0
+            insetX = max(8, ceil(strokePoints / 2) + 4)
+            insetY = max(3, ceil(strokePoints / 2) + 1)
+            result = rawLines.map {
+                GiliGiliOverlayTextLine(line: $0.line, outline: $0.outline, width: $0.width,
+                                        ascent: (lineHeight + $0.ascent - $0.descent) / 2)
+            }
+        } else {
+            lineHeight = ceil(fontSize * 1.35)
+            insetX = 8
+            insetY = 4
+            result = rawLines.map {
+                GiliGiliOverlayTextLine(line: $0.line, outline: $0.outline, width: $0.width, ascent: $0.ascent)
+            }
+        }
         let textWidth = result.map(\.width).max() ?? 1
         let textHeight = lineHeight * CGFloat(max(1, result.count))
-        return GiliGiliOverlayGlyph(lines: result, width: ceil(textWidth + 16),
-                               height: textHeight + 8, lineHeight: lineHeight,
-                               insetX: 8, insetY: 4, textWidth: textWidth, textHeight: textHeight,
+        return GiliGiliOverlayGlyph(lines: result, width: ceil(textWidth + insetX * 2),
+                               height: textHeight + insetY * 2, lineHeight: lineHeight,
+                               insetX: insetX, insetY: insetY, textWidth: textWidth, textHeight: textHeight,
                                backgroundOpacity: background, hasOutline: stroke > 0)
     }
 }
@@ -1645,9 +1675,9 @@ private final class GiliGiliOverlayGlyphLayer: CALayer {
     override func draw(in context: CGContext) {
         guard let glyph else { return }
         context.setShouldAntialias(true)
-        if subtitle {
+        if subtitle && glyph.backgroundOpacity > 0 {
             context.setFillColor(CGColor(gray: 0, alpha: glyph.backgroundOpacity))
-            context.addPath(CGPath(roundedRect: bounds, cornerWidth: 5, cornerHeight: 5, transform: nil))
+            context.addPath(CGPath(roundedRect: bounds, cornerWidth: 4, cornerHeight: 4, transform: nil))
             context.fillPath()
         }
         context.textMatrix = .identity
@@ -1659,6 +1689,7 @@ private final class GiliGiliOverlayGlyphLayer: CALayer {
             let point = CGPoint(x: subtitle ? (glyph.width - line.width) / 2 : glyph.insetX,
                                 y: bounds.height - glyph.insetY - line.ascent - CGFloat(index) * glyph.lineHeight)
             context.setLineJoin(.round)
+            context.setLineCap(.round)
             context.textPosition = point
             if glyph.hasOutline { CTLineDraw(line.outline, context) }
             context.textPosition = point

@@ -223,23 +223,26 @@ pub(super) enum Channel {
 
 #[derive(Clone, Copy)]
 pub(super) struct Levels {
+    shell: Shell,
     pub muted: Signal<bool>,
     pub volume: Signal<Volume>,
     steps: Stored<VolumeSteps>,
+    volume_save: Task,
+    volume_dirty: Stored<Option<u16>>,
     pub light: Signal<Option<u8>>,
     shown: Signal<Option<Channel>>,
     hide: Task,
 }
 
 impl Levels {
-    pub fn new(muted: bool, volume: Option<Volume>, light: Option<u8>) -> Self {
+    pub fn new(shell: Shell, muted: bool, light: Option<u8>) -> Self {
         Self {
+            shell,
             muted: signal(muted),
-            volume: signal(volume.unwrap_or_else(|| Volume {
-                balance: false,
-                ..Volume::default()
-            })),
+            volume: signal(shell.preferences.with_untracked(|p| p.volume())),
             steps: stored(VolumeSteps::default()),
+            volume_save: Task::new(),
+            volume_dirty: stored(None),
             light: signal(light),
             shown: signal(None),
             hide: Task::new(),
@@ -256,6 +259,7 @@ impl Levels {
         if self.volume.get_untracked().level == 0 {
             // The speaker button must restore audible gain after dragging to zero.
             self.set_level(25);
+            self.flush_volume();
         }
         if self.muted.get_untracked() == mute {
             return None;
@@ -264,29 +268,86 @@ impl Levels {
         Some(mute)
     }
 
-    fn change(self, level: u16) -> bool {
+    fn change(self, level: u16, persist: bool) -> bool {
         let mut volume = self.volume.get_untracked();
         let previous = volume.level;
-        let change = VolumeChange::between(previous, volume.set_fraction(f32::from(level) / 100.));
+        let next = volume.set_fraction(f32::from(level) / 100.);
+        let change = VolumeChange::between(previous, next);
         if change.level.is_some() {
             self.volume.set(volume);
         }
+        if persist {
+            self.remember_volume(next);
+        }
         change.mute_changed && !self.muted.get_untracked()
+    }
+
+    pub fn preview_level(self, level: u16) -> bool {
+        self.steps.replace(VolumeSteps::default());
+        self.change(level, false)
     }
 
     /// Whether the effective mute changed (may affect automatic captions).
     pub fn set_level(self, level: u16) -> bool {
         self.steps.replace(VolumeSteps::default());
-        self.change(level)
+        self.change(level, true)
     }
 
     pub fn adjust(self, delta: f32) -> bool {
         let mut steps = self.steps.get();
         let next = steps.step(self.volume.get_untracked(), delta);
         self.steps.replace(steps);
-        let changed = self.change(next);
+        let changed = self.change(next, true);
         self.flash_volume();
         changed
+    }
+
+    fn remember_volume(self, level: u16) {
+        let next = level.min(Volume::default().limit);
+        if self.shell.preferences.with_untracked(|p| p.volume_level) == next
+            && self.volume_dirty.get().is_none()
+        {
+            return;
+        }
+        self.shell.preferences.update(|p| p.volume_level = next);
+        self.volume_dirty.replace(Some(next));
+        let client = self.shell.client.get();
+        self.volume_save.start(async move {
+            timer(Duration::from_millis(250)).await;
+            if self.volume_dirty.get() == Some(next) {
+                self.volume_dirty.replace(None);
+                if let Ok(updated) = client.set_volume_level(next).await
+                    && self.volume_dirty.get().is_none()
+                {
+                    self.shell
+                        .preferences
+                        .update(|p| p.volume_level = updated.volume_level);
+                }
+            }
+        });
+    }
+
+    pub fn commit_volume(self) {
+        let next = self
+            .volume
+            .get_untracked()
+            .level
+            .min(Volume::default().limit);
+        self.volume_save.cancel();
+        let pending = self.volume_dirty.replace(None);
+        if self.shell.preferences.with_untracked(|p| p.volume_level) == next && pending.is_none() {
+            return;
+        }
+        self.shell.preferences.update(|p| p.volume_level = next);
+        let _ = self.shell.client.get().save_volume_level(next);
+    }
+
+    pub fn flush_volume(self) {
+        self.volume_save.cancel();
+        if let Some(level) = self.volume_dirty.replace(None) {
+            self.shell.preferences.update(|p| p.volume_level = level);
+            let _ = self.shell.client.get().save_volume_level(level);
+        }
     }
 
     pub fn flash_volume(self) {
@@ -322,6 +383,17 @@ impl Levels {
     pub fn clear(self) {
         self.hide.cancel();
         self.shown.set(None);
+    }
+
+    pub fn follow_system_light(self) -> bool {
+        if self.light.get_untracked().is_none() {
+            return false;
+        }
+        self.light.set(None);
+        if self.shown.get_untracked() == Some(Channel::Brightness) {
+            self.clear();
+        }
+        true
     }
 
     pub fn finish(self) {
@@ -367,6 +439,7 @@ impl Levels {
 mod tests {
     use super::*;
     use nsh_core::{PointerType, geometry::point};
+    use serde_json::json;
 
     fn touch(id: u32, x: f32, y: f32) -> TouchPoint {
         TouchPoint {
@@ -458,5 +531,161 @@ mod tests {
         assert_eq!(pinch_action_from_scale(0.0), None);
         assert_eq!(pinch_action_from_scale(-1.0), None);
         assert_eq!(pinch_action_from_scale(f32::NAN), None);
+    }
+
+    #[component]
+    fn LevelsFixture() -> impl IntoElement {
+        crate::with_shell(|shell| {
+            let levels = Levels::new(shell, false, None);
+            on_host_event("test.preview", move |value| {
+                if let Some(level) = value.as_u64() {
+                    levels.preview_level(level as u16);
+                }
+            });
+            on_host_event("test.commit", move |_| {
+                levels.commit_volume();
+            });
+            on_host_event("test.set", move |value| {
+                if let Some(level) = value.as_u64() {
+                    levels.set_level(level as u16);
+                }
+            });
+            on_host_event("test.adjust", move |value| {
+                if let Some(delta) = value.as_f64() {
+                    levels.adjust(delta as f32);
+                }
+            });
+            on_host_event("test.toggle", move |_| {
+                levels.toggle();
+            });
+            on_host_event("test.flush", move |_| {
+                levels.flush_volume();
+            });
+            view().child(
+                text(move || {
+                    format!(
+                        "vol:{} muted:{} silent:{}",
+                        levels.volume.get().level,
+                        levels.muted.get(),
+                        levels.silent()
+                    )
+                })
+                .test_id("levels-state"),
+            )
+        })
+    }
+
+    fn open_levels_fixture() -> Result<(tempfile::TempDir, nsh_testing::Headless), String> {
+        use nsh_core::platform::Os;
+        use nsh_engine::EngineConfig;
+        use nsh_testing::{Headless, windowed_root};
+
+        let private = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let dir = crate::fixture_storage();
+        let root = windowed_root::<LevelsFixture>()
+            .app_id("io.github.giligili.levels-memory")
+            .capabilities_json(r#"{"host":["giligili.environment","giligili.getEnvironment","giligili.codecs","test.preview","test.commit","test.set","test.adjust","test.toggle","test.flush"]}"#);
+        let mut cfg = EngineConfig::new(root);
+        cfg.environment.os = Os::Android;
+        cfg.viewport = Size {
+            width: px(412.),
+            height: px(760.),
+        };
+        cfg.support_dir = Some(private.path().join("runtime"));
+        cfg.data_dir = Some(private.path().join("state"));
+        cfg.host.send(
+            "giligili.environment",
+            json!({
+                "tv": false,
+                "device_kind": "handheld",
+                "smallest_width_dp": 412,
+                "secure_storage": false,
+                "files": dir.join("files"),
+                "cache": dir.join("cache")
+            }),
+        )?;
+        cfg.host
+            .handle("giligili.codecs", |call| call.resolve(json!(["video/avc"])));
+        let mut ui = Headless::start(cfg).map_err(|e| e.to_string())?;
+        ui.first_render()?;
+        ui.wait_for("id:levels-state")?;
+        Ok((private, ui))
+    }
+
+    #[test]
+    fn levels_remembers_volume_across_sessions_and_handles_mute_and_cancel() -> Result<(), String> {
+        use mobile_client::preferences::Preferences;
+
+        let wait_saved = |ui: &mut nsh_testing::Headless, expected: u16| -> Result<(), String> {
+            let deadline = std::time::Instant::now() + Duration::from_secs(2);
+            loop {
+                if Preferences::load().is_ok_and(|p| p.volume_level == expected) {
+                    return Ok(());
+                }
+                if std::time::Instant::now() >= deadline {
+                    let actual = Preferences::load().map(|p| p.volume_level).ok();
+                    return Err(format!(
+                        "expected persisted volume {expected}, got {actual:?}"
+                    ));
+                }
+                let _ = ui.wait_until("pump", Duration::from_millis(25), |_| false);
+            }
+        };
+
+        {
+            let (_dir, mut ui) = open_levels_fixture()?;
+            ui.wait_for("text:vol:100 muted:false silent:false")?;
+
+            ui.send_host_event("test.preview", json!(40))?;
+            ui.wait_for("text:vol:40 muted:false silent:false")?;
+            assert_eq!(
+                Preferences::load().map_err(|e| e.to_string())?.volume_level,
+                100
+            );
+            ui.send_host_event("test.preview", json!(100))?;
+            ui.wait_for("text:vol:100 muted:false silent:false")?;
+            assert_eq!(
+                Preferences::load().map_err(|e| e.to_string())?.volume_level,
+                100
+            );
+
+            ui.send_host_event("test.preview", json!(45))?;
+            ui.send_host_event("test.commit", json!(true))?;
+            wait_saved(&mut ui, 45)?;
+        }
+
+        {
+            let (_dir, mut ui) = open_levels_fixture()?;
+            ui.wait_for("text:vol:45 muted:false silent:false")?;
+
+            ui.send_host_event("test.toggle", json!(true))?;
+            ui.wait_for("text:vol:45 muted:true silent:true")?;
+            let saved = Preferences::load().map_err(|e| e.to_string())?;
+            assert_eq!(saved.volume_level, 45);
+            assert!(!saved.muted);
+
+            ui.send_host_event("test.set", json!(0))?;
+            ui.send_host_event("test.flush", json!(true))?;
+            wait_saved(&mut ui, 0)?;
+        }
+
+        {
+            let (_dir, mut ui) = open_levels_fixture()?;
+            ui.wait_for("text:vol:0 muted:false silent:true")?;
+
+            ui.send_host_event("test.toggle", json!(true))?;
+            ui.wait_for("text:vol:25 muted:false silent:false")?;
+            wait_saved(&mut ui, 25)?;
+
+            ui.send_host_event("test.adjust", json!(-5.0))?;
+            ui.wait_for("text:vol:20 muted:false silent:false")?;
+            wait_saved(&mut ui, 20)?;
+
+            ui.send_host_event("test.set", json!(100))?;
+            ui.send_host_event("test.flush", json!(true))?;
+            wait_saved(&mut ui, 100)?;
+        }
+
+        Ok(())
     }
 }

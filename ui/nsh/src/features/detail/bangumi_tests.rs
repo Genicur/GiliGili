@@ -307,7 +307,7 @@ fn render_detail_fixture(shell: Shell, detail: Arc<Detail>) -> View {
         }
         Some("assert-one-tap-busy") => {
             assert!(
-                panel.test_busy() || panel.test_menu_open(),
+                panel.test_busy() || panel.test_login_open(),
                 "unfollowed subscribe should commit immediately"
             );
         }
@@ -453,13 +453,13 @@ fn phone_pgc_detail_guards_owner_supports_one_tap_subscribe_episode_reactions_an
 
     ui.send_host_event("test.cmd", json!("sub-guest"))?;
     ui.press("id:detail-subscribe")?;
-    ui.wait_for("id:detail-actions-menu")?;
-    assert!(ui.shows("登录主账号"));
+    ui.wait_for("id:account-back")?;
     ui.back()?;
+    ui.wait_for_gone("id:account-back", std::time::Duration::from_secs(2))?;
     ui.press("id:detail-like")?;
-    ui.wait_for("id:detail-actions-menu")?;
-    assert!(ui.shows("登录主账号"));
+    ui.wait_for("id:account-back")?;
     ui.back()?;
+    ui.wait_for_gone("id:account-back", std::time::Duration::from_secs(2))?;
 
     ui.send_host_event("test.cmd", json!("sub-unfollowed"))?;
     ui.press("id:detail-subscribe")?;

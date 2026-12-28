@@ -27,6 +27,7 @@ const PORTABLE: &[&str] = &[
     "exit_fullscreen",
     "progress_style",
     "volume_balance",
+    "volume_level",
     "vod_buffer",
     "live_buffer",
     "muted",
@@ -265,6 +266,7 @@ mod tests {
         source.exit_fullscreen = false;
         source.progress_style = media_core::playback::ProgressStyle::Thin;
         source.volume_balance = false;
+        source.volume_level = 65;
         source.audio_delay_ms = -200;
         source.vod_buffer.seconds = 30;
         source.live_buffer.mib = 16;
@@ -312,6 +314,8 @@ mod tests {
         assert!(copy.enter_fullscreen && !copy.exit_fullscreen);
         assert_eq!(copy.progress_style, source.progress_style);
         assert!(!copy.volume_balance);
+        assert_eq!(copy.volume_level, 65);
+        assert_eq!(reset(&source).volume_level, 100);
         assert_eq!(copy.audio_delay_ms, 0);
         assert_eq!(reset(&source).audio_delay_ms, 0);
         assert_eq!(copy.vod_buffer, source.vod_buffer);

@@ -850,7 +850,7 @@ pub(super) fn page(
         danmaku_was_active: stored(false),
         hint: signal(String::new()),
         clear_hint: Task::new(),
-        levels: Levels::new(saved.muted, None, None),
+        levels: Levels::new(shell, saved.muted, None),
         statistics: statistics::Statistics::new(shell),
         sleep_menu: sleep_timer::Menu::new(shell, false),
         video: element_ref(),
@@ -927,7 +927,10 @@ pub(super) fn page(
     });
     effect(move || {
         if lifecycle() == Lifecycle::Background || shell.in_pip.get() {
-            untracked(|| r.cancel_touch_gesture());
+            untracked(|| {
+                r.cancel_touch_gesture();
+                r.levels.flush_volume();
+            });
             if r.overlay.get().dismisses_on_background_or_pip() {
                 untracked(|| r.set_overlay(LiveOverlay::None));
             }
@@ -1045,6 +1048,19 @@ impl Room {
             LiveOverlay::Locked => self.lock.set(false),
             LiveOverlay::SleepTimer => self.sleep_menu.dismiss(),
             LiveOverlay::Statistics => self.statistics.close(),
+            LiveOverlay::Menu {
+                kind: LiveMenuKind::Volume,
+                ..
+            } if !matches!(
+                next,
+                LiveOverlay::Menu {
+                    kind: LiveMenuKind::Volume,
+                    ..
+                }
+            ) =>
+            {
+                self.levels.flush_volume();
+            }
             LiveOverlay::None
             | LiveOverlay::ChatTranscript
             | LiveOverlay::Shields
@@ -1251,7 +1267,7 @@ impl Room {
     fn notify(self, message: String) {
         self.hint.set(message);
         self.clear_hint.start(async move {
-            timer(Duration::from_secs(4)).await;
+            timer(Duration::from_millis(1500)).await;
             self.hint.set(String::new());
         });
     }
@@ -1529,6 +1545,10 @@ impl Room {
     }
 
     fn event(self, event: &NativeEvent) {
+        if event.name.as_ref() == "systemBrightness" {
+            self.levels.follow_system_light();
+            return;
+        }
         if event.name.as_ref() == "backgroundUnavailable" {
             self.background_audio.set(false);
             self.notify("当前无法开启后台仅听".into());
@@ -2053,6 +2073,7 @@ impl Room {
             }
             Setting::Volume(level) => {
                 self.levels.set_level(level);
+                self.levels.flush_volume();
                 self.levels.flash_volume();
                 self.reveal();
             }
@@ -2170,6 +2191,7 @@ impl Room {
     }
 
     fn leave(self) {
+        self.levels.flush_volume();
         self.flush_audio_delay();
         self.request.cancel();
         self.info_request.cancel();
@@ -2199,18 +2221,7 @@ impl Room {
                 .shell
                 .rotate_screen(move || self.notify("当前窗口无法旋转".into())),
             Tool::OrientationLock => self.shell.toggle_orientation_lock(
-                move |locked| {
-                    let msg = if locked {
-                        if self.shell.policy_untracked().is_landscape() {
-                            "已锁定横屏"
-                        } else {
-                            "已锁定竖屏"
-                        }
-                    } else {
-                        "已解除方向锁定"
-                    };
-                    self.notify(msg.into());
-                },
+                |_| {},
                 move || self.notify("当前窗口无法锁定方向".into()),
             ),
             Tool::Lock if self.audio_only.get_untracked() => {
@@ -2476,7 +2487,7 @@ impl Room {
         };
         match tool {
             Tool::Lock => {
-                floating_pill_button(ctx, tokens::icons::LOCK, "锁定控件", focused, press)
+                floating_pill_button(ctx, tokens::icons::UNLOCK, "锁定控件", focused, press)
                     .test_id("lock-controls")
                     .into_element()
             }
@@ -2902,6 +2913,9 @@ impl Room {
             || self.full.get()
             || self.shell.in_pip.get()
             || self.overlay.get() == LiveOverlay::Locked
+            || (ctx.floating_player_only()
+                && !self.audio_only.get()
+                && keyboard_height().0 <= ctx.safe_area.bottom)
             || (!self.split()
                 && ctx.safe_height() < 420.
                 && keyboard_height().0 <= ctx.safe_area.bottom)
@@ -3052,7 +3066,7 @@ impl Room {
         {
             match drag.channel() {
                 Channel::Volume => {
-                    self.levels.set_level(drag.initial());
+                    self.levels.preview_level(drag.initial());
                 }
                 Channel::Brightness => self.levels.light.set(drag.previous_light()),
             }
@@ -3270,7 +3284,7 @@ impl Room {
             }
             match drag.channel() {
                 Channel::Volume => {
-                    self.levels.set_level(next);
+                    self.levels.preview_level(next);
                 }
                 Channel::Brightness => {
                     self.levels.light.set(if next == drag.initial() {
@@ -3291,13 +3305,14 @@ impl Room {
             self.gesture.replace(LiveTouchGesture::Idle {
                 suppress_click: moved,
             });
-            if matches!(
-                gesture,
-                LiveTouchGesture::Vertical {
-                    vertical: Some(_),
-                    ..
+            if let LiveTouchGesture::Vertical {
+                vertical: Some(drag),
+                ..
+            } = gesture
+            {
+                if drag.channel() == Channel::Volume {
+                    self.levels.commit_volume();
                 }
-            ) {
                 self.levels.finish_touch();
             }
         } else {
@@ -3780,7 +3795,15 @@ impl Room {
                             view()
                                 .w_full()
                                 .pt(move || px(ctx.get().fullscreen_hud_insets().top))
-                                .child(top_scrim(118.))
+                                .child(dynamic(move || {
+                                    let policy = ctx.get();
+                                    let height = if policy.is_tv() {
+                                        96.
+                                    } else {
+                                        72. + policy.safe_area.top
+                                    };
+                                    top_scrim(height)
+                                }))
                                 .child(
                                     hud_bar_container(ctx, true)
                                         .child(when(
@@ -3887,7 +3910,15 @@ impl Room {
                                 .pb(move || px(ctx.get().fullscreen_hud_insets().bottom))
                                 .pl(move || px(ctx.get().fullscreen_hud_insets().left))
                                 .pr(move || px(ctx.get().fullscreen_hud_insets().right))
-                                .child(bottom_scrim(116.))
+                                .child(dynamic(move || {
+                                    let policy = ctx.get();
+                                    let height = if policy.is_tv() {
+                                        88.
+                                    } else {
+                                        68. + policy.safe_area.bottom
+                                    };
+                                    bottom_scrim(height)
+                                }))
                                 .child(match self.shell.family {
                                     UiFamily::Phone => self.phone_controls(),
                                     UiFamily::LargeScreen => self.large_controls(),
@@ -4260,7 +4291,7 @@ mod tests {
                 danmaku_was_active: stored(false),
                 hint: signal(String::new()),
                 clear_hint: Task::new(),
-                levels: Levels::new(false, None, None),
+                levels: Levels::new(shell, false, None),
                 statistics: statistics::Statistics::new(shell),
                 sleep_menu: sleep_timer::Menu::new(shell, false),
                 video: element_ref(),
@@ -4295,6 +4326,10 @@ mod tests {
                 r.set_locked(true);
                 r.lock.hide_hint();
             });
+            on_host_event("giligili.testResetVolume", move |_| {
+                r.levels.set_level(100);
+                r.levels.flush_volume();
+            });
             shell.on_shortcut(move |key| {
                 if key == "l" {
                     r.activate(Tool::Lock);
@@ -4316,7 +4351,7 @@ mod tests {
         let dir = crate::fixture_storage();
         let root = windowed_root::<LiveWheelFixture>()
             .app_id("io.github.giligili.live-wheel")
-            .capabilities_json(r#"{"host":["giligili.environment","giligili.getEnvironment","giligili.key","giligili.shortcut","giligili.codecs","giligili.fullscreen","giligili.testLock"]}"#);
+            .capabilities_json(r#"{"host":["giligili.environment","giligili.getEnvironment","giligili.key","giligili.shortcut","giligili.codecs","giligili.fullscreen","giligili.testLock","giligili.testResetVolume"]}"#);
         let mut cfg = EngineConfig::new(root);
         cfg.environment.os = Os::Android;
         cfg.viewport = Size {
@@ -4351,6 +4386,31 @@ mod tests {
             .native_component("id:live-player")?
             .and_then(|player| player.props.get("volume")?.as_f64())
             .ok_or_else(|| "missing live volume".to_owned())
+    }
+
+    fn wait_live_volume_saved(ui: &mut nsh_testing::Headless, expected: u16) -> Result<(), String> {
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            if mobile_client::preferences::Preferences::load()
+                .is_ok_and(|p| p.volume_level == expected)
+            {
+                return Ok(());
+            }
+            if std::time::Instant::now() >= deadline {
+                let actual = mobile_client::preferences::Preferences::load()
+                    .map(|p| p.volume_level)
+                    .ok();
+                return Err(format!(
+                    "expected persisted live volume {expected}, got {actual:?}"
+                ));
+            }
+            let _ = ui.wait_until("pump", Duration::from_millis(25), |_| false);
+        }
+    }
+
+    fn reset_live_volume(ui: &mut nsh_testing::Headless) -> Result<(), String> {
+        ui.send_host_event("giligili.testResetVolume", json!(true))?;
+        wait_live_volume_saved(ui, 100)
     }
 
     #[test]
@@ -4397,6 +4457,7 @@ mod tests {
         assert!(tablet.screen().id("id:unlock-controls").is_err());
         tablet.wheel("id:locked-stage", point(px(0.), px(24.)))?;
         tablet.wait_for("id:unlock-controls")?;
+        reset_live_volume(&mut tablet)?;
         Ok(())
     }
 
@@ -4552,9 +4613,88 @@ mod tests {
         assert_eq!(prop_f64(&ui, "volume")?, volume);
         assert_eq!(prop_f64(&ui, "windowBrightness")?, brightness);
 
+        ui.native_event("id:live-player", "systemBrightness", json!({"level": 35}))?;
+        ui.native_event(
+            "id:live-player",
+            "status",
+            json!({
+                "id": 1,
+                "phase": "ready",
+                "requested": true,
+                "playing": true,
+                "foreground": true,
+                "firstFrame": true,
+                "systemLight": 35,
+                "width": 1920,
+                "height": 1080
+            }),
+        )?;
+        assert_eq!(prop_f64(&ui, "windowBrightness")?, 0.);
+        assert_eq!(prop_f64(&ui, "volume")?, volume);
+
         ui.send_host_event("giligili.testLock", json!(true))?;
         ui.wait_for("id:locked-stage")?;
         assert_eq!(prop_f64(&ui, "pictureFit")?, auto_fit);
+        reset_live_volume(&mut ui)?;
+        Ok(())
+    }
+
+    #[test]
+    fn live_remembers_volume_across_reopen_and_ignores_cancelled_drag() -> Result<(), String> {
+        use nsh_core::geometry::point;
+        use nsh_testing::{TouchAction, TouchPointer};
+
+        let drag_volume =
+            |ui: &mut nsh_testing::Headless, dy: f32, end: TouchAction| -> Result<(), String> {
+                let bounds = ui
+                    .screen()
+                    .layout("id:live-stage")?
+                    .ok_or("missing live-stage")?
+                    .bounds;
+                let x = bounds.size.width.0 * 0.8;
+                let y = bounds.size.height.0 * 0.5;
+                ui.touch(&[TouchPointer::new(
+                    1,
+                    vec![
+                        TouchAction::Down {
+                            target: "id:live-stage".into(),
+                            position: Some(point(px(x), px(y))),
+                        },
+                        TouchAction::Move {
+                            position: point(px(x), px(y + dy)),
+                        },
+                        end,
+                    ],
+                )])
+            };
+
+        let expected = {
+            let (_dir, mut phone) = open_live_fixture(412)?;
+            assert_eq!(live_volume(&phone)?, 1.);
+
+            drag_volume(&mut phone, 80., TouchAction::Cancel)?;
+            assert_eq!(live_volume(&phone)?, 1.);
+            assert_eq!(
+                mobile_client::preferences::Preferences::load()
+                    .map_err(|e| e.to_string())?
+                    .volume_level,
+                100
+            );
+
+            drag_volume(&mut phone, 80., TouchAction::Up)?;
+            let lowered = live_volume(&phone)?;
+            assert!(lowered > 0. && lowered < 1.);
+            let expected_level = (lowered * 100.).round() as u16;
+            wait_live_volume_saved(&mut phone, expected_level)?;
+            lowered
+        };
+
+        {
+            let (_dir, mut reopened) = open_live_fixture(800)?;
+            assert_eq!(live_volume(&reopened)?, expected);
+            reset_live_volume(&mut reopened)?;
+        }
+
         Ok(())
     }
 
@@ -4606,7 +4746,7 @@ mod tests {
                 danmaku_was_active: stored(false),
                 hint: signal(String::new()),
                 clear_hint: Task::new(),
-                levels: Levels::new(false, None, None),
+                levels: Levels::new(shell, false, None),
                 statistics: statistics::Statistics::new(shell),
                 sleep_menu: sleep_timer::Menu::new(shell, false),
                 video: element_ref(),
@@ -4799,7 +4939,7 @@ mod tests {
                 danmaku_was_active: stored(false),
                 hint: signal(String::new()),
                 clear_hint: Task::new(),
-                levels: Levels::new(false, None, None),
+                levels: Levels::new(shell, false, None),
                 statistics: statistics::Statistics::new(shell),
                 sleep_menu: sleep_timer::Menu::new(shell, false),
                 video: element_ref(),
@@ -4956,6 +5096,84 @@ mod tests {
         let (enabled, overlay) = read_player(&ui)?;
         assert!(!enabled);
         assert!(overlay.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn floating_player_only_live_expands_and_collapses_chat() -> Result<(), String> {
+        use nsh_core::platform::Os;
+        use nsh_engine::EngineConfig;
+        use nsh_testing::{Headless, windowed_root};
+
+        let private = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let dir = crate::fixture_storage();
+        let root = windowed_root::<LiveDanmakuFixture>()
+            .app_id("io.github.giligili.live-floating")
+            .capabilities_json(r#"{"host":["giligili.environment","giligili.getEnvironment","giligili.multiWindow","giligili.key","giligili.shortcut","giligili.codecs","giligili.fullscreen","giligili.testChat"]}"#);
+        let mut cfg = EngineConfig::new(root);
+        cfg.environment.os = Os::Android;
+        cfg.viewport = Size {
+            width: px(390.),
+            height: px(844.),
+        };
+        cfg.support_dir = Some(private.path().join("runtime"));
+        cfg.data_dir = Some(private.path().join("state"));
+        cfg.host.send(
+            "giligili.environment",
+            json!({
+                "tv": false,
+                "device_kind": "handheld",
+                "smallest_width_dp": 390,
+                "secure_storage": false,
+                "files": dir.join("files"),
+                "cache": dir.join("cache")
+            }),
+        )?;
+        cfg.host
+            .handle("giligili.codecs", |call| call.resolve(json!(["video/avc"])));
+        cfg.host
+            .handle("giligili.fullscreen", |call| call.resolve(Value::Null));
+        let mut ui = Headless::start(cfg).map_err(|e| e.to_string())?;
+        ui.first_render()?;
+        ui.wait_for("id:live-fullscreen")?;
+
+        let danmaku_enabled = |ui: &Headless| -> Result<bool, String> {
+            let player = ui
+                .screen()
+                .native_component("id:live-player")?
+                .ok_or_else(|| "missing live-player".to_owned())?;
+            Ok(player
+                .props
+                .get("danmaku")
+                .and_then(Value::as_bool)
+                .unwrap_or(false))
+        };
+
+        assert!(!danmaku_enabled(&ui)?);
+        assert!(ui.screen().id("id:live-chat").is_err());
+
+        ui.send_host_event("giligili.multiWindow", json!(true))?;
+        ui.set_viewport(Size {
+            width: px(450.),
+            height: px(450.),
+        })?;
+        assert!(danmaku_enabled(&ui)?);
+        assert!(ui.screen().id("id:live-chat").is_ok());
+
+        ui.set_viewport(Size {
+            width: px(300.),
+            height: px(560.),
+        })?;
+        assert!(!danmaku_enabled(&ui)?);
+        assert!(ui.screen().id("id:live-chat").is_err());
+
+        ui.send_host_event("giligili.multiWindow", json!(false))?;
+        ui.set_viewport(Size {
+            width: px(390.),
+            height: px(844.),
+        })?;
+        assert!(!danmaku_enabled(&ui)?);
+        assert!(ui.screen().id("id:live-chat").is_err());
         Ok(())
     }
 }

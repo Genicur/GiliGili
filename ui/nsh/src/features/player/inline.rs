@@ -121,6 +121,7 @@ impl Player {
         if t.saving.get_untracked() {
             return;
         }
+        self.levels.flush_volume();
         let expected = self.shell.preferences.get_untracked();
         let mut next = expected.clone();
         next.danmaku = self.danmaku.get_untracked();
@@ -327,7 +328,7 @@ impl Player {
                 self.levels
                     .light
                     .get()
-                    .or_else(|| self.with_native_untracked(|s| s.and_then(|s| s.system_light)))
+                    .or_else(|| self.with_native(|s| s.and_then(|s| s.system_light)))
                     .unwrap_or(100),
             )
         };

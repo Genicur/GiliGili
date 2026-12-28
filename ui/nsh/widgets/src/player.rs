@@ -17,8 +17,11 @@ pub const TRACK: u32 = 0x484f59;
 const BUFFERED: u32 = 0x677180;
 const HOVER: u32 = 0x424852;
 const PRESSED: u32 = 0x515963;
-const HUD_BAR_ALPHA: f32 = 0.83;
-const HUD_SCRIM_MID_ALPHA: f32 = 0.43;
+const TOP_SCRIM_ALPHA: f32 = 0.48;
+const TOP_SCRIM_MID_ALPHA: f32 = 0.18;
+const BOTTOM_SCRIM_ALPHA: f32 = 0.62;
+const BOTTOM_SCRIM_MID_ALPHA: f32 = 0.24;
+const SCRIM_MID_STOP: f32 = 0.52;
 pub fn floating_btn_bg() -> Rgba {
     rgb(0x0f1216).opacity(0.76)
 }
@@ -30,10 +33,10 @@ pub fn top_scrim(height: f32) -> View {
         .right_0()
         .h(px(height))
         .bg_linear_to_b()
-        .gradient_from(rgb(tokens::player::SCRIM).opacity(HUD_BAR_ALPHA))
-        .gradient_via(rgb(tokens::player::SCRIM).opacity(HUD_SCRIM_MID_ALPHA))
-        .gradient_via_position(Percentage(0.48))
-        .gradient_to(tokens::transparent())
+        .gradient_from(rgb(tokens::player::SCRIM).opacity(TOP_SCRIM_ALPHA))
+        .gradient_via(rgb(tokens::player::SCRIM).opacity(TOP_SCRIM_MID_ALPHA))
+        .gradient_via_position(Percentage(SCRIM_MID_STOP))
+        .gradient_to(rgb(tokens::player::SCRIM).opacity(0.))
         .pointer_events(PointerEvents::None)
 }
 
@@ -45,10 +48,10 @@ pub fn bottom_scrim(height: f32) -> View {
         .right_0()
         .h(px(height))
         .bg_linear_to_t()
-        .gradient_from(rgb(tokens::player::SCRIM).opacity(HUD_BAR_ALPHA))
-        .gradient_via(rgb(tokens::player::SCRIM).opacity(HUD_SCRIM_MID_ALPHA))
-        .gradient_via_position(Percentage(0.48))
-        .gradient_to(tokens::transparent())
+        .gradient_from(rgb(tokens::player::SCRIM).opacity(BOTTOM_SCRIM_ALPHA))
+        .gradient_via(rgb(tokens::player::SCRIM).opacity(BOTTOM_SCRIM_MID_ALPHA))
+        .gradient_via_position(Percentage(SCRIM_MID_STOP))
+        .gradient_to(rgb(tokens::player::SCRIM).opacity(0.))
         .pointer_events(PointerEvents::None)
 }
 

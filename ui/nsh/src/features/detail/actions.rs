@@ -51,7 +51,6 @@ enum Action {
     ConfirmRecall(DanmakuKey),
     Report(DanmakuKey),
     Reason(DanmakuKey, i32),
-    ConfirmReport(DanmakuKey, i32, String),
     Cancel,
     React(Button),
     Send(Draft, std::num::NonZeroU64, std::num::NonZeroU64),
@@ -61,8 +60,6 @@ enum Action {
     Qr,
     Compose,
     DanmakuList,
-    Login,
-    Unfollow(Follow),
     Watch,
     Triple(Status),
     Folders,
@@ -82,7 +79,7 @@ impl Action {
             Self::CopyRow(_) => COPY,
             Self::RowVote(..) | Self::Edit(_, Edit::Like) | Self::Triple(_) => THUMB,
             Self::Recall(..) | Self::ConfirmRecall(_) => UNDO,
-            Self::Report(_) | Self::Reason(..) | Self::ConfirmReport(..) => FLAG,
+            Self::Report(_) | Self::Reason(..) => FLAG,
             Self::Cancel => CLOSE,
             Self::React(button) => button.info().2,
             Self::Send(..) | Self::ShareDm(_) => SEND,
@@ -91,8 +88,6 @@ impl Action {
             Self::Qr => QR_CODE,
             Self::Compose => COMPOSE,
             Self::DanmakuList => DANMAKU_ON,
-            Self::Login => LOG_IN,
-            Self::Unfollow(_) => REMOVE,
             Self::Watch => WATCH_LATER,
             Self::Folders => STAR,
             Self::Dislike | Self::Edit(_, Edit::Dislike) => DISLIKE,
@@ -424,15 +419,7 @@ impl Panel {
     }
 
     fn account_needed(self, d: Details) {
-        let mut rows = vec![];
-        if d.shell.secure_storage {
-            rows.push((Choice::new("登录主账号", "", false), Action::Login));
-        }
-        if rows.is_empty() {
-            d.player.message("当前设备不支持账号登录");
-            return;
-        }
-        self.present("需要登录主账号", rows);
+        d.action_login();
     }
 
     pub(super) fn row_menu(self, d: Details, index: usize) {
@@ -562,16 +549,12 @@ impl Panel {
         );
     }
 
-    fn confirm_report(self, key: DanmakuKey, reason: i32, detail: String) {
-        self.present(
-            "确认举报这条弹幕？",
-            vec![
-                (Choice::new("取消", "", false), Action::Cancel),
-                (
-                    Choice::new("提交举报", detail.clone(), false),
-                    Action::ConfirmReport(key, reason, detail),
-                ),
-            ],
+    fn submit_report(self, d: Details, key: DanmakuKey, reason: i32, detail: String) {
+        self.row_action(
+            d,
+            key,
+            app_core::danmaku::Action::Report { reason, detail },
+            "举报已提交",
         );
     }
 
@@ -1324,15 +1307,6 @@ impl Panel {
             Button::Download => return d.player.request_download(),
             Button::Share => return d.player.share_video(),
             Button::Follow => match self.follow.get_untracked() {
-                State::Ready(s) if s.following => {
-                    return self.present(
-                        "取消关注这位 UP 主？",
-                        vec![
-                            (Choice::new("取消", "", false), Action::Cancel),
-                            (Choice::new("取消关注", "", false), Action::Unfollow(s)),
-                        ],
-                    );
-                }
                 State::Ready(s) => return self.edit_follow(d, s),
                 State::Guest => return self.account_needed(d),
                 State::Loading => return d.player.message("正在读取关注状态"),
@@ -1597,13 +1571,7 @@ impl Panel {
                 self.reason.set(String::new());
                 self.report.set(Some(key));
             }
-            Some(Action::Reason(key, reason)) => self.confirm_report(key, reason, String::new()),
-            Some(Action::ConfirmReport(key, reason, detail)) => self.row_action(
-                d,
-                key,
-                app_core::danmaku::Action::Report { reason, detail },
-                "举报已提交",
-            ),
+            Some(Action::Reason(key, reason)) => self.submit_report(d, key, reason, String::new()),
             Some(Action::Copy(address)) => d.player.copy_address(address, false),
             Some(Action::ShareDm(card)) => self.share_card.set(Some(card)),
             Some(Action::Qr) => d.player.share_video(),
@@ -1651,9 +1619,7 @@ impl Panel {
                     d.player.message("正在读取互动状态");
                 }
             },
-            Some(Action::Login) => d.action_login(),
             Some(Action::Edit(status, edit)) => self.edit_video(d, status, edit),
-            Some(Action::Unfollow(s)) => self.edit_follow(d, s),
             Some(Action::Play(target)) => d.text_action(mobile_client::rich::Action::Open(target)),
             Some(Action::Author(id)) => d.text_action(mobile_client::rich::Action::Open(
                 Target::Creator(id.into()),
@@ -1708,8 +1674,8 @@ impl Panel {
     }
 
     #[cfg(test)]
-    pub(super) fn test_menu_open(self) -> bool {
-        self.open.get_untracked()
+    pub(super) fn test_login_open(self) -> bool {
+        self.login.get_untracked()
     }
 
     #[cfg(test)]
@@ -1717,6 +1683,7 @@ impl Panel {
         self.write.cancel();
         self.busy.set(false);
         self.open.set(false);
+        self.login.set(false);
     }
 
     pub(in crate::features::detail) fn visible(self) -> bool {
@@ -1819,7 +1786,7 @@ impl Panel {
                             {
                                 self.report.set(None);
                                 dismiss_keyboard();
-                                self.confirm_report(key, 11, text.trim().into());
+                                self.submit_report(d, key, 11, text.trim().into());
                             }
                         },
                     )

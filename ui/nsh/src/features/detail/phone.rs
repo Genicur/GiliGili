@@ -1072,7 +1072,7 @@ impl Details {
                 },
             ),
             when(
-                move || !self.player.fills_window(),
+                move || !self.player_fills_window(),
                 move || {
                     self.discussion
                         .phone_replies(self.panel, move || self.action_login())

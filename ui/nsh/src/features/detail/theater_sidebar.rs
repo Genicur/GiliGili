@@ -203,6 +203,7 @@ impl Details {
             && self.player.is_theater()
             && !self.player.is_fullscreen()
             && !self.shell.in_pip.get()
+            && !self.floating_player_only()
             && !self.player.showing_story()
             && self.player.drawer_tab().is_none()
     }

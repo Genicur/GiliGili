@@ -260,7 +260,7 @@ where
     let private = tempfile::tempdir().map_err(|e| e.to_string())?;
     let dir = private.path();
     let root = windowed_root::<F>().capabilities_json(
-        r#"{"clipboard":true,"picker":true,"host":["giligili.environment","giligili.getEnvironment","giligili.key","giligili.keyUp","giligili.shortcut","giligili.codecs","giligili.fullscreen","giligili.rotate","giligili.canRotate","giligili.secure","test.status","test.danmaku","test.danmaku_liked","test.notes","test.full","test.active"]}"#,
+        r#"{"clipboard":true,"picker":true,"host":["giligili.environment","giligili.getEnvironment","giligili.key","giligili.keyUp","giligili.shortcut","giligili.codecs","giligili.fullscreen","giligili.rotate","giligili.canRotate","giligili.pipMode","giligili.multiWindow","giligili.secure","test.status","test.danmaku","test.danmaku_liked","test.notes","test.full","test.active"]}"#,
     );
     let mut cfg = EngineConfig::new(root);
     cfg.environment.os = Os::Android;
@@ -355,10 +355,9 @@ fn phone_missing_owner_fallback_and_dislike_report_menu() -> Result<(), String> 
     assert!(ui.shows("新建/编辑笔记"));
 
     ui.press("text:点踩")?;
-    ui.wait_for("text:需要登录主账号")?;
-    assert!(ui.shows("登录主账号"));
+    ui.wait_for("id:account-back")?;
     send_key(&mut ui, "back")?;
-    ui.wait_for_gone("id:detail-actions-menu", Duration::from_secs(2))?;
+    ui.wait_for_gone("id:account-back", Duration::from_secs(2))?;
 
     ui.send_host_event("test.status", json!("ready_disliked"))?;
     ui.press("id:detail-more")?;
@@ -383,7 +382,7 @@ fn phone_missing_owner_fallback_and_dislike_report_menu() -> Result<(), String> 
     ui.wait_for("text:举报视频")?;
     ui.press("text:举报视频")?;
     ui.wait_for_gone("id:detail-actions-menu", Duration::from_secs(2))?;
-    assert!(!ui.shows("需要登录主账号"));
+    assert!(ui.screen().id("id:account-back").is_err());
     Ok(())
 }
 
@@ -598,9 +597,9 @@ fn phone_danmaku_inline_and_fullscreen_drawer_separation_and_actions() -> Result
     ui.long_press("id:danmaku-row-1")?;
     ui.wait_for("text:弹幕操作")?;
     ui.press("text:点赞")?;
-    ui.wait_for("text:需要登录主账号")?;
+    ui.wait_for("id:account-back")?;
     send_key(&mut ui, "back")?;
-    ui.wait_for_gone("id:detail-actions-menu", Duration::from_secs(2))?;
+    ui.wait_for_gone("id:account-back", Duration::from_secs(2))?;
 
     ui.press("id:danmaku-more-0")?;
     ui.wait_for("text:举报")?;
@@ -610,10 +609,9 @@ fn phone_danmaku_inline_and_fullscreen_drawer_separation_and_actions() -> Result
     ui.wait_for("id:danmaku-reason")?;
     ui.type_text("id:danmaku-reason", "广告内容")?;
     ui.press("label:保存")?;
-    ui.wait_for("text:确认举报这条弹幕？")?;
-    assert!(ui.shows("提交举报"));
+    ui.wait_for("id:account-back")?;
     send_key(&mut ui, "back")?;
-    ui.wait_for_gone("id:detail-actions-menu", Duration::from_secs(2))?;
+    ui.wait_for_gone("id:account-back", Duration::from_secs(2))?;
     assert!(ui.screen().id("id:detail-timeline").is_ok());
 
     ui.set_viewport(Size {
@@ -1856,5 +1854,424 @@ fn player_stage_pinch_controls_fullscreen_and_crop_on_phone_and_tablet() -> Resu
         assert!(ui.screen().id("id:player-exit-fullscreen").is_err());
         assert_eq!(picture_fit(&ui)?, auto_fit);
     }
+    Ok(())
+}
+
+#[component]
+fn FloatingDetailHost() -> impl IntoElement {
+    crate::with_shell(|shell| {
+        reset_layout(shell);
+        let nav = Navigation::new();
+        let detail = sample_upload(true);
+        nav.start(Target::Online(detail.requested.clone()));
+        view().size_full().child(dynamic(move || {
+            if !nav.is_open() {
+                return view()
+                    .test_id("detail-closed")
+                    .child(text("closed"))
+                    .into_element();
+            }
+            let detail = detail.clone();
+            untracked(|| {
+                let grid_link: GridLink = stored(Rc::new(|_, _| {}));
+                let d = Details::new(
+                    shell,
+                    detail,
+                    nav,
+                    grid_link,
+                    None,
+                    None,
+                    LaunchMode::Fresh {
+                        start_audio: false,
+                        follow: None,
+                        watch_later: false,
+                    },
+                );
+                if let Some(panel) = d.workspace.actions() {
+                    panel.set_guest_for_test();
+                }
+                on_host_event("test.full", move |val| {
+                    if let Some(full) = val.as_bool() {
+                        d.player.set_full(full);
+                    }
+                });
+                d.render().into_element()
+            })
+            .into_element()
+        }))
+    })
+}
+
+#[test]
+fn android_floating_window_adapts_between_player_only_and_detail_layout() -> Result<(), String> {
+    let (_dir, mut ui) = start_fixture::<PhoneWithOwner>(390., 844., 390)?;
+    ui.wait_for("id:detail-tab-1")?;
+    ui.press("id:detail-tab-1")?;
+    ui.wait_for("id:comment-sort-hot")?;
+
+    let native_id = ui.screen().id("id:native-player")?;
+    let portrait_surface = ui
+        .screen()
+        .layout("id:detail-player-surface")?
+        .ok_or("portrait surface")?
+        .bounds;
+    assert!((portrait_surface.size.width.0 - 390.).abs() <= 1.);
+    assert!(portrait_surface.size.height.0 < 300.);
+    let portrait_detail = ui
+        .screen()
+        .layout("id:phone-detail")?
+        .ok_or("portrait detail")?;
+    assert!(!portrait_detail.hidden);
+
+    ui.send_host_event("giligili.multiWindow", json!(true))?;
+    ui.set_viewport(Size::new(px(360.), px(203.)))?;
+    let float_surface = ui
+        .screen()
+        .layout("id:detail-player-surface")?
+        .ok_or("floating 16:9 surface")?
+        .bounds;
+    assert!((float_surface.size.width.0 - 360.).abs() <= 1.);
+    assert!((float_surface.size.height.0 - 203.).abs() <= 1.);
+    assert!(
+        ui.screen()
+            .layout("id:phone-detail")?
+            .is_none_or(|detail| detail.hidden)
+    );
+    assert_eq!(ui.screen().id("id:native-player")?, native_id);
+    assert!(ui.screen().id("id:player-exit-fullscreen").is_err());
+
+    ui.set_viewport(Size::new(px(320.), px(320.)))?;
+    let square_surface = ui
+        .screen()
+        .layout("id:detail-player-surface")?
+        .ok_or("floating square surface")?
+        .bounds;
+    assert!((square_surface.size.width.0 - 320.).abs() <= 1.);
+    assert!((square_surface.size.height.0 - 320.).abs() <= 1.);
+    assert!(
+        ui.screen()
+            .layout("id:phone-detail")?
+            .is_none_or(|detail| detail.hidden)
+    );
+
+    ui.set_viewport(Size::new(px(300.), px(560.)))?;
+    let tall_surface = ui
+        .screen()
+        .layout("id:detail-player-surface")?
+        .ok_or("tall floating surface")?
+        .bounds;
+    assert!((tall_surface.size.width.0 - 300.).abs() <= 1.);
+    assert!(tall_surface.size.height.0 < 220.);
+    let tall_detail = ui
+        .screen()
+        .layout("id:phone-detail")?
+        .ok_or("tall floating detail")?;
+    assert!(!tall_detail.hidden);
+    assert!(ui.screen().id("id:comment-sort-hot").is_ok());
+    assert_eq!(ui.screen().id("id:native-player")?, native_id);
+
+    ui.set_viewport(Size::new(px(480.), px(270.)))?;
+    let landscape_float = ui
+        .screen()
+        .layout("id:detail-player-surface")?
+        .ok_or("landscape floating surface")?
+        .bounds;
+    assert!((landscape_float.size.width.0 - 480.).abs() <= 1.);
+    assert!((landscape_float.size.height.0 - 270.).abs() <= 1.);
+    assert!(
+        ui.screen()
+            .layout("id:phone-detail")?
+            .is_none_or(|detail| detail.hidden)
+    );
+
+    ui.send_host_event("giligili.multiWindow", json!(false))?;
+    ui.set_viewport(Size::new(px(390.), px(844.)))?;
+    let restored_surface = ui
+        .screen()
+        .layout("id:detail-player-surface")?
+        .ok_or("restored surface")?
+        .bounds;
+    assert_eq!(restored_surface, portrait_surface);
+    let restored_detail = ui
+        .screen()
+        .layout("id:phone-detail")?
+        .ok_or("restored detail")?;
+    assert!(!restored_detail.hidden);
+    assert!(ui.screen().id("id:comment-sort-hot").is_ok());
+    assert_eq!(ui.screen().id("id:native-player")?, native_id);
+    Ok(())
+}
+
+#[test]
+fn floating_player_only_back_exits_detail_from_inline_subtab_and_fullscreen() -> Result<(), String>
+{
+    let (_dir, mut ui) = start_fixture::<FloatingDetailHost>(390., 844., 390)?;
+    ui.wait_for("id:detail-more")?;
+    ui.press("id:detail-more")?;
+    ui.wait_for("text:弹幕列表")?;
+    ui.press("text:弹幕列表")?;
+    ui.wait_for("id:detail-timeline")?;
+
+    ui.send_host_event("giligili.multiWindow", json!(true))?;
+    ui.set_viewport(Size::new(px(360.), px(203.)))?;
+    assert!(
+        ui.screen()
+            .layout("id:phone-detail")?
+            .is_none_or(|detail| detail.hidden)
+    );
+    send_key(&mut ui, "back")?;
+    ui.wait_for("id:detail-closed")?;
+
+    let (_dir2, mut ui_full) = start_fixture::<FloatingDetailHost>(390., 844., 390)?;
+    ui_full.wait_for("id:detail-more")?;
+    ui_full.send_host_event("test.full", json!(true))?;
+    ui_full.wait_for("id:player-exit-fullscreen")?;
+    ui_full.send_host_event("giligili.multiWindow", json!(true))?;
+    ui_full.set_viewport(Size::new(px(360.), px(203.)))?;
+    send_key(&mut ui_full, "back")?;
+    ui_full.wait_for("id:detail-closed")?;
+    Ok(())
+}
+
+#[test]
+fn tablet_floating_window_switches_to_player_only_and_restores_split_and_two_pane()
+-> Result<(), String> {
+    let (_dir, mut ui) = start_fixture::<PhoneWithOwner>(1280., 800., 800)?;
+    ui.wait_for("id:detail-browser")?;
+    assert!(
+        !ui.screen()
+            .layout("id:detail-browser")?
+            .ok_or("two-pane browser")?
+            .hidden
+    );
+
+    ui.send_host_event("giligili.multiWindow", json!(true))?;
+    ui.set_viewport(Size::new(px(480.), px(270.)))?;
+    let float_surface = ui
+        .screen()
+        .layout("id:detail-player-surface")?
+        .ok_or("tablet floating surface")?
+        .bounds;
+    assert!((float_surface.size.width.0 - 480.).abs() <= 1.);
+    assert!((float_surface.size.height.0 - 270.).abs() <= 1.);
+    assert!(
+        ui.screen()
+            .layout("id:detail-browser")?
+            .is_none_or(|browser| browser.hidden)
+    );
+
+    ui.set_viewport(Size::new(px(800.), px(600.)))?;
+    assert!(
+        !ui.screen()
+            .layout("id:detail-browser")?
+            .ok_or("tablet split browser")?
+            .hidden
+    );
+
+    ui.send_host_event("giligili.multiWindow", json!(false))?;
+    ui.set_viewport(Size::new(px(1280.), px(800.)))?;
+    assert!(
+        !ui.screen()
+            .layout("id:detail-browser")?
+            .ok_or("tablet restored browser")?
+            .hidden
+    );
+    Ok(())
+}
+
+#[test]
+fn player_remembers_volume_across_reopen_and_unmutes_from_zero() -> Result<(), String> {
+    use nsh_core::geometry::point;
+    use nsh_testing::{DragOptions, TouchAction, TouchPointer};
+
+    let read_volume = |ui: &Headless| -> Result<f64, String> {
+        ui.screen()
+            .native_component("id:native-player")?
+            .and_then(|player| player.props.get("volume")?.as_f64())
+            .ok_or_else(|| "missing player volume".to_owned())
+    };
+    let wait_saved = |ui: &mut Headless, expected: u16| -> Result<(), String> {
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            if mobile_client::preferences::Preferences::load()
+                .is_ok_and(|p| p.volume_level == expected)
+            {
+                return Ok(());
+            }
+            if std::time::Instant::now() >= deadline {
+                let actual = mobile_client::preferences::Preferences::load()
+                    .map(|p| p.volume_level)
+                    .ok();
+                return Err(format!(
+                    "expected persisted player volume {expected}, got {actual:?}"
+                ));
+            }
+            let _ = ui.wait_until("pump", Duration::from_millis(25), |_| false);
+        }
+    };
+    let drag_volume = |ui: &mut Headless, dy: f32, end: TouchAction| -> Result<(), String> {
+        let bounds = ui
+            .screen()
+            .layout("id:player-stage")?
+            .ok_or("missing player-stage")?
+            .bounds;
+        let x = bounds.size.width.0 * 0.8;
+        let y = bounds.size.height.0 * 0.5;
+        ui.touch(&[TouchPointer::new(
+            1,
+            vec![
+                TouchAction::Down {
+                    target: "id:player-stage".into(),
+                    position: Some(point(px(x), px(y))),
+                },
+                TouchAction::Move {
+                    position: point(px(x), px(y + dy)),
+                },
+                end,
+            ],
+        )])
+    };
+
+    let remembered = {
+        let (_dir, mut ui) = start_fixture::<PhoneWithOwner>(1280., 800., 800)?;
+        ui.wait_for("id:player-more")?;
+        assert_eq!(read_volume(&ui)?, 1.);
+
+        ui.press("id:player-more")?;
+        ui.press("id:more-sound")?;
+        ui.wait_for("id:player-volume")?;
+        ui.drag(
+            "label:播放器音量",
+            point(px(-65.), px(0.)),
+            DragOptions::default(),
+        )?;
+        let lowered = read_volume(&ui)?;
+        assert!(lowered > 0. && lowered < 1.);
+        let expected_level = (lowered * 100.).round() as u16;
+        send_key(&mut ui, "back")?;
+        wait_saved(&mut ui, expected_level)?;
+        lowered
+    };
+
+    {
+        let (_dir, mut ui) = start_fixture::<PhoneWithOwner>(390., 844., 390)?;
+        ui.wait_for("id:player-more")?;
+        ui.send_host_event("test.active", json!(true))?;
+        assert_eq!(read_volume(&ui)?, remembered);
+
+        let height = ui
+            .screen()
+            .layout("id:player-stage")?
+            .ok_or("stage")?
+            .bounds
+            .size
+            .height
+            .0;
+        drag_volume(&mut ui, height, TouchAction::Up)?;
+        assert_eq!(read_volume(&ui)?, 0.);
+        wait_saved(&mut ui, 0)?;
+    }
+
+    {
+        let (_dir, mut ui) = start_fixture::<PhoneWithOwner>(390., 844., 390)?;
+        ui.wait_for("id:player-unmute")?;
+        ui.send_host_event("test.active", json!(true))?;
+        assert_eq!(read_volume(&ui)?, 0.);
+        ui.press("id:player-unmute")?;
+        assert_eq!(read_volume(&ui)?, 0.25);
+        wait_saved(&mut ui, 25)?;
+
+        let height = ui
+            .screen()
+            .layout("id:player-stage")?
+            .ok_or("stage")?
+            .bounds
+            .size
+            .height
+            .0;
+        drag_volume(&mut ui, -height, TouchAction::Up)?;
+        assert_eq!(read_volume(&ui)?, 1.);
+        wait_saved(&mut ui, 100)?;
+    }
+
+    Ok(())
+}
+
+#[test]
+fn player_system_brightness_event_clears_override_and_updates_slider() -> Result<(), String> {
+    use nsh_core::geometry::point;
+    use nsh_testing::{TouchAction, TouchPointer};
+
+    let read_prop = |ui: &Headless, name: &str| -> Result<f64, String> {
+        ui.screen()
+            .native_component("id:native-player")?
+            .and_then(|player| player.props.get(name)?.as_f64())
+            .ok_or_else(|| format!("missing player {name}"))
+    };
+
+    let (_dir, mut ui) = start_fixture::<PhoneWithOwner>(390., 844., 390)?;
+    ui.wait_for("id:player-more")?;
+    ui.send_host_event("test.active", json!(true))?;
+    let id = 1;
+    ui.native_event(
+        "id:native-player",
+        "status",
+        json!({
+            "id": id,
+            "phase": "ready",
+            "foreground": true,
+            "firstFrame": true,
+            "durationMs": 120000,
+            "positionMs": 0,
+            "systemLight": 60,
+            "width": 1920,
+            "height": 1080
+        }),
+    )?;
+    assert_eq!(read_prop(&ui, "windowBrightness")?, 0.);
+
+    let bounds = ui
+        .screen()
+        .layout("id:player-stage")?
+        .ok_or("missing player-stage")?
+        .bounds;
+    let x = bounds.size.width.0 * 0.2;
+    let y = bounds.size.height.0 * 0.5;
+    ui.touch(&[TouchPointer::new(
+        1,
+        vec![
+            TouchAction::Down {
+                target: "id:player-stage".into(),
+                position: Some(point(px(x), px(y))),
+            },
+            TouchAction::Move {
+                position: point(px(x), px(y - 70.)),
+            },
+            TouchAction::Up,
+        ],
+    )])?;
+    assert!(read_prop(&ui, "windowBrightness")? > 60.);
+
+    ui.native_event("id:native-player", "systemBrightness", json!({"level": 35}))?;
+    ui.native_event(
+        "id:native-player",
+        "status",
+        json!({
+            "id": id,
+            "phase": "ready",
+            "foreground": true,
+            "firstFrame": true,
+            "durationMs": 120000,
+            "positionMs": 0,
+            "systemLight": 35,
+            "width": 1920,
+            "height": 1080
+        }),
+    )?;
+    assert_eq!(read_prop(&ui, "windowBrightness")?, 0.);
+
+    ui.press("id:player-more")?;
+    ui.press("id:more-sound")?;
+    ui.wait_for("text:35%")?;
     Ok(())
 }

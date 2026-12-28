@@ -258,6 +258,7 @@ pub struct Preferences {
     pub exit_fullscreen: bool,
     pub progress_style: ProgressStyle,
     pub volume_balance: bool,
+    pub volume_level: u16,
     pub audio_delay_ms: i32,
     pub vod_buffer: Buffer,
     pub live_buffer: Buffer,
@@ -323,6 +324,7 @@ impl Default for Preferences {
             exit_fullscreen: player.exit_fullscreen,
             progress_style: player.progress_style,
             volume_balance: Volume::default().balance,
+            volume_level: Volume::default().level,
             audio_delay_ms: 0,
             vod_buffer: Buffer::VOD,
             live_buffer: Buffer::LIVE,
@@ -503,6 +505,14 @@ impl Preferences {
         self.vod_buffer != Buffer::VOD || self.live_buffer != Buffer::LIVE
     }
 
+    pub fn volume(&self) -> Volume {
+        Volume {
+            balance: self.volume_balance,
+            level: self.volume_level.min(Volume::default().limit),
+            ..Volume::default()
+        }
+    }
+
     pub fn reset_buffers(&mut self) {
         self.vod_buffer = Buffer::VOD;
         self.live_buffer = Buffer::LIVE;
@@ -569,6 +579,7 @@ impl Preferences {
         if !CAPTION_SCALES.contains(&self.caption_scale) {
             self.caption_scale = Self::default().caption_scale;
         }
+        self.volume_level = self.volume_level.min(Volume::default().limit);
         self.audio_delay_ms = media_core::playback::normalize_audio_delay_ms(self.audio_delay_ms);
         self
     }
@@ -600,6 +611,7 @@ impl Preferences {
             exit_fullscreen: field(&map, "exit_fullscreen", default.exit_fullscreen),
             progress_style: field(&map, "progress_style", default.progress_style),
             volume_balance: field(&map, "volume_balance", default.volume_balance),
+            volume_level: field(&map, "volume_level", default.volume_level),
             audio_delay_ms: field(&map, "audio_delay_ms", default.audio_delay_ms),
             vod_buffer: field(&map, "vod_buffer", default.vod_buffer),
             live_buffer: field(&map, "live_buffer", default.live_buffer),
@@ -747,19 +759,36 @@ mod tests {
     fn output_defaults_and_invalid_buffer_dimensions_are_isolated() {
         let defaults = Preferences::default();
         assert_eq!(defaults.volume_balance, Volume::default().balance);
+        assert_eq!(defaults.volume_level, Volume::default().level);
+        assert_eq!(defaults.volume().level, Volume::default().level);
         assert_eq!(defaults.audio_delay_ms, 0);
         assert_eq!(defaults.vod_buffer, Buffer::VOD);
         assert_eq!(defaults.live_buffer, Buffer::LIVE);
         assert!(!defaults.has_custom_buffers());
         let mut stored = Preferences::decode(json!({
             "volume_balance": false,
+            "volume_level": 42,
             "audio_delay_ms": -163,
             "vod_buffer": {"mib": 512, "seconds": 30},
             "live_buffer": {"mib": 16, "seconds": 0}
         }))
         .unwrap();
         assert!(!stored.volume_balance);
+        assert_eq!(stored.volume_level, 42);
+        assert_eq!(stored.volume().level, 42);
         assert_eq!(stored.audio_delay_ms, -175);
+        assert_eq!(
+            Preferences::decode(json!({"volume_level": 250}))
+                .unwrap()
+                .volume_level,
+            100
+        );
+        assert_eq!(
+            Preferences::decode(json!({"volume_level": "invalid"}))
+                .unwrap()
+                .volume_level,
+            100
+        );
         assert_eq!(
             Preferences::decode(json!({"audio_delay_ms": 9999}))
                 .unwrap()
@@ -773,6 +802,8 @@ mod tests {
             0
         );
         let saved = stored.encode(Value::Null).unwrap();
+        assert_eq!(saved["volume_level"], 42);
+        assert_eq!(Preferences::decode(saved.clone()).unwrap().volume_level, 42);
         assert_eq!(saved["audio_delay_ms"], -175);
         assert_eq!(Preferences::decode(saved).unwrap().audio_delay_ms, -175);
         assert_eq!(

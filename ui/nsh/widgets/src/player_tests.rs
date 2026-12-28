@@ -84,9 +84,87 @@ fn scrub_and_markers_are_bounded_by_real_media_time() {
     assert_eq!(Span::new(61., 63., 60., 0.), None);
     let mut values = vec![0.; 25000];
     values[12501] = 1.;
-    assert!(
-        heat_graph(&values, 0.1, 5000.).is_some_and(|v| v.len() < 4096 && v.contains("L250 1L"))
-    );
+    assert!(heat_graph(&values, 0.1, 5000.).is_some_and(|v| {
+        v.len() < 4096
+            && v.contains("L250 1L")
+            && v.contains("fill-opacity=")
+            && v.contains("stroke=")
+            && v.contains("stroke-opacity=")
+    }));
+}
+
+#[component]
+fn UnlockAndScrimFixture() -> impl IntoElement {
+    let style = computed(ControlStyle::default);
+    let unlocked = signal(false);
+    let markup = timeline::heat_graph(&[0.1, 0.9, 0.3], 1., 3.).unwrap();
+    view()
+        .size_full()
+        .child(top_scrim(68.).test_id("test-top-scrim"))
+        .child(bottom_scrim(98.).test_id("test-bottom-scrim"))
+        .child(timeline::heat_strip(
+            nsh_core::element::ImageSrc::svg_markup(&markup),
+            9.,
+            18.,
+        ))
+        .child(unlock_button(style, move || unlocked.set(true)))
+        .child(text(
+            move || {
+                if unlocked.get() { "unlocked" } else { "locked" }
+            },
+        ))
+}
+
+#[test]
+fn unlock_button_is_icon_only_and_scrims_stay_light() -> Result {
+    let (mut core, batch) = fixture(Root::of::<UnlockAndScrimFixture>())?;
+    assert!(!contains(&batch, "解锁控件"));
+    assert!(contains(&batch, "locked"));
+    assert!(node(&batch, "player-heat-strip").is_some());
+    assert!(batch.items.iter().any(|item| matches!(
+        item,
+        MountItem::ViewProps { props, .. }
+            if props.test_id.as_deref() == Some("unlock-controls")
+                && props.accessibility.label.as_deref() == Some("解锁控件")
+    )));
+    let unlock_id = node(&batch, "unlock-controls").ok_or("missing unlock button")?;
+    let unlock_frame = batch
+        .items
+        .iter()
+        .find_map(|item| match item {
+            MountItem::Frame { id, frame } if *id == unlock_id => Some(*frame),
+            _ => None,
+        })
+        .ok_or("missing unlock frame")?;
+    assert_eq!(unlock_frame.size.width, unlock_frame.size.height);
+
+    for (id, max_alpha) in [
+        ("test-top-scrim", 0.55_f32),
+        ("test-bottom-scrim", 0.68_f32),
+    ] {
+        let scrim_id = node(&batch, id).ok_or("missing scrim")?;
+        let effects = batch
+            .items
+            .iter()
+            .find_map(|item| match item {
+                MountItem::ViewStyle { id, style } if *id == scrim_id => style.effects.as_ref(),
+                _ => None,
+            })
+            .ok_or("missing scrim effects")?;
+        let gradient = effects
+            .background_images
+            .first()
+            .ok_or("missing scrim gradient")?;
+        assert!(!gradient.stops.is_empty());
+        let first_alpha = (gradient.stops.first().unwrap().color.0 & 0xff) as f32 / 255.;
+        let last_alpha = (gradient.stops.last().unwrap().color.0 & 0xff) as f32 / 255.;
+        assert!(first_alpha > 0.25 && first_alpha <= max_alpha);
+        assert_eq!(last_alpha, 0.);
+    }
+
+    let updated = press(&mut core, &batch, "解锁控件")?;
+    assert!(contains(&updated, "unlocked"));
+    Ok(())
 }
 
 #[component]

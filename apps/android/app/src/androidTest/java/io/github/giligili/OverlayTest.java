@@ -86,6 +86,22 @@ public final class OverlayTest {
             main(runner, () -> {
                 require(overlay.metrics().translations() > moved, "playing must advance translation");
                 require(overlay.metrics().textRecordings() == recorded, "translation must reuse recorded text");
+                overlay.setCaptionLayout("bottom", 0.35f, 0.35f, Float.NaN, false);
+                require(overlay.metrics().frameScheduled(), "controls overlay must not pause scrolling danmaku");
+                for (int i = 0; i < overlay.getChildCount(); i++) {
+                    View child = overlay.getChildAt(i);
+                    if (child.getVisibility() == View.VISIBLE) {
+                        require(child.getAlpha() > 0, "danmaku behind controls stays visible");
+                    }
+                }
+                return null;
+            });
+            long behindControls = main(runner, () -> overlay.metrics().translations());
+            SystemClock.sleep(150);
+            main(runner, () -> {
+                require(overlay.metrics().translations() > behindControls, "danmaku keeps moving behind controls");
+                overlay.setCaptionLayout("bottom", 0, 0, Float.NaN, false);
+                require(overlay.metrics().frameScheduled(), "hiding controls preserves smooth animation");
                 clock.play(false);
                 require(!overlay.metrics().frameScheduled() && !overlay.metrics().boundaryScheduled(), "pause cancels callbacks");
                 clock.position -= 30;
@@ -233,6 +249,15 @@ public final class OverlayTest {
             waitFor(runner, () -> overlay.metrics().activeComments() == 2, "incremental live batch appends without clearing first");
             main(runner, () -> {
                 require(overlay.metrics().textRecordings() >= liveRecordings, "incremental live batch preserves active glyphs");
+                overlay.setCaptionLayout("bottom", 0.35f, 0.35f, Float.NaN, false);
+                require(overlay.metrics().frameScheduled(), "controls overlay must not pause live danmaku");
+                for (int i = 0; i < overlay.getChildCount(); i++) {
+                    View child = overlay.getChildAt(i);
+                    if (child.getVisibility() == View.VISIBLE) {
+                        require(child.getAlpha() > 0, "live danmaku behind controls stays visible");
+                    }
+                }
+                overlay.setCaptionLayout("bottom", 0, 0, Float.NaN, false);
                 clock.play(false);
                 require(!overlay.metrics().frameScheduled() && !overlay.metrics().boundaryScheduled(), "paused live cancels callbacks");
                 overlay.attach(null);

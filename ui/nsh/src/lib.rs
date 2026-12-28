@@ -80,6 +80,8 @@ struct Platform {
     #[serde(default)]
     pip: bool,
     #[serde(default)]
+    multi_window: bool,
+    #[serde(default)]
     can_rotate: Option<bool>,
     #[serde(default)]
     incoming: bool,
@@ -382,7 +384,10 @@ impl Shell {
     }
 
     fn rotate_screen(self, denied: impl FnOnce() + 'static) {
-        if !self.can_rotate.get_untracked() || self.in_pip.get_untracked() {
+        if !self.can_rotate.get_untracked()
+            || self.in_pip.get_untracked()
+            || self.policy_untracked().multi_window
+        {
             return;
         }
         spawn(async move {
@@ -401,7 +406,11 @@ impl Shell {
         changed: impl FnOnce(bool) + 'static,
         denied: impl FnOnce() + 'static,
     ) {
-        if lock && (!self.can_rotate.get_untracked() || self.in_pip.get_untracked()) {
+        if lock
+            && (!self.can_rotate.get_untracked()
+                || self.in_pip.get_untracked()
+                || self.policy_untracked().multi_window)
+        {
             denied();
             return;
         }
@@ -760,6 +769,7 @@ fn with_shell(page: fn(Shell) -> View) -> impl IntoElement {
                     flv,
                     system_menu,
                     pip,
+                    multi_window: initial_multi_window,
                     can_rotate: initial_rotation,
                     incoming,
                     clipboard,
@@ -779,8 +789,10 @@ fn with_shell(page: fn(Shell) -> View) -> impl IntoElement {
                 }
                 theme::install(preferences, tv);
                 let sidebars = sidebar::Sidebars::new();
+                let multi_window = signal(!tv && initial_multi_window);
                 let ui_ctx = computed(move || {
                     let mut ctx = base.get();
+                    ctx.multi_window = multi_window.get();
                     if ctx.is_tablet() {
                         ctx.sidebars = sidebars.widths(preferences);
                     }
@@ -789,6 +801,17 @@ fn with_shell(page: fn(Shell) -> View) -> impl IntoElement {
                 let can_rotate = signal(!tv && initial_rotation == Some(true));
                 let orientation = signal(OrientationMode::Unlocked);
                 let orientation_epoch = stored(0u64);
+                if !tv {
+                    on_host_event("giligili.multiWindow", move |value| {
+                        if let Some(active) = value.as_bool() {
+                            multi_window.set(active);
+                            if active {
+                                orientation_epoch.with(|e| *e += 1);
+                                orientation.set(OrientationMode::Unlocked);
+                            }
+                        }
+                    });
+                }
                 if !tv && initial_rotation.is_some() {
                     on_host_event("giligili.canRotate", move |value| {
                         let allowed = value.as_bool() == Some(true);
@@ -1042,7 +1065,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = nsh_testing::windowed_root::<OrientationHarness>()
             .app_id("io.github.giligili.orientation.test")
-            .capabilities_json(r#"{"host":["giligili.environment","giligili.getEnvironment","giligili.codecs","giligili.rotate","giligili.canRotate","giligili.pipMode"]}"#);
+            .capabilities_json(r#"{"host":["giligili.environment","giligili.getEnvironment","giligili.codecs","giligili.rotate","giligili.canRotate","giligili.pipMode","giligili.multiWindow"]}"#);
         let mut cfg = nsh_engine::EngineConfig::new(root);
         cfg.environment.os = nsh_core::platform::Os::Android;
         cfg.viewport = Size {
@@ -1182,11 +1205,35 @@ mod tests {
         )
         .unwrap();
 
+        ui.send_host_event("giligili.pipMode", serde_json::json!(false))
+            .unwrap();
+        ui.press("id:lock-orientation").unwrap();
+        ui.wait_for_within(
+            "text:can=true locked=true status=locked",
+            Duration::from_secs(2),
+        )
+        .unwrap();
+        ui.send_host_event("giligili.multiWindow", serde_json::json!(true))
+            .unwrap();
+        ui.wait_for_within(
+            "text:can=true locked=false status=locked",
+            Duration::from_secs(2),
+        )
+        .unwrap();
+        ui.press("id:lock-orientation").unwrap();
+        ui.wait_for_within(
+            "text:can=true locked=false status=lock-denied",
+            Duration::from_secs(2),
+        )
+        .unwrap();
+        ui.send_host_event("giligili.multiWindow", serde_json::json!(false))
+            .unwrap();
+
         let recorded = calls.lock().unwrap().clone();
         assert_eq!(
             recorded,
             vec![
-                "toggle", "lock", "lock", "unlock", "lock", "release", "lock", "lock"
+                "toggle", "lock", "lock", "unlock", "lock", "release", "lock", "lock", "lock"
             ]
         );
     }

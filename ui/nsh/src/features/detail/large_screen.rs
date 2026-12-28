@@ -88,12 +88,13 @@ impl Details {
                     self.player.is_theater()
                         && !self.player.is_fullscreen()
                         && !self.shell.in_pip.get()
+                        && !self.floating_player_only()
                 },
                 move || self.titlebar(),
             ))
             .child(when(
                 move || {
-                    !self.player.fills_window()
+                    !self.player_fills_window()
                         && !self.player.showing_story()
                         && (frame.get().two_pane || !self.tablet_upload())
                 },
@@ -168,7 +169,7 @@ impl Details {
             .child(when(
                 move || {
                     self.split_recommendations()
-                        && !self.player.fills_window()
+                        && !self.player_fills_window()
                         && self.discussion.in_replies()
                 },
                 move || {

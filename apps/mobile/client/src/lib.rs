@@ -344,6 +344,17 @@ impl Client {
             .await
     }
 
+    pub async fn set_volume_level(&self, level: u16) -> Result<Preferences, RequestError> {
+        let state = self.preferences.clone();
+        self.write(move |_| apply_volume_level_patch(&state, level, Preferences::save))
+            .await
+    }
+
+    pub fn save_volume_level(&self, level: u16) -> Result<(), RequestError> {
+        let state = self.preferences.clone();
+        self.save(move |_| apply_volume_level_patch(&state, level, Preferences::save).map(|_| ()))
+    }
+
     async fn save_preferences(
         &self,
         expected: Preferences,
@@ -643,6 +654,21 @@ fn apply_audio_delay_patch(
     Ok(next)
 }
 
+fn apply_volume_level_patch(
+    state: &Mutex<Preferences>,
+    level: u16,
+    persist: impl FnOnce(&Preferences) -> Result<(), RequestError>,
+) -> Result<Preferences, RequestError> {
+    let current = state.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let mut next = current.clone();
+    next.volume_level = level.min(media_core::playback::Volume::default().limit);
+    if next != current {
+        persist(&next)?;
+        *state.lock().unwrap_or_else(|e| e.into_inner()) = next.clone();
+    }
+    Ok(next)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -681,6 +707,37 @@ mod tests {
             clamped.audio_delay_ms,
             media_core::playback::AUDIO_DELAY_MAX_MS
         );
+        assert_eq!(writes, 2);
+    }
+
+    #[test]
+    fn volume_level_patch_clamps_and_skips_redundant_writes() {
+        let state = Mutex::new(Preferences::default());
+        let mut writes = 0;
+        let saved = apply_volume_level_patch(&state, 42, |prefs| {
+            writes += 1;
+            assert_eq!(prefs.volume_level, 42);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(saved.volume_level, 42);
+        assert_eq!(writes, 1);
+
+        let unchanged = apply_volume_level_patch(&state, 42, |_| {
+            writes += 1;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(unchanged.volume_level, 42);
+        assert_eq!(writes, 1);
+
+        let clamped = apply_volume_level_patch(&state, 250, |prefs| {
+            writes += 1;
+            assert_eq!(prefs.volume_level, 100);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(clamped.volume_level, 100);
         assert_eq!(writes, 2);
     }
 

@@ -289,12 +289,18 @@ struct MarkerItem {
     community: Option<(String, Category)>,
 }
 
+const SKIP_PROMPT_DURATION: Duration = Duration::from_secs(4);
+
 #[derive(Clone, Copy)]
 pub(super) struct Credits {
     prefs: Stored<Preferences>,
     run: Stored<SegmentRun>,
     request: Task,
     write: Task,
+    prompt_timer: Task,
+    prompt_active: Stored<Option<Behavior>>,
+    prompt_dismissed: Signal<Option<Behavior>>,
+    prompt_generation: Signal<u64>,
     revision: Signal<u64>,
     pub(super) muted: Signal<bool>,
     targets: Stored<(i64, Vec<f64>)>,
@@ -393,6 +399,10 @@ impl Credits {
             run: stored(SegmentRun::default()),
             request: Task::new(),
             write: Task::new(),
+            prompt_timer: Task::new(),
+            prompt_active: stored(None),
+            prompt_dismissed: signal(None),
+            prompt_generation: signal(0),
             revision: signal(0),
             muted: signal(false),
             targets: stored((0, Vec::new())),
@@ -410,6 +420,7 @@ impl Credits {
 
     pub(super) fn reset(self, changed: bool) {
         self.request.cancel();
+        self.clear_prompt();
         self.targets.replace((0, Vec::new()));
         self.clear_preview();
         if changed {
@@ -425,14 +436,23 @@ impl Credits {
     }
 
     pub(super) fn release(self) {
+        self.clear_prompt();
         self.clear_preview();
         self.run.with(|run| run.clear_mutes());
         self.set_muted(false);
     }
 
     pub(super) fn seek_started(self) {
+        self.clear_prompt();
         self.run.with(|run| run.seek_started());
         self.set_muted(false);
+    }
+
+    fn clear_prompt(self) {
+        self.prompt_timer.cancel();
+        self.prompt_active.replace(None);
+        self.prompt_dismissed.set(None);
+        self.prompt_generation.update(|n| *n = n.wrapping_add(1));
     }
 
     fn clear_preview(self) -> bool {
@@ -658,7 +678,7 @@ impl Player {
         }
     }
 
-    fn active_skip(self) -> Option<Manual> {
+    fn raw_active_skip(self) -> Option<Manual> {
         if !self.skip_gate().allows_overlay() {
             return None;
         }
@@ -670,6 +690,11 @@ impl Player {
         self.credits.revision.get();
         self.credits.muted.get();
         self.with_catalog(|session| self.credits.manual(session?.segments(), position, duration))
+    }
+
+    fn active_skip(self) -> Option<Manual> {
+        let manual = self.raw_active_skip()?;
+        (self.credits.prompt_dismissed.get() != Some(manual.behavior)).then_some(manual)
     }
 
     pub(super) fn credit_marks(self) -> impl IntoElement {
@@ -1775,7 +1800,33 @@ impl Player {
 
     pub(super) fn skip_button(self) -> impl IntoElement {
         let ctx = self.shell.ui_ctx;
-        let active = computed(move || self.active_skip());
+        let raw_active = computed(move || self.raw_active_skip());
+        let active = computed(move || {
+            let manual = raw_active.get()?;
+            (self.credits.prompt_dismissed.get() != Some(manual.behavior)).then_some(manual)
+        });
+        cleanup(move || self.credits.prompt_timer.cancel());
+        effect(move || {
+            self.credits.prompt_generation.get();
+            let current = raw_active.get().map(|m| m.behavior);
+            let dismissed = self.credits.prompt_dismissed.get_untracked();
+            if dismissed.is_some() && current != dismissed {
+                self.credits.prompt_dismissed.set(None);
+            }
+            if current == self.credits.prompt_active.get() {
+                return;
+            }
+            self.credits.prompt_timer.cancel();
+            self.credits.prompt_active.replace(current);
+            if let Some(behavior) = current {
+                self.credits.prompt_timer.start(async move {
+                    timer(SKIP_PROMPT_DURATION).await;
+                    if self.credits.prompt_active.get() == Some(behavior) {
+                        self.credits.prompt_dismissed.set(Some(behavior));
+                    }
+                });
+            }
+        });
         dynamic(move || {
             let segment = active.get()?;
             let title = format!("{}{}", segment.behavior.action().label(), segment.label);
@@ -2159,5 +2210,11 @@ mod tests {
         assert!(supports_community_submission(tablet, true));
         assert!(!supports_community_submission(phone, false));
         assert!(!supports_community_submission(tv, true));
+    }
+
+    #[test]
+    fn skip_prompt_duration_is_bounded() {
+        assert!(SKIP_PROMPT_DURATION >= Duration::from_secs(3));
+        assert!(SKIP_PROMPT_DURATION <= Duration::from_secs(5));
     }
 }

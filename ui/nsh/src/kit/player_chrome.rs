@@ -24,7 +24,7 @@ pub fn orientation_lock_button(
         } else {
             "锁定屏幕方向"
         };
-        let button = floating_pill_button(ctx, glyph, name, focused, on_press)
+        let button = floating_icon_button(ctx, glyph, name, focused, move || is_locked, on_press)
             .accessibility_state(move || crate::kit::style::selection(is_locked))
             .test_id("lock-orientation");
         if is_locked {

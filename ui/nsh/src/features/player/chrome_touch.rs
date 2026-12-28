@@ -145,7 +145,7 @@ impl Player {
                         .child(
                             floating_pill_button(
                                 ctx,
-                                tokens::icons::LOCK,
+                                tokens::icons::UNLOCK,
                                 "锁定控件",
                                 move || focused(Tool::Lock),
                                 move || touch(Tool::Lock),
@@ -247,13 +247,11 @@ impl Player {
             .pointer_events(PointerEvents::BoxNone)
             .child(dynamic(move || {
                 let height = if is_full() {
-                    108. + ctx.get().safe_area.top
+                    68. + ctx.get().safe_area.top
                 } else {
-                    84.
+                    52.
                 };
                 top_scrim(height)
-                    .gradient_from(rgb(tokens::player::SCRIM).opacity(0.94))
-                    .gradient_via(rgb(tokens::player::SCRIM).opacity(0.68))
             }))
             .child(
                 hud_bar_container(ctx, false)
