@@ -315,13 +315,6 @@ fn run(slot: &SessionSlot, config: WorkerConfig) -> Result<(), String> {
             init.set_option("hwdec-codecs", "all")?;
         }
         #[cfg(target_os = "macos")]
-        for name in ["secondary-sub-visibility", "secondary-sid"] {
-            match init.set_option(name, "no") {
-                Ok(()) | Err(MpvError::Raw(mpv_error::OptionNotFound)) => {}
-                Err(error) => return Err(error),
-            }
-        }
-        #[cfg(target_os = "macos")]
         if online {
             if let Some(file) = ["SSL_CERT_FILE", "CURL_CA_BUNDLE"]
                 .into_iter()

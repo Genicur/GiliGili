@@ -1724,7 +1724,7 @@ impl Player {
             ),
             Some(MoreToolAction::Sound),
         );
-        if policy.is_tv() {
+        if !audio {
             let delay = self
                 .shell
                 .preferences

@@ -107,6 +107,43 @@ impl Category {
         use Setting::*;
         match self {
             Self::Detail(page) => page.groups(),
+            Self::Playback if experience == Experience::Tv => &[
+                ("播放与画质", &[Autoplay, Muted, Quality, CellularQuality]),
+                ("播放与交互", &[Rate, Hold, Skip, Rates]),
+                (
+                    "音画偏好",
+                    &[
+                        AudioQualityChoice,
+                        LiveQualityChoice,
+                        PreferredCodec,
+                        VolumeBalance,
+                        AudioDelay,
+                    ],
+                ),
+                ("解码设置", &[HardwareDecode, SuperResolution]),
+                (
+                    "连播与跳过",
+                    &[
+                        EndBehavior,
+                        WatchLaterAutoRemove,
+                        Credits(PgcKind::Opening),
+                        Credits(PgcKind::Ending),
+                        SponsorEnabled,
+                    ],
+                ),
+                (
+                    "全屏与控件",
+                    &[EnterFullscreen, ExitFullscreen, ProgressStyle],
+                ),
+                (
+                    "系统媒体控制",
+                    &[PauseDisconnect, SystemControls, PrivateTitle, TrackButtons],
+                ),
+                (
+                    "播放缓冲",
+                    &[VodSize, VodDuration, LiveSize, LiveDuration, ResetBuffers],
+                ),
+            ],
             Self::Playback => &[
                 ("播放与画质", &[Autoplay, Muted, Quality, CellularQuality]),
                 ("播放与交互", &[Rate, Hold, Skip, Rates]),
@@ -829,10 +866,11 @@ impl Editor {
             | Setting::PostWords
             | Setting::CommercialPost
             | Setting::Attachment(_)
-            | Setting::SponsorEnabled
             | Setting::SponsorMinimum
             | Setting::SponsorServer
             | Setting::SponsorCheck
+            | Setting::SponsorUserId
+            | Setting::SponsorRegenerateUserId
             | Setting::Community(_)
             | Setting::Order(_)
             | Setting::Width(_)
@@ -863,7 +901,8 @@ impl Editor {
             | Setting::ManageAccounts => self.shell.secure_storage,
             Setting::WatchLaterAutoRemove => self.shell.tv && self.shell.secure_storage,
             Setting::Feedback | Setting::Repository => !self.shell.tv,
-            Setting::CopyInfo | Setting::SponsorCopyUserId => self.shell.clipboard,
+            Setting::CopyInfo => self.shell.clipboard,
+            Setting::SponsorCopyUserId => !self.shell.tv && self.shell.clipboard,
             Setting::CardWidth(_)
             | Setting::FoldDepth
             | Setting::EnterFullscreen
@@ -873,7 +912,7 @@ impl Editor {
             Setting::CellularQuality => !self.shell.tv,
             Setting::SuperResolution => !self.shell.tv,
             Setting::VolumeBalance => self.shell.can_balance_volume(),
-            Setting::AudioDelay => self.shell.tv,
+            Setting::AudioDelay => true,
             Setting::VodSize | Setting::VodDuration | Setting::LiveSize | Setting::LiveDuration => {
                 self.shell.can_tune_buffers()
             }
@@ -1247,8 +1286,12 @@ impl Editor {
         let note = if unavailable {
             kit::controls::RowNote::Subtitle(Some("未能读取搜索偏好，请重新启动后重试。".into()))
         } else {
-            match setting.description(input, self.shell.supports_keyboard_navigation()) {
+            match setting.description(input, self.shell.supports_keyboard_navigation(), self.shell.tv)
+            {
                 "" => kit::controls::RowNote::Subtitle(None),
+                help if self.shell.tv && setting == Setting::SponsorEnabled => {
+                    kit::controls::RowNote::Subtitle(Some(help.into()))
+                }
                 help => kit::controls::RowNote::Help(setting.id(), help),
             }
         };
@@ -1750,63 +1793,73 @@ mod tests {
     fn descriptions_adapt_to_input_mode_without_cross_platform_leakage() {
         assert!(
             !Setting::EndBehavior
-                .description(InputMode::Touch, false)
+                .description(InputMode::Touch, false, false)
                 .contains("遥控器")
         );
         assert!(
             !Setting::EndBehavior
-                .description(InputMode::SiriRemote, true)
+                .description(InputMode::SiriRemote, true, true)
                 .contains("按上键")
         );
         assert!(
             !Setting::Comment(Control::Enabled)
-                .description(InputMode::Touch, false)
+                .description(InputMode::Touch, false, false)
                 .contains("遥控器")
         );
         assert!(
             !Setting::Comment(Control::Enabled)
-                .description(InputMode::SiriRemote, true)
+                .description(InputMode::SiriRemote, true, true)
                 .contains("按上键")
         );
         assert!(
             !Setting::Feed
-                .description(InputMode::SiriRemote, true)
+                .description(InputMode::SiriRemote, true, true)
                 .contains("菜单键")
         );
         assert!(
             !Setting::Feed
-                .description(InputMode::SiriRemote, true)
+                .description(InputMode::SiriRemote, true, true)
                 .contains("长按")
         );
         assert!(
             !Setting::Skip
-                .description(InputMode::Touch, false)
+                .description(InputMode::Touch, false, false)
                 .contains("方向键")
         );
         assert!(
             !Setting::Hold
-                .description(InputMode::SiriRemote, true)
+                .description(InputMode::SiriRemote, true, true)
                 .contains("画面")
         );
         assert!(
             !Setting::Rates
-                .description(InputMode::Touch, false)
+                .description(InputMode::Touch, false, false)
                 .contains("快捷键")
         );
         assert!(
             !Setting::Rates
-                .description(InputMode::Touch, true)
+                .description(InputMode::Touch, true, false)
                 .contains("快捷键")
         );
         assert!(
             Setting::Rates
-                .description(InputMode::PointerKeyboard, true)
+                .description(InputMode::PointerKeyboard, true, false)
                 .contains("快捷键")
         );
         assert!(
             !Setting::Hold
-                .description(InputMode::PointerKeyboard, false)
+                .description(InputMode::PointerKeyboard, false, false)
                 .contains("方向键")
+        );
+        assert!(
+            Setting::SponsorEnabled
+                .description(InputMode::DpadRemote, true, true)
+                .contains("WebDAV")
+        );
+        assert!(
+            !Setting::SponsorEnabled
+                .description(InputMode::Touch, false, false)
+                .contains("WebDAV")
         );
     }
 

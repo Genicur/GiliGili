@@ -1512,11 +1512,7 @@ impl Player {
                         }
                     })
                     .prop("audioDelayMs", move || {
-                        json!(if self.shell.tv {
-                            self.shell.preferences.with(|p| p.audio_delay_ms)
-                        } else {
-                            0
-                        })
+                        json!(self.shell.preferences.with(|p| p.audio_delay_ms))
                     })
                     .prop("windowBrightness", move || {
                         let override_level =

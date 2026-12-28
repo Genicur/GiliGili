@@ -27,12 +27,26 @@ import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 import java.io.File;
 import java.io.IOException;
+import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
+import java.security.GeneralSecurityException;
+import java.security.KeyStore;
+import java.security.PublicKey;
+import java.security.cert.X509Certificate;
+import java.security.interfaces.ECPublicKey;
+import java.security.interfaces.RSAPublicKey;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.CompletableFuture;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.TrustManagerFactory;
+import javax.net.ssl.X509TrustManager;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -248,12 +262,91 @@ final class MpvPlayer extends SimpleBasePlayer implements SurfaceHolder.Callback
         }
     }
 
-    private static String installCertificates(Context app) {
-        var target = app.getCacheDir().toPath().resolve("mpv-ca.pem");
-        try (var input = app.getAssets().open("cacert.pem")) {
-            Files.copy(input, target, StandardCopyOption.REPLACE_EXISTING);
+    private static final Set<String> SUPPORTED_SIG_OIDS = Set.of(
+            "1.2.840.113549.1.1.5",
+            "1.2.840.113549.1.1.10",
+            "1.2.840.113549.1.1.11",
+            "1.2.840.113549.1.1.12",
+            "1.2.840.113549.1.1.13",
+            "1.2.840.10045.4.1",
+            "1.2.840.10045.4.3.2",
+            "1.2.840.10045.4.3.3",
+            "1.2.840.10045.4.3.4"
+    );
+    private static final Set<String> SUPPORTED_CRITICAL_OIDS = Set.of(
+            "2.5.29.14",
+            "2.5.29.15",
+            "2.5.29.17",
+            "2.5.29.19",
+            "2.5.29.35",
+            "2.5.29.37",
+            "2.16.840.1.113730.1.1"
+    );
+
+    private static final Set<BigInteger> SUPPORTED_EC_ORDERS = Set.of(
+            new BigInteger("FFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551", 16),
+            new BigInteger("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFC7634D81F4372DDF581A0DB248B0A77AECEC196ACCC52973", 16),
+            new BigInteger("01FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFA51868783BF2F966B7FCC0148F709A5D03BB5C9B8899C47AEBB6FB71E91386409", 16)
+    );
+
+    static boolean mbedTlsCompatible(X509Certificate cert) {
+        if (cert == null || !SUPPORTED_SIG_OIDS.contains(cert.getSigAlgOID())) return false;
+        PublicKey key = cert.getPublicKey();
+        if (key instanceof RSAPublicKey rsa) {
+            if (rsa.getModulus().bitLength() < 1024) return false;
+        } else if (key instanceof ECPublicKey ec) {
+            if (!SUPPORTED_EC_ORDERS.contains(ec.getParams().getOrder())) return false;
+        } else {
+            return false;
+        }
+        Set<String> critical = cert.getCriticalExtensionOIDs();
+        if (critical != null) {
+            for (String oid : critical) {
+                if (!SUPPORTED_CRITICAL_OIDS.contains(oid)) return false;
+            }
+        }
+        return true;
+    }
+
+    static String installCertificates(Context app) {
+        var dir = app.getCacheDir().toPath();
+        var target = dir.resolve("mpv-ca.pem");
+        try {
+            TrustManagerFactory tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+            tmf.init((KeyStore) null);
+            X509TrustManager manager = null;
+            for (TrustManager tm : tmf.getTrustManagers()) {
+                if (tm instanceof X509TrustManager x509) {
+                    manager = x509;
+                    break;
+                }
+            }
+            if (manager == null) throw new IllegalStateException("No X509TrustManager");
+            Base64.Encoder pem = Base64.getMimeEncoder(64, new byte[]{'\n'});
+            StringBuilder out = new StringBuilder(163840);
+            int count = 0;
+            for (X509Certificate cert : manager.getAcceptedIssuers()) {
+                if (!mbedTlsCompatible(cert)) continue;
+                out.append("-----BEGIN CERTIFICATE-----\n");
+                out.append(pem.encodeToString(cert.getEncoded()));
+                out.append("\n-----END CERTIFICATE-----\n");
+                count++;
+            }
+            if (count == 0) throw new IllegalStateException("No compatible system CA certificates");
+            Files.createDirectories(dir);
+            var temp = Files.createTempFile(dir, ".mpv-ca.", ".pem");
+            try {
+                Files.write(temp, out.toString().getBytes(StandardCharsets.US_ASCII));
+                try {
+                    Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                } catch (AtomicMoveNotSupportedException fallback) {
+                    Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
+                }
+            } finally {
+                Files.deleteIfExists(temp);
+            }
             return target.toString();
-        } catch (IOException failure) {
+        } catch (GeneralSecurityException | IOException failure) {
             throw new IllegalStateException(failure);
         }
     }

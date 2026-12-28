@@ -20,10 +20,11 @@ impl Hit {
         }
     }
 
-    fn matches(self, query: &str, input: InputMode, keyboard_navigation: bool) -> bool {
+    fn matches(self, query: &str, input: InputMode, keyboard_navigation: bool, tv: bool) -> bool {
         let aliases = match self.setting {
             Setting::More(Detail::Navigation) => "启动页 首页 导航栏 侧栏宽度",
             Setting::More(Detail::Sponsor) => "社区 片段 空降助手 赞助 推广 跳过 标记",
+            Setting::SponsorEnabled => "社区 片段 空降助手 SponsorBlock 赞助 推广 跳过 标记 WebDAV",
             Setting::SponsorUserId
             | Setting::SponsorCopyUserId
             | Setting::SponsorRegenerateUserId => "空降助手 SponsorBlock 私人用户 ID 提交 投票",
@@ -65,7 +66,7 @@ impl Hit {
             Setting::SuperResolution => "超分 Anime4K 番剧 通用增强 画质 FSRCNNX ArtCNN",
             Setting::CheckVisibility => "评论 回复 发布后防吞检测",
             Setting::VolumeBalance => "响度 音量增益",
-            Setting::AudioDelay => "音频延迟 唇音同步 回音壁 蓝牙 音响 毫秒 audio delay sync ms",
+            Setting::AudioDelay => "音频延迟 唇音同步 回音壁 蓝牙 音响 耳机 毫秒 audio delay sync ms",
             Setting::DragCaptions => "拖拽字幕 字幕位置",
             Setting::ProgressStyle => "底部进度条 细线 隐藏",
             Setting::EnterFullscreen => "默认全屏 自动全屏",
@@ -98,7 +99,7 @@ impl Hit {
             self.location(),
             self.page.title(),
             self.setting.title(),
-            self.setting.description(input, keyboard_navigation)
+            self.setting.description(input, keyboard_navigation, tv)
         )
         .to_lowercase();
         query.split_whitespace().all(|word| keys.contains(word))
@@ -171,7 +172,12 @@ impl Editor {
                         setting,
                     };
                     if (q.is_empty()
-                        || hit.matches(&q, ctx.input, ctx.supports_keyboard_navigation()))
+                        || hit.matches(
+                            &q,
+                            ctx.input,
+                            ctx.supports_keyboard_navigation(),
+                            self.shell.tv,
+                        ))
                         && seen.insert(setting.id())
                     {
                         hits.push(hit);
