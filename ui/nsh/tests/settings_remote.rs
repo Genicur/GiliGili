@@ -60,13 +60,12 @@ fn remote_moves_between_the_toolbar_groups_and_an_anchored_choice() -> Result<()
     assert!(ui.screen().id("id:settings-shortcuts").is_err());
     ui.send_host_event("giligili.shortcut", serde_json::json!("?"))?;
     assert!(ui.screen().id("id:keys-help").is_err());
-    for step in ["right", "down"] {
-        key(&mut ui, step)?;
-    }
-    ui.wait_for("id:settings-backup")?;
-    assert!(ui.screen().id("id:settings-cdn").is_err());
-    assert!(ui.screen().id("id:settings-network").is_err());
-    ui.press("id:settings-backup")?;
+    wait_selected(&mut ui, "id:settings-cache")?;
+    ui.wait_for("id:settings-remember")?;
+    assert!(ui.screen().id("id:settings-proxy").is_err());
+    assert!(ui.screen().id("id:settings-wifi-only-download").is_err());
+    ui.wait_for("id:settings-webdav")?;
+    ui.press("id:settings-webdav")?;
     ui.wait_for("id:tv-webdav-summary")?;
     assert!(ui.screen().id("id:settings-webdav-restore").is_ok());
     assert!(ui.screen().id("id:settings-webdav-upload").is_err());
@@ -100,5 +99,13 @@ fn remote_moves_between_the_toolbar_groups_and_an_anchored_choice() -> Result<()
         key(&mut ui, step)?;
     }
     ui.wait_for("id:media-library")?;
+    ui.press("id:rail-settings")?;
+    ui.wait_for("id:settings-rates")?;
+    ui.press("id:settings-rates")?;
+    ui.wait_for("id:rate-option-grid")?;
+    key(&mut ui, "ok")?;
+    ui.wait_for("text:已选 7 档 · 按确认键切换")?;
+    key(&mut ui, "back")?;
+    ui.wait_for("id:settings-rates >> text:8 档")?;
     Ok(())
 }

@@ -2,8 +2,6 @@ mod common;
 use app_core::network::ProxyMode;
 use common::*;
 use mobile_client::preferences::Preferences;
-use nsh_core::Checked;
-use std::time::Duration;
 
 #[test]
 fn tablet_connection_settings_validate_manual_input_and_clear_only_after_confirmation()
@@ -13,9 +11,7 @@ fn tablet_connection_settings_validate_manual_input_and_clear_only_after_confirm
     ui.press("id:rail-settings")?;
     ui.wait_for("id:settings-cat-4")?;
     ui.press("id:settings-cat-4")?;
-    ui.press("id:settings-data")?;
-    ui.press("id:settings-network")?;
-    ui.wait_for("id:network-settings")?;
+    ui.wait_for("id:settings-proxy")?;
     ui.press("id:settings-proxy")?;
     ui.press("id:setting-choice-2")?;
     let input = "id:settings-proxy-input";
@@ -39,18 +35,19 @@ fn tablet_connection_settings_validate_manual_input_and_clear_only_after_confirm
     ui.press("id:settings-proxy")?;
     ui.press("id:setting-choice-1")?;
     ui.wait_for("id:settings-proxy >> text:直连")?;
-    ui.press("id:settings-http2")?;
-    ui.wait_until("HTTP/2 is disabled", Duration::from_secs(4), |s| {
-        s.accessibility_state("id:settings-http2")
-            .is_ok_and(|a| a.checked == Some(Checked::False))
-    })?;
-    key(&mut ui, "back")?;
+    ui.wait_for("id:settings-offline-media >> text:0 B")?;
+    ui.wait_for("id:settings-cache")?;
+    for id in [
+        "settings-http2",
+        "settings-retry-count",
+        "settings-retry-delay",
+    ] {
+        assert!(ui.screen().id(&format!("id:{id}")).is_err());
+    }
     ui.press("id:settings-cache")?;
-    ui.wait_for("id:settings-offline-media >> text:0 B · 管理")?;
-    ui.press("id:settings-cache-limit")?;
-    ui.press("id:setting-choice-0")?;
-    ui.wait_for("id:settings-cache-limit >> text:已停用")?;
-    ui.press("id:settings-clear-cache")?;
+    ui.wait_for("id:settings-cache-usage")?;
+    assert!(ui.screen().id("id:settings-cache-limit").is_err());
+    ui.press("id:settings-clear-cache-action")?;
     ui.wait_for("id:settings-confirm-cache")?;
     key(&mut ui, "ok")?;
     assert!(ui.screen().id("id:settings-confirm-cache").is_err());
@@ -58,10 +55,11 @@ fn tablet_connection_settings_validate_manual_input_and_clear_only_after_confirm
     key(&mut ui, "right")?;
     key(&mut ui, "ok")?;
     ui.wait_for("text:已清理")?;
+    ui.wait_for("id:settings-cache-usage >> text:0 B / 0 B")?;
     let saved = Preferences::load().map_err(|_| "settings after cache clear")?;
     assert_eq!(saved.network.proxy, ProxyMode::Direct);
-    assert_eq!(saved.network.cache_max_bytes, 0);
-    assert!(!saved.network.http2);
+    key(&mut ui, "back")?;
+    ui.press("id:settings-records")?;
     ui.press("id:settings-clear-search")?;
     ui.wait_for("id:settings-confirm-search")?;
     key(&mut ui, "ok")?;
@@ -76,8 +74,6 @@ fn tablet_connection_settings_validate_manual_input_and_clear_only_after_confirm
     ui.press("id:rail-settings")?;
     ui.wait_for("id:settings-cat-4")?;
     ui.press("id:settings-cat-4")?;
-    ui.press("id:settings-data")?;
-    ui.press("id:settings-cache")?;
     ui.press("id:settings-offline-media")?;
     ui.wait_for("id:downloads-actions")?;
     assert!(ui.screen().id("id:settings").is_err());

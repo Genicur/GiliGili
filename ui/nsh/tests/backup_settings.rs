@@ -19,7 +19,6 @@ fn tablet_backup_validates_files_confirms_changes_and_forgets_credentials() -> R
     ui.press("id:rail-settings")?;
     ui.wait_for("id:settings-cat-4")?;
     ui.press("id:settings-cat-4")?;
-    ui.press("id:settings-data")?;
     ui.press("id:settings-backup")?;
     ui.wait_for("id:backup-settings")?;
     ui.press("id:settings-import")?;
@@ -28,7 +27,7 @@ fn tablet_backup_validates_files_confirms_changes_and_forgets_credentials() -> R
     ui.answer_pick(vec![file("{}".into())])?;
     ui.wait_for("text:请选择兼容的 GiliGili 移动端设置备份。")?;
     let next = Preferences {
-        skip_seconds: 30,
+        skip_seconds: 15,
         ..Default::default()
     };
     let text = backup::export(&next).map_err(|_| "backup")?;
@@ -44,14 +43,17 @@ fn tablet_backup_validates_files_confirms_changes_and_forgets_credentials() -> R
             ui.wait_for("text:已恢复")?;
         }
         let saved = Preferences::load().map_err(|_| "load")?;
-        assert_eq!(saved.skip_seconds, if accept { 30 } else { 10 });
+        assert_eq!(saved.skip_seconds, if accept { 15 } else { 10 });
     }
+    assert!(ui.screen().id("id:settings-webdav-address").is_err());
+    key(&mut ui, "back")?;
     ui.press("id:settings-reset")?;
     ui.wait_for("id:settings-confirm-reset")?;
     key(&mut ui, "right")?;
     key(&mut ui, "ok")?;
     ui.wait_for("text:已重置")?;
     assert_eq!(Preferences::load().map_err(|_| "reset")?.skip_seconds, 10);
+    ui.press("id:settings-webdav")?;
     ui.press("id:settings-webdav-address")?;
     let id = "id:settings-webdav-address-input";
     ui.type_text(id, "https://user:pw@example.org")?;
@@ -71,7 +73,7 @@ fn tablet_backup_validates_files_confirms_changes_and_forgets_credentials() -> R
     ui.wait_for("id:settings-confirm-upload")?;
     key(&mut ui, "back")?;
     key(&mut ui, "back")?;
-    ui.press("id:settings-backup")?;
+    ui.press("id:settings-webdav")?;
     ui.wait_for("id:settings-webdav-address >> text:未配置")?;
     ui.wait_for("id:settings-webdav-password >> text:可选")?;
     Ok(())

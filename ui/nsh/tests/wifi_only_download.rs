@@ -15,8 +15,6 @@ fn wifi_only_download_toggles_in_settings_and_downloads_and_reacts_to_network_ch
     ui.press("id:rail-settings")?;
     ui.wait_for("id:settings-cat-4")?;
     ui.press("id:settings-cat-4")?;
-    ui.press("id:settings-data")?;
-    ui.press("id:settings-network")?;
     ui.wait_for("id:settings-wifi-only-download")?;
     assert_eq!(
         ui.screen()

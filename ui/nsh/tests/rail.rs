@@ -32,8 +32,7 @@ fn short_tv_rail_scrolls_with_remote_focus() -> Result<(), String> {
     assert!(!settings.hidden && !settings.clipped);
     assert!(settings.bounds.origin.y.0 + settings.bounds.size.height.0 <= 260.);
     key(&mut ui, "ok")?;
-    expect(&mut ui, "id:settings-autoplay")?;
-    key(&mut ui, "ok")?;
+    open_setting(&mut ui, "id:settings-autoplay")?;
     ui.wait_until("remote switch", std::time::Duration::from_secs(3), |s| {
         s.accessibility_state("id:settings-autoplay")
             .is_ok_and(|state| state.selected && state.checked == Some(nsh_core::Checked::False))

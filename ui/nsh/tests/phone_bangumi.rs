@@ -16,22 +16,31 @@ fn phone_portrait_and_shortwide_browse_bangumi_and_film_follows_by_status() -> R
         (
             "id:home-tab-5",
             "我的追番",
-            "分类索引",
+            "番剧索引",
             "登录后查看我的追番",
-            3,
+            2,
         ),
         (
             "id:home-tab-6",
             "我的追剧",
             "影视索引",
             "登录后查看我的追剧",
-            2,
+            1,
         ),
     ] {
+        ui.long_press(tab)?;
+        ui.wait_for(&format!("text:{index_label}"))?;
+        ui.back()?;
+        assert!(!ui.screen().accessibility_state(tab)?.selected);
         ui.press(tab)?;
         ui.wait_for("id:channel-bar")?;
         ui.wait_for("id:channel-option-1")?;
-        assert!(ui.shows("精选") && ui.shows(follow_label) && ui.shows(index_label));
+        assert!(ui.shows("精选") && ui.shows(follow_label) && !ui.shows(index_label));
+        assert!(
+            ui.screen()
+                .id(&format!("id:channel-option-{}", last_index + 1))
+                .is_err()
+        );
         assert!(
             ui.screen()
                 .accessibility_state("id:channel-option-0")?

@@ -11,8 +11,13 @@ use serde_json::json;
 fn private_metadata_and_media_keys_reach_the_current_player() -> Result<(), String> {
     let (_root, mut ui) = guest_with_device(false, false, false, true, Some(800))?;
     configure(&mut ui)?;
+    ui.press("id:settings-interaction")?;
+    ui.wait_for("id:interaction-settings")?;
     ui.press("id:settings-volume-balance")?;
     ui.wait_for("text:已保存")?;
+    ui.press("id:settings-parent")?;
+    ui.press("id:settings-engine")?;
+    ui.wait_for("id:engine-settings")?;
     for (id, option) in [
         ("id:settings-vod-buffer-size", "id:setting-choice-3"),
         ("id:settings-vod-buffer-duration", "id:setting-choice-7"),
@@ -22,6 +27,7 @@ fn private_metadata_and_media_keys_reach_the_current_player() -> Result<(), Stri
         ui.press(option)?;
         ui.wait_for("text:已保存")?;
     }
+    key(&mut ui, "back")?;
     key(&mut ui, "back")?;
     let id = open_upload(&mut ui, "https://www.bilibili.com/video/BV1et411b73Z?p=2")?;
     let props = ui

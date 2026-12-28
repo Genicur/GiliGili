@@ -20,6 +20,8 @@ fn phone_playback_loudness_buffers_reset_search_and_rotation() -> Result<(), Str
     ui.press("id:mine-settings")?;
     expect(&mut ui, "id:settings-autoplay")?;
 
+    ui.press("id:settings-interaction")?;
+    ui.wait_for("id:interaction-settings")?;
     let defaults = Preferences::load().map_err(|_| "load defaults")?;
     assert!(defaults.volume_balance);
     assert_eq!(defaults.vod_buffer, Buffer::VOD);
@@ -37,17 +39,8 @@ fn phone_playback_loudness_buffers_reset_search_and_rotation() -> Result<(), Str
         ui.screen().accessibility_state(volume)?.checked,
         Some(Checked::True)
     );
-    for id in [
-        "id:settings-volume-balance-help",
-        "id:settings-vod-buffer-size-help",
-        "id:settings-vod-buffer-duration-help",
-        "id:settings-live-buffer-size-help",
-        "id:settings-live-buffer-duration-help",
-    ] {
-        assert!(ui.screen().id(id).is_ok(), "missing {id}");
-    }
-    assert!(ui.screen().id(reset).is_err());
-
+    assert!(ui.screen().id("id:settings-volume-balance-help").is_ok());
+    assert!(ui.screen().id(vod_size).is_err());
     ui.press(volume)?;
     ui.wait_for("text:已保存")?;
     assert_eq!(
@@ -59,6 +52,20 @@ fn phone_playback_loudness_buffers_reset_search_and_rotation() -> Result<(), Str
             .map_err(|_| "load volume")?
             .volume_balance
     );
+
+    ui.press("id:settings-parent")?;
+    ui.press("id:settings-engine")?;
+    ui.wait_for("id:engine-settings")?;
+    assert!(ui.shows("编码与解码") && ui.shows("网络缓冲"));
+    for id in [
+        "id:settings-vod-buffer-size-help",
+        "id:settings-vod-buffer-duration-help",
+        "id:settings-live-buffer-size-help",
+        "id:settings-live-buffer-duration-help",
+    ] {
+        assert!(ui.screen().id(id).is_ok(), "missing {id}");
+    }
+    assert!(ui.screen().id(reset).is_err());
 
     ui.press(vod_size)?;
     ui.wait_for("id:settings-picker")?;
@@ -152,18 +159,17 @@ fn phone_playback_loudness_buffers_reset_search_and_rotation() -> Result<(), Str
             width: px(width),
             height: px(height),
         })?;
-        assert!(ui.screen().id(volume).is_ok());
-        assert_eq!(
-            ui.screen().accessibility_state(volume)?.checked,
-            Some(Checked::False)
-        );
         assert!(ui.screen().id(vod_size).is_ok());
         assert!(ui.screen().id(reset).is_err());
     }
 
     ui.back()?;
+    ui.wait_for("id:settings-interaction")?;
+    assert!(ui.screen().id(vod_size).is_err());
+    ui.back()?;
     assert!(ui.screen().id("id:settings").is_err());
     ui.press("id:mine-settings")?;
+    ui.press("id:settings-interaction")?;
     expect(&mut ui, volume)?;
     assert_eq!(
         ui.screen().accessibility_state(volume)?.checked,

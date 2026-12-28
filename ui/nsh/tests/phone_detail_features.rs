@@ -65,7 +65,7 @@ fn phone_detail_more_danmaku_and_public_notes_end_to_end() -> Result<(), String>
     ui.back()?;
     expect(&mut ui, "id:detail-overview-feed")?;
 
-    toggle_fullscreen(&mut ui)?;
+    ui.press("id:player-fullscreen")?;
     ui.set_viewport(Size {
         width: px(844.),
         height: px(390.),

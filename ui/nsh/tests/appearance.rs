@@ -50,9 +50,9 @@ fn changing_appearance_recolors_the_open_page_and_existing_navigation() -> Resul
             .accessibility_state("id:settings-mode-option-1")?
             .selected
     );
-    ui.press("id:settings-scale-1")?;
+    ui.press("id:settings-text-size-increase")?;
     ui.wait_for("id:settings-text-size >> text:105%")?;
-    ui.press("id:settings-scale-0")?;
+    ui.press("id:settings-text-size-reset")?;
     ui.wait_for("id:settings-text-size >> text:跟随系统")?;
     ui.press("id:settings-light-theme")?;
     ui.press("id:setting-choice-3")?;

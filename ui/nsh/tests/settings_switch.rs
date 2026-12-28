@@ -69,8 +69,7 @@ fn phone_settings_switch_commits_once_and_restores_saved_state() -> Result<(), S
             .is_ok_and(|a| a.checked == Some(Checked::False))
     })?;
     ui.press("id:settings-content")?;
-    ui.press("id:settings-feed")?;
-    let keep = "label:刷新时保留推荐";
+    let keep = "id:settings-keep";
     expect(&mut ui, keep)?;
     let before = ui
         .screen()
@@ -84,6 +83,9 @@ fn phone_settings_switch_commits_once_and_restores_saved_state() -> Result<(), S
     })?;
     let prefs = Preferences::load().map_err(|_| "load recommendations")?;
     assert_eq!(prefs.feed.keep_on_refresh, before == Checked::False);
+    ui.press("id:settings-feed")?;
+    ui.wait_for("id:settings-title-pattern")?;
+    assert!(ui.screen().id(keep).is_err());
     ui.back()?;
     ui.press("id:settings-cat-1")?;
     ui.press("id:settings-navigation")?;

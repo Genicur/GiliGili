@@ -12,11 +12,15 @@ fn tablet_exposes_decode_and_super_resolution_settings_and_persists_choices() ->
     ui.press("id:rail-settings")?;
     ui.wait_for("id:settings-viewing")?;
     ui.press("id:settings-viewing")?;
-    wait_selected(&mut ui, "id:settings-hardware-decode-option-0")?;
     wait_selected(&mut ui, "id:settings-super-resolution-option-0")?;
 
+    assert!(ui.screen().id("id:settings-hardware-decode").is_err());
+    ui.press("id:settings-engine")?;
+    wait_selected(&mut ui, "id:settings-hardware-decode-option-0")?;
     ui.press("id:settings-hardware-decode-option-2")?;
     wait_selected(&mut ui, "id:settings-hardware-decode-option-2")?;
+    ui.press("id:settings-parent")?;
+    ui.wait_for("id:settings-engine >> text:自动 · 软件解码")?;
     ui.press("id:settings-super-resolution-option-2")?;
     wait_selected(&mut ui, "id:settings-super-resolution-option-2")?;
 

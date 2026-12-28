@@ -3,8 +3,7 @@ use common::*;
 use nsh_core::prelude::{Size, px};
 
 #[test]
-fn system_tabs_remember_their_selection_and_diagnostics_copy_environment_only() -> Result<(), String>
-{
+fn system_shows_one_list_and_diagnostics_copy_environment_only() -> Result<(), String> {
     let (root, mut ui) = guest_with_device(false, false, false, true, Some(800))?;
     ui.wait_for("id:rail-settings")?;
     ui.press("id:rail-settings")?;
@@ -19,18 +18,28 @@ fn system_tabs_remember_their_selection_and_diagnostics_copy_environment_only() 
             "id:settings-general",
             "id:settings-keys",
             "id:settings-data",
+            "id:settings-remember",
+            "id:settings-repository",
+            "id:settings-cdn-start",
         ] {
-            let layout = ui.screen().layout(id)?.ok_or(id)?;
-            assert!(!layout.hidden && !layout.clipped, "{id}");
+            assert!(ui.screen().id(id).is_err(), "{id}");
+        }
+        for id in [
+            "id:settings-proxy",
+            "id:settings-cache",
+            "id:settings-backup",
+            "id:settings-shortcuts",
+            "id:settings-diagnostics",
+            "id:settings-reset",
+        ] {
+            ui.wait_for(id)?;
         }
     }
-    ui.press("id:settings-data")?;
-    ui.press("id:settings-cat-1")?;
-    ui.press("id:settings-cat-4")?;
-    ui.wait_for("id:settings-network")?;
-    ui.press("id:settings-general")?;
-    ui.press("id:settings-diagnostics")?;
+    ui.press("id:settings-search")?;
+    ui.type_text("id:settings-query", "CDN 测速")?;
+    ui.press("id:find-settings-cdn-start")?;
     ui.wait_for("id:diagnostic-settings")?;
+    ui.wait_for("id:settings-cdn-start")?;
     ui.press("id:settings-copy-info")?;
     ui.wait_until(
         "diagnostic clipboard",

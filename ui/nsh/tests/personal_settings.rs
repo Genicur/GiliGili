@@ -6,8 +6,9 @@ use mobile_client::preferences::{Preferences, appearance::Source};
 use nsh_core::{
     ImageData,
     picker::PickedFile,
-    prelude::{Size, px},
+    prelude::{Size, point, px},
 };
+use nsh_testing::DragOptions;
 use std::{io::Cursor, time::Duration};
 
 fn file(name: &str, kind: &str, bytes: Vec<u8>) -> PickedFile {
@@ -101,13 +102,39 @@ fn tablet_personalization_applies_immediately_and_restores_presets() -> Result<(
     assert!(ui.screen().id("id:settings-wallpaper-blur").is_err());
     ui.press("id:settings-effects")?;
     ui.wait_for("id:settings-wallpaper-blur")?;
-    ui.press("id:settings-wallpaper-blur")?;
-    ui.press("id:setting-choice-0")?;
-    ui.wait_for("id:settings-wallpaper-blur >> text:关闭")?;
-    ui.press("id:settings-wallpaper-chrome")?;
-    ui.press("id:setting-choice-0")?;
-    ui.wait_for("id:settings-wallpaper-chrome >> text:70%")?;
-    assert_eq!(saved()?.appearance.backdrop.chrome, 70);
+    ui.press("id:settings-mode-option-1")?;
+    ui.wait_for("id:settings-wallpaper-surface >> text:30%")?;
+    ui.press("id:settings-mode-option-2")?;
+    ui.wait_for("id:settings-wallpaper-surface >> text:25%")?;
+    for (id, title, default, first) in [
+        ("blur", "背景模糊", "24", "0"),
+        ("mask", "遮罩浓度", "65%", "0%"),
+        ("surface", "界面不透明度", "25%", "0%"),
+        ("chrome", "导航栏不透明度", "20%", "0%"),
+    ] {
+        let before = saved()?.appearance.backdrop;
+        let row = format!("id:settings-wallpaper-{id}");
+        ui.wait_for(&format!("{row} >> text:{default}"))?;
+        let slider = format!("{row} >> label:{title}");
+        ui.drag_and_hold(&slider, point(px(-200.), px(0.)), DragOptions::default())?;
+        ui.wait_for(&format!("{row} >> text:{first}"))?;
+        if id == "mask" {
+            let mask = ui
+                .screen()
+                .view_style("id:settings >> id:wallpaper-mask")?
+                .ok_or("mask")?;
+            assert_eq!(mask.background_color.unwrap_or_default() & 255, 0);
+        }
+        assert_eq!(saved()?.appearance.backdrop, before);
+        ui.drop_held()?;
+        ui.wait_until("saved adjustment", Duration::from_secs(3), |_| {
+            saved().is_ok_and(|p| p.appearance.backdrop != before)
+        })?;
+        ui.wait_for(&format!("{row} >> text:{first}"))?;
+    }
+    let effect = saved()?.appearance.backdrop;
+    assert_eq!(effect.surface, Some(0));
+    assert_eq!((effect.blur, effect.mask, effect.chrome), (0, 0, 0));
     ui.press("id:settings-font")?;
     ui.answer_pick(vec![file("broken.ttf", "font/ttf", b"invalid".to_vec())])?;
     ui.wait_for("text:请选择 24 MiB 以内的有效 TTF 或 OTF 字体。")?;

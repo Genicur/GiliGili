@@ -1,110 +1,98 @@
 mod common;
 use common::*;
-use nsh_core::prelude::{Size, point, px};
-use nsh_testing::{DragOptions, Screen};
-
-fn selected(screen: &Screen, id: &str) -> bool {
-    screen.accessibility_state(id).is_ok_and(|a| a.selected)
-}
-
-fn visible(screen: &Screen, id: &str) -> bool {
-    screen
-        .layout(id)
-        .ok()
-        .flatten()
-        .is_some_and(|l| !l.hidden && !l.clipped)
-}
+use nsh_core::{
+    Command,
+    prelude::{Haptic, HapticImpact, Size, point, px},
+};
+use nsh_testing::DragOptions;
 
 #[test]
-fn phone_live_following_supports_portrait_landscape_keyboard_and_guest_prompt() -> Result<(), String>
-{
+fn phone_live_guest_browses_without_a_second_toolbar_or_sign_in() -> Result<(), String> {
     let (_private, mut ui) = guest_with_device(false, false, true, true, Some(412))?;
     ui.set_viewport(Size {
         width: px(390.),
         height: px(844.),
     })?;
     ui.wait_for("id:home-tab-live")?;
+    check_hold_feedback(&mut ui)?;
+    ui.long_press("id:home-tab-live")?;
+    ui.wait_for("id:live-directory")?;
+    ui.back()?;
+    assert!(ui.screen().accessibility_state("id:home-tab-0")?.selected);
     ui.press("id:home-tab-live")?;
-    ui.wait_for("id:live-tab-following")?;
-    ui.wait_for("id:live-tab-hot")?;
-    ui.wait_for("id:areas-open")?;
-    assert!(selected(ui.screen(), "id:home-tab-live"));
-    assert!(selected(ui.screen(), "id:live-tab-hot"));
-    assert!(!selected(ui.screen(), "id:live-tab-following"));
-    assert!(!selected(ui.screen(), "id:areas-open"));
-
-    ui.set_viewport(Size {
-        width: px(320.),
-        height: px(660.),
-    })?;
-    for id in ["id:live-tab-following", "id:live-tab-hot", "id:areas-open"] {
-        assert!(visible(ui.screen(), id), "{id}");
+    assert!(ui.screen().id("id:areas-open").is_err());
+    assert!(ui.screen().id("id:live-tab-segment").is_err());
+    assert!(ui.screen().id("id:live-following").is_err());
+    assert!(ui.screen().id("id:library-sign-in").is_err());
+    for (width, height) in [(320., 660.), (844., 390.), (390., 844.)] {
+        ui.set_viewport(Size {
+            width: px(width),
+            height: px(height),
+        })?;
+        ui.long_press("id:home-tab-live")?;
+        ui.wait_for("id:live-directory")?;
+        assert!(ui.shows("直播分区") && ui.shows("热门直播"));
+        ui.back()?;
+        ui.wait_for("id:home-tab-live")?;
+        assert!(
+            ui.screen()
+                .accessibility_state("id:home-tab-live")?
+                .selected
+        );
     }
-
-    ui.press("id:live-tab-following")?;
-    ui.wait_for("id:library-sign-in")?;
-    assert!(ui.shows("登录后查看关注的直播"));
-    assert!(ui.shows("登录主账号"));
-    assert!(selected(ui.screen(), "id:live-tab-following"));
-    assert!(!selected(ui.screen(), "id:live-tab-hot"));
-
-    ui.press("text:登录主账号")?;
-    ui.wait_for("id:login-send")?;
-    ui.back()?;
-    ui.wait_for("id:library-sign-in")?;
-    assert!(selected(ui.screen(), "id:live-tab-following"));
-
-    ui.press("id:areas-open")?;
-    ui.wait_for("text:直播分区")?;
-    ui.back()?;
-    ui.wait_for("id:library-sign-in")?;
-    assert!(selected(ui.screen(), "id:live-tab-following"));
-
-    for action in ["up", "right", "ok", "left"] {
-        key(&mut ui, action)?;
-    }
-    assert!(selected(ui.screen(), "id:live-tab-following"));
-    assert!(selected(ui.screen(), "id:home-tab-live"));
-
-    ui.set_viewport(Size {
-        width: px(844.),
-        height: px(390.),
-    })?;
-    ui.wait_for("id:side-rail")?;
-    assert!(ui.screen().id("id:bottom-nav").is_err());
-    assert!(selected(ui.screen(), "id:live-tab-following"));
-    assert!(ui.shows("登录后查看关注的直播"));
-    for id in ["id:live-tab-following", "id:live-tab-hot", "id:areas-open"] {
-        assert!(visible(ui.screen(), id), "landscape {id}");
-    }
-    ui.press("id:areas-open")?;
-    ui.wait_for("text:直播分区")?;
-    ui.back()?;
-    ui.wait_for("id:library-sign-in")?;
-    assert!(selected(ui.screen(), "id:live-tab-following"));
-
-    ui.set_viewport(Size {
-        width: px(390.),
-        height: px(844.),
-    })?;
-    ui.wait_for("id:bottom-nav")?;
-    assert!(selected(ui.screen(), "id:live-tab-following"));
-
-    ui.press("id:live-tab-hot")?;
-    ui.press("id:live-tab-following")?;
-    ui.wait_for("id:library-sign-in")?;
-    assert!(selected(ui.screen(), "id:live-tab-following"));
 
     ui.drag(
         "id:videos",
         point(px(-156.), px(12.)),
         DragOptions::default(),
     )?;
-    assert!(selected(ui.screen(), "id:home-tab-0"));
-
+    assert!(ui.screen().accessibility_state("id:home-tab-0")?.selected);
     ui.press("id:home-tab-live")?;
-    ui.wait_for("id:live-tab-hot")?;
+    ui.wait_for("id:home-tab-live")?;
     ui.back()?;
-    assert!(selected(ui.screen(), "id:home-tab-0"));
+    assert!(ui.screen().accessibility_state("id:home-tab-0")?.selected);
+    Ok(())
+}
+
+fn check_hold_feedback(ui: &mut nsh_testing::Headless) -> Result<(), String> {
+    let impact = Command::Haptic(Haptic::Impact(HapticImpact::Light));
+    ui.clear_commands();
+    ui.drag(
+        "id:home-tab-live",
+        point(px(132.), px(2.)),
+        DragOptions::default(),
+    )?;
+    assert!(ui.screen().id("id:live-directory").is_err());
+    assert!(!ui.screen().sent(&impact));
+    ui.press("id:home-tab-live")?;
+    assert!(!ui.screen().sent(&impact));
+    for (tab, title, reduced) in [
+        ("id:home-tab-live", "直播分区", false),
+        ("id:home-tab-5", "番剧索引", false),
+        ("id:home-tab-6", "影视索引", true),
+    ] {
+        ui.set_environment("reduce motion", |env| env.reduce_motion = reduced)?;
+        ui.clear_commands();
+        ui.long_press(tab)?;
+        ui.wait_for(&format!("text:{title}"))?;
+        assert_eq!(
+            ui.screen()
+                .commands()
+                .iter()
+                .filter(|(_, command)| *command == impact)
+                .count(),
+            1,
+            "{tab}"
+        );
+        ui.back()?;
+        ui.wait_for("id:home-tab-live")?;
+        assert!(
+            ui.screen()
+                .accessibility_state("id:home-tab-live")?
+                .selected
+        );
+    }
+    ui.set_environment("restore motion", |env| env.reduce_motion = false)?;
+    ui.press("id:home-tab-0")?;
     Ok(())
 }

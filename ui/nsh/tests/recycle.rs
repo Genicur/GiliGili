@@ -48,17 +48,17 @@ fn remote_and_touch_after_many_rows() -> Result<(), &'static str> {
     focused(&mut ui, "id:settings-caption-scale")?;
     ui.press("id:settings-cat-0").map_err(|_| "playback cat")?;
     key(&mut ui, "down")?;
-    focused(&mut ui, "id:settings-muted")?;
+    focused(&mut ui, "id:settings-live-quality")?;
     open_setting(&mut ui, "id:settings-rate")?;
     expect(&mut ui, "id:settings-picker")?;
-    for _ in 0..6 {
+    for _ in 0..5 {
         key(&mut ui, "down")?;
     }
-    let choice = "id:setting-choice-6";
+    let choice = "id:setting-choice-7";
     focused(&mut ui, choice)?;
     assert!(
         ui.screen()
-            .matches("id:setting-choice-6 >> text:3×")
+            .matches("id:setting-choice-7 >> text:3×")
             .map_err(|_| "last rate")?
     );
     ui.press(choice).map_err(|_| "rate")?;

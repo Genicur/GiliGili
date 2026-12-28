@@ -113,7 +113,7 @@ fn handheld_navigation_survives_rotation_split_screen_and_settings() -> Result<(
     ui.drag("id:videos", right, DragOptions::default())?;
     assert!(selected(ui.screen(), "id:home-tab-live"));
     assert!(selected(ui.screen(), "id:rail-home"));
-    ui.wait_for("id:areas-open")?;
+    assert!(ui.screen().id("id:areas-open").is_err());
     ui.wait_for("id:search-open")?;
     ui.drag("id:videos", right, DragOptions::default())?;
     assert!(selected(ui.screen(), "id:home-tab-live"));
@@ -206,7 +206,7 @@ fn handheld_navigation_survives_rotation_split_screen_and_settings() -> Result<(
     ui.wait_for("id:settings")?;
     assert!(selected(ui.screen(), "id:settings-viewing"));
     assert!(selected(ui.screen(), "id:settings-cat-0"));
-    assert!(ui.shows("播放与画质"));
+    assert!(ui.shows("画质与音质"));
     let browse_hidden = ui
         .screen()
         .layout("id:bottom-nav")

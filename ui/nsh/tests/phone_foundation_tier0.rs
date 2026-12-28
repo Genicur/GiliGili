@@ -48,12 +48,14 @@ fn phone_settings_align_compact_rows_inline_hold_and_speed_grid() -> Result<(), 
     );
     assert!(
         ui.screen()
-            .matches("id:settings-hold-option-2 >> text:2.5×")?
+            .matches("id:settings-hold-option-2 >> text:3×")?
     );
+    assert!(ui.screen().id("id:settings-hold-option-3").is_err());
     assert!(
         ui.screen()
-            .matches("id:settings-hold-option-3 >> text:3×")?
+            .matches("id:settings-skip-option-2 >> text:15 秒")?
     );
+    assert!(ui.screen().id("id:settings-skip-option-3").is_err());
 
     let hold_row = ui
         .screen()
@@ -65,6 +67,8 @@ fn phone_settings_align_compact_rows_inline_hold_and_speed_grid() -> Result<(), 
         hold_row.bounds.size.height.0
     );
 
+    ui.press("id:settings-engine")?;
+    ui.wait_for("id:settings-codec")?;
     let codec_row = ui
         .screen()
         .layout("id:settings-codec")?
@@ -79,8 +83,10 @@ fn phone_settings_align_compact_rows_inline_hold_and_speed_grid() -> Result<(), 
             .matches("id:settings-codec-option-0 >> text:自动")?
     );
 
-    ui.press("id:settings-hold-option-3")?;
-    wait_selected(&mut ui, "id:settings-hold-option-3")?;
+    ui.back()?;
+    ui.wait_for("id:settings-hold-option-2")?;
+    ui.press("id:settings-hold-option-2")?;
+    wait_selected(&mut ui, "id:settings-hold-option-2")?;
 
     ui.press("id:settings-rate")?;
     ui.wait_for("id:settings-picker")?;
@@ -96,6 +102,42 @@ fn phone_settings_align_compact_rows_inline_hold_and_speed_grid() -> Result<(), 
         s.id("id:settings-picker").is_err()
             && s.matches("id:settings-rate >> text:2×").unwrap_or(false)
     })?;
+
+    ui.press("id:settings-rates")?;
+    ui.wait_for("id:rate-option-grid")?;
+    let mut rows = Vec::new();
+    for (index, label) in ["0.5", "0.75", "1", "1.25", "1.5", "2", "2.5", "3"]
+        .iter()
+        .enumerate()
+    {
+        let id = format!("id:rate-option-{index}");
+        assert!(ui.screen().matches(&format!("{id} >> text:{label}"))?);
+        let y = ui.screen().layout(&id)?.ok_or("rate")?.bounds.origin.y;
+        if index % 4 == 0 {
+            rows.push(y);
+        }
+        assert_eq!(y, rows[index / 4]);
+    }
+    assert!(rows[1] > rows[0]);
+    assert!(ui.screen().id("id:rate-option-8").is_err());
+    for id in [
+        "id:rate-option-7",
+        "id:settings-rates-input",
+        "id:rates-save",
+    ] {
+        let item = ui.screen().layout(id)?.ok_or(id)?;
+        assert!(!item.clipped && !item.hidden, "{id}");
+    }
+    ui.press("id:rate-option-5")?;
+    ui.press("id:rates-save")?;
+    ui.wait_for("id:settings-rate >> text:1×")?;
+    ui.wait_for("id:settings-rates >> text:6 档")?;
+    ui.press("id:settings-rates")?;
+    ui.wait_for("id:rates-reset")?;
+    ui.press("id:rates-reset")?;
+    wait_selected(&mut ui, "id:rate-option-5")?;
+    ui.press("id:rates-save")?;
+    ui.wait_for("id:settings-rates >> text:7 档")?;
 
     ui.press("id:settings-cat-2")?;
     ui.wait_for("id:settings-dm-opacity")?;
