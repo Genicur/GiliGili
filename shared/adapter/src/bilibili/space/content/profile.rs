@@ -222,7 +222,7 @@ impl NativeTab {
             SpaceTab::Favorites => tab
                 .sections
                 .extend([ContentKind::Favorites, ContentKind::FavoriteSubscriptions]),
-            SpaceTab::Bangumi => tab.sections.push(ContentKind::Bangumi),
+            SpaceTab::Bangumi => tab.sections.extend([ContentKind::Bangumi, ContentKind::Cinema]),
             SpaceTab::Courses => tab.sections.push(ContentKind::Courses),
             SpaceTab::Uploads => {
                 for section in self.items.unwrap_or_default() {

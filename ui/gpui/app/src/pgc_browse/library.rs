@@ -1451,7 +1451,13 @@ impl MainView {
         let pending = self.pgc_library.list(kind).writes.contains_key(&id);
         let label = item.position().map_or_else(
             || "继续观看".to_owned(),
-            |position| format!("继续观看（第{}{}）", position.episode, episode_unit(kind)),
+            |position| match (position.episode, position.elapsed.filter(|t| !t.is_zero())) {
+                (Some(episode), _) => format!("继续观看（第{episode}{}）", episode_unit(kind)),
+                (None, Some(elapsed)) => {
+                    format!("继续观看（{}）", ui_core::format::format_follow_elapsed(elapsed))
+                }
+                (None, None) => "继续观看".to_owned(),
+            },
         );
         let view = cx.weak_entity();
         let visit = self.pgc_page().map(Rc::downgrade);
@@ -1512,12 +1518,18 @@ pub(super) fn follow_details(
         return total.map_or_else(|| "已看完".into(), |total| format!("已看完 · {total}"));
     }
     if let Some(position) = item.position() {
-        let mut label = format!("看到第{}{unit}", position.episode);
+        let mut label = if let Some(episode) = position.episode {
+            format!("看到第{episode}{unit}")
+        } else {
+            "看到".into()
+        };
         if let Some(time) = position.elapsed.filter(|time| !time.is_zero()) {
-            let seconds = time.as_secs();
-            label.push_str(&format!(" {:02}:{:02}", seconds / 60, seconds % 60));
+            label.push(' ');
+            label.push_str(&ui_core::format::format_follow_elapsed(time));
         }
-        if let Some(total) = total {
+        if position.episode.is_some()
+            && let Some(total) = total
+        {
             label.push_str(&format!(" / {total}"));
         }
         return label;
@@ -1636,8 +1648,10 @@ mod tests {
                         ongoing: true,
                         unread: false,
                         updated_at: None,
-                        position: Some(FollowPosition { episode: NonZeroU32::MIN, elapsed: None }),
+                        position: Some(FollowPosition { episode: Some(NonZeroU32::MIN), elapsed: None }),
                         watch: None,
+                        meta: None,
+                        progress_text: None,
                     }
                 })
                 .collect(),

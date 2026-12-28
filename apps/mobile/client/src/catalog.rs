@@ -362,6 +362,8 @@ pub struct Loaded {
     pub bios: search::Bios,
     pub favorite_ids: library::ResourceIds,
     pub watch_later_aids: library::WatchLaterIds,
+    pub follows: series::FollowMap,
+    pub follow_total: Option<usize>,
     pub issue: Option<app_core::feed::WeeklyIssue>,
     pub weekly_issues: Vec<app_core::feed::WeeklyIssue>,
     pub page: Page,
@@ -376,6 +378,8 @@ impl From<Page> for Loaded {
             bios: Default::default(),
             favorite_ids: Default::default(),
             watch_later_aids: Default::default(),
+            follows: Default::default(),
+            follow_total: None,
             page,
             identity: None,
             issue: None,
@@ -423,6 +427,7 @@ pub async fn load(
     route: Browse,
     cursor: Option<Cursor>,
     prefs: FeedPrefs,
+    refresh: bool,
 ) -> Result<Loaded, RequestError> {
     if matches!(
         &route,
@@ -438,7 +443,7 @@ pub async fn load(
         .clone();
     client
         .read(app_core::network::Priority::Interactive, move |app| {
-            browse_content(app, &route, cursor.as_ref(), &prefs, &filters)
+            browse_content(app, &route, cursor.as_ref(), &prefs, &filters, refresh)
         })
         .await
 }
@@ -481,7 +486,7 @@ pub fn browse_with_feed(
     cursor: Option<&Cursor>,
     prefs: &FeedPrefs,
 ) -> Result<Loaded, RequestError> {
-    browse_content(app, route, cursor, prefs, &Default::default())
+    browse_content(app, route, cursor, prefs, &Default::default(), false)
 }
 
 fn browse_content(
@@ -490,10 +495,11 @@ fn browse_content(
     cursor: Option<&Cursor>,
     prefs: &FeedPrefs,
     filters: &app_core::dynamics::Filters,
+    refresh: bool,
 ) -> Result<Loaded, RequestError> {
     let mut bios = search::Bios::default();
     let mut issue = None;
-    let mut identity = None;
+    let identity = None;
     let mut page = match route {
         Browse::Home(home) => {
             let loaded = home_page(app, *home, cursor, prefs, None)?;
@@ -501,9 +507,11 @@ fn browse_content(
             loaded.page
         }
         Browse::Channel(channel) => {
-            let loaded = channel.page(app, cursor, &prefs.filters)?;
-            identity = loaded.identity;
-            loaded.page
+            let mut loaded = channel.page(app, cursor, &prefs.filters, refresh)?;
+            if route.filters_creators() {
+                loaded.page.hide_blocked(app)?;
+            }
+            return Ok(loaded);
         }
         Browse::Search(query) => {
             search::results_with_bios(app, query, page_number(cursor)?, &mut bios)?
@@ -545,10 +553,12 @@ fn browse_content(
                 Some(Cursor::Library(token)) => Some(token),
                 _ => return Err(RequestError::Unavailable("内容库分页位置无效。".into())),
             };
-            let page = library::page(app, query, cursor)?;
+            let page = library::page_with_refresh(app, query, cursor, refresh)?;
             return Ok(Loaded {
                 favorite_ids: page.resources,
                 watch_later_aids: page.watch_later_aids,
+                follows: page.follows,
+                follow_total: page.follow_total,
                 ..Loaded::owned(
                     Page {
                         items: page.items,

@@ -67,6 +67,8 @@ pub fn subscribe(
     app.seasons()
         .set_season_follow(old.season, old.status, status, &user.account())?;
     app.verify_reader(Purpose::Main, Identity::Saved(old.actor))?;
+    app_core::pgc_browse::FollowChange::new(old.actor, old.season, status, None)
+        .write_through(app.snapshots(), app.snapshots().revision());
     Ok(Subscription { status, ..old })
 }
 

@@ -894,6 +894,8 @@ pub fn load(
         bios: Default::default(),
         favorite_ids: Default::default(),
         watch_later_aids: Default::default(),
+        follows: Default::default(),
+        follow_total: None,
         issue: None,
         weekly_issues: Vec::new(),
         page: Page { items, next },

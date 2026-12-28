@@ -168,6 +168,61 @@ pub(super) fn season(entry: VideoEntry) -> ContentItem {
     item
 }
 
+#[derive(Deserialize)]
+pub(super) struct CinemaEntry {
+    season_id: Option<NonZeroU64>,
+    title: Option<String>,
+    cover: Option<String>,
+    season_type_name: Option<String>,
+    areas: Option<Vec<CinemaArea>>,
+    new_ep: Option<CinemaEpisode>,
+    progress: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct CinemaArea {
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct CinemaEpisode {
+    index_show: Option<String>,
+}
+
+impl CinemaEntry {
+    pub(super) fn into_item(self) -> ContentItem {
+        let link = self.season_id.map(|id| web_page(Origin::Web, "bangumi/play/ss", id));
+        let mut parts = Vec::new();
+        if let Some(kind) = self.season_type_name.filter(|s| !s.trim().is_empty()) {
+            parts.push(kind);
+        }
+        if let Some(area) = self
+            .areas
+            .into_iter()
+            .flatten()
+            .map(|a| a.name)
+            .find(|s| !s.trim().is_empty())
+            && !parts.contains(&area)
+        {
+            parts.push(area);
+        }
+        if let Some(show) = self
+            .new_ep
+            .and_then(|ep| ep.index_show)
+            .filter(|s| !s.trim().is_empty())
+            && (!show.trim().ends_with("上映") || parts.is_empty())
+        {
+            parts.push(show);
+        }
+        if let Some(progress) = self.progress.filter(|s| !s.trim().is_empty())
+            && !parts.contains(&progress)
+        {
+            parts.push(progress);
+        }
+        item(self.title, Some(parts.join(" · ")), self.cover, target(link))
+    }
+}
+
 pub(super) fn comic(entry: VideoEntry) -> ContentItem {
     let link = entry.video_id().map(|id| web_page(Origin::Manga, "detail/mc", id));
     entry.into_item(target(link))

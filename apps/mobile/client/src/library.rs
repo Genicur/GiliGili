@@ -354,6 +354,8 @@ pub type WatchLaterIds = std::collections::HashMap<String, NonZeroU64>;
 pub struct Page {
     pub resources: ResourceIds,
     pub watch_later_aids: WatchLaterIds,
+    pub follows: crate::series::FollowMap,
+    pub follow_total: Option<usize>,
     pub account: NonZeroU64,
     pub items: Vec<Card>,
     pub next: Option<Cursor>,
@@ -640,8 +642,48 @@ pub fn page(
     query: &Query,
     cursor: Option<&Cursor>,
 ) -> Result<Page, RequestError> {
+    page_with_refresh(app, query, cursor, false)
+}
+
+pub(crate) fn page_with_refresh(
+    app: &Application,
+    query: &Query,
+    cursor: Option<&Cursor>,
+    refresh: bool,
+) -> Result<Page, RequestError> {
     if matches!(query, Query::History { merged: true, .. }) {
         return Err(changed());
+    }
+    if let Query::Category(FavoriteCategory::Pgc(kind, status)) = query {
+        if cursor.is_some() {
+            return Err(changed());
+        }
+        let filter = match status {
+            app_core::pgc::FollowStatus::Plan => app_core::pgc_browse::FollowFilter::Plan,
+            app_core::pgc::FollowStatus::Watching => app_core::pgc_browse::FollowFilter::Watching,
+            app_core::pgc::FollowStatus::Finished => app_core::pgc_browse::FollowFilter::Finished,
+            app_core::pgc::FollowStatus::Unfollowed => app_core::pgc_browse::FollowFilter::All,
+        };
+        let listing = crate::series::following(
+            app,
+            *kind,
+            filter,
+            false,
+            app_core::pgc_browse::FollowSort::LastWatched,
+            refresh,
+        )?;
+        let Identity::Saved(uid) = listing.identity else {
+            return Err(sign_in());
+        };
+        return Ok(Page {
+            resources: ResourceIds::new(),
+            watch_later_aids: WatchLaterIds::new(),
+            follows: listing.follows,
+            follow_total: Some(listing.total),
+            account: uid,
+            items: listing.cards,
+            next: None,
+        });
     }
     let account = capture(app, query.purpose())?;
     validate(query, cursor, account.uid)?;
@@ -707,6 +749,8 @@ pub fn page(
                             return Ok(Page {
                                 resources: ids,
                                 watch_later_aids,
+                                follows: Default::default(),
+                                follow_total: None,
                                 account: account.uid,
                                 items: Vec::new(),
                                 next: None,
@@ -747,6 +791,8 @@ pub fn page(
     Ok(Page {
         resources: ids,
         watch_later_aids,
+        follows: Default::default(),
+        follow_total: None,
         account: account.uid,
         items,
         next: position

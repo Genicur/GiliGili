@@ -74,6 +74,7 @@ pub enum Shelf {
     Favorites,
     Subscriptions,
     Series,
+    Cinema,
     List(CollectionId),
     RecentCoins,
     RecentLikes,
@@ -81,11 +82,12 @@ pub enum Shelf {
 
 impl Shelf {
     pub const MAIN: [Self; 4] = [Self::Videos, Self::Collections, Self::Articles, Self::Posts];
-    pub const EXTRA: [Self; 4] = [
+    pub const EXTRA: [Self; 5] = [
         Self::Books,
         Self::Favorites,
         Self::Subscriptions,
         Self::Series,
+        Self::Cinema,
     ];
 
     pub fn label(self) -> &'static str {
@@ -116,6 +118,7 @@ impl Shelf {
             Self::Favorites => "收藏夹",
             Self::Subscriptions => "订阅",
             Self::Series => "追番",
+            Self::Cinema => "追剧",
             Self::List(CollectionId::Series(_) | CollectionId::Season(_)) => "合集与列表",
             Self::List(CollectionId::Article(_)) => "专栏文集",
             Self::List(CollectionId::Favorite(_)) => "收藏夹",
@@ -669,6 +672,7 @@ pub(crate) fn filtered_page(
         Shelf::Favorites => get(ContentKind::Favorites),
         Shelf::Subscriptions => get(ContentKind::FavoriteSubscriptions),
         Shelf::Series => get(ContentKind::Bangumi),
+        Shelf::Cinema => get(ContentKind::Cinema),
         Shelf::List(id) => space.collection(uid, id, cursor),
     }?;
     app.verify_reader(

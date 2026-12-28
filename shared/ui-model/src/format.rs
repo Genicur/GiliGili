@@ -22,18 +22,60 @@ pub fn episode_unit(kind: BrowseKind) -> &'static str {
     }
 }
 
+pub fn format_follow_elapsed(elapsed: Duration) -> String {
+    let total = elapsed.as_secs();
+    let hours = total / 3600;
+    let minutes = (total % 3600) / 60;
+    let seconds = total % 60;
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
+    }
+}
+
 pub fn compact_follow_details(item: &FollowedSeason, kind: BrowseKind) -> String {
     let unit = episode_unit(kind);
     if item.is_complete() {
         return "已看完".into();
     }
     match (item.position(), item.total) {
-        (Some(position), Some(total)) => {
-            format!("第{}{unit} / 共{total}{unit}", position.episode)
+        (Some(position), Some(total)) if position.episode.is_some() => {
+            let ep = position.episode.unwrap();
+            format!("第{ep}{unit} / 共{total}{unit}")
         }
-        (Some(position), None) => format!("第{}{unit}", position.episode),
+        (Some(position), None) if position.episode.is_some() => {
+            let ep = position.episode.unwrap();
+            format!("第{ep}{unit}")
+        }
+        (Some(position), _) if position.elapsed.is_some() => {
+            format!("看到 {}", format_follow_elapsed(position.elapsed.unwrap()))
+        }
+        (_, _) if item.progress_text.is_some() => item.progress_text.clone().unwrap_or_default(),
         (None, Some(total)) => format!("共{total}{unit}"),
-        (None, None) => String::new(),
+        _ => String::new(),
+    }
+}
+
+pub fn follow_progress_label(item: &FollowedSeason, kind: BrowseKind) -> String {
+    let unit = episode_unit(kind);
+    if let Some(position) = item.position() {
+        return match (position.episode, position.elapsed.filter(|t| !t.is_zero())) {
+            (Some(episode), Some(elapsed)) => {
+                format!("看到第{episode}{unit} {}", format_follow_elapsed(elapsed))
+            }
+            (Some(episode), None) => format!("看到第{episode}{unit}"),
+            (None, Some(elapsed)) => format!("看到 {}", format_follow_elapsed(elapsed)),
+            (None, None) => item.progress_text.clone().unwrap_or_else(|| "尚未观看".into()),
+        };
+    }
+    if let Some(text) = &item.progress_text {
+        return text.clone();
+    }
+    if item.is_complete() {
+        "已看完".into()
+    } else {
+        "尚未观看".into()
     }
 }
 

@@ -4,13 +4,36 @@ use super::*;
 use app_core::{
     feed::WeeklyIssue,
     pgc::FollowStatus,
-    pgc_browse::{IndexCategory, IndexFilters},
+    pgc_browse::{FollowFilter, FollowSort, IndexCategory, IndexFilters},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct FollowQuery {
     pub kind: BrowseKind,
     pub status: Option<FollowStatus>,
+    pub updates_only: bool,
+    pub sort: FollowSort,
+}
+
+impl FollowQuery {
+    pub fn new(kind: BrowseKind, status: Option<FollowStatus>) -> Self {
+        Self {
+            kind,
+            status,
+            updates_only: false,
+            sort: FollowSort::LastWatched,
+        }
+    }
+
+    pub fn filter(self) -> FollowFilter {
+        match self.status {
+            None => FollowFilter::All,
+            Some(FollowStatus::Plan) => FollowFilter::Plan,
+            Some(FollowStatus::Watching) => FollowFilter::Watching,
+            Some(FollowStatus::Finished) => FollowFilter::Finished,
+            Some(FollowStatus::Unfollowed) => FollowFilter::All,
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -40,6 +63,7 @@ impl Channel {
         app: &Application,
         cursor: Option<&Cursor>,
         rules: &Filters,
+        refresh: bool,
     ) -> Result<Loaded, RequestError> {
         if let Self::Index(category, filters) = self
             && filters.has_multiple()
@@ -59,13 +83,30 @@ impl Channel {
             return Ok(page.into());
         }
         let number = page_number(cursor)?;
-        if number != NonZeroU32::MIN && !matches!(self, Self::Index(..) | Self::Following(_)) {
+        if number != NonZeroU32::MIN && !matches!(self, Self::Index(..)) {
             return Err(RequestError::Unavailable("此列表没有下一页。".into()));
         }
         let page = match self {
             Self::Following(query) => {
-                let (page, identity) = series::following(app, query.kind, query.status, number)?;
-                return Ok(Loaded::owned(seasons(page), identity));
+                let listing = series::following(
+                    app,
+                    query.kind,
+                    query.filter(),
+                    query.updates_only,
+                    query.sort,
+                    refresh,
+                )?;
+                return Ok(Loaded {
+                    follows: listing.follows,
+                    follow_total: Some(listing.total),
+                    ..Loaded::owned(
+                        Page {
+                            items: listing.cards,
+                            next: None,
+                        },
+                        listing.identity,
+                    )
+                });
             }
             Self::Rank(category) => {
                 let reader = Reader::selected(app, Purpose::Recommendations)?;

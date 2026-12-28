@@ -95,12 +95,28 @@ impl FollowFilter {
     }
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum FollowSort {
     #[default]
     LastWatched,
     LastUpdated,
     FollowedAt,
+}
+
+impl FollowSort {
+    pub const ALL: [Self; 3] = [Self::LastWatched, Self::LastUpdated, Self::FollowedAt];
+
+    pub fn label(self, kind: BrowseKind) -> &'static str {
+        match self {
+            Self::LastWatched => "最近观看",
+            Self::LastUpdated => "最近更新",
+            Self::FollowedAt => match kind {
+                BrowseKind::Anime => "追番时间",
+                BrowseKind::Film => "追剧时间",
+            },
+        }
+    }
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Eq)]
@@ -115,11 +131,17 @@ pub struct FollowedSeason {
     pub updated_at: Option<DateTime<Utc>>,
     pub position: Option<FollowPosition>,
     pub watch: Option<PgcWatch>,
+    #[serde(default)]
+    pub meta: Option<String>,
+    #[serde(default)]
+    pub progress_text: Option<String>,
 }
 
-#[derive(Clone, Copy, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct FollowPosition {
-    pub episode: NonZeroU32,
+    #[serde(default)]
+    pub episode: Option<NonZeroU32>,
+    #[serde(default)]
     pub elapsed: Option<Duration>,
 }
 
@@ -164,7 +186,11 @@ impl FollowResume {
             }
         }
         let position = self.position?;
-        let index = usize::try_from(position.episode.get() - 1).ok()?;
+        let index = match position.episode {
+            Some(episode) => usize::try_from(episode.get() - 1).ok()?,
+            None if position.elapsed.is_some() => 0,
+            None => return None,
+        };
         season.sections.first()?.episodes.get(index)?.bvid.as_ref()?;
         season.selected = Some((0, index));
         position.elapsed
@@ -183,13 +209,14 @@ impl FollowedSeason {
     pub fn position(&self) -> Option<FollowPosition> {
         self.watch
             .and_then(|watch| {
-                Some(FollowPosition {
-                    episode: watch.number?,
-                    elapsed: match watch.progress {
-                        Some(Progress::Elapsed(elapsed)) => Some(elapsed),
-                        _ => None,
-                    },
-                })
+                let elapsed = match watch.progress {
+                    Some(Progress::Elapsed(elapsed)) if !elapsed.is_zero() => Some(elapsed),
+                    _ => None,
+                };
+                if watch.number.is_none() && elapsed.is_none() {
+                    return None;
+                }
+                Some(FollowPosition { episode: watch.number, elapsed })
             })
             .or(self.position)
     }
@@ -197,8 +224,8 @@ impl FollowedSeason {
     pub fn has_update(&self) -> bool {
         self.ongoing
             && (self.status != FollowStatus::Finished || self.unread)
-            && match (self.latest, self.position()) {
-                (Some(latest), Some(position)) => position.episode < latest,
+            && match (self.latest, self.position().and_then(|position| position.episode)) {
+                (Some(latest), Some(episode)) => episode < latest,
                 _ => self.unread,
             }
     }
@@ -218,20 +245,37 @@ impl FollowedSeason {
         if self.is_complete() {
             return Some(1.);
         }
+        if let Some(watch) = self.watch
+            && watch.number.is_none()
+        {
+            return match (watch.progress, watch.duration) {
+                (Some(Progress::Completed), _) => Some(1.),
+                (Some(Progress::Elapsed(elapsed)), Some(duration)) if !duration.is_zero() => {
+                    Some(elapsed.div_duration_f32(duration).min(1.))
+                }
+                _ => None,
+            };
+        }
         let total = self.total?.get();
-        let watched = self.position().map_or(0., |position| {
-            let fraction = self
-                .watch
-                .filter(|watch| watch.number == Some(position.episode))
-                .map_or(0., |watch| match (watch.progress, watch.duration) {
-                    (Some(Progress::Completed), _) => 1.,
-                    (Some(Progress::Elapsed(elapsed)), Some(duration)) if !duration.is_zero() => {
-                        elapsed.div_duration_f32(duration).min(1.)
-                    }
-                    _ => 0.,
-                });
-            (position.episode.get() - 1) as f32 + fraction
-        });
+        let watched = self
+            .position()
+            .and_then(|position| {
+                let episode = position.episode?;
+                let fraction =
+                    self.watch
+                        .filter(|watch| watch.number == Some(episode))
+                        .map_or(0., |watch| match (watch.progress, watch.duration) {
+                            (Some(Progress::Completed), _) => 1.,
+                            (Some(Progress::Elapsed(elapsed)), Some(duration))
+                                if !duration.is_zero() =>
+                            {
+                                elapsed.div_duration_f32(duration).min(1.)
+                            }
+                            _ => 0.,
+                        });
+                Some((episode.get() - 1) as f32 + fraction)
+            })
+            .unwrap_or(0.);
         Some((watched / total as f32).min(1.))
     }
 }
@@ -293,6 +337,8 @@ impl FollowChange {
                 updated_at: None,
                 position: None,
                 watch: None,
+                meta: None,
+                progress_text: None,
             });
         }
         change
@@ -326,7 +372,7 @@ impl FollowChange {
             entry.position = season.resume.and_then(|resume| {
                 let index = episodes?.iter().position(|episode| episode.id == resume.episode)?;
                 Some(FollowPosition {
-                    episode: NonZeroU32::new(u32::try_from(index).ok()?.checked_add(1)?)?,
+                    episode: Some(NonZeroU32::new(u32::try_from(index).ok()?.checked_add(1)?)?),
                     elapsed: resume.progress.map(Progress::start),
                 })
             });
@@ -379,6 +425,10 @@ pub struct FollowWatchHistory {
 impl FollowWatchHistory {
     pub fn is_complete(&self) -> bool {
         self.error.is_none()
+    }
+
+    pub fn get(&self, season: NonZeroU64) -> Option<PgcWatch> {
+        self.watches.get(&season).copied()
     }
 }
 

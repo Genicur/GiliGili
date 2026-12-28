@@ -1,20 +1,36 @@
-use std::num::{NonZeroU32, NonZeroU64};
+use std::{
+    collections::HashMap,
+    num::{NonZeroU32, NonZeroU64},
+};
 
 use app_core::{
     Application, RequestError, VideoDetail,
     accounts::{Identity, PlaybackAccount, Purpose},
-    feed::Reader,
     network::ReadContext,
     pgc::{FollowStatus, Season, SeasonEpisode, SeasonLink},
     pgc_browse::{
-        BrowseKind, CardPage, FollowFilter, FollowLibrary, FollowResume, IndexCategory,
-        IndexFilters, PgcCard,
+        BrowseKind, CardPage, FollowChange, FollowFilter, FollowLibrary, FollowResume, FollowSort,
+        IndexCategory, IndexFilters, PgcCard,
     },
+    snapshots::{self, SnapshotLookup},
     streams::{CatalogRequest, StreamCatalog},
     video::VideoIdentity,
 };
 use serde::{Deserialize, Serialize};
 use url::Url;
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct FollowMeta {
+    pub kind: BrowseKind,
+    pub season: NonZeroU64,
+    pub status: FollowStatus,
+    pub meta: Option<String>,
+    pub progress: String,
+    pub has_update: bool,
+    pub resume: Option<FollowResume>,
+}
+
+pub type FollowMap = HashMap<String, FollowMeta>;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Page {
@@ -60,34 +76,53 @@ pub struct RecentAnime {
     pub resume: FollowResume,
 }
 
-pub fn recent_follows(
+fn load_follow_library(
     app: &Application,
     kind: BrowseKind,
-) -> Result<Vec<RecentAnime>, RequestError> {
+    refresh: bool,
+) -> Result<Option<(NonZeroU64, FollowLibrary)>, RequestError> {
     let Some(identity) = VideoIdentity::selected(app)? else {
-        return Ok(vec![]);
+        return Ok(None);
     };
+    let uid = identity.mid();
+    let key = snapshots::follows(kind, uid);
+    if !refresh
+        && let SnapshotLookup::Fresh(library) = key.read(app.snapshots())
+        && library.account == uid
+    {
+        return Ok(Some((uid, library)));
+    }
     let context = ReadContext::current();
     let directory = app.season_directory();
     let account = identity.account();
+    let revision = app.snapshots().revision();
     let Some(mut library) =
-        FollowLibrary::load(directory, kind, &account, FollowFilter::Watching, || {
+        FollowLibrary::load(directory, kind, &account, FollowFilter::All, || {
             context.cancelled()
         })?
     else {
-        return Ok(vec![]);
+        return Ok(None);
     };
     let seasons = library.items.iter().map(|item| item.id).collect();
-    library.merge_history(FollowLibrary::watch_history(
-        directory,
-        account.cookie,
-        seasons,
-        || context.cancelled(),
-    ));
-    app.verify_reader(Purpose::Main, Identity::Saved(account.mid))?;
-    if let Some(error) = library.history_error {
-        return Err(error);
+    let history =
+        FollowLibrary::watch_history(directory, account.cookie, seasons, || context.cancelled());
+    let complete = history.is_complete();
+    library.merge_history(history);
+    app.verify_reader(Purpose::Main, Identity::Saved(uid))?;
+    if complete {
+        key.write_at(app.snapshots(), revision, &library);
     }
+    Ok(Some((uid, library)))
+}
+
+pub fn recent_follows(
+    app: &Application,
+    kind: BrowseKind,
+    refresh: bool,
+) -> Result<Vec<RecentAnime>, RequestError> {
+    let Some((uid, library)) = load_follow_library(app, kind, refresh)? else {
+        return Ok(vec![]);
+    };
     Ok(library
         .continue_watching()
         .into_iter()
@@ -95,48 +130,113 @@ pub fn recent_follows(
             id: item.id,
             title: item.card.title.clone(),
             cover: item.card.cover.clone(),
-            badge: item.card.badge.clone(),
+            badge: if item.has_update() {
+                Some("有更新".into())
+            } else {
+                item.card.badge.clone()
+            },
             progress: ui_model::format::compact_follow_details(item, kind),
-            resume: item.resume(account.mid),
+            resume: item.resume(uid),
         })
         .collect())
+}
+
+pub(crate) struct FollowListing {
+    pub cards: Vec<crate::catalog::Card>,
+    pub follows: FollowMap,
+    pub total: usize,
+    pub identity: Identity,
 }
 
 pub(crate) fn following(
     app: &Application,
     kind: BrowseKind,
-    status: Option<FollowStatus>,
-    number: NonZeroU32,
-) -> Result<(Page, Identity), RequestError> {
-    let reader = Reader::selected(app, Purpose::Main)?;
-    let (Some(uid), Some(cookie)) = (reader.uid(), reader.cookie()) else {
+    filter: FollowFilter,
+    updates_only: bool,
+    sort: FollowSort,
+    refresh: bool,
+) -> Result<FollowListing, RequestError> {
+    let Some((uid, library)) = load_follow_library(app, kind, refresh)? else {
         return Err(RequestError::SignIn("请登录并选择主账号".into()));
     };
-    let result =
-        app.season_directory()
-            .pgc_follows(kind, u64::from(number.get()), uid, &cookie, status)?;
-    let identity = Identity::Saved(uid);
-    app.verify_reader(Purpose::Main, identity)?;
-    let cards = result
-        .items
-        .into_iter()
-        .map(|item| {
-            let update = item.has_update();
-            let mut card = item.card;
-            if update {
-                card.details.insert(0, "有更新".into());
-            }
-            card
-        })
-        .collect();
-    let loaded = page(
-        CardPage {
-            cards,
-            has_next: result.has_next,
-        },
-        number,
-    )?;
-    Ok((loaded, identity))
+    let total = library.items.len();
+    let mut follows = FollowMap::new();
+    let mut cards = Vec::new();
+    for item in library.select(filter, updates_only, sort) {
+        let has_update = item.has_update();
+        let progress = ui_model::format::follow_progress_label(item, kind);
+        let target = crate::catalog::Target::Series(item.card.target);
+        let key = target.key();
+        let meta = item.meta.clone().or_else(|| {
+            item.card
+                .details
+                .first()
+                .filter(|detail| *detail != &progress)
+                .cloned()
+        });
+        follows.insert(
+            key,
+            FollowMeta {
+                kind,
+                season: item.id,
+                status: item.status,
+                meta: meta.clone(),
+                progress: progress.clone(),
+                has_update,
+                resume: Some(item.resume(uid)),
+            },
+        );
+        let owner = if has_update {
+            format!("有更新 · {progress}")
+        } else {
+            progress
+        };
+        let badge = if has_update {
+            Some("有更新".into())
+        } else {
+            item.card.badge.clone()
+        };
+        cards.push(crate::catalog::Card {
+            target,
+            title: item.card.title.clone(),
+            owner,
+            badge,
+            cover: item.card.cover.clone(),
+            duration: None,
+            views: None,
+            document: None,
+            post: None,
+            published: None,
+            owner_id: None,
+            danmaku: None,
+            viewed_at: None,
+            history_key: None,
+            progress: None,
+        });
+    }
+    Ok(FollowListing {
+        cards,
+        follows,
+        total,
+        identity: Identity::Saved(uid),
+    })
+}
+
+pub fn set_follow_status(
+    app: &Application,
+    kind: BrowseKind,
+    season: NonZeroU64,
+    previous: FollowStatus,
+    next: FollowStatus,
+) -> Result<(), RequestError> {
+    let user = VideoIdentity::required(app)?;
+    let uid = user.mid();
+    app.seasons()
+        .set_season_follow(season, previous, next, &user.account())?;
+    app.verify_reader(Purpose::Main, Identity::Saved(uid))?;
+    FollowChange::new(uid, season, next, Some(kind))
+        .write_through(app.snapshots(), app.snapshots().revision());
+    Ok(())
 }
 
 pub fn index_filters(
@@ -438,7 +538,7 @@ mod tests {
             account: main,
             watch: None,
             position: Some(FollowPosition {
-                episode: NonZeroU32::MIN.saturating_add(1),
+                episode: Some(NonZeroU32::MIN.saturating_add(1)),
                 elapsed,
             }),
         };

@@ -17,8 +17,8 @@ use crate::bilibili::{
 };
 
 use self::entries::{
-    ArticleCollectionEntry, ArticleEntry, AudioEntry, CourseEntry, FavoriteEntry, OpusEntry, VideoEntry,
-    article_collection, favorite, season, video,
+    ArticleCollectionEntry, ArticleEntry, AudioEntry, CinemaEntry, CourseEntry, FavoriteEntry,
+    OpusEntry, VideoEntry, article_collection, favorite, season, video,
 };
 
 const APP_PARAMS: [(&str, &str); 8] = [
@@ -129,6 +129,29 @@ impl SpaceClient {
                 )?;
                 let items = data.list.unwrap_or_default().into_iter().map(favorite).collect();
                 Ok(ContentPage::numbered(items, page, data.has_more))
+            }
+            ContentKind::Cinema => {
+                let data: CinemaPage = self.get(
+                    "/x/space/bangumi/follow/list",
+                    &[
+                        ("vmid", &mid),
+                        ("type", "2"),
+                        ("pn", &page.to_string()),
+                        ("ps", &AV_PAGE_SIZE.to_string()),
+                        ("follow_status", "0"),
+                    ],
+                )?;
+                let items: Vec<_> = data
+                    .list
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(CinemaEntry::into_item)
+                    .collect();
+                let more = !items.is_empty()
+                    && data.total.map_or(items.len() >= AV_PAGE_SIZE as usize, |total| {
+                        page.saturating_mul(AV_PAGE_SIZE) < total
+                    });
+                Ok(ContentPage::numbered(items, page, more))
             }
             ContentKind::Courses => {
                 let data: CoursePage = self.get(
@@ -539,6 +562,12 @@ struct FavoriteListing {
     list: Option<Vec<FavoriteEntry>>,
     #[serde(default)]
     has_more: bool,
+}
+
+#[derive(Deserialize)]
+struct CinemaPage {
+    list: Option<Vec<CinemaEntry>>,
+    total: Option<u64>,
 }
 
 #[derive(Deserialize)]
