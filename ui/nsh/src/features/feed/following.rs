@@ -84,7 +84,7 @@ impl Following {
             a.as_ref().and_then(|a| match experience {
                 crate::policy::Experience::Tablet => Some(a.len() + if has_more { 2 } else { 1 }),
                 crate::policy::Experience::Tv => Some(a.len() + 1),
-                crate::policy::Experience::Phone => (!a.is_empty()).then_some(a.len() + 1),
+                crate::policy::Experience::Phone => (!a.is_empty()).then_some(a.len()),
             })
         })
     }
@@ -140,23 +140,20 @@ impl Following {
             return;
         }
         let index = index - 1;
-        let route = if let Some(author) = authors.get(index) {
-            if b.route.with_untracked(
-                |r| matches!(r, Browse::Social(q) if q.stream==Stream::Following(author.id)),
-            ) {
-                b.back();
-                return;
-            }
-            if let Some(room) = author.room {
-                b.open(Target::Live(room));
-                return;
-            }
-            Link::Following(author.id).query(author.name.clone())
-        } else if index == authors.len() {
-            Query::from(Stream::Authors)
-        } else {
+        let Some(author) = authors.get(index) else {
             return;
         };
+        if b.route.with_untracked(
+            |r| matches!(r, Browse::Social(q) if q.stream==Stream::Following(author.id)),
+        ) {
+            b.back();
+            return;
+        }
+        if let Some(room) = author.room {
+            b.open(Target::Live(room));
+            return;
+        }
+        let route = Link::Following(author.id).query(author.name.clone());
         if b.route.with_untracked(super::social::phone_index).is_none() {
             b.reset_grid();
             b.route.set(Browse::Social(route));

@@ -37,7 +37,7 @@ pub fn following_strip(
                         .flex_row()
                         .items_center()
                         .px(px(tokens::space::SM))
-                        .children((0..=authors.len() + 1).map(move |index| {
+                        .children((0..=authors.len()).map(move |index| {
                             let person = index.checked_sub(1).and_then(|i| authors.get(i));
                             let active = if index == 0 {
                                 selected.is_none()
@@ -46,16 +46,7 @@ pub fn following_strip(
                             };
                             let live = person.is_some_and(|a| a.room.is_some());
                             let update = person.is_some_and(|a| a.has_update);
-                            let name = person.map_or_else(
-                                || {
-                                    if index == 0 {
-                                        "全部".to_owned()
-                                    } else {
-                                        "全部关注".to_owned()
-                                    }
-                                },
-                                |a| a.name.clone(),
-                            );
+                            let name = person.map_or_else(|| "全部".to_owned(), |a| a.name.clone());
                             let focused = move || focus(index);
                             let face = view()
                                 .size(px(46.))

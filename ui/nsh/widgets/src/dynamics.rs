@@ -53,7 +53,7 @@ pub(crate) fn tool_row<A: Clone + 'static>(
         .flex_row()
         .flex_wrap()
         .items_center()
-        .gap(px(4.))
+        .gap(px(12.))
         .children(items.iter().cloned().map(move |tool| {
             let color = if tool.active { ACCENT } else { MUTED };
             let prefix = match tool.glyph {
@@ -523,7 +523,6 @@ impl<A: Clone + 'static> Media<A> {
                     .map(|s| VideoCard::duration(s, || 1., rgb(0).opacity(0.7), rgb(0xffffff))),
             )
         });
-        let bordered = layout.desktop || horizontal;
         let info = if stacked_video {
             let has_stats = self.views.is_some() || self.danmaku.is_some();
             let views = self.views.clone();
@@ -585,7 +584,7 @@ impl<A: Clone + 'static> Media<A> {
                 .items_center()
                 .gap(px(8.))
                 .when(horizontal, |v| v.flex_1())
-                .when(side_video, |v| v.px(px(4.)))
+                .when(side_video || !horizontal, |v| v.px(px(4.)))
                 .child(
                     view()
                         .flex_1()
@@ -600,11 +599,7 @@ impl<A: Clone + 'static> Media<A> {
                                 } else {
                                     layout.font * 1.4
                                 }))
-                                .font_weight(if layout.desktop {
-                                    FontWeight::SEMIBOLD
-                                } else {
-                                    FontWeight::MEDIUM
-                                })
+                                .font_weight(FontWeight::SEMIBOLD)
                                 .number_of_lines(2),
                         )
                         .child((!self.summary.is_empty()).then(|| {
@@ -644,18 +639,19 @@ impl<A: Clone + 'static> Media<A> {
             .when(!side_video, |v| v.w_full())
             .when(stacked_video, |v| v.max_w(px(616.)))
             .when(layout.desktop && horizontal, |v| v.min_h(px(70.)))
-            .gap(px(gap))
+            .gap(px(if layout.desktop { gap } else { space::SM }))
             .rounded(px(radius::SM))
-            .when(bordered, |v| {
-                v.p(px(if side_video { 4. } else { space::SM }))
-                    .bg(move || {
-                        SURFACE
-                            .rgba()
-                            .opacity(if layout.desktop { 0.48 } else { 1. })
-                    })
-                    .when(layout.desktop, |v| {
-                        v.border_1().border_color(hairline_strong)
-                    })
+            .p(px(if side_video { 4. } else { space::SM }))
+            .bg(move || {
+                SURFACE
+                    .rgba()
+                    .opacity(if layout.desktop { 0.48 } else { 1. })
+            })
+            .border_1()
+            .border_color(if layout.desktop {
+                hairline_strong
+            } else {
+                || BORDER.rgba()
             })
             .when(horizontal, |v| v.flex_row().items_center())
             .when_some(self.action.clone(), |v, a| {

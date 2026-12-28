@@ -117,6 +117,11 @@ impl Browser {
             let (width, portrait) = cover_size.get();
             let cover = catalog::cover_url(card.cover.as_deref(), width, portrait);
             let mut item = video_item(&card, cover);
+            if self.route.with(|r| matches!(r, Browse::Live(..)))
+                && item.badge.as_deref() == Some("直播中")
+            {
+                item.badge = None;
+            }
             if !ctx.get().is_tv() && self.route.with(library::history) {
                 item.history = true;
                 item.views = None;
