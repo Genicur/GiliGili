@@ -259,7 +259,7 @@ jobs:
             echo 'appimage=true' >> "$GITHUB_OUTPUT"
           fi
           if [[ -x "$JAVA_HOME/bin/javac" && -s "$GILIGILI_TOOLCHAINS_DIR/sdk/licenses/android-sdk-license" ]] &&
-             command -v ninja cmake nasm pkg-config python3 make >/dev/null; then
+             command -v ninja cmake nasm pkg-config python3 make bzip2 xz >/dev/null; then
             echo 'android=true' >> "$GITHUB_OUTPUT"
           fi
 

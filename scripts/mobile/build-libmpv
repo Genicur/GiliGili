@@ -91,7 +91,7 @@ strip="$ndk_bin/llvm-strip"
 readelf="$ndk_bin/llvm-readelf"
 
 [[ -x $cc ]] || { echo "Missing Android NDK compiler: $cc" >&2; exit 1; }
-for tool in ninja cmake pkg-config python3 make; do
+for tool in ninja cmake pkg-config python3 make bzip2 xz; do
     command -v "$tool" >/dev/null || { echo "Missing host build tool: $tool" >&2; exit 1; }
 done
 if [[ $abi == x86_64 ]]; then
