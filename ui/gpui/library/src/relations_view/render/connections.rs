@@ -26,7 +26,7 @@ use ui_kit::ui::{
     self,
     page::{
         BatchBar, PageHeader, PageLayout, RowActions, batch_action, batch_button, batch_remove,
-        more_button, search_input, segmented_filter, soft_accent_colors, underline_tab, underline_tabs,
+        more_button, search_input, segmented_filter, underline_tab, underline_tabs,
     },
 };
 
@@ -387,7 +387,7 @@ impl RelationsView {
                     Button::new(("follow-connection", uid.get()))
                         .small()
                         .compact()
-                        .custom(soft_accent_colors(self.palette, cx))
+                        .secondary()
                         .icon(IconName::Plus)
                         .label(label)
                         .disabled(staged == Some(true) || (staged.is_none() && busy))

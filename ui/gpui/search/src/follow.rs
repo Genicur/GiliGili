@@ -22,7 +22,7 @@ use gpui_kit::{
 
 use ui_core::accounts::{AccountChanges, VideoIdentity};
 use ui_core::card_follow::{CardFollows, FollowTarget, FollowState};
-use ui_kit::ui::{page::soft_accent_colors, rem};
+use ui_kit::ui::rem;
 
 use super::{LiveFollowing, SearchAccount, SearchView};
 
@@ -232,17 +232,12 @@ impl SearchView {
             return control.child(button);
         };
         let saving = matches!(state, Some(FollowState::Saving(_)));
-        let colors = if !saving && !followed {
-            const FOLLOW_PRESSED_OPACITY: f32 = 0.28;
-            soft_accent_colors(self.palette, cx)
-                .active(rgb(self.palette.accent).opacity(FOLLOW_PRESSED_OPACITY).into())
-        } else {
-            ButtonCustomVariant::new(cx)
-                .color(self.palette.subtle_fill().into())
-                .foreground(rgb(self.palette.muted).into())
-                .hover(self.palette.pressed_fill().into())
-                .active(self.palette.pressed_fill().into())
-        };
+        let ink = if saving || followed { self.palette.muted } else { self.palette.ink };
+        let colors = ButtonCustomVariant::new(cx)
+            .color(self.palette.subtle_fill().into())
+            .foreground(rgb(ink).into())
+            .hover(self.palette.pressed_fill().into())
+            .active(self.palette.pressed_fill().into());
 
         let error = match state {
             Some(FollowState::Failed { error, .. }) => Some(error.to_string()),

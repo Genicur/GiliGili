@@ -1183,7 +1183,7 @@ impl Reader {
                     },
                     ButtonVariant::Ghost,
                     || false,
-                    move || !matches!(self.following.get(),Relation::Ready(s) if s.following),
+                    || false,
                     move || self.following.get() != Relation::Loading,
                     move || {
                         self.shell.note_touch_input();

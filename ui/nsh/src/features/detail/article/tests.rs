@@ -478,6 +478,7 @@ fn WideDynamicSplitFixture() -> impl IntoElement {
                 published_at: None,
                 stats: None,
                 staff: vec![],
+                supporter: Default::default(),
                 warning: None,
                 description: String::new(),
                 cover: None,

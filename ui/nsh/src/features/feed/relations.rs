@@ -1243,25 +1243,18 @@ impl Follows {
                     .w(width)
                     .test_id(&format!("follow-{uid}"))
                 } else {
-                    view().flex_none().child(dynamic(move || {
-                        let variant = if following() {
-                            ui_nsh_widgets::controls::ButtonVariant::Outlined
-                        } else {
-                            ui_nsh_widgets::controls::ButtonVariant::Primary
-                        };
-                        ui_nsh_widgets::controls::button(
-                            b.shell.ui_ctx,
-                            None,
-                            caption,
-                            variant,
-                            || false,
-                            || false,
-                            move || enabled() && !busy(),
-                            press,
-                        )
-                        .w(width)
-                        .test_id(&format!("follow-{uid}"))
-                    }))
+                    ui_nsh_widgets::controls::button(
+                        b.shell.ui_ctx,
+                        None,
+                        caption,
+                        ui_nsh_widgets::controls::ButtonVariant::Outlined,
+                        || false,
+                        || false,
+                        move || enabled() && !busy(),
+                        press,
+                    )
+                    .w(width)
+                    .test_id(&format!("follow-{uid}"))
                 }
             },
         ))

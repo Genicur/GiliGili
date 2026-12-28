@@ -177,7 +177,7 @@ impl RelationsView {
                     view.change_relationship("取消关注", Unfollow, window, cx);
                 })),
             Read::Ready(_) => button("space-follow")
-                .primary()
+                .outline()
                 .icon(IconName::Plus)
                 .label("关注")
                 .disabled(self.edit.is_editing())

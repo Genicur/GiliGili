@@ -153,7 +153,7 @@ impl UserCard {
             },
             ButtonVariant::Ghost,
             || false,
-            move || !following(),
+            || false,
             move || enabled() && !busy(),
             press,
         )

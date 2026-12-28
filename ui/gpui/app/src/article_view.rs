@@ -479,8 +479,9 @@ impl ArticleView {
                 .tooltip(error.to_string())
                 .on_click(cx.listener(|view, _, _, cx| view.load_following(cx))),
             Read::Ready(follows) => button
-                .when(*follows, |b| b.secondary().label("已关注").tooltip("取消关注"))
-                .when(!*follows, |b| b.primary().icon(IconName::Plus).label("关注"))
+                .secondary()
+                .when(*follows, |b| b.label("已关注").tooltip("取消关注"))
+                .when(!*follows, |b| b.icon(IconName::Plus).label("关注"))
                 .on_click(cx.listener(move |view, _, _, cx| view.toggle_follow(uid, cx))),
         })
     }
