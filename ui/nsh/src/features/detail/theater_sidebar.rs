@@ -2512,48 +2512,36 @@ mod tests {
         Arc::new(Detail::for_series_test(season, ep_id, video, requested))
     }
 
+    fn theater_fixture(shell: Shell, detail: Arc<Detail>) -> View {
+        shell
+            .preferences
+            .update(|prefs| prefs.apply_layout(Default::default()));
+        let nav = Navigation::new();
+        let grid_link: GridLink = stored(Rc::new(|_, _| {}));
+        Details::new(
+            shell,
+            detail,
+            nav,
+            grid_link,
+            None,
+            None,
+            LaunchMode::Fresh {
+                start_audio: false,
+                follow: None,
+                watch_later: false,
+            },
+        )
+        .render()
+    }
+
     #[component]
     fn UploadTheaterFixture() -> impl IntoElement {
-        crate::with_shell(move |shell| {
-            let nav = Navigation::new();
-            let grid_link: GridLink = stored(Rc::new(|_, _| {}));
-            Details::new(
-                shell,
-                sample_upload_detail(),
-                nav,
-                grid_link,
-                None,
-                None,
-                LaunchMode::Fresh {
-                    start_audio: false,
-                    follow: None,
-                    watch_later: false,
-                },
-            )
-            .render()
-        })
+        crate::with_shell(|shell| theater_fixture(shell, sample_upload_detail()))
     }
 
     #[component]
     fn BangumiTheaterFixture() -> impl IntoElement {
-        crate::with_shell(move |shell| {
-            let nav = Navigation::new();
-            let grid_link: GridLink = stored(Rc::new(|_, _| {}));
-            Details::new(
-                shell,
-                sample_bangumi_detail(),
-                nav,
-                grid_link,
-                None,
-                None,
-                LaunchMode::Fresh {
-                    start_audio: false,
-                    follow: None,
-                    watch_later: false,
-                },
-            )
-            .render()
-        })
+        crate::with_shell(|shell| theater_fixture(shell, sample_bangumi_detail()))
     }
 
     fn start_tablet<C: Component + 'static>(
