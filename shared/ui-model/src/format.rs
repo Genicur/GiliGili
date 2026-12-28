@@ -1,7 +1,7 @@
 //! Compact values on video cards and in library and player controls.
 use std::{borrow::Cow, time::Duration};
 use app_core::list::Progress;
-use app_core::pgc_browse::{BrowseKind, FollowedSeason};
+use app_core::pgc_browse::{BrowseKind, FollowPosition, FollowedSeason};
 use app_core::streams::{PartialReason, PlaybackAccess, QualityAvailability, StreamCatalog, VideoQuality};
 use chrono::{DateTime, Datelike, Local};
 
@@ -40,18 +40,14 @@ pub fn compact_follow_details(item: &FollowedSeason, kind: BrowseKind) -> String
         return "已看完".into();
     }
     match (item.position(), item.total) {
-        (Some(position), Some(total)) if position.episode.is_some() => {
-            let ep = position.episode.unwrap();
+        (Some(FollowPosition { episode: Some(ep), .. }), Some(total)) => {
             format!("第{ep}{unit} / 共{total}{unit}")
         }
-        (Some(position), None) if position.episode.is_some() => {
-            let ep = position.episode.unwrap();
-            format!("第{ep}{unit}")
+        (Some(FollowPosition { episode: Some(ep), .. }), None) => format!("第{ep}{unit}"),
+        (Some(FollowPosition { elapsed: Some(elapsed), .. }), _) => {
+            format!("看到 {}", format_follow_elapsed(elapsed))
         }
-        (Some(position), _) if position.elapsed.is_some() => {
-            format!("看到 {}", format_follow_elapsed(position.elapsed.unwrap()))
-        }
-        (_, _) if item.progress_text.is_some() => item.progress_text.clone().unwrap_or_default(),
+        _ if item.progress_text.is_some() => item.progress_text.clone().unwrap_or_default(),
         (None, Some(total)) => format!("共{total}{unit}"),
         _ => String::new(),
     }
