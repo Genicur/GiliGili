@@ -37,6 +37,7 @@ on:
         required: false
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
@@ -61,16 +62,31 @@ jobs:
       - id: select
         shell: bash
         env:
+          EVENT_NAME: ${{ github.event_name }}
           SCOPE: ${{ inputs.scope || 'all' }}
           IN_LINUX: ${{ inputs.linux }}
           IN_MACOS: ${{ inputs.macos }}
           IN_MOBILE: ${{ inputs.mobile }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [[ -n "$IN_LINUX" ]]; then
             linux=$IN_LINUX
             macos=$IN_MACOS
             mobile=$IN_MOBILE
           else
+            if [[ "$EVENT_NAME" == schedule ]]; then
+              passed=$(gh run list --workflow full-tests.yml --branch main --commit "$GITHUB_SHA" --limit 5 \
+                --json conclusion --jq 'any(.[]; .conclusion == "success")')
+              if [[ "$passed" == true ]]; then
+                echo "Full tests already passed for $GITHUB_SHA."
+                {
+                  echo "linux=false"
+                  echo "macos=false"
+                  echo "mobile=false"
+                } >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            fi
             case "$SCOPE" in
               desktop) linux=true; macos=true; mobile=false ;;
               mobile) linux=false; macos=false; mobile=true ;;
@@ -182,7 +198,7 @@ jobs:
   linux-playback:
     needs: [plan, libmpv]
     if: >-
-      !cancelled() && needs.plan.outputs.linux == 'true' &&
+      !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.linux == 'true' &&
       (inputs.reuse_linux_libmpv || needs.libmpv.result == 'success')
     runs-on: ${{ needs.plan.outputs.linux_runner }}
     timeout-minutes: 60
