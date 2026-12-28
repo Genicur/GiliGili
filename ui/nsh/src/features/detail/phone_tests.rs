@@ -1617,7 +1617,11 @@ fn tablet_sidebar_shows_current_parts_and_expands_the_description() -> Result<()
     ui.press("id:detail-intro-toggle")?;
     ui.set_environment("reduce motion", |env| env.reduce_motion = true)?;
     ui.press("id:detail-intro-toggle")?;
-    assert_eq!(bounds(&ui, "id:detail-action-bar"), actions);
+    ui.wait_until("collapsed action bar", Duration::from_secs(2), |screen| {
+        screen
+            .layout("id:detail-action-bar")
+            .is_ok_and(|row| row.is_some_and(|row| row.bounds == actions))
+    })?;
     assert!(ui.screen().id("id:detail-inline-description").is_err());
     ui.press(second)?;
     ui.wait_until("selected part", Duration::from_secs(2), |s| {
