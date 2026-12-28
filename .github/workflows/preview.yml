@@ -44,7 +44,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
+          filter: blob:none
           persist-credentials: false
+      - name: Cache CI helper build
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: tools-ci
+          workspaces: tools/ci
+          cache-all-crates: 'true'
+          cache-bin: 'false'
+          save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       - id: plan
         env:
           RUSTUP_TOOLCHAIN: stable
@@ -152,7 +163,7 @@ jobs:
               --json conclusion | jq -r 'if length == 0 then "missing" else .[0].conclusion // "" end')
             case "$result" in
               success) break ;;
-              "") sleep 30 ;;
+              "") sleep 10 ;;
               missing)
                 previous_commit=$(git log -1 --first-parent --format=%H -- . ':(exclude,top,glob)*.md' ':!docs/**')
                 [[ "$previous_commit" != "$commit" ]]
@@ -204,7 +215,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
+          filter: blob:none
           persist-credentials: false
+      - name: Cache CI helper build
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: tools-ci
+          workspaces: tools/ci
+          cache-all-crates: 'true'
+          cache-bin: 'false'
+          save-if: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           pattern: '{giligili-build-*.json,giligili-*.AppImage,giligili-*.exe,giligili-*.dmg,giligili-android-*.apk,giligili-ios-*.app.zip,giligili-tvos-*.app.zip}'

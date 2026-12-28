@@ -76,6 +76,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Cache CI helper build
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: tools-ci
+          workspaces: tools/ci
+          cache-all-crates: 'true'
+          cache-bin: 'false'
+          save-if: false
       - id: resolve
         shell: bash
         env:

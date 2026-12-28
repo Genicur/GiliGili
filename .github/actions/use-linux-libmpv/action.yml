@@ -27,9 +27,13 @@ runs:
     - if: inputs.runtime == 'true' && runner.environment == 'github-hosted'
       shell: bash
       run: |
-        sudo apt-get install -y --no-install-recommends \
-          libasound2t64 libpulse0 libva-drm2 libva-x11-2 libvdpau1 libzimg2 liblcms2-2 \
+        packages=(
+          libasound2t64 libpulse0 libva-drm2 libva-x11-2 libvdpau1 libzimg2 liblcms2-2
           libxpresent1 libxss1 libxrandr2 libegl1 libgl1 libvulkan1 libfontconfig1 libharfbuzz0b libfribidi0
+        )
+        if ! dpkg -s "${packages[@]}" >/dev/null 2>&1; then
+          sudo apt-get install -y --no-install-recommends "${packages[@]}"
+        fi
     - if: inputs.runtime == 'true'
       shell: bash
       run: |

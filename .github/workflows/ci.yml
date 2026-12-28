@@ -50,6 +50,17 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+          filter: blob:none
+      - name: Cache CI helper build
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: tools-ci
+          workspaces: tools/ci
+          cache-all-crates: 'true'
+          cache-bin: 'false'
+          save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       - name: Check release draft visibility and asset validation
         run: bash .github/test-release
       - id: select
@@ -197,6 +208,26 @@ jobs:
       GILIGILI_TEST_STOCK_LIBMPV: '1'
     steps:
       - *checkout
+      - name: Start installing Linux dependencies
+        if: runner.environment == 'github-hosted'
+        shell: bash
+        run: |
+          (
+            set +e
+            update() {
+              sudo apt-get update -qq \
+                -o Acquire::Languages=none \
+                -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false \
+                -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false
+            }
+            { update || { sleep 5 && update; }; } &&
+              sudo apt-get install -y --no-install-recommends \
+                libgbm-dev libssl-dev pkg-config libfontconfig-dev libglib2.0-dev \
+                libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev libxpresent-dev \
+                libxrandr-dev libxss-dev libmpv2 pulseaudio pulseaudio-utils xauth xvfb
+            echo "$?" > "$RUNNER_TEMP/apt-status"
+          ) > "$RUNNER_TEMP/apt.log" 2>&1 < /dev/null &
+          echo "$!" > "$RUNNER_TEMP/apt-pid"
       - &install-rust
         name: Install Rust toolchain
         shell: bash
@@ -210,18 +241,24 @@ jobs:
           shared-key: desktop-ci
           cache-bin: 'false'
           save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
-      - name: Install Linux dependencies
+      - name: Wait for Linux dependencies
         if: runner.environment == 'github-hosted'
+        shell: bash
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends \
-            libgbm-dev libssl-dev pkg-config libfontconfig-dev libglib2.0-dev \
-            libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev libxpresent-dev \
-            libxrandr-dev libxss-dev libmpv2
-
-      - name: Install virtual display and audio dependencies
-        if: runner.environment == 'github-hosted'
-        run: sudo apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils xauth xvfb
+          pid=$(cat "$RUNNER_TEMP/apt-pid")
+          while [[ ! -f "$RUNNER_TEMP/apt-status" ]]; do
+            if ! kill -0 "$pid" 2>/dev/null; then
+              [[ -f "$RUNNER_TEMP/apt-status" ]] && break
+              cat "$RUNNER_TEMP/apt.log" >&2 || true
+              exit 1
+            fi
+            sleep 0.5
+          done
+          status=$(cat "$RUNNER_TEMP/apt-status")
+          if [[ "$status" != 0 ]]; then
+            cat "$RUNNER_TEMP/apt.log" >&2 || true
+            exit "$status"
+          fi
 
       - name: Test workspace
         run: xvfb-run -a bash scripts/desktop/linux/test-playback check

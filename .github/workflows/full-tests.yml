@@ -230,6 +230,30 @@ jobs:
     timeout-minutes: 60
     steps:
       - *checkout
+      - name: Start installing Linux playback dependencies
+        if: runner.environment == 'github-hosted'
+        shell: bash
+        run: |
+          (
+            set +e
+            update() {
+              sudo apt-get update -qq \
+                -o Acquire::Languages=none \
+                -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false \
+                -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false
+            }
+            { update || { sleep 5 && update; }; } &&
+              sudo apt-get install -y --no-install-recommends \
+                libgbm-dev libssl-dev pkg-config libfontconfig-dev libglib2.0-dev \
+                libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev libxpresent-dev \
+                libxrandr-dev libxss-dev libmpv2 \
+                libegl1 libgl1-mesa-dri mesa-vulkan-drivers fonts-dejavu-core fonts-noto-cjk \
+                ffmpeg imagemagick pulseaudio pulseaudio-utils xauth xvfb weston wayland-utils \
+                libasound2t64 libpulse0 libva-drm2 libva-x11-2 libvdpau1 libzimg2 liblcms2-2 \
+                libxpresent1 libxss1 libxrandr2 libgl1 libvulkan1 libfontconfig1 libharfbuzz0b libfribidi0
+            echo "$?" > "$RUNNER_TEMP/apt-status"
+          ) > "$RUNNER_TEMP/apt.log" 2>&1 < /dev/null &
+          echo "$!" > "$RUNNER_TEMP/apt-pid"
       - &install-rust
         name: Install Rust toolchain
         shell: bash
@@ -243,21 +267,24 @@ jobs:
           shared-key: desktop-ci
           cache-bin: 'false'
           save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
-      - name: Install Linux dependencies
+      - name: Wait for Linux playback dependencies
         if: runner.environment == 'github-hosted'
+        shell: bash
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends \
-            libgbm-dev libssl-dev pkg-config libfontconfig-dev libglib2.0-dev \
-            libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev libxpresent-dev \
-            libxrandr-dev libxss-dev libmpv2
-
-      - name: Install playback dependencies
-        if: runner.environment == 'github-hosted'
-        run: |
-          sudo apt-get install -y --no-install-recommends \
-            libegl1 libgl1-mesa-dri mesa-vulkan-drivers fonts-dejavu-core fonts-noto-cjk \
-            ffmpeg imagemagick pulseaudio pulseaudio-utils xauth xvfb weston wayland-utils
+          pid=$(cat "$RUNNER_TEMP/apt-pid")
+          while [[ ! -f "$RUNNER_TEMP/apt-status" ]]; do
+            if ! kill -0 "$pid" 2>/dev/null; then
+              [[ -f "$RUNNER_TEMP/apt-status" ]] && break
+              cat "$RUNNER_TEMP/apt.log" >&2 || true
+              exit 1
+            fi
+            sleep 0.5
+          done
+          status=$(cat "$RUNNER_TEMP/apt-status")
+          if [[ "$status" != 0 ]]; then
+            cat "$RUNNER_TEMP/apt.log" >&2 || true
+            exit "$status"
+          fi
 
       - uses: ./.github/actions/use-linux-libmpv
         id: runtime
