@@ -32,6 +32,8 @@ impl Browser {
         let route = self.route;
         let ctx = shell.ui_ctx;
         let in_chart = computed(move || route.with(chart));
+        let embedded_downloads = move || b.phone_downloads.get() && shell.offline;
+        let embedded_search = move || b.search.get() && !embedded_downloads();
         view()
             .flex_1()
             .child(
@@ -44,124 +46,146 @@ impl Browser {
                         move || dynamic(move || b.rail(false)),
                     ))
                     .child(
-                        view()
-                            .flex_1()
-                            .min_w_0()
-                            .flex_col()
-                            .pt(move || {
-                                px(if route.get() == Browse::Mine {
-                                    ctx.get().overscan_padding().top
-                                } else {
-                                    0.
-                                })
-                            })
-                            .child(when(
-                                move || route.get() != Browse::Mine && !in_chart.get(),
+                        when(embedded_downloads, move || {
+                            downloads::embedded_page(
+                                shell,
+                                b,
                                 move || {
-                                    when(
-                                        move || route.with(Tab::of).is_some(),
-                                        move || b.phone_header(false),
-                                    )
-                                    .otherwise(move || {
-                                        when(
-                                            move || route.with(social::phone_index).is_some(),
-                                            move || b.phone_header(true),
-                                        )
-                                        .otherwise(move || b.phone_subpage_bar())
-                                    })
+                                    b.detail.is_open()
+                                        || b.gallery.visible()
+                                        || b.sheet.get().is_some()
                                 },
-                            ))
-                            .child(when(in_chart, move || b.chart_header()))
-                            .child(when(
-                                move || {
-                                    route.with(|r| {
-                                        library::keyword(r).is_some()
-                                            && !library::favorites::active(ctx.get(), r)
-                                    })
-                                },
-                                move || {
-                                    when(b.history.editing, move || b.history.batch(b))
-                                        .otherwise(move || library::bar(b))
-                                },
-                            ))
-                            .child(when(
-                                move || route.with(|r| library::favorites::active(ctx.get(), r)),
-                                move || b.favorites.phone_bar(b),
-                            ))
-                            .child(when(
-                                move || {
-                                    route.with(library::watch_later)
-                                        && b.watch_later_batch.selecting.get()
-                                },
-                                move || b.watch_later_batch.phone_bar(b),
-                            ))
-                            .child(when(
-                                move || {
-                                    !in_chart.get()
-                                        && route.with(|r| channels::controls(r).is_some())
-                                },
-                                move || channels::bar(b),
-                            ))
-                            .child(when(
-                                move || {
-                                    route.with(|r| {
-                                        matches!(r, Browse::Channel(Channel::Following(_)))
-                                    })
-                                },
-                                move || b.sections.bar(b),
-                            ))
-                            .child(when(
-                                move || matches!(route.get(), Browse::Creator(_)),
-                                move || {
-                                    view()
-                                        .w_full()
-                                        .flex_none()
-                                        .pl(move || px(b.left_inset()))
-                                        .pr(move || px(ctx.get().overscan_padding().right))
-                                        .child(dynamic(move || {
-                                            if b.route.with(mine::space::own) {
-                                                b.space.header(b)
-                                            } else {
-                                                b.creator.view(b)
-                                            }
-                                        }))
-                                },
-                            ))
-                            .child(when(
-                                move || {
-                                    route.with(|r| {
-                                        matches!(r, Browse::Social(_)) && social::topic(r)
-                                    })
-                                },
-                                move || b.social.view(b),
-                            ))
-                            .child(b.refresh_failure())
-                            .child(when(
-                                move || route.with(social::timeline),
-                                move || b.following.strip(b, false),
-                            ))
-                            .child(
+                                b.detail,
+                                move || b.phone_downloads.set(false),
+                            )
+                        })
+                        .otherwise(move || {
+                            when(embedded_search, move || b.global_search()).otherwise(move || {
                                 view()
                                     .flex_1()
                                     .min_w_0()
-                                    .min_h_0()
-                                    .map(crate::kit::transition::changes(
-                                        ctx,
-                                        move || route.get(),
-                                        slide,
-                                    ))
-                                    .pl(move || {
-                                        if b.geometry.get().bottom || in_chart.get() {
-                                            px(ctx.get().overscan_padding().left)
+                                    .flex_col()
+                                    .pt(move || {
+                                        px(if route.get() == Browse::Mine {
+                                            ctx.get().overscan_padding().top
                                         } else {
-                                            px(0.)
-                                        }
+                                            0.
+                                        })
                                     })
-                                    .pr(move || px(ctx.get().overscan_padding().right))
-                                    .child(
-                                        when(move || route.get() == Browse::Mine, move || b.mine())
+                                    .child(when(
+                                        move || route.get() != Browse::Mine && !in_chart.get(),
+                                        move || {
+                                            when(
+                                                move || route.with(Tab::of).is_some(),
+                                                move || b.phone_header(false),
+                                            )
                                             .otherwise(move || {
-                                                swipe_from(shell, move |swipe, x| b.swipe(swipe, x))
+                                                when(
+                                                    move || route.with(social::phone_index).is_some(),
+                                                    move || b.phone_header(true),
+                                                )
+                                                .otherwise(move || b.phone_subpage_bar())
+                                            })
+                                        },
+                                    ))
+                                    .child(when(in_chart, move || b.chart_header()))
+                                    .child(when(
+                                        move || {
+                                            route.with(|r| {
+                                                library::keyword(r).is_some()
+                                                    && !library::favorites::active(ctx.get(), r)
+                                            })
+                                        },
+                                        move || {
+                                            when(b.history.editing, move || b.history.batch(b))
+                                                .otherwise(move || library::bar(b))
+                                        },
+                                    ))
+                                    .child(when(
+                                        move || {
+                                            route.with(|r| library::favorites::active(ctx.get(), r))
+                                        },
+                                        move || b.favorites.phone_bar(b),
+                                    ))
+                                    .child(when(
+                                        move || {
+                                            route.with(library::watch_later)
+                                                && b.watch_later_batch.selecting.get()
+                                        },
+                                        move || b.watch_later_batch.phone_bar(b),
+                                    ))
+                                    .child(when(
+                                        move || {
+                                            !in_chart.get()
+                                                && route.with(|r| channels::controls(r).is_some())
+                                        },
+                                        move || channels::bar(b),
+                                    ))
+                                    .child(when(
+                                        move || {
+                                            route.with(|r| {
+                                                matches!(r, Browse::Channel(Channel::Following(_)))
+                                            })
+                                        },
+                                        move || b.sections.bar(b),
+                                    ))
+                                    .child(when(
+                                        move || matches!(route.get(), Browse::Creator(_)),
+                                        move || {
+                                            view()
+                                                .w_full()
+                                                .flex_none()
+                                                .pl(move || px(b.left_inset()))
+                                                .pr(move || px(ctx.get().overscan_padding().right))
+                                                .child(dynamic(move || {
+                                                    if b.route.with(mine::space::own) {
+                                                        b.space.header(b)
+                                                    } else {
+                                                        b.creator.view(b)
+                                                    }
+                                                }))
+                                        },
+                                    ))
+                                    .child(when(
+                                        move || {
+                                            route.with(|r| {
+                                                matches!(r, Browse::Social(_)) && social::topic(r)
+                                            })
+                                        },
+                                        move || b.social.view(b),
+                                    ))
+                                    .child(b.refresh_failure())
+                                    .child(when(
+                                        move || route.with(social::timeline),
+                                        move || b.following.strip(b, false),
+                                    ))
+                                    .child(
+                                        view()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .min_h_0()
+                                            .map(crate::kit::transition::changes(
+                                                ctx,
+                                                move || route.get(),
+                                                slide,
+                                            ))
+                                            .pl(move || {
+                                                if b.geometry.get().bottom || in_chart.get() {
+                                                    px(ctx.get().overscan_padding().left)
+                                                } else {
+                                                    px(0.)
+                                                }
+                                            })
+                                            .pr(move || px(ctx.get().overscan_padding().right))
+                                            .child(
+                                                when(
+                                                    move || route.get() == Browse::Mine,
+                                                    move || b.mine(),
+                                                )
+                                                .otherwise(move || {
+                                                    swipe_from(shell, move |swipe, x| {
+                                                        b.swipe(swipe, x)
+                                                    })
                                                     .flex_1()
                                                     .min_w_0()
                                                     .min_h_0()
@@ -181,25 +205,28 @@ impl Browser {
                                                             b.grid(false, false)
                                                         }
                                                     }))
-                                            }),
-                                    ),
-                            )
-                            .pb(move || {
-                                if b.geometry.get().bottom
-                                    || route.with(|r| mine::space::account(r).is_some())
-                                {
-                                    px(0.)
-                                } else {
-                                    px(ctx.get().overscan_padding().bottom)
-                                }
+                                                }),
+                                            ),
+                                    )
+                                    .pb(move || {
+                                        if b.geometry.get().bottom
+                                            || route.with(|r| mine::space::account(r).is_some())
+                                        {
+                                            px(0.)
+                                        } else {
+                                            px(ctx.get().overscan_padding().bottom)
+                                        }
+                                    })
+                                    .child(b.detail.audio_strip(shell))
                             })
-                            .child(b.detail.audio_strip(shell)),
+                        }),
                     ),
             )
             .child(when(
                 move || {
                     b.geometry.get().bottom
-                        && !(route.with(|r| mine::space::account(r).is_some())
+                        && !((b.search.get()
+                            || route.with(|r| mine::space::account(r).is_some()))
                             && keyboard_height().0 > 0.)
                 },
                 move || dynamic(move || b.rail(true)),
@@ -397,7 +424,17 @@ impl Browser {
                             .flex_row()
                             .h(move || px(ctx.get().top_bar_height()))
                             .items_center()
-                            .child(self.tool_icon(BACK_TOOL, BACK, "返回", "browse-back"))
+                            .pl(move || {
+                                px(if self.phone_library_root() {
+                                    tokens::space::SM
+                                } else {
+                                    0.
+                                })
+                            })
+                            .child(when(
+                                move || !self.phone_library_root(),
+                                move || self.tool_icon(BACK_TOOL, BACK, "返回", "browse-back"),
+                            ))
                             .child(self.page_title())
                             .child(self.history.phone_tools(self))
                             .child(
@@ -500,7 +537,17 @@ impl Browser {
             .h(move || px(ctx.get().top_bar_height()))
             .items_center()
             .gap(px(4.))
-            .child(self.tool_icon(BACK_TOOL, BACK, "返回", "browse-back"))
+            .pl(move || {
+                px(if self.phone_library_root() {
+                    tokens::space::SM
+                } else {
+                    0.
+                })
+            })
+            .child(when(
+                move || !self.phone_library_root(),
+                move || self.tool_icon(BACK_TOOL, BACK, "返回", "browse-back"),
+            ))
             .child(trigger)
             .child(when(searchable, move || {
                 self.tool_icon(SEARCH_TOOL, SEARCH, "搜索收藏夹", "favorites-search")

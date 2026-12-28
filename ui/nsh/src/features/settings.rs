@@ -868,12 +868,14 @@ impl Editor {
             | Setting::SponsorUserId
             | Setting::SponsorRegenerateUserId
             | Setting::Community(_)
-            | Setting::Order(_)
-            | Setting::Width(_)
             | Setting::Density
             | Setting::FoldLines
             | Setting::ThemeMode
             | Setting::WebUpload => !self.shell.tv,
+
+            Setting::Order(navigation::Group::PhoneBar) => self.shell.family == UiFamily::Phone,
+            Setting::Order(navigation::Group::Tabs | navigation::Group::Rail)
+            | Setting::Width(_) => self.shell.policy_untracked().is_tablet(),
 
             Setting::MineStart | Setting::DynamicsStart => {
                 self.shell.policy_untracked().is_tablet() && self.shell.secure_storage
@@ -1510,9 +1512,6 @@ impl Editor {
                 return;
             }
             Setting::FavoriteFolder => return self.open_folders(),
-            Setting::More(Detail::Navigation) if self.shell.family == UiFamily::Phone => {
-                return self.open_navigation();
-            }
             Setting::More(Detail::Badges) if self.shell.policy_untracked().is_tablet() => return,
             Setting::More(detail) => return self.select(Category::Detail(detail)),
             Setting::Order(group) => return self.open_order(group),

@@ -188,6 +188,7 @@ impl Detail {
                         Navigation,
                         Order(navigation::Group::Tabs),
                         Order(navigation::Group::Rail),
+                        Order(navigation::Group::PhoneBar),
                     ],
                 ),
                 (

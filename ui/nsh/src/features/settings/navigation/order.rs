@@ -22,6 +22,7 @@ impl Editor {
             (true, _) => "左右键移位，确认键切换显示",
             (false, Group::Tabs) => "至少保留一个栏目",
             (false, Group::Rail) => "首页固定在顶部，设置和我的固定在底部",
+            (false, Group::PhoneBar) => "首页固定在最左，我的固定在最右，共 3–5 项",
         };
 
         let header = view()
@@ -124,7 +125,7 @@ impl Editor {
     fn order_entry(self, group: Group, index: usize, entry: Entry, button: View) -> View {
         let ctx = self.shell.ui_ctx;
         let visible = entry.visible;
-        let name = entry.item.label();
+        let name = entry.item.label(group);
         let detail = entry.detail();
         let id = entry.item.id();
         let enabled = move || entry.can_toggle && !self.busy.get();

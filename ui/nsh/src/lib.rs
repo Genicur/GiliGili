@@ -332,6 +332,14 @@ impl Shell {
         }
     }
 
+    fn supports_phone(self, item: Primary) -> bool {
+        match item {
+            Primary::Downloads => self.offline,
+            Primary::WatchLater | Primary::Favorites => self.secure_storage,
+            _ => true,
+        }
+    }
+
     fn picture_in_picture(self, denied: impl FnOnce() + 'static) {
         if !self.pip || self.in_pip.get_untracked() {
             return;
