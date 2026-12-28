@@ -1,6 +1,6 @@
 use mobile_client::preferences::{Preferences, appearance::AppearanceMode};
 use nsh_core::prelude::*;
-use ui_model::design::theme::{AccentChoice, DarkTheme, LightTheme, Palette, shade};
+use ui_model::design::theme::{AccentChoice, DarkTheme, LightTheme, Palette, shade, wallpaper};
 
 use ui_nsh_widgets::tokens::{UiPalette, provide_palette};
 
@@ -11,6 +11,14 @@ pub(crate) fn tv_font_tier(scale: Option<u16>) -> usize {
         Some(v) if v >= 120 => 2,
         Some(v) if v >= 108 => 1,
         _ => 0,
+    }
+}
+
+pub(crate) fn dark_for(mode: AppearanceMode) -> bool {
+    match mode {
+        AppearanceMode::System => dark(),
+        AppearanceMode::Light => false,
+        AppearanceMode::Dark => true,
     }
 }
 
@@ -53,11 +61,7 @@ pub(crate) fn install(preferences: Signal<Preferences>, tv: bool) {
             );
         }
         let (mode, light, night, accent, seed) = palette.get();
-        let dark = match mode {
-            AppearanceMode::System => dark(),
-            AppearanceMode::Light => false,
-            AppearanceMode::Dark => true,
-        };
+        let dark = dark_for(mode);
         match seed {
             Some(seed) => Palette::generated(seed, dark),
             None => Palette::new(light, night, accent, dark),
@@ -66,7 +70,10 @@ pub(crate) fn install(preferences: Signal<Preferences>, tv: bool) {
     provide_palette(computed(move || {
         let mut palette = widget_palette(colors.get());
         if !tv && let Some(effect) = super::local::backdrop() {
-            let surface_alpha = f32::from(effect.surface) / 100.;
+            let surface_alpha = f32::from(wallpaper::interface_opacity(
+                effect.surface,
+                palette.is_dark,
+            )) / 100.;
             palette.surface = palette.surface.opacity(surface_alpha);
             palette.chrome = palette.chrome.opacity(f32::from(effect.chrome) / 100.);
             palette.segment_trough = palette.ink.opacity(0.15 * surface_alpha);

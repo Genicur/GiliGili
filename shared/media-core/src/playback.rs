@@ -541,6 +541,17 @@ pub fn normalize_rates(rates: &mut Vec<u16>) {
     rates.dedup();
 }
 
+pub fn parse_rate(value: &str) -> Result<u16, &'static str> {
+    value
+        .trim()
+        .trim_end_matches(['x', 'X', '×'])
+        .parse::<f64>()
+        .ok()
+        .filter(|v| (0.25..=4.).contains(v))
+        .map(|v| (v * 100.).round() as u16)
+        .ok_or("请输入 0.25 到 4 之间的倍速")
+}
+
 pub fn parse_rates(value: &str) -> Result<Vec<u16>, &'static str> {
     if value.trim().is_empty() {
         return Ok(DEFAULT_RATES.to_vec());
@@ -550,15 +561,7 @@ pub fn parse_rates(value: &str) -> Result<Vec<u16>, &'static str> {
         .split(|c: char| c.is_whitespace() || matches!(c, ',' | '，' | '、'))
         .filter(|v| !v.is_empty())
     {
-        let Some(rate) = token
-            .trim_end_matches(['x', 'X', '×'])
-            .parse::<f64>()
-            .ok()
-            .filter(|v| (0.25..=4.).contains(v))
-        else {
-            return Err("请输入 0.25 到 4 之间的倍速");
-        };
-        rates.push((rate * 100.).round() as u16);
+        rates.push(parse_rate(token)?);
     }
     normalize_rates(&mut rates);
     if rates.len() < 2 {

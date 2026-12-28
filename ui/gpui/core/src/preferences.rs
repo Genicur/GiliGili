@@ -5,6 +5,7 @@ pub mod media;
 pub use ui_model::messages::{badge as message_badge, badge::MessagePrefs};
 
 use std::{collections::BTreeMap, path::PathBuf};
+use ui_model::design::theme::wallpaper;
 
 use app_core::{NetworkPrefs, updates::UpdateChannel};
 use app_core::backup::{BackupSettings, WebDavPrefs};
@@ -657,19 +658,19 @@ impl Default for WallpaperAdjustments {
             follow_colors: false,
             light_colors: None,
             dark_colors: None,
-            blur: 24,
-            mask: 65,
+            blur: wallpaper::DEFAULT_BLUR,
+            mask: wallpaper::DEFAULT_MASK,
             interface_opacity: None,
-            chrome_opacity: 20,
+            chrome_opacity: wallpaper::DEFAULT_CHROME_OPACITY,
             chrome_divider: false,
         }
     }
 }
 
 impl WallpaperAdjustments {
-    pub const BLUR: std::ops::RangeInclusive<u8> = 0..=60;
-    pub const MASK: std::ops::RangeInclusive<u8> = 0..=90;
-    pub const OPACITY: std::ops::RangeInclusive<u8> = 0..=100;
+    pub const BLUR: std::ops::RangeInclusive<u8> = wallpaper::BLUR;
+    pub const MASK: std::ops::RangeInclusive<u8> = wallpaper::MASK;
+    pub const OPACITY: std::ops::RangeInclusive<u8> = wallpaper::OPACITY;
 
     pub fn colors(self, mode: ThemeMode) -> ThemeColors {
         match mode {
@@ -688,9 +689,7 @@ impl WallpaperAdjustments {
     }
 
     pub fn interface_opacity(self, dark: bool) -> u8 {
-        self.normalized()
-            .interface_opacity
-            .unwrap_or(if dark { 25 } else { 30 })
+        wallpaper::interface_opacity(self.interface_opacity, dark)
     }
 
     pub fn normalized(self) -> Self {

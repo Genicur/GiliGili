@@ -369,12 +369,8 @@ impl Editor {
         });
     }
 
-    pub(super) fn open_project(self, setting: Setting) {
-        let url = if setting == Setting::Feedback {
-            format!("{}/issues", app_core::REPOSITORY_URL)
-        } else {
-            app_core::REPOSITORY_URL.into()
-        };
+    pub(super) fn open_feedback(self) {
+        let url = format!("{}/issues", app_core::REPOSITORY_URL);
         spawn(async move {
             if !open_url(url).await {
                 self.message.set("无法打开浏览器".into());

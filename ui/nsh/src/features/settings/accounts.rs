@@ -459,18 +459,14 @@ impl Editor {
         self.message.set(String::new());
         let client = self.shell.client.get();
         let epoch = self.shell.identity_epoch.get_untracked();
-        let owner = Owner::current();
-        spawn(async move {
+        spawn_in(self.save.owner, async move {
             let result = client
                 .write(move |app| history::set_cloud_paused(app, uid, paused))
                 .await;
-            if !owner.is_live() {
-                return;
-            }
-            self.accounts.cloud_history_busy.set(false);
             if self.shell.identity_epoch.get_untracked() != epoch {
                 return;
             }
+            self.accounts.cloud_history_busy.set(false);
             match result {
                 Ok(next) => {
                     self.accounts.cloud_history.set(Some(Ok((uid, next))));
@@ -575,7 +571,7 @@ impl Editor {
             }
             AccountAction::CopyUid => {
                 let uid = account.mid.to_string();
-                spawn(async move {
+                spawn_in(self.save.owner, async move {
                     let ok = host_call("giligili.copy", Value::String(uid)).await.is_ok();
                     self.message.set(
                         if ok {
@@ -611,7 +607,6 @@ impl Editor {
         self.busy.set(true);
         self.message.set("正在保存账号选择…".into());
         let client = self.shell.client.get();
-        let owner = Owner::current();
         Owner::detached().run(|| {
             spawn(async move {
                 let result = client
@@ -624,8 +619,7 @@ impl Editor {
                 if let Some(epoch) = self.shell.identity_epoch.try_get() {
                     self.shell.identity_epoch.try_set(epoch.wrapping_add(1));
                 }
-                if owner.is_live() {
-                    self.busy.set(false);
+                if self.busy.try_set(false) {
                     self.message.set(match result {
                         Ok(()) => "账号选择已保存".into(),
                         Err(e) => format_settings_error(e),
@@ -682,7 +676,6 @@ impl Editor {
         let mid = account.mid;
         let name = account.name.clone();
         let client = self.shell.client.get();
-        let owner = Owner::current();
         Owner::detached().run(|| {
             spawn(async move {
                 let result = if logout_cloud {
@@ -701,8 +694,7 @@ impl Editor {
                 if let Some(epoch) = self.shell.identity_epoch.try_get() {
                     self.shell.identity_epoch.try_set(epoch.wrapping_add(1));
                 }
-                if owner.is_live() {
-                    self.busy.set(false);
+                if self.busy.try_set(false) {
                     match result {
                         Ok(true) => self.message.set(if logout_cloud {
                             format!("已退出并移除 {name}")
@@ -1277,8 +1269,8 @@ impl Editor {
             control_row(
                 ctx,
                 None,
-                "同步本机观看记录",
-                None,
+                Setting::WatchSync.title(),
+                self.setting_help(Setting::WatchSync, ctx.get().input).1,
                 watch_sync_trailing,
                 move || self.focused(FocusArea::Item(Setting::WatchSync)),
                 false,

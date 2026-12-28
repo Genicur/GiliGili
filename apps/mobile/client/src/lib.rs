@@ -229,10 +229,10 @@ impl Client {
                 ..Preferences::default()
             }
         });
-        let prefs = &preferences.network;
+        let prefs = preferences.network.requests();
         let cache = Cache::open_or_memory(prefs.cache_max_bytes);
         let app = Application::new(
-            adapter::connect(prefs, cache, adapter::MediaBudget::Compact),
+            adapter::connect(&prefs, cache, adapter::MediaBudget::Compact),
             storage::Repositories,
             MobileWebDav,
             LocalFiles,

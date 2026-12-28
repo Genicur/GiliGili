@@ -10,15 +10,15 @@ struct Hit {
     setting: Setting,
 }
 
-fn hit_title(setting: Setting, tablet: bool) -> &'static str {
+fn hit_title(hit: Hit, tablet: bool) -> &'static str {
     if tablet {
-        match setting {
-            Setting::Remember => return "启动时开启无痕模式",
+        match hit.setting {
+            Setting::Remember if hit.page == Category::Accounts => return "启动时开启无痕模式",
             Setting::Space(mobile_client::creator::Section::Privacy) => return "个人空间隐私",
             _ => {}
         }
     }
-    setting.title()
+    hit.setting.title()
 }
 
 impl Hit {
@@ -33,6 +33,9 @@ impl Hit {
 
     fn matches(self, query: &str, input: InputMode, keyboard_navigation: bool, tv: bool) -> bool {
         let aliases = match self.setting {
+            Setting::More(Detail::Interaction) => "音量 音画同步",
+            Setting::More(Detail::Motion) => "滚动速度 时长 轨道",
+            Setting::More(Detail::WebDav) => "云备份 备份与恢复",
             Setting::More(Detail::Navigation) => "启动页 首页 导航栏 底部栏 侧栏宽度",
             Setting::More(Detail::Sponsor) => "社区 片段 空降助手 赞助 推广 跳过 标记",
             Setting::SponsorEnabled => "社区 片段 空降助手 SponsorBlock 赞助 推广 跳过 标记 WebDAV",
@@ -50,9 +53,9 @@ impl Hit {
                 "运行日志 错误日志 诊断 排查 查看 复制 清理"
             }
             Setting::ClearAllData => "清除全部数据 重置全部 清空 账号 历史 偏好 壁纸 字体 离线下载",
-            Setting::Feedback | Setting::Repository => "GitHub 项目主页 仓库 问题反馈",
+            Setting::Feedback => "GitHub 问题反馈",
             Setting::Proxy => "SOCKS5 SOCKS5H HTTP 直连",
-            Setting::More(Detail::Cdn) => "播放线路 CDN 网络 速度 节点 延迟 速率",
+            Setting::CdnStart => "播放线路 CDN 网络 速度 节点 延迟 速率",
             Setting::CacheUsage => "缓存用量 占用 大小 空间",
             Setting::OfflineMedia => "离线缓存 占用 大小 空间 下载管理 清空播放进度",
             Setting::ClearOfflineFiles => "离线缓存 残留 清理 本地文件 空间",
@@ -71,10 +74,13 @@ impl Hit {
             | Setting::Filter(mobile_client::preferences::feed::TextField::Rule(
                 app_core::feed::preferences::FilterField::OwnerPattern,
             )) => "用户名 作者 UP主 UP 主 正则 关键词 屏蔽 过滤",
-            Setting::Quality => "分辨率 HDR 4K 8K 杜比",
+            Setting::More(Detail::Engine) => "播放缓冲 网络缓冲 播放引擎 解码设置",
+            Setting::More(Detail::Decoding) => "播放引擎 解码设置",
+            Setting::LiveQualityChoice => "直播清晰度",
+            Setting::Quality => "默认清晰度 分辨率 HDR 4K 8K 杜比",
             Setting::CellularQuality => "移动网络 蜂窝 流量 4G 5G 清晰度 分辨率",
             Setting::AudioQualityChoice => "Hi-Res 杜比 声音 比特率 kbps",
-            Setting::PreferredCodec => "解码 HEVC AVC AV1 H264 H265",
+            Setting::PreferredCodec => "首选视频编码 解码 HEVC AVC AV1 H264 H265",
             Setting::HardwareDecode => "硬解 软解 兼容硬解 解码方式 GPU CPU 硬件加速",
             Setting::SuperResolution => "超分 Anime4K 番剧 通用增强 画质 FSRCNNX ArtCNN",
             Setting::CheckVisibility => "评论 回复 发布后防吞检测",
@@ -85,6 +91,7 @@ impl Hit {
             Setting::DragCaptions => "拖拽字幕 字幕位置",
             Setting::ProgressStyle => "底部进度条 细线 隐藏",
             Setting::EnterFullscreen => "默认全屏 自动全屏",
+            Setting::Comment(Control::Convert) => "固定转滚动 固定弹幕 顶部弹幕 底部弹幕",
             Setting::Comment(Control::Duration) => "滚动弹幕时长 倍速 秒",
             Setting::VodDuration | Setting::LiveDuration => "预读时间 网络卡顿",
             Setting::VodSize | Setting::LiveSize => "缓冲区 内存",
@@ -94,7 +101,9 @@ impl Hit {
             Setting::SystemControls => "锁屏标题 通知 控制中心 耳机 媒体键",
             Setting::PrivateTitle => "隐藏播放信息 标题 隐私",
             Setting::TrackButtons => "耳机 上一首 下一首 快进 快退 切换选集",
-            Setting::Visual(Visual::Wallpaper) => "图片 背景模糊 遮罩 面板不透明度 导航栏不透明度",
+            Setting::Visual(Visual::Wallpaper) => {
+                "图片 背景模糊 遮罩浓度 界面不透明度 面板不透明度 导航栏不透明度"
+            }
             Setting::Visual(Visual::Colors) => {
                 "跟随壁纸 配色来源 自动取色 预设主题 强调色 自定义主色 随机"
             }
@@ -174,7 +183,7 @@ impl Editor {
             }
             for &(group, settings) in page.groups(ctx.experience) {
                 for &setting in settings {
-                    if !matches!(setting, Setting::Message(_)) && !self.available(setting) {
+                    if !matches!(setting, Setting::Message(_)) && !self.available(page, setting) {
                         continue;
                     }
                     if ctx.is_tablet()
@@ -214,7 +223,7 @@ impl Editor {
         }
         if !q.is_empty() {
             let tablet = ctx.is_tablet();
-            hits.sort_by_key(|h| !hit_title(h.setting, tablet).to_lowercase().contains(&q));
+            hits.sort_by_key(|h| !hit_title(*h, tablet).to_lowercase().contains(&q));
         }
         self.search.query.set(term.to_owned());
         self.search.results.set(hits);
@@ -250,6 +259,9 @@ impl Editor {
         self.close_search();
         if matches!(hit.setting,Setting::Visual(item) if item.effect()) {
             self.effects.set(true);
+        }
+        if hit.setting.precise_caption() {
+            self.typography.set(true);
         }
         self.select(hit.page);
         self.focus_item(hit.setting);
@@ -328,7 +340,7 @@ impl Editor {
             option_row(
                 ctx,
                 None,
-                move || item().map_or("", |v| hit_title(v.setting, ctx.get().is_tablet())),
+                move || item().map_or("", |v| hit_title(v, ctx.get().is_tablet())),
                 move || item().map_or_else(String::new, Hit::location),
                 move || search.selected.get() == Some(at.index()),
                 || false,

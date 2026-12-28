@@ -1,17 +1,7 @@
+use crate::preferences::Network;
 use std::{fs, path::Path};
 
-use app_core::{Application, NetworkPrefs, RequestError, accounts::Identity};
-
-pub const DEFAULT_CACHE_LIMIT: u64 = 64 << 20;
-pub const CACHE_LIMITS: [u64; 7] = [
-    0,
-    32 << 20,
-    DEFAULT_CACHE_LIMIT,
-    128 << 20,
-    256 << 20,
-    512 << 20,
-    NetworkPrefs::MAX_CACHE_BYTES,
-];
+use app_core::{Application, RequestError, accounts::Identity};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CacheUsage {
@@ -211,12 +201,9 @@ pub fn sanitize_log_detail(raw: &str) -> String {
     storage::error_log::sanitize_detail(raw)
 }
 
-pub(crate) fn apply(app: &Application, previous: &NetworkPrefs, next: &NetworkPrefs) {
+pub(crate) fn apply(app: &Application, previous: &Network, next: &Network) {
     if previous != next {
-        app.set_network(next);
-        if previous.cache_max_bytes != next.cache_max_bytes {
-            app.catalog().set_cache_max_bytes(next.cache_max_bytes);
-        }
+        app.set_network(&next.requests());
     }
 }
 

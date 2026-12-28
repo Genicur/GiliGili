@@ -103,15 +103,9 @@ impl Editor {
         let ctx = self.shell.ui_ctx;
         let rows = move || {
             self.shell.preferences.with(|p| {
-                let net = format!(
-                    "{} · HTTP/2 {} · 重试 {} 次",
-                    network::proxy_name(&p.network.proxy),
-                    if p.network.http2 { "开" } else { "关" },
-                    p.network.retry_count
-                );
                 let danmaku_rules = format!("{} 条", p.danmaku.rules().len());
                 [
-                    ("网络请求", net),
+                    ("代理设置", Setting::Proxy.value(p)),
                     ("视频过滤", Detail::Video.summary(p)),
                     ("评论屏蔽", Detail::Comments.summary(p)),
                     ("弹幕屏蔽", danmaku_rules),
@@ -158,7 +152,7 @@ impl Editor {
             ),
             Confirm::Cache => (
                 "settings-confirm-cache",
-                "清理请求与页面缓存？",
+                "清理资源与页面缓存？",
                 if self.shell.offline {
                     "保留离线下载、账号、观看记录和设置。"
                 } else {
@@ -203,16 +197,16 @@ impl Editor {
             Confirm::Upload => (
                 "settings-confirm-upload",
                 "上传到 WebDAV？",
-                "将覆盖目录中的 giligili-mobile-settings.json。文件包含外观、导航、播放、空降助手、过滤和网络请求规则，不含账号或历史。",
+                "将覆盖目录中的 giligili-mobile-settings.json。文件包含外观、导航、播放、空降助手、过滤和代理设置，不含账号或历史。",
                 "上传",
             ),
             Confirm::Restore => (
                 "settings-confirm-restore",
                 "应用备份中的设置？",
                 if self.shell.tv {
-                    "将同步播放、过滤规则、空降助手与网络请求配置；外观保持电视默认深色。保留本机账号、缓存上限和记录偏好。"
+                    "将同步播放、过滤规则、空降助手与代理设置；外观保持电视默认深色。保留本机账号和记录偏好。"
                 } else {
-                    "将替换外观、导航、播放、空降助手、过滤和网络请求规则。保留本机账号、缓存上限、记录与同步偏好和下载。"
+                    "将替换外观、导航、播放、空降助手、过滤和代理设置。保留本机账号、记录与同步偏好和下载。"
                 },
                 "恢复",
             ),
@@ -304,6 +298,8 @@ impl Editor {
                         .identity_epoch
                         .update(|epoch| *epoch = epoch.wrapping_add(1));
                     diagnostics.clear_state();
+                    self.network
+                        .enter(self.shell, self.category.get_untracked());
                     let notice = match host {
                         Some(Ok(Value::Bool(false))) => {
                             mobile_client::maintenance::record_error(

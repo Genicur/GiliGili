@@ -69,3 +69,16 @@ fn private_files_survive_failed_replacement_and_are_excluded_from_backups() -> i
     assert!(client.preferences().visuals.wallpaper().is_none());
     Ok(())
 }
+
+#[test]
+fn wallpaper_preserves_existing_overrides_and_clamps_the_old_mask_limit() {
+    let prefs: Preferences = serde_json::from_str(
+        r#"{"appearance":{"backdrop":{"blur":8,"mask":95,"surface":85,"chrome":90}}}"#,
+    )
+    .unwrap();
+    let effect = prefs.normalized().appearance.backdrop;
+    assert_eq!(effect.blur, 8);
+    assert_eq!(effect.mask, 90);
+    assert_eq!(effect.surface, Some(85));
+    assert_eq!(effect.chrome, 90);
+}

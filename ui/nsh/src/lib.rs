@@ -172,6 +172,10 @@ struct Shell {
     preferences: Signal<mobile_client::preferences::Preferences>,
 }
 
+fn spawn_in(owner: Owner, job: impl Future<Output = ()> + 'static) {
+    owner.run(|| spawn(job));
+}
+
 #[derive(Clone, Copy)]
 struct Task {
     owner: Owner,
