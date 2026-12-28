@@ -50,6 +50,8 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Check release draft visibility and asset validation
+        run: bash .github/test-release
       - id: select
         env:
           RUSTUP_TOOLCHAIN: stable
@@ -101,17 +103,17 @@ jobs:
         shell: bash
         run: |
           if [[ "$RUNNER_ENVIRONMENT" == "github-hosted" ]]; then
-            echo "GILIGILI_CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}" >> "$GITHUB_ENV"
-            echo "GILIGILI_MOBILE_TARGET_DIR=$PWD/outputs/mobile/build/target" >> "$GITHUB_ENV"
-            echo "GILIGILI_NSH_SOURCE=$RUNNER_TEMP/nsh" >> "$GITHUB_ENV"
+            echo "GILIGILI_CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}"
+            echo "GILIGILI_MOBILE_TARGET_DIR=$PWD/outputs/mobile/build/target"
+            echo "GILIGILI_NSH_SOURCE=$RUNNER_TEMP/nsh"
           else
             cache_root="$(dirname "$RUNNER_TEMP")/giligili-ci-cache/mobile"
             mkdir -p "$cache_root"
-            echo "GILIGILI_TOOLCHAINS_DIR=${GILIGILI_TOOLCHAINS_DIR:-$cache_root/toolchains}" >> "$GITHUB_ENV"
-            echo "GILIGILI_CARGO_HOME=${GILIGILI_CARGO_HOME:-$cache_root/cargo}" >> "$GITHUB_ENV"
-            echo "GILIGILI_NSH_SOURCE=${GILIGILI_NSH_SOURCE:-$cache_root/nsh}" >> "$GITHUB_ENV"
-            echo "GILIGILI_MOBILE_TARGET_DIR=${GILIGILI_MOBILE_TARGET_DIR:-$cache_root/target}" >> "$GITHUB_ENV"
-          fi
+            echo "GILIGILI_TOOLCHAINS_DIR=${GILIGILI_TOOLCHAINS_DIR:-$cache_root/toolchains}"
+            echo "GILIGILI_CARGO_HOME=${GILIGILI_CARGO_HOME:-$cache_root/cargo}"
+            echo "GILIGILI_NSH_SOURCE=${GILIGILI_NSH_SOURCE:-$cache_root/nsh}"
+            echo "GILIGILI_MOBILE_TARGET_DIR=${GILIGILI_MOBILE_TARGET_DIR:-$cache_root/target}"
+          fi >> "$GITHUB_ENV"
 
       - name: Cache mobile Rust toolchain
         if: runner.environment == 'github-hosted'

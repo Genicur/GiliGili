@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cd "$work"
+export GITHUB_REPOSITORY=test/preview
+export tag=v0.2.0-preview.2 sha=1234567
+printf 'package' > installer
+digest=$(sha256sum installer)
+export digest="sha256:${digest%% *}"
+
+gh() {
+  case "$*" in
+    'api repos/test/preview/releases/latest --jq .tag_name') echo v0.1.25 ;;
+    'api repos/test/preview/git/matching-refs/tags/v0.2.0-preview.') echo '[]' ;;
+    'api --paginate --slurp repos/test/preview/releases?per_page=100')
+      if [[ -e visible ]]; then
+        jq -cn --arg tag "$tag" --arg sha "$target" '[[{id:1,tag_name:$tag,target_commitish:$sha,prerelease:true,draft:true,assets:[]}]]'
+      else
+        if [[ -e created ]]; then touch visible; fi
+        echo '[[]]'
+      fi ;;
+    'release create '*) (set -C; : > created) ;;
+    'release upload '*) touch uploaded ;;
+    'api repos/test/preview/releases/1')
+      test -f uploaded
+      jq -cn --arg tag "$tag" --arg sha "$target" --arg hash "$asset_digest" \
+        '{tag_name:$tag,target_commitish:$sha,prerelease:true,draft:true,assets:[{name:"installer",state:"uploaded",size:7,digest:$hash}]}' ;;
+    'api --method PATCH repos/test/preview/releases/1 '*)
+      touch published
+      jq -cn --arg tag "$tag" '{tag_name:$tag,prerelease:true,draft:false,html_url:"mock"}' ;;
+    *) echo "Unexpected gh command: $*" >&2; return 1 ;;
+  esac
+}
+sleep() { :; }
+export -f gh sleep
+publish() {
+  bash "$root/.github/publish-release" "$tag" "$sha" v0.1.25 notes installer
+}
+target=$sha asset_digest=$digest
+export target asset_digest
+publish
+test -f published
+rm published uploaded
+target=wrong
+if publish || [[ -e uploaded || -e published ]]; then exit 1; fi
+target=$sha asset_digest=invalid
+if publish 2>error || [[ -e published ]]; then exit 1; fi
+grep -q 'SHA-256 digests differ' error
