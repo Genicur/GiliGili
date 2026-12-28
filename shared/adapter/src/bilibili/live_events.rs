@@ -1,8 +1,9 @@
 use std::{
-    collections::HashSet,
+    collections::{HashSet, VecDeque},
     io::Read,
     num::NonZeroU64,
     str::FromStr,
+    sync::Mutex,
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -46,6 +47,7 @@ const SOCKET_TIMEOUT: Duration = Duration::from_secs(8);
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(30);
 const MIN_RETRY_DELAY: Duration = Duration::from_secs(2);
 const MAX_RETRY_DELAY: Duration = Duration::from_secs(30);
+const SEEN_DANMAKU_IDS: usize = 256;
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 impl LiveEvents for Api {
@@ -80,6 +82,7 @@ impl LiveEvents for Api {
             cookie,
             sender: sender.clone(),
             reads: ReadScope::default(),
+            seen_ids: Mutex::new(VecDeque::with_capacity(SEEN_DANMAKU_IDS)),
         };
         let started = thread::Builder::new()
             .name("bilibili-live-events".into())
@@ -116,9 +119,27 @@ struct EventStream {
     cookie: Option<HeaderValue>,
     sender: Sender<Events>,
     reads: ReadScope,
+    seen_ids: Mutex<VecDeque<String>>,
 }
 
 impl EventStream {
+    fn accept_danmaku(&self, id: Option<&str>) -> bool {
+        let Some(id) = id.filter(|id| !id.is_empty()) else {
+            return true;
+        };
+        let Ok(mut seen) = self.seen_ids.lock() else {
+            return true;
+        };
+        if seen.iter().any(|existing| existing == id) {
+            return false;
+        }
+        if seen.len() == SEEN_DANMAKU_IDS {
+            seen.pop_front();
+        }
+        seen.push_back(id.to_owned());
+        true
+    }
+
     async fn load_history(&self) {
         let api = self.api.clone();
         let room = self.room.to_string();
@@ -141,6 +162,9 @@ impl EventStream {
             let Some(message) = history_danmaku(&raw) else {
                 continue;
             };
+            if !self.accept_danmaku(message.id.as_deref()) {
+                continue;
+            }
             if self
                 .sender
                 .send(Ok(LiveEvent::Danmaku(Box::new(message))))
@@ -313,8 +337,10 @@ impl EventStream {
         for signal in signals(bytes) {
             match signal {
                 Signal::Heartbeat | Signal::Notification(LiveEvent::Connected) => heartbeat = true,
-                Signal::Notification(event @ LiveEvent::Danmaku(_)) => {
-                    let _ = self.sender.try_send(Ok(event));
+                Signal::Notification(LiveEvent::Danmaku(message)) => {
+                    if self.accept_danmaku(message.id.as_deref()) {
+                        let _ = self.sender.try_send(Ok(LiveEvent::Danmaku(message)));
+                    }
                 }
                 Signal::Notification(event @ LiveEvent::SuperChat(_)) => {
                     if self.sender.send(Ok(event)).await.is_err() {
