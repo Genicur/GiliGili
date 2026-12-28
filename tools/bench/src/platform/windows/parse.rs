@@ -95,7 +95,7 @@ pub fn normalize_windows_path(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{metrics::ProcessIdentity, platform::descendants};
+    use crate::{core::metrics::ProcessIdentity, platform::descendants};
     use std::collections::{HashMap, HashSet};
 
     #[test]

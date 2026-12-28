@@ -11,9 +11,10 @@ pub type Jobs = BTreeSet<&'static str>;
 pub type PreviewPlatforms = BTreeSet<Platform>;
 pub const DESKTOP: [&str; 3] = ["linux", "macos", "windows"];
 const MOBILE: [&str; 2] = ["mobile", "apple"];
+pub const BENCH: [&str; 3] = ["bench_linux", "bench_macos", "bench_windows"];
 
 fn all() -> Jobs {
-    DESKTOP.into_iter().chain(MOBILE).collect()
+    DESKTOP.into_iter().chain(MOBILE).chain(BENCH).collect()
 }
 
 fn all_previews() -> PreviewPlatforms {
@@ -48,17 +49,45 @@ fn affected(path: &str) -> Jobs {
     {
         return DESKTOP.into_iter().chain(["mobile"]).collect();
     }
-    if matches!(path, "scripts/desktop/check-playback" | "tools/bench/src/perf/apple.rs") {
+    if path == "scripts/desktop/check-playback" {
         return Jobs::from(["linux", "macos"]);
+    }
+    if path == "scripts/bench" {
+        return Jobs::from(["bench_linux", "bench_macos"]);
     }
     if path.starts_with("tools/ci/") {
         return all();
     }
-    if under(&["tools/bench/src/platform/macos/", "tools/bench/src/adapters/chrome/"]) {
-        return Jobs::from(["macos"]);
-    }
     if path.starts_with("tools/bench/") {
-        return Jobs::from(["linux"]);
+        if under(&[
+            "tools/bench/src/platform/macos/",
+            "tools/bench/src/showcase/macos.rs",
+            "tools/bench/src/showcase/playback.rs",
+            "tools/bench/src/showcase/danmaku.rs",
+        ]) {
+            return Jobs::from(["bench_macos"]);
+        }
+        if path.starts_with("tools/bench/src/platform/windows/") {
+            return Jobs::from(["bench_linux", "bench_windows"]);
+        }
+        if matches!(path, "tools/bench/src/perf/apple.rs" | "tools/bench/benchmark.json") {
+            return Jobs::from(["bench_linux", "bench_macos"]);
+        }
+        if matches!(
+            path,
+            "tools/bench/Cargo.toml"
+                | "tools/bench/Cargo.lock"
+                | "tools/bench/src/main.rs"
+                | "tools/bench/src/perf/mod.rs"
+                | "tools/bench/src/perf/desktop.rs"
+                | "tools/bench/src/showcase/mod.rs"
+                | "tools/bench/src/platform/mod.rs"
+                | "tools/bench/src/platform/contracts.rs"
+        ) || under(&["tools/bench/src/core/", "tools/bench/src/report/"])
+        {
+            return BENCH.into();
+        }
+        return Jobs::from(["bench_linux"]);
     }
     if path.starts_with("tools/xtask/") {
         return match path {
@@ -213,6 +242,7 @@ pub fn print() -> Result<()> {
         "all" => all(),
         "desktop" => DESKTOP.into(),
         "mobile" => MOBILE.into(),
+        "bench" => BENCH.into(),
         "" => {
             let base = env::var("BASE_SHA")
                 .ok()
@@ -242,6 +272,9 @@ mod tests {
     fn preview_requires_a_platform_change() {
         for path in [
             ".github/workflows/release.yml",
+            "scripts/bench",
+            "tools/bench/Cargo.toml",
+            "tools/bench/Cargo.lock",
             "tools/bench/src/main.rs",
             "tools/xtask/src/github.rs",
             "scripts/desktop/build-rife",
@@ -309,10 +342,21 @@ mod tests {
                 "apps/desktop/media-mpv/src/playback/renderer/vulkan/foo.rs",
                 Jobs::from(["linux"]),
             ),
-            ("tools/bench/src/platform/macos/footprint.rs", Jobs::from(["macos"])),
-            ("tools/bench/src/adapters/chrome/profile.rs", Jobs::from(["macos"])),
-            ("tools/bench/src/perf/android/mod.rs", Jobs::from(["linux"])),
-            ("tools/bench/src/perf/apple.rs", Jobs::from(["linux", "macos"])),
+            ("tools/bench/src/platform/macos/footprint.rs", Jobs::from(["bench_macos"])),
+            (
+                "tools/bench/src/platform/macos/chrome/profile.rs",
+                Jobs::from(["bench_macos"]),
+            ),
+            ("tools/bench/src/showcase/macos.rs", Jobs::from(["bench_macos"])),
+            (
+                "tools/bench/src/platform/windows/mod.rs",
+                Jobs::from(["bench_linux", "bench_windows"]),
+            ),
+            ("tools/bench/src/android/mod.rs", Jobs::from(["bench_linux"])),
+            ("tools/bench/src/perf/apple.rs", Jobs::from(["bench_linux", "bench_macos"])),
+            ("tools/bench/Cargo.lock", BENCH.into()),
+            ("tools/bench/src/main.rs", BENCH.into()),
+            ("scripts/bench", Jobs::from(["bench_linux", "bench_macos"])),
             ("tools/xtask/src/bundle/windows.rs", Jobs::from(["windows"])),
             ("tools/xtask/src/bundle/macos.rs", Jobs::from(["macos"])),
             ("tools/xtask/src/mpv.rs", DESKTOP.into()),
