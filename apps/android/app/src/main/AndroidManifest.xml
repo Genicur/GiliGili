@@ -23,7 +23,7 @@
         android:banner="@drawable/banner"
         android:enableOnBackInvokedCallback="true"
         android:hardwareAccelerated="true"
-        android:icon="@drawable/icon"
+        android:icon="@mipmap/ic_launcher"
         android:label="GiliGili"
         android:theme="@style/GiliGiliTheme"
         android:usesCleartextTraffic="false">
