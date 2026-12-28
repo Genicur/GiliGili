@@ -354,8 +354,8 @@ mod tests {
                 cx,
             )
         });
-        let view = root
-            .read_with(cx, |root, _| root.view().clone().downcast::<ToggleHarness>().unwrap());
+        let view =
+            root.read_with(cx, |root, _| root.view().clone().downcast::<ToggleHarness>().unwrap());
         cx.update(|window, _| window.activate_window());
         cx.run_until_parked();
 
