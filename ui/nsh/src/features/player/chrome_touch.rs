@@ -96,14 +96,12 @@ impl Player {
                         self.tool.set(None);
                         if e.clicks == 2 {
                             let fraction = e.position.x.0 / width.get_untracked().max(1.);
-                            if fraction < 0.35 {
+                            if fraction < 0.25 {
                                 self.seek_step(false)
-                            } else if fraction > 0.65 {
+                            } else if fraction > 0.75 {
                                 self.seek_step(true)
-                            } else if self.audio_only() {
-                                self.command("toggle", Value::Null)
                             } else {
-                                self.toggle_fullscreen()
+                                self.activate(Tool::Play)
                             }
                         } else if !self.audio_only()
                             && self.chrome.is_visible_untracked()

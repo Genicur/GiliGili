@@ -13,6 +13,8 @@ fn tablet_keeps_playback_tuning_and_dynamic_buffer_reset() -> Result<(), String>
     ui.wait_for("id:settings-viewing")?;
     ui.press("id:settings-viewing")?;
 
+    ui.press("id:settings-interaction")?;
+    ui.wait_for("id:interaction-settings")?;
     let volume = "id:settings-volume-balance";
     let vod_size = "id:settings-vod-buffer-size";
     let reset = "id:settings-reset-buffers";
@@ -21,6 +23,9 @@ fn tablet_keeps_playback_tuning_and_dynamic_buffer_reset() -> Result<(), String>
         ui.screen().accessibility_state(volume)?.checked,
         Some(Checked::True)
     );
+    ui.press("id:settings-parent")?;
+    ui.press("id:settings-engine")?;
+    ui.wait_for("id:engine-settings")?;
     for id in [
         vod_size,
         "id:settings-vod-buffer-duration",

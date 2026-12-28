@@ -167,46 +167,20 @@ impl Details {
         })
     }
 
-    pub(super) fn split_button(self) -> impl IntoElement {
-        dynamic(move || {
-            let dual = self.dual();
-            let (glyph, title, id) = if dual {
-                (
-                    CLOSE,
-                    "关闭此栏",
-                    if self.lower {
-                        "detail-close-bottom"
-                    } else {
-                        "detail-close-top"
-                    },
-                )
-            } else {
-                (
-                    r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 12H21"/></svg>"#,
-                    "上下分栏",
-                    "detail-split",
-                )
-            };
-            kit::controls::sized_icon_button(
-                self.shell.ui_ctx,
-                glyph,
-                title,
-                34.,
-                || false,
-                || false,
-                move || {
-                    self.shell.note_touch_input();
-                    self.change_split(|layout, tabs| {
-                        if dual {
-                            layout.merge(!self.lower)
-                        } else {
-                            layout.split(tabs)
-                        }
-                    });
-                },
-            )
-            .test_id(id)
-        })
+    pub(super) fn close_pane_button(self) -> View {
+        kit::controls::sized_icon_button(
+            self.shell.ui_ctx,
+            CLOSE,
+            "关闭下栏",
+            34.,
+            || false,
+            || false,
+            move || {
+                self.shell.note_touch_input();
+                self.change_split(|layout, _| layout.merge(false));
+            },
+        )
+        .test_id("detail-close-bottom")
     }
 
     pub(super) fn sidebar_panes(self, top: View) -> View {
@@ -315,28 +289,26 @@ impl Details {
             }))
     }
 
-    pub(super) fn drag_tab(self, index: usize, event: &TouchEvent) {
+    pub(super) fn drag_tab(self, tab: Tab, event: &TouchEvent) {
         let drag = self.split.drag;
         let [p] = event.points.as_slice() else {
             return drag.set(None);
         };
         let (left, top, w, h) = self.inline.get_untracked().panel();
         if !untracked(|| self.split_available()) || h < MIN_HEIGHT {
-            return;
+            return drag.set(None);
         }
         let (x, y) = (p.page.x.0 - left, p.page.y.0 - top);
         match event.phase {
             TouchPhase::Start => {
-                if let Some(&tab) = self.tabs.get_untracked().get(index) {
-                    drag.set(Some(Drag {
-                        id: p.id,
-                        tab,
-                        start: (x, y),
-                        at: (x, y),
-                        target: None,
-                        active: false,
-                    }));
-                }
+                drag.set(Some(Drag {
+                    id: p.id,
+                    tab,
+                    start: (x, y),
+                    at: (x, y),
+                    target: None,
+                    active: false,
+                }));
             }
             TouchPhase::Cancel => drag.set(None),
             TouchPhase::Move | TouchPhase::End => {
@@ -353,19 +325,21 @@ impl Details {
                 d.target = if !d.active || !(0. ..=w).contains(&x) || !(0. ..=h).contains(&y) {
                     None
                 } else if self.lower {
-                    (y < d.start.1 - 32.).then_some(0.)
-                } else if y >= h * 0.5 {
-                    Some(if y > h * 0.7 { 2. / 3. } else { 0.5 })
-                } else {
+                    (dy <= -32.).then_some(0.)
+                } else if dy < 32. {
                     None
+                } else if untracked(|| self.dual()) {
+                    Some(self.split.ratio.get_untracked())
+                } else {
+                    Some(if y > h * 0.7 { 2. / 3. } else { 0.5 })
                 };
                 if event.phase == TouchPhase::End {
                     drag.set(None);
                     if let Some(ratio) = d.target {
+                        self.shell.note_touch_input();
                         self.change_split(|layout, tabs| {
                             if self.lower {
-                                layout.merge(false);
-                                layout.top = d.tab;
+                                layout.merge(true);
                             } else {
                                 layout.dock(d.tab, ratio, tabs)
                             }
@@ -438,7 +412,7 @@ impl Details {
             }))
     }
 
-    pub(super) fn sidebar_title(self, title: String) -> View {
+    pub(super) fn sidebar_title(self) -> View {
         let data = self.data.get();
         let video = &data.video;
         let stats = video.stats.as_ref();
@@ -454,92 +428,29 @@ impl Details {
             .and_then(|s| s.danmaku)
             .map(|n| format!("{} 弹幕", ui_model::format::grouped_count(n)));
         let part = (video.parts.len() > 1).then(|| format!("第 {part} P"));
-        let join = |fields: &[&Option<String>]| {
-            fields
-                .iter()
-                .filter_map(|s| s.as_deref())
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-                .join(" · ")
-        };
-        let caption = join(&[&date, &views, &danmaku, &part]);
-        let stacked = [join(&[&date, &part]), join(&[&views, &danmaku])]
+        let caption = [views, danmaku, date, part]
             .into_iter()
-            .filter(|s| !s.is_empty())
+            .flatten()
             .collect::<Vec<_>>()
-            .join("\n");
-        let needed = measure_text("400 12px sans-serif", &caption).0;
-        let wrap = signal(false);
-        let expanded = self.about_expanded;
-        view()
-            .test_id("detail-intro-toggle")
-            .w_full()
-            .gap(px(4.))
-            .role(AccessibilityRole::Button)
-            .label(title.clone())
-            .accessibility_state(move || AccessibilityState {
-                expanded: Some(expanded.get()),
-                ..Default::default()
-            })
-            .on_press(move || {
-                self.shell.note_touch_input();
-                expanded.update(|value| *value = !*value);
-            })
-            .child(
-                text(title)
-                    .test_id("detail-title")
-                    .text_size(px(16.))
-                    .line_height(px(23.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(tokens::INK)
-                    .number_of_lines(move || if expanded.get() { 0u32 } else { 2u32 }),
-            )
+            .join(" · ");
+        self.intro_header(|| tokens::INK.rgba(), || tokens::MUTED.rgba())
             .child(
                 view()
                     .test_id("detail-stats-line")
                     .flex_row()
                     .items_start()
-                    .py(px(3.))
-                    .min_h(px(28.))
-                    .gap(px(6.))
                     .child(
                         widgets::sidebar_metadata(
-                            (!caption.is_empty()).then(|| {
-                                text(move || {
-                                    if wrap.get() {
-                                        stacked.clone()
-                                    } else {
-                                        caption.clone()
-                                    }
-                                })
-                                .text_color(tokens::META)
-                            }),
+                            (!caption.is_empty()).then(|| text(caption).text_color(tokens::META)),
                             video.warning.clone(),
                         )
-                        .on_layout(move |bounds: &Bounds<Points>| {
-                            wrap.set(bounds.size.width.0 + 0.5 < needed);
-                        }),
-                    )
-                    .child(
-                        label(
-                            move || if expanded.get() { "收起" } else { "展开" },
-                            12.,
-                            tokens::MUTED,
-                        )
-                        .line_height(px(21.))
-                        .flex_none(),
-                    )
-                    .child(view().h(px(21.)).justify_center().child(dynamic(move || {
-                        icon(
-                            if expanded.get() {
-                                CHEVRON_UP
-                            } else {
-                                CHEVRON_DOWN
-                            },
-                            14.,
-                            || tokens::MUTED.rgba(),
-                        )
-                    }))),
+                        .child(dynamic(move || {
+                            self.online_viewers.get().map(|count| {
+                                label(format!("{count} 人正在看"), 12., tokens::META)
+                                    .test_id("detail-online-viewers")
+                            })
+                        })),
+                    ),
             )
     }
 

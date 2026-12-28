@@ -35,6 +35,7 @@ pub(super) struct Bookmark {
 
 pub(super) enum Previous {
     Video(Box<Bookmark>),
+    Reload(Target, Option<Box<Queue>>),
     Article(article::Location),
 }
 
@@ -122,9 +123,14 @@ impl DetailRoute {
 #[derive(Default)]
 pub(crate) struct ReturnPath {
     parents: VecDeque<Previous>,
+    forward: VecDeque<Previous>,
 }
 
 impl ReturnPath {
+    pub(in crate::features) fn clear_forward(&mut self) {
+        self.forward.clear();
+    }
+
     fn push(&mut self, next: Previous) {
         if self.parents.len() == MAX_PARENTS {
             self.parents.pop_front();
@@ -239,6 +245,9 @@ impl Navigation {
         {
             host_post("giligili.fullscreen", Value::Bool(false));
         }
+        if matches!(next, DetailRoute::Open { .. }) {
+            self.clear_forward();
+        }
         self.route.set(next);
     }
 
@@ -274,15 +283,70 @@ impl Navigation {
 
     pub(in crate::features) fn depart(self) -> Option<ReturnPath> {
         self.capture();
-        let path = self.path.replace(ReturnPath::default());
         self.set_route(DetailRoute::Closed);
-        (!path.parents.is_empty()).then_some(path)
+        self.take_path()
+    }
+
+    fn take_path(self) -> Option<ReturnPath> {
+        let path = self.path.replace(ReturnPath::default());
+        (!path.parents.is_empty() || !path.forward.is_empty()).then_some(path)
+    }
+
+    pub(in crate::features) fn take_forward(self) -> Option<ReturnPath> {
+        if self.route.with_untracked(DetailRoute::is_open) {
+            return None;
+        }
+        self.take_path()
+    }
+
+    pub(in crate::features) fn clear_forward(self) {
+        self.path.with(ReturnPath::clear_forward);
+    }
+
+    pub(in crate::features) fn can_forward(self) -> bool {
+        self.route
+            .with(|_| self.path.with(|path| !path.forward.is_empty()))
+    }
+
+    pub(in crate::features) fn forward(self) -> bool {
+        let Some(next) = self.path.with(|path| path.forward.pop_back()) else {
+            return false;
+        };
+        self.capture();
+        self.resume(Some(next));
+        true
+    }
+
+    pub(in crate::features) fn return_to_grid(self) {
+        self.path.with(|path| path.parents.clear());
+        self.back_video();
+    }
+
+    pub(super) fn back_video(self) {
+        let current = self.take_departure().or_else(|| {
+            let target = self.current_target_untracked()?;
+            Some(Previous::Reload(
+                target,
+                self.playlist.queue.replace(None).map(Box::new),
+            ))
+        });
+        if let Some(current) = current {
+            self.path.with(|path| {
+                if path.forward.len() == MAX_PARENTS {
+                    path.forward.pop_front();
+                }
+                path.forward.push_back(current);
+            });
+        }
+        self.pop();
+    }
+
+    fn take_departure(self) -> Option<Previous> {
+        self.departure.replace(None)?.try_with(|f| f())?
     }
 
     fn capture(self) {
-        if let Some(hook) = self.departure.replace(None)
-            && let Some(Some(previous)) = hook.try_with(|f| f())
-        {
+        if let Some(previous) = self.take_departure() {
             self.path.with(|path| path.push(previous));
         }
         self.playlist.queue.replace(None);
@@ -437,10 +501,17 @@ impl Navigation {
     }
 
     pub fn pop(self) {
-        let mut resume = self.path.with(|history| history.parents.pop_back());
+        let previous = self.path.with(|history| history.parents.pop_back());
+        self.resume(previous);
+    }
+
+    fn resume(self, mut resume: Option<Previous>) {
         let (target, queue) = match &mut resume {
             Some(Previous::Video(bookmark)) => {
                 (Some(bookmark.target.clone()), bookmark.queue.take())
+            }
+            Some(Previous::Reload(target, queue)) => {
+                (Some(target.clone()), queue.take().map(|q| *q))
             }
             Some(Previous::Article(location)) => {
                 (Some(Target::Reading(location.document.source)), None)

@@ -106,6 +106,9 @@ fn render_fixture(shell: Shell, kind: SeasonKind) -> View {
 }
 
 fn render_detail_fixture(shell: Shell, detail: Arc<Detail>) -> View {
+    shell
+        .preferences
+        .update(|prefs| prefs.apply_layout(Default::default()));
     let nav = Navigation::new();
     let grid_link: GridLink = stored(Rc::new(|_, _| {}));
     let d = Details::new(
@@ -670,6 +673,8 @@ fn tv_pgc_exposes_inline_subscribe_dpad_focus_back_stack_and_hides_reviews() -> 
 fn tablet_pgc_unifies_one_tap_subscribe_status_label_and_adaptive_reviews_drawer()
 -> Result<(), String> {
     let (_root, mut ui) = build_fixture(SeasonKind::Anime, false, 800, 1280., 800.)?;
+    ui.wait_for("id:detail-sidebar-toggle")?;
+    ui.press("id:detail-sidebar-toggle")?;
     ui.wait_for("id:detail-subscribe")?;
     ui.wait_for("id:detail-reviews")?;
     assert!(ui.shows("追番") && ui.shows("9.6 评价"));
@@ -688,6 +693,21 @@ fn tablet_pgc_unifies_one_tap_subscribe_status_label_and_adaptive_reviews_drawer
     ui.send_host_event("test.cmd", json!("reviews-page1"))?;
     ui.wait_for("id:review-item-0")?;
     assert!(ui.shows("深度长评标题"));
+    Ok(())
+}
+
+#[test]
+fn tablet_film_opens_details_in_theater_from_fullscreen() -> Result<(), String> {
+    let (_root, mut ui) = build_fixture(SeasonKind::Film, false, 800, 800., 1280.)?;
+    ui.wait_for("id:detail-sidebar-toggle")?;
+    assert!(ui.screen().id("id:detail-theater").is_err());
+    ui.send_host_event("giligili.shortcut", json!("f"))?;
+    assert!(ui.screen().id("id:detail-sidebar-toggle").is_err());
+    ui.send_host_event("giligili.shortcut", json!("o"))?;
+    ui.wait_for("id:theater-tab-intro")?;
+    ui.wait_for("id:detail-subscribe")?;
+    assert!(ui.shows("追剧"));
+    assert!(ui.screen().id("id:detail-theater").is_err());
     Ok(())
 }
 

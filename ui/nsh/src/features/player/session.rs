@@ -5,6 +5,7 @@
 use super::*;
 use crate::kit::player_chrome::{QuickActionTile, ToolEntry, more_tools_key};
 use crate::kit::sheet::sheet_key;
+use app_core::pgc::SeasonKind;
 
 const AUDIO_OUTPUT_FALLBACK: &str = "音频输出设备暂不可用，请检查输出设备后重试。";
 
@@ -48,12 +49,9 @@ impl Player {
             },
             |t| t.intent != Intent::Pause && t.pause_by.is_none_or(|end| end > Instant::now()),
         );
-        let locked = full
-            && transfer.as_ref().is_some_and(|t| t.locked)
-            && !detail
-                .get()
-                .local()
-                .is_some_and(|l| l.key.kind == Kind::Audio);
+        let offline = detail.get().local().map(|local| local.key.kind);
+        let locked =
+            full && transfer.as_ref().is_some_and(|t| t.locked) && offline != Some(Kind::Audio);
         let on_start = media_core::playback::AutoFullscreen::new(
             prefs.enter_fullscreen
                 && shell.policy_untracked().is_tablet()
@@ -61,11 +59,18 @@ impl Player {
                 && !listen
                 && !full,
         );
+        let theater_only = shell.policy_untracked().is_tablet()
+            && offline != Some(Kind::Audio)
+            && matches!(
+                detail.get().season_kind(),
+                Some(SeasonKind::Anime | SeasonKind::Film)
+            );
+        let theater = theater_only || options.is_some_and(|o| o.theater);
         let initial_presentation = if full {
             Presentation::Fullscreen {
-                return_to_theater: options.is_some_and(|o| o.theater),
+                return_to_theater: theater,
             }
-        } else if options.is_some_and(|o| o.theater) {
+        } else if theater {
             Presentation::Theater
         } else {
             Presentation::Inline { focused: true }
@@ -79,10 +84,11 @@ impl Player {
         let sidebar_open = signal(false);
         let p = Self {
             shell,
+            theater_only,
             playlist,
             replace: stored(Rc::new(replace)),
             detail,
-            offline: detail.get().local().map(|l| l.key.kind),
+            offline,
             mode: signal(
                 detail
                     .get()
@@ -136,11 +142,7 @@ impl Player {
             rates: stored({
                 let active =
                     options.map_or(prefs.rate_percent, |s| (s.speed * 100.).round() as u16);
-                if shell.tv {
-                    prefs.rates.clone()
-                } else {
-                    mobile_client::preferences::mobile_rates(&prefs.rates, active)
-                }
+                prefs.playback_rates(shell.tv, active)
             }),
             speed: signal(options.map_or(f64::from(prefs.rate_percent) / 100., |s| s.speed)),
             picture: signal(options.map_or_else(Picture::default, |s| s.picture)),
@@ -1463,6 +1465,7 @@ impl Player {
             PlayerSurface::Transcript { .. } => self.close_reader(),
             PlayerSurface::None => match self.presentation.get_untracked() {
                 Presentation::Fullscreen { .. } => self.set_full(false),
+                Presentation::Theater if self.theater_only => return false,
                 Presentation::Theater => {
                     self.set_theater(false);
                     self.reveal();
@@ -1570,7 +1573,19 @@ impl Player {
         let policy = self.shell.policy_untracked();
         let stage_w = self.width.get_untracked();
         let detail = self.detail.get();
+        let full = self.is_fullscreen_untracked();
+        let has_episodes = self.has_episodes();
+        let quality_in_more = policy.is_phone() && !self.audio_only() && {
+            let padding = if full {
+                policy.playback_hud_insets().horizontal()
+            } else {
+                8.
+            };
+            let buttons = if full && has_episodes { 5. } else { 4. };
+            stage_w - padding < buttons * tokens::MIN_TOUCH_TARGET + QUALITY_WIDTH + 60.
+        };
         Toolbar {
+            quality_in_more,
             tv: policy.is_tv(),
             pointer: policy.is_tablet()
                 && (!policy.is_touch()
@@ -1585,11 +1600,11 @@ impl Player {
             background_audio: self.shell.background_audio,
             pip: self.shell.pip,
             rotate: self.shell.can_rotate.get_untracked(),
-            full: self.is_fullscreen_untracked(),
+            full,
             has_next: self.shell.family == UiFamily::LargeScreen && self.can_step(true),
             wide: stage_w >= if policy.is_tv() { 920. } else { 740. },
             has_captions: self.captions_available(),
-            has_episodes: self.has_episodes(),
+            has_episodes,
             has_related: detail.local().is_none(),
             has_comments: detail.local().is_none()
                 && self
@@ -2228,6 +2243,7 @@ impl Player {
             Tool::Video => self.show_menu(Menu::Video),
             Tool::Rate => self.show_menu(Menu::Speed),
             Tool::More => self.open_more_tools(),
+            Tool::Fullscreen => self.toggle_fullscreen(),
             Tool::Rotate if self.is_fullscreen_untracked() && !self.audio_only() => {
                 self.reveal();
                 self.shell

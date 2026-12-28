@@ -568,11 +568,7 @@ pub fn tools_body(
                         .py(px(tokens::space::MD))
                         .px(px(tokens::space::XS))
                         .rounded(px(tokens::radius::LG))
-                        .bg(if active {
-                            tokens::active_fill_rgba()
-                        } else {
-                            tokens::RAISED.rgba()
-                        })
+                        .bg(tokens::RAISED)
                         .opacity(if enabled { 1. } else { 0.45 })
                         .disabled(!enabled)
                         .role(AccessibilityRole::Button)

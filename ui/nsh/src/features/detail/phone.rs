@@ -46,12 +46,23 @@ pub(super) enum Item {
 
 impl Details {
     pub(super) fn phone_tabs(self) -> View {
+        const TABS_WIDTH: f32 = 104.;
         let ctx = self.shell.ui_ctx;
+        let available = signal(0.);
         let items = TABS
             .into_iter()
             .enumerate()
             .map(|(i, tab)| {
-                kit::SegmentedItem::new(tab.label()).with_test_id(format!("detail-tab-{i}"))
+                let item =
+                    kit::SegmentedItem::new(tab.label()).with_test_id(format!("detail-tab-{i}"));
+                if tab != Tab::Comments {
+                    return item;
+                }
+                item.with_count(move || {
+                    let count = number(self.discussion.total.get()?);
+                    (available.get() >= TABS_WIDTH + ui_nsh_widgets::tabs::tab_count_width(&count))
+                        .then_some(count)
+                })
             })
             .collect();
         view()
@@ -67,21 +78,27 @@ impl Details {
             .border_b(move || px(1. / pixel_ratio().max(1.)))
             .border_color(tokens::BORDER)
             .child(
-                kit::SegmentedControl::new()
-                    .role(AccessibilityRole::Tab)
-                    .view(
-                        ctx,
-                        items,
-                        move || usize::from(self.tab.get() == Tab::Comments),
-                        move |i| self.focus.get() == Focus::Tab(i),
-                        || true,
-                        move |i| {
-                            self.shell.note_touch_input();
-                            self.select_tab(i);
-                        },
+                view()
+                    .flex_1()
+                    .min_w(px(TABS_WIDTH))
+                    .items_start()
+                    .on_layout(move |bounds: &Bounds<Points>| available.set(bounds.size.width.0))
+                    .child(
+                        kit::SegmentedControl::new()
+                            .role(AccessibilityRole::Tab)
+                            .view(
+                                ctx,
+                                items,
+                                move || usize::from(self.tab.get() == Tab::Comments),
+                                move |i| self.focus.get() == Focus::Tab(i),
+                                || true,
+                                move |i| {
+                                    self.shell.note_touch_input();
+                                    self.select_tab(i);
+                                },
+                            ),
                     ),
             )
-            .child(view().flex_1().min_w_0())
             .child(self.tab_comment_tools())
             .child(when(
                 move || self.player.chapter_count() > 0,
@@ -262,9 +279,13 @@ impl Details {
         if !has_creator_row && data.is_upload() {
             items.push(Item::Button(Button::More));
         }
+        let links = self.about_expanded.get() && !data.description.choices.is_empty();
+        if links && self.tablet_upload() {
+            items.push(Item::Links);
+        }
         items.extend(self.phone_actions().into_iter().map(Item::Button));
-        if self.about_expanded.get() && !self.data.get().description.choices.is_empty() {
-            items.push(Item::Links)
+        if links && !self.tablet_upload() {
+            items.push(Item::Links);
         }
         if self.split_available() {
             if let Some((tab, count)) = self.preview() {
@@ -428,7 +449,7 @@ impl Details {
         let has_creator_row = data.series().is_none() && (has_owner || !v.owner.trim().is_empty());
         let tablet = self.tablet_upload();
         let sidebar = tablet && self.inline.get().two_pane;
-        let line = if sidebar {
+        let line = if tablet {
             [None, None, None]
         } else if let Some(series) = data.series() {
             [
@@ -474,9 +495,6 @@ impl Details {
                         .font_weight(FontWeight::MEDIUM),
                     )
                     .child(dynamic(move || {
-                        if sidebar && !self.about_expanded.get() {
-                            return None;
-                        }
                         panel
                             .followers
                             .get()
@@ -485,20 +503,39 @@ impl Details {
             );
 
         let title = dynamic(move || {
-            let title = if tablet {
-                self.player.display_title()
-            } else {
-                self.data.get().video.title.clone()
-            };
-            if sidebar {
-                return self.sidebar_title(title);
+            if tablet {
+                return self.sidebar_title();
             }
+            let title = self.data.get().video.title.clone();
             title_row(&title, self.about_expanded, move || {
                 self.shell.note_touch_input();
                 self.activate_phone(panel, Item::Title)
             })
         });
-        let preview = (!sidebar).then(|| intro_preview(&v.description));
+        let preview = (!tablet).then(|| intro_preview(&v.description));
+        let duration = move || {
+            dynamic(move || {
+                let data = self.data.get();
+                let seconds = if let Some(series) = data.series() {
+                    series.episode(series.active_index())?.duration_ms / 1000
+                } else {
+                    data.video
+                        .part(Some(self.player.part.get()))
+                        .ok()?
+                        .duration?
+                        .as_secs()
+                };
+                (seconds > 0).then(|| {
+                    view()
+                        .test_id("detail-duration")
+                        .flex_row()
+                        .items_center()
+                        .gap(px(3.))
+                        .child(icon(CLOCK, 13., || tokens::MUTED.rgba()))
+                        .child(label(clock(seconds), 12., tokens::MUTED))
+                })
+            })
+        };
         let expanded = move || {
             let data = self.data.get();
             let v = &data.video;
@@ -509,12 +546,20 @@ impl Details {
                 .test_id("detail-inline-description")
                 .py(px(6.))
                 .child(
-                    v.stats
-                        .as_ref()
-                        .and_then(|v| v.shares)
-                        .map(|n| label(format!("分享 {}", number(n)), 12., tokens::MUTED)),
+                    view()
+                        .flex_row()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(10.))
+                        .child(self.bvid(v.bvid.to_string(), 12.))
+                        .child(tablet.then(duration))
+                        .child(
+                            v.stats
+                                .as_ref()
+                                .and_then(|s| s.shares)
+                                .map(|n| label(format!("分享 {}", number(n)), 12., tokens::MUTED)),
+                        ),
                 )
-                .child(self.bvid(v.bvid.to_string(), 12.))
                 .children(
                     (!v.description.trim().is_empty())
                         .then(|| self.description_body(&data.description, 14.)),
@@ -552,12 +597,21 @@ impl Details {
             )
             .test_id("detail-more")
         };
-        let warning = if sidebar { None } else { v.warning.clone() };
-        let mut description = Some(when(self.about_expanded, expanded).otherwise(move || {
-            widgets::description_preview(preview.clone()?, move || {
-                self.activate_phone(panel, Item::Title)
-            })
-        }));
+        let warning = v.warning.clone();
+        let description = nsh_base::collapsible()
+            .open(self.about_expanded)
+            .reveal(true)
+            .w_full()
+            .content(dynamic(expanded))
+            .child(when(
+                move || !self.about_expanded.get(),
+                move || {
+                    widgets::description_preview(preview.clone()?, move || {
+                        self.activate_phone(panel, Item::Title)
+                    })
+                },
+            ));
+        let mut description = Some(description);
         view()
             .w_full()
             .flex_col()
@@ -760,39 +814,15 @@ impl Details {
                             ))
                             .child((!has_creator_row && data.is_upload()).then(more_button)),
                     )
-                    .child(when(
-                        move || !sidebar || self.about_expanded.get(),
-                        move || {
-                            statistics_with_online(
-                                line.clone(),
-                                Some(self.online_viewers),
-                                warning.clone(),
-                            )
-                            .when(sidebar, |row| row.test_id("detail-extra-stats"))
-                            .child(dynamic(move || {
-                                let data = self.data.get();
-                                let seconds = if let Some(series) = data.series() {
-                                    series.episode(series.active_index())?.duration_ms / 1000
-                                } else {
-                                    data.video
-                                        .part(Some(self.player.part.get()))
-                                        .ok()?
-                                        .duration?
-                                        .as_secs()
-                                };
-                                (seconds > 0).then(|| {
-                                    view()
-                                        .test_id("detail-duration")
-                                        .flex_row()
-                                        .items_center()
-                                        .gap(px(3.))
-                                        .child(icon(CLOCK, 13., || tokens::MUTED.rgba()))
-                                        .child(label(clock(seconds), 12., tokens::MUTED))
-                                })
-                            }))
-                        },
-                    ))
-                    .child(if sidebar { description.take() } else { None })
+                    .child((!tablet).then(move || {
+                        statistics_with_online(
+                            line.clone(),
+                            Some(self.online_viewers),
+                            warning.clone(),
+                        )
+                        .child(duration())
+                    }))
+                    .child(if tablet { description.take() } else { None })
                     .child(
                         view()
                             .test_id("detail-action-bar")
@@ -929,8 +959,10 @@ impl Details {
     }
 
     fn action_button(self, panel: Panel, button: Button) -> View {
-        let base = widgets::reaction(
+        widgets::reaction(
+            self.shell.ui_ctx,
             button,
+            move || self.phone_focused(Item::Button(button)),
             move || panel.active(button),
             move || {
                 panel.adjusted_count(
@@ -966,14 +998,7 @@ impl Details {
         })
         .when(button == Button::Favorite, |v| {
             v.on_long_press(move || panel.manage_folders(self))
-        });
-        focus_chrome(
-            base,
-            self.shell.ui_ctx,
-            move || self.phone_focused(Item::Button(button)),
-            move || panel.active(button),
-            tokens::radius::SM,
-        )
+        })
     }
 
     fn phone_related(self, panel: Panel, at: Position) -> View {

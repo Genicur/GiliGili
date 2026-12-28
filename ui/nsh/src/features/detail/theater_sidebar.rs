@@ -193,16 +193,13 @@ impl EpisodeContext {
 }
 
 impl Details {
-    pub(super) fn theater_available(self) -> bool {
-        self.shell.policy().is_tablet() && !self.player.audio_only()
-    }
-
-    pub(super) fn theater_available_untracked(self) -> bool {
-        self.shell.policy_untracked().is_tablet() && !self.player.audio_only()
+    pub(super) fn can_toggle_theater(self) -> bool {
+        self.player.theater_toggle.get().is_some() && !self.player.audio_only()
     }
 
     pub(super) fn theater_active(self) -> bool {
-        self.theater_available()
+        self.shell.policy().is_tablet()
+            && !self.player.audio_only()
             && self.player.is_theater()
             && !self.player.is_fullscreen()
             && !self.shell.in_pip.get()
@@ -748,12 +745,12 @@ impl Details {
             let tip = format!("评论 · {} 条", ui_model::format::grouped_count(count));
             chip = chip
                 .flex_row()
-                .gap(px(4.))
                 .child(
-                    text(number(count))
-                        .text_size(px(11.))
-                        .text_color(palette.muted())
-                        .number_of_lines(1),
+                    ui_nsh_widgets::tabs::tab_count(number(count)).text_color(if selected {
+                        palette.accent()
+                    } else {
+                        palette.muted()
+                    }),
                 )
                 .tooltip(kit::controls::icon_hint(tip));
         }
@@ -820,7 +817,7 @@ impl Details {
                 })),
         );
         Self::tab_row(view().flex_1().child(strip)).child((selected == comments).then(|| {
-            self.discussion.toolbar_without_count(
+            self.discussion.tab_tools(
                 || None,
                 move |tool| {
                     self.discussion.activate(tool, self.theater.comments_panel);
@@ -1454,7 +1451,6 @@ impl Details {
             .items_center()
             .gap(px(4.))
             .children(actions_list.into_iter().map(move |button| {
-                let (id, name, _) = button.info();
                 let selected = move || panel.active(button);
                 let caption = move || {
                     panel.adjusted_count(button, self.data.get().video.stats.as_ref(), true)
@@ -1466,109 +1462,55 @@ impl Details {
                         palette.muted()
                     }
                 };
-                view()
-                    .test_id(id)
-                    .flex_1()
-                    .min_w_0()
-                    .h(px(52.))
-                    .rounded(px(tokens::radius::SM))
-                    .items_center()
-                    .justify_center()
-                    .gap(px(2.))
-                    .hover(move |s| s.bg(palette.hover()))
-                    .role(AccessibilityRole::Button)
-                    .label(name)
-                    .accessibility_state(move || selection(selected()))
-                    .on_press(move || {
-                        self.shell.note_touch_input();
-                        if button == Button::Share {
-                            panel.share(self);
-                        } else {
-                            panel.tap(self, button);
-                        }
-                    })
-                    .when(button == Button::Like, |v| {
-                        let pending = stored(None);
-                        widgets::hold_to_triple(
-                            v,
-                            move || palette.accent(),
-                            move || {
-                                self.shell.note_touch_input();
-                                let next = panel.prepare_triple(self);
-                                let ok = next.is_some();
-                                pending.replace(next);
-                                ok
-                            },
-                            move || {
-                                if let Some(status) = pending.replace(None) {
-                                    panel.submit_triple(self, status);
-                                }
-                            },
-                        )
-                    })
-                    .when(button == Button::Favorite, |v| {
-                        v.on_long_press(move || panel.manage_folders(self))
-                    })
+                let content = view()
                     .child(dynamic(move || icon(button.glyph(selected()), 19., tint)))
                     .child(
                         text(caption)
                             .text_size(px(11.5))
                             .text_color(tint)
                             .number_of_lines(1),
-                    )
-            }));
-
-        let details_toggle = view()
-            .test_id("detail-intro-toggle")
-            .flex_none()
-            .h(px(24.))
-            .px(px(6.))
-            .rounded(px(5.))
-            .flex_row()
-            .items_center()
-            .gap(px(2.))
-            .hover(move |s| s.bg(palette.hover()))
-            .role(AccessibilityRole::Button)
-            .label(move || {
-                if self.about_expanded.get() {
-                    "收起详情"
-                } else {
-                    "展开详情"
-                }
-            })
-            .accessibility_state(move || AccessibilityState {
-                expanded: Some(self.about_expanded.get()),
-                ..Default::default()
-            })
-            .on_press(move || {
-                self.shell.note_touch_input();
-                self.about_expanded.update(|v| *v = !*v);
-            })
-            .child(
-                text(move || {
-                    if self.about_expanded.get() {
-                        "收起"
+                    );
+                widgets::reaction_target(
+                    self.shell.ui_ctx,
+                    button,
+                    || false,
+                    selected,
+                    true,
+                    content,
+                )
+                .on_press(move || {
+                    self.shell.note_touch_input();
+                    if button == Button::Share {
+                        panel.share(self);
                     } else {
-                        "展开"
+                        panel.tap(self, button);
                     }
                 })
-                .text_size(px(12.))
-                .text_color(palette.muted())
-                .number_of_lines(1),
-            )
-            .child(dynamic(move || {
-                icon(
-                    if self.about_expanded.get() {
-                        CHEVRON_UP
-                    } else {
-                        CHEVRON_DOWN
-                    },
-                    13.,
-                    move || palette.muted(),
-                )
+                .when(button == Button::Like, |v| {
+                    let pending = stored(None);
+                    widgets::hold_to_triple(
+                        v,
+                        move || palette.accent(),
+                        move || {
+                            self.shell.note_touch_input();
+                            let next = panel.prepare_triple(self);
+                            let ok = next.is_some();
+                            pending.replace(next);
+                            ok
+                        },
+                        move || {
+                            if let Some(status) = pending.replace(None) {
+                                panel.submit_triple(self, status);
+                            }
+                        },
+                    )
+                })
+                .when(button == Button::Favorite, |v| {
+                    v.on_long_press(move || panel.manage_folders(self))
+                })
             }));
 
-        let expanded_details = when(self.about_expanded, move || {
+        let expanded_details = dynamic(move || {
             let current = self.data.get();
             let v = &current.video;
             view()
@@ -1618,55 +1560,36 @@ impl Details {
             .pt(px(2.))
             .children(creator_or_season)
             .child(
-                view()
-                    .w_full()
-                    .flex_col()
-                    .gap(px(4.))
+                self.intro_header(move || palette.ink(), move || palette.muted())
                     .child(
-                        text(move || self.player.display_title())
-                            .test_id("detail-title")
-                            .text_size(px(15.))
-                            .line_height(px(21.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(palette.ink())
-                            .number_of_lines(move || {
-                                if self.about_expanded.get() {
-                                    0u32
-                                } else {
-                                    2u32
-                                }
-                            }),
-                    )
-                    .child(
-                        view()
-                            .w_full()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(6.))
-                            .child(
-                                widgets::sidebar_metadata(
-                                    Some(
-                                        text(move || {
-                                            let online = self
-                                                .online_viewers
-                                                .get()
-                                                .map(|count| format!("{count} 人正在看"));
-                                            match (stats_base.is_empty(), online) {
-                                                (false, Some(o)) => format!("{stats_base} · {o}"),
-                                                (true, Some(o)) => o,
-                                                _ => stats_base.clone(),
-                                            }
-                                        })
-                                        .text_color(palette.muted()),
-                                    ),
-                                    v.warning.clone(),
-                                )
-                                .test_id("detail-stats-line"),
+                        view().w_full().flex_row().child(
+                            widgets::sidebar_metadata(
+                                Some(
+                                    text(move || {
+                                        let online = self
+                                            .online_viewers
+                                            .get()
+                                            .map(|count| format!("{count} 人正在看"));
+                                        match (stats_base.is_empty(), online) {
+                                            (false, Some(o)) => format!("{stats_base} · {o}"),
+                                            (true, Some(o)) => o,
+                                            _ => stats_base.clone(),
+                                        }
+                                    })
+                                    .text_color(palette.muted()),
+                                ),
+                                v.warning.clone(),
                             )
-                            .child(details_toggle),
+                            .test_id("detail-stats-line"),
+                        ),
                     ),
             )
-            .child(expanded_details)
+            .child(
+                nsh_base::collapsible()
+                    .open(self.about_expanded)
+                    .reveal(true)
+                    .content(expanded_details),
+            )
             .child(action_row)
             .children(self.theater_episode_card(palette))
             .children(has_related.then(|| {
@@ -2371,6 +2294,37 @@ mod tests {
         crate::with_shell(|shell| theater_fixture(shell, sample_bangumi_detail()))
     }
 
+    #[component]
+    fn OfflineFilmFixture() -> impl IntoElement {
+        use media_core::source::{LocalMedia, LocalTracks};
+        crate::with_shell(|shell| {
+            let video = sample_bangumi_detail().video.clone();
+            let key = app_core::offline::Key {
+                bvid: video.bvid.clone(),
+                cid: video.parts[0].cid,
+                kind: app_core::offline::Kind::Video,
+            };
+            let offline = mobile_client::downloads::OfflinePlayback {
+                cover: None,
+                season_kind: Some(SeasonKind::Film),
+                detail: video,
+                media: LocalMedia {
+                    tracks: LocalTracks::Video {
+                        parts: vec![("/private/film.mp4".into(), 0)],
+                        audio: None,
+                    },
+                    volume: None,
+                },
+                metadata: Default::default(),
+                position_ms: 0,
+            };
+            theater_fixture(
+                shell,
+                Arc::new(Detail::offline_fixture(key, offline).unwrap()),
+            )
+        })
+    }
+
     fn start_tablet<C: Component + 'static>(
         w: f32,
         h: f32,
@@ -2425,10 +2379,23 @@ mod tests {
     }
 
     #[test]
-    fn tablet_bangumi_and_upload_support_push_and_overlay_theater_sidebar() -> Result<(), String> {
+    fn tablet_offline_film_returns_from_fullscreen_to_theater() -> Result<(), String> {
+        let (_tmp, mut ui) = start_tablet::<OfflineFilmFixture>(1280., 800.)?;
+        ui.wait_for("id:player-collapse")?;
+        ui.press("id:player-collapse")?;
+        ui.wait_for("id:detail-sidebar-toggle")?;
+        assert!(ui.screen().id("id:detail-theater").is_err());
+        ui.press("id:detail-sidebar-toggle")?;
+        ui.wait_for("text:离线播放")?;
+        Ok(())
+    }
+
+    #[test]
+    fn tablet_bangumi_stays_in_theater_with_push_and_overlay_sidebar() -> Result<(), String> {
         let (_tmp, mut ui) = start_tablet::<BangumiTheaterFixture>(1280., 800.)?;
-        ui.wait_for("id:detail-theater")?;
-        ui.press("id:detail-theater")?;
+        ui.wait_for("id:detail-sidebar-toggle")?;
+        assert!(ui.screen().id("id:detail-theater").is_err());
+        ui.send_host_event("giligili.shortcut", json!("t"))?;
         ui.wait_for("id:detail-sidebar-toggle")?;
         assert!(ui.screen().id("id:player-sidebar").is_err());
         assert!((bounds(&ui, "id:detail-player-surface")?.size.width.0 - 1280.).abs() < 2.);
@@ -2469,6 +2436,11 @@ mod tests {
         let restored_stage = bounds(&ui, "id:detail-player-surface")?;
         let restored_sidebar = bounds(&ui, "id:player-sidebar")?;
         assert!((restored_stage.size.width.0 + restored_sidebar.size.width.0 - 1280.).abs() < 2.);
+        ui.send_host_event("giligili.shortcut", json!("f"))?;
+        assert!(ui.screen().id("id:detail-sidebar-toggle").is_err());
+        ui.back()?;
+        ui.wait_for("id:player-sidebar")?;
+        assert!(ui.screen().id("id:detail-theater").is_err());
         Ok(())
     }
 

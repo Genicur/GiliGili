@@ -375,46 +375,68 @@ pub fn hold_to_triple(
                     .pointer_events(PointerEvents::None)
                     .accessibility_elements_hidden(true)
                     .absolute()
-                    .inset(px(2.))
-                    .rounded(px(tokens::radius::SM))
-                    .bg(move || accent().opacity(0.12))
-                    .bind_opacity(&progress)
-            },
-        ))
-        .child(when(
-            move || charging.get(),
-            move || {
-                view()
-                    .test_id("triple-hold-progress")
-                    .pointer_events(PointerEvents::None)
-                    .accessibility_elements_hidden(true)
-                    .absolute()
-                    .left(px(8.))
-                    .right(px(8.))
+                    .left(px(6.))
+                    .right(px(6.))
                     .bottom(px(3.))
-                    .h(px(2.5))
-                    .rounded_full()
-                    .bg(move || accent().opacity(0.22))
-                    .overflow_hidden()
+                    .items_center()
                     .child(
                         view()
-                            .size_full()
+                            .test_id("triple-hold-progress")
+                            .w_full()
+                            .max_w(px(40.))
+                            .h(px(2.5))
                             .rounded_full()
-                            .bg(accent)
-                            .origin_left()
-                            .bind_transform(nsh_core::TransformKind::ScaleX, &progress),
+                            .bg(move || accent().opacity(0.22))
+                            .overflow_hidden()
+                            .child(
+                                view()
+                                    .size_full()
+                                    .rounded_full()
+                                    .bg(accent)
+                                    .origin_left()
+                                    .bind_transform(nsh_core::TransformKind::ScaleX, &progress),
+                            ),
                     )
             },
         ))
 }
 
-pub fn reaction(
+pub fn reaction_target(
+    ctx: Memo<impl tokens::ControlContext>,
     button: Action,
+    focused: impl Fn() -> bool + Copy + 'static,
+    selected: impl Fn() -> bool + Copy + 'static,
+    tablet: bool,
+    content: View,
+) -> View {
+    let (id, name, _) = button.info();
+    crate::focus::compact_target(
+        view()
+            .test_id(id)
+            .flex_1()
+            .min_w_0()
+            .h(px(if tablet { 52. } else { 60. }))
+            .role(AccessibilityRole::Button)
+            .label(name)
+            .accessibility_state(move || selection(selected())),
+        content
+            .min_w(px(40.))
+            .px(px(6.))
+            .py(px(4.))
+            .gap(px(if tablet { 2. } else { 4. })),
+        ctx,
+        focused,
+    )
+}
+
+pub fn reaction(
+    ctx: Memo<impl tokens::ControlContext>,
+    button: Action,
+    focused: impl Fn() -> bool + Copy + 'static,
     selected: impl Fn() -> bool + Copy + 'static,
     caption: impl Fn() -> String + 'static,
     tablet: bool,
 ) -> View {
-    let (id, name, _) = button.info();
     let tint = move || {
         (if selected() {
             tokens::ACCENT
@@ -439,18 +461,7 @@ pub fn reaction(
         }
     });
     cleanup(move || pop.stop());
-    view()
-        .test_id(id)
-        .flex_1()
-        .min_w_0()
-        .h(px(if tablet { 52. } else { 60. }))
-        .items_center()
-        .justify_center()
-        .gap(px(if tablet { 2. } else { 4. }))
-        .active(|s| s.opacity(0.76))
-        .role(AccessibilityRole::Button)
-        .label(name)
-        .accessibility_state(move || selection(selected()))
+    let content = view()
         .child(view().bind_scale(&scale).child(dynamic(move || {
             icon(
                 button.glyph(selected()),
@@ -469,8 +480,10 @@ pub fn reaction(
                 .text_size(px(if tablet { 12. } else { 11. }))
                 .text_color(tint)
                 .number_of_lines(1),
-        )
+        );
+    reaction_target(ctx, button, focused, selected, tablet, content)
 }
+
 pub fn split_sidebar(
     top: View,
     height: impl Fn() -> f32 + Copy + 'static,

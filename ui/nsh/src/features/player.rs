@@ -920,6 +920,7 @@ enum Tool {
     Subtitles,
     Sound,
     More,
+    Fullscreen,
     Picture,
     Background,
     Statistics,
@@ -930,7 +931,7 @@ enum Tool {
 }
 
 impl Tool {
-    const ALL: [Tool; 22] = [
+    const ALL: [Tool; 23] = [
         Self::Play,
         Self::Next,
         Self::Rewind,
@@ -946,6 +947,7 @@ impl Tool {
         Self::Subtitles,
         Self::Sound,
         Self::More,
+        Self::Fullscreen,
         Self::Picture,
         Self::Background,
         Self::Statistics,
@@ -957,10 +959,12 @@ impl Tool {
 }
 
 const COMPACT_WIDTH: f32 = 540.;
+const QUALITY_WIDTH: f32 = 72.;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct Toolbar {
     compact: bool,
+    quality_in_more: bool,
     tv: bool,
     pointer: bool,
     phone: bool,
@@ -991,6 +995,7 @@ impl Toolbar {
         }
         match tool {
             Tool::Play | Tool::More => true,
+            Tool::Fullscreen => !self.tv && !self.audio_only,
             Tool::Next => self.has_next && !self.phone && !self.compact,
             Tool::DanmakuList => {
                 !self.tv
@@ -1004,7 +1009,7 @@ impl Toolbar {
             Tool::Rewind | Tool::Forward => {
                 !self.tv && !self.phone && !self.small && (self.full || self.audio_only)
             }
-            Tool::Video => !self.offline,
+            Tool::Video => !self.offline && !self.quality_in_more,
             Tool::Danmaku => !self.audio_only,
             Tool::Subtitles => !self.audio_only && !self.compact && (self.tv || self.has_captions),
             Tool::Picture => !self.tv && self.pip && !self.audio_only,
@@ -1129,6 +1134,7 @@ pub(super) struct Player {
     mode: Signal<Mode>,
     session: Signal<SessionState>,
     presentation: Signal<Presentation>,
+    pub(in crate::features) theater_only: bool,
     surface: Signal<PlayerSurface>,
     chrome: ChromeVisibility,
     restore_choices: Stored<Option<Choices>>,
@@ -1267,21 +1273,6 @@ impl Player {
             }
         };
         self.presentation.set(next);
-    }
-
-    pub(in crate::features) fn toggle_theater(self, can_enter: bool) {
-        if self.is_fullscreen_untracked() {
-            if can_enter {
-                self.set_theater(true);
-            } else {
-                self.set_theater(false);
-                self.set_full(false);
-            }
-        } else if self.is_theater_untracked() {
-            self.set_theater(false);
-        } else if can_enter {
-            self.set_theater(true);
-        }
     }
 
     pub(super) fn inline_focused(self) -> bool {
@@ -1864,7 +1855,8 @@ mod tests {
             rotate: true,
             ..Toolbar::default()
         };
-        assert_eq!(tablet_full.step(Some(More), true), Some(Rotate));
+        assert_eq!(tablet_full.step(Some(More), true), Some(Fullscreen));
+        assert_eq!(tablet_full.step(Some(Fullscreen), true), Some(Rotate));
         assert_eq!(tablet_full.step(Some(Rotate), true), Some(OrientationLock));
         assert_eq!(tablet_full.step(Some(OrientationLock), true), Some(Lock));
         assert_eq!(tablet_full.step(None, false), Some(Lock));
@@ -1918,6 +1910,7 @@ mod tests {
             .visible(DanmakuList)
         );
         assert!(!audio.visible(Video));
+        assert!(!audio.visible(Fullscreen));
         assert!(!audio.visible(Danmaku));
         assert!(!audio.visible(Picture));
         assert!(audio.visible(Sound));
