@@ -1,5 +1,6 @@
 mod adb;
 mod frames;
+mod home_scroll;
 mod parse;
 mod private;
 mod sample;
@@ -70,6 +71,8 @@ enum Action {
     Flow(flow::Options),
     #[command(about = "采集或分析 Perfetto 跟踪")]
     Trace(trace::Options),
+    #[command(about = "离线首页浏览与快速滚动性能测试")]
+    HomeScroll(home_scroll::Options),
 }
 
 struct Info {
@@ -253,6 +256,7 @@ pub(super) fn run(args: Options) -> Result<()> {
             Action::Startup(opts) => private::startup(opts),
             Action::Sample(opts) => private::sample(opts, false),
             Action::Monitor(opts) => private::sample(opts, true),
+            Action::HomeScroll(opts) => home_scroll::run(opts),
         };
     }
     ensure!(

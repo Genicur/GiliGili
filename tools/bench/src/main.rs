@@ -126,6 +126,15 @@ mod perf_cli_tests {
                 "flow.json",
             ],
             vec!["perf", "android", "flow", "compare", "base.json", "cand.json"],
+            vec!["perf", "android", "home-scroll", "--ace3", "--runs", "3"],
+            vec![
+                "perf",
+                "android",
+                "home-scroll",
+                "--compare-only",
+                "baseline.json",
+                "candidate.json",
+            ],
             vec!["perf", "android", "trace", "capture", "--serial", "emulator-5588"],
             vec![
                 "perf",

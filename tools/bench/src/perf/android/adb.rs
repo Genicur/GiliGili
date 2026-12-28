@@ -40,6 +40,7 @@ pub(in crate::perf) struct Device {
     pub(super) adb: PathBuf,
     port: u16,
     serial: Option<String>,
+    resolved_serial: OnceCell<Option<String>>,
     label: OnceCell<String>,
     stats: RefCell<Stats>,
     cleanup: bool,
@@ -97,25 +98,91 @@ impl Device {
             adb: if adb.is_file() { adb } else { "adb".into() },
             port,
             serial: target.serial.clone(),
+            resolved_serial: OnceCell::new(),
             label: OnceCell::new(),
             stats: RefCell::default(),
             cleanup: false,
         })
     }
 
-    pub(in crate::perf) fn command(&self) -> Command {
+    fn base_command(&self) -> Command {
         let mut cmd = Command::new(&self.adb);
         cmd.arg("-P").arg(self.port.to_string()).env_remove("ADB_SERVER_SOCKET");
+        cmd
+    }
+
+    fn resolve_ace3_serial(&self) -> Option<String> {
+        if let Some(existing) = self.resolved_serial.get() {
+            return existing.clone();
+        }
+        if self.serial.is_some() {
+            return None;
+        }
+        let usb = mobile::capture(
+            self.base_command().args(["-d", "get-state"]),
+            Duration::from_secs(3),
+            1024,
+        );
+        if usb.is_ok_and(|bytes| String::from_utf8_lossy(&bytes).trim() == "device") {
+            let _ = self.resolved_serial.set(None);
+            return None;
+        }
+        let found = mobile::capture(
+            self.base_command().args(["devices", "-l"]),
+            Duration::from_secs(5),
+            64 * 1024,
+        )
+        .ok()
+        .and_then(|bytes| {
+            let text = String::from_utf8_lossy(&bytes);
+            let mut matches = text.lines().filter_map(|line| {
+                let mut parts = line.split_whitespace();
+                let serial = parts.next()?;
+                let state = parts.next()?;
+                if state != "device" {
+                    return None;
+                }
+                parts
+                    .any(|token| token == "model:PJE110")
+                    .then(|| serial.to_owned())
+            });
+            let first = matches.next()?;
+            matches.next().is_none().then_some(first)
+        });
+        if let Some(serial) = found {
+            let _ = self.resolved_serial.set(Some(serial.clone()));
+            Some(serial)
+        } else {
+            None
+        }
+    }
+
+    pub(in crate::perf) fn command(&self) -> Command {
+        let mut cmd = self.base_command();
         if let Some(serial) = &self.serial {
             let runtime = std::path::absolute("outputs/mobile/runtime")
                 .unwrap_or_else(|_| "outputs/mobile/runtime".into());
             cmd.args(["-s", serial])
                 .env("HOME", runtime.join("home"))
                 .env("ANDROID_USER_HOME", runtime.join("android"));
+        } else if let Some(Some(serial)) = self.resolved_serial.get() {
+            cmd.args(["-s", serial]);
         } else {
             cmd.arg("-d");
         }
         cmd
+    }
+
+    pub(super) fn clone_transport(&self) -> Self {
+        Self {
+            adb: self.adb.clone(),
+            port: self.port,
+            serial: self.serial.clone(),
+            resolved_serial: self.resolved_serial.clone(),
+            label: self.label.clone(),
+            stats: RefCell::default(),
+            cleanup: false,
+        }
     }
 
     pub(in crate::perf) fn cleanup_mode(&mut self) {
@@ -175,6 +242,8 @@ impl Device {
                     && digits(ms)
                     && ms.parse::<u16>().is_ok_and(|n| (50..=5000).contains(&n))
             }
+            ["shell", "dumpsys", "gfxinfo", PACKAGE, "reset"] => true,
+            ["shell", "wm", "size"] => true,
             ["shell", line] => line
                 .strip_prefix("read now idle < /proc/uptime && echo $now && cat /proc/")
                 .and_then(|s| s.strip_suffix("/stat"))
@@ -205,6 +274,9 @@ impl Device {
     }
 
     pub(in crate::perf) fn verify(&self) -> Result<String> {
+        if self.serial.is_none() {
+            let _ = self.resolve_ace3_serial();
+        }
         ensure!(self.execute(&["get-state"])?.trim() == "device", "Android 设备未就绪");
         let label = if self.serial.is_some() {
             let output = self.execute(&["emu", "avd", "name"])?;
@@ -333,6 +405,45 @@ impl Device {
             "*:S",
         ])
         .unwrap_or_default()
+    }
+
+    pub(super) fn push(&self, local: &std::path::Path, remote: &str) -> Result<()> {
+        ensure!(remote.starts_with("/data/local/tmp/"), "仅允许写入 /data/local/tmp/");
+        self.verify()?;
+        let output = mobile::capture(
+            self.command().arg("push").arg(local).arg(remote),
+            Duration::from_secs(60),
+            MAX_OUTPUT,
+        )?;
+        let _ = output;
+        Ok(())
+    }
+
+    pub(super) fn pull(&self, remote: &str, local: &std::path::Path) -> Result<()> {
+        ensure!(remote.starts_with("/data/local/tmp/"), "仅允许从 /data/local/tmp/ 拉取");
+        self.verify()?;
+        let output = mobile::capture(
+            self.command().arg("pull").arg(remote).arg(local),
+            Duration::from_secs(60),
+            MAX_OUTPUT,
+        )?;
+        let _ = output;
+        Ok(())
+    }
+
+    pub(super) fn shell_script(&self, script: &str, timeout: Duration) -> Result<String> {
+        self.verify()?;
+        let capture = if self.cleanup {
+            mobile::capture_cleanup
+        } else {
+            mobile::capture
+        };
+        let bytes = capture(self.command().args(["shell", script]), timeout, MAX_OUTPUT)?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    pub(super) fn is_ace3(&self) -> bool {
+        self.serial.is_none()
     }
 
     pub(super) fn launch_log(&self, pid: u32) -> String {
