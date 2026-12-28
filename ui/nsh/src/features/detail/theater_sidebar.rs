@@ -589,7 +589,7 @@ impl Details {
                 .discussion
                 .total
                 .get()
-                .map(|n| format!("共 {} 条评论", ui_model::format::grouped_count(n)))
+                .map(|n| format!("共 {} 条评论", number(n)))
                 .unwrap_or_default(),
             Pane::Tab(PlayerSidebarTab::Subtitles) => self
                 .player

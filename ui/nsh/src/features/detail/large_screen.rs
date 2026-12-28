@@ -426,7 +426,7 @@ impl Details {
                 .map(|v| format!("{} 播放", number(v))),
             stats
                 .and_then(|s| s.danmaku)
-                .map(|v| format!("{} 弹幕", ui_model::format::grouped_count(v))),
+                .map(|v| format!("{} 弹幕", number(v))),
         ]
         .into_iter()
         .flatten()
@@ -647,11 +647,7 @@ impl Details {
                             .as_ref()
                             .and_then(|v| v.shares)
                             .map(|n| {
-                                label(
-                                    format!("分享 {}", ui_model::format::grouped_count(n)),
-                                    scale.meta,
-                                    tokens::MUTED,
-                                )
+                                label(format!("分享 {}", number(n)), scale.meta, tokens::MUTED)
                             }),
                     )
             },

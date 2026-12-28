@@ -471,7 +471,7 @@ impl CommentsView {
                         .text_color(rgb(self.palette.muted))
                         .font_features(ui::tabular_numbers())
                         .whitespace_nowrap()
-                        .child(format!("{} 条评论", ui::grouped_count(count)))
+                        .child(format!("{} 条评论", ui::abbreviated_count(count)))
                 }))
                 .child(
                     ui::page::icon_button("comments-refresh", IconName::RefreshCw, "刷新")
@@ -543,7 +543,7 @@ impl CommentsView {
                                 .text_xs()
                                 .text_color(rgb(self.palette.muted))
                                 .font_features(ui::tabular_numbers())
-                                .child(ui::grouped_count(count))
+                                .child(ui::abbreviated_count(count))
                         }))
                         .into_any_element()
                 })
@@ -886,8 +886,8 @@ impl CommentsView {
         };
         let label = match (expanded, total) {
             (true, 0) => "收起回复".into(),
-            (true, total) => format!("收起 {} 条回复", ui::grouped_count(total)),
-            (false, total) => format!("查看 {} 条回复", ui::grouped_count(total)),
+            (true, total) => format!("收起 {} 条回复", ui::abbreviated_count(total)),
+            (false, total) => format!("查看 {} 条回复", ui::abbreviated_count(total)),
         };
         let header = flow().flex_none().pr_2().items_start().justify_between().child(
             self.row_button("toggle-comment-thread")
@@ -2191,14 +2191,8 @@ fn comment_input(
 
 fn comment_likes(count: u64, liked: bool) -> (String, String) {
     let action = if liked { "取消点赞" } else { "点赞" };
-    let exact = ui::grouped_count(count);
-    let label = format!("{action} {exact}");
-    let visible = if count < 10_000 {
-        exact
-    } else {
-        ui::abbreviated_count(count)
-    };
-    (visible, label)
+    let label = format!("{action} {}", ui::grouped_count(count));
+    (ui::abbreviated_count(count), label)
 }
 
 fn comment_meta_text(time: &str, location: Option<&str>) -> String {
@@ -2429,8 +2423,8 @@ mod tests {
 
     #[test]
     fn comment_likes_compact_at_ten_thousand_and_keep_the_exact_action_label() {
-        assert_eq!(comment_likes(9_999, false), ("9,999".into(), "点赞 9,999".into()));
-        assert_eq!(comment_likes(10_000, false), ("1.0万".into(), "点赞 10,000".into()));
+        assert_eq!(comment_likes(9_999, false), ("9999".into(), "点赞 9,999".into()));
+        assert_eq!(comment_likes(10_000, false), ("1万".into(), "点赞 10,000".into()));
         assert_eq!(comment_likes(245_411, false), ("24.5万".into(), "点赞 245,411".into()));
         assert_eq!(comment_likes(313_099, true), ("31.3万".into(), "取消点赞 313,099".into()));
     }

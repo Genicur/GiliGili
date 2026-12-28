@@ -164,10 +164,22 @@ pub fn seek_position(value: &str, duration: f64) -> Result<f64, &'static str> {
 }
 
 pub fn abbreviated_count(count: u64) -> String {
-    match count {
-        100_000_000.. => format!("{:.1}亿", count as f64 / 100_000_000.),
-        10_000.. => format!("{:.1}万", count as f64 / 10_000.),
-        _ => count.to_string(),
+    const WAN: u64 = 10_000;
+    const YI: u64 = WAN * WAN;
+
+    if count < WAN {
+        return count.to_string();
+    }
+    let (step, unit) = if count >= YI - WAN / 20 {
+        (YI / 10, "亿")
+    } else {
+        (WAN / 10, "万")
+    };
+    let tenths = count / step + u64::from(count % step >= step / 2);
+    let whole = tenths / 10;
+    match tenths % 10 {
+        0 => format!("{whole}{unit}"),
+        digit => format!("{whole}.{digit}{unit}"),
     }
 }
 
@@ -196,24 +208,6 @@ pub fn grouped_count(count: u64) -> String {
         grouped.push(digit);
     }
     grouped
-}
-
-pub fn reaction_count(count: u64) -> String {
-    const WAN: u64 = 10_000;
-    const YI: u64 = WAN * WAN;
-    const TENTHS: u64 = 10;
-
-    if count < WAN {
-        return grouped_count(count);
-    }
-
-    let wan_tenths = count.div_ceil(WAN / TENTHS);
-    let (tenths, unit) = if wan_tenths < YI / WAN * TENTHS {
-        (wan_tenths, "万")
-    } else {
-        (count.div_ceil(YI / TENTHS), "亿")
-    };
-    format!("{}.{}{unit}", tenths / TENTHS, tenths % TENTHS)
 }
 
 #[cfg(test)]
@@ -260,11 +254,22 @@ mod tests {
     }
 
     #[test]
-    fn card_numbers_keep_the_desktop_precision_and_reaction_rounding() {
-        assert_eq!(abbreviated_count(9999), "9999");
-        assert_eq!(abbreviated_count(10_001), "1.0万");
-        assert_eq!(reaction_count(10_001), "1.1万");
-        assert_eq!(abbreviated_count(123_000_000), "1.2亿");
+    fn counts_round_to_one_decimal_and_omit_trailing_zeroes() {
+        for (count, expected) in [
+            (0, "0"),
+            (9_999, "9999"),
+            (10_000, "1万"),
+            (10_001, "1万"),
+            (10_500, "1.1万"),
+            (484_410, "48.4万"),
+            (55_134_000, "5513.4万"),
+            (99_999_499, "9999.9万"),
+            (99_999_500, "1亿"),
+            (100_000_000, "1亿"),
+            (123_000_000, "1.2亿"),
+        ] {
+            assert_eq!(abbreviated_count(count), expected, "{count}");
+        }
         assert_eq!(grouped_count(123_456_789), "123,456,789");
         assert_eq!(format_bytes(2048), "2.0 KiB");
         assert_eq!(format_bytes(1 << 20), "1.0 MiB");

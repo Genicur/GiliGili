@@ -73,7 +73,7 @@ fn video_metadata_text(
     join_metadata([
         published,
         views.map(|count| format!("{} 播放", ui::abbreviated_count(count))),
-        danmaku.map(|count| format!("{} 弹幕", ui::grouped_count(count))),
+        danmaku.map(|count| format!("{} 弹幕", ui::abbreviated_count(count))),
         part,
     ])
 }
@@ -606,7 +606,7 @@ impl DetailView {
         let meta = viewers
             .map(|total| format!("{total} 人在看"))
             .into_iter()
-            .chain(shares.map(|count| format!("分享 {}", ui::grouped_count(count))))
+            .chain(shares.map(|count| format!("分享 {}", ui::abbreviated_count(count))))
             .collect::<Vec<_>>()
             .join(" · ");
         div()
@@ -1203,16 +1203,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn video_metadata_groups_numbers_and_joins_only_present_fields() {
+    fn video_metadata_abbreviates_counts_and_joins_only_present_fields() {
         assert_eq!(
             video_metadata_text(
                 Some("2026-12-09 12:41".into()),
                 Some(583_000),
-                Some(1259),
+                Some(484_410),
                 Some("第 2 P".into())
             )
             .as_deref(),
-            Some("2026-12-09 12:41 · 58.3万 播放 · 1,259 弹幕 · 第 2 P"),
+            Some("2026-12-09 12:41 · 58.3万 播放 · 48.4万 弹幕 · 第 2 P"),
         );
         assert_eq!(
             video_metadata_text(None, None, Some(0), Some("分支 B".into())).as_deref(),
