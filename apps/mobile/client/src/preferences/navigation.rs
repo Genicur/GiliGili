@@ -245,7 +245,9 @@ impl Navigation {
         let mut normalized = Vec::with_capacity(Primary::PHONE_MIDDLE.len());
         for entry in self.phone_destinations.drain(..) {
             if Primary::PHONE_MIDDLE.contains(&entry.item)
-                && !normalized.iter().any(|e: &Placement<Primary>| e.item == entry.item)
+                && !normalized
+                    .iter()
+                    .any(|e: &Placement<Primary>| e.item == entry.item)
             {
                 normalized.push(entry);
             }

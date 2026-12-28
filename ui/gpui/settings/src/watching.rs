@@ -91,8 +91,7 @@ pub(super) fn matches_setting(card: Card, title: &str, query: &str) -> bool {
         Card::DanmakuDefaults => {
             title == danmaku::STYLE
                 && any(&["弹幕渲染", "精致", "标准", "醒目", Detail::Danmaku.label()])
-                || title == danmaku::SCROLL_SPEED
-                    && any(&["滚动弹幕时长", "弹幕速度", "倍速", "秒"])
+                || title == danmaku::SCROLL_SPEED && any(&["滚动弹幕时长", "弹幕速度", "倍速", "秒"])
         }
         Card::DanmakuFilters => {
             title == danmaku::RULES_TITLE

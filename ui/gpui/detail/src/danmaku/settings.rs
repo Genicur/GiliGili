@@ -217,7 +217,11 @@ impl DetailView {
         let NumericSetting { minimum, maximum, step, format, .. } = setting;
         let speed = kind == Numeric::ScrollDuration;
         let position = move |value| {
-            if speed { Prefs::scroll_speed_slider_position(value) } else { value }
+            if speed {
+                Prefs::scroll_speed_slider_position(value)
+            } else {
+                value
+            }
         };
         let selected = f32::from(position(value));
         let view = cx.weak_entity();

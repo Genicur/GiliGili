@@ -1262,7 +1262,8 @@ impl Panel {
             });
             let can_pull = ctx.get_untracked().is_tablet() && !history;
             let pull = animated_value(0.0);
-            let refreshing = move || self.state.get() == State::Loading && self.next.get().is_none();
+            let refreshing =
+                move || self.state.get() == State::Loading && self.next.get().is_none();
             let list = workspace::rows(move || self.rows.with(Vec::len), move |at| self.row(at))
                 .element_ref(&self.list)
                 .when(can_pull, |v| {
@@ -1286,14 +1287,9 @@ impl Panel {
                         }
                     })
             };
-            view()
-                .relative()
-                .flex_1()
-                .min_h_0()
-                .child(list)
-                .child(can_pull.then(|| {
-                    ui_nsh_widgets::status::pull_refresh_indicator(pull, refreshing)
-                }))
+            view().relative().flex_1().min_h_0().child(list).child(
+                can_pull.then(|| ui_nsh_widgets::status::pull_refresh_indicator(pull, refreshing)),
+            )
         })
     }
 

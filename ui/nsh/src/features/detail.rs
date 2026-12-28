@@ -38,8 +38,8 @@ use kit::{
 };
 use navigation::{Bookmark, GridLink};
 pub(super) use navigation::{DetailRoute, LaunchMode, Navigation, ReturnPath};
-pub(super) use strip::AudioPreview;
 use player::{FullscreenDrawerTab, Player};
+pub(super) use strip::AudioPreview;
 use tokens::{ControlScale, TypeScale};
 
 const PART_HEIGHT: f32 = 40.;

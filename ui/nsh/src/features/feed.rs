@@ -3678,8 +3678,7 @@ impl Browser {
                 ),
             )
             .child(ui_nsh_widgets::status::pull_refresh_indicator(
-                pull,
-                refreshing,
+                pull, refreshing,
             ))
     }
 }

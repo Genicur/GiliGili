@@ -390,9 +390,7 @@ impl Editor {
                     nav.move_phone_destination(source, target)
                 }
                 (_, Item::Tab(source), Item::Tab(target)) => nav.move_home(source, target),
-                (_, Item::Link(source), Item::Link(target)) => {
-                    nav.move_destination(source, target)
-                }
+                (_, Item::Link(source), Item::Link(target)) => nav.move_destination(source, target),
                 _ => return,
             }
         }

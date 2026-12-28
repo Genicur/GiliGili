@@ -54,7 +54,12 @@ pub fn words(
                     .w_full()
                     .flex_row()
                     .gap(px(10.))
-                    .child(view().flex_1().min_w_0().child(render(base, pair[0].clone())))
+                    .child(
+                        view()
+                            .flex_1()
+                            .min_w_0()
+                            .child(render(base, pair[0].clone())),
+                    )
                     .child(
                         view()
                             .flex_1()

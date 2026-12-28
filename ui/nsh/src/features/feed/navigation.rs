@@ -270,11 +270,7 @@ impl Chrome {
         }
     }
 
-    pub(super) fn phone_active(
-        &self,
-        route: &Browse,
-        entered_from_mine: bool,
-    ) -> Option<Primary> {
+    pub(super) fn phone_active(&self, route: &Browse, entered_from_mine: bool) -> Option<Primary> {
         let dest = destination(route, UiFamily::Phone);
         match dest {
             Primary::History | Primary::WatchLater | Primary::Favorites => {
@@ -506,11 +502,15 @@ impl Browser {
         if self.shell.family != UiFamily::Phone || self.entered_from_mine.get_untracked() {
             return false;
         }
-        let dest = self.route.with_untracked(|r| destination(r, UiFamily::Phone));
+        let dest = self
+            .route
+            .with_untracked(|r| destination(r, UiFamily::Phone));
         matches!(
             dest,
             Primary::WatchLater | Primary::Favorites | Primary::History
-        ) && self.chrome.with_untracked(|nav| nav.primary.contains(&dest))
+        ) && self
+            .chrome
+            .with_untracked(|nav| nav.primary.contains(&dest))
     }
 
     pub(super) fn reconcile_navigation(self, nav: &Chrome) {
@@ -518,7 +518,9 @@ impl Browser {
             if self.phone_downloads.get_untracked() && !nav.primary.contains(&Primary::Downloads) {
                 self.phone_downloads.set(false);
             }
-            let current = self.route.with_untracked(|r| destination(r, UiFamily::Phone));
+            let current = self
+                .route
+                .with_untracked(|r| destination(r, UiFamily::Phone));
             if matches!(
                 current,
                 Primary::WatchLater | Primary::Favorites | Primary::History
@@ -890,8 +892,7 @@ impl Browser {
                 RailOwner::Detail => self.leave_for(item),
                 RailOwner::Browse => {
                     if self.shell.family == UiFamily::Phone {
-                        let leaving_search =
-                            self.search.get_untracked() && item != Primary::Search;
+                        let leaving_search = self.search.get_untracked() && item != Primary::Search;
                         let leaving_downloads =
                             self.phone_downloads.get_untracked() && item != Primary::Downloads;
                         if leaving_search {

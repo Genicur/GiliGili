@@ -125,10 +125,7 @@ pub const PULL_REFRESH_HEIGHT: f32 = 44.;
 const PULL_REFRESH_WIDTH: f32 = 144.;
 const PULL_REFRESH_CURVE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 44" fill="none"><path d="M3 0C21 0 24 43 48 43H96C120 43 123 0 141 0" stroke="currentColor" stroke-width="1" stroke-linecap="round"/></svg>"#;
 
-pub fn pull_refresh_indicator(
-    pull: AnimatedValue,
-    refreshing: impl IntoReactive<bool>,
-) -> View {
+pub fn pull_refresh_indicator(pull: AnimatedValue, refreshing: impl IntoReactive<bool>) -> View {
     let refreshing = refreshing.into_reactive();
     let is_refreshing = computed(move || refreshing.get());
     let turn = animated_value(0.0);
@@ -223,12 +220,11 @@ pub fn pull_refresh_indicator(
                         .absolute()
                         .opacity(move || if is_refreshing.get() { 0.0_f32 } else { 1.0 })
                         .when(!reduce_motion(), |v| v.bind_rotate(&pull_rotate))
-                        .child(
-                            view()
-                                .absolute()
-                                .bind_opacity(&muted_alpha)
-                                .child(icon(REFRESH, 17., || tokens::MUTED.rgba())),
-                        )
+                        .child(view().absolute().bind_opacity(&muted_alpha).child(icon(
+                            REFRESH,
+                            17.,
+                            || tokens::MUTED.rgba(),
+                        )))
                         .child(
                             view()
                                 .bind_opacity(&armed_alpha)

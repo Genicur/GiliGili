@@ -79,13 +79,19 @@ impl Browser {
                                                 move || route.with(Tab::of).is_some(),
                                                 move || b.phone_header(false),
                                             )
-                                            .otherwise(move || {
-                                                when(
-                                                    move || route.with(social::phone_index).is_some(),
-                                                    move || b.phone_header(true),
-                                                )
-                                                .otherwise(move || b.phone_subpage_bar())
-                                            })
+                                            .otherwise(
+                                                move || {
+                                                    when(
+                                                        move || {
+                                                            route
+                                                                .with(social::phone_index)
+                                                                .is_some()
+                                                        },
+                                                        move || b.phone_header(true),
+                                                    )
+                                                    .otherwise(move || b.phone_subpage_bar())
+                                                },
+                                            )
                                         },
                                     ))
                                     .child(when(in_chart, move || b.chart_header()))
@@ -225,8 +231,7 @@ impl Browser {
             .child(when(
                 move || {
                     b.geometry.get().bottom
-                        && !((b.search.get()
-                            || route.with(|r| mine::space::account(r).is_some()))
+                        && !((b.search.get() || route.with(|r| mine::space::account(r).is_some()))
                             && keyboard_height().0 > 0.)
                 },
                 move || dynamic(move || b.rail(true)),

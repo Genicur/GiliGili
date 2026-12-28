@@ -530,8 +530,7 @@ impl SettingsView {
         }
         self.danmaku_rule_editor.discard_stale(&settings.danmaku.rules);
         let height_changed = self.settings.window.toolbar_height != settings.window.toolbar_height;
-        let scroll_changed =
-            self.settings.danmaku.scroll_duration != settings.danmaku.scroll_duration;
+        let scroll_changed = self.settings.danmaku.scroll_duration != settings.danmaku.scroll_duration;
         let screenshot_changed = self.settings.media.screenshot != settings.media.screenshot;
         self.settings = settings.clone();
         self.sync_rule_lists(window, cx);

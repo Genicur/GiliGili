@@ -310,11 +310,7 @@ impl SettingsView {
             .into_any_element(),
         )
     }
-    pub(super) fn motion_rows(
-        &self,
-        palette: Palette,
-        cx: &Context<Self>,
-    ) -> Vec<crate::watching::Row> {
+    pub(super) fn motion_rows(&self, palette: Palette, cx: &Context<Self>) -> Vec<crate::watching::Row> {
         let prefs = &self.settings.danmaku;
         let defaults = Card::DanmakuDefaults;
         let toggle =

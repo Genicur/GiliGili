@@ -373,7 +373,10 @@ impl Menu {
             ));
         }
         if self.browser.route.with_untracked(Browse::filters_creators) {
-            rows.push((Action::FilterMenu, Choice::new("屏蔽与过滤", "仅本机", false)));
+            rows.push((
+                Action::FilterMenu,
+                Choice::new("屏蔽与过滤", "仅本机", false),
+            ));
         }
         if shell.clipboard && !tv {
             rows.push((Action::CopyLink, Choice::new("复制链接", "", false)));
@@ -696,7 +699,10 @@ impl Menu {
         let mut categories = Vec::new();
         for name in feed_api::card_feedback(&self.source.get()).categories {
             let trimmed = name.trim();
-            if !trimmed.is_empty() && !categories.iter().any(|existing: &String| existing == trimmed)
+            if !trimmed.is_empty()
+                && !categories
+                    .iter()
+                    .any(|existing: &String| existing == trimmed)
             {
                 categories.push(trimmed.to_owned());
             }
@@ -708,7 +714,10 @@ impl Menu {
             .with_untracked(|p| p.feed.filters.categories.clone());
         let mut rows = Vec::new();
         if card.owner_id.is_some() {
-            rows.push((Action::Hide, Choice::new("屏蔽这位 UP 主", card.owner, false)));
+            rows.push((
+                Action::Hide,
+                Choice::new("屏蔽这位 UP 主", card.owner, false),
+            ));
         }
         rows.push((
             Action::FilterTitle,
@@ -720,7 +729,11 @@ impl Menu {
                 Action::FilterCategory(idx),
                 Choice::new(
                     format!("过滤「{name}」分区"),
-                    if already { "已过滤" } else { "本机隐藏该分区" },
+                    if already {
+                        "已过滤"
+                    } else {
+                        "本机隐藏该分区"
+                    },
                     already,
                 ),
             ));
@@ -802,7 +815,8 @@ impl Menu {
             match result {
                 Ok(next) => {
                     shell.preferences.set(next);
-                    self.browser.feed_filter_added(Vec::new(), vec![category.clone()]);
+                    self.browser
+                        .feed_filter_added(Vec::new(), vec![category.clone()]);
                     self.browser.sheet.set(None);
                     self.browser.notify(format!("已过滤「{category}」分区"));
                 }

@@ -202,21 +202,21 @@ impl Browser {
                             .px(move || {
                                 px(if ctx.get().safe_width() < 640. {
                                     design::ITEM_GAP
-                            } else {
-                                design::PAGE_INSET
+                                } else {
+                                    design::PAGE_INSET
+                                })
                             })
-                        })
-                        .py(px(16.))
-                        .child(
-                            view()
-                                .w_full()
-                                .gap(px(16.))
-                                .child(self.shell.secure_storage.then(|| self.account_strip()))
-                                .child(self.library_sections()),
-                        ),
-                ),
-        )
-        .child(tablet.then(|| ui_nsh_widgets::status::pull_refresh_indicator(pull, pulling)))
+                            .py(px(16.))
+                            .child(
+                                view()
+                                    .w_full()
+                                    .gap(px(16.))
+                                    .child(self.shell.secure_storage.then(|| self.account_strip()))
+                                    .child(self.library_sections()),
+                            ),
+                    ),
+            )
+            .child(tablet.then(|| ui_nsh_widgets::status::pull_refresh_indicator(pull, pulling)))
     }
 
     fn account_strip(self) -> View {
