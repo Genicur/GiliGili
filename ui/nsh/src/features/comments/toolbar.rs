@@ -65,7 +65,7 @@ impl Discussion {
             Tool::Refresh => {}
         }
         panel.scroll_to_offset(px(0.), false);
-        self.load(false);
+        self.load(LoadMode::Reset);
         true
     }
 

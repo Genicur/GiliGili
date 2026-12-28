@@ -443,7 +443,10 @@ impl Panel {
                     return None;
                 }
                 match self.phase.get() {
-                    PanelPhase::Loading(_) => {
+                    PanelPhase::Loading { pull: true, .. } => {
+                        return None;
+                    }
+                    PanelPhase::Loading { pull: false, .. } => {
                         return Some(Notice::Loading.inline(ctx, "正在加载回复…"));
                     }
                     PanelPhase::Failed { message, .. } => {
@@ -521,6 +524,10 @@ impl Panel {
         if !self.overlay {
             return reader.into_element();
         }
+        let pull = animated_value(0.0);
+        let dismiss = signal(false);
+        let dismiss_task = Task::new();
+        let refreshing = move || self.is_refreshing() || dismiss.get();
         ui_nsh_widgets::comments::drawer(
             view()
                 .flex_none()
@@ -548,9 +555,36 @@ impl Panel {
             self.discussion
                 .discussion_list(self.list, |_, _, _| view())
                 .element_ref(&self.list)
+                .refreshing(refreshing)
+                .pull_value(&pull)
+                .refresh_indicator(Some(px(ui_nsh_widgets::status::PULL_REFRESH_HEIGHT)))
+                .on_refresh(move || {
+                    if !self.pull_refresh() && !self.is_refreshing_untracked() {
+                        dismiss.set(true);
+                        dismiss_task.start(async move {
+                            next_frame().await;
+                            dismiss.set(false);
+                        });
+                    }
+                })
                 .estimated_item_size(px(158.)),
             self.discussion.reply_editor(self.list),
-            reader,
+            view()
+                .absolute()
+                .inset_0()
+                .pointer_events(PointerEvents::BoxNone)
+                .child(
+                    view()
+                        .absolute()
+                        .top(px(46.))
+                        .left_0()
+                        .right_0()
+                        .pointer_events(PointerEvents::None)
+                        .child(ui_nsh_widgets::status::pull_refresh_indicator(
+                            pull, refreshing,
+                        )),
+                )
+                .child(reader),
         )
         .into_element()
     }

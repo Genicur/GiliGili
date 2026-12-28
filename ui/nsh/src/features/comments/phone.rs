@@ -56,28 +56,33 @@ impl Discussion {
             .min_h_0()
             .child(self.status())
             .child(
-                attach(
-                    self.prefixed_list(panel, count, prefix, move |row, index, pinned| {
-                        self.flat_row(
-                            &row,
-                            None,
-                            pinned,
-                            move || {
-                                !self.in_replies()
-                                    && !self.links.visible()
-                                    && kit::focus::shows_focus(self.shell.policy(), focused(index))
-                            },
-                            move || press(index),
-                            login,
-                        )
-                        .test_id(&format!("comment-{index}"))
-                    }),
-                )
-                .element_ref(&panel)
-                .min_h_0()
-                .overflow_hidden()
-                .flex_1()
-                .estimated_item_size(px(154.)),
+                self.wrap_pull_refresh(
+                    attach(
+                        self.prefixed_list(panel, count, prefix, move |row, index, pinned| {
+                            self.flat_row(
+                                &row,
+                                None,
+                                pinned,
+                                move || {
+                                    !self.in_replies()
+                                        && !self.links.visible()
+                                        && kit::focus::shows_focus(
+                                            self.shell.policy(),
+                                            focused(index),
+                                        )
+                                },
+                                move || press(index),
+                                login,
+                            )
+                            .test_id(&format!("comment-{index}"))
+                        }),
+                    )
+                    .element_ref(&panel)
+                    .min_h_0()
+                    .overflow_hidden()
+                    .flex_1()
+                    .estimated_item_size(px(154.)),
+                ),
             )
             .child(self.continuation(focused))
             .child(self.list_status(focused))

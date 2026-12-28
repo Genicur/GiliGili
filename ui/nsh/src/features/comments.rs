@@ -113,10 +113,24 @@ impl Links {
 
 use ui_nsh_widgets::comments::{Action as CardAction, Card, Status, status as comment_status};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LoadMode {
+    Reset,
+    Refresh,
+    Append,
+}
+
 #[derive(Clone)]
 enum DiscussionLoad {
     Idle,
     LoadingInitial,
+    Refreshing {
+        previous: Option<TailState<Cursor>>,
+    },
+    RefreshFailed {
+        message: String,
+        previous: Option<TailState<Cursor>>,
+    },
     FailedInitial(String),
     Ready(TailState<Cursor>),
 }
@@ -124,29 +138,56 @@ enum DiscussionLoad {
 impl DiscussionLoad {
     fn is_loading(&self) -> bool {
         match self {
-            Self::LoadingInitial => true,
+            Self::LoadingInitial | Self::Refreshing { .. } => true,
             Self::Ready(tail) => tail.is_loading(),
-            Self::Idle | Self::FailedInitial(_) => false,
+            Self::Idle | Self::FailedInitial(_) | Self::RefreshFailed { .. } => false,
         }
+    }
+
+    fn is_refreshing(&self) -> bool {
+        matches!(self, Self::Refreshing { .. })
     }
 
     fn is_paused(&self) -> bool {
         match self {
             Self::Ready(tail) => tail.is_paused(),
-            Self::Idle | Self::LoadingInitial | Self::FailedInitial(_) => false,
+            Self::Idle
+            | Self::LoadingInitial
+            | Self::Refreshing { .. }
+            | Self::RefreshFailed { .. }
+            | Self::FailedInitial(_) => false,
         }
     }
 
     fn error(&self) -> Option<&str> {
         match self {
-            Self::FailedInitial(message) => Some(message.as_str()),
+            Self::FailedInitial(message) | Self::RefreshFailed { message, .. } => {
+                Some(message.as_str())
+            }
             Self::Ready(tail) => tail.error(),
-            Self::Idle | Self::LoadingInitial => None,
+            Self::Idle | Self::LoadingInitial | Self::Refreshing { .. } => None,
         }
     }
 
     fn is_failed(&self) -> bool {
         self.error().is_some()
+    }
+
+    fn previous_tail(&self) -> Option<TailState<Cursor>> {
+        let normalize = |tail: &TailState<Cursor>| match tail {
+            TailState::Exhausted => TailState::Exhausted,
+            TailState::Paused(cursor) => TailState::Paused(cursor.clone()),
+            TailState::Ready(cursor)
+            | TailState::LoadingMore(cursor)
+            | TailState::LoadMoreFailed { cursor, .. } => TailState::Ready(cursor.clone()),
+        };
+        match self {
+            Self::Ready(tail) => Some(normalize(tail)),
+            Self::Refreshing { previous } | Self::RefreshFailed { previous, .. } => {
+                previous.as_ref().map(normalize)
+            }
+            Self::Idle | Self::LoadingInitial | Self::FailedInitial(_) => None,
+        }
     }
 }
 
@@ -236,7 +277,7 @@ impl Discussion {
                     this.mine.set(false);
                     this.total.set(None);
                     if active {
-                        this.load(false);
+                        this.load(LoadMode::Reset);
                     }
                 }
             });
@@ -613,7 +654,9 @@ impl Discussion {
             let state = self.load.with(|load| match load {
                 DiscussionLoad::LoadingInitial
                 | DiscussionLoad::Ready(TailState::LoadingMore(_)) => Some(Status::Loading),
+                DiscussionLoad::Refreshing { .. } => None,
                 DiscussionLoad::FailedInitial(message)
+                | DiscussionLoad::RefreshFailed { message, .. }
                 | DiscussionLoad::Ready(TailState::LoadMoreFailed { message, .. }) => {
                     Some(Status::Error(if message.is_empty() {
                         "评论暂时不可用".to_owned()
@@ -650,7 +693,7 @@ impl Discussion {
 
     fn more(self) {
         if !self.load.with_untracked(DiscussionLoad::is_paused) {
-            self.load(true)
+            self.load(LoadMode::Append);
         }
     }
 
@@ -663,10 +706,59 @@ impl Discussion {
                     "本页没有符合条件的评论",
                     "继续加载",
                     move || focused(self.rows.with_untracked(Vec::len)),
-                    move || self.load(true),
+                    move || {
+                        self.load(LoadMode::Append);
+                    },
                 )
             },
         )
+    }
+
+    pub(super) fn is_refreshing(self) -> bool {
+        self.load.with(DiscussionLoad::is_refreshing)
+    }
+
+    pub(super) fn is_refreshing_untracked(self) -> bool {
+        self.load.with_untracked(DiscussionLoad::is_refreshing)
+    }
+
+    pub(super) fn pull_refresh(self) -> bool {
+        if self.phone.busy.get_untracked() {
+            return false;
+        }
+        if self.is_refreshing_untracked() {
+            return true;
+        }
+        self.load(LoadMode::Refresh)
+    }
+
+    pub(super) fn wrap_pull_refresh(self, list: List) -> View {
+        let can_pull = !self.shell.tv && self.topic.is_some();
+        let pull = animated_value(0.0);
+        let dismiss = signal(false);
+        let dismiss_task = Task::new();
+        let refreshing = move || self.is_refreshing() || dismiss.get();
+        view()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .child(list.when(can_pull, |list| {
+                list.refreshing(refreshing)
+                    .pull_value(&pull)
+                    .refresh_indicator(Some(px(ui_nsh_widgets::status::PULL_REFRESH_HEIGHT)))
+                    .on_refresh(move || {
+                        if !self.pull_refresh() && !self.is_refreshing_untracked() {
+                            dismiss.set(true);
+                            dismiss_task.start(async move {
+                                next_frame().await;
+                                dismiss.set(false);
+                            });
+                        }
+                    })
+            }))
+            .child(
+                can_pull.then(|| ui_nsh_widgets::status::pull_refresh_indicator(pull, refreshing)),
+            )
     }
 
     pub(super) fn row_anchor(self, index: usize) -> Option<CommentAnchor> {
@@ -696,24 +788,26 @@ impl Discussion {
                 .load
                 .with_untracked(|s| s.is_loading() || s.is_paused())
         {
-            self.load(false);
+            self.load(LoadMode::Reset);
         }
     }
 
     pub(super) fn retry(self) {
-        let append = self.load.with_untracked(|load| match load {
-            DiscussionLoad::Ready(TailState::LoadMoreFailed { .. }) => true,
+        let mode = self.load.with_untracked(|load| match load {
+            DiscussionLoad::Ready(TailState::LoadMoreFailed { .. }) => LoadMode::Append,
+            DiscussionLoad::RefreshFailed { .. } => LoadMode::Refresh,
             DiscussionLoad::Idle
             | DiscussionLoad::LoadingInitial
+            | DiscussionLoad::Refreshing { .. }
             | DiscussionLoad::FailedInitial(_)
             | DiscussionLoad::Ready(
                 TailState::Exhausted
                 | TailState::Ready(_)
                 | TailState::Paused(_)
                 | TailState::LoadingMore(_),
-            ) => false,
+            ) => LoadMode::Reset,
         });
-        if append {
+        if mode == LoadMode::Append {
             self.load.update(|load| {
                 if let DiscussionLoad::Ready(tail) = load
                     && let Some(cursor) = tail.cursor().cloned()
@@ -722,7 +816,7 @@ impl Discussion {
                 }
             });
         }
-        self.load(append);
+        self.load(mode);
     }
 
     pub(super) fn toggle_sort(self, panel: ElementRef) {
@@ -761,16 +855,20 @@ impl Discussion {
         }
     }
 
-    fn load(self, append: bool) {
-        let Some(topic) = self.topic else { return };
+    fn load(self, mode: LoadMode) -> bool {
+        let Some(topic) = self.topic else {
+            return false;
+        };
         if !self
             .epoch
             .matches(self.shell.identity_epoch.get_untracked())
         {
             self.rows.set(vec![]);
             self.load.set(DiscussionLoad::FailedInitial(String::new()));
-            return;
+            return false;
         }
+        let append = mode == LoadMode::Append;
+        let refresh = mode == LoadMode::Refresh;
         let cursor = if append {
             let mut next = None;
             self.load.update(|load| {
@@ -781,18 +879,23 @@ impl Discussion {
                 }
             });
             let Some(cursor) = next else {
-                return;
+                return false;
             };
             cursor
         } else {
             if self.in_replies() {
                 self.close_replies();
             }
-            self.located.set(None);
-            self.unavailable.set(false);
-            self.expanded.set(HashSet::new());
-            self.rows.set(vec![]);
-            self.load.set(DiscussionLoad::LoadingInitial);
+            if refresh {
+                let previous = self.load.with_untracked(DiscussionLoad::previous_tail);
+                self.load.set(DiscussionLoad::Refreshing { previous });
+            } else {
+                self.located.set(None);
+                self.unavailable.set(false);
+                self.expanded.set(HashSet::new());
+                self.rows.set(vec![]);
+                self.load.set(DiscussionLoad::LoadingInitial);
+            }
             if self.mine.get_untracked() {
                 Cursor::Mine {
                     roots: self.sent.with_untracked(|sent| sent.roots().into()),
@@ -819,62 +922,103 @@ impl Discussion {
                     .map(|page| (bound, page))
             },
             move |result| {
-                if epoch != self.shell.identity_epoch.get_untracked() {
-                    self.rows.set(vec![]);
-                    self.load.set(DiscussionLoad::FailedInitial(String::new()));
-                    return;
-                }
-                match result {
-                    Ok((bound, page)) => {
-                        self.bound.set(Some(bound));
-                        Self::observe(self.sent, bound, page.sent, page.items.iter());
-                        if page.unavailable {
-                            self.unavailable.set(true);
-                        }
-                        if !append && page.total.is_some() {
-                            self.total.set(page.total);
-                        }
-                        if page.located.is_some() {
-                            self.located.set(page.located);
-                        }
-                        let before = self.rows.with_untracked(Vec::len);
-                        self.rows.update(|rows| {
-                            let mut seen: HashSet<_> = rows.iter().map(|row| row.id).collect();
-                            rows.extend(
-                                page.items
-                                    .into_iter()
-                                    .filter(|row| seen.insert(row.id))
-                                    .take(1000 - rows.len())
-                                    .map(Arc::new),
-                            );
-                        });
-                        let count = self.rows.with_untracked(Vec::len);
-                        let next = page.next.filter(|_| count < 1000);
-                        let paused = count == before && next.is_some();
-                        let mut tail = TailState::Exhausted;
-                        tail.finish_append(next, paused);
-                        self.load.set(DiscussionLoad::Ready(tail));
-                        log::info!("comments loaded items={count}");
-                    }
-                    Err(error) => {
-                        log::warn!("comments: {}", error.diagnostic());
-                        let message = describe(&error);
-                        if append {
-                            self.load.update(|load| match load {
-                                DiscussionLoad::Ready(tail) => tail.fail_append(message),
-                                DiscussionLoad::Idle
-                                | DiscussionLoad::LoadingInitial
-                                | DiscussionLoad::FailedInitial(_) => {
-                                    *load = DiscussionLoad::FailedInitial(message);
-                                }
-                            });
-                        } else {
-                            self.load.set(DiscussionLoad::FailedInitial(message));
-                        }
-                    }
-                }
+                self.finish_load(mode, epoch, result);
             },
         );
+        true
+    }
+
+    fn finish_load(
+        self,
+        mode: LoadMode,
+        epoch: u64,
+        result: Result<(Topic, mobile_client::replies::DiscussionPage), RequestError>,
+    ) {
+        if epoch != self.shell.identity_epoch.get_untracked() {
+            self.rows.set(vec![]);
+            self.load.set(DiscussionLoad::FailedInitial(String::new()));
+            return;
+        }
+        let append = mode == LoadMode::Append;
+        let refresh = mode == LoadMode::Refresh;
+        match result {
+            Ok((bound, page)) => {
+                self.bound.set(Some(bound));
+                Self::observe(self.sent, bound, page.sent, page.items.iter());
+                if refresh {
+                    self.unavailable.set(page.unavailable);
+                    self.located.set(page.located);
+                } else {
+                    if page.unavailable {
+                        self.unavailable.set(true);
+                    }
+                    if page.located.is_some() {
+                        self.located.set(page.located);
+                    }
+                }
+                if !append && page.total.is_some() {
+                    self.total.set(page.total);
+                }
+                let before = if refresh {
+                    0
+                } else {
+                    self.rows.with_untracked(Vec::len)
+                };
+                if refresh {
+                    let mut seen = HashSet::new();
+                    let fresh: Vec<Arc<Comment>> = page
+                        .items
+                        .into_iter()
+                        .filter(|row| seen.insert(row.id))
+                        .take(1000)
+                        .map(Arc::new)
+                        .collect();
+                    self.expanded
+                        .update(|set| set.retain(|id| seen.contains(id)));
+                    self.rows.set(fresh);
+                } else {
+                    self.rows.update(|rows| {
+                        let mut seen: HashSet<_> = rows.iter().map(|row| row.id).collect();
+                        rows.extend(
+                            page.items
+                                .into_iter()
+                                .filter(|row| seen.insert(row.id))
+                                .take(1000 - rows.len())
+                                .map(Arc::new),
+                        );
+                    });
+                }
+                let count = self.rows.with_untracked(Vec::len);
+                let next = page.next.filter(|_| count < 1000);
+                let paused = count == before && next.is_some();
+                let mut tail = TailState::Exhausted;
+                tail.finish_append(next, paused);
+                self.load.set(DiscussionLoad::Ready(tail));
+                log::info!("comments loaded items={count}");
+            }
+            Err(error) => {
+                log::warn!("comments: {}", error.diagnostic());
+                let message = describe(&error);
+                if append {
+                    self.load.update(|load| match load {
+                        DiscussionLoad::Ready(tail) => tail.fail_append(message),
+                        DiscussionLoad::Idle
+                        | DiscussionLoad::LoadingInitial
+                        | DiscussionLoad::Refreshing { .. }
+                        | DiscussionLoad::RefreshFailed { .. }
+                        | DiscussionLoad::FailedInitial(_) => {
+                            *load = DiscussionLoad::FailedInitial(message);
+                        }
+                    });
+                } else if refresh && !self.rows.with_untracked(Vec::is_empty) {
+                    let previous = self.load.with_untracked(DiscussionLoad::previous_tail);
+                    self.load
+                        .set(DiscussionLoad::RefreshFailed { message, previous });
+                } else {
+                    self.load.set(DiscussionLoad::FailedInitial(message));
+                }
+            }
+        }
     }
 
     fn status(self) -> impl IntoElement {
@@ -894,7 +1038,7 @@ impl Discussion {
         if index == self.rows.with_untracked(Vec::len)
             && self.load.with_untracked(DiscussionLoad::is_paused)
         {
-            self.load(true);
+            self.load(LoadMode::Append);
             return;
         }
         if self.shell.tv {

@@ -80,19 +80,23 @@ impl Request {
 #[derive(Clone, PartialEq, Eq)]
 enum PanelPhase {
     Idle,
-    Loading(Request),
+    Loading { request: Request, pull: bool },
     Failed { request: Request, message: String },
     Closed,
 }
 
 impl PanelPhase {
     fn is_loading(&self) -> bool {
-        matches!(self, Self::Loading(_))
+        matches!(self, Self::Loading { .. })
+    }
+
+    fn is_refreshing(&self) -> bool {
+        matches!(self, Self::Loading { pull: true, .. })
     }
 
     fn is_non_fill_loading(&self) -> bool {
         match self {
-            Self::Loading(request) => !matches!(request, Request::Fill(..)),
+            Self::Loading { request, .. } => !matches!(request, Request::Fill(..)),
             Self::Idle | Self::Failed { .. } | Self::Closed => false,
         }
     }
@@ -104,13 +108,13 @@ impl PanelPhase {
     fn error(&self) -> Option<&str> {
         match self {
             Self::Failed { message, .. } => Some(message.as_str()),
-            Self::Idle | Self::Loading(_) | Self::Closed => None,
+            Self::Idle | Self::Loading { .. } | Self::Closed => None,
         }
     }
 
     fn retry_request(&self) -> Request {
         match self {
-            Self::Loading(request) | Self::Failed { request, .. } => *request,
+            Self::Loading { request, .. } | Self::Failed { request, .. } => *request,
             Self::Idle | Self::Closed => Request::Reset,
         }
     }
@@ -227,7 +231,7 @@ impl Panel {
                     });
                 }
             } else if lifecycle() == Lifecycle::Background
-                && let PanelPhase::Loading(request) = this.phase.get_untracked()
+                && let PanelPhase::Loading { request, .. } = this.phase.get_untracked()
             {
                 this.request.cancel();
                 this.phase.set(PanelPhase::Failed {
@@ -273,19 +277,42 @@ impl Panel {
     }
 
     fn fetch(self, request: Request) {
+        let _ = self.fetch_with(request, false);
+    }
+
+    fn is_refreshing(self) -> bool {
+        self.phase.with(PanelPhase::is_refreshing)
+    }
+
+    fn is_refreshing_untracked(self) -> bool {
+        self.phase.with_untracked(PanelPhase::is_refreshing)
+    }
+
+    fn pull_refresh(self) -> bool {
+        if self.only_text || self.discussion.phone.busy.get_untracked() {
+            return false;
+        }
+        if self.is_refreshing_untracked() {
+            return true;
+        }
+        self.stop_fill();
+        self.fetch_with(Request::Reset, true)
+    }
+
+    fn fetch_with(self, request: Request, pull: bool) -> bool {
         if self
             .phase
             .with_untracked(|p| p.is_loading() || p.is_closed())
             || lifecycle() == Lifecycle::Background
         {
-            return;
+            return false;
         }
         if self.shell.identity_epoch.get_untracked() != self.epoch {
             self.phase.set(PanelPhase::Failed {
                 request,
                 message: "评论账号已变更，请关闭后重新打开回复".into(),
             });
-            return;
+            return false;
         }
         let page = request.page();
         let looking = matches!(request, Request::Reset)
@@ -297,7 +324,7 @@ impl Panel {
         } else {
             Priority::Interactive
         };
-        self.phase.set(PanelPhase::Loading(request));
+        self.phase.set(PanelPhase::Loading { request, pull });
         let display = self.discussion.display.get();
         self.shell.load(
             self.request,
@@ -320,6 +347,7 @@ impl Panel {
                 }
             },
         );
+        true
     }
 
     fn fill(self, pages: u8) {
@@ -339,7 +367,10 @@ impl Panel {
     fn stop_fill(self) {
         if matches!(
             self.phase.get_untracked(),
-            PanelPhase::Loading(Request::Fill(..))
+            PanelPhase::Loading {
+                request: Request::Fill(..),
+                ..
+            }
         ) {
             self.request.cancel();
             self.phase.set(PanelPhase::Idle);
