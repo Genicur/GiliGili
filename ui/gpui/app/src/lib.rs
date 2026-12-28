@@ -1581,6 +1581,7 @@ impl MainView {
                     RouteEntry::NewDetail => {
                         view.prune_history_snapshots(window, cx);
                         view.enter_playback_history(window, cx);
+                        view.sync_search_bar(window, cx);
                         cx.notify();
                     }
                 }
@@ -2042,6 +2043,7 @@ impl MainView {
             self.history.replace_current(route);
             self.sync_window_title(window, cx);
         }
+        self.sync_search_bar(window, cx);
         if delayed {
             if let Route::Detail { view, .. } = self.history.current() {
                 let focus = view.read(cx).keyboard_focus().clone();
@@ -2053,7 +2055,6 @@ impl MainView {
             cx.notify();
             return;
         }
-        self.sync_search_bar(window, cx);
         self.refresh_platform_blocks(cx);
         let subpage = self.history.entry_subpage(&self.settings.navigation);
         match self.history.current() {
