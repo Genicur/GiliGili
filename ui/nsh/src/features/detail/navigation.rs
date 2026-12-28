@@ -17,6 +17,7 @@ pub(super) struct Bookmark {
     pub queue: Option<Queue>,
     pub tab: Tab,
     pub sidebar: Option<SplitSidebar>,
+    pub theater_sidebar: Option<ui_model::player_sidebar::PlayerSidebar>,
     pub before_notes: Tab,
     pub focus: Focus,
     pub drawer: Option<player::DrawerBookmark>,
@@ -143,6 +144,7 @@ pub(crate) struct Navigation {
     path: Stored<ReturnPath>,
     pub(super) plain_collection: Signal<bool>,
     pub(super) playlist: player::Playlist,
+    theater_continuation: Stored<Option<ui_model::player_sidebar::PlayerSidebar>>,
 }
 
 impl Navigation {
@@ -155,7 +157,21 @@ impl Navigation {
             path: stored(ReturnPath::default()),
             plain_collection: signal(false),
             playlist: player::Playlist::new(),
+            theater_continuation: stored(None),
         }
+    }
+
+    pub(super) fn set_theater_continuation(
+        self,
+        sidebar: Option<ui_model::player_sidebar::PlayerSidebar>,
+    ) {
+        self.theater_continuation.replace(sidebar);
+    }
+
+    pub(super) fn take_theater_continuation(
+        self,
+    ) -> Option<ui_model::player_sidebar::PlayerSidebar> {
+        self.theater_continuation.replace(None)
     }
 
     pub fn is_open(self) -> bool {
@@ -336,6 +352,7 @@ impl Navigation {
         preview: Option<strip::AudioPreview>,
     ) {
         self.playlist.queue.replace(None);
+        self.theater_continuation.replace(None);
         self.path.replace(path);
         self.set_route_with_preview(
             DetailRoute::Open {
@@ -478,6 +495,10 @@ impl Details {
             queue: self.nav.playlist.queue.replace(None),
             tab: self.tab.get_untracked(),
             sidebar: untracked(|| self.split_available().then(|| self.split.layout())),
+            theater_sidebar: self
+                .player
+                .is_theater_untracked()
+                .then(|| self.theater.snapshot()),
             before_notes: self.before_notes.get(),
             focus: if drawer.is_some() {
                 self.focus.get_untracked()
@@ -516,6 +537,8 @@ impl Details {
 
     pub(super) fn play_collection(self, queue: Queue) {
         if let Some(previous) = self.bookmark(Focus::Row(0)) {
+            self.nav
+                .set_theater_continuation(previous.theater_sidebar.clone());
             let target = queue.target();
             let transfer = player::Transfer::manual(
                 previous.player.clone(),
@@ -537,6 +560,8 @@ impl Details {
             Focus::Row(index)
         };
         if let Some(previous) = self.bookmark(focus) {
+            self.nav
+                .set_theater_continuation(previous.theater_sidebar.clone());
             self.nav
                 .path
                 .with(|path| path.push(Previous::Video(Box::new(previous))));

@@ -32,6 +32,8 @@ icons!(
     SKIP: "forward-15-seconds", REWIND: "backward-15-seconds",
     CHEVRON_RIGHT: "nav-arrow-right", MORE_HORIZ: "more-horiz", MORE_VERT: "more-vert",
     REPEAT: "repeat", FRAME: "frame", CAMERA: "camera", MICROPHONE: "microphone", EMOJI: "emoji-satisfied",
+    PANEL_RIGHT: "layout-right", MAXIMIZE: "maximize", VIEW_GRID: "view-grid", MENU: "menu",
+    MEDIA_VIDEO: "media-video",
 );
 
 /// Closed padlock glyph for control-lock active state.
