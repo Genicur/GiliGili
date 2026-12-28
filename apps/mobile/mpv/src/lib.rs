@@ -37,8 +37,6 @@ use media_core::{
 };
 use media_mpv::{Changes, Job, Render, Session, VideoOutput, diagnostics::Measurements, shaders};
 use serde::{Deserialize, Deserializer};
-#[cfg(test)]
-use serde_json::json;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -621,6 +619,7 @@ fn poll(id: i64) -> Option<Update> {
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn request() -> Result<Request, serde_json::Error> {
         serde_json::from_value(json!({
