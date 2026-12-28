@@ -1,5 +1,5 @@
 use crate::{
-    controls::{icon_button_base, icon_hint, selection},
+    controls::{icon_hint, render_icon_button_outer, selection},
     focus::{self, focus_chrome, navigation_button, shows_focus},
     icons::{self, icon},
     tokens::{self, ControlContext, ControlLayout, ControlStyle},
@@ -608,16 +608,24 @@ pub fn toolbar_action(
     enabled: impl Fn() -> bool + Copy + 'static,
     press: impl Fn() + 'static,
 ) -> View {
-    let policy = ctx.get_untracked().controls();
-    let size = (policy.layout != ControlLayout::Phone).then_some(40.);
-    let button = icon_button_base(ctx, glyph, label, size, focused, active, enabled, press);
-    let focused = move || enabled() && focused();
-    if policy.layout != ControlLayout::Phone {
-        navigation_button(button, ctx, focused, active)
-    } else {
-        focus_chrome(button, ctx, focused, active, tokens::radius::MD)
-            .size(move || px(ctx.get().controls().scale.button.min(height())))
-    }
+    let phone = ctx.get_untracked().controls().layout == ControlLayout::Phone;
+    render_icon_button_outer(
+        ctx,
+        glyph,
+        label,
+        move |style| {
+            if phone {
+                style.scale.button.min(height())
+            } else {
+                40.
+            }
+        },
+        move |style| if phone { style.scale.icon } else { 20. },
+        focused,
+        active,
+        enabled,
+        press,
+    )
 }
 
 pub enum Resize {

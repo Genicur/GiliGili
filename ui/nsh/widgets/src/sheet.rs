@@ -157,24 +157,10 @@ fn sheet_inner(
         .child(when(
             move || show_back || ctx.get().controls().layout != ControlLayout::Tv,
             move || {
-                view()
-                    .size(move || px(ctx.get().controls().scale.button))
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .rounded(move || px(ctx.get().controls().radii.medium))
-                    .role(AccessibilityRole::Button)
-                    .label(dismiss_label)
-                    .hover(|s| s.bg(tokens::HOVER))
-                    .active(|s| s.opacity(0.75))
-                    .on_press({
-                        let dismiss = dismiss.clone();
-                        move || dismiss()
-                    })
-                    .child(dynamic(move || {
-                        let size = ctx.get().controls().scale.icon;
-                        icon(glyph, size, || tokens::INK.rgba())
-                    }))
+                crate::controls::icon_button(ctx, glyph, dismiss_label, || false, || false, {
+                    let dismiss = dismiss.clone();
+                    move || dismiss()
+                })
             },
         ))
         .child(

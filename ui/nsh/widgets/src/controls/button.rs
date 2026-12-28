@@ -162,6 +162,90 @@ pub fn sized_icon_button(
     )
 }
 
+pub(crate) fn icon_plate_size(style: tokens::ControlStyle, outer: f32, icon_size: f32) -> f32 {
+    let target = if style.layout == ControlLayout::Tv {
+        icon_size + 14.
+    } else {
+        (icon_size + 12.).min(32.)
+    };
+    outer.min(target)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_icon_button_outer(
+    ctx: Memo<impl ControlContext>,
+    glyph: &'static str,
+    name: &'static str,
+    outer: impl Fn(tokens::ControlStyle) -> f32 + Copy + 'static,
+    icon_size: impl Fn(tokens::ControlStyle) -> f32 + Copy + 'static,
+    focused: impl Fn() -> bool + Copy + 'static,
+    active: impl Fn() -> bool + Copy + 'static,
+    enabled: impl Fn() -> bool + Copy + 'static,
+    press: impl Fn() + 'static,
+) -> View {
+    let state = Control::new(ctx, move || enabled() && focused(), active, enabled);
+    let ink = state.bind(|s| {
+        (if s.ring() || s.active() {
+            tokens::ACCENT
+        } else {
+            tokens::INK
+        })
+        .rgba()
+    });
+    let plate = view()
+        .pointer_events(PointerEvents::None)
+        .items_center()
+        .justify_center()
+        .size(state.bind(move |s| {
+            let style = s.style();
+            px(icon_plate_size(style, outer(style), icon_size(style)))
+        }))
+        .rounded(state.bind(|s| px(s.style().radii.small)))
+        .border(state.bind(|s| px(s.style().scale.focus_border)))
+        .border_color(state.bind(|s| {
+            if s.ring() {
+                tokens::FOCUS_RING.rgba()
+            } else {
+                tokens::transparent()
+            }
+        }))
+        .bg(state.bind(|s| crate::focus::focus_fill(s.style(), s.ring(), || s.active())))
+        .group_hover(|v| {
+            v.bg(state.bind(|s| {
+                if !s.enabled() {
+                    tokens::transparent()
+                } else if s.active() && s.style().layout != ControlLayout::Phone {
+                    tokens::SELECTION.rgba()
+                } else {
+                    tokens::HOVER.rgba()
+                }
+            }))
+        })
+        .group_active(|v| {
+            v.bg(state.bind(|s| {
+                if s.enabled() {
+                    tokens::PRESSED.rgba()
+                } else {
+                    tokens::transparent()
+                }
+            }))
+        })
+        .child(dynamic(
+            state.bind(move |s| icon(glyph, icon_size(s.style()), ink.clone())),
+        ));
+    state
+        .action(state.press(press))
+        .group()
+        .size(state.bind(move |s| px(outer(s.style()))))
+        .hit_slop(state.bind(move |s| {
+            let style = s.style();
+            touch_insets(style, outer(style), None)
+        }))
+        .label(name)
+        .tooltip(icon_hint(name))
+        .child(plate)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn render_icon_button(
     ctx: Memo<impl ControlContext>,
@@ -173,10 +257,17 @@ pub fn render_icon_button(
     enabled: impl Fn() -> bool + Copy + 'static,
     press: impl Fn() + 'static,
 ) -> View {
-    let state = Control::new(ctx, move || enabled() && focused(), active, enabled);
-    let base = icon_button_inner(&state, glyph, name, size, state.press(press));
-    let radius = state.bind(|s| s.style().radii.medium).into_reactive();
-    state.chrome(base, radius)
+    render_icon_button_outer(
+        ctx,
+        glyph,
+        name,
+        move |style| size.unwrap_or(style.scale.button),
+        move |style| size.map_or(style.scale.icon, |value| value * 0.5),
+        focused,
+        active,
+        enabled,
+        press,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]

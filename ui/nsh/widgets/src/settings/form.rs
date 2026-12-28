@@ -39,7 +39,7 @@ pub fn stepper(
         .items_center()
         .gap(px(tokens::space::XS))
         .children(reset.map(|label| {
-            controls::icon_button_base(
+            controls::render_icon_button(
                 ctx,
                 crate::icons::UNDO,
                 label,

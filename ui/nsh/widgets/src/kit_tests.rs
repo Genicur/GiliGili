@@ -1112,3 +1112,72 @@ fn tier0_widgets_align_settings_compact_nav_indicator_avatar_speed_grid_and_shee
     assert!(backdrop_absorbs_wheel);
     Ok(())
 }
+
+#[component]
+fn IconButtonPlateFixture() -> impl IntoElement {
+    let phone = computed(|| ControlStyle {
+        layout: crate::tokens::ControlLayout::Phone,
+        scale: crate::tokens::ControlScale::HANDHELD,
+        ..ControlStyle::default()
+    });
+    let tablet = computed(ControlStyle::default);
+    view()
+        .size_full()
+        .flex_row()
+        .child(
+            crate::nav_shell::toolbar_action(
+                || 48.,
+                phone,
+                crate::icons::BACK,
+                "返回",
+                || false,
+                || false,
+                || true,
+                || {},
+            )
+            .test_id("phone-toolbar-back"),
+        )
+        .child(
+            crate::controls::icon_button(
+                tablet,
+                crate::icons::MORE_HORIZ,
+                "更多",
+                || false,
+                || false,
+                || {},
+            )
+            .test_id("tablet-icon-more"),
+        )
+}
+
+#[test]
+fn icon_and_toolbar_buttons_keep_touch_target_with_compact_visual_plate() -> Result {
+    let mut core = Core::new(
+        ApproxTextEngine,
+        Size {
+            width: px(390.),
+            height: px(200.),
+        },
+    );
+    core.mount_root(&Root::of::<IconButtonPlateFixture>());
+    let batch = core.commit().ok_or("missing icon button fixture")?;
+    for (id, expected_outer) in [("phone-toolbar-back", 42.), ("tablet-icon-more", 44.)] {
+        let button = find_by_test_id(&batch, id)?;
+        let outer = frame_of(&batch, button)?;
+        assert_eq!(
+            outer.size,
+            Size::new(px(expected_outer), px(expected_outer))
+        );
+        let plate = children_of(&batch, button)
+            .into_iter()
+            .next()
+            .ok_or("missing inner plate")?;
+        let inner = frame_of(&batch, plate)?;
+        assert_eq!(inner.size, Size::new(px(32.), px(32.)));
+        assert_eq!(
+            style_of(&batch, plate)?.border_radius,
+            px(crate::tokens::radius::SM)
+        );
+    }
+    Ok(())
+}

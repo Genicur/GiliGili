@@ -425,13 +425,9 @@ impl ScrollableTabs {
                         text(label_text.clone())
                             .text_size(move || px(ctx.get().tabs().font))
                             .text_color(move || {
-                                (if (self.tinted
-                                    || layout == ControlLayout::Tv
-                                    || (layout == ControlLayout::Desktop && !self.leading))
-                                    && is_selected()
-                                {
+                                (if is_selected() {
                                     tokens::ACCENT
-                                } else if self.tinted || is_selected() || is_focused() {
+                                } else if self.tinted || is_focused() {
                                     tokens::INK
                                 } else {
                                     tokens::MUTED

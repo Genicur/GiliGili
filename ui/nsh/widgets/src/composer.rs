@@ -145,16 +145,36 @@ impl Composer {
                 });
             if inline {
                 button
+                    .group()
                     .size(px(40.))
                     .tooltip(crate::controls::icon_hint("发送"))
-                    .hover(|s| s.bg(HOVER))
-                    .child(icon(SEND_ICON, 20., move || {
-                        if ready() {
-                            ACCENT.rgba()
-                        } else {
-                            MUTED.rgba().opacity(0.55)
-                        }
-                    }))
+                    .child(
+                        view()
+                            .pointer_events(PointerEvents::None)
+                            .size(px(32.))
+                            .rounded(px(radius::SM))
+                            .items_center()
+                            .justify_center()
+                            .group_hover(move |s| {
+                                s.bg(move || if ready() { HOVER.rgba() } else { transparent() })
+                            })
+                            .group_active(move |s| {
+                                s.bg(move || {
+                                    if ready() {
+                                        PRESSED.rgba()
+                                    } else {
+                                        transparent()
+                                    }
+                                })
+                            })
+                            .child(icon(SEND_ICON, 20., move || {
+                                if ready() {
+                                    ACCENT.rgba()
+                                } else {
+                                    MUTED.rgba().opacity(0.55)
+                                }
+                            })),
+                    )
             } else {
                 button
                     .h(px(34.))
