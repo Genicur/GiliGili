@@ -86,8 +86,8 @@ impl Featured {
     }
 
     pub(super) fn invalidate(self, b: Browser) {
-        for i in 0..2 {
-            self.loaded[i].replace(None);
+        for loaded in &self.loaded {
+            loaded.replace(None);
         }
         match b.route.get_untracked() {
             Browse::Home(Home::Anime) => self.load(b, BrowseKind::Anime, true),
