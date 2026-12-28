@@ -2133,7 +2133,7 @@ impl Details {
             })
         };
         let strip = if untracked(|| self.tablet_upload()) {
-            self.tab_strip.on_tab_touch(move |i, e| {
+            self.tab_strip.tinted().on_tab_touch(move |i, e| {
                 if let Some(&(index, _)) = indices.get_untracked().get(i) {
                     self.drag_tab(index, e)
                 }
@@ -2847,7 +2847,16 @@ impl Details {
         if !drawer && self.workspace.actions().is_some() {
             let row = VideoRow {
                 cover,
-                width: computed(move || if ctx.get().is_tv() { 115. } else { 96. }),
+                width: computed(move || {
+                    if ctx.get().is_tv() {
+                        115.
+                    } else if self.split_available() {
+                        ((self.inline.get().panel().2 - ctx.get().detail_gap()) * 0.28)
+                            .clamp(78., 116.)
+                    } else {
+                        96.
+                    }
+                }),
             };
             return row.sidebar(index, focused, open, move || {
                 self.shell.note_touch_input();

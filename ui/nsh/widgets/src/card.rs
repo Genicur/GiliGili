@@ -117,11 +117,31 @@ impl VideoCard {
         url: impl Fn() -> Option<String> + Copy + 'static,
         fallback: impl Fn() -> View + 'static,
     ) -> View {
+        Self::cover_image(url, false, fallback)
+    }
+
+    pub fn cover_image(
+        url: impl Fn() -> Option<String> + Copy + 'static,
+        placeholder: bool,
+        fallback: impl Fn() -> View + 'static,
+    ) -> View {
         let url = computed(url);
-        let failed = signal(None);
+        let result = signal(None::<(String, bool)>);
         view()
             .absolute()
             .inset_0()
+            .child(when(
+                move || {
+                    url.with(|src| match src {
+                        None => true,
+                        Some(src) => result.with(|state| match state {
+                            Some((key, loaded)) if key == src => !loaded,
+                            _ => placeholder,
+                        }),
+                    })
+                },
+                fallback,
+            ))
             .child(when(
                 move || url.with(Option::is_some),
                 move || {
@@ -130,13 +150,17 @@ impl VideoCard {
                         .inset_0()
                         .size_full()
                         .object_fit(ResizeMode::Cover)
-                        .on_load(move |_: &Size<DevicePixels>| failed.set(None))
-                        .on_error(move |_: &str| failed.set(url.get_untracked()))
+                        .on_load(move |_: &Size<DevicePixels>| {
+                            result.set(if placeholder {
+                                url.get_untracked().map(|s| (s, true))
+                            } else {
+                                None
+                            });
+                        })
+                        .on_error(move |_: &str| {
+                            result.set(url.get_untracked().map(|s| (s, false)))
+                        })
                 },
-            ))
-            .child(when(
-                move || url.with(Option::is_none) || failed.get() == url.get(),
-                fallback,
             ))
     }
 

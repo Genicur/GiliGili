@@ -1313,3 +1313,40 @@ fn listen_starts_in_audio_strip_with_loading_preview_and_failure_fallback() -> R
     assert!(ui.screen().id("id:audio-strip").is_err());
     Ok(())
 }
+
+#[test]
+fn tablet_sidebar_shows_current_parts_and_expands_the_description() -> Result<(), String> {
+    let (_dir, mut ui) = start_fixture::<PhoneWithSectionsAndWarning>(1280., 800., 800)?;
+    ui.wait_for("id:detail-action-bar")?;
+    assert!(ui.shows("展开"));
+    assert!(!ui.shows("视频简介"));
+    assert!(ui.shows("含AI生成内容"));
+    assert!(
+        ui.screen()
+            .matches("id:detail-stats-line >> text:1.2万 播放 · 88 弹幕 · 第 1 P")?
+    );
+    let first = "id:detail-preview-0";
+    let second = "id:detail-preview-1";
+    assert!(ui.screen().accessibility_state(first)?.selected);
+    assert!(!ui.screen().accessibility_state(second)?.selected);
+    assert!(ui.screen().matches("id:detail-preview-1 >> text:第二话")?);
+    assert!(ui.screen().matches("id:detail-preview-1 >> text:05:20")?);
+    ui.press("id:detail-intro-toggle")?;
+    ui.wait_for("id:detail-inline-description")?;
+    assert!(ui.shows("收起"));
+    assert!(ui.shows("视频简介"));
+    ui.press("id:detail-intro-toggle")?;
+    ui.press(second)?;
+    ui.wait_until("selected part", Duration::from_secs(2), |s| {
+        s.accessibility_state(second).is_ok_and(|row| row.selected)
+    })?;
+    assert!(ui.shows("2/2"));
+    ui.set_viewport(Size::new(px(740.), px(1060.)))?;
+    assert!(ui.screen().id(second).is_err());
+    ui.set_viewport(Size::new(px(1060.), px(740.)))?;
+    ui.wait_for(second)?;
+    assert!(ui.screen().accessibility_state(second)?.selected);
+    ui.press("id:detail-overview-parts")?;
+    assert!(ui.screen().accessibility_state("id:detail-parts")?.selected);
+    Ok(())
+}

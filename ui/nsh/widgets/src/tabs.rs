@@ -79,6 +79,7 @@ pub struct ScrollableTabs {
     items: Stored<Vec<ElementRef>>,
     touch: Option<TabTouch>,
     leading: bool,
+    tinted: bool,
     keyboard_taps: KeyboardTaps,
 }
 
@@ -94,6 +95,7 @@ impl ScrollableTabs {
             items: stored(Vec::new()),
             touch: None,
             leading: false,
+            tinted: false,
             keyboard_taps: KeyboardTaps::default(),
         }
     }
@@ -105,6 +107,11 @@ impl ScrollableTabs {
 
     pub fn keyboard_taps(mut self, taps: KeyboardTaps) -> Self {
         self.keyboard_taps = taps;
+        self
+    }
+
+    pub fn tinted(mut self) -> Self {
+        self.tinted = true;
         self
     }
 
@@ -250,7 +257,7 @@ impl ScrollableTabs {
                                             })
                                         })
                                 }))
-                                .when(sliding && self.leading, |row| {
+                                .when(sliding && self.leading && !self.tinted, |row| {
                                     let target = move || {
                                         selected().and_then(|index| {
                                             self.items.with(|refs| refs.get(index).copied())
@@ -338,6 +345,8 @@ impl ScrollableTabs {
                     .bg(move || {
                         if is_focused() {
                             tokens::FOCUS_SURFACE.rgba()
+                        } else if self.tinted && is_selected() {
+                            tokens::active_fill_rgba()
                         } else {
                             tokens::transparent()
                         }
@@ -380,12 +389,13 @@ impl ScrollableTabs {
                         text(label_text.clone())
                             .text_size(move || px(ctx.get().tabs().font))
                             .text_color(move || {
-                                (if (layout == ControlLayout::Tv
+                                (if (self.tinted
+                                    || layout == ControlLayout::Tv
                                     || (layout == ControlLayout::Desktop && !self.leading))
                                     && is_selected()
                                 {
                                     tokens::ACCENT
-                                } else if is_selected() || is_focused() {
+                                } else if self.tinted || is_selected() || is_focused() {
                                     tokens::INK
                                 } else {
                                     tokens::MUTED
@@ -422,7 +432,8 @@ impl ScrollableTabs {
             )
             .child(when(
                 move || {
-                    layout != ControlLayout::Desktop
+                    !self.tinted
+                        && layout != ControlLayout::Desktop
                         && (layout == ControlLayout::Phone || self.leading)
                         && is_selected()
                 },
