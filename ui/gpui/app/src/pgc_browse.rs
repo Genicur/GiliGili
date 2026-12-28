@@ -43,7 +43,7 @@ use crate::{
     browse_nav::{BrowseSubpage, FilmTab, PgcCardList as CardList, PgcMode as Mode},
     content::{
         BrowseCardLayout, CardGrid, GridSelection, PaginationTrigger, TitleLayout, adjacent_category,
-        plain_browse_grid, selection_outline,
+        selection_outline,
     },
     navigation::{Route, Subpage, chrome::ToolbarTab},
     shortcuts::GridCommand,
@@ -1311,13 +1311,10 @@ impl MainView {
         }
     }
 
-    fn pgc_section_header(
+    fn following_section_header(
         page: &Rc<PageState>,
         kind: BrowseKind,
-        id: &'static str,
         title: &'static str,
-        link: &'static str,
-        list: CardList,
         palette: Palette,
         cx: &Context<Self>,
     ) -> Div {
@@ -1327,11 +1324,13 @@ impl MainView {
             .items_center()
             .justify_between()
             .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(title))
-            .child(section_more_link(id, link, palette, cx).on_click(Self::select_browse_tab(
-                page,
-                Self::pgc_subpage(kind, list, film_category),
-                cx,
-            )))
+            .child(section_more_link("continue-following-all", "全部", palette, cx).on_click(
+                Self::select_browse_tab(
+                    page,
+                    Self::pgc_subpage(kind, CardList::Follows, film_category),
+                    cx,
+                ),
+            ))
     }
 
     fn pgc_card_list(

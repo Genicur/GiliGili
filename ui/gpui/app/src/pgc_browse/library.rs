@@ -34,7 +34,7 @@ use gpui_kit::{
     px, relative, rems, rgb, size,
 };
 
-use super::{BrowseKind, CardList, FollowCardPresentation, PgcCardPreview, PgcCardStyle};
+use super::{BrowseKind, FollowCardPresentation, PgcCardPreview, PgcCardStyle};
 pub(super) use ui_core::format::episode_unit;
 use ui_core::accounts::VideoIdentity;
 use ui_core::content_links::SeasonOpen;
@@ -1262,16 +1262,7 @@ impl MainView {
             .pb_3()
             .border_b_1()
             .border_color(palette.panel_border().opacity(0.65))
-            .child(Self::pgc_section_header(
-                page,
-                kind,
-                "continue-following-all",
-                heading,
-                "全部",
-                CardList::Follows,
-                palette,
-                cx,
-            ));
+            .child(Self::following_section_header(page, kind, heading, palette, cx));
         let ContinueWatching::Ready(recent) = state else {
             let skeleton = cx.theme().skeleton;
             let placeholders = (0..count).map(|_| {

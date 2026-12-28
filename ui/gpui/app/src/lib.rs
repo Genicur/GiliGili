@@ -153,7 +153,7 @@ pub(crate) struct PageState {
 enum PageContent {
     HomeFeed(RefCell<content::HomeFeed>),
     Pgc(Box<RefCell<PgcBrowse>>),
-    Live(RefCell<live_browse::LiveBrowse>),
+    Live(Box<RefCell<live_browse::LiveBrowse>>),
     Search {
         view: Entity<SearchView>,
         _events: Subscription,
@@ -848,7 +848,7 @@ impl MainView {
             }
             Page::Section(Destination::Anime | Destination::Film) => PageContent::Pgc(Box::default()),
             Page::Section(Destination::Live) => {
-                PageContent::Live(RefCell::new(live_browse::LiveBrowse::new(cx)))
+                PageContent::Live(Box::new(RefCell::new(live_browse::LiveBrowse::new(cx))))
             }
             Page::Section(Destination::Search) => {
                 let search = cx.new(|cx| SearchView::new(window, settings, cx));
