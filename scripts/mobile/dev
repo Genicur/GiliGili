@@ -283,6 +283,7 @@ host_test() {
         cargo test --manifest-path apps/mobile/mpv/Cargo.toml --locked --lib
         mobile_cargo test --locked -p ui-nsh-widgets --lib
         RUST_TEST_THREADS=1 mobile_cargo test --workspace --locked --lib --no-fail-fast
+        mobile_cargo test --locked -p ui-nsh --test tablet_workspace --test diagnostics_cleanup_phone --test navigation
         return
     fi
     if [[ ${1:-} != host-ci-full ]]; then
