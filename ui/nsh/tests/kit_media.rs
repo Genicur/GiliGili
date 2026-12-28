@@ -266,6 +266,81 @@ fn android_grid_prioritizes_the_author_and_reflows_counts_on_rotation() -> Resul
 }
 
 #[component]
+fn PhoneCreatorFixture() -> impl IntoElement {
+    let ctx = reactive_context(DeviceKind::Handheld, signal(false), Some(390.));
+    let cover = VideoCover::new(ctx, || Video {
+        title: "是谁在圣诞节许愿要一只咕嘎的？".into(),
+        owner: "咕咕嘎画".into(),
+        views: Some(443_000),
+        danmaku: Some(194),
+        duration: Some(Duration::from_secs(139)),
+        ..Default::default()
+    });
+    let metrics =
+        computed(move || TileMetrics::new(ctx.get(), ctx.get().viewport.width.0 / 2., false));
+    let action = signal("初始");
+    view()
+        .size_full()
+        .child(
+            view()
+                .w(move || px(metrics.get().width))
+                .child(VideoTile { cover, metrics }.grid(
+                    || 0,
+                    || TileState {
+                        has_menu: true,
+                        creator: true,
+                        ..Default::default()
+                    },
+                    move || action.set("播放卡片"),
+                    move || action.set("卡片菜单"),
+                    move || action.set("卡片作者"),
+                )),
+        )
+        .child(
+            VideoRow {
+                cover,
+                width: computed(|| 112.),
+            }
+            .render_with_creator(
+                || 2,
+                || false,
+                || true,
+                move || action.set("播放列表项"),
+                move || action.set("列表项菜单"),
+                move || action.set("列表项作者"),
+            )
+            .test_id("row-creator"),
+        )
+        .child(text(move || action.get()))
+}
+
+#[test]
+fn phone_cards_open_creator_and_keep_card_press_and_menu_separate() -> Result<(), String> {
+    for os in [Os::Android, Os::Ios] {
+        let mut cfg = EngineConfig::new(windowed_root::<PhoneCreatorFixture>());
+        cfg.environment.os = os;
+        cfg.viewport = Size::new(px(390.), px(844.));
+        let mut ui = Headless::start(cfg).map_err(|e| e.to_string())?;
+        ui.first_render()?;
+
+        ui.press("id:card-owner-0")?;
+        assert!(ui.shows("卡片作者"));
+        ui.press("id:video-card-0")?;
+        assert!(ui.shows("播放卡片"));
+        ui.long_press("id:card-owner-0")?;
+        assert!(ui.shows("卡片菜单"));
+
+        ui.press("id:card-owner-2")?;
+        assert!(ui.shows("列表项作者"));
+        ui.press("id:row-creator")?;
+        assert!(ui.shows("播放列表项"));
+        ui.long_press("id:card-owner-2")?;
+        assert!(ui.shows("列表项菜单"));
+    }
+    Ok(())
+}
+
+#[component]
 fn RelatedFixture() -> impl IntoElement {
     related_fixture_for_device(DeviceKind::Handheld)
 }

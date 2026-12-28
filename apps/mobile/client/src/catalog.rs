@@ -282,7 +282,7 @@ impl Card {
             document: None,
             post: None,
             published: None,
-            owner_id: None,
+            owner_id: room.streamer_id,
             danmaku: None,
             viewed_at: None,
             history_key: None,
@@ -302,7 +302,7 @@ impl Card {
             document: None,
             post: None,
             published: None,
-            owner_id: None,
+            owner_id: item.owner_id,
             danmaku: None,
             viewed_at: item.viewed_at.map(|at| at.timestamp()),
             history_key: None,
@@ -1502,10 +1502,11 @@ mod tests {
     #[test]
     fn live_grid_card_omits_area_from_owner() -> Result<(), &'static str> {
         let room = NonZeroU64::new(42).ok_or("room")?;
+        let uid = NonZeroU64::new(77).ok_or("uid")?;
         let card = Card::live(live::LiveRoomCard {
             room,
             title: "搞机聊天".into(),
-            streamer_id: None,
+            streamer_id: Some(uid),
             streamer: Some("林长枫".into()),
             area: Some("AI应用".into()),
             cover: None,
@@ -1514,6 +1515,7 @@ mod tests {
             online: Some(619),
         });
         assert_eq!(card.owner, "林长枫");
+        assert_eq!(card.owner_id, Some(uid));
 
         let nameless = Card::live(live::LiveRoomCard {
             room,
@@ -1527,6 +1529,27 @@ mod tests {
             online: None,
         });
         assert_eq!(nameless.owner, "");
+        assert_eq!(nameless.owner_id, None);
+        Ok(())
+    }
+
+    #[test]
+    fn list_item_card_preserves_owner_id() -> Result<(), &'static str> {
+        let uid = NonZeroU64::new(9527).ok_or("uid")?;
+        let card = Card::from_list_item(app_core::list::ListItem {
+            key: None,
+            title: "本地历史".into(),
+            subtitle: "作者".into(),
+            owner_id: Some(uid),
+            cover: None,
+            target: LinkTarget::parse("av1"),
+            progress: None,
+            duration: Some(Duration::from_secs(60)),
+            viewed_at: None,
+            queueable: true,
+        })
+        .ok_or("card")?;
+        assert_eq!(card.owner_id, Some(uid));
         Ok(())
     }
 }

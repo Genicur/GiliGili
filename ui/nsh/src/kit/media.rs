@@ -625,9 +625,44 @@ impl VideoRow {
         active: impl Fn() -> bool + Copy + 'static,
         press: impl Fn() + 'static,
     ) -> View {
+        self.render_inner(compact, focused, active, press, None::<RowCreator>)
+    }
+
+    pub fn render_with_creator(
+        self,
+        index: impl Fn() -> usize + Copy + 'static,
+        focused: impl Fn() -> bool + Copy + 'static,
+        can_open_creator: impl Fn() -> bool + Copy + 'static,
+        press: impl Fn() + 'static,
+        options: impl Fn() + Copy + 'static,
+        creator: impl Fn() + Copy + 'static,
+    ) -> View {
+        let row = self.render_inner(
+            false,
+            focused,
+            || false,
+            press,
+            Some(RowCreator {
+                index: Rc::new(index),
+                enabled: Rc::new(can_open_creator),
+                options: Rc::new(options),
+                open: Rc::new(creator),
+            }),
+        );
+        with_card_menu(row, options)
+    }
+
+    fn render_inner(
+        self,
+        compact: bool,
+        focused: impl Fn() -> bool + Copy + 'static,
+        active: impl Fn() -> bool + Copy + 'static,
+        press: impl Fn() + 'static,
+        creator: Option<RowCreator>,
+    ) -> View {
         let ctx = self.cover.ctx;
         let base = self
-            .content(compact)
+            .content(compact, creator)
             .accessibility_state(move || selection(active() || shows_focus(ctx.get(), focused())))
             .hover(|s| s.bg(tokens::HOVER))
             .active(|s| s.opacity(0.80))
@@ -642,7 +677,7 @@ impl VideoRow {
         focus_ring_only(base, ctx, focused, tokens::radius::SM)
     }
 
-    fn content(self, compact: bool) -> View {
+    fn content(self, compact: bool, creator: Option<RowCreator>) -> View {
         let VideoCover { ctx, data } = self.cover;
         let scale = move || TypeScale::for_distance(ctx.get().distance);
         let format = if compact {
@@ -665,16 +700,6 @@ impl VideoRow {
         let mut title = text(move || data.get().title.clone())
             .number_of_lines(2)
             .text_color(tokens::INK);
-        let mut owner = text(move || {
-            let video = data.get();
-            if compact {
-                video.owner.clone()
-            } else {
-                video.metadata()
-            }
-        })
-        .number_of_lines(1)
-        .text_color(tokens::MUTED);
         let trailing = if compact && ctx.get_untracked().card_shows_overflow_button() {
             24.
         } else {
@@ -682,13 +707,109 @@ impl VideoRow {
         };
         if compact {
             title = title.text_size(px(14.)).line_height(px(19.));
-            owner = owner.text_size(px(12.)).mr(px(trailing));
         } else {
             title = title
                 .text_size(move || px(scale().card_title))
                 .font_weight(FontWeight::MEDIUM);
-            owner = owner.text_size(move || px(scale().meta));
         }
+        let owner_line: AnyElement = if let Some(creator) = creator {
+            let policy = ctx.get_untracked();
+            let index = creator.index;
+            let enabled = creator.enabled;
+            let enabled_views = enabled.clone();
+            let options = creator.options;
+            let open = creator.open;
+            let owner_text = move || {
+                text(move || data.get().owner.clone())
+                    .number_of_lines(1)
+                    .text_color(tokens::MUTED)
+                    .text_size(move || px(scale().meta))
+            };
+            view()
+                .flex_1()
+                .min_w_0()
+                .flex_row()
+                .items_center()
+                .child(
+                    when(
+                        move || enabled(),
+                        move || {
+                            let index = index.clone();
+                            let options = options.clone();
+                            let open = open.clone();
+                            let trigger_options = move || options();
+                            let trigger_open = move || open();
+                            view()
+                                .flex_shrink(1.)
+                                .min_w_0()
+                                .rounded(px(tokens::radius::XS))
+                                .when(!policy.is_tv(), |v| {
+                                    v.hit_slop(EdgeInsets {
+                                        top: px(6.),
+                                        bottom: px(8.),
+                                        left: px(4.),
+                                        right: px(4.),
+                                    })
+                                })
+                                .role(AccessibilityRole::Button)
+                                .bind_test_id(move || format!("card-owner-{}", index()))
+                                .label(move || format!("打开 {} 的主页", data.get().owner))
+                                .tooltip(super::controls::icon_hint("打开 UP 主空间"))
+                                .on_press(trigger_open)
+                                .when(!policy.is_tv(), move |v| {
+                                    v.on_long_press({
+                                        let options = trigger_options.clone();
+                                        move || options()
+                                    })
+                                    .on_context_menu(move |_: &ContextMenuEvent| trigger_options())
+                                })
+                                .hover(|v| v.bg(tokens::SELECTION))
+                                .active(|v| v.opacity(0.65))
+                                .child(owner_text())
+                        },
+                    )
+                    .otherwise(move || {
+                        text(move || data.get().metadata())
+                            .flex_1()
+                            .min_w_0()
+                            .number_of_lines(1)
+                            .text_color(tokens::MUTED)
+                            .text_size(move || px(scale().meta))
+                    }),
+                )
+                .child(when(
+                    move || enabled_views() && data.with(|v| v.views.is_some()),
+                    move || {
+                        text(move || {
+                            data.get()
+                                .views
+                                .map_or_else(String::new, |v| format!("  ·  {} 播放", number(v)))
+                        })
+                        .flex_none()
+                        .number_of_lines(1)
+                        .text_color(tokens::MUTED)
+                        .text_size(move || px(scale().meta))
+                    },
+                ))
+                .into_element()
+        } else {
+            let mut owner = text(move || {
+                let video = data.get();
+                if compact {
+                    video.owner.clone()
+                } else {
+                    video.metadata()
+                }
+            })
+            .number_of_lines(1)
+            .text_color(tokens::MUTED);
+            if compact {
+                owner = owner.text_size(px(12.)).mr(px(trailing));
+            } else {
+                owner = owner.text_size(move || px(scale().meta));
+            }
+            owner.flex_1().min_w_0().into_element()
+        };
         ui_nsh_widgets::VideoRow::new(
             false,
             if compact { 10. } else { tokens::space::MD },
@@ -714,7 +835,7 @@ impl VideoRow {
                             .flex_row()
                             .items_center()
                             .gap(px(5.))
-                            .child(owner.flex_1().min_w_0())
+                            .child(owner_line)
                             .child(when(
                                 move || !ctx.get().is_tv() && data.with(|v| v.history),
                                 move || self.cover.history_progress(move || scale().meta),
@@ -732,6 +853,13 @@ impl VideoRow {
         .py(px(6.))
         .label(move || data.get().summary())
     }
+}
+
+struct RowCreator {
+    index: Rc<dyn Fn() -> usize>,
+    enabled: Rc<dyn Fn() -> bool>,
+    options: Rc<dyn Fn()>,
+    open: Rc<dyn Fn()>,
 }
 
 fn more_button(name: &'static str, press: impl Fn() + 'static) -> View {

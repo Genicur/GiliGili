@@ -127,6 +127,13 @@ impl VideoTile {
         let caption = if large {
             self.large_caption(state, hovered, index, creator, options)
         } else {
+            let owner = move || {
+                text(move || read().owner.clone())
+                    .number_of_lines(1)
+                    .text_color(tokens::MUTED)
+                    .text_size(move || px(geo.get().metadata))
+                    .into_element()
+            };
             view()
                 .child(
                     ui_nsh_widgets::tile_title(
@@ -141,17 +148,17 @@ impl VideoTile {
                     )
                     .mt(px(design::TITLE_GAP)),
                 )
-                .child(
-                    self.metadata(
+                .child(self.metadata(
+                    state,
+                    self.creator_slot(
                         state,
-                        text(move || read().owner.clone())
-                            .number_of_lines(1)
-                            .flex_1()
-                            .min_w_0()
-                            .text_color(tokens::MUTED)
-                            .text_size(move || px(geo.get().metadata)),
+                        index,
+                        creator,
+                        options,
+                        move || geo.get().metadata * 2.,
+                        owner,
                     ),
-                )
+                ))
         };
         let base = VideoCard::content(summary, art, caption)
             .p(move || {
@@ -251,8 +258,6 @@ impl VideoTile {
         creator: impl Fn() + Copy + 'static,
         options: impl Fn() + Copy + 'static,
     ) -> View {
-        let policy = self.cover.ctx.get_untracked();
-        let reserve_menu = policy.is_tv() || policy.card_shows_overflow_button();
         let geo = self.metrics;
         let data = self.cover.data;
         let meta_height = move || design::METADATA_HEIGHT * geo.get().scale;
@@ -266,6 +271,7 @@ impl VideoTile {
                     (if portrait { tokens::MUTED } else { tokens::INK }).rgba(),
                 )
             })
+            .into_element()
         };
         ui_nsh_widgets::tile_caption(
             move || data.get().title.clone(),
@@ -285,28 +291,52 @@ impl VideoTile {
             },
             self.metadata(
                 state,
-                when(
-                    move || state.get().creator,
-                    move || {
-                        view()
-                            .flex_1()
-                            .min_w_0()
-                            .h(move || px(meta_height()))
-                            .justify_center()
-                            .role(AccessibilityRole::Button)
-                            .bind_test_id(move || format!("card-owner-{}", index()))
-                            .label(move || format!("打开 {} 的主页", data.get().owner))
-                            .tooltip(super::super::controls::icon_hint("打开 UP 主空间"))
-                            .on_press(creator)
-                            .when(!reserve_menu, |v| with_card_menu(v, options))
-                            .hover(|v| v.bg(tokens::SELECTION))
-                            .child(owner())
-                    },
-                )
-                .otherwise(move || view().flex_1().min_w_0().child(owner())),
+                self.creator_slot(state, index, creator, options, meta_height, owner),
             ),
         )
         .mt(move || px(design::TITLE_GAP * geo.get().scale))
+    }
+    fn creator_slot(
+        self,
+        state: Memo<TileState>,
+        index: impl Fn() -> usize + Copy + 'static,
+        creator: impl Fn() + Copy + 'static,
+        options: impl Fn() + Copy + 'static,
+        height: impl Fn() -> f32 + Copy + 'static,
+        owner: impl Fn() -> AnyElement + Copy + 'static,
+    ) -> impl IntoElement {
+        let policy = self.cover.ctx.get_untracked();
+        let large = policy.family() == UiFamily::LargeScreen;
+        let data = self.cover.data;
+        when(
+            move || state.get().creator,
+            move || {
+                view()
+                    .flex_1()
+                    .min_w_0()
+                    .h(move || px(height()))
+                    .justify_center()
+                    .rounded(px(tokens::radius::XS))
+                    .when(!large, |v| {
+                        v.hit_slop(EdgeInsets {
+                            top: px(4.),
+                            bottom: px(8.),
+                            left: px(4.),
+                            right: px(0.),
+                        })
+                    })
+                    .role(AccessibilityRole::Button)
+                    .bind_test_id(move || format!("card-owner-{}", index()))
+                    .label(move || format!("打开 {} 的主页", data.get().owner))
+                    .tooltip(super::super::controls::icon_hint("打开 UP 主空间"))
+                    .on_press(creator)
+                    .when(!policy.is_tv(), |v| with_card_menu(v, options))
+                    .hover(|v| v.bg(tokens::SELECTION))
+                    .active(|v| v.opacity(0.65))
+                    .child(owner())
+            },
+        )
+        .otherwise(move || view().flex_1().min_w_0().child(owner()))
     }
     fn metadata(self, state: Memo<TileState>, owner: impl IntoElement) -> View {
         let geo = self.metrics;

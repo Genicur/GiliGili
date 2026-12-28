@@ -808,9 +808,7 @@ pub(crate) fn page_with_refresh(
 
 fn list_card(item: app_core::list::ListItem, watch_later_aids: &mut WatchLaterIds) -> Option<Card> {
     let key = item.key.clone();
-    let owner = item.owner_id;
     let mut card = Card::from_list_item(item)?;
-    card.owner_id = owner;
     match key {
         Some(app_core::list::ListKey::History(key)) => card.history_key = Some(key),
         Some(app_core::list::ListKey::WatchLater(aid)) => {

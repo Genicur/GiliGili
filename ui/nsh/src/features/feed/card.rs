@@ -260,6 +260,24 @@ impl Browser {
                     )
             })
             .otherwise(move || {
+                let can_open_creator = move || {
+                    !self.history.editing.get()
+                        && !self.favorites.selecting.get()
+                        && !self.watch_later_batch.selecting.get()
+                        && !self.cloud_history.selecting.get()
+                        && read().is_some_and(|c| c.owner_id.is_some() && !c.owner.is_empty())
+                };
+                let open_options = move || {
+                    self.shell.note_touch_input();
+                    self.options(index());
+                };
+                let open_creator = move || {
+                    if let Some(uid) = read().and_then(|c| c.owner_id) {
+                        self.shell.note_touch_input();
+                        self.focus.set(Focus::Card(index()));
+                        self.open(Target::Creator(uid.into()));
+                    }
+                };
                 when(list_mode, move || {
                     when(is_follow_card, move || {
                         self.anime.row_card(self, index, read, focused)
@@ -275,22 +293,18 @@ impl Browser {
                                 }
                             }),
                         }
-                        .render(
-                            false,
+                        .render_with_creator(
+                            index,
                             focused,
-                            || false,
+                            can_open_creator,
                             move || {
                                 self.shell.note_touch_input();
                                 self.show(index())
                             },
+                            open_options,
+                            open_creator,
                         )
                         .bind_test_id(move || format!("video-card-{}", index()))
-                        .map(move |card| {
-                            crate::kit::controls::with_card_menu(card, move || {
-                                self.shell.note_touch_input();
-                                self.options(index());
-                            })
-                        })
                     })
                 })
                 .otherwise(move || {
@@ -301,26 +315,15 @@ impl Browser {
                             ranked: ranked(),
                             editing: ctx.get().is_tv() && self.history.editing.get(),
                             has_menu: has_menu(),
-                            creator: !self.history.editing.get()
-                                && read()
-                                    .is_some_and(|c| c.owner_id.is_some() && !c.owner.is_empty()),
+                            creator: can_open_creator(),
                             single_line: single.get(),
                         },
                         move || {
                             self.shell.note_touch_input();
                             self.show(index())
                         },
-                        move || {
-                            self.shell.note_touch_input();
-                            self.options(index())
-                        },
-                        move || {
-                            if let Some(uid) = read().and_then(|c| c.owner_id) {
-                                self.shell.note_touch_input();
-                                self.focus.set(Focus::Card(index()));
-                                self.open(Target::Creator(uid.into()));
-                            }
-                        },
+                        open_options,
+                        open_creator,
                     )
                 })
             }),
@@ -484,11 +487,20 @@ mod tests {
                         format!("短标题{id}")
                     };
                     card.owner = format!("作者{id}");
+                    card.owner_id = (id != 2)
+                        .then(|| std::num::NonZeroU64::new(id * 100))
+                        .flatten();
                     card
                 })
                 .collect();
             b.display(catalog::Page { items, next: None }.into(), Load::Open);
-            view().size_full().child(b.grid(false, false))
+            view()
+                .size_full()
+                .child(b.grid(false, false))
+                .child(text(move || match b.route.get() {
+                    Browse::Creator(query) => format!("space:{}", query.at.uid),
+                    _ => "feed".into(),
+                }))
         })
     }
 
@@ -536,6 +548,8 @@ mod tests {
             bounds(&ui, "text:作者4")?.origin.y,
             bounds(&ui, "text:作者5")?.origin.y
         );
+        assert!(ui.screen().id("id:card-owner-0").is_ok());
+        assert!(ui.screen().id("id:card-owner-1").is_err());
         ui.set_viewport(Size {
             width: px(844.),
             height: px(390.),
@@ -545,6 +559,8 @@ mod tests {
             bounds(&ui, "id:video-card-0")?.origin.y,
             bounds(&ui, "id:video-card-1")?.origin.y
         );
+        ui.press("text:作者1")?;
+        assert!(ui.shows("space:100"));
         Ok(())
     }
 }
