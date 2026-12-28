@@ -232,7 +232,11 @@ impl SearchView {
             return control.child(button);
         };
         let saving = matches!(state, Some(FollowState::Saving(_)));
-        let ink = if saving || followed { self.palette.muted } else { self.palette.ink };
+        let ink = if saving || followed {
+            self.palette.muted
+        } else {
+            self.palette.ink
+        };
         let colors = ButtonCustomVariant::new(cx)
             .color(self.palette.subtle_fill().into())
             .foreground(rgb(ink).into())

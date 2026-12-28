@@ -92,7 +92,11 @@ pub fn sidebar_follow(following: bool, press: impl Fn() + 'static) -> View {
             text(if following { "已关注" } else { "关注" })
                 .text_size(px(14.))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(if following { tokens::MUTED } else { tokens::INK })
+                .text_color(if following {
+                    tokens::MUTED
+                } else {
+                    tokens::INK
+                })
                 .number_of_lines(1),
         )
 }

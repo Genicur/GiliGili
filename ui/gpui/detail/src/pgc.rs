@@ -594,7 +594,9 @@ impl DetailView {
             } else {
                 Icon::new(IconName::Heart)
             };
-            ui::player::season_chip(label, following, palette).w(ui::rem(120.)).icon(icon)
+            ui::player::season_chip(label, following, palette)
+                .w(ui::rem(120.))
+                .icon(icon)
         };
         match &season.follow.status {
             None => button(follow.to_owned(), false)

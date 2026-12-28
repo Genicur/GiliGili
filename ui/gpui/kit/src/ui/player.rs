@@ -339,8 +339,11 @@ pub fn follow_chip(
     following: bool,
     palette: Palette,
 ) -> Button {
-    follow_chip_base(id, label, false, palette)
-        .text_color(rgb(if following { palette.muted } else { palette.ink }))
+    follow_chip_base(id, label, false, palette).text_color(rgb(if following {
+        palette.muted
+    } else {
+        palette.ink
+    }))
 }
 
 pub fn season_chip(label: impl Into<SharedString>, following: bool, palette: Palette) -> Button {

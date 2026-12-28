@@ -39,10 +39,10 @@ fn follow_press_updates_anchor() -> Result<(), &'static str> {
     core.mount_root(&Root::of::<Fixture>());
     let batch = core.commit().ok_or("initial render")?;
     assert!(batch.items.iter().any(|item| match item {
-        nsh_core::MountItem::Text { text, .. } if text.text == "＋ 关注" => text
-            .spans
-            .first()
-            .is_some_and(|span| span.style.color == crate::tokens::UiPalette::default().ink.to_packed()),
+        nsh_core::MountItem::Text { text, .. } if text.text == "＋ 关注" =>
+            text.spans.first().is_some_and(
+                |span| span.style.color == crate::tokens::UiPalette::default().ink.to_packed()
+            ),
         _ => false,
     }));
     let id = node(&batch, "＋ 关注").ok_or("follow")?;
@@ -53,11 +53,16 @@ fn follow_press_updates_anchor() -> Result<(), &'static str> {
     let following = node(&update, "已关注").or_else(|| {
         update.items.iter().find_map(|item| match item {
             nsh_core::MountItem::AccessibilityLabel { id, label }
-                if label.as_deref() == Some("已关注") => Some(*id),
+                if label.as_deref() == Some("已关注") =>
+            {
+                Some(*id)
+            }
             _ => None,
         })
     });
-    let after = core.measure(following.ok_or("following")?).ok_or("following bounds")?;
+    let after = core
+        .measure(following.ok_or("following")?)
+        .ok_or("following bounds")?;
     assert_eq!(before.frame.size, after.frame.size);
     assert_eq!(before.page.x, after.page.x);
     Ok(())
