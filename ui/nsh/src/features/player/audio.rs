@@ -123,7 +123,7 @@ impl Player {
                 }
             } else {
                 if self.shell.online_audio && playback.can_listen() {
-                    items.push(("仅播放音频".into(), Item::Track(Choice::AudioOnly(true))));
+                    items.push(("听视频".into(), Item::Track(Choice::AudioOnly(true))));
                 }
                 let automatic = if playback.video_choice().is_none() {
                     format!("自动 · {}", self.quality.get_untracked())
@@ -243,7 +243,7 @@ impl Player {
         let title = if local.is_some() {
             "离线音频"
         } else {
-            "仅播放音频"
+            "听视频"
         };
         let header = move || if self.is_fullscreen() { 64. } else { 54. };
         let space = move || (height.get() - header() - self.controls_height.get()).max(0.);

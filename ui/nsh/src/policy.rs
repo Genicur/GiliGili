@@ -672,6 +672,24 @@ impl UiContext {
             && source_aspect >= 1.15
     }
 
+    pub fn auto_fullscreen_on_landscape(&self, can_rotate: bool, source_aspect: f32) -> bool {
+        self.window == WindowClass::ShortWide
+            && self.auto_landscape_fullscreen(can_rotate, source_aspect)
+    }
+
+    pub fn auto_exit_fullscreen_on_portrait(&self, can_rotate: bool, source_aspect: f32) -> bool {
+        self.window == WindowClass::Compact
+            && !self.is_landscape()
+            && self.auto_landscape_fullscreen(can_rotate, source_aspect)
+    }
+
+    pub const fn return_portrait_on_exit_fullscreen(&self, can_rotate: bool) -> bool {
+        self.is_phone()
+            && !self.multi_window
+            && can_rotate
+            && matches!(self.window, WindowClass::ShortWide)
+    }
+
     pub const fn supports_orientation_controls(&self, can_rotate: bool) -> bool {
         !self.is_tv() && !self.multi_window && can_rotate
     }
@@ -1219,13 +1237,43 @@ mod tests {
         assert!(!phone.supports_orientation_controls(false));
         assert!(phone.auto_landscape_fullscreen(true, 16. / 9.));
         assert!(!phone.auto_landscape_fullscreen(true, 9. / 16.));
+        assert!(!phone.auto_fullscreen_on_landscape(true, 16. / 9.));
+        assert!(phone.auto_exit_fullscreen_on_portrait(true, 16. / 9.));
+        assert!(!phone.auto_exit_fullscreen_on_portrait(true, 9. / 16.));
+        assert!(!phone.auto_exit_fullscreen_on_portrait(false, 16. / 9.));
+        assert!(!phone.return_portrait_on_exit_fullscreen(true));
+
+        let phone_land = ctx(
+            DeviceKind::Handheld,
+            InputMode::Touch,
+            844.,
+            390.,
+            Inset::ZERO,
+            Some(390.),
+        );
+        assert!(phone_land.auto_fullscreen_on_landscape(true, 16. / 9.));
+        assert!(!phone_land.auto_fullscreen_on_landscape(false, 16. / 9.));
+        assert!(!phone_land.auto_fullscreen_on_landscape(true, 9. / 16.));
+        assert!(!phone_land.auto_exit_fullscreen_on_portrait(true, 16. / 9.));
+        assert!(phone_land.return_portrait_on_exit_fullscreen(true));
+        assert!(!phone_land.return_portrait_on_exit_fullscreen(false));
+
+        let mw_phone_land = phone_land.with_multi_window(true);
+        assert!(!mw_phone_land.auto_fullscreen_on_landscape(true, 16. / 9.));
+        assert!(!mw_phone_land.return_portrait_on_exit_fullscreen(true));
 
         assert!(tablet.supports_orientation_controls(true));
         assert!(!tablet.supports_orientation_controls(false));
         assert!(!tablet.auto_landscape_fullscreen(true, 16. / 9.));
+        assert!(!tablet.auto_fullscreen_on_landscape(true, 16. / 9.));
+        assert!(!tablet.auto_exit_fullscreen_on_portrait(true, 16. / 9.));
+        assert!(!tablet.return_portrait_on_exit_fullscreen(true));
 
         assert!(!tv.supports_orientation_controls(true));
         assert!(!tv.auto_landscape_fullscreen(true, 16. / 9.));
+        assert!(!tv.auto_fullscreen_on_landscape(true, 16. / 9.));
+        assert!(!tv.auto_exit_fullscreen_on_portrait(true, 16. / 9.));
+        assert!(!tv.return_portrait_on_exit_fullscreen(true));
     }
 
     #[test]

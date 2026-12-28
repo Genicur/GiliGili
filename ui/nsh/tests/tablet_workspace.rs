@@ -181,7 +181,8 @@ fn tablet_workspace_handles_rail_hybrid_input_and_live_ime() -> Result<(), Strin
         )),
     );
     ui.wait_for("id:player-more-tools")?;
-    assert!(ui.screen().id("id:live-more-quality").is_ok());
+    assert!(ui.screen().id("id:live-more-quality").is_err());
+    assert!(ui.screen().id("id:live-more-stats").is_ok());
     key(&mut ui, "back")?;
     ui.wait_for_gone("id:player-more-tools", Duration::from_secs(2))?;
     Ok(())

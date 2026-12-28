@@ -1525,21 +1525,6 @@ impl Details {
                     (!v.description.trim().is_empty())
                         .then(|| self.description_body(&current.description, 13.5)),
                 )
-                .children((!current.description.choices.is_empty()).then(|| {
-                    view()
-                        .test_id("description-links")
-                        .role(AccessibilityRole::Button)
-                        .label("时间点和链接")
-                        .on_press(move || {
-                            self.shell.note_touch_input();
-                            self.about_links();
-                        })
-                        .child(
-                            text("时间点和链接")
-                                .text_size(px(13.))
-                                .text_color(palette.accent()),
-                        )
-                }))
                 .child(self.credits(&current, 13.5))
         });
 

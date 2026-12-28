@@ -86,11 +86,16 @@ fn scrub_and_markers_are_bounded_by_real_media_time() {
     values[12501] = 1.;
     assert!(heat_graph(&values, 0.1, 5000.).is_some_and(|v| {
         v.len() < 4096
-            && v.contains("L250 1L")
+            && v.contains('C')
             && v.contains("fill-opacity=")
-            && v.contains("stroke=")
+            && v.contains("fill=\"none\" stroke=")
             && v.contains("stroke-opacity=")
     }));
+    let dense: Vec<f32> = (0..256).map(|i| ((i % 7) as f32) / 6.).collect();
+    assert!(
+        heat_graph(&dense, 1., 256.)
+            .is_some_and(|v| { v.len() < 6144 && v.matches('C').count() >= 100 })
+    );
 }
 
 #[component]

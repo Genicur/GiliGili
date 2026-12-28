@@ -16,9 +16,12 @@ pub const INK: u32 = 0xf7f7f8;
 pub const TRACK: u32 = 0x484f59;
 const BUFFERED: u32 = 0x677180;
 const HOVER: u32 = 0x424852;
-const PRESSED: u32 = 0x515963;
-const TOP_SCRIM_ALPHA: f32 = 0.48;
-const TOP_SCRIM_MID_ALPHA: f32 = 0.18;
+const HUD_HOVER_ALPHA: f32 = 0.10;
+const HUD_ACTIVE_ALPHA: f32 = 0.18;
+const HUD_FOCUS_ALPHA: f32 = 0.16;
+const HUD_TOGGLED_ALPHA: f32 = 0.14;
+const TOP_SCRIM_ALPHA: f32 = 0.52;
+const TOP_SCRIM_MID_ALPHA: f32 = 0.22;
 const BOTTOM_SCRIM_ALPHA: f32 = 0.62;
 const BOTTOM_SCRIM_MID_ALPHA: f32 = 0.24;
 const SCRIM_MID_STOP: f32 = 0.52;
@@ -62,29 +65,36 @@ fn hud_target(
     on_press: impl Fn() + 'static,
 ) -> View {
     let size = move || px(tokens::MIN_TOUCH_TARGET.max(ctx.get().controls().scale.button));
-    focus_ring_only(
-        view()
-            .min_w(size)
-            .h(size)
-            .flex_none()
-            .items_center()
-            .justify_center(),
-        ctx,
-        focused,
-        tokens::radius::SM,
-    )
-    .bg(move || {
-        if shows_focus(ctx.get(), focused()) {
-            rgb(HOVER)
-        } else {
-            tokens::transparent()
-        }
-    })
-    .hover(|s| s.bg(rgb(HOVER)))
-    .active(|s| s.bg(rgb(PRESSED)))
-    .role(AccessibilityRole::Button)
-    .accessibility_state(move || selection(shows_focus(ctx.get(), focused()) || active()))
-    .on_press(on_press)
+    view()
+        .group()
+        .min_w(size)
+        .h(size)
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .role(AccessibilityRole::Button)
+        .accessibility_state(move || selection(shows_focus(ctx.get(), focused()) || active()))
+        .on_press(on_press)
+}
+
+fn hud_surface(
+    ctx: Memo<impl ControlContext>,
+    inner: View,
+    focused: impl Fn() -> bool + Copy + 'static,
+    active: impl Fn() -> bool + Copy + 'static,
+) -> View {
+    focus_ring_only(inner, ctx, focused, tokens::radius::SM)
+        .bg(move || {
+            if shows_focus(ctx.get(), focused()) {
+                rgb(0xffffff).opacity(HUD_FOCUS_ALPHA)
+            } else if active() {
+                tokens::PLAYER_ACCENT.rgba().opacity(HUD_TOGGLED_ALPHA)
+            } else {
+                tokens::transparent()
+            }
+        })
+        .group_hover(|s| s.bg(rgb(0xffffff).opacity(HUD_HOVER_ALPHA)))
+        .group_active(|s| s.bg(rgb(0xffffff).opacity(HUD_ACTIVE_ALPHA)))
 }
 
 pub fn floating_icon_button(
@@ -104,7 +114,7 @@ pub fn floating_icon_button(
         .rounded_full()
         .bg(floating_btn_bg())
         .hover(|s| s.bg(rgb(0x292e34).opacity(0.86)))
-        .active(|s| s.bg(rgb(PRESSED)))
+        .active(|s| s.bg(rgb(0x3a4049).opacity(0.88)))
         .border(move || {
             px(if shows_focus(ctx.get(), focused()) {
                 focus_border_width(ctx.get())
@@ -227,21 +237,28 @@ pub fn hud_action(
     hud_target(ctx, focused, active, on_press)
         .label(move || action().name)
         .tooltip(icon_hint(move || action().name))
-        .child(dynamic(move || {
-            let size = ctx.get().controls().scale.icon;
-            view()
-                .size(px(size + 10.))
-                .items_center()
-                .justify_center()
-                .rounded(px(tokens::radius::SM))
-                .bg(move || {
-                    if active() {
-                        tokens::PLAYER_ACCENT.rgba().opacity(0.16)
-                    } else {
-                        tokens::transparent()
-                    }
-                })
-                .child(icons::toggle_icon(
+        .child(
+            hud_surface(
+                ctx,
+                view()
+                    .size(move || {
+                        let style = ctx.get().controls();
+                        px(style.scale.icon
+                            + if style.layout == DeviceLayout::Tv {
+                                14.
+                            } else {
+                                8.
+                            })
+                    })
+                    .items_center()
+                    .justify_center()
+                    .pointer_events(PointerEvents::None),
+                focused,
+                active,
+            )
+            .child(dynamic(move || {
+                let size = ctx.get().controls().scale.icon;
+                icons::toggle_icon(
                     move || action().glyph,
                     move || action().motion,
                     size,
@@ -253,8 +270,9 @@ pub fn hud_action(
                         })
                         .rgba()
                     },
-                ))
-        }))
+                )
+            })),
+        )
 }
 
 pub fn hud_switch(
@@ -283,25 +301,51 @@ pub fn hud_chip(
     hud_target(ctx, focused, active, on_press)
         .px(move || {
             px(if ctx.get().controls().layout == DeviceLayout::Tv {
-                8.
+                4.
             } else {
-                3.
+                2.
             })
         })
         .label(move || label_a11y.get())
         .child(
-            text(caption)
-                .text_size(move || px(ctx.get().controls().typography.label))
-                .text_color(move || {
-                    (if active() {
-                        tokens::PLAYER_ACCENT
-                    } else {
-                        tokens::Tone::Fixed(INK)
+            hud_surface(
+                ctx,
+                view()
+                    .max_w_full()
+                    .h(move || {
+                        px(if ctx.get().controls().layout == DeviceLayout::Tv {
+                            38.
+                        } else {
+                            28.
+                        })
                     })
-                    .rgba()
-                })
-                .font_weight(FontWeight::MEDIUM)
-                .number_of_lines(1),
+                    .px(move || {
+                        px(if ctx.get().controls().layout == DeviceLayout::Tv {
+                            10.
+                        } else {
+                            6.
+                        })
+                    })
+                    .items_center()
+                    .justify_center()
+                    .pointer_events(PointerEvents::None),
+                focused,
+                active,
+            )
+            .child(
+                text(caption)
+                    .text_size(move || px(ctx.get().controls().typography.label))
+                    .text_color(move || {
+                        (if active() {
+                            tokens::PLAYER_ACCENT
+                        } else {
+                            tokens::Tone::Fixed(INK)
+                        })
+                        .rgba()
+                    })
+                    .font_weight(FontWeight::MEDIUM)
+                    .number_of_lines(1),
+            ),
         )
 }
 

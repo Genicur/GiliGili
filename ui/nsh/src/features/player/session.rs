@@ -146,7 +146,6 @@ impl Player {
             }),
             speed: signal(options.map_or(f64::from(prefs.rate_percent) / 100., |s| s.speed)),
             picture: signal(options.map_or_else(Picture::default, |s| s.picture)),
-            decode_override: signal(None),
             sr_override: signal(None),
             source_aspect: signal(media_core::playback::ASPECT_RATIO),
             video: element_ref(),
@@ -246,7 +245,7 @@ impl Player {
             p.listen_for_story();
         }
         spawn(async move {
-            if p.is_fullscreen_untracked() {
+            if full {
                 host_post("giligili.fullscreen", Value::Bool(true));
             }
             if let Some(previous) = returning {
@@ -719,7 +718,7 @@ impl Player {
         let hardware_decode = if audio_only {
             media_core::playback::HardwareDecode::Auto
         } else {
-            self.active_hardware_decode()
+            self.shell.preferences.with_untracked(|p| p.hardware_decode)
         };
         let super_resolution = if audio_only {
             media_core::playback::SuperResolution::Off
@@ -1458,17 +1457,26 @@ impl Player {
         {
             self.draw_layers(self.position());
         }
-        host_post("giligili.fullscreen", Value::Bool(yes));
+        let policy = self.shell.policy_untracked();
+        let can_rotate = self.shell.can_rotate.get_untracked();
         if !yes {
-            self.shell.release_orientation();
-        } else if !self.audio_only() {
-            let aspect = untracked(|| self.inline_aspect());
-            if self
-                .shell
-                .policy_untracked()
-                .auto_landscape_fullscreen(self.shell.can_rotate.get_untracked(), aspect)
-            {
-                host_post("giligili.rotate", Value::String("landscape".into()));
+            if policy.return_portrait_on_exit_fullscreen(can_rotate) {
+                self.shell.return_portrait_orientation();
+                host_post("giligili.fullscreen", Value::Bool(false));
+            } else {
+                host_post("giligili.fullscreen", Value::Bool(false));
+                self.shell.release_orientation();
+            }
+        } else {
+            self.shell.clear_manual_rotation();
+            host_post("giligili.fullscreen", Value::Bool(true));
+            if !self.audio_only() {
+                let aspect = untracked(|| self.inline_aspect());
+                if policy.auto_landscape_fullscreen(can_rotate, aspect)
+                    && policy.window != crate::policy::WindowClass::ShortWide
+                {
+                    host_post("giligili.rotate", Value::String("landscape".into()));
+                }
             }
         }
         self.tool.set(None);
@@ -1617,7 +1625,10 @@ impl Player {
             watch.flush();
         }
         self.session.set(SessionState::Idle);
-        if self.is_fullscreen_untracked() || self.shell.orientation_locked_untracked() {
+        if self.is_fullscreen_untracked()
+            || self.shell.orientation_locked_untracked()
+            || self.shell.can_rotate.get_untracked()
+        {
             self.shell.release_orientation();
         }
         if self.is_fullscreen_untracked() {
@@ -1693,6 +1704,7 @@ impl Player {
 
     pub(super) fn open_more_tools_at(self, focus_action: Option<MoreToolAction>) {
         let policy = self.shell.policy_untracked();
+        let bar = self.toolbar();
         let audio = self.audio_only();
         let mut entries = Vec::new();
         let mut actions = Vec::new();
@@ -1701,15 +1713,7 @@ impl Player {
             actions.push(act);
         };
 
-        if !policy.is_tv() {
-            let entry = if self.is_fullscreen_untracked() {
-                ToolEntry::action("more-exit-full", SMALL, "退出全屏")
-            } else {
-                ToolEntry::action("more-enter-full", BIG, "进入全屏")
-            };
-            push(entry, Some(MoreToolAction::Fullscreen));
-        }
-        if self.offline.is_none() {
+        if self.offline.is_none() && !bar.visible(Tool::Video) {
             let quality = self.quality.get_untracked();
             push(
                 ToolEntry::submenu(
@@ -1724,119 +1728,96 @@ impl Player {
                 ),
                 Some(MoreToolAction::Video),
             );
-            if self.has_video_routes() {
-                push(
-                    ToolEntry::submenu(
-                        "more-video-route",
-                        NETWORK,
-                        "视频线路",
-                        Some(self.video_route_summary()),
-                    ),
-                    Some(MoreToolAction::VideoRoutes),
-                );
-            }
-            if self.has_audio_routes() {
-                push(
-                    ToolEntry::submenu(
-                        "more-audio-route",
-                        SOUND,
-                        "音频线路",
-                        Some(self.audio_route_summary()),
-                    ),
-                    Some(MoreToolAction::AudioRoutes),
-                );
-            }
-            if self.has_translations() {
-                push(
-                    ToolEntry::submenu(
-                        "more-translation",
-                        SUBTITLE,
-                        "原声翻译",
-                        Some(self.translation_summary()),
-                    ),
-                    Some(MoreToolAction::Translation),
-                );
-            }
         }
-        if self.offline.is_none() && (self.can_listen() || audio) {
-            push(
-                ToolEntry::toggle("more-audio-only", HEADSET, "仅播放音频", audio),
-                Some(MoreToolAction::AudioOnly),
-            );
-        }
-        push(
-            ToolEntry::submenu(
-                "more-speed",
-                tokens::icons::SPEED,
-                "播放速度",
-                Some(format!("{}×", self.speed.get_untracked())),
-            ),
-            Some(MoreToolAction::Speed),
-        );
-        if !audio {
+        if !bar.visible(Tool::Rate) {
             push(
                 ToolEntry::submenu(
-                    "more-danmaku",
-                    DANMAKU_SETTINGS,
-                    "弹幕设置",
-                    Some(
-                        if self.danmaku.get_untracked().enabled() {
-                            "开启"
-                        } else {
-                            "关闭"
-                        }
-                        .into(),
-                    ),
+                    "more-speed",
+                    tokens::icons::SPEED,
+                    "播放速度",
+                    Some(format!("{}×", self.speed.get_untracked())),
                 ),
-                Some(MoreToolAction::Danmaku),
+                Some(MoreToolAction::Speed),
             );
-            if self.is_fullscreen_untracked() && policy.is_phone() {
+        }
+        if !audio {
+            if !bar.visible(Tool::DanmakuSettings) && !self.centered_danmaku_compose_for(bar) {
+                push(
+                    ToolEntry::submenu(
+                        "more-danmaku",
+                        DANMAKU_SETTINGS,
+                        "弹幕设置",
+                        Some(
+                            if self.danmaku.get_untracked().enabled() {
+                                "开启"
+                            } else {
+                                "关闭"
+                            }
+                            .into(),
+                        ),
+                    ),
+                    Some(MoreToolAction::Danmaku),
+                );
+            }
+            if self.is_fullscreen_untracked()
+                && policy.is_phone()
+                && !bar.visible(Tool::DanmakuList)
+            {
                 push(
                     ToolEntry::action("more-danmaku-list", DANMAKU_ON, "弹幕列表"),
                     Some(MoreToolAction::DanmakuList),
                 );
             }
+            if !bar.visible(Tool::Subtitles) && self.captions_available() {
+                push(
+                    ToolEntry::submenu(
+                        "more-captions",
+                        SUBTITLE,
+                        "字幕",
+                        Some(
+                            if self.captions.active.get_untracked().is_some() {
+                                "已开启"
+                            } else {
+                                "关闭"
+                            }
+                            .into(),
+                        ),
+                    ),
+                    Some(MoreToolAction::Captions),
+                );
+            }
+        }
+        if !bar.visible(Tool::Sound) && !policy.is_touch() {
+            let vol_summary = if self.silent_untracked() {
+                "静音".into()
+            } else {
+                format!("{}%", self.levels.volume.get_untracked().level)
+            };
             push(
                 ToolEntry::submenu(
-                    "more-captions",
-                    SUBTITLE,
-                    "字幕",
-                    Some(
-                        if self.captions.active.get_untracked().is_some() {
-                            "已开启"
-                        } else {
-                            "关闭"
-                        }
-                        .into(),
-                    ),
+                    "more-sound",
+                    if self.silent_untracked() { MUTE } else { SOUND },
+                    self.sound_title(),
+                    Some(vol_summary),
                 ),
-                Some(MoreToolAction::Captions),
+                Some(MoreToolAction::Sound),
             );
         }
-        let vol_summary = if self.silent_untracked() {
-            "静音".into()
-        } else {
-            format!("{}%", self.levels.volume.get_untracked().level)
-        };
-        push(
-            ToolEntry::submenu(
-                "more-sound",
-                if self.silent_untracked() { MUTE } else { SOUND },
-                self.sound_title(),
-                Some(vol_summary),
-            ),
-            Some(MoreToolAction::Sound),
-        );
-        if !audio {
-            let delay = self
-                .shell
-                .preferences
-                .with_untracked(|p| media_core::playback::format_audio_delay_ms(p.audio_delay_ms));
+
+        if self.offline.is_none() && (self.can_listen() || audio) {
             push(
-                ToolEntry::submenu("more-audio-delay", SOUND, "音画同步", Some(delay)),
-                Some(MoreToolAction::AudioDelay),
+                ToolEntry::toggle("more-audio-only", HEADSET, "听视频", audio),
+                Some(MoreToolAction::AudioOnly),
             );
         }
+        push(
+            ToolEntry::submenu("more-end", tokens::icons::REPEAT, "播完后", None),
+            Some(MoreToolAction::EndBehavior),
+        );
+        push(
+            ToolEntry::submenu("more-timer", TIMER, "定时暂停", self.shell.sleep.summary()),
+            Some(MoreToolAction::Timer),
+        );
 
         push(ToolEntry::divider(), None);
 
@@ -1851,19 +1832,13 @@ impl Player {
                 ToolEntry::submenu("more-picture", ASPECT, "画面比例与方向", Some(pic_summary)),
                 Some(MoreToolAction::Fit),
             );
+            let delay = self
+                .shell
+                .preferences
+                .with_untracked(|p| media_core::playback::format_audio_delay_ms(p.audio_delay_ms));
             push(
-                ToolEntry::submenu(
-                    "more-decode",
-                    CPU,
-                    "解码方式",
-                    Some(
-                        mobile_client::preferences::hardware_decode_label(
-                            self.active_hardware_decode(),
-                        )
-                        .into(),
-                    ),
-                ),
-                Some(MoreToolAction::Decode),
+                ToolEntry::submenu("more-audio-delay", SOUND, "音画同步", Some(delay)),
+                Some(MoreToolAction::AudioDelay),
             );
             if !policy.is_tv() {
                 push(
@@ -1889,10 +1864,6 @@ impl Player {
                 );
             }
         }
-        push(
-            ToolEntry::submenu("more-end", tokens::icons::REPEAT, "播完后", None),
-            Some(MoreToolAction::EndBehavior),
-        );
         if self.has_markers() {
             push(
                 ToolEntry::submenu("more-markers", PLAYLIST, "片段标记", None),
@@ -1904,74 +1875,45 @@ impl Player {
             Some(MoreToolAction::TimeShare),
         );
         push(
-            ToolEntry::submenu("more-timer", TIMER, "定时暂停", self.shell.sleep.summary()),
-            Some(MoreToolAction::Timer),
-        );
-        push(
             ToolEntry::action("more-stats", STATS, "播放统计"),
             Some(MoreToolAction::Statistics),
         );
-        if self.is_fullscreen_untracked() && !audio {
-            if policy.supports_orientation_controls(self.shell.can_rotate.get_untracked()) {
-                let locked = self.shell.orientation_locked_untracked();
-                push(
-                    ToolEntry::action("more-rotate", ROTATE, "切换横竖屏"),
-                    Some(MoreToolAction::RotateScreen),
-                );
-                push(
-                    ToolEntry::toggle(
-                        "more-orientation-lock",
-                        if locked {
-                            tokens::icons::LOCK
-                        } else {
-                            tokens::icons::UNLOCK
-                        },
-                        "锁定屏幕方向",
-                        locked,
-                    ),
-                    Some(MoreToolAction::OrientationLock),
-                );
-            }
-            push(
-                ToolEntry::action("more-lock", tokens::icons::LOCK, "锁定控件"),
-                Some(MoreToolAction::Lock),
-            );
-        }
-        if policy.is_tv() && self.is_fullscreen_untracked() {
-            push(
-                ToolEntry::action("more-exit-full", SMALL, "退出全屏"),
-                Some(MoreToolAction::Fullscreen),
-            );
-        }
 
         let first = focus_action
             .and_then(|parent| actions.iter().position(|action| *action == Some(parent)))
             .or_else(|| entries.iter().position(ToolEntry::is_focusable))
             .unwrap_or(0);
         let speed = self.speed.get_untracked();
-        let quality_label = if audio {
-            "音频".to_owned()
-        } else {
-            let q = self.quality.get_untracked();
-            q.split_whitespace().next().unwrap_or("默认").to_owned()
-        };
         let sleep_summary = self.shell.sleep.summary();
         let sleep_active = sleep_summary.is_some();
-        let mut quick_tiles = vec![
-            QuickActionTile::new("more-speed", tokens::icons::SPEED, "倍速")
-                .with_value(format!("{speed}×"))
-                .active((speed - 1.0).abs() > 0.01),
-            QuickActionTile::new("more-quality", HD_DISPLAY, "清晰度")
-                .with_value(quality_label)
-                .enabled(self.offline.is_none()),
-        ];
-        let mut quick_ids = vec![MoreToolAction::Speed, MoreToolAction::Video];
-        if self.shell.online_audio || audio {
+        let mut quick_tiles = Vec::new();
+        let mut quick_ids = Vec::new();
+        if !bar.visible(Tool::Rate) {
             quick_tiles.push(
-                QuickActionTile::new("more-audio-only", HEADSET, "仅音频")
+                QuickActionTile::new("more-speed", tokens::icons::SPEED, "倍速")
+                    .with_value(format!("{speed}×"))
+                    .active((speed - 1.0).abs() > 0.01),
+            );
+            quick_ids.push(MoreToolAction::Speed);
+        }
+        if self.offline.is_none() && !bar.visible(Tool::Video) {
+            let quality_label = if audio {
+                "音频".to_owned()
+            } else {
+                let q = self.quality.get_untracked();
+                q.split_whitespace().next().unwrap_or("默认").to_owned()
+            };
+            quick_tiles.push(
+                QuickActionTile::new("more-quality", HD_DISPLAY, "清晰度")
+                    .with_value(quality_label),
+            );
+            quick_ids.push(MoreToolAction::Video);
+        }
+        if self.offline.is_none() && (self.can_listen() || audio) {
+            quick_tiles.push(
+                QuickActionTile::new("more-audio-only", HEADSET, "听视频")
                     .with_value(if audio { "开启" } else { "关闭" })
-                    .active(audio)
-                    .enabled(self.offline.is_none() && (self.can_listen() || audio)),
+                    .active(audio),
             );
             quick_ids.push(MoreToolAction::AudioOnly);
         }
@@ -2013,15 +1955,6 @@ impl Player {
     fn run_more_action(self, action: MoreToolAction) {
         match action {
             MoreToolAction::Video => self.show_menu_from(Menu::Video, None, Some(action)),
-            MoreToolAction::VideoRoutes => {
-                self.show_menu_from(Menu::VideoRoutes, None, Some(action))
-            }
-            MoreToolAction::AudioRoutes => {
-                self.show_menu_from(Menu::AudioRoutes, None, Some(action))
-            }
-            MoreToolAction::Translation => {
-                self.show_menu_from(Menu::Translation, None, Some(action))
-            }
             MoreToolAction::AudioOnly => self.toggle_audio(),
             MoreToolAction::Speed => self.show_menu_from(Menu::Speed, None, Some(action)),
             MoreToolAction::Captions => {
@@ -2037,7 +1970,6 @@ impl Player {
                 self.show_menu_from(Menu::AudioDelay, Some(0), Some(action))
             }
             MoreToolAction::Fit => self.show_menu_from(Menu::Fit, None, Some(action)),
-            MoreToolAction::Decode => self.show_menu_from(Menu::Decode, None, Some(action)),
             MoreToolAction::SuperResolution => {
                 self.show_menu_from(Menu::SuperResolution, None, Some(action))
             }
@@ -2051,10 +1983,6 @@ impl Player {
             MoreToolAction::Markers => self.show_menu_from(Menu::Markers, None, Some(action)),
             MoreToolAction::Timer => self.activate(Tool::Timer),
             MoreToolAction::Statistics => self.activate(Tool::Statistics),
-            MoreToolAction::RotateScreen => self.activate(Tool::Rotate),
-            MoreToolAction::OrientationLock => self.activate(Tool::OrientationLock),
-            MoreToolAction::Lock => self.set_locked(true),
-            MoreToolAction::Fullscreen => self.toggle_fullscreen(),
         }
     }
 
@@ -2443,7 +2371,6 @@ impl Player {
                     .collect()
             }),
             Menu::Fit => self.picture_labels(),
-            Menu::Decode => Self::decode_labels(),
             Menu::SuperResolution => self.super_resolution_labels(),
             Menu::Caption(panel) => self.captions.labels(panel, self.shell.tv),
             Menu::Comments(None) => Self::comment_labels(),
@@ -2460,7 +2387,6 @@ impl Player {
             Menu::Sound => self.sound_index(),
             Menu::AudioDelay => 0,
             Menu::Fit => self.picture_choice(),
-            Menu::Decode => self.decode_index(),
             Menu::SuperResolution => self.super_resolution_index(),
             Menu::Caption(panel) => return self.captions.current(panel),
             Menu::Comments(Some(c)) => c.selected(&self.danmaku.get_untracked()),
@@ -2566,7 +2492,6 @@ impl Player {
                 }
             }
             Menu::Fit => self.choose_picture(index),
-            Menu::Decode => self.choose_decode(index),
             Menu::SuperResolution => self.choose_super_resolution(index),
             Menu::Caption(_) => self.choose_caption(index),
             Menu::Comments(control) => self.choose_comment(control, index),

@@ -1,7 +1,7 @@
 use super::*;
 use crate::kit::player_chrome::{
-    floating_back_button, floating_icon_button, floating_pill_button, hud_bar_container,
-    hud_icon_button, orientation_lock_button, status_overlay, top_scrim,
+    floating_pill_button, hud_bar_container, hud_icon_button, orientation_lock_button,
+    status_overlay, top_scrim,
 };
 use crate::tokens::TypeScale;
 
@@ -222,7 +222,7 @@ impl Player {
         let inset = move |left| {
             let insets = ctx.get().playback_hud_insets();
             px(if !is_full() {
-                tokens::space::SM
+                tokens::space::XS
             } else if left {
                 insets.left
             } else {
@@ -241,7 +241,7 @@ impl Player {
                 px(if is_full() {
                     ctx.get().playback_hud_insets().top
                 } else {
-                    tokens::space::XS
+                    0.
                 })
             })
             .pointer_events(PointerEvents::BoxNone)
@@ -249,7 +249,7 @@ impl Player {
                 let height = if is_full() {
                     68. + ctx.get().safe_area.top
                 } else {
-                    52.
+                    68.
                 };
                 top_scrim(height)
             }))
@@ -301,7 +301,6 @@ impl Player {
                                 .min_w_0(),
                             )
                     }))
-                    // Portrait Phone Inline: Floating Back button (reclaims 54dp top Detail header!)
                     .child(when(
                         move || {
                             !is_full()
@@ -310,14 +309,18 @@ impl Player {
                                     || !ctx.get().detail_two_pane())
                         },
                         move || {
-                            floating_back_button(
+                            hud_icon_button(
                                 ctx,
+                                BACK,
+                                "返回",
+                                || false,
                                 || false,
                                 move || {
                                     self.shell.note_touch_input();
                                     self.trigger_exit_detail();
                                 },
                             )
+                            .test_id("player-floating-back")
                         },
                     ))
                     // Spacer when inline so right-cluster stays flush right
@@ -361,7 +364,7 @@ impl Player {
                                 && self.theater_toggle.get().is_some()
                         },
                         move || {
-                            floating_icon_button(
+                            hud_icon_button(
                                 ctx,
                                 MEDIA_VIDEO,
                                 "影院模式",
@@ -380,7 +383,7 @@ impl Player {
                     .child(when(
                         move || !bar.get().visible(Tool::Sound) && self.silent(),
                         move || {
-                            floating_icon_button(
+                            hud_icon_button(
                                 ctx,
                                 MUTE,
                                 "取消静音",
@@ -404,53 +407,20 @@ impl Player {
                                     || self.width.get() < COMPACT_WIDTH)
                         },
                         move || {
-                            dynamic(move || {
-                                if !is_full() && self.shell.family == UiFamily::Phone {
-                                    floating_icon_button(
-                                        ctx,
-                                        PICTURE,
-                                        "画中画",
-                                        move || focused(Tool::Picture),
-                                        || false,
-                                        move || touch(Tool::Picture),
-                                    )
-                                } else {
-                                    hud_icon_button(
-                                        ctx,
-                                        PICTURE,
-                                        "画中画",
-                                        move || focused(Tool::Picture),
-                                        || false,
-                                        move || touch(Tool::Picture),
-                                    )
-                                }
-                                .test_id("player-pip")
-                            })
+                            hud_icon_button(
+                                ctx,
+                                PICTURE,
+                                "画中画",
+                                move || focused(Tool::Picture),
+                                || false,
+                                move || touch(Tool::Picture),
+                            )
+                            .test_id("player-pip")
                         },
                     ))
                     .child(when(
                         move || self.width.get() < COMPACT_WIDTH,
-                        move || {
-                            dynamic(move || {
-                                if !is_full()
-                                    && self.shell.family == UiFamily::Phone
-                                    && !self.audio_only()
-                                {
-                                    floating_icon_button(
-                                        ctx,
-                                        SETTINGS,
-                                        "更多工具",
-                                        move || self.hud_focused(Tool::More),
-                                        move || self.more_open(),
-                                        move || self.hud_press(Tool::More),
-                                    )
-                                    .element_ref(&self.triggers.more)
-                                    .test_id("player-more")
-                                } else {
-                                    self.more_button()
-                                }
-                            })
-                        },
+                        move || self.more_button(),
                     )),
             )
     }

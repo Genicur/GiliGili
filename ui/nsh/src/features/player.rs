@@ -823,7 +823,6 @@ enum Menu {
     Sound,
     AudioDelay,
     Fit,
-    Decode,
     SuperResolution,
     Caption(captions::Panel),
     Comments(Option<Control>),
@@ -845,7 +844,6 @@ impl Menu {
             Self::Sound => "播放器音量",
             Self::AudioDelay => "音画同步",
             Self::Fit => "画面比例与方向",
-            Self::Decode => "本次播放 · 解码方式",
             Self::SuperResolution => "本次播放 · 超分辨率",
             Self::Caption(panel) => panel.title(),
             Self::Comments(None) => "本次播放 · 弹幕",
@@ -877,9 +875,6 @@ impl FullscreenDrawerTab {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::features) enum MoreToolAction {
     Video,
-    VideoRoutes,
-    AudioRoutes,
-    Translation,
     AudioOnly,
     Speed,
     Captions,
@@ -888,7 +883,6 @@ pub(in crate::features) enum MoreToolAction {
     Sound,
     AudioDelay,
     Fit,
-    Decode,
     SuperResolution,
     Screenshot,
     Cast,
@@ -897,10 +891,6 @@ pub(in crate::features) enum MoreToolAction {
     Markers,
     Timer,
     Statistics,
-    RotateScreen,
-    OrientationLock,
-    Lock,
-    Fullscreen,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1168,7 +1158,6 @@ pub(super) struct Player {
     rates: Stored<Vec<u16>>,
     speed: Signal<f64>,
     picture: Signal<Picture>,
-    decode_override: Signal<Option<media_core::playback::HardwareDecode>>,
     sr_override: Signal<Option<mobile_client::preferences::SuperResolutionMode>>,
     source_aspect: Signal<f32>,
     hold: hold::Hold,
@@ -1377,7 +1366,7 @@ impl Player {
         self.surface.get() == PlayerSurface::LockShield
     }
 
-    fn is_locked_untracked(self) -> bool {
+    pub(in crate::features) fn is_locked_untracked(self) -> bool {
         self.surface.get_untracked() == PlayerSurface::LockShield
     }
 
@@ -1412,7 +1401,7 @@ impl Player {
         self.session.with(SessionState::is_failed)
     }
 
-    fn has_error_untracked(self) -> bool {
+    pub(in crate::features) fn has_error_untracked(self) -> bool {
         self.session.with_untracked(SessionState::is_failed)
     }
 

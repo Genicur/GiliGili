@@ -39,7 +39,6 @@ pub(super) enum Item {
     Author,
     Button(Button),
     Title,
-    Links,
     Section(Tab),
     Episode(Tab, usize),
 }
@@ -64,9 +63,8 @@ impl Details {
             .px(px(12.))
             .py(px(6.))
             .gap(px(6.))
-            .bg(tokens::CHROME)
             .border_b(move || px(1. / pixel_ratio().max(1.)))
-            .border_color(tokens::BORDER)
+            .border_color(tokens::hairline)
             .child(
                 view().flex_1().min_w(px(TABS_WIDTH)).items_start().child(
                     kit::SegmentedControl::new()
@@ -264,14 +262,7 @@ impl Details {
         if !has_creator_row && data.is_upload() {
             items.push(Item::Button(Button::More));
         }
-        let links = self.about_expanded.get() && !data.description.choices.is_empty();
-        if links && self.tablet_upload() {
-            items.push(Item::Links);
-        }
         items.extend(self.phone_actions().into_iter().map(Item::Button));
-        if links && !self.tablet_upload() {
-            items.push(Item::Links);
-        }
         if self.split_available() {
             if let Some((tab, count)) = self.preview() {
                 items.push(Item::Section(tab));
@@ -307,7 +298,6 @@ impl Details {
             Item::Button(Button::Share) if self.tablet_upload() => panel.share(self),
             Item::Button(button) => panel.tap(self, button),
             Item::Title => self.about_expanded.update(|v| *v = !*v),
-            Item::Links => self.about_links(),
             Item::Episode(tab, i) => self.choose_preview(tab, i),
             Item::Section(tab) => {
                 self.switch(tab);
@@ -549,21 +539,6 @@ impl Details {
                     (!v.description.trim().is_empty())
                         .then(|| self.description_body(&data.description, 14.)),
                 )
-                .children((!data.description.choices.is_empty()).then(|| {
-                    view()
-                        .test_id("description-links")
-                        .bg(move || {
-                            if self.phone_focused(Item::Links) {
-                                tokens::FOCUS_SURFACE.rgba()
-                            } else {
-                                tokens::transparent()
-                            }
-                        })
-                        .role(AccessibilityRole::Button)
-                        .label("时间点和链接")
-                        .on_press(move || self.about_links())
-                        .child(label("时间点和链接", 13., tokens::ACCENT))
-                }))
                 .child(self.credits(&data, 14.))
         };
         let more_button = move || {

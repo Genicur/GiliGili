@@ -283,8 +283,8 @@ public final class MainActivity extends Activity {
         app.handle("giligili.fullscreen", (value, reply) -> setFullscreen(Boolean.TRUE.equals(value)));
         app.handle("giligili.rotate", (value, reply) -> {
             String mode = Boolean.TRUE.equals(value) ? "toggle" : value instanceof String s ? s : null;
-            boolean releasing = WindowRotation.isReleaseMode(mode);
-            reply.resolve(mode != null && (releasing || fullscreen) && rotation.request(mode));
+            boolean allowedOutside = WindowRotation.isAllowedOutsideFullscreen(mode);
+            reply.resolve(mode != null && (allowedOutside || fullscreen) && rotation.request(mode));
         });
         app.handle("giligili.pip", (value, reply) -> reply.resolve(Boolean.TRUE.equals(value) && pip.request()));
         app.handle("giligili.backgroundDownload", (value, reply) -> {
@@ -453,12 +453,14 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         DownloadService.onForeground(getApplicationContext());
+        if (rotation != null) rotation.setActive(true);
         if (pip != null) pip.onResumed();
         updateMultiWindow();
         nudgeLaunchFrame("resume", true);
     }
 
     @Override protected void onPause() {
+        if (rotation != null) rotation.setActive(false);
         if (!isChangingConfigurations() && !isFinishing()) {
             DownloadService.onBackground(getApplicationContext(), MainActivity::suspendBackgroundDownloads);
         }
@@ -493,7 +495,7 @@ public final class MainActivity extends Activity {
 
     private void setFullscreen(boolean active) {
         fullscreen = active;
-        if (!active) rotation.release();
+        rotation.onFullscreenChanged(active);
         applyFullscreenBars();
     }
 
@@ -612,6 +614,7 @@ public final class MainActivity extends Activity {
     @Override public void onConfigurationChanged(Configuration config) {
         super.onConfigurationChanged(config);
         syncWindowChrome();
+        if (rotation != null) rotation.onConfigurationChanged();
         updateRotation();
         updateMultiWindow();
     }
@@ -649,6 +652,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        if (rotation != null) rotation.setActive(false);
         if (pip != null) pip.dispose();
         if (updateInstaller != null) {
             if (isChangingConfigurations()) {

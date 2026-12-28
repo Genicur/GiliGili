@@ -1108,9 +1108,9 @@ mod tests {
         samples[12_501] = 60.;
         let heat = Heatmap::normalize(0.1, samples).unwrap().unwrap();
         let graph = graph(&heat, 5_000_000).unwrap();
-        assert_eq!(graph.matches('L').count(), 251);
-        assert!(graph.contains("L250 1L") && graph.len() < 4096);
-        assert!(graph.contains("stroke="));
+        assert!(graph.contains('C') && graph.len() < 4096);
+        assert!(graph.contains("257.8 9.6"));
+        assert!(graph.contains("fill=\"none\" stroke="));
     }
 
     #[test]

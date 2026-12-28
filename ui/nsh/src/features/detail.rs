@@ -1161,6 +1161,50 @@ impl Details {
                 untracked(|| this.load_online_viewers());
             });
         }
+        let was_short_wide = stored(false);
+        effect(move || {
+            let policy = this.shell.policy();
+            let can_rotate = this.shell.can_rotate.get();
+            let in_pip = this.shell.in_pip.get();
+            let active = lifecycle() != Lifecycle::Background;
+            if !active || in_pip {
+                return;
+            }
+            let short_wide = policy.window == crate::policy::WindowClass::ShortWide;
+            let prev_short_wide = was_short_wide.replace(short_wide);
+            if short_wide && !prev_short_wide {
+                this.shell.clear_manual_rotation();
+                if !this.player.is_fullscreen_untracked()
+                    && !untracked(|| this.player.audio_only())
+                    && !this.player.has_error_untracked()
+                    && !untracked(|| this.modal_open())
+                    && untracked(|| keyboard_height().0 <= policy.safe_area.bottom)
+                    && policy.auto_fullscreen_on_landscape(
+                        can_rotate,
+                        untracked(|| this.player.inline_aspect()),
+                    )
+                {
+                    untracked(|| this.player.set_full(true));
+                }
+            } else if !short_wide && prev_short_wide {
+                let manual = this.shell.take_manual_rotation();
+                if !manual
+                    && this.player.is_fullscreen_untracked()
+                    && !this.shell.orientation_locked_untracked()
+                    && !this.player.is_locked_untracked()
+                    && !untracked(|| this.player.audio_only())
+                    && !untracked(|| this.player.showing_story())
+                    && !this.player.downloading.get_untracked()
+                    && untracked(|| keyboard_height().0 <= policy.safe_area.bottom)
+                    && policy.auto_exit_fullscreen_on_portrait(
+                        can_rotate,
+                        untracked(|| this.player.inline_aspect()),
+                    )
+                {
+                    untracked(|| this.player.set_full(false));
+                }
+            }
+        });
         if tablet_upload {
             this.observe_split(sidebar);
             effect(move || {
@@ -3581,25 +3625,30 @@ impl Details {
                                 Some(label(format!("{count} 人正在看"), size - 1., tokens::MUTED))
                             }))
                     }))
-                    .child((!data.description.choices.is_empty()).then(|| {
-                        view()
-                            .h(px(
-                                ControlScale::for_distance(ctx.get_untracked().distance).button
-                            ))
-                            .justify_center()
-                            .role(AccessibilityRole::Button)
-                            .label("打开简介中的时间点和链接")
-                            .test_id("description-links")
-                            .on_press(move || {
-                                self.shell.note_touch_input();
-                                self.about_links();
-                            })
-                            .child(label(
-                                format!("相关内容  ·  {} 项  ›", data.description.choices.len()),
-                                size,
-                                tokens::ACCENT,
-                            ))
-                    }))
+                    .child(
+                        (self.shell.tv && !data.description.choices.is_empty()).then(|| {
+                            view()
+                                .h(px(
+                                    ControlScale::for_distance(ctx.get_untracked().distance).button
+                                ))
+                                .justify_center()
+                                .role(AccessibilityRole::Button)
+                                .label("打开简介中的时间点和链接")
+                                .test_id("description-links")
+                                .on_press(move || {
+                                    self.shell.note_touch_input();
+                                    self.about_links();
+                                })
+                                .child(label(
+                                    format!(
+                                        "相关内容  ·  {} 项  ›",
+                                        data.description.choices.len()
+                                    ),
+                                    size,
+                                    tokens::ACCENT,
+                                ))
+                        }),
+                    )
                     .child(self.description_body(&data.description, size))
                     .child(self.credits(&data, size)),
             )

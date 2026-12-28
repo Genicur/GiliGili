@@ -2,22 +2,10 @@ use super::*;
 use crate::kit::controls::switch_row;
 use crate::kit::sheet::{SheetConfig, adaptive_sheet, styled_row};
 use app_core::streams::AudioTranslation;
-use media_core::playback::{HardwareDecode, SuperResolution};
-use mobile_client::preferences::{SuperResolutionMode, hardware_decode_label};
-
-const DECODE_MODES: [HardwareDecode; 3] = [
-    HardwareDecode::Auto,
-    HardwareDecode::AutoCopy,
-    HardwareDecode::Off,
-];
+use media_core::playback::SuperResolution;
+use mobile_client::preferences::SuperResolutionMode;
 
 impl Player {
-    pub(super) fn active_hardware_decode(self) -> HardwareDecode {
-        self.decode_override
-            .get_untracked()
-            .unwrap_or_else(|| self.shell.preferences.with_untracked(|p| p.hardware_decode))
-    }
-
     pub(super) fn active_super_resolution_mode(self) -> SuperResolutionMode {
         if self.shell.policy_untracked().is_tv() {
             return SuperResolutionMode::Off;
@@ -32,33 +20,6 @@ impl Player {
     pub(super) fn active_super_resolution(self) -> SuperResolution {
         let anime = self.detail.get().is_anime();
         self.active_super_resolution_mode().resolve(anime)
-    }
-
-    pub(super) fn decode_labels() -> Vec<String> {
-        DECODE_MODES
-            .into_iter()
-            .map(|mode| hardware_decode_label(mode).to_owned())
-            .collect()
-    }
-
-    pub(super) fn decode_index(self) -> usize {
-        let active = self.active_hardware_decode();
-        DECODE_MODES
-            .iter()
-            .position(|&mode| mode == active)
-            .unwrap_or(0)
-    }
-
-    pub(super) fn choose_decode(self, index: usize) {
-        let Some(&mode) = DECODE_MODES.get(index) else {
-            return;
-        };
-        if self.active_hardware_decode() == mode {
-            return;
-        }
-        self.decode_override.set(Some(mode));
-        self.message(format!("解码方式：{}", hardware_decode_label(mode)));
-        self.reload_video();
     }
 
     pub(super) fn super_resolution_labels(self) -> Vec<String> {
@@ -96,28 +57,6 @@ impl Player {
             format!("超分辨率：{}", mode.label())
         });
         self.reload_video();
-    }
-
-    pub(super) fn has_video_routes(self) -> bool {
-        !self.audio_only() && self.with_catalog(|c| c.is_some_and(|p| p.video_routes().len() > 1))
-    }
-
-    pub(super) fn has_audio_routes(self) -> bool {
-        self.with_catalog(|c| c.is_some_and(|p| p.audio_routes().len() > 1))
-    }
-
-    pub(super) fn video_route_summary(self) -> String {
-        self.with_catalog(|c| {
-            c.and_then(|p| p.video_route().map(str::to_owned))
-                .unwrap_or_else(|| "自动".into())
-        })
-    }
-
-    pub(super) fn audio_route_summary(self) -> String {
-        self.with_catalog(|c| {
-            c.and_then(|p| p.audio_route().map(str::to_owned))
-                .unwrap_or_else(|| "自动".into())
-        })
     }
 
     pub(super) fn video_route_labels(self) -> Vec<String> {
@@ -246,26 +185,6 @@ impl Player {
         }
     }
 
-    pub(super) fn has_translations(self) -> bool {
-        !self.shell.tv && self.with_catalog(|c| c.is_some_and(Playback::has_translations))
-    }
-
-    pub(super) fn translation_summary(self) -> String {
-        self.with_catalog(|c| {
-            let Some(playback) = c else {
-                return "关闭".into();
-            };
-            match playback.translation() {
-                AudioTranslation::Off => "关闭".into(),
-                AudioTranslation::Language(code) => playback
-                    .translations()
-                    .iter()
-                    .find(|lang| lang.code == *code)
-                    .map_or_else(|| "已开启".to_owned(), |lang| lang.label.clone()),
-            }
-        })
-    }
-
     pub(super) fn translation_labels(self) -> Vec<String> {
         self.with_catalog(|c| {
             let Some(playback) = c else {
@@ -356,11 +275,9 @@ impl Player {
 
     pub(super) fn parent_title(self, menu: Menu) -> Option<&'static str> {
         match menu {
-            Menu::Audio => Some("画质与音频"),
-            Menu::VideoRoutes | Menu::AudioRoutes | Menu::Translation => self
-                .menu_parent_untracked()
-                .map(|_| "返回播放工具")
-                .or(Some("画质与音频")),
+            Menu::Audio | Menu::VideoRoutes | Menu::AudioRoutes | Menu::Translation => {
+                Some("画质与音频")
+            }
             Menu::Order => Some("播完后"),
             Menu::Caption(c) if let Some(parent) = c.parent(self.shell.tv) => Some(parent.title()),
             Menu::Comments(Some(_)) => Some("弹幕"),

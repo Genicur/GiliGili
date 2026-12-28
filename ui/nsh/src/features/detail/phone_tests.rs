@@ -349,7 +349,6 @@ fn phone_missing_owner_fallback_and_dislike_report_menu() -> Result<(), String> 
     assert!(ui.shows("更多操作"));
     assert!(ui.shows("点踩"));
     assert!(ui.shows("举报视频"));
-    assert!(ui.shows("在浏览器打开"));
     assert!(ui.shows("弹幕列表"));
     assert!(ui.shows("查看笔记"));
     assert!(ui.shows("新建/编辑笔记"));
@@ -802,6 +801,10 @@ fn phone_fullscreen_centered_danmaku_input_pill_responsive_fallback() -> Result<
         .layout("id:player-play")
         .or_else(|_| ui.screen().layout("id:player-pause"))?
         .ok_or("play toggle")?;
+    let time = ui
+        .screen()
+        .layout("id:player-time")?
+        .ok_or("playback time")?;
     let tracks = ui
         .screen()
         .layout("id:player-tracks")?
@@ -828,6 +831,9 @@ fn phone_fullscreen_centered_danmaku_input_pill_responsive_fallback() -> Result<
             <= pill.bounds.origin.x.0 + pill.bounds.size.width.0 + 1.
     );
     assert!(pill.bounds.origin.x.0 > play.bounds.origin.x.0 + play.bounds.size.width.0);
+    assert!(
+        (pill.bounds.origin.x.0 - (time.bounds.origin.x.0 + time.bounds.size.width.0)).abs() <= 12.
+    );
     assert!(pill.bounds.origin.x.0 + pill.bounds.size.width.0 <= tracks.bounds.origin.x.0 + 1.);
     assert!(ui.shows("输入弹幕…"));
     assert!(
@@ -919,6 +925,10 @@ fn phone_fullscreen_centered_danmaku_input_pill_responsive_fallback() -> Result<
     })?;
     assert!(ui.screen().id("id:player-danmaku-pill").is_err());
     assert!(ui.screen().id("id:player-danmaku-settings").is_err());
+    let fallback_time = ui
+        .screen()
+        .layout("id:player-time")?
+        .ok_or("fallback time")?;
     let fallback_toggle = ui
         .screen()
         .layout("id:player-danmaku")?
@@ -927,8 +937,22 @@ fn phone_fullscreen_centered_danmaku_input_pill_responsive_fallback() -> Result<
         .screen()
         .layout("id:player-compose")?
         .ok_or("fallback compose")?;
+    let fallback_tracks = ui
+        .screen()
+        .layout("id:player-tracks")?
+        .ok_or("fallback tracks")?;
     assert!(!fallback_toggle.hidden && !fallback_toggle.clipped);
     assert!(!fallback_compose.hidden && !fallback_compose.clipped);
+    assert!(
+        (fallback_toggle.bounds.origin.x.0
+            - (fallback_time.bounds.origin.x.0 + fallback_time.bounds.size.width.0))
+            .abs()
+            <= 2.
+    );
+    assert!(
+        fallback_compose.bounds.origin.x.0 + fallback_compose.bounds.size.width.0
+            <= fallback_tracks.bounds.origin.x.0 + 1.
+    );
     assert!(!ui.shows("输入弹幕…"));
     ui.press("id:player-compose")?;
     ui.wait_for("id:danmaku-input")?;
@@ -941,6 +965,32 @@ fn phone_fullscreen_centered_danmaku_input_pill_responsive_fallback() -> Result<
     })?;
     assert!(ui.screen().id("id:player-danmaku-pill").is_err());
     assert!(ui.screen().id("id:player-compose").is_ok());
+    let portrait_time = ui
+        .screen()
+        .layout("id:player-time")?
+        .ok_or("portrait time")?;
+    let portrait_toggle = ui
+        .screen()
+        .layout("id:player-danmaku")?
+        .ok_or("portrait toggle")?;
+    let portrait_compose = ui
+        .screen()
+        .layout("id:player-compose")?
+        .ok_or("portrait compose")?;
+    let portrait_tracks = ui
+        .screen()
+        .layout("id:player-tracks")?
+        .ok_or("portrait tracks")?;
+    assert!(
+        (portrait_toggle.bounds.origin.x.0
+            - (portrait_time.bounds.origin.x.0 + portrait_time.bounds.size.width.0))
+            .abs()
+            <= 2.
+    );
+    assert!(
+        portrait_tracks.bounds.origin.x.0
+            > portrait_compose.bounds.origin.x.0 + portrait_compose.bounds.size.width.0 + 8.
+    );
     Ok(())
 }
 
@@ -996,8 +1046,24 @@ fn tablet_upload_non_regression_menus_and_action_bar() -> Result<(), String> {
     ui.wait_for("id:player-drawer-danmaku")?;
     ui.press("id:player-more")?;
     ui.wait_for("id:player-more-tools")?;
-    assert!(ui.screen().id("id:more-danmaku-list").is_err());
-    assert!(ui.screen().id("id:more-decode").is_ok());
+    for removed in [
+        "id:more-exit-full",
+        "id:more-enter-full",
+        "id:more-quality",
+        "id:more-video-route",
+        "id:more-audio-route",
+        "id:more-translation",
+        "id:more-speed",
+        "id:more-danmaku-list",
+        "id:more-captions",
+        "id:more-sound",
+        "id:more-decode",
+        "id:more-rotate",
+        "id:more-orientation-lock",
+        "id:more-lock",
+    ] {
+        assert!(ui.screen().id(removed).is_err(), "unexpected {removed}");
+    }
     assert!(ui.screen().id("id:more-super-resolution").is_ok());
     send_key(&mut ui, "back")?;
     ui.wait_for_gone("id:player-more-tools", Duration::from_secs(2))?;
@@ -1008,15 +1074,23 @@ fn tablet_upload_non_regression_menus_and_action_bar() -> Result<(), String> {
 fn touch_video_switches_fullscreen_from_bottom_bar_and_more() -> Result<(), String> {
     let (_dir, mut ui) = start_fixture::<PhoneWithOwner>(390., 844., 390)?;
     ui.wait_for("id:player-fullscreen")?;
+    ui.press("id:player-more")?;
+    ui.wait_for("id:player-more-tools")?;
+    assert!(ui.screen().id("id:more-enter-full").is_err());
+    send_key(&mut ui, "back")?;
+    ui.wait_for_gone("id:player-more-tools", Duration::from_secs(2))?;
     ui.press("id:player-fullscreen")?;
     assert!(ui.screen().id("id:player-exit-fullscreen").is_ok());
     assert!(ui.screen().id("id:player-collapse").is_ok());
     ui.press("id:player-more")?;
-    ui.press("id:more-exit-full")?;
+    ui.wait_for("id:player-more-tools")?;
+    assert!(ui.screen().id("id:more-exit-full").is_err());
+    send_key(&mut ui, "back")?;
+    ui.wait_for_gone("id:player-more-tools", Duration::from_secs(2))?;
+    ui.press("id:player-exit-fullscreen")?;
     assert!(ui.screen().id("id:player-exit-fullscreen").is_err());
     assert!(ui.screen().id("id:player-fullscreen").is_ok());
-    ui.press("id:player-more")?;
-    ui.press("id:more-enter-full")?;
+    ui.press("id:player-fullscreen")?;
     ui.wait_for("id:player-exit-fullscreen")?;
     ui.press("id:player-collapse")?;
     assert!(ui.screen().id("id:player-exit-fullscreen").is_err());
@@ -1035,7 +1109,10 @@ fn tablet_caption_controls_follow_tracks_and_presentation() -> Result<(), String
     ui.wait_for("id:player-more")?;
     assert!(ui.screen().id("id:player-captions").is_err());
     ui.press("id:player-more")?;
-    ui.press("id:more-captions")?;
+    ui.wait_for("id:player-more-tools")?;
+    assert!(ui.screen().id("id:more-captions").is_err());
+    send_key(&mut ui, "back")?;
+    ui.send_host_event("giligili.shortcut", json!("c"))?;
     for name in ["primary.srt", "secondary.srt"] {
         ui.press("text:载入本地字幕")?;
         ui.answer_pick(vec![PickedFile::new(
@@ -1049,7 +1126,10 @@ fn tablet_caption_controls_follow_tracks_and_presentation() -> Result<(), String
         }
     }
     ui.press("id:player-more")?;
-    ui.press("id:more-captions")?;
+    ui.wait_for("id:player-more-tools")?;
+    assert!(ui.screen().id("id:more-captions").is_err());
+    send_key(&mut ui, "back")?;
+    ui.press("id:player-captions")?;
     assert!(ui.shows("字幕文本与搜索"));
     assert!(!ui.shows("时间校正  ·  同步"));
     ui.press("text:字幕设置")?;
@@ -1061,9 +1141,9 @@ fn tablet_caption_controls_follow_tracks_and_presentation() -> Result<(), String
     ui.wait_for("text:时间校正  ·  同步")?;
     send_key(&mut ui, "back")?;
     ui.wait_for("text:字幕设置")?;
+    assert!(ui.shows("字幕文本与搜索"));
     send_key(&mut ui, "back")?;
-    ui.wait_for("id:more-captions")?;
-    send_key(&mut ui, "back")?;
+    ui.wait_for_gone("id:player-options", Duration::from_secs(2))?;
     ui.set_viewport(Size {
         width: px(800.),
         height: px(1280.),
@@ -1092,21 +1172,43 @@ fn tablet_caption_controls_follow_tracks_and_presentation() -> Result<(), String
 
 #[test]
 fn touch_video_only_shows_sound_button_to_restore_audio() -> Result<(), String> {
+    use nsh_core::geometry::point;
+    use nsh_testing::{TouchAction, TouchPointer};
+
     for (width, height, smallest) in [(320., 690., 320), (915., 412., 412), (1280., 800., 800)] {
         let (_dir, mut ui) = start_fixture::<PhoneWithOwner>(width, height, smallest)?;
         if width > height {
             ui.send_host_event("test.full", json!(true))?;
         }
         ui.wait_for("id:player-more")?;
+        ui.send_host_event("test.active", json!(true))?;
         assert!(ui.screen().id("id:player-mute").is_err());
         let time = ui.screen().layout("id:player-time")?.ok_or("time")?.bounds;
         ui.press("id:player-more")?;
-        ui.press("id:more-sound")?;
-        ui.wait_for("id:player-volume")?;
-        ui.press("id:player-choice-0")?;
+        ui.wait_for("id:player-more-tools")?;
+        assert!(ui.screen().id("id:more-sound").is_err());
         send_key(&mut ui, "back")?;
-        ui.wait_for("id:more-sound")?;
-        send_key(&mut ui, "back")?;
+        ui.wait_for_gone("id:player-more-tools", Duration::from_secs(2))?;
+        let bounds = ui
+            .screen()
+            .layout("id:player-stage")?
+            .ok_or("stage")?
+            .bounds;
+        let x = bounds.size.width.0 * 0.8;
+        let y = bounds.size.height.0 * 0.5;
+        ui.touch(&[TouchPointer::new(
+            1,
+            vec![
+                TouchAction::Down {
+                    target: "id:player-stage".into(),
+                    position: Some(point(px(x), px(y))),
+                },
+                TouchAction::Move {
+                    position: point(px(x), px(y + bounds.size.height.0)),
+                },
+                TouchAction::Up,
+            ],
+        )])?;
         ui.wait_for("id:player-unmute")?;
         let button = ui.screen().layout("id:player-unmute")?.ok_or("unmute")?;
         assert!(!button.hidden && !button.clipped);
@@ -1118,6 +1220,19 @@ fn touch_video_only_shows_sound_button_to_restore_audio() -> Result<(), String> 
         assert!(ui.screen().id("id:player-options").is_err());
         assert!(ui.screen().id("id:player-unmute").is_err());
         assert!(ui.screen().id("id:player-mute").is_err());
+        ui.touch(&[TouchPointer::new(
+            2,
+            vec![
+                TouchAction::Down {
+                    target: "id:player-stage".into(),
+                    position: Some(point(px(x), px(y))),
+                },
+                TouchAction::Move {
+                    position: point(px(x), px(y - bounds.size.height.0)),
+                },
+                TouchAction::Up,
+            ],
+        )])?;
     }
     Ok(())
 }
@@ -1128,19 +1243,52 @@ fn phone_player_more_exposes_manual_decode_and_super_resolution() -> Result<(), 
     ui.wait_for("id:player-more")?;
     ui.press("id:player-more")?;
     ui.wait_for("id:player-more-tools")?;
-    ui.wait_for("id:more-decode")?;
-    ui.press("id:more-decode")?;
-    ui.wait_for("id:player-options")?;
-    assert!(ui.shows("自动硬解"));
-    assert!(ui.shows("兼容硬解"));
-    assert!(ui.shows("软件解码"));
-    send_key(&mut ui, "back")?;
+    assert!(ui.screen().id("id:more-decode").is_err());
     ui.wait_for("id:more-super-resolution")?;
     ui.press("id:more-super-resolution")?;
     ui.wait_for("id:player-options")?;
     assert!(ui.shows("关闭（原画）"));
     assert!(ui.shows("性能 · 通用增强"));
     assert!(ui.shows("质量 · 通用增强"));
+    Ok(())
+}
+
+#[test]
+fn phone_landscape_fullscreen_more_omits_hud_and_submenu_duplicates() -> Result<(), String> {
+    let (_dir, mut ui) = start_fixture::<PhoneWithOwner>(915., 412., 412)?;
+    ui.send_host_event("test.full", json!(true))?;
+    ui.wait_for("id:player-more")?;
+    ui.press("id:player-more")?;
+    ui.wait_for("id:player-more-tools")?;
+    for removed in [
+        "id:more-exit-full",
+        "id:more-enter-full",
+        "id:more-quality",
+        "id:more-video-route",
+        "id:more-audio-route",
+        "id:more-translation",
+        "id:more-speed",
+        "id:more-danmaku-list",
+        "id:more-captions",
+        "id:more-sound",
+        "id:more-decode",
+        "id:more-rotate",
+        "id:more-orientation-lock",
+        "id:more-lock",
+    ] {
+        assert!(ui.screen().id(removed).is_err(), "unexpected {removed}");
+    }
+    for kept in [
+        "id:more-end",
+        "id:more-timer",
+        "id:more-picture",
+        "id:more-audio-delay",
+        "id:more-super-resolution",
+        "id:more-time",
+        "id:more-stats",
+    ] {
+        assert!(ui.screen().id(kept).is_ok(), "missing {kept}");
+    }
     Ok(())
 }
 
@@ -2082,7 +2230,7 @@ fn tablet_floating_window_switches_to_player_only_and_restores_split_and_two_pan
 #[test]
 fn player_remembers_volume_across_reopen_and_unmutes_from_zero() -> Result<(), String> {
     use nsh_core::geometry::point;
-    use nsh_testing::{DragOptions, TouchAction, TouchPointer};
+    use nsh_testing::{TouchAction, TouchPointer};
 
     let read_volume = |ui: &Headless| -> Result<f64, String> {
         ui.screen()
@@ -2135,20 +2283,21 @@ fn player_remembers_volume_across_reopen_and_unmutes_from_zero() -> Result<(), S
     let remembered = {
         let (_dir, mut ui) = start_fixture::<PhoneWithOwner>(1280., 800., 800)?;
         ui.wait_for("id:player-more")?;
+        ui.send_host_event("test.active", json!(true))?;
         assert_eq!(read_volume(&ui)?, 1.);
 
-        ui.press("id:player-more")?;
-        ui.press("id:more-sound")?;
-        ui.wait_for("id:player-volume")?;
-        ui.drag(
-            "label:播放器音量",
-            point(px(-65.), px(0.)),
-            DragOptions::default(),
-        )?;
+        let height = ui
+            .screen()
+            .layout("id:player-stage")?
+            .ok_or("stage")?
+            .bounds
+            .size
+            .height
+            .0;
+        drag_volume(&mut ui, height * 0.35, TouchAction::Up)?;
         let lowered = read_volume(&ui)?;
         assert!(lowered > 0. && lowered < 1.);
         let expected_level = (lowered * 100.).round() as u16;
-        send_key(&mut ui, "back")?;
         wait_saved(&mut ui, expected_level)?;
         lowered
     };
@@ -2270,8 +2419,285 @@ fn player_system_brightness_event_clears_override_and_updates_slider() -> Result
     )?;
     assert_eq!(read_prop(&ui, "windowBrightness")?, 0.);
 
-    ui.press("id:player-more")?;
-    ui.press("id:more-sound")?;
-    ui.wait_for("text:35%")?;
+    ui.touch(&[TouchPointer::new(
+        2,
+        vec![
+            TouchAction::Down {
+                target: "id:player-stage".into(),
+                position: Some(point(px(x), px(y))),
+            },
+            TouchAction::Move {
+                position: point(px(x), px(y - 25.)),
+            },
+            TouchAction::Up,
+        ],
+    )])?;
+    let next = read_prop(&ui, "windowBrightness")?;
+    assert!(
+        (36.0..60.0).contains(&next),
+        "expected brightness drag from updated system level 35, got {next}"
+    );
+    Ok(())
+}
+
+type HostLog = Arc<std::sync::Mutex<Vec<(String, Value)>>>;
+
+fn start_rotatable_fixture<F: Component + 'static>(
+    width: f32,
+    height: f32,
+    smallest_width_dp: u16,
+) -> Result<(tempfile::TempDir, Headless, HostLog), String>
+where
+    F::Props: Default,
+{
+    let private = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let dir = private.path();
+    let root = windowed_root::<F>().capabilities_json(
+        r#"{"clipboard":true,"picker":true,"host":["giligili.environment","giligili.getEnvironment","giligili.key","giligili.keyUp","giligili.shortcut","giligili.codecs","giligili.fullscreen","giligili.rotate","giligili.canRotate","giligili.pipMode","giligili.multiWindow","giligili.secure","test.status","test.danmaku","test.danmaku_liked","test.notes","test.full","test.active"]}"#,
+    );
+    let mut cfg = EngineConfig::new(root);
+    cfg.environment.os = Os::Android;
+    cfg.environment.clipboard_write_result = true;
+    cfg.viewport = Size {
+        width: px(width),
+        height: px(height),
+    };
+    cfg.support_dir = Some(dir.join("runtime"));
+    cfg.data_dir = Some(dir.join("state"));
+    cfg.host
+        .send(
+            "giligili.environment",
+            json!({
+                "tv": false,
+                "smallest_width_dp": smallest_width_dp,
+                "can_rotate": true,
+                "online_audio": true,
+                "offline": true,
+                "pip": false,
+                "secure_storage": true,
+                "clipboard": true,
+                "files": crate::fixture_storage().join("files"),
+                "cache": crate::fixture_storage().join("cache")
+            }),
+        )
+        .map_err(|e| e.to_string())?;
+    let log: HostLog = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let fs_log = log.clone();
+    let rot_log = log.clone();
+    cfg.host
+        .handle("giligili.codecs", |call| call.resolve(json!(["video/avc"])));
+    cfg.host.handle("giligili.fullscreen", move |call| {
+        fs_log
+            .lock()
+            .unwrap()
+            .push(("fullscreen".into(), call.data().clone()));
+        call.resolve(Value::Null)
+    });
+    cfg.host.handle("giligili.rotate", move |call| {
+        rot_log
+            .lock()
+            .unwrap()
+            .push(("rotate".into(), call.data().clone()));
+        call.resolve(json!(true))
+    });
+    cfg.host
+        .handle("giligili.secure", |call| call.resolve(json!(true)));
+    let mut ui = Headless::start(cfg).map_err(|e| e.to_string())?;
+    ui.first_render()?;
+    Ok((private, ui, log))
+}
+
+#[test]
+fn phone_landscape_auto_fullscreen_and_portrait_return_flow() -> Result<(), String> {
+    let (_dir, mut ui, log) = start_rotatable_fixture::<PhoneWithOwner>(390., 844., 390)?;
+    ui.wait_for("id:player-fullscreen")?;
+    ui.send_host_event("test.active", json!(true))?;
+    assert!(ui.screen().id("id:player-exit-fullscreen").is_err());
+
+    log.lock().unwrap().clear();
+    ui.set_viewport(Size::new(px(844.), px(390.)))?;
+    ui.wait_for("id:player-exit-fullscreen")?;
+    {
+        let calls = log.lock().unwrap();
+        assert!(calls.contains(&("fullscreen".into(), json!(true))));
+        assert!(
+            !calls.contains(&("rotate".into(), json!("landscape"))),
+            "entering fullscreen from landscape must not lock landscape orientation: {calls:?}"
+        );
+    }
+
+    log.lock().unwrap().clear();
+    ui.set_viewport(Size::new(px(390.), px(844.)))?;
+    ui.wait_for("id:player-fullscreen")?;
+    assert!(ui.screen().id("id:player-exit-fullscreen").is_err());
+    {
+        let calls = log.lock().unwrap();
+        assert!(calls.contains(&("fullscreen".into(), json!(false))));
+        assert!(calls.contains(&("rotate".into(), json!("release"))));
+        assert!(!calls.contains(&("rotate".into(), json!("return_portrait"))));
+    }
+
+    ui.set_viewport(Size::new(px(844.), px(390.)))?;
+    ui.wait_for("id:player-exit-fullscreen")?;
+
+    log.lock().unwrap().clear();
+    ui.press("id:player-exit-fullscreen")?;
+    ui.wait_for("id:player-fullscreen")?;
+    assert!(ui.screen().id("id:player-exit-fullscreen").is_err());
+    {
+        let calls = log.lock().unwrap();
+        let ret_idx = calls
+            .iter()
+            .position(|entry| entry == &("rotate".into(), json!("return_portrait")))
+            .ok_or_else(|| format!("missing return_portrait call: {calls:?}"))?;
+        let fs_idx = calls
+            .iter()
+            .position(|entry| entry == &("fullscreen".into(), json!(false)))
+            .ok_or_else(|| format!("missing fullscreen false call: {calls:?}"))?;
+        assert!(
+            ret_idx < fs_idx,
+            "return_portrait must precede fullscreen(false): {calls:?}"
+        );
+    }
+
+    ui.set_viewport(Size::new(px(844.), px(390.)))?;
+    assert!(ui.screen().id("id:player-exit-fullscreen").is_err());
+
+    ui.set_viewport(Size::new(px(390.), px(844.)))?;
+    assert!(ui.screen().id("id:player-fullscreen").is_ok());
+
+    ui.set_viewport(Size::new(px(844.), px(390.)))?;
+    ui.wait_for("id:player-exit-fullscreen")?;
+    Ok(())
+}
+
+#[test]
+fn phone_opening_in_landscape_starts_fullscreen() -> Result<(), String> {
+    let (_dir, mut ui, log) = start_rotatable_fixture::<PhoneWithOwner>(844., 390., 390)?;
+    ui.wait_for("id:player-exit-fullscreen")?;
+    let calls = log.lock().unwrap();
+    assert!(calls.contains(&("fullscreen".into(), json!(true))));
+    assert!(!calls.contains(&("rotate".into(), json!("landscape"))));
+    Ok(())
+}
+
+#[test]
+fn phone_landscape_auto_fullscreen_respects_modals_locks_manual_rotate_and_aspect()
+-> Result<(), String> {
+    let (_dir, mut ui, _log) = start_rotatable_fixture::<PhoneWithOwner>(390., 844., 390)?;
+    ui.wait_for("id:detail-more")?;
+    ui.send_host_event("test.active", json!(true))?;
+    ui.press("id:detail-more")?;
+    ui.wait_for("id:detail-actions-menu")?;
+
+    ui.set_viewport(Size::new(px(844.), px(390.)))?;
+    assert!(ui.screen().id("id:detail-actions-menu").is_ok());
+    assert!(ui.screen().id("id:player-exit-fullscreen").is_err());
+    send_key(&mut ui, "back")?;
+    ui.wait_for_gone("id:detail-actions-menu", Duration::from_secs(2))?;
+    assert!(ui.screen().id("id:player-exit-fullscreen").is_err());
+
+    ui.set_viewport(Size::new(px(390.), px(844.)))?;
+    ui.set_viewport(Size::new(px(844.), px(390.)))?;
+    ui.wait_for("id:player-exit-fullscreen")?;
+
+    ui.press("id:lock-orientation")?;
+    ui.wait_until("orientation locked", Duration::from_secs(2), |s| {
+        s.accessibility_state("id:lock-orientation")
+            .is_ok_and(|state| state.selected)
+    })?;
+    ui.set_viewport(Size::new(px(390.), px(844.)))?;
+    assert!(ui.screen().id("id:player-exit-fullscreen").is_ok());
+
+    ui.set_viewport(Size::new(px(844.), px(390.)))?;
+    ui.press("id:lock-orientation")?;
+    ui.wait_until("orientation unlocked", Duration::from_secs(2), |s| {
+        s.accessibility_state("id:lock-orientation")
+            .is_ok_and(|state| !state.selected)
+    })?;
+
+    ui.press("id:rotate-screen")?;
+    ui.set_viewport(Size::new(px(390.), px(844.)))?;
+    assert!(ui.screen().id("id:player-exit-fullscreen").is_ok());
+
+    ui.set_viewport(Size::new(px(844.), px(390.)))?;
+    ui.press("id:lock-controls")?;
+    ui.wait_for("id:locked-stage")?;
+    ui.set_viewport(Size::new(px(390.), px(844.)))?;
+    assert!(ui.screen().id("id:locked-stage").is_ok());
+    send_key(&mut ui, "back")?;
+    ui.wait_for_gone("id:locked-stage", Duration::from_secs(2))?;
+    send_key(&mut ui, "back")?;
+    ui.wait_for("id:player-fullscreen")?;
+
+    ui.native_event(
+        "id:native-player",
+        "status",
+        json!({
+            "id": 1,
+            "phase": "ready",
+            "foreground": true,
+            "firstFrame": true,
+            "durationMs": 120000,
+            "positionMs": 0,
+            "width": 1080,
+            "height": 1920
+        }),
+    )?;
+    ui.set_viewport(Size::new(px(844.), px(390.)))?;
+    assert!(ui.screen().id("id:player-exit-fullscreen").is_err());
+
+    ui.set_viewport(Size::new(px(390.), px(844.)))?;
+    ui.press("id:player-fullscreen")?;
+    ui.wait_for("id:player-exit-fullscreen")?;
+    ui.set_viewport(Size::new(px(844.), px(390.)))?;
+    ui.set_viewport(Size::new(px(390.), px(844.)))?;
+    assert!(ui.screen().id("id:player-exit-fullscreen").is_ok());
+    Ok(())
+}
+
+#[test]
+fn phone_multi_window_and_tablet_never_auto_fullscreen_on_landscape() -> Result<(), String> {
+    let (_dir, mut phone, _log) = start_rotatable_fixture::<PhoneWithOwner>(390., 844., 390)?;
+    phone.wait_for("id:player-fullscreen")?;
+    phone.send_host_event("test.active", json!(true))?;
+    phone.send_host_event("giligili.multiWindow", json!(true))?;
+    phone.set_viewport(Size::new(px(844.), px(390.)))?;
+    assert!(phone.screen().id("id:player-exit-fullscreen").is_err());
+
+    let (_dir2, mut tablet, _log2) = start_rotatable_fixture::<PhoneWithOwner>(800., 1280., 800)?;
+    tablet.wait_for("id:player-fullscreen")?;
+    tablet.send_host_event("test.active", json!(true))?;
+    tablet.set_viewport(Size::new(px(1280.), px(800.)))?;
+    assert!(tablet.screen().id("id:player-exit-fullscreen").is_err());
+    assert!(tablet.screen().id("id:detail-browser").is_ok());
+    Ok(())
+}
+
+#[component]
+fn PhoneWithDescriptionLinks() -> impl IntoElement {
+    crate::with_shell(|shell| {
+        reset_layout(shell);
+        let mut video = sample_upload(true).video.clone();
+        video.description = "1:33已经替换成正版画面，参考 BV1xx411c7mD".into();
+        let detail = Detail::upload_fixture(video.clone());
+        assert!(!detail.description.choices.is_empty());
+        render_parts_fixture(shell, video)
+    })
+}
+
+#[test]
+fn phone_expanded_description_omits_links_summary_button() -> Result<(), String> {
+    let (_dir, mut ui) = start_fixture::<PhoneWithDescriptionLinks>(390., 844., 390)?;
+    ui.set_environment("reduce motion", |env| env.reduce_motion = true)?;
+    ui.wait_for("id:detail-title")?;
+    ui.press("id:detail-title")?;
+    ui.wait_for("id:detail-inline-description")?;
+    assert!(
+        ui.screen()
+            .matches("id:detail-inline-description >> text:1:33")?
+    );
+    assert!(ui.screen().id("id:description-links").is_err());
+    assert!(!ui.shows("时间点和链接"));
     Ok(())
 }

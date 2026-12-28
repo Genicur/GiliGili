@@ -153,6 +153,7 @@ struct Shell {
     can_rotate: Signal<bool>,
     orientation: Signal<OrientationMode>,
     orientation_epoch: Stored<u64>,
+    manual_rotate: Stored<bool>,
     incoming: bool,
     clipboard: bool,
     qr_scan: bool,
@@ -409,14 +410,24 @@ impl Shell {
         {
             return;
         }
+        self.manual_rotate.replace(true);
         spawn(async move {
             if !matches!(
                 host_call("giligili.rotate", Value::String("toggle".into())).await,
                 Ok(Value::Bool(true))
             ) {
+                self.manual_rotate.replace(false);
                 denied();
             }
         });
+    }
+
+    fn take_manual_rotation(self) -> bool {
+        self.manual_rotate.replace(false)
+    }
+
+    fn clear_manual_rotation(self) {
+        self.manual_rotate.replace(false);
     }
 
     fn set_orientation_locked(
@@ -470,10 +481,20 @@ impl Shell {
 
     fn release_orientation(self) {
         let was_locked = self.orientation.get_untracked().is_locked();
+        self.manual_rotate.replace(false);
         self.bump_orientation_epoch();
         self.orientation.set(OrientationMode::Unlocked);
         if was_locked || self.can_rotate.get_untracked() {
             host_post("giligili.rotate", Value::String("release".into()));
+        }
+    }
+
+    fn return_portrait_orientation(self) {
+        self.manual_rotate.replace(false);
+        self.bump_orientation_epoch();
+        self.orientation.set(OrientationMode::Unlocked);
+        if self.can_rotate.get_untracked() {
+            host_post("giligili.rotate", Value::String("return_portrait".into()));
         }
     }
 
@@ -911,6 +932,7 @@ fn with_shell(page: fn(Shell) -> View) -> impl IntoElement {
                     can_rotate,
                     orientation,
                     orientation_epoch,
+                    manual_rotate: stored(false),
                     incoming,
                     clipboard,
                     qr_scan: qr_scan && !tv,

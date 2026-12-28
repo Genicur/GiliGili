@@ -876,6 +876,8 @@ impl Details {
         let tint = move || {
             (if highlighted() {
                 tokens::ACCENT
+            } else if item == Focus::Action(Button::Follow) && active() {
+                tokens::MUTED
             } else {
                 tokens::INK
             })
