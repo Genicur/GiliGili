@@ -282,7 +282,7 @@ host_test() {
     if [[ ${1:-} == host-ci ]]; then
         cargo test --manifest-path apps/mobile/mpv/Cargo.toml --locked --lib
         mobile_cargo test --locked -p ui-nsh-widgets --lib
-        mobile_cargo test --workspace --locked --lib --no-fail-fast
+        RUST_TEST_THREADS=1 mobile_cargo test --workspace --locked --lib --no-fail-fast
         return
     fi
     if [[ ${1:-} != host-ci-full ]]; then
@@ -291,7 +291,7 @@ host_test() {
     fi
     cargo test --manifest-path apps/mobile/mpv/Cargo.toml --locked --lib
     mobile_cargo test --locked -p ui-nsh-widgets --lib
-    mobile_cargo test --workspace --locked --no-fail-fast
+    RUST_TEST_THREADS=1 mobile_cargo test --workspace --locked --no-fail-fast
     mobile_cargo test --locked -p ui-nsh --features screenshots --test screenshots
     python3 -m unittest scripts/mobile/test_screenshots.py
     cargo test --manifest-path tools/ci/Cargo.toml --locked
