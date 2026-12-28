@@ -1633,7 +1633,7 @@ impl Details {
             .items_center()
             .gap(px(4.))
             .children(actions_list.into_iter().map(move |button| {
-                let (id, name, glyph) = button.info();
+                let (id, name, _) = button.info();
                 let selected = move || panel.active(button);
                 let caption =
                     move || panel.adjusted_count(button, self.data.get().video.stats.as_ref());
@@ -1671,7 +1671,7 @@ impl Details {
                     .when(button == Button::Favorite, |v| {
                         v.on_long_press(move || panel.manage_folders(self))
                     })
-                    .child(icon(glyph, 19., tint))
+                    .child(dynamic(move || icon(button.glyph(selected()), 19., tint)))
                     .child(
                         text(caption)
                             .text_size(px(11.5))

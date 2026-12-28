@@ -696,7 +696,7 @@ impl Details {
                                             view().pt(px(12.)).flex_row().child(
                                                 action_pill(
                                                     ctx,
-                                                    CHAT,
+                                                    COMMENT,
                                                     "加载课程评论",
                                                     || false,
                                                     || false,
@@ -902,10 +902,10 @@ impl Details {
             )
             .child((!is_follow).then(|| {
                 dynamic(move || {
-                    let source = if item == Focus::Description && active() {
-                        CHEVRON_UP
-                    } else {
-                        glyph
+                    let source = match item {
+                        Focus::Description if active() => CHEVRON_UP,
+                        Focus::Action(button) => button.glyph(active()),
+                        _ => glyph,
                     };
                     icon(source, if tv { 20. } else { 16. }, tint)
                 })

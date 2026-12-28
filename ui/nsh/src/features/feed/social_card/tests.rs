@@ -39,6 +39,17 @@ fn sample() -> PostPreview {
     }
 }
 
+#[test]
+fn social_actions_use_distinct_icons_from_playback_controls() {
+    for desktop in [false, true] {
+        let card = model(&sample(), desktop, true);
+        let glyphs: Vec<_> = card.actions.iter().filter_map(|tool| tool.glyph).collect();
+        assert_eq!(glyphs, [THUMB, REPOST, COMMENT]);
+        assert_ne!(REPOST, REPEAT);
+        assert_ne!(COMMENT, CHAT);
+    }
+}
+
 fn media(label: &str, target: Target) -> PostMedia {
     PostMedia {
         label: label.into(),

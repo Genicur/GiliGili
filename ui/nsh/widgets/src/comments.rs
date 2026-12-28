@@ -11,10 +11,7 @@ use crate::{
 use nsh_core::{ResizeMode, element::ImageSrc, prelude::*};
 use std::rc::Rc;
 
-const BUBBLE: &str = include_str!("../../../../assets/icons/iconoir/chat-bubble.svg");
 const DOWN: &str = include_str!("../../../../assets/icons/iconoir/thumbs-down.svg");
-const LIKED: &str = include_str!("../../../../assets/icons/iconoir/thumbs-up-solid.svg");
-const UNDO: &str = include_str!("../../../../assets/icons/iconoir/undo-action.svg");
 
 fn label(s: impl IntoReactive<SharedString>, size: f32, color: Tone) -> Text {
     text(s).text_size(px(size)).text_color(color)
@@ -298,17 +295,13 @@ pub enum Action {
 }
 
 impl Action {
-    fn button(self, selected: bool, desktop: bool) -> (&'static str, &'static str, &'static str) {
+    fn button(self, selected: bool) -> (&'static str, &'static str, &'static str) {
         match self {
-            Self::Like => (
-                "like",
-                if selected { LIKED } else { THUMB },
-                if selected { "取消点赞" } else { "点赞" },
-            ),
+            Self::Like => ("like", THUMB, if selected { "取消点赞" } else { "点赞" }),
             Self::Dislike => ("dislike", DOWN, if selected { "取消点踩" } else { "点踩" }),
-            Self::Reply => ("reply", if desktop { UNDO } else { BUBBLE }, "回复"),
+            Self::Reply => ("reply", UNDO, "回复"),
             Self::More => ("more", MORE_HORIZ, "更多操作"),
-            Self::Thread => ("thread", BUBBLE, "查看回复"),
+            Self::Thread => ("thread", COMMENT, "查看回复"),
             Self::Author => ("author", PROFILE, "作者主页"),
             Self::Open => ("open", CHEVRON_RIGHT, "打开"),
         }
@@ -480,7 +473,7 @@ impl Card {
                     .items_center()
                     .gap(px(2.))
                     .children(row_actions.into_iter().map(|(kind, caption, selected)| {
-                        let (key, glyph, title) = kind.button(selected, true);
+                        let (key, glyph, title) = kind.button(selected);
                         let title = match kind {
                             Action::Reply => format!("回复 {author_name}"),
                             _ => title.to_owned(),
@@ -628,6 +621,7 @@ impl Card {
             .gap(px(4.))
             .child(head)
             .child(self.media);
+        let avatar_gap = px(10.);
         if !self.actions.is_empty() {
             content = content.child(
                 view()
@@ -636,7 +630,7 @@ impl Card {
                     .items_center()
                     .gap(px(3.))
                     .children(self.actions.into_iter().map(|(kind, caption, selected)| {
-                        let (key, glyph, title) = kind.button(selected, false);
+                        let (key, glyph, title) = kind.button(selected);
                         let title = match kind {
                             Action::Thread if !caption.is_empty() => {
                                 format!("查看 {caption} 条回复")
@@ -653,11 +647,16 @@ impl Card {
                             .accessibility_state(move || selection(selected))
                             .flex_row()
                             .items_center()
-                            .justify_center()
                             .gap(px(4.))
                             .min_w(px(action_size.unwrap_or(28.)))
                             .h(px(action_size.unwrap_or(22.)))
+                            .justify_center()
                             .px(px(3.))
+                            .when(phone && kind == Action::Like, |v| {
+                                v.justify_start()
+                                    .ml(-avatar_gap)
+                                    .pl(avatar_gap - px(style.scale.focus_border))
+                            })
                             .on_press(on(kind))
                             .child(icon(
                                 glyph,
@@ -691,7 +690,7 @@ impl Card {
                 11.
             }))
             .flex_row()
-            .gap(px(10.))
+            .gap(avatar_gap)
             .role(AccessibilityRole::Button)
             .label(self.accessible_label.unwrap_or(self.author))
             .on_press(on(Action::Open))

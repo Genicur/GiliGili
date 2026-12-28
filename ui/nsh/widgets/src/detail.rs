@@ -198,14 +198,23 @@ impl Action {
             Self::Share => ("detail-share", "分享", SHARE),
         }
     }
+
+    pub fn glyph(self, active: bool) -> &'static str {
+        if self == Self::Like && active {
+            LIKED
+        } else {
+            self.info().2
+        }
+    }
 }
+
 pub fn reaction(
     button: Action,
     selected: impl Fn() -> bool + Copy + 'static,
     caption: impl Fn() -> String + 'static,
     tablet: bool,
 ) -> View {
-    let (id, name, glyph) = button.info();
+    let (id, name, _) = button.info();
     let tint = move || {
         (if selected() {
             tokens::ACCENT
@@ -225,7 +234,7 @@ pub fn reaction(
         .role(AccessibilityRole::Button)
         .label(name)
         .accessibility_state(move || selection(selected()))
-        .child(icon(glyph, 22., tint))
+        .child(dynamic(move || icon(button.glyph(selected()), 22., tint)))
         .child(
             text(caption)
                 .text_size(px(if tablet { 13. } else { 11. }))

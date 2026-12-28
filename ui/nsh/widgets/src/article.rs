@@ -1,7 +1,6 @@
 use crate::{
     UserCard,
     controls::selection,
-    dynamics::COMMENT,
     icons::*,
     rich_text::{self, Run},
     tokens::*,
@@ -179,7 +178,7 @@ pub fn actions<A: Clone + 'static>(
 ) -> View {
     let row = crate::dynamics::tool_row(items, send, |glyph| match glyph {
         Some(g) if g == THUMB => "article-like",
-        Some(g) if g == REPEAT => "article-repost",
+        Some(g) if g == REPOST => "article-repost",
         Some(g) if g == STAR => "article-favorite",
         Some(g) if g == COMMENT => "article-comments",
         Some(g) if g == SHARE => "article-share",

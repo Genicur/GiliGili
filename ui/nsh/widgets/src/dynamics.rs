@@ -36,8 +36,6 @@ impl<A> Tool<A> {
     }
 }
 
-pub(crate) const COMMENT: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg"><path d="M4 16a9 9 0 1 1 4 4l-5 1z"/></svg>"#;
-
 pub(crate) fn tools<A: Clone + 'static>(
     items: &[Tool<A>],
     send: impl Fn(A) + Copy + 'static,
@@ -58,8 +56,8 @@ pub(crate) fn tool_row<A: Clone + 'static>(
             let color = if tool.active { ACCENT } else { MUTED };
             let prefix = match tool.glyph {
                 Some(g) if g == THUMB => "点赞",
-                Some(g) if g == CHAT || g == COMMENT => "评论",
-                Some(g) if g == REPEAT => "转发",
+                Some(g) if g == COMMENT => "评论",
+                Some(g) if g == REPOST => "转发",
                 _ => "",
             };
             let id = id(tool.glyph);
@@ -87,7 +85,7 @@ pub(crate) fn tool_row<A: Clone + 'static>(
                         .hover(|v| v.bg(HOVER))
                         .active(|v| v.bg(PRESSED))
                 })
-                .child(tool.glyph.map(|g| icon(g, 16., move || color.rgba())))
+                .child(tool.glyph.map(|g| icon(g, 15., move || color.rgba())))
                 .child(
                     text(tool.label)
                         .text_size(px(13.))

@@ -465,8 +465,8 @@ fn model(post: &PostPreview, desktop: bool, show_more: bool) -> d::Card<Action> 
     let stats = post.stats;
     card.actions = vec![
         d::Tool::new(number(stats.likes), Action::Like).icon(THUMB, stats.liked),
-        d::Tool::new(number(stats.forwards), Action::Repost).icon(REPEAT, false),
-        d::Tool::new(number(stats.comments), Action::Read).icon(CHAT, false),
+        d::Tool::new(number(stats.forwards), Action::Repost).icon(REPOST, false),
+        d::Tool::new(number(stats.comments), Action::Read).icon(COMMENT, false),
     ];
     card
 }

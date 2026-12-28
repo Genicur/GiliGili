@@ -778,7 +778,7 @@ impl Reader {
                     .child((self.shell.tv && doc.topic.is_some()).then(|| {
                         crate::kit::controls::sized_icon_button(
                             self.shell.ui_ctx,
-                            CHAT,
+                            COMMENT,
                             "评论",
                             size,
                             move || {
@@ -1471,7 +1471,7 @@ impl Reader {
                     let forwards = self.forwards.get();
                     items.push(
                         Tool::new(number(forwards), Command::Repost)
-                            .icon(REPEAT, false)
+                            .icon(REPOST, false)
                             .enabled(ready),
                     );
                 }
