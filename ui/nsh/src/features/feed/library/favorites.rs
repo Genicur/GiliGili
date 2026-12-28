@@ -1686,13 +1686,13 @@ mod tests {
         ui.wait_for("text:管理所选 (8)")?;
         ui.press("id:favorite-batch")?;
         ui.wait_for("text:移出收藏夹")?;
-        for (operation, steps) in [("复制", 0), ("移动", 1)] {
+        for (title, steps) in [("复制到", 0), ("移动到", 1)] {
             for _ in 0..steps {
                 ui.send_host_event("giligili.key", json!("down"))?;
             }
             ui.send_host_event("giligili.key", json!("ok"))?;
-            ui.send_host_event("giligili.key", json!("ok"))?;
-            ui.wait_for(&format!("text:将 8 项{operation}到「目标收藏夹」？"))?;
+            ui.wait_for(&format!("text:{title}"))?;
+            assert!(ui.shows("目标收藏夹"));
             ui.send_host_event("giligili.key", json!("back"))?;
         }
         for key in ["down", "down", "ok"] {

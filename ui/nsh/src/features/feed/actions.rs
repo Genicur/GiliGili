@@ -41,8 +41,6 @@ enum Action {
     RetryFolders(NonZeroU64),
     DeleteCloudHistory,
     Login,
-    Cancel,
-    Confirm,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -51,7 +49,6 @@ enum Step {
     Reasons(usize),
     Folders(usize),
     Filter(usize),
-    HideConfirm(usize, usize),
     TitleKeyword(usize, usize),
 }
 
@@ -457,11 +454,6 @@ impl Menu {
                 self.folders.replace(None);
                 self.show(origin);
             }
-            Step::HideConfirm(origin, filter_focus) => {
-                if !self.busy.get() {
-                    self.show_filter(origin, filter_focus);
-                }
-            }
             Step::TitleKeyword(origin, filter_focus) => {
                 if !self.busy.get() {
                     self.show_filter(origin, filter_focus);
@@ -478,37 +470,10 @@ impl Menu {
             return;
         };
         let b = self.browser;
-        let card = self.card.get();
         match action {
-            Action::Cancel => self.back(),
             Action::Retry => self.load(i),
-            Action::Confirm => {
-                if matches!(self.step.get(), Step::HideConfirm(..)) {
-                    self.hide();
-                }
-            }
             Action::FilterMenu => self.show_filter(i, 0),
-            Action::Hide => {
-                let origin = match self.step.get() {
-                    Step::Filter(origin) => origin,
-                    _ => i,
-                };
-                self.step.replace(Step::HideConfirm(origin, i));
-                self.set(
-                    format!("在本机屏蔽 {}？", card.owner),
-                    vec![
-                        (
-                            Action::Cancel,
-                            Choice::new("取消", "", false).icon(icons::CLOSE),
-                        ),
-                        (
-                            Action::Confirm,
-                            Choice::new("屏蔽", "首页、搜索及相关视频", false).icon(icons::BLOCK),
-                        ),
-                    ],
-                    0,
-                );
-            }
+            Action::Hide => self.hide(),
             Action::FilterTitle => {
                 let origin = match self.step.get() {
                     Step::Filter(origin) => origin,
@@ -564,7 +529,7 @@ impl Menu {
                 b.detail.listen(target, Some(preview));
             }
             Action::Author => {
-                if let Some(uid) = card.owner_id {
+                if let Some(uid) = self.card.with(|c| c.owner_id) {
                     b.sheet.set(None);
                     b.open(Target::Creator(uid.into()));
                 }

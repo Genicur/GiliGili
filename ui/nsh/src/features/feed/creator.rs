@@ -487,64 +487,87 @@ impl Header {
                 };
             available < 650.
         };
+        let narrow = computed(is_narrow);
+        let uid = computed(move || match browser.route.get() {
+            Browse::Creator(q) => Some(q.at.uid),
+            _ => None,
+        });
+        let actions_key = computed(move || {
+            if narrow.get() {
+                return None;
+            }
+            let Browse::Creator(q) = browser.route.get() else {
+                return None;
+            };
+            Some((q, self.data.with(|p| p.room)))
+        });
+        let height = move || {
+            let policy = ctx.get();
+            px(if policy.content_height() < 460. {
+                86.
+            } else if policy.content_width() < 360. {
+                126.
+            } else {
+                150.
+            })
+        };
         view()
             .w_full()
             .flex_none()
             .test_id("creator-section")
-            .child(
-                view()
-                    .px(move || px(margin()))
-                    .pt(px(12.))
-                    .child(dynamic(move || {
-                        let Browse::Creator(q) = browser.route.get() else {
-                            return None;
-                        };
-                        let profile = self.data.get();
-                        let uid = q.at.uid;
-                        let white = tokens::player::INK;
-                        let name = if profile.name.is_empty() {
-                            "正在加载资料…".into()
-                        } else {
-                            profile.name
-                        };
-                        let policy = ctx.get();
-                        let compact_height = policy.content_height() <= 460.;
-                        let meta = if compact_height && !profile.stats.is_empty() {
-                            format!("UID {uid} · {}", profile.stats)
-                        } else {
-                            format!("UID {uid}")
-                        };
-                        let row = ui_nsh_widgets::space::Identity {
-                            name,
-                            avatar: profile.avatar,
-                            level: profile.level,
-                        }
-                        .view(
-                            text(meta)
-                                .text_size(px(12.))
-                                .text_color(rgb(white))
-                                .number_of_lines(1)
-                                .test_id("creator-banner-meta"),
-                        );
-                        let narrow = is_narrow();
-                        let height = if policy.content_height() < 460. {
-                            86.
-                        } else if policy.content_width() < 360. {
-                            126.
-                        } else {
-                            150.
-                        };
-                        let actions = (!narrow)
-                            .then(|| self.banner_actions(browser, q, profile.room, true))
-                            .flatten();
-                        Some(
-                            ui_nsh_widgets::space::banner(profile.banner, narrow, row, actions)
-                                .test_id("creator-banner")
-                                .min_h(px(height))
-                                .h(px(height)),
-                        )
-                    })),
-            )
+            .child(view().px(move || px(margin())).pt(px(12.)).child(when(
+                move || uid.with(Option::is_some),
+                move || {
+                    let identity = ui_nsh_widgets::space::Identity::reactive_view(
+                        move || {
+                            self.data.with(|p| {
+                                if p.name.is_empty() {
+                                    "正在加载资料…".into()
+                                } else {
+                                    p.name.clone()
+                                }
+                            })
+                        },
+                        move || self.data.with(|p| p.avatar.clone()),
+                        move || self.data.with(|p| p.level),
+                        text(move || {
+                            let Some(uid) = uid.get() else {
+                                return String::new();
+                            };
+                            let compact_height = ctx.get().content_height() <= 460.;
+                            self.data.with(|p| {
+                                if compact_height && !p.stats.is_empty() {
+                                    format!("UID {uid} · {}", p.stats)
+                                } else {
+                                    format!("UID {uid}")
+                                }
+                            })
+                        })
+                        .text_size(px(12.))
+                        .text_color(rgb(tokens::player::INK))
+                        .number_of_lines(1)
+                        .test_id("creator-banner-meta"),
+                    );
+                    let banner_actions = when(
+                        move || !narrow.get(),
+                        move || {
+                            dynamic(move || {
+                                let (q, room) = actions_key.get()?;
+                                self.banner_actions(browser, q, room, true)
+                            })
+                        },
+                    );
+                    ui_nsh_widgets::space::reactive_banner(
+                        move || self.data.with(|p| p.banner.clone()),
+                        narrow,
+                        identity,
+                        banner_actions,
+                    )
+                    .test_id("creator-banner")
+                    .min_h(height)
+                    .h(height)
+                },
+            )))
             .child(when(
                 move || {
                     let has_meta = self.data.with(|p| !p.stats.is_empty() || !p.bio.is_empty())
@@ -757,24 +780,10 @@ impl Header {
                     .bg(tokens::CHROME)
                     .border_b_1()
                     .border_color(tokens::hairline)
-                    .child(
-                        view()
-                            .size(move || px(if ctx.get().is_tv() { 54. } else { 44. }))
-                            .rounded_full()
-                            .overflow_hidden()
-                            .bg(tokens::RAISED)
-                            .child(
-                                image(move || {
-                                    ImageSrc::from(
-                                        self.data.with(|profile| {
-                                            profile.avatar.clone().unwrap_or_default()
-                                        }),
-                                    )
-                                })
-                                .size_full()
-                                .object_fit(ResizeMode::Cover),
-                            ),
-                    )
+                    .child(ui_nsh_widgets::UserCard::reactive_avatar(
+                        move || self.data.with(|profile| profile.avatar.clone()),
+                        move || if ctx.get().is_tv() { 54. } else { 44. },
+                    ))
                     .child(
                         view()
                             .flex_1()

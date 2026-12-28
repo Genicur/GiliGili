@@ -168,10 +168,10 @@ impl Info {
 
 pub(in crate::features::feed) fn profile_banner(
     ctx: Memo<UiContext>,
-    narrow: bool,
-    banner: Option<String>,
-    row: View,
-    metrics: View,
+    narrow: Memo<bool>,
+    banner: Memo<Option<String>>,
+    row: impl Fn() -> View + Copy + 'static,
+    metrics: impl Fn() -> View + Copy + 'static,
 ) -> View {
     view()
         .w_full()
@@ -180,7 +180,7 @@ pub(in crate::features::feed) fn profile_banner(
         .bg(tokens::CHROME)
         .h(move || {
             px(if ctx.get().content_height() < 460. {
-                if narrow { 118. } else { 86. }
+                if narrow.get() { 118. } else { 86. }
             } else if ctx.get().content_width() < 360. {
                 132.
             } else {
@@ -188,13 +188,14 @@ pub(in crate::features::feed) fn profile_banner(
             })
         })
         .justify_end()
-        .child(banner.map(|url| {
-            image(ImageSrc::from(url))
-                .absolute()
-                .inset_0()
-                .size_full()
-                .object_fit(ResizeMode::Cover)
-        }))
+        .child(view().absolute().inset_0().child(when(
+            move || banner.with(Option::is_some),
+            move || {
+                image(move || ImageSrc::from(banner.get().unwrap_or_default()))
+                    .size_full()
+                    .object_fit(ResizeMode::Cover)
+            },
+        )))
         .child(
             view()
                 .absolute()
@@ -202,25 +203,46 @@ pub(in crate::features::feed) fn profile_banner(
                 .bg_linear_to_t()
                 .gradient_from(rgb(tokens::player::SCRIM).opacity(tokens::player::HUD_BAR_ALPHA))
                 .gradient_via(rgb(tokens::player::SCRIM).opacity(0.5))
-                .gradient_via_position(Percentage(if narrow { 0.6 } else { 0.35 }))
+                .gradient_via_position(move || Percentage(if narrow.get() { 0.6 } else { 0.35 }))
                 .gradient_to(tokens::transparent())
                 .pointer_events(PointerEvents::None),
         )
         .child(
-            view()
-                .w_full()
-                .px(move || {
-                    px(if ctx.get().safe_width() < 360. {
-                        12.
-                    } else {
-                        16.
+            when(
+                move || narrow.get(),
+                move || {
+                    view()
+                        .w_full()
+                        .px(move || {
+                            px(if ctx.get().safe_width() < 360. {
+                                12.
+                            } else {
+                                16.
+                            })
+                        })
+                        .pb(px(12.))
+                        .gap(px(4.))
+                        .child(row())
+                        .child(metrics())
+                },
+            )
+            .otherwise(move || {
+                view()
+                    .w_full()
+                    .flex_row()
+                    .items_center()
+                    .px(move || {
+                        px(if ctx.get().safe_width() < 360. {
+                            12.
+                        } else {
+                            16.
+                        })
                     })
-                })
-                .pb(px(12.))
-                .gap(px(4.))
-                .when(!narrow, |v| v.flex_row().items_center())
-                .child(row.when(!narrow, |v| v.flex_1()))
-                .child(metrics),
+                    .pb(px(12.))
+                    .gap(px(4.))
+                    .child(row().flex_1())
+                    .child(metrics())
+            }),
         )
 }
 impl Space {
@@ -341,8 +363,8 @@ impl Space {
             u.level = profile.level.map(u32::from);
             u.following = profile.following;
             u.followers = profile.followers;
-            if profile.avatar.is_some() {
-                u.avatar = profile.avatar;
+            if let Some(avatar) = profile.avatar.as_deref().and_then(catalog::image_source) {
+                u.avatar = Some(avatar);
             }
         });
         let fallback = !info.dynamics;
@@ -518,33 +540,86 @@ impl Space {
     }
 
     pub(in crate::features::feed) fn header(self, b: Browser) -> View {
+        let ctx = b.shell.ui_ctx;
+        let available = move || {
+            let policy = ctx.get();
+            policy.content_width()
+                - if b.geometry.get().bottom {
+                    0.
+                } else {
+                    policy.rail_width()
+                }
+        };
+        let narrow = computed(move || available() < 650.);
+        let compact = computed(move || available() <= 360.);
+        let banner = computed(move || self.info.with(|info| info.banner.clone()));
+        let avatar = computed(move || {
+            b.mine_state.user.with(|user| {
+                user.avatar
+                    .as_deref()
+                    .and_then(|s| mobile_client::rich::thumbnail(s, 96))
+            })
+        });
+        let hide_hero = computed(move || {
+            b.route.with(|r| {
+                matches!(
+                    r,
+                    Browse::Creator(q) if matches!(q.at.shelf, Shelf::Account(AccountSection::Profile))
+                )
+            }) && keyboard_height().0 > 0.
+        });
+        let margin = move || ctx.get().grid_margin();
+        let row = move || {
+            view()
+                .flex_row()
+                .items_center()
+                .gap(move || px(if compact.get() { 8. } else { 12. }))
+                .min_w_0()
+                .child(ui_nsh_widgets::UserCard::reactive_avatar(
+                    move || avatar.get(),
+                    move || if compact.get() { 48. } else { 56. },
+                ))
+                .child(
+                    view()
+                        .flex_1()
+                        .min_w_0()
+                        .child(dynamic(move || self.hero_identity(b, available() >= 360.))),
+                )
+        };
+        let metrics = move || view().child(dynamic(move || self.hero_metrics(b, compact.get())));
+        view()
+            .w_full()
+            .flex_none()
+            .test_id("mine-space")
+            .child(when(
+                move || !hide_hero.get(),
+                move || {
+                    view()
+                        .test_id("space-hero")
+                        .px(move || px(margin()))
+                        .pt(px(12.))
+                        .child(profile_banner(ctx, narrow, banner, row, metrics))
+                },
+            ))
+            .child(dynamic(move || self.nav_rows(b)))
+            .child(when(
+                move || {
+                    !ctx.get().is_tv()
+                        && b.route.with(|r| {
+                            matches!(r, Browse::Creator(q) if q.at.shelf.supports_relation_batch())
+                        })
+                },
+                move || view().px(move || px(margin())).child(b.follows.toolbar(b)),
+            ))
+    }
+
+    fn hero_identity(self, b: Browser, show_bcoins: bool) -> View {
         let Browse::Creator(q) = b.route.get() else {
             return view();
         };
         let ctx = b.shell.ui_ctx;
-        let policy = ctx.get();
-        let available = policy.content_width()
-            - if b.geometry.get().bottom {
-                0.
-            } else {
-                policy.rail_width()
-            };
-        let narrow = available < 650.;
-        let compact = available <= 360.;
-        let info = self.info.get();
         let user = b.mine_state.user.get();
-        let s = q.at.shelf;
-        let hide_hero =
-            matches!(s, Shelf::Account(AccountSection::Profile)) && keyboard_height().0 > 0.;
         let actions = self.actions(b, &q);
-        let primary_tabs = ScrollableTabs::new().leading(true);
-        let mut primary_items = Vec::new();
-        let mut primary_indices = Vec::new();
-        let mut primary_selected = None;
-        let mut filter_items = Vec::new();
-        let mut trailing_controls = Vec::new();
-        let mut metrics = view().flex_row().items_center().gap(px(4.));
-        let mut identity = view().flex_1().min_w_0().gap(px(2.));
         let mut title = view().flex_row().items_center().gap(px(5.)).min_w_0();
         let mut details = view()
             .flex_row()
@@ -619,9 +694,7 @@ impl Space {
                                 .then(|| badge("space-vip-badge", "大会员".into(), rgb(0xff91b6))),
                         );
                     let mut coins = format!("硬币 {}", user.coins.as_deref().unwrap_or("—"));
-                    if available >= 360.
-                        && let Some(n) = &user.bcoins
-                    {
+                    if show_bcoins && let Some(n) = &user.bcoins {
                         coins.push_str(&format!("  ·  B币 {n}"));
                     }
                     details = details.child(
@@ -643,6 +716,47 @@ impl Space {
                         .tooltip(controls::icon_hint("复制 UID")),
                     )
                 }
+                _ => {}
+            }
+        }
+        if !b.shell.clipboard {
+            details = details.child(label(format!("UID {}", q.at.uid), 12., white));
+        }
+        view()
+            .flex_1()
+            .min_w_0()
+            .gap(px(2.))
+            .child(title)
+            .child(details)
+    }
+
+    fn hero_metrics(self, b: Browser, compact: bool) -> View {
+        let Browse::Creator(q) = b.route.get() else {
+            return view();
+        };
+        let ctx = b.shell.ui_ctx;
+        let user = b.mine_state.user.get();
+        let actions = self.actions(b, &q);
+        let white = tokens::player::INK;
+        let mut metrics = view().flex_row().items_center().gap(px(4.));
+        for (index, action) in actions.into_iter().enumerate() {
+            let focused = move || b.focused(Focus::Filter(index));
+            let press = move || {
+                b.shell.note_touch_input();
+                self.activate(b, index)
+            };
+            let button = |row: View, name: &'static str| {
+                focus_chrome(
+                    row.role(AccessibilityRole::Button)
+                        .label(name)
+                        .on_press(press),
+                    ctx,
+                    focused,
+                    || false,
+                    tokens::radius::SM,
+                )
+            };
+            match action {
                 Action::Metric(kind) => {
                     let n = match kind {
                         Shelf::Posts => self.total.get(),
@@ -733,6 +847,32 @@ impl Space {
                             })),
                     )
                 }
+                _ => {}
+            }
+        }
+        metrics
+    }
+
+    fn nav_rows(self, b: Browser) -> View {
+        let Browse::Creator(q) = b.route.get() else {
+            return view();
+        };
+        let ctx = b.shell.ui_ctx;
+        let s = q.at.shelf;
+        let actions = self.actions(b, &q);
+        let primary_tabs = ScrollableTabs::new().leading(true);
+        let mut primary_items = Vec::new();
+        let mut primary_indices = Vec::new();
+        let mut primary_selected = None;
+        let mut filter_items = Vec::new();
+        let mut trailing_controls = Vec::new();
+        for (index, action) in actions.into_iter().enumerate() {
+            let focused = move || b.focused(Focus::Filter(index));
+            let press = move || {
+                b.shell.note_touch_input();
+                self.activate(b, index)
+            };
+            match action {
                 Action::Tab(kind) => {
                     let (id, name) = match kind {
                         Shelf::Posts => ("space-dynamics", "动态"),
@@ -764,10 +904,8 @@ impl Space {
                     controls::pill_button(ctx, Some(EDIT), "网页投稿", focused, || false, press)
                         .test_id("space-submit"),
                 ),
+                _ => {}
             }
-        }
-        if !b.shell.clipboard {
-            details = details.child(label(format!("UID {}", q.at.uid), 12., white));
         }
         let has_filters = !filter_items.is_empty();
         let secondary_label = (!has_filters
@@ -776,17 +914,6 @@ impl Space {
         .then(|| label(s.label(), 14., tokens::MUTED));
         let primary_items = stored(primary_items);
         let primary_indices = stored(primary_indices);
-        identity = identity.child(title).child(details);
-        let row = view()
-            .flex_row()
-            .items_center()
-            .gap(px(if compact { 8. } else { 12. }))
-            .min_w_0()
-            .child(crate::kit::media::avatar(
-                user.avatar.as_deref(),
-                if compact { 48. } else { 56. },
-            ))
-            .child(identity);
         let margin = move || ctx.get().grid_margin();
         let content_pad = move || margin().max(tokens::space::LG);
         let primary_trailing = (!has_filters && !trailing_controls.is_empty()).then(|| {
@@ -853,23 +980,7 @@ impl Space {
                 .child(filters)
                 .children(trailing_controls)
         });
-        view()
-            .w_full()
-            .flex_none()
-            .test_id("mine-space")
-            .child((!hide_hero).then(|| {
-                view()
-                    .test_id("space-hero")
-                    .px(move || px(margin()))
-                    .pt(px(12.))
-                    .child(profile_banner(ctx, narrow, info.banner, row, metrics))
-            }))
-            .child(primary_row)
-            .child(subfilter_row)
-            .child(when(
-                move || !ctx.get().is_tv() && s.supports_relation_batch(),
-                move || view().px(move || px(margin())).child(b.follows.toolbar(b)),
-            ))
+        view().w_full().child(primary_row).child(subfilter_row)
     }
 }
 

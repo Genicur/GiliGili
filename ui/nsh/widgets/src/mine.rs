@@ -121,9 +121,10 @@ pub fn header(
                     .items_center()
                     .px(px(4.))
                     .gap(px(8.))
-                    .child(dynamic(move || {
-                        UserCard::avatar(user.get().avatar, 38.).into_element()
-                    }))
+                    .child(UserCard::reactive_avatar(
+                        move || user.with(|profile| profile.avatar.clone()),
+                        || 38.,
+                    ))
                     .child(
                         view()
                             .flex_1()
@@ -234,17 +235,16 @@ pub fn account_strip(
         .items_center()
         .gap(px(10.))
         .p(px(10.))
-        .child(dynamic(move || {
-            UserCard::avatar(
-                user.get().avatar,
+        .child(UserCard::reactive_avatar(
+            move || user.with(|profile| profile.avatar.clone()),
+            move || {
                 if ctx.get().controls().layout == tokens::ControlLayout::Tv {
                     48.
                 } else {
                     40.
-                },
-            )
-            .into_element()
-        }))
+                }
+            },
+        ))
         .child(dynamic(move || {
             let profile = user.get();
             if profile.id.is_none() {

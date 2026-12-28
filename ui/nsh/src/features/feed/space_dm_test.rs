@@ -101,10 +101,11 @@ fn directory_card(id: u64, name: &str, subtitle: &str) -> Card {
     }
 }
 
-pub(super) fn start_harness<C: Component>(
+fn start_harness_observed<C: Component>(
     width: f32,
     height: f32,
     smallest_width_dp: u16,
+    observer: impl FnMut(&str, &nsh_core::MountBatch) + Send + 'static,
 ) -> Result<(tempfile::TempDir, Headless), String>
 where
     C::Props: Default,
@@ -113,7 +114,7 @@ where
     let dir = private.path();
     let root = windowed_root::<C>()
         .app_id("io.github.giligili.space.test")
-        .capabilities_json(r#"{"clipboard":true,"picker":true,"host":["giligili.secure","giligili.environment","giligili.getEnvironment","giligili.key","giligili.keyUp","giligili.shortcut","giligili.codecs","giligili.fullscreen","giligili.rotate","giligili.canRotate","giligili.finish","giligili.canBack","giligili.pip","giligili.pipMode"]}"#);
+        .capabilities_json(r#"{"clipboard":true,"picker":true,"host":["giligili.secure","giligili.environment","giligili.getEnvironment","giligili.key","giligili.keyUp","giligili.shortcut","giligili.codecs","giligili.fullscreen","giligili.rotate","giligili.canRotate","giligili.finish","giligili.canBack","giligili.pip","giligili.pipMode"],"network":{"hosts":["hdslb.com","*.hdslb.com"]}}"#);
     let mut cfg = EngineConfig::new(root);
     cfg.environment.os = Os::Android;
     cfg.viewport = Size {
@@ -154,8 +155,20 @@ where
     cfg.host
         .handle("giligili.rotate", |call| call.resolve(json!(false)));
     let mut ui = Headless::start(cfg).map_err(|e| e.to_string())?;
+    ui.observe(observer);
     ui.first_render().map_err(|e| e.to_string())?;
     Ok((private, ui))
+}
+
+pub(super) fn start_harness<C: Component>(
+    width: f32,
+    height: f32,
+    smallest_width_dp: u16,
+) -> Result<(tempfile::TempDir, Headless), String>
+where
+    C::Props: Default,
+{
+    start_harness_observed::<C>(width, height, smallest_width_dp, |_, _| {})
 }
 
 #[component]
@@ -671,6 +684,11 @@ fn PublicSpaceDmHarness() -> impl IntoElement {
                         }
                         .into(),
                     ));
+                }
+                "set-banner" => {
+                    let mut profile = sample_creator(2002, true, true);
+                    profile.banner = Some("https://i0.hdslb.com/bfs/space/banner.jpg".into());
+                    b.creator.apply(&profile, false);
                 }
                 "login-other" => {
                     b.mine_state.user.set(User {
@@ -1532,5 +1550,295 @@ fn creator_banner_actions_match_frosted_glass_in_landscape_and_native_below_bann
         style_of(&pbatch, pmore)?.background_color,
         light.surface.to_packed()
     );
+    Ok(())
+}
+
+#[test]
+fn creator_and_own_space_keep_avatar_image_stable_across_route_and_profile_updates()
+-> Result<(), String> {
+    use std::sync::{Arc, Mutex};
+
+    let pub_avatar_events = Arc::new(Mutex::new(
+        Vec::<(nsh_core::NodeId, String, Option<f32>)>::new(),
+    ));
+    let pub_removals = Arc::new(Mutex::new(Vec::<nsh_core::NodeId>::new()));
+    let ev_log = pub_avatar_events.clone();
+    let rm_log = pub_removals.clone();
+    let (_dir, mut pub_ui) =
+        start_harness_observed::<PublicSpaceDmHarness>(360., 800., 360, move |_, batch| {
+            for item in &batch.items {
+                match item {
+                    nsh_core::MountItem::Image {
+                        id,
+                        source: Some(source),
+                        options,
+                        ..
+                    } if source.uri.contains("noface.jpg") => {
+                        if let Ok(mut log) = ev_log.lock() {
+                            log.push((*id, source.uri.to_string(), options.fade_ms));
+                        }
+                    }
+                    nsh_core::MountItem::Remove { id } | nsh_core::MountItem::Delete { id } => {
+                        if let Ok(mut log) = rm_log.lock() {
+                            log.push(*id);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        })?;
+    pub_ui.wait_for("id:creator-banner")?;
+    let banner_id = pub_ui.screen().id("id:creator-banner")?;
+    let pub_avatar_id = {
+        let events = pub_avatar_events.lock().map_err(|_| "lock")?;
+        let &(id, _, fade_ms) = events
+            .last()
+            .ok_or("expected creator avatar image mount on initial render")?;
+        assert_eq!(fade_ms, Some(0.0));
+        id
+    };
+    let pub_initial_mounts = pub_avatar_events.lock().map_err(|_| "lock")?.len();
+    pub_removals.lock().map_err(|_| "lock")?.clear();
+
+    for cmd in [
+        "set-banner",
+        "open-home",
+        "open-dynamics",
+        "open-uploads",
+        "hide-medals",
+        "open-rich-uploads",
+    ] {
+        pub_ui.send_host_event("test.cmd", json!(cmd))?;
+    }
+    pub_ui.wait_for("id:space-tab-3")?;
+    assert_eq!(pub_ui.screen().id("id:creator-banner")?, banner_id);
+    assert_eq!(
+        pub_avatar_events.lock().map_err(|_| "lock")?.len(),
+        pub_initial_mounts,
+        "creator avatar image should not be remounted or re-sent across banner/route/profile updates"
+    );
+    assert!(
+        !pub_removals
+            .lock()
+            .map_err(|_| "lock")?
+            .contains(&pub_avatar_id),
+        "creator avatar node should not be unmounted across banner/route/profile updates"
+    );
+
+    let (_dir2, mut own_ui) = start_harness::<OwnSpaceHarness>(360., 800., 360)?;
+    own_ui.wait_for("id:mine-page")?;
+    let own_avatar_events = Arc::new(Mutex::new(
+        Vec::<(nsh_core::NodeId, String, Option<f32>)>::new(),
+    ));
+    let own_removals = Arc::new(Mutex::new(Vec::<nsh_core::NodeId>::new()));
+    let ev_log = own_avatar_events.clone();
+    let rm_log = own_removals.clone();
+    own_ui.observe(move |_, batch: &nsh_core::MountBatch| {
+        for item in &batch.items {
+            match item {
+                nsh_core::MountItem::Image {
+                    id,
+                    source: Some(source),
+                    options,
+                    ..
+                } if source.uri.contains("noface.jpg") => {
+                    if let Ok(mut log) = ev_log.lock() {
+                        log.push((*id, source.uri.to_string(), options.fade_ms));
+                    }
+                }
+                nsh_core::MountItem::Remove { id } | nsh_core::MountItem::Delete { id } => {
+                    if let Ok(mut log) = rm_log.lock() {
+                        log.push(*id);
+                    }
+                }
+                _ => {}
+            }
+        }
+    });
+    own_ui.send_host_event("test.cmd", json!("open-own"))?;
+    own_ui.wait_for("id:space-hero")?;
+    let hero_id = own_ui.screen().id("id:space-hero")?;
+    let own_avatar_ids: Vec<_> = {
+        let events = own_avatar_events.lock().map_err(|_| "lock")?;
+        if events.is_empty() {
+            return Err("expected own-space avatar image mount".into());
+        }
+        for &(_, _, fade_ms) in events.iter() {
+            assert_eq!(fade_ms, Some(0.0));
+        }
+        events.iter().map(|&(id, _, _)| id).collect()
+    };
+    let initial_mounts = own_avatar_events.lock().map_err(|_| "lock")?.len();
+    own_removals.lock().map_err(|_| "lock")?.clear();
+
+    for cmd in [
+        "open-uploads",
+        "hide-medals",
+        "open-rich-uploads",
+        "seed-fans",
+        "open-own-medals-empty",
+        "open-own",
+    ] {
+        own_ui.send_host_event("test.cmd", json!(cmd))?;
+    }
+    own_ui.wait_for("id:space-hero")?;
+    assert_eq!(own_ui.screen().id("id:space-hero")?, hero_id);
+    assert_eq!(
+        own_avatar_events.lock().map_err(|_| "lock")?.len(),
+        initial_mounts,
+        "own-space avatar should not re-emit image loads on tab/profile/list updates"
+    );
+    let removed = own_removals.lock().map_err(|_| "lock")?;
+    for id in own_avatar_ids {
+        assert!(
+            !removed.contains(&id),
+            "own-space avatar node {id:?} should not be unmounted across tab/profile/list updates"
+        );
+    }
+    Ok(())
+}
+
+#[component]
+fn ReactiveAvatarHarness() -> impl IntoElement {
+    let url: Signal<Option<String>> = signal(None);
+    let tick = signal(0u32);
+    on_host_event("avatar.cmd", move |event| {
+        let Some(cmd) = event.as_str() else { return };
+        match cmd {
+            "set-a" => url.set(Some("https://i0.hdslb.com/bfs/face/a.jpg".into())),
+            "set-b" => url.set(Some("https://i0.hdslb.com/bfs/face/b.jpg".into())),
+            "clear" => url.set(None),
+            "tick" => tick.update(|n| *n += 1),
+            _ => {}
+        }
+    });
+    view()
+        .test_id("avatar-root")
+        .child(ui_nsh_widgets::UserCard::reactive_avatar(
+            move || url.get(),
+            || 56.,
+        ))
+        .child(text(move || format!("tick {}", tick.get())))
+}
+
+#[test]
+fn reactive_avatar_hides_placeholder_after_load_and_resets_only_on_url_change() -> Result<(), String>
+{
+    use std::sync::{Arc, Mutex};
+
+    let mut cfg = EngineConfig::new(windowed_root::<ReactiveAvatarHarness>());
+    cfg.environment.os = Os::Android;
+    cfg.viewport = Size {
+        width: px(360.),
+        height: px(200.),
+    };
+    let mut ui = Headless::start(cfg).map_err(|e| e.to_string())?;
+    let images = Arc::new(Mutex::new(
+        Vec::<(nsh_core::NodeId, String, Option<f32>)>::new(),
+    ));
+    let icons = Arc::new(Mutex::new(Vec::<nsh_core::NodeId>::new()));
+    let removals = Arc::new(Mutex::new(Vec::<nsh_core::NodeId>::new()));
+    let img_log = images.clone();
+    let icon_log = icons.clone();
+    let rm_log = removals.clone();
+    ui.observe(move |_, batch: &nsh_core::MountBatch| {
+        for item in &batch.items {
+            match item {
+                nsh_core::MountItem::Image {
+                    id,
+                    source: Some(source),
+                    options,
+                    ..
+                } => {
+                    if let Ok(mut log) = img_log.lock() {
+                        log.push((*id, source.uri.to_string(), options.fade_ms));
+                    }
+                }
+                nsh_core::MountItem::Create {
+                    id,
+                    kind: nsh_core::ViewKind::Canvas,
+                } => {
+                    if let Ok(mut log) = icon_log.lock() {
+                        log.push(*id);
+                    }
+                }
+                nsh_core::MountItem::Remove { id } | nsh_core::MountItem::Delete { id } => {
+                    if let Ok(mut log) = rm_log.lock() {
+                        log.push(*id);
+                    }
+                }
+                _ => {}
+            }
+        }
+    });
+    ui.first_render().map_err(|e| e.to_string())?;
+    assert!(images.lock().map_err(|_| "lock")?.is_empty());
+    let first_icon = *icons
+        .lock()
+        .map_err(|_| "lock")?
+        .last()
+        .ok_or("expected initial fallback icon")?;
+
+    ui.send_host_event("avatar.cmd", json!("set-a"))?;
+    let (img_id, uri, fade_ms) = images
+        .lock()
+        .map_err(|_| "lock")?
+        .last()
+        .cloned()
+        .ok_or("expected avatar image after set-a")?;
+    assert_eq!(uri, "https://i0.hdslb.com/bfs/face/a.jpg");
+    assert_eq!(fade_ms, Some(0.0));
+    assert!(!removals.lock().map_err(|_| "lock")?.contains(&first_icon));
+
+    ui.engine().control().dispatch_event(
+        img_id,
+        nsh_core::EventKind::Load,
+        nsh_core::EventPayload::Image(Size::new(DevicePixels(160), DevicePixels(160))),
+    );
+    ui.send_host_event("avatar.cmd", json!("tick"))?;
+    ui.wait_for("text:tick 1")?;
+    assert!(removals.lock().map_err(|_| "lock")?.contains(&first_icon));
+
+    let img_count = images.lock().map_err(|_| "lock")?.len();
+    let icon_count = icons.lock().map_err(|_| "lock")?.len();
+    ui.send_host_event("avatar.cmd", json!("set-a"))?;
+    ui.send_host_event("avatar.cmd", json!("tick"))?;
+    ui.wait_for("text:tick 2")?;
+    assert_eq!(images.lock().map_err(|_| "lock")?.len(), img_count);
+    assert_eq!(icons.lock().map_err(|_| "lock")?.len(), icon_count);
+
+    ui.send_host_event("avatar.cmd", json!("set-b"))?;
+    ui.send_host_event("avatar.cmd", json!("tick"))?;
+    ui.wait_for("text:tick 3")?;
+    let (next_id, next_uri, _) = images
+        .lock()
+        .map_err(|_| "lock")?
+        .last()
+        .cloned()
+        .ok_or("expected avatar image after set-b")?;
+    assert_eq!(next_id, img_id);
+    assert_eq!(next_uri, "https://i0.hdslb.com/bfs/face/b.jpg");
+    let second_icon = *icons
+        .lock()
+        .map_err(|_| "lock")?
+        .last()
+        .ok_or("expected fallback icon while loading new url")?;
+    assert_ne!(second_icon, first_icon);
+
+    ui.engine().control().dispatch_event(
+        img_id,
+        nsh_core::EventKind::Load,
+        nsh_core::EventPayload::Image(Size::new(DevicePixels(160), DevicePixels(160))),
+    );
+    ui.send_host_event("avatar.cmd", json!("tick"))?;
+    ui.wait_for("text:tick 4")?;
+    assert!(removals.lock().map_err(|_| "lock")?.contains(&second_icon));
+
+    let icons_before_clear = icons.lock().map_err(|_| "lock")?.len();
+    ui.send_host_event("avatar.cmd", json!("clear"))?;
+    ui.send_host_event("avatar.cmd", json!("set-b"))?;
+    ui.send_host_event("avatar.cmd", json!("tick"))?;
+    ui.wait_for("text:tick 5")?;
+    assert!(icons.lock().map_err(|_| "lock")?.len() > icons_before_clear);
     Ok(())
 }

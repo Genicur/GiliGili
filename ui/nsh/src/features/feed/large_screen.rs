@@ -62,6 +62,11 @@ impl Browser {
                             let delta = filters::slide(a, b);
                             (delta != 0.).then_some(delta)
                         }
+                        (Browse::Creator(a), Browse::Creator(b))
+                            if a.mine == b.mine && a.at.uid == b.at.uid =>
+                        {
+                            None
+                        }
                         (_, Browse::Creator(_)) => Some(12.),
                         (Browse::Creator(_), _) => Some(-10.),
                         _ => None,
@@ -82,13 +87,11 @@ impl Browser {
                 .child(when(
                     move || matches!(route.get(), Browse::Creator(_)),
                     move || {
-                        dynamic(move || {
-                            if self.route.with(mine::space::own) {
-                                self.space.header(self)
-                            } else {
-                                self.creator.view(self)
-                            }
-                        })
+                        when(
+                            move || self.route.with(mine::space::own),
+                            move || self.space.header(self),
+                        )
+                        .otherwise(move || self.creator.view(self))
                     },
                 ))
                 .child(when(

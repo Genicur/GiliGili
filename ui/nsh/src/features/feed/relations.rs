@@ -317,6 +317,9 @@ impl Follows {
                                 self.load_groups(b, uid, false);
                                 b.sheet.set(Some(Sheet::AssignFollowGroups(uid)));
                             }
+                            RelationBatchAction::Unblock => {
+                                self.execute_batch(b, uid, action, None);
+                            }
                             other => {
                                 b.sheet.set(Some(Sheet::RelationBatchConfirm(uid, other)));
                             }
@@ -1181,10 +1184,12 @@ impl Follows {
             } else {
                 Sheet::AccountFor(app_core::accounts::Purpose::Main)
             }));
-        } else if action == ui_nsh_widgets::relations::ConnectionAction::Unfollow {
-            b.sheet.set(Some(Sheet::Unfollow(uid)));
         } else {
-            self.change(b, uid, true);
+            self.change(
+                b,
+                uid,
+                action != ui_nsh_widgets::relations::ConnectionAction::Unfollow,
+            );
         }
     }
 
@@ -1258,31 +1263,6 @@ impl Follows {
                 }
             },
         ))
-    }
-
-    pub(super) fn confirm(self, b: Browser, uid: NonZeroU64) -> View {
-        let picker = Picker::for_shell(b.shell);
-        picker.set(
-            "取消关注这位 UP 主？",
-            vec![
-                Choice::new("取消", "", false).icon(icons::CLOSE),
-                Choice::new("取消关注", "", false).icon(icons::REMOVE),
-            ],
-            Some(0),
-        );
-        let close = move || b.sheet.set(None);
-        let choose = move |i| {
-            close();
-            if i == 1 {
-                self.change(b, uid, false)
-            }
-        };
-        on_back_press(move || {
-            close();
-            true
-        });
-        b.shell.on_key(move |key| picker.key(key, close, choose));
-        picker.view(close, choose)
     }
 
     fn change(self, b: Browser, uid: NonZeroU64, follow: bool) {
@@ -1460,7 +1440,10 @@ impl Follows {
                     close();
                     self.toggle_special(b, uid);
                 }
-                UserAction::Unfollow => b.sheet.set(Some(Sheet::Unfollow(uid))),
+                UserAction::Unfollow => {
+                    close();
+                    self.change(b, uid, false);
+                }
                 UserAction::RemoveFan => b.sheet.set(Some(Sheet::RemoveFan(uid))),
                 UserAction::Chat => b.sheet.set(Some(Sheet::Chat(uid))),
                 UserAction::Report => b.sheet.set(Some(Sheet::ReportUser(uid))),

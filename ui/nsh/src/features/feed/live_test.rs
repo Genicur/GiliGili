@@ -11,7 +11,7 @@ fn live_page(rooms: std::ops::RangeInclusive<u64>, next: Option<u32>) -> catalog
         .map(|id| Card {
             target: Target::Live(NonZeroU64::new(id).unwrap()),
             title: format!("关注直播间 {id}"),
-            owner: format!("主播 {id} · 游戏"),
+            owner: format!("主播 {id}"),
             cover: None,
             views: Some(id * 100),
             duration: None,

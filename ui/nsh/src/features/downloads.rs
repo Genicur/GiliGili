@@ -46,7 +46,6 @@ enum Focus {
 enum Confirmation {
     Remove(Key),
     RemoveSelected(Vec<Key>),
-    Resume,
     ClearPositions,
     ClearCompleted(Vec<Key>),
 }
@@ -1011,9 +1010,6 @@ impl Manager {
             ManagerModal::Confirm(Confirmation::Remove(key)) => {
                 self.operate(Operation::Remove(key))
             }
-            ManagerModal::Confirm(Confirmation::Resume) => {
-                self.operate(Operation::SetPaused(false))
-            }
             ManagerModal::Confirm(Confirmation::ClearPositions) => {
                 self.operate(Operation::ClearPositions)
             }
@@ -1140,7 +1136,6 @@ impl Manager {
     }
 
     fn dialog(self, confirmation: Confirmation) -> impl IntoElement {
-        let destructive = !matches!(confirmation, Confirmation::Resume);
         let (title, message, action) = match confirmation {
             Confirmation::ClearCompleted(_) => (
                 "清除已完成的下载？".to_owned(),
@@ -1151,15 +1146,6 @@ impl Manager {
                 format!("删除所选 {} 项离线任务？", keys.len()),
                 "已下载的媒体和相关离线数据会一并删除。此操作无法撤销。",
                 "删除",
-            ),
-            Confirmation::Resume => (
-                "继续全部已暂停任务？".to_owned(),
-                if self.shell.background_download {
-                    "将依次继续下载，切到后台也可继续，可能消耗流量。失败的任务需单独重试。"
-                } else {
-                    "应用在前台时会依次继续下载，可能消耗流量。失败的任务需单独重试。"
-                },
-                "继续",
             ),
             Confirmation::ClearPositions => (
                 "清空离线播放进度？".to_owned(),
@@ -1182,7 +1168,7 @@ impl Manager {
             title,
             Some(message.into()),
             action,
-            destructive,
+            true,
             self.confirm_action,
             move || !self.work.get().is_busy(),
             move |yes| self.finish_confirmation(yes),

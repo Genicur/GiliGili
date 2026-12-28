@@ -65,6 +65,61 @@ impl Identity {
                     .child(details),
             )
     }
+    pub fn reactive_view(
+        name: impl IntoReactive<SharedString>,
+        avatar: impl Fn() -> Option<String> + Copy + 'static,
+        level: impl Fn() -> Option<u8> + Copy + 'static,
+        details: impl IntoElement,
+    ) -> View {
+        let white = rgb(crate::player::INK);
+        let level = computed(level);
+        view()
+            .flex_row()
+            .min_w_0()
+            .items_center()
+            .gap(px(12.))
+            .child(UserCard::reactive_avatar(avatar, || 56.))
+            .child(
+                view()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(4.))
+                    .child(
+                        view()
+                            .flex_row()
+                            .min_w_0()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(
+                                text(name)
+                                    .min_w_0()
+                                    .flex_shrink(1.)
+                                    .text_size(px(18.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .number_of_lines(1)
+                                    .text_color(white)
+                                    .test_id("creator-name"),
+                            )
+                            .child(dynamic(move || {
+                                level.get().map(|level| {
+                                    view()
+                                        .flex_none()
+                                        .rounded(px(tokens::radius::XS))
+                                        .bg(rgb(0).opacity(0.46))
+                                        .px(px(4.))
+                                        .child(
+                                            text(format!("LV{level}"))
+                                                .text_size(px(11.))
+                                                .text_color(rgb(0xffce70))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .number_of_lines(1),
+                                        )
+                                })
+                            })),
+                    )
+                    .child(details),
+            )
+    }
 }
 
 fn backdrop(url: Option<String>, deep_scrim: bool) -> View {
@@ -98,6 +153,52 @@ fn backdrop(url: Option<String>, deep_scrim: bool) -> View {
 pub fn banner(url: Option<String>, narrow: bool, identity: View, actions: Option<View>) -> View {
     let has_actions = actions.is_some();
     backdrop(url, narrow && has_actions).child(profile(narrow, identity, actions))
+}
+
+pub fn reactive_banner(
+    url: impl Fn() -> Option<String> + Copy + 'static,
+    narrow: Memo<bool>,
+    identity: View,
+    actions: impl IntoElement,
+) -> View {
+    let url = computed(url);
+    view()
+        .w_full()
+        .rounded(px(tokens::radius::SM))
+        .overflow_hidden()
+        .bg(rgb(0x242631))
+        .min_h(px(150.))
+        .justify_end()
+        .child(view().absolute().inset_0().child(when(
+            move || url.with(Option::is_some),
+            move || {
+                image(move || ImageSrc::from(url.get().unwrap_or_default()))
+                    .size_full()
+                    .object_fit(ResizeMode::Cover)
+            },
+        )))
+        .child(
+            view()
+                .absolute()
+                .inset_0()
+                .bg_linear_to_t()
+                .gradient_from(rgb(tokens::player::SCRIM).opacity(0.83))
+                .gradient_via(rgb(tokens::player::SCRIM).opacity(0.5))
+                .gradient_via_position(Percentage(0.35))
+                .gradient_to(tokens::transparent())
+                .pointer_events(PointerEvents::None),
+        )
+        .child(
+            view()
+                .w_full()
+                .flex_row()
+                .items_center()
+                .px(move || px(if narrow.get() { 12. } else { 16. }))
+                .pb(px(12.))
+                .gap(move || px(if narrow.get() { 0. } else { 8. }))
+                .child(identity.flex_1())
+                .child(actions),
+        )
 }
 
 fn profile(narrow: bool, identity: View, actions: Option<View>) -> View {

@@ -169,13 +169,13 @@ impl Browser {
                                                 .flex_none()
                                                 .pl(move || px(b.left_inset()))
                                                 .pr(move || px(ctx.get().overscan_padding().right))
-                                                .child(dynamic(move || {
-                                                    if b.route.with(mine::space::own) {
-                                                        b.space.header(b)
-                                                    } else {
-                                                        b.creator.view(b)
-                                                    }
-                                                }))
+                                                .child(
+                                                    when(
+                                                        move || b.route.with(mine::space::own),
+                                                        move || b.space.header(b),
+                                                    )
+                                                    .otherwise(move || b.creator.view(b)),
+                                                )
                                         },
                                     ))
                                     .child(when(

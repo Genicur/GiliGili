@@ -96,7 +96,6 @@ enum Sheet {
     RemoveFan(std::num::NonZeroU64),
     ReportUser(std::num::NonZeroU64),
     Space,
-    Unfollow(std::num::NonZeroU64),
     Social,
     Post(usize),
     Find,
@@ -1208,7 +1207,6 @@ pub(crate) fn page(shell: Shell) -> View {
                             b.space.menu(b).into_element()
                         }
                         Sheet::Space => creator::more(b).into_element(),
-                        Sheet::Unfollow(uid) => b.follows.confirm(b, uid).into_element(),
                         Sheet::Social => social::more(b).into_element(),
                         Sheet::Post(i) => social::post_menu(b, i).into_element(),
                         Sheet::Index(page) => index::page(b, page).into_element(),
@@ -2157,7 +2155,11 @@ impl Browser {
             _ => {}
         }
         self.remember_visit(old, video);
-        if !matches!(route, Browse::Creator(_)) {
+        let reset_creator = match &route {
+            Browse::Creator(q) if !q.mine => self.creator.owner.get() != Some(q.at.uid),
+            _ => true,
+        };
+        if reset_creator {
             self.creator.reset();
         }
         if !matches!(route, Browse::Social(_)) {

@@ -94,7 +94,7 @@ impl Manager {
     pub(super) fn queue_action(self, action: QueueAction) {
         let confirmation = match action {
             QueueAction::Pause => return self.operate(Operation::SetPaused(true)),
-            QueueAction::Resume => Confirmation::Resume,
+            QueueAction::Resume => return self.operate(Operation::SetPaused(false)),
             QueueAction::ClearCompleted => {
                 let keys: Vec<_> = self.rows.with_untracked(|rows| {
                     rows.iter()

@@ -98,10 +98,6 @@ pub(super) fn directory(
                 search_input(ctx, "搜索分区或游戏", 64)
                     .test_id("area-query")
                     .element_ref(&input)
-                    .h_full()
-                    .px(px(0.))
-                    .rounded(px(0.))
-                    .bg(tokens::transparent())
                     .value(query)
                     .on_change(move |s: &str| query.set(s.to_owned()))
                     .on_submit(move |_: &str| {
