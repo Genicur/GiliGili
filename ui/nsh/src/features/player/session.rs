@@ -42,7 +42,7 @@ impl Player {
             || {
                 playlist
                     .queue
-                    .with(|queue| queue.as_ref().is_some_and(|queue| !queue.automatic))
+                    .with(|queue| queue.as_ref().is_some_and(|queue| queue.play_immediately()))
                     || listen
                     || prefs.autoplay
             },

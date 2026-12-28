@@ -267,7 +267,13 @@ impl Player {
         let mut labels: Vec<_> = self
             .policies()
             .map(|(value, title)| match value {
-                None if self.playlist.queued() => "跟随来源  ·  队列连播".to_owned(),
+                None if self
+                    .playlist
+                    .queue
+                    .with(|q| q.as_ref().is_some_and(Queue::advance_by_default)) =>
+                {
+                    "跟随来源  ·  队列连播".to_owned()
+                }
                 None => "跟随来源  ·  单集暂停".to_owned(),
                 Some(EndBehavior::Stop) => "播完暂停".to_owned(),
                 _ => title.to_owned(),

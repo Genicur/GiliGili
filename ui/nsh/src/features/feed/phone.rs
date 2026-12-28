@@ -1,31 +1,29 @@
 use super::*;
 
-fn slide(old: &Browse, new: &Browse) -> f32 {
-    fn position(route: &Browse) -> Option<(usize, usize)> {
-        if chart(route) {
-            return None;
-        }
-        if let Some(tab) = Tab::of(route) {
-            return PHONE_TABS
-                .iter()
-                .position(|item| *item == tab.primary())
-                .map(|i| (0, i));
-        }
-        if let Some(index) = social::phone_index(route) {
-            return Some((1, index));
-        }
-        (route == &Browse::Mine).then_some((2, 0))
+fn slide(old: &Browse, new: &Browse) -> Option<f32> {
+    fn primary(route: &Browse) -> bool {
+        !chart(route)
+            && (Tab::of(route).is_some()
+                || social::phone_index(route).is_some()
+                || route == &Browse::Mine)
     }
     if let (Browse::Search(a), Browse::Search(b)) = (old, new) {
-        return filters::slide(a, b);
+        let delta = filters::slide(a, b);
+        return (delta != 0.).then_some(delta);
     }
-    match (position(old), position(new)) {
-        (Some(a), Some(b)) if a < b => 16.,
-        (Some(a), Some(b)) if a > b => -16.,
-        (Some(_), None) => 22.,
-        (None, Some(_)) => -18.,
-        _ => 0.,
+    match (primary(old), primary(new)) {
+        (true, false) => Some(16.),
+        (false, true) => Some(-12.),
+        _ => None,
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PhoneContentKind {
+    SpaceAccount(std::num::NonZeroU64, mobile_client::creator::Section),
+    Directory,
+    Posts,
+    Feed,
 }
 
 impl Browser {
@@ -37,18 +35,30 @@ impl Browser {
         let in_chart = computed(move || route.with(chart));
         let embedded_downloads = move || b.phone_downloads.get() && shell.offline;
         let embedded_search = move || b.search.get() && !embedded_downloads();
-        let workspace = view()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .map(crate::kit::transition::changes(
-                ctx,
-                move || (embedded_search(), embedded_downloads()),
-                |_, next| if next.0 || next.1 { 18. } else { -12. },
-            ));
+        let search_open_id = computed(move || {
+            !b.search.get()
+                && !b.phone_downloads.get()
+                && route.with(|r| {
+                    Tab::of(r).is_some()
+                        || social::phone_index(r).is_some()
+                        || matches!(r, Browse::Mine)
+                })
+        });
+        let content_kind = computed(move || {
+            if let Some((uid, section)) = route.with(mine::space::account) {
+                PhoneContentKind::SpaceAccount(uid, section)
+            } else if route.with(social::directory) {
+                PhoneContentKind::Directory
+            } else if route.with(social::posts) {
+                PhoneContentKind::Posts
+            } else {
+                PhoneContentKind::Feed
+            }
+        });
+        let workspace = view().flex_1().min_w_0().min_h_0();
         let row = view().flex_1().min_h_0().flex_row().child(when(
             move || !b.geometry.get().bottom && !in_chart.get(),
-            move || dynamic(move || b.rail(false)),
+            move || dynamic(move || b.rail(false, search_open_id)),
         ));
         view()
             .flex_1()
@@ -179,7 +189,7 @@ impl Browser {
                                             .flex_1()
                                             .min_w_0()
                                             .min_h_0()
-                                            .map(crate::kit::transition::changes(
+                                            .map(crate::kit::transition::changes_when(
                                                 ctx,
                                                 move || route.get(),
                                                 slide,
@@ -205,19 +215,22 @@ impl Browser {
                                                     .min_w_0()
                                                     .min_h_0()
                                                     .child(dynamic(move || {
-                                                        if let Some((uid, section)) =
-                                                            route.with(mine::space::account)
-                                                        {
-                                                            return untracked(|| {
+                                                        match content_kind.get() {
+                                                            PhoneContentKind::SpaceAccount(
+                                                                uid,
+                                                                section,
+                                                            ) => untracked(|| {
                                                                 b.space.account(b, uid, section)
-                                                            });
-                                                        }
-                                                        if route.with(social::directory) {
-                                                            b.grid(true, false)
-                                                        } else if route.with(social::posts) {
-                                                            b.grid(false, true)
-                                                        } else {
-                                                            b.grid(false, false)
+                                                            }),
+                                                            PhoneContentKind::Directory => {
+                                                                b.grid(true, false)
+                                                            }
+                                                            PhoneContentKind::Posts => {
+                                                                b.grid(false, true)
+                                                            }
+                                                            PhoneContentKind::Feed => {
+                                                                b.grid(false, false)
+                                                            }
                                                         }
                                                     }))
                                                 }),
@@ -244,7 +257,7 @@ impl Browser {
                         && !((b.search.get() || route.with(|r| mine::space::account(r).is_some()))
                             && keyboard_height().0 > 0.)
                 },
-                move || dynamic(move || b.rail(true)),
+                move || dynamic(move || b.rail(true, search_open_id)),
             ))
     }
     fn phone_header(self, social: bool) -> View {

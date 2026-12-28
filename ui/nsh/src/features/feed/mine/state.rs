@@ -289,7 +289,12 @@ impl State {
             self.pending.set(1 + u8::from(downloads.is_some()));
             let done = move || self.pending.update(|n| *n = n.saturating_sub(1));
             let history_status = self.status[Rail::History as usize];
-            history_status.set(RailStatus::Loading);
+            if !matches!(
+                history_status.get_untracked(),
+                RailStatus::Ready | RailStatus::Notice(_)
+            ) {
+                history_status.set(RailStatus::Loading);
+            }
             let route = Browser::initial_history(shell);
             history.start(async move {
                 let result = mobile_client::mine::history_preview(&client, route, !shell.tv).await;
@@ -303,7 +308,13 @@ impl State {
                 }
             });
             if let Some(downloads) = downloads {
-                self.status[Rail::Downloads as usize].set(RailStatus::Loading);
+                let downloads_status = self.status[Rail::Downloads as usize];
+                if !matches!(
+                    downloads_status.get_untracked(),
+                    RailStatus::Ready | RailStatus::Notice(_)
+                ) {
+                    downloads_status.set(RailStatus::Loading);
+                }
                 shell.load(
                     offline,
                     Priority::Interactive,
@@ -346,7 +357,13 @@ impl State {
             let Some(mid) = identity.get() else {
                 return;
             };
-            self.status[Rail::Later as usize].set(RailStatus::Loading);
+            let later_status = self.status[Rail::Later as usize];
+            if !matches!(
+                later_status.get_untracked(),
+                RailStatus::Ready | RailStatus::Notice(_)
+            ) {
+                later_status.set(RailStatus::Loading);
+            }
             let current = move || {
                 shell.identity_epoch.get_untracked() == epoch
                     && self.user.with_untracked(|u| u.id) == Some(mid)
