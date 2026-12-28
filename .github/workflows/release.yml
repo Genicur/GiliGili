@@ -259,7 +259,7 @@ jobs:
             echo 'appimage=true' >> "$GITHUB_OUTPUT"
           fi
           if [[ -x "$JAVA_HOME/bin/javac" && -s "$GILIGILI_TOOLCHAINS_DIR/sdk/licenses/android-sdk-license" ]] &&
-             command -v ninja cmake nasm pkg-config python3 make bzip2 xz >/dev/null; then
+             type -P ninja cmake nasm pkg-config python3 make bzip2 xz >/dev/null; then
             echo 'android=true' >> "$GITHUB_OUTPUT"
           fi
 
@@ -289,7 +289,13 @@ jobs:
           echo "ANDROID_SDK_ROOT=$PWD/outputs/mobile/toolchains/sdk" >> "$GITHUB_ENV"
 
       - name: Install Android build tools and NSH
-        run: scripts/mobile/dev setup
+        run: |
+          if [[ "$RUNNER_ENVIRONMENT" == self-hosted ]]; then
+            cache_root="$(dirname "$RUNNER_TEMP")/giligili-ci-cache/mobile"
+            export GILIGILI_NSH_SOURCE="${GILIGILI_NSH_SOURCE:-$cache_root/nsh}"
+            echo "GILIGILI_NSH_SOURCE=$GILIGILI_NSH_SOURCE" >> "$GITHUB_ENV"
+          fi
+          scripts/mobile/dev setup
 
       - name: Configure Android libmpv cache
         id: android-mpv
@@ -826,10 +832,24 @@ jobs:
       - name: Verify macOS DMG and bundled playback library
         run: |
           image="dist/$ARTIFACT_NAME"
-          mount="$RUNNER_TEMP/macos-dmg"
           hdiutil verify "$image"
-          hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$image"
-          trap 'cd "$RUNNER_TEMP" && hdiutil detach "$mount"' EXIT
+          mount=$(mktemp -d "$RUNNER_TEMP/macos-dmg.XXXXXXXX")
+          if ! hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$image"; then
+            rmdir "$mount"
+            exit 1
+          fi
+          detach_image() {
+            cd "$RUNNER_TEMP" || return 1
+            for delay in 0 1 2 4; do
+              sleep "$delay"
+              if hdiutil detach "$mount"; then
+                rmdir "$mount" 2>/dev/null || true
+                return 0
+              fi
+            done
+            return 1
+          }
+          trap 'detach_image || exit 1' EXIT
           app="$mount/GiliGili.app"
           codesign --verify --deep --strict "$app"
           cd "$app/Contents"
