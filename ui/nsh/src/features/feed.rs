@@ -981,10 +981,11 @@ pub(crate) fn page(shell: Shell) -> View {
     let opaque_covered = move || {
         b.detail.is_open() || b.gallery.visible() || b.page_open() || (!shell.tv && b.search.get())
     };
+    let wallpaper_covered = move || b.detail.is_open() || b.gallery.visible();
     let ctx = shell.ui_ctx;
 
     root.bg(tokens::BG)
-        .child(crate::theme::local::wallpaper())
+        .child(crate::theme::local::wallpaper_hidden(wallpaper_covered))
         .child(
             view()
                 .flex_1()

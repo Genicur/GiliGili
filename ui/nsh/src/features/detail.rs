@@ -2361,6 +2361,7 @@ impl Details {
         let g = self.inline;
         view()
             .accessibility_elements_hidden(move || self.inspector_hidden())
+            .style_when(move || self.inspector_hidden(), |s| s.invisible())
             .absolute()
             .bg(tokens::BG)
             .flex_col()
