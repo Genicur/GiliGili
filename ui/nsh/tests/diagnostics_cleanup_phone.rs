@@ -13,8 +13,8 @@ fn phone_exposes_error_log_and_clear_all_data_controls() -> Result<(), String> {
     maintenance::clear_error_log().map_err(|_| "initial clear")?;
     maintenance::record_error("ui_nsh::phone_test", "phone warning sample");
 
-    ui.wait_for("text:我的")?;
-    ui.press("text:我的")?;
+    ui.wait_for("id:nav-mine")?;
+    ui.press("id:nav-mine")?;
     ui.wait_for("id:mine-settings")?;
     ui.press("id:mine-settings")?;
     ui.wait_for("id:settings-cat-4")?;
