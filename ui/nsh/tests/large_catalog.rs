@@ -18,16 +18,8 @@ fn toolbar_and_in_page_choices_restore_the_selected_query() -> Result<(), String
     ui.press("id:week-next")?;
     expect(&mut ui, "id:video-card-0")?;
     assert!(ui.screen().accessibility_state("id:week-next")?.disabled);
-    ui.press("id:rail-anime")?;
-    ui.press("id:channel-option-2")?;
-    expect(&mut ui, "id:schedule-0")?;
-    ui.press("id:schedule-0")?;
-    assert!(ui.screen().accessibility_state("id:schedule-0")?.selected);
-    ui.press("id:channel-option-0")?;
-    ui.press("id:channel-option-2")?;
-    assert!(ui.screen().accessibility_state("id:schedule-0")?.selected);
     ui.press("id:rail-film")?;
-    ui.press("id:channel-option-2")?;
+    ui.press("id:channel-option-1")?;
     expect(&mut ui, "id:pgc-filter-0")?;
     ui.press("id:pgc-sort")?;
     expect(&mut ui, "id:section-options")?;

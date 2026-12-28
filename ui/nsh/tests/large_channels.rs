@@ -10,40 +10,27 @@ fn follows_stay_account_bound_under_the_active_catalog() -> Result<(), String> {
         width: px(1320.),
         height: px(820.),
     })?;
-    for (home, label, index) in [
-        ("id:rail-anime", "我的追番", "全部番剧"),
-        ("id:rail-film", "我的追剧", "全部影视"),
+    for (home, follows_id, index_id, label, index) in [
+        ("id:rail-anime", "id:anime-follows", "id:anime-index", "我的追番", "全部番剧"),
+        ("id:rail-film", "id:film-follows", "id:film-index", "我的追剧", "全部影视"),
     ] {
         ui.wait_for(home)?;
         ui.press(home)?;
         ui.wait_for("id:channel-option-1")?;
-        assert!(ui.shows(label) && ui.shows(index) && ui.shows("精选"));
-        if home == "id:rail-anime" {
-            ui.wait_for("text:精选推荐")?;
-            assert!(!ui.shows("继续追番"));
-            ui.press("id:anime-index")?;
-            assert!(
-                ui.screen()
-                    .accessibility_state("id:channel-option-3")?
-                    .selected
-            );
-            ui.press("id:channel-option-0")?;
-        } else {
-            assert!(!ui.shows("精选推荐"));
-        }
-        assert!(ui.screen().id("id:channel-bar").is_err());
-        assert!(ui.screen().id("id:home-tab-0").is_err());
-        ui.drag(
-            "id:videos",
-            point(px(-135.), px(3.)),
-            DragOptions::default(),
-        )?;
-        ui.wait_for("id:library-sign-in")?;
+        assert!(ui.screen().id("id:channel-option-2").is_err());
+        assert!(ui.shows(label) && ui.shows(index) && ui.shows("精选") && !ui.shows("时间表"));
+        ui.wait_for("text:精选推荐")?;
+        ui.press(index_id)?;
         assert!(
             ui.screen()
                 .accessibility_state("id:channel-option-1")?
                 .selected
         );
+        ui.press("id:channel-option-0")?;
+        assert!(ui.screen().id("id:channel-bar").is_err());
+        assert!(ui.screen().id("id:home-tab-0").is_err());
+        ui.press(follows_id)?;
+        ui.wait_for("id:library-sign-in")?;
         assert!(ui.screen().accessibility_state(home)?.selected);
         ui.wait_for("id:channel-bar")?;
         ui.wait_for("text:在看")?;
@@ -51,18 +38,22 @@ fn follows_stay_account_bound_under_the_active_catalog() -> Result<(), String> {
         ui.press("text:在看")?;
         assert!(ui.screen().id("id:choices").is_err());
         ui.wait_for("id:library-sign-in")?;
-        ui.press("id:channel-option-2")?;
+        ui.press("id:workspace-back")?;
+        ui.press("id:workspace-back")?;
+        ui.wait_for("id:channel-option-0")?;
         assert!(
             ui.screen()
-                .accessibility_state("id:channel-option-2")?
+                .accessibility_state("id:channel-option-0")?
                 .selected
         );
-        ui.press("id:workspace-back")?;
-        ui.wait_for("id:library-sign-in")?;
-        ui.press("id:workspace-forward")?;
+        ui.drag(
+            "id:videos",
+            point(px(-135.), px(3.)),
+            DragOptions::default(),
+        )?;
         assert!(
             ui.screen()
-                .accessibility_state("id:channel-option-2")?
+                .accessibility_state("id:channel-option-1")?
                 .selected
         );
         ui.press("id:channel-option-0")?;
@@ -87,12 +78,12 @@ fn follows_stay_account_bound_under_the_active_catalog() -> Result<(), String> {
         height: px(680.),
     })?;
     ui.press("id:rail-film")?;
-    ui.press("id:channel-option-2")?;
+    ui.press("id:channel-option-1")?;
     ui.wait_for("id:film-0")?;
     ui.press("id:film-1")?;
     assert!(ui.screen().accessibility_state("id:film-1")?.selected);
     ui.press("id:channel-option-0")?;
-    ui.press("id:channel-option-2")?;
+    ui.press("id:channel-option-1")?;
     assert!(ui.screen().accessibility_state("id:film-1")?.selected);
     Ok(())
 }

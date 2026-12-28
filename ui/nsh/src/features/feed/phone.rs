@@ -2,7 +2,7 @@ use super::*;
 
 fn slide(old: &Browse, new: &Browse) -> Option<f32> {
     fn primary(route: &Browse) -> bool {
-        !chart(route)
+        !phone_subpage(route)
             && (Tab::of(route).is_some()
                 || social::phone_index(route).is_some()
                 || route == &Browse::Mine)
@@ -24,6 +24,8 @@ enum PhoneContentKind {
     Directory,
     Posts,
     Live,
+    Anime,
+    Film,
     Feed,
 }
 
@@ -33,7 +35,7 @@ impl Browser {
         let shell = self.shell;
         let route = self.route;
         let ctx = shell.ui_ctx;
-        let in_chart = computed(move || route.with(chart));
+        let in_subpage = computed(move || route.with(phone_subpage));
         let embedded_downloads = move || b.phone_downloads.get() && shell.offline;
         let embedded_search = move || b.search.get() && !embedded_downloads();
         let search_open_id = computed(move || {
@@ -48,8 +50,18 @@ impl Browser {
         let content_kind = computed(move || {
             if let Some((uid, section)) = route.with(mine::space::account) {
                 PhoneContentKind::SpaceAccount(uid, section)
-            } else if route.with(|route| matches!(route, Browse::Live(..))) {
+            } else if route.with(|route| {
+                matches!(
+                    route,
+                    Browse::Live(section, _)
+                        if !matches!(section, mobile_client::live::Browse::Following)
+                )
+            }) {
                 PhoneContentKind::Live
+            } else if route.get() == Browse::Home(Home::Anime) {
+                PhoneContentKind::Anime
+            } else if route.get() == Browse::Home(Home::Film) {
+                PhoneContentKind::Film
             } else if route.with(social::directory) {
                 PhoneContentKind::Directory
             } else if route.with(social::posts) {
@@ -60,7 +72,7 @@ impl Browser {
         });
         let workspace = view().flex_1().min_w_0().min_h_0();
         let row = view().flex_1().min_h_0().flex_row().child(when(
-            move || !b.geometry.get().bottom && !in_chart.get(),
+            move || !b.geometry.get().bottom && !in_subpage.get(),
             move || dynamic(move || b.rail(false, search_open_id)),
         ));
         view()
@@ -87,36 +99,35 @@ impl Browser {
                                     .flex_1()
                                     .min_w_0()
                                     .flex_col()
-                                    .pt(move || {
-                                        px(if route.get() == Browse::Mine {
-                                            ctx.get().overscan_padding().top
-                                        } else {
-                                            0.
-                                        })
-                                    })
                                     .child(when(
-                                        move || route.get() != Browse::Mine && !in_chart.get(),
+                                        move || !in_subpage.get(),
                                         move || {
                                             when(
-                                                move || route.with(Tab::of).is_some(),
-                                                move || b.phone_header(false),
+                                                move || route.get() == Browse::Mine,
+                                                move || b.mine_header(),
                                             )
                                             .otherwise(
                                                 move || {
                                                     when(
-                                                        move || {
-                                                            route
-                                                                .with(social::phone_index)
-                                                                .is_some()
-                                                        },
-                                                        move || b.phone_header(true),
+                                                        move || route.with(Tab::of).is_some(),
+                                                        move || b.phone_header(false),
                                                     )
-                                                    .otherwise(move || b.phone_subpage_bar())
+                                                    .otherwise(move || {
+                                                        when(
+                                                            move || {
+                                                                route
+                                                                    .with(social::phone_index)
+                                                                    .is_some()
+                                                            },
+                                                            move || b.phone_header(true),
+                                                        )
+                                                        .otherwise(move || b.phone_subpage_bar())
+                                                    })
                                                 },
                                             )
                                         },
                                     ))
-                                    .child(when(in_chart, move || b.chart_header()))
+                                    .child(when(in_subpage, move || b.chart_header()))
                                     .child(when(
                                         move || {
                                             route.with(|r| {
@@ -141,13 +152,6 @@ impl Browser {
                                                 && b.watch_later_batch.selecting.get()
                                         },
                                         move || b.watch_later_batch.phone_bar(b),
-                                    ))
-                                    .child(when(
-                                        move || {
-                                            !in_chart.get()
-                                                && route.with(|r| channels::controls(r).is_some())
-                                        },
-                                        move || channels::bar(b),
                                     ))
                                     .child(when(
                                         move || {
@@ -198,7 +202,7 @@ impl Browser {
                                                 slide,
                                             ))
                                             .pl(move || {
-                                                if b.geometry.get().bottom || in_chart.get() {
+                                                if b.geometry.get().bottom || in_subpage.get() {
                                                     px(ctx.get().overscan_padding().left)
                                                 } else {
                                                     px(0.)
@@ -235,6 +239,7 @@ impl Browser {
             .child(when(
                 move || {
                     b.geometry.get().bottom
+                        && !in_subpage.get()
                         && !((b.search.get() || route.with(|r| mine::space::account(r).is_some()))
                             && keyboard_height().0 > 0.)
                 },
@@ -244,7 +249,10 @@ impl Browser {
 
     fn phone_content(self, kind: PhoneContentKind) -> View {
         let swipe = move |direction, x| self.swipe(direction, x);
-        let surface = if kind == PhoneContentKind::Live {
+        let surface = if matches!(
+            kind,
+            PhoneContentKind::Live | PhoneContentKind::Anime | PhoneContentKind::Film
+        ) {
             crate::kit::tabs::swipe_over_scroll(self.shell, swipe)
         } else {
             swipe_from(self.shell, swipe)
@@ -256,6 +264,8 @@ impl Browser {
             PhoneContentKind::Directory => self.grid(true, false),
             PhoneContentKind::Posts => self.grid(false, true),
             PhoneContentKind::Live => self.grid_with_header(false, false, GridHeader::Live),
+            PhoneContentKind::Anime => self.grid_with_header(false, false, GridHeader::Anime),
+            PhoneContentKind::Film => self.grid_with_header(false, false, GridHeader::Film),
             PhoneContentKind::Feed => self.grid(false, false),
         })
     }

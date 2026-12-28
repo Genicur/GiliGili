@@ -729,16 +729,16 @@ mod tests {
 
         let mut prefs = NavigationPrefs::default();
         assert!(
-            history.entry_subpage(&prefs) == Some(Subpage::Browse(BrowseSubpage::Live(LiveTab::Area)))
+            history.entry_subpage(&prefs) == Some(Subpage::Browse(BrowseSubpage::Live(LiveTab::Hot)))
         );
         prefs.live_start = None;
         assert!(
             history.entry_subpage(&prefs)
                 == Some(Subpage::Browse(BrowseSubpage::Live(LiveTab::Following)))
         );
-        prefs.live_start = Some(LiveTab::Hot);
+        prefs.live_start = Some(LiveTab::Area);
         assert!(
-            history.entry_subpage(&prefs) == Some(Subpage::Browse(BrowseSubpage::Live(LiveTab::Hot)))
+            history.entry_subpage(&prefs) == Some(Subpage::Browse(BrowseSubpage::Live(LiveTab::Area)))
         );
     }
 
@@ -753,11 +753,11 @@ mod tests {
         for (start, selected) in [
             (
                 BrowseSubpage::Anime(PgcMode::default()),
-                BrowseSubpage::Anime(PgcMode::Schedule),
+                BrowseSubpage::Anime(PgcMode::Cards(crate::browse_nav::PgcCardList::Index)),
             ),
             (
                 BrowseSubpage::Film(FilmTab::Featured),
-                BrowseSubpage::Film(FilmTab::Following),
+                BrowseSubpage::Film(FilmTab::Category(FilmTab::DEFAULT_CATEGORY)),
             ),
         ] {
             let route =

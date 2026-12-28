@@ -170,15 +170,27 @@ impl<T: Copy + PartialEq + Default> Placement<T> {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum LiveTab {
-    #[default]
     Area,
+    #[default]
     Hot,
     Following,
 }
 
 impl LiveTab {
-    pub const TABS: [(Self, &'static str); 3] =
-        [(Self::Area, "全部分区"), (Self::Hot, "热门"), (Self::Following, "关注")];
+    pub const TABS: [(Self, &'static str); 2] =
+        [(Self::Hot, "推荐"), (Self::Area, "全部分区")];
+
+    pub fn tab_index(self) -> Option<usize> {
+        Self::TABS.iter().position(|&(tab, _)| tab == self)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Hot => "推荐",
+            Self::Area => "全部分区",
+            Self::Following => "关注直播",
+        }
+    }
 
     pub fn empty_text(self) -> &'static str {
         match self {
@@ -196,10 +208,8 @@ pub enum PgcMode {
 }
 
 impl PgcMode {
-    pub const ANIME_TABS: [(Self, &'static str); 4] = [
+    pub const ANIME_TABS: [(Self, &'static str); 2] = [
         (Self::Cards(PgcCardList::Recommendations), "精选"),
-        (Self::Cards(PgcCardList::Follows), "我的追番"),
-        (Self::Schedule, "时间表"),
         (Self::Cards(PgcCardList::Index), "全部番剧"),
     ];
 }
@@ -227,10 +237,9 @@ pub enum FilmTab {
 impl FilmTab {
     pub const DEFAULT_CATEGORY: FilmCategory = FilmCategory::Movie;
 
-    pub fn tabs(category: FilmCategory) -> [(Self, &'static str); 3] {
+    pub fn tabs(category: FilmCategory) -> [(Self, &'static str); 2] {
         [
             (Self::Featured, "精选"),
-            (Self::Following, "我的追剧"),
             (Self::Category(category), "全部影视"),
         ]
     }

@@ -71,7 +71,16 @@ pub(super) fn frame(
 pub(super) fn open(b: Browser, route: Browse) {
     b.shell.note_touch_input();
     b.sheet.set(None);
-    if b.route.get_untracked() != route {
+    let current = b.route.get_untracked();
+    if current == route {
+        return;
+    }
+    if b.shell.family == UiFamily::Phone
+        && phone_subpage(&route)
+        && !same_phone_subpage(&current, &route)
+    {
+        b.open_grid(route, None);
+    } else {
         b.go(route);
     }
 }
@@ -510,73 +519,80 @@ fn filter_group(
         .border_color(tokens::hairline())
         .child(header)
         .child(dynamic(move || {
-            let cols = columns.get();
-            view()
-                .flex_row()
-                .flex_wrap()
-                .children(visible.get().into_iter().enumerate().map(|(position, j)| {
-                    let active = move || {
-                        if year && let YearRange::End { start, .. } = range.get() {
-                            return j == start;
-                        }
-                        selected.with(|ids| ids.contains(&j))
-                    };
-                    let button = option(options[j].clone(), active, move || {
-                        if year && j != 0 {
-                            match range.get_untracked() {
-                                YearRange::Start => {
-                                    return range.set(YearRange::End { group: i, start: j });
+            let cols = columns.get().max(1);
+            let items = visible.get();
+            view().w_full().children(items.chunks(cols).map(|chunk| {
+                    let padding = cols - chunk.len();
+                    view()
+                        .w_full()
+                        .flex_row()
+                        .children(chunk.iter().enumerate().map(|(col_index, &j)| {
+                            let active = move || {
+                                if year && let YearRange::End { start, .. } = range.get() {
+                                    return j == start;
                                 }
-                                YearRange::End { start, .. } => {
-                                    draft.update(|f| {
-                                        f.select_years(i, start, j);
-                                    });
+                                selected.with(|ids| ids.contains(&j))
+                            };
+                            let button = option(options[j].clone(), active, move || {
+                                if year && j != 0 {
+                                    match range.get_untracked() {
+                                        YearRange::Start => {
+                                            return range.set(YearRange::End { group: i, start: j });
+                                        }
+                                        YearRange::End { start, .. } => {
+                                            draft.update(|f| {
+                                                f.select_years(i, start, j);
+                                            });
+                                            range.set(YearRange::Off);
+                                            expanded.set(false);
+                                            return;
+                                        }
+                                        YearRange::Off => {}
+                                    }
+                                }
+                                if year {
                                     range.set(YearRange::Off);
-                                    expanded.set(false);
-                                    return;
                                 }
-                                YearRange::Off => {}
+                                draft.update(|f| {
+                                    f.toggle(i, j);
+                                });
+                            })
+                            .test_id(&format!("index-option-{i}-{j}"));
+                            let cell = view().flex_1().min_w_0().py(px(2.));
+                            if year {
+                                let corner = move |neighbor: Option<usize>| {
+                                    let joined = !selecting()
+                                        && active()
+                                        && neighbor
+                                            .is_some_and(|n| selected.with(|ids| ids.contains(&n)));
+                                    px(if joined { 0. } else { tokens::radius::SM })
+                                };
+                                let left = move || {
+                                    corner(j.checked_sub(1).filter(|_| col_index > 0))
+                                };
+                                let right = move || {
+                                    corner((col_index + 1 < cols).then_some(j + 1))
+                                };
+                                return cell.child(
+                                    button
+                                        .rounded_tl(left)
+                                        .rounded_bl(left)
+                                        .rounded_tr(right)
+                                        .rounded_br(right),
+                                );
                             }
-                        }
-                        if year {
-                            range.set(YearRange::Off);
-                        }
-                        draft.update(|f| {
-                            f.toggle(i, j);
-                        });
-                    })
-                    .test_id(&format!("index-option-{i}-{j}"));
-                    let cell = view().w(relative(1. / cols as f32)).py(px(2.));
-                    if year {
-                        let corner = move |neighbor: Option<usize>| {
-                            let joined = !selecting()
-                                && active()
-                                && neighbor.is_some_and(|n| selected.with(|ids| ids.contains(&n)));
-                            px(if joined { 0. } else { tokens::radius::SM })
-                        };
-                        let left = move || {
-                            corner(j.checked_sub(1).filter(|_| !position.is_multiple_of(cols)))
-                        };
-                        let right =
-                            move || corner((!(position + 1).is_multiple_of(cols)).then_some(j + 1));
-                        return cell.child(
-                            button
-                                .rounded_tl(left)
-                                .rounded_bl(left)
-                                .rounded_tr(right)
-                                .rounded_br(right),
-                        );
-                    }
-                    cell.px(px(2.)).child(button.when(!order && j != 0, |v| {
-                        v.child(when(active, || {
-                            view()
-                                .absolute()
-                                .top(px(2.))
-                                .right(px(3.))
-                                .pointer_events(PointerEvents::None)
-                                .child(icon(DONE, 11., || tokens::ACCENT.rgba()))
+                            cell.px(px(2.)).child(button.when(!order && j != 0, |v| {
+                                v.child(when(active, || {
+                                    view()
+                                        .absolute()
+                                        .top(px(2.))
+                                        .right(px(3.))
+                                        .pointer_events(PointerEvents::None)
+                                        .child(icon(DONE, 11., || tokens::ACCENT.rgba()))
+                                }))
+                            }))
                         }))
-                    }))
+                        .children((0..padding).map(|_| view().flex_1().min_w_0()))
                 }))
         }))
 }

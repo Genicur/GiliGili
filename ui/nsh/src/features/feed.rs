@@ -132,6 +132,7 @@ enum Focus {
     Topics,
     Related(bool),
     Anime(anime::Entry),
+    LiveFollowing(live_following::Entry),
     Continue(usize),
     Card(usize),
 }
@@ -260,6 +261,33 @@ const CHARTS: [Home; 3] = [Home::Ranking, Home::Weekly, Home::Classics];
 
 fn chart(route: &Browse) -> bool {
     route.tab().is_some_and(|tab| CHARTS.contains(&tab))
+}
+
+fn phone_subpage(route: &Browse) -> bool {
+    chart(route)
+        || matches!(
+            route,
+            Browse::Channel(Channel::Following(_) | Channel::Index(..))
+                | Browse::Live(mobile_client::live::Browse::Following, _)
+        )
+}
+
+fn same_phone_subpage(a: &Browse, b: &Browse) -> bool {
+    (chart(a) && chart(b))
+        || matches!(
+            (a, b),
+            (
+                Browse::Channel(Channel::Following(x)),
+                Browse::Channel(Channel::Following(y))
+            ) if x.kind == y.kind
+        )
+        || matches!(
+            (a, b),
+            (
+                Browse::Channel(Channel::Index(..)),
+                Browse::Channel(Channel::Index(..))
+            )
+        )
 }
 
 fn tv_home_grid(ctx: UiContext, route: &Browse) -> bool {
@@ -808,7 +836,7 @@ pub(crate) fn page(shell: Shell) -> View {
     if !shell.tv {
         b.follows.observe(b);
     }
-    if shell.policy_untracked().is_tablet() {
+    if !shell.tv {
         b.anime.listen(b);
     }
     if !shell.tv {
@@ -1413,11 +1441,22 @@ impl Browser {
             self.cloud_history.load_status(self);
         }
         match route {
-            Browse::Live(..) if self.shell.family == UiFamily::Phone => {
+            Browse::Live(section, _)
+                if matches!(section, mobile_client::live::Browse::Hot)
+                    || (self.shell.family == UiFamily::Phone
+                        && !matches!(section, mobile_client::live::Browse::Following)) =>
+            {
                 self.live_following.load(self, refresh)
             }
             Browse::Home(Home::Recommended) => self.continue_watching.load(self, refresh),
-            Browse::Home(Home::Anime) => self.anime.load(self, refresh),
+            Browse::Home(Home::Anime) => {
+                self.anime
+                    .load(self, app_core::pgc_browse::BrowseKind::Anime, refresh)
+            }
+            Browse::Home(Home::Film) => {
+                self.anime
+                    .load(self, app_core::pgc_browse::BrowseKind::Film, refresh)
+            }
             Browse::Creator(query) if query.mine => {
                 self.space.load(self, query.at.uid, refresh);
                 if !self.shell.policy_untracked().is_tv() && query.at.shelf.is_following() {
@@ -1516,20 +1555,6 @@ impl Browser {
             let result = match route {
                 Err(error) => Err(error),
                 Ok(Browse::Home(tab)) if !append => self.load_home(&client, tab, mode, prefs).await,
-                Ok(Browse::Channel(Channel::Today))
-                    if self.shell.family == UiFamily::LargeScreen =>
-                {
-                    self.sections
-                        .schedule(&client, None, mode == Load::Refresh)
-                        .await
-                }
-                Ok(Browse::Channel(Channel::Schedule { day, .. }))
-                    if self.shell.family == UiFamily::LargeScreen =>
-                {
-                    self.sections
-                        .schedule(&client, Some(day), mode == Load::Refresh)
-                        .await
-                }
                 Ok(route) => {
                     let result = if !self.shell.tv && library::cloud_history(&route) {
                         let previous = if append {
@@ -1776,7 +1801,10 @@ impl Browser {
     fn capture(self, route: Browse) -> SavedTab {
         let mut rows = self.rows.replace(Rows::default());
         rows.header_focus = match self.focus.get_untracked() {
-            focus @ (Focus::Related(_) | Focus::Anime(_) | Focus::Continue(_)) => Some(focus),
+            focus @ (Focus::Related(_)
+            | Focus::Anime(_)
+            | Focus::LiveFollowing(_)
+            | Focus::Continue(_)) => Some(focus),
             _ => None,
         };
         let (first, last) = self.visible.get().unwrap_or((0, rows.items.len()));
@@ -1893,7 +1921,7 @@ impl Browser {
         if self.shell.family == UiFamily::LargeScreen && channels::large_swipe(self, swipe) {
             return;
         }
-        if self.shell.family == UiFamily::Phone && chart(&route) {
+        if self.shell.family == UiFamily::Phone && phone_subpage(&route) {
             if swipe == Swipe::Previous
                 && x <= self.shell.policy_untracked().overscan_padding().left + 24.
             {
@@ -1970,10 +1998,14 @@ impl Browser {
             }
             return;
         }
-        if self.shell.family == UiFamily::Phone && chart(&route) && chart(&old) {
+        if self.shell.family == UiFamily::Phone && same_phone_subpage(&route, &old) {
             self.reset_grid();
             self.route.set(route);
-            self.fetch(Load::Open);
+            if let Some(page) = prepared {
+                self.display(page.into(), Load::Open);
+            } else {
+                self.fetch(Load::Open);
+            }
             return;
         }
         if self.shell.family == UiFamily::LargeScreen {
@@ -1987,6 +2019,7 @@ impl Browser {
             self.mine_focus.replace(Some(focus));
         }
         if self.shell.family == UiFamily::Phone
+            && !phone_subpage(&old)
             && (old.tab().is_some()
                 || matches!(
                     old,
@@ -2547,7 +2580,17 @@ impl Browser {
         .then(|| self.sections.range(&route))
         .flatten();
         let has_related = self.rows.with(|r| r.related.is_some());
-        let anime = ctx.is_tablet() && route == Browse::Home(Home::Anime);
+        let pgc_kind = if self.shell.family == UiFamily::LargeScreen {
+            match route {
+                Browse::Home(Home::Anime) => Some(app_core::pgc_browse::BrowseKind::Anime),
+                Browse::Home(Home::Film) => Some(app_core::pgc_browse::BrowseKind::Film),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let live_following = matches!(route, Browse::Live(mobile_client::live::Browse::Hot, _))
+            && self.live_following.has_items();
         let continue_len = if ctx.is_tv() && route == Browse::Home(Home::Recommended) {
             self.continue_watching.len()
         } else {
@@ -2705,8 +2748,8 @@ impl Browser {
                 if has_related {
                     chrome.extend([Focus::Related(true), Focus::Related(false)]);
                 }
-                if anime {
-                    chrome.extend(self.anime.entries());
+                if let Some(kind) = pgc_kind {
+                    chrome.extend(self.anime.entries(kind));
                 }
                 if has_continue {
                     chrome.extend((0..continue_len).map(Focus::Continue));
@@ -2737,7 +2780,7 @@ impl Browser {
             (_, "menu") if desktop && section.is_some() => {
                 Focus::Section(section.map_or(0, |s| s.0))
             }
-            (_, "menu") if channels::controls(&route).is_some() && !desktop => {
+            (_, "menu") if channels::has_picker(&route) && !desktop => {
                 return channels::open(self);
             }
             (Focus::Section(i), "ok") => return self.sections.activate(self, i),
@@ -2749,10 +2792,40 @@ impl Browser {
             (Focus::Card(i), "up") if i < columns && section.is_some() => {
                 Focus::Section(section.map_or(0, |s| s.0))
             }
-            (Focus::Anime(entry), "ok") => return self.anime.open(self, entry),
-            (Focus::Anime(entry), _) => self.anime.step(entry, key, rail_focus),
-            (Focus::Tool(_) | Focus::Filter(_), "down") if anime => self.anime.entries()[0],
-            (Focus::Card(i), "up") if i < columns && anime => Focus::Anime(anime::Entry::Index),
+            (Focus::Anime(entry), "ok") => {
+                if let Some(kind) = pgc_kind {
+                    return self.anime.open(self, kind, entry);
+                }
+                current
+            }
+            (Focus::Anime(entry), _) => {
+                if let Some(kind) = pgc_kind {
+                    self.anime.step(kind, entry, key, rail_focus)
+                } else {
+                    current
+                }
+            }
+            (Focus::Tool(_) | Focus::Filter(_), "down") if pgc_kind.is_some() => {
+                self.anime.entries(pgc_kind.unwrap())[0]
+            }
+            (Focus::Card(i), "up") if i < columns && pgc_kind.is_some() => {
+                Focus::Anime(anime::Entry::Index)
+            }
+            (Focus::LiveFollowing(entry), "ok") => {
+                return self.live_following.activate(self, entry);
+            }
+            (Focus::LiveFollowing(entry), _) => {
+                self.live_following.step(entry, key, rail_focus, n > 0)
+            }
+            (Focus::Tool(_) | Focus::Filter(_), "down") if live_following => {
+                self.live_following.entries()[0]
+            }
+            (Focus::Card(i), "up") if i < columns && live_following => self
+                .live_following
+                .entries()
+                .get(1)
+                .copied()
+                .unwrap_or(Focus::LiveFollowing(live_following::Entry::All)),
             (Focus::Continue(i), "ok" | "toggle") => return self.continue_watching.open(self, i),
             (Focus::Continue(i), "left") if i > 0 => Focus::Continue(i - 1),
             (Focus::Continue(_), "left") => rail_focus,
@@ -2966,7 +3039,10 @@ impl Browser {
         }
         if matches!(
             next,
-            Focus::Related(_) | Focus::Anime(_) | Focus::Continue(_)
+            Focus::Related(_)
+            | Focus::Anime(_)
+            | Focus::LiveFollowing(_)
+            | Focus::Continue(_)
         ) {
             self.list.scroll_to_offset(px(0.), false);
         }
@@ -3173,6 +3249,14 @@ impl Browser {
                     "social-heading",
                 ),
                 Browse::Live(_, name) => (format!("直播  ·  {name}"), "live-heading"),
+                Browse::Channel(Channel::Following(query)) => (
+                    match query.kind {
+                        app_core::pgc_browse::BrowseKind::Anime => "我的追番",
+                        app_core::pgc_browse::BrowseKind::Film => "我的追剧",
+                    }
+                    .to_owned(),
+                    "follows-heading",
+                ),
                 Browse::History(_) if self.history.editing.get() => (
                     (if self.shell.family == UiFamily::Phone {
                         "管理本机历史"
@@ -3376,7 +3460,8 @@ impl Browser {
         .test_id("videos")
         .scrollable(move || {
             !self.covered()
-                && (matches!(header, GridHeader::Anime | GridHeader::Live) || !skeleton.get())
+                && (matches!(header, GridHeader::Anime | GridHeader::Film | GridHeader::Live)
+                    || !skeleton.get())
         })
         .content_padding_y(padding)
         .on_viewable_items_change(move |v: &ViewableItems| {
@@ -3465,7 +3550,9 @@ impl Browser {
                 }),
             )
         } else if header == GridHeader::Anime {
-            items.header(self.anime.header(self))
+            items.header(self.anime.header(self, app_core::pgc_browse::BrowseKind::Anime))
+        } else if header == GridHeader::Film {
+            items.header(self.anime.header(self, app_core::pgc_browse::BrowseKind::Film))
         } else if header == GridHeader::ContinueWatching {
             items.header(self.continue_watching.header(self))
         } else if header == GridHeader::Related {
@@ -3524,14 +3611,14 @@ impl Browser {
         });
         let has_header = matches!(
             header,
-            GridHeader::Anime | GridHeader::ContinueWatching | GridHeader::Live
+            GridHeader::Anime | GridHeader::Film | GridHeader::ContinueWatching | GridHeader::Live
         );
         let empty = when(
             move || self.count.get() == 0 && !skeleton.get(),
             move || {
                 view()
                     .when(
-                        matches!(header, GridHeader::Anime | GridHeader::Live),
+                        matches!(header, GridHeader::Anime | GridHeader::Film | GridHeader::Live),
                         |v| v.h(px(180.)),
                     )
                     .when(header == GridHeader::ContinueWatching, |v| {
@@ -3798,6 +3885,7 @@ enum GridHeader {
     Live,
     Related,
     Anime,
+    Film,
     ContinueWatching,
 }
 
@@ -3914,10 +4002,12 @@ mod tests {
     fn desktop_channels_keep_separate_routes_and_reading_positions() {
         let mut tabs = Tabs::default();
         let home = Browse::Home(Home::Popular);
-        let anime = Browse::Channel(Channel::Schedule {
-            day: 4,
-            label: "周四".into(),
-        });
+        let anime = Browse::Channel(Channel::Following(
+            mobile_client::catalog::channels::FollowQuery {
+                kind: app_core::pgc_browse::BrowseKind::Anime,
+                status: None,
+            },
+        ));
         let film = Browse::Home(Home::Film);
         for (i, route) in [home.clone(), anime.clone(), film.clone()]
             .into_iter()

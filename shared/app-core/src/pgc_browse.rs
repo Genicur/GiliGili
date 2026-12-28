@@ -491,15 +491,6 @@ impl FollowLibrary {
     }
 }
 
-#[derive(serde::Serialize, serde::Deserialize, PartialEq, Eq)]
-pub struct AirDay {
-    pub timestamp: u64,
-    pub date: String,
-    pub weekday: u8,
-    pub today: bool,
-    pub cards: Vec<PgcCard>,
-}
-
 #[derive(Clone, serde::Serialize, serde::Deserialize, Default, PartialEq, Eq)]
 pub struct IndexFilters(pub Vec<IndexGroup>);
 
@@ -755,6 +746,4 @@ pub trait SeasonDirectory {
         cookie: &HeaderValue,
         status: Option<FollowStatus>,
     ) -> Result<FollowPage, RequestError>;
-
-    fn pgc_schedule(&self, cookie: Option<&HeaderValue>) -> Result<Vec<AirDay>, RequestError>;
 }

@@ -158,6 +158,26 @@ impl Browser {
         self.mine_state.refresh.update(|v| *v = v.wrapping_add(1));
     }
 
+    pub(super) fn mine_header(self) -> View {
+        let ctx = self.shell.ui_ctx;
+        view()
+            .test_id("mine-header")
+            .w_full()
+            .flex_none()
+            .bg(tokens::CHROME)
+            .border_b_1()
+            .border_color(tokens::hairline)
+            .pt(move || px(ctx.get().overscan_padding().top))
+            .pl(move || px(self.left_inset()))
+            .pr(move || px(ctx.get().overscan_padding().right))
+            .child(header(
+                self.mine_state.user,
+                self.notices.total,
+                self.shell.secure_storage,
+                move |entry, base, title| self.mine_button(entry, base, title, || false),
+            ))
+    }
+
     pub(super) fn mine(self) -> View {
         let state = self.mine_state;
         state.observe(self);
@@ -165,28 +185,18 @@ impl Browser {
             return self.media_library();
         }
         let shell = self.shell;
-        view()
-            .test_id("mine-page")
-            .w_full()
-            .flex_1()
-            .child(header(
-                state.user,
-                self.notices.total,
-                shell.secure_storage,
-                move |entry, base, title| self.mine_button(entry, base, title, || false),
-            ))
-            .child(
-                scroll()
-                    .test_id("media-library")
-                    .scrollable(move || !self.covered())
-                    .flex_1()
-                    .content_offset(point(px(0.), px(state.offsets.get()[5])))
-                    .on_scroll(move |e: &ScrollEvent| {
-                        state.offsets.with(|v| v[5] = e.offset.y.0.max(0.))
-                    })
-                    .on_scroll_drag_start(move |_: &Point<Points>| shell.note_touch_input())
-                    .child(view().w_full().pb(px(18.)).child(self.library_sections())),
-            )
+        view().test_id("mine-page").w_full().flex_1().child(
+            scroll()
+                .test_id("media-library")
+                .scrollable(move || !self.covered())
+                .flex_1()
+                .content_offset(point(px(0.), px(state.offsets.get()[5])))
+                .on_scroll(move |e: &ScrollEvent| {
+                    state.offsets.with(|v| v[5] = e.offset.y.0.max(0.))
+                })
+                .on_scroll_drag_start(move |_: &Point<Points>| shell.note_touch_input())
+                .child(view().w_full().pb(px(18.)).child(self.library_sections())),
+        )
     }
 
     fn shows_later(self) -> bool {

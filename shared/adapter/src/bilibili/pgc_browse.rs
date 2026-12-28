@@ -1,21 +1,18 @@
 use app_core::{
     list::HistoryPosition,
     pgc_browse::{
-        AirDay, BrowseKind, CardPage, FilmCategory, FollowPage, FollowPosition, FollowedSeason,
+        BrowseKind, CardPage, FilmCategory, FollowPage, FollowPosition, FollowedSeason,
         IndexCategory, IndexField, IndexFilters, IndexGroup, IndexOption, PgcCard, PgcWatchPage,
         SeasonDirectory,
     },
 };
 use std::{
-    collections::BTreeMap,
     num::{NonZeroU32, NonZeroU64},
     time::Duration,
 };
 
-use crate::bilibili::network::ResponseRead;
-
 use super::{
-    Api, Flag, RequestError, SITE, api_error, http_error,
+    Api, Flag, RequestError, SITE,
     pgc::{FollowStatus, SeasonLink},
     image_url,
 };
@@ -45,28 +42,6 @@ impl Api {
             has_next: response.has_next == Some(1) && !items.is_empty(),
             cards: items.into_iter().filter_map(IndexItem::into_card).collect(),
         })
-    }
-
-    fn pgc_timeline(
-        &self,
-        timeline: Timeline,
-        cookie: Option<&HeaderValue>,
-    ) -> Result<Vec<TimelineDay>, RequestError> {
-        let response: TimelineResponse = self
-            .envelope_request(
-                "/pgc/web/timeline",
-                SITE,
-                [("types", timeline.code()), ("before", "6"), ("after", "6")],
-                cookie,
-            )
-            .call()
-            .map_err(http_error)?
-            .read_json()
-            .map_err(http_error)?;
-        if response.code != 0 {
-            return Err(api_error(response.code, response.message));
-        }
-        Ok(response.result.unwrap_or_default())
     }
 }
 
@@ -182,32 +157,6 @@ impl SeasonDirectory for Api {
         cookie: &HeaderValue,
     ) -> Result<PgcWatchPage, RequestError> {
         self.season_watch_history(after, cookie)
-    }
-
-    fn pgc_schedule(&self, cookie: Option<&HeaderValue>) -> Result<Vec<AirDay>, RequestError> {
-        let mut days = BTreeMap::new();
-        for timeline in [Timeline::Anime, Timeline::ChineseAnimation] {
-            for day in self.pgc_timeline(timeline, cookie)? {
-                let entry = days.entry(day.date_ts).or_insert_with(|| AirDay {
-                    timestamp: day.date_ts,
-                    date: day.date,
-                    weekday: day.day_of_week,
-                    today: day.is_today == 1,
-                    cards: Vec::new(),
-                });
-                entry.cards.extend(
-                    day.episodes
-                        .unwrap_or_default()
-                        .into_iter()
-                        .filter_map(AirEpisode::into_card),
-                );
-            }
-        }
-        for day in days.values_mut() {
-            day.cards
-                .sort_by(|left, right| left.details.first().cmp(&right.details.first()));
-        }
-        Ok(days.into_values().collect())
     }
 }
 
@@ -459,72 +408,6 @@ fn follow_position(text: &str) -> Option<FollowPosition> {
     Some(FollowPosition { episode, elapsed })
 }
 
-#[derive(Clone, Copy)]
-enum Timeline {
-    Anime,
-    ChineseAnimation,
-}
-
-impl Timeline {
-    fn code(self) -> &'static str {
-        match self {
-            Self::Anime => "1",
-            Self::ChineseAnimation => "4",
-        }
-    }
-}
-
-#[derive(Deserialize)]
-struct TimelineResponse {
-    code: i32,
-    message: Option<String>,
-    result: Option<Vec<TimelineDay>>,
-}
-
-#[derive(Deserialize)]
-struct TimelineDay {
-    date: String,
-    date_ts: u64,
-    day_of_week: u8,
-    is_today: u8,
-    episodes: Option<Vec<AirEpisode>>,
-}
-
-#[derive(Deserialize)]
-struct AirEpisode {
-    season_id: Option<u64>,
-    episode_id: Option<u64>,
-    published: Option<u8>,
-    title: String,
-    cover: Option<String>,
-    pub_index: Option<String>,
-    pub_time: Option<String>,
-    delay: Option<u8>,
-    delay_reason: Option<String>,
-}
-
-impl AirEpisode {
-    fn into_card(self) -> Option<PgcCard> {
-        let season_id = self.season_id.and_then(NonZeroU64::new);
-        let episode = self
-            .episode_id
-            .and_then(NonZeroU64::new)
-            .filter(|_| self.published != Some(0));
-        let target = match episode {
-            Some(episode) => SeasonLink::Episode(episode),
-            None => SeasonLink::Season(season_id?),
-        };
-        Some(PgcCard {
-            target,
-            season_id,
-            title: self.title,
-            cover: self.cover.as_deref().and_then(image_url).map(Into::into),
-            badge: (self.delay == Some(1)).then(|| "延期".into()),
-            details: details([self.pub_time, self.pub_index, self.delay_reason]),
-        })
-    }
-}
-
 fn details<const N: usize>(fields: [Option<String>; N]) -> Vec<String> {
     let mut details = Vec::new();
     for value in fields.into_iter().filter_map(nonempty) {
@@ -542,17 +425,6 @@ fn nonempty(value: Option<String>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn scheduled_episode_keeps_its_season_for_follow_badges() {
-        let episode: AirEpisode = serde_json::from_value(serde_json::json!({
-            "season_id": 23, "episode_id": 42, "title": "追番测试", "published": 1,
-        }))
-        .unwrap();
-        let card = episode.into_card().unwrap();
-        assert_eq!(card.season_id, NonZeroU64::new(23));
-        assert_eq!(card.target, SeasonLink::Episode(NonZeroU64::new(42).unwrap()));
-    }
 
     #[test]
     fn followed_season_distinguishes_unwatched_updates_from_caught_up_and_ended_seasons() {

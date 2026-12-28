@@ -9,7 +9,7 @@ use crate::{
     feed::{Page as FeedPage, RankCategory, WeeklyIssue},
     live_browse::LiveArea,
     pgc_browse::{
-        AirDay, BrowseKind, CardPage, FilmCategory, FollowLibrary, IndexCategory, IndexFilters,
+        BrowseKind, CardPage, FilmCategory, FollowLibrary, IndexCategory, IndexFilters,
         IndexPageSnapshot,
     },
     space::account::ProfileSummary,
@@ -283,7 +283,6 @@ pub const fn featured(kind: BrowseKind) -> Snapshot<CardPage> {
     )
 }
 
-pub const SCHEDULE: Snapshot<Vec<AirDay>> = Snapshot::public("anime-schedule", 1, DIRECTORY);
 pub const LIVE_AREAS: Snapshot<Vec<LiveArea>> =
     Snapshot::public("live-areas", 1, SnapshotPolicy::new(Duration::from_hours(6), WEEK));
 
@@ -531,7 +530,6 @@ mod tests {
         check(featured(BrowseKind::Film), uid, other);
         check(index_filters(IndexCategory::Anime), uid, other);
         check(index_page(IndexCategory::Anime), uid, other);
-        check(SCHEDULE, uid, other);
         check(LIVE_AREAS, uid, other);
         assert_eq!(
             account_profile(uid).for_reader(Some(other)).scope,

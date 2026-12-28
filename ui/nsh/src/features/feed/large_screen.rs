@@ -19,8 +19,14 @@ impl Browser {
             if ctx.get().is_tv() && route.get() == Browse::Home(Home::Recommended) {
                 return GridHeader::ContinueWatching;
             }
-            if ctx.get().is_tablet() && route.get() == Browse::Home(Home::Anime) {
+            if route.get() == Browse::Home(Home::Anime) {
                 return GridHeader::Anime;
+            }
+            if route.get() == Browse::Home(Home::Film) {
+                return GridHeader::Film;
+            }
+            if matches!(route.get(), Browse::Live(mobile_client::live::Browse::Hot, _)) {
+                return GridHeader::Live;
             }
             self.revision.get();
             if self.count.get() > 0 && self.rows.with(|rows| rows.related.is_some()) {
@@ -173,6 +179,8 @@ impl Browser {
             let page = route.get();
             let library = self.mine_primary(&page).is_some() && !self.history.editing.get();
             untracked(|| match page {
+                Browse::Live(mobile_client::live::Browse::Following, _)
+                | Browse::Channel(Channel::Following(_)) => self.page_title().into_element(),
                 Browse::Live(..) => channels::large_toolbar(self).into_element(),
                 _ if page.tab().and_then(Primary::channel).is_some() => {
                     channels::large_toolbar(self).into_element()

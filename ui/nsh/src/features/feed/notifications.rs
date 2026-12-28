@@ -1458,7 +1458,7 @@ fn inline_runs(
     }
     runs.into_iter()
         .map(|run| match run {
-            Run::Text(s) | Run::Link(s, _) => RichRun::Plain(s),
+            Run::Text(s) | Run::Link { label: s, .. } => RichRun::Plain(s),
             Run::Emote {
                 source,
                 label,

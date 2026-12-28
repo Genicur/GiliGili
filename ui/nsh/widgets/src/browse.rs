@@ -235,87 +235,101 @@ pub fn grid<K: std::hash::Hash>(
         .key_at(key)
 }
 
+pub fn quick_entries<const N: usize>(
+    ctx: Memo<impl ControlContext>,
+    container_id: &str,
+    items: [(&'static str, &'static str, &'static str); N],
+    focused: impl Fn(usize) -> bool + Copy + 'static,
+    press: impl Fn(usize) + Copy + 'static,
+) -> View {
+    use crate::{controls::selection, focus::shows_focus};
+    view()
+        .test_id(container_id)
+        .w_full()
+        .flex_row()
+        .gap(px(6.))
+        .pb(px(6.))
+        .children(items.into_iter().enumerate().map(move |(i, (id, title, glyph))| {
+            let focused = move || focused(i);
+
+            let surface = view()
+                .w_full()
+                .h(px(36.))
+                .rounded(px(tokens::radius::SM))
+                .flex_row()
+                .items_center()
+                .justify_center()
+                .gap(px(4.))
+                .child(icon(glyph, 16., || tokens::INK.rgba()))
+                .child(
+                    text(title)
+                        .number_of_lines(1)
+                        .text_color(tokens::INK)
+                        .text_size(move || {
+                            px(if ctx.get().controls().safe_width < 350. {
+                                12.
+                            } else {
+                                13.
+                            })
+                        }),
+                );
+            view()
+                .test_id(id)
+                .flex_1()
+                .min_w_0()
+                .h(px(44.))
+                .justify_center()
+                .role(AccessibilityRole::Button)
+                .label(title)
+                .accessibility_state(move || selection(shows_focus(ctx.get(), focused())))
+                .on_press(move || {
+                    press(i);
+                })
+                .child(
+                    focus_chrome(surface, ctx, focused, || false, tokens::radius::SM)
+                        .border(move || {
+                            px(if shows_focus(ctx.get(), focused()) {
+                                crate::focus::focus_border_width(ctx.get())
+                            } else {
+                                1. / pixel_ratio().max(1.)
+                            })
+                        })
+                        .border_color(move || {
+                            if shows_focus(ctx.get(), focused()) {
+                                tokens::FOCUS_RING.rgba()
+                            } else {
+                                tokens::BORDER.rgba()
+                            }
+                        })
+                        .bg(move || {
+                            if shows_focus(ctx.get(), focused()) {
+                                tokens::FOCUS_SURFACE.rgba()
+                            } else {
+                                tokens::SURFACE.rgba()
+                            }
+                        })
+                        .pointer_events(PointerEvents::None),
+                )
+        }))
+}
+
 pub fn popular(
     ctx: Memo<impl ControlContext>,
     titles: [&'static str; 3],
     focused: impl Fn(usize) -> bool + Copy + 'static,
     press: impl Fn(usize) + Copy + 'static,
 ) -> View {
-    use crate::{controls::selection, focus::shows_focus};
-    view()
-        .test_id("popular-entries")
-        .w_full()
-        .flex_row()
-        .gap(px(6.))
-        .pb(px(6.))
-        .children(
-            titles
-                .into_iter()
-                .zip([icons::TROPHY, icons::CALENDAR, icons::FLAME])
-                .enumerate()
-                .map(move |(i, (title, glyph))| {
-                    let focused = move || focused(i);
-
-                    let surface = view()
-                        .w_full()
-                        .h(px(36.))
-                        .rounded(px(tokens::radius::SM))
-                        .flex_row()
-                        .items_center()
-                        .justify_center()
-                        .gap(px(4.))
-                        .child(icon(glyph, 16., || tokens::INK.rgba()))
-                        .child(
-                            text(title)
-                                .number_of_lines(1)
-                                .text_color(tokens::INK)
-                                .text_size(move || {
-                                    px(if ctx.get().controls().safe_width < 350. {
-                                        12.
-                                    } else {
-                                        13.
-                                    })
-                                }),
-                        );
-                    view()
-                        .test_id(&format!("popular-entry-{i}"))
-                        .flex_1()
-                        .min_w_0()
-                        .h(px(44.))
-                        .justify_center()
-                        .role(AccessibilityRole::Button)
-                        .label(title)
-                        .accessibility_state(move || selection(shows_focus(ctx.get(), focused())))
-                        .on_press(move || {
-                            press(i);
-                        })
-                        .child(
-                            focus_chrome(surface, ctx, focused, || false, tokens::radius::SM)
-                                .border(move || {
-                                    px(if shows_focus(ctx.get(), focused()) {
-                                        crate::focus::focus_border_width(ctx.get())
-                                    } else {
-                                        1. / pixel_ratio().max(1.)
-                                    })
-                                })
-                                .border_color(move || {
-                                    if shows_focus(ctx.get(), focused()) {
-                                        tokens::FOCUS_RING.rgba()
-                                    } else {
-                                        tokens::BORDER.rgba()
-                                    }
-                                })
-                                .bg(move || {
-                                    if shows_focus(ctx.get(), focused()) {
-                                        tokens::FOCUS_SURFACE.rgba()
-                                    } else {
-                                        tokens::SURFACE.rgba()
-                                    }
-                                })
-                                .pointer_events(PointerEvents::None),
-                        )
-                }),
-        )
+    quick_entries(
+        ctx,
+        "popular-entries",
+        [
+            ("popular-entry-0", titles[0], icons::TROPHY),
+            ("popular-entry-1", titles[1], icons::CALENDAR),
+            ("popular-entry-2", titles[2], icons::FLAME),
+        ],
+        focused,
+        press,
+    )
 }
 
 pub fn subareas<'a, K: Copy + 'a>(

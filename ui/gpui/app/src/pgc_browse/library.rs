@@ -1230,6 +1230,7 @@ impl MainView {
     pub(super) fn continue_following(
         &self,
         page: &Rc<crate::PageState>,
+        kind: BrowseKind,
         grid: CardGrid,
         palette: Palette,
         window: &Window,
@@ -1240,16 +1241,20 @@ impl MainView {
             .read(cx)
             .snapshot()
             .is_ok_and(|saved| saved.selected(Purpose::Main) != Identity::Guest);
-        let state = self.pgc_library.anime.continue_watching(logged_in);
+        let state = self.pgc_library.list(kind).continue_watching(logged_in);
         let count = match &state {
             ContinueWatching::Ready(recent) => recent.len(),
             ContinueWatching::Loading(count) => *count,
             ContinueWatching::Hidden => return None,
         };
-        let style = PgcCardStyle::new(BrowseKind::Anime, grid, self.settings.scale(), window);
+        let style = PgcCardStyle::new(kind, grid, self.settings.scale(), window);
         let scale = style.scale;
         let CardGrid { width, gap, columns } = grid;
         let pane_width = width * f32::from(columns) + gap * f32::from(columns - 1);
+        let heading = match kind {
+            BrowseKind::Anime => "继续追番",
+            BrowseKind::Film => "继续追剧",
+        };
         let section = div()
             .flex()
             .flex_col()
@@ -1257,10 +1262,11 @@ impl MainView {
             .pb_3()
             .border_b_1()
             .border_color(palette.panel_border().opacity(0.65))
-            .child(Self::anime_section_header(
+            .child(Self::pgc_section_header(
                 page,
+                kind,
                 "continue-following-all",
-                "继续追番",
+                heading,
                 "全部",
                 CardList::Follows,
                 palette,
@@ -1557,8 +1563,8 @@ mod tests {
     use app_core::{
         list::HistoryPosition,
         pgc_browse::{
-            AirDay, CardPage, FollowPage, FollowPosition, IndexCategory, IndexFilters, PgcCard,
-            PgcWatch, PgcWatchPage, SeasonDirectory,
+            CardPage, FollowPage, FollowPosition, IndexCategory, IndexFilters, PgcCard, PgcWatch,
+            PgcWatchPage, SeasonDirectory,
         },
     };
     use chrono::{DateTime, Utc};
@@ -1612,10 +1618,6 @@ mod tests {
             _: &HeaderValue,
             _: Option<FollowStatus>,
         ) -> Result<FollowPage, RequestError> {
-            unreachable!()
-        }
-
-        fn pgc_schedule(&self, _: Option<&HeaderValue>) -> Result<Vec<AirDay>, RequestError> {
             unreachable!()
         }
     }

@@ -145,10 +145,9 @@ fn tablet_workspace_keeps_grouped_navigation_in_narrow_windows() -> Result<(), S
     ui.wait_for("id:live-open")?;
     assert_eq!(anchors(ui.screen()), home);
     assert!(selected(ui.screen(), "id:channel-option-0"));
+    assert!(ui.screen().id("id:channel-option-2").is_err());
     ui.press("id:channel-option-1")?;
     wait_selected(&mut ui, "id:channel-option-1")?;
-    ui.press("id:channel-option-2")?;
-    wait_selected(&mut ui, "id:channel-option-2")?;
     ui.press("id:rail-live")?;
     assert!(!ui.shows("直播分区"));
     ui.press("id:live-open")?;
@@ -156,8 +155,6 @@ fn tablet_workspace_keeps_grouped_navigation_in_narrow_windows() -> Result<(), S
     ui.press("id:search-submit")?;
     ui.wait_for("text:请输入有效的直播间号或直播链接")?;
     key(&mut ui, "back")?;
-    ui.press("id:workspace-back")?;
-    assert!(selected(ui.screen(), "id:channel-option-1"));
     ui.press("id:workspace-back")?;
     assert!(selected(ui.screen(), "id:channel-option-0"));
     ui.press("id:workspace-back")?;

@@ -12,71 +12,53 @@ fn phone_portrait_and_shortwide_browse_bangumi_and_film_follows_by_status() -> R
     })?;
     expect(&mut ui, "id:home-tab-5")?;
 
-    for (tab, follow_label, index_label, sign_in_prompt, last_index) in [
+    for (tab, entry_id, follow_label, index_label, sign_in_prompt) in [
         (
             "id:home-tab-5",
+            "id:anime-follows",
             "我的追番",
             "番剧索引",
             "登录后查看我的追番",
-            2,
         ),
         (
             "id:home-tab-6",
+            "id:film-follows",
             "我的追剧",
             "影视索引",
             "登录后查看我的追剧",
-            1,
         ),
     ] {
         ui.long_press(tab)?;
         ui.wait_for(&format!("text:{index_label}"))?;
         ui.back()?;
         assert!(!ui.screen().accessibility_state(tab)?.selected);
-        ui.press(tab)?;
-        ui.wait_for("id:channel-bar")?;
-        ui.wait_for("id:channel-option-1")?;
-        assert!(ui.shows("精选") && ui.shows(follow_label) && !ui.shows(index_label));
-        assert!(
-            ui.screen()
-                .id(&format!("id:channel-option-{}", last_index + 1))
-                .is_err()
-        );
-        assert!(
-            ui.screen()
-                .accessibility_state("id:channel-option-0")?
-                .selected
-        );
-        assert!(ui.screen().id("id:follow-status-bar").is_err());
 
-        for i in 0..=last_index {
-            let id = format!("id:channel-option-{i}");
-            let cell = ui.screen().layout(&id)?.ok_or(id)?;
-            assert!(!cell.hidden);
-        }
+        ui.press(tab)?;
+        ui.wait_for(entry_id)?;
+        assert!(ui.screen().id("id:channel-bar").is_err());
+        assert!(ui.screen().id("id:follow-status-bar").is_err());
+        assert!(ui.screen().id("id:anime-schedule").is_err());
+        assert!(ui.shows(follow_label) && !ui.shows(index_label) && !ui.shows("时间表"));
 
         ui.set_viewport(Size {
             width: px(390.),
             height: px(844.),
         })?;
-        ui.wait_for("id:channel-option-1")?;
-        for i in 0..=last_index {
-            let id = format!("id:channel-option-{i}");
-            let cell = ui.screen().layout(&id)?.ok_or(id)?;
-            assert!(!cell.hidden && !cell.clipped);
-        }
+        ui.wait_for(entry_id)?;
+        let cell = ui.screen().layout(entry_id)?.ok_or(entry_id)?;
+        assert!(!cell.hidden && !cell.clipped);
         ui.set_viewport(Size {
             width: px(320.),
             height: px(740.),
         })?;
-        ui.wait_for("id:channel-option-1")?;
+        ui.wait_for(entry_id)?;
 
-        ui.press("id:channel-option-1")?;
+        ui.press(entry_id)?;
+        ui.wait_for("id:chart-title")?;
         ui.wait_for("id:follow-status-bar")?;
-        assert!(
-            ui.screen()
-                .accessibility_state("id:channel-option-1")?
-                .selected
-        );
+        assert!(ui.shows(follow_label));
+        assert!(ui.screen().id("id:channel-bar").is_err());
+        assert!(ui.screen().id(tab).is_err());
         for (i, label) in ["全部", "想看", "在看", "已看"].into_iter().enumerate() {
             let id = format!("id:follow-{i}");
             ui.wait_for(&id)?;
@@ -104,14 +86,7 @@ fn phone_portrait_and_shortwide_browse_bangumi_and_film_follows_by_status() -> R
             height: px(390.),
         })?;
         ui.wait_for("id:follow-status-bar")?;
-        let channel_h = ui
-            .screen()
-            .layout("id:channel-bar")?
-            .unwrap()
-            .bounds
-            .size
-            .height
-            .0;
+        assert!(ui.screen().id("id:channel-bar").is_err());
         let status_h = ui
             .screen()
             .layout("id:follow-status-bar")?
@@ -120,18 +95,13 @@ fn phone_portrait_and_shortwide_browse_bangumi_and_film_follows_by_status() -> R
             .size
             .height
             .0;
-        assert!((channel_h - 44.).abs() < 2.);
         assert!((status_h - 38.).abs() < 2.);
         assert!(ui.screen().accessibility_state("id:follow-3")?.selected);
         assert!(ui.shows(sign_in_prompt));
 
         ui.back()?;
-        ui.wait_for("id:channel-option-0")?;
-        assert!(
-            ui.screen()
-                .accessibility_state("id:channel-option-0")?
-                .selected
-        );
+        ui.wait_for(tab)?;
+        assert!(ui.screen().accessibility_state(tab)?.selected);
         assert!(ui.screen().id("id:follow-status-bar").is_err());
 
         ui.set_viewport(Size {

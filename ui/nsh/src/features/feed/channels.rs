@@ -8,25 +8,20 @@ use ui_model::navigation::{FilmTab, LiveTab, PgcMode};
 use app_core::{
     feed::RankCategory,
     pgc::FollowStatus,
-    pgc_browse::{BrowseKind, FilmCategory, IndexCategory, IndexFilters},
+    pgc_browse::{FilmCategory, IndexCategory, IndexFilters},
 };
 use mobile_client::{
-    catalog::channels::{self as directory, BroadcastDay, FollowQuery, Year},
+    catalog::channels::{self as directory, Year},
     series,
 };
 
 use super::*;
-use crate::{
-    kit::controls::{SegmentedControl, SegmentedItem},
-    picker::{Choice, Picker},
-    tokens,
-};
+use crate::picker::{Choice, Picker};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Directory {
     Ranks,
     Weeks,
-    Calendar,
 }
 
 pub(super) fn rank_queue(route: &Browse) -> bool {
@@ -36,38 +31,33 @@ pub(super) fn rank_queue(route: &Browse) -> bool {
 pub(super) fn controls(route: &Browse) -> Option<(usize, usize)> {
     match route.tab()? {
         Home::Ranking | Home::Weekly => Some((0, usize::from(!route.portrait()))),
-        Home::Anime => Some((
-            match route {
-                Browse::Channel(Channel::Following(_)) => 1,
-                Browse::Channel(Channel::Today | Channel::Schedule { .. }) => 2,
-                Browse::Channel(Channel::Index(..)) => 3,
-                _ => 0,
-            },
-            3,
-        )),
-        Home::Film => Some((
-            match route {
-                Browse::Channel(Channel::Following(_)) => 1,
-                Browse::Channel(Channel::Index(..)) => 2,
-                _ => 0,
-            },
-            2,
-        )),
+        Home::Anime | Home::Film => match route {
+            Browse::Channel(Channel::Following(_)) => None,
+            Browse::Channel(Channel::Index(..)) => Some((1, 1)),
+            _ => Some((0, 1)),
+        },
         _ => None,
     }
+}
+
+pub(super) fn has_picker(route: &Browse) -> bool {
+    matches!(
+        route,
+        Browse::Home(Home::Ranking | Home::Weekly)
+            | Browse::Channel(Channel::Rank(_) | Channel::Weekly(_))
+    )
 }
 
 pub(super) fn focus_range(b: Browser, route: &Browse) -> Option<(usize, usize)> {
     if let Browse::Live(section, _) = route {
         return (b.shell.family == UiFamily::LargeScreen)
-            .then(|| (section.tab() as usize, LiveTab::TABS.len() - 1));
+            .then(|| Some((section.tab().tab_index()?, LiveTab::TABS.len() - 1)))
+            .flatten();
     }
     let (active, last) = controls(route)?;
     match (b.shell.family, route.tab()) {
         (UiFamily::LargeScreen, Some(Home::Ranking | Home::Weekly)) => None,
-        (UiFamily::Phone, Some(Home::Anime | Home::Film)) => {
-            Some((if active == last { 0 } else { active }, last - 1))
-        }
+        (UiFamily::Phone, Some(Home::Anime | Home::Film)) => None,
         _ => Some((active, last)),
     }
 }
@@ -99,15 +89,6 @@ pub(super) fn activate(b: Browser, tab: Home, index: usize) {
 fn channel_route(tab: Home, index: usize) -> Browse {
     let channel = match (tab, index) {
         (_, 0) => return Browse::Home(tab),
-        (_, 1) => Channel::Following(FollowQuery {
-            kind: if tab == Home::Anime {
-                BrowseKind::Anime
-            } else {
-                BrowseKind::Film
-            },
-            status: None,
-        }),
-        (Home::Anime, 2) => Channel::Today,
         (Home::Anime, _) => Channel::Index(IndexCategory::Anime, Arc::default()),
         _ => Channel::Index(IndexCategory::Film(FilmCategory::Movie), Arc::default()),
     };
@@ -142,33 +123,6 @@ fn select(b: Browser, tab: Home, index: usize) {
             }
             return;
         }
-        (Home::Anime | Home::Film, 1) => {
-            let kind = if tab == Home::Anime {
-                BrowseKind::Anime
-            } else {
-                BrowseKind::Film
-            };
-            if matches!(
-                b.route.get_untracked(),
-                Browse::Channel(Channel::Following(query)) if query.kind == kind
-            ) {
-                return;
-            }
-            let previous = b.previous.with(|stack| {
-                stack
-                    .iter()
-                    .find(|page| {
-                        matches!(
-                            page.grid.route,
-                            Browse::Channel(Channel::Following(query)) if query.kind == kind
-                        )
-                    })
-                    .map(|page| page.grid.route.clone())
-            });
-            b.go(previous.unwrap_or_else(|| channel_route(tab, 1)));
-            return;
-        }
-        (Home::Anime, 2) => Directory::Calendar,
         (Home::Anime | Home::Film, _) => return open_index(b, Tab::Feed(tab)),
         _ => return,
     };
@@ -206,51 +160,6 @@ pub(super) fn open(b: Browser) {
     }
 }
 
-fn label_for(route: &Browse, i: usize) -> String {
-    match route {
-        Browse::Channel(Channel::Schedule { label, .. }) if i == 2 => label.clone(),
-        _ => match (route.tab(), i) {
-            (Some(Home::Anime | Home::Film), 0) => "精选",
-            (Some(Home::Anime), 1) => "我的追番",
-            (Some(Home::Film), 1) => "我的追剧",
-            (Some(Home::Anime), 2) => "时间表",
-            _ => "推荐",
-        }
-        .to_owned(),
-    }
-}
-
-pub(super) fn bar(b: Browser) -> View {
-    let ctx = b.shell.ui_ctx;
-    let row = view()
-        .flex_row()
-        .flex_none()
-        .items_center()
-        .test_id("channel-bar")
-        .h(move || {
-            let p = ctx.get();
-            px(if p.is_phone() && !b.geometry.get().bottom {
-                44.
-            } else {
-                48.
-            })
-        })
-        .bg(tokens::CHROME)
-        .border_b_1()
-        .border_color(tokens::hairline)
-        .pl(move || {
-            px(b.left_inset()
-                + if b.geometry.get().bottom {
-                    tokens::space::SM
-                } else {
-                    tokens::space::MD
-                })
-        })
-        .pr(move || px(ctx.get().overscan_padding().right + tokens::space::MD))
-        .gap(px(tokens::space::XS));
-    filters(b, row)
-}
-
 pub(super) fn large_swipe(b: Browser, swipe: Swipe) -> bool {
     let route = b.route.get_untracked();
     if !matches!(route.tab(), Some(Home::Anime | Home::Film)) && !matches!(route, Browse::Live(..))
@@ -281,7 +190,7 @@ pub(super) fn live_route(b: Browser, tab: LiveTab) -> Browse {
         LiveTab::Hot => LiveSection::Hot,
         LiveTab::Following => LiveSection::Following,
     };
-    Browse::Live(section, LiveTab::TABS[tab as usize].1.into())
+    Browse::Live(section, tab.label().into())
 }
 
 pub(super) fn select_tab(b: Browser, index: usize) {
@@ -332,77 +241,10 @@ pub(super) fn large_toolbar(b: Browser) -> View {
     )
 }
 
-fn filters(b: Browser, row: View) -> View {
-    let ctx = b.shell.ui_ctx;
-    let body = dynamic(move || {
-        let route = b.route.get();
-        let (Some(tab), Some((active, last))) = (route.tab(), controls(&route)) else {
-            return view().flex_1().min_w_0();
-        };
-        let control = if matches!(tab, Home::Anime | Home::Film) {
-            let selected = (active < last).then_some(active);
-            let items = (0..last)
-                .map(|i| {
-                    SegmentedItem::new(label_for(&route, i))
-                        .with_test_id(format!("channel-option-{i}"))
-                })
-                .collect();
-            let narrow = ctx.get().safe_width() < 340.;
-            let expand = !narrow && ctx.get().is_phone() && b.geometry.get().bottom;
-            let segmented = SegmentedControl::new()
-                .compact(true)
-                .equal_width(expand)
-                .full_width(expand)
-                .view(
-                    ctx,
-                    items,
-                    move || selected,
-                    move |i| b.focused(Focus::Filter(i)),
-                    || true,
-                    move |i| {
-                        b.shell.note_touch_input();
-                        activate(b, tab, i);
-                    },
-                );
-            if expand {
-                return view()
-                    .flex_1()
-                    .min_w_0()
-                    .flex_row()
-                    .items_center()
-                    .child(segmented.max_w(px(440.)));
-            }
-            segmented
-        } else {
-            crate::kit::controls::pill_button(
-                ctx,
-                Some(FILTER),
-                label_for(&route, 0),
-                move || b.focused(Focus::Filter(0)),
-                move || active == 0,
-                move || {
-                    b.shell.note_touch_input();
-                    activate(b, tab, 0);
-                },
-            )
-            .flex_none()
-            .px(px(tokens::space::SM))
-            .test_id("channel-option-0")
-        };
-        let strip = view().flex_row().items_center().child(control);
-        view()
-            .flex_1()
-            .min_w_0()
-            .child(scroll().horizontal().scrollbar(false).w_full().child(strip))
-    });
-    row.child(body)
-}
-
 #[derive(Clone)]
 enum Action {
     Visit(Browse),
     Year(usize),
-    Day(usize),
 }
 
 type Entry = (Choice, Action);
@@ -417,7 +259,6 @@ struct Panel {
     ready: Signal<bool>,
     parent: Stored<Option<usize>>,
     entries: Stored<Vec<Action>>,
-    days: Stored<Vec<BroadcastDay>>,
     years: Stored<Vec<Year>>,
 }
 
@@ -431,7 +272,6 @@ pub(super) fn page(b: Browser, directory: Directory) -> View {
         ready: signal(false),
         parent: stored(None),
         entries: stored(vec![]),
-        days: stored(vec![]),
         years: stored(vec![]),
     };
     p.fetch(directory);
@@ -482,19 +322,6 @@ impl Panel {
                         self.root(None);
                     }
                     Ok(_) => self.error.set(Some("暂无往期节目".into())),
-                    Err(e) => self.error.set(Some(describe(&e))),
-                },
-            ),
-            Directory::Calendar => shell.load(
-                self.request,
-                Priority::Interactive,
-                directory::schedule,
-                move |result| match result {
-                    Ok(days) if !days.is_empty() => {
-                        self.days.replace(days);
-                        self.root(None);
-                    }
-                    Ok(_) => self.error.set(Some("暂无更新安排".into())),
                     Err(e) => self.error.set(Some(describe(&e))),
                 },
             ),
@@ -565,29 +392,6 @@ impl Panel {
                 });
                 self.show("每周必看", rows, None, focus);
             }
-            Directory::Calendar => {
-                let active = if let Browse::Channel(Channel::Schedule { day, .. }) = route {
-                    Some(day)
-                } else {
-                    None
-                };
-                let rows = self.days.with(|days| {
-                    days.iter()
-                        .enumerate()
-                        .map(|(i, day)| {
-                            (
-                                Choice::new(
-                                    day.label.clone(),
-                                    format!("{} 部更新", day.page.items.len()),
-                                    active.map_or(day.today, |d| d == day.day),
-                                ),
-                                Action::Day(i),
-                            )
-                        })
-                        .collect()
-                });
-                self.show("番剧更新表", rows, None, focus);
-            }
         }
     }
 
@@ -614,16 +418,6 @@ impl Panel {
         };
         match action {
             Action::Visit(route) => self.visit(route, None),
-            Action::Day(index) => {
-                let day = self.days.with(|days| days.remove(index));
-                self.visit(
-                    Browse::Channel(Channel::Schedule {
-                        day: day.day,
-                        label: day.label,
-                    }),
-                    Some(day.page),
-                );
-            }
             Action::Year(index) => {
                 let active = match self.browser.route.get_untracked() {
                     Browse::Channel(Channel::Weekly(issue)) => Some(issue.number),

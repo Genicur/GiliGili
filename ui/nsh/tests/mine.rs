@@ -114,6 +114,53 @@ fn mine_fits_a_narrow_window_and_uses_touch_navigation() -> Result<(), String> {
     expect(&mut ui, "id:downloads-search")?;
     ui.back()?;
     expect(&mut ui, "id:mine-history")?;
+    expect(&mut ui, "id:mine-header")?;
+    ui.set_viewport(Size {
+        width: px(390.),
+        height: px(800.),
+    })?;
+    ui.set_environment("phone safe area", |env| {
+        env.safe_area.top = px(24.);
+        env.safe_area.left = px(8.);
+        env.safe_area.right = px(12.);
+    })?;
+    let rect = |ui: &nsh_testing::Headless, id: &str| {
+        ui.screen()
+            .layout(id)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("missing {id}"))
+            .map(|layout| layout.bounds)
+    };
+    let header = rect(&ui, "id:mine-header")?;
+    let account = rect(&ui, "id:mine-account")?;
+    let settings = rect(&ui, "id:mine-settings")?;
+    let page = rect(&ui, "id:mine-page")?;
+    assert_eq!(header.origin.x, px(0.));
+    assert_eq!(header.origin.y, px(0.));
+    assert_eq!(header.size.width, px(390.));
+    assert_eq!(header.size.height, px(85.));
+    assert!(account.origin.y.0 >= 24. && account.origin.x.0 >= 8.);
+    assert!(settings.origin.x.0 + settings.size.width.0 <= 378.);
+    assert_eq!(page.origin.y, header.origin.y + header.size.height);
+
+    ui.set_environment("landscape safe area", |env| {
+        env.safe_area.top = px(24.);
+        env.safe_area.left = px(40.);
+        env.safe_area.right = px(16.);
+    })?;
+    ui.set_viewport(Size {
+        width: px(800.),
+        height: px(360.),
+    })?;
+    let rail = rect(&ui, "id:side-rail")?;
+    let header = rect(&ui, "id:mine-header")?;
+    let account = rect(&ui, "id:mine-account")?;
+    let settings = rect(&ui, "id:mine-settings")?;
+    assert_eq!(header.origin.y, px(0.));
+    assert_eq!(header.origin.x, rail.origin.x + rail.size.width);
+    assert_eq!(header.origin.x + header.size.width, px(800.));
+    assert!(account.origin.y.0 >= 24.);
+    assert!(settings.origin.x.0 + settings.size.width.0 <= 784.);
     Ok(())
 }
 

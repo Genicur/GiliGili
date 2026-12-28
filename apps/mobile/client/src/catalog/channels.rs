@@ -18,8 +18,6 @@ pub enum Channel {
     Following(FollowQuery),
     Rank(RankCategory),
     Weekly(WeeklyIssue),
-    Today,
-    Schedule { day: u64, label: String },
     Index(IndexCategory, Arc<IndexFilters>),
 }
 
@@ -32,9 +30,7 @@ impl Channel {
             },
             Self::Rank(_) => Home::Ranking,
             Self::Weekly(_) => Home::Weekly,
-            Self::Today | Self::Schedule { .. } | Self::Index(IndexCategory::Anime, _) => {
-                Home::Anime
-            }
+            Self::Index(IndexCategory::Anime, _) => Home::Anime,
             Self::Index(IndexCategory::Film(_), _) => Home::Film,
         }
     }
@@ -89,18 +85,6 @@ impl Channel {
                 };
                 feed::list(app, listing, &reader, PageRequest::Initial, rules)
             }
-            Self::Today => schedule(app)?
-                .into_iter()
-                .find(|entry| entry.today)
-                .map(|entry| entry.page)
-                .ok_or_else(|| RequestError::Unavailable("暂无今日安排，请选择其他日期。".into())),
-            Self::Schedule { day, .. } => schedule(app)?
-                .into_iter()
-                .find(|entry| entry.day == *day)
-                .map(|entry| entry.page)
-                .ok_or_else(|| {
-                    RequestError::Unavailable("该日期已离开更新表范围，请重新选择日期。".into())
-                }),
             Self::Index(category, filters) => Ok(seasons(series::index_page(
                 app, *category, filters, number,
             )?)),
@@ -203,40 +187,4 @@ pub(super) fn seasons(page: series::Page) -> Page {
             .collect(),
         next: page.next.map(Cursor::Page),
     }
-}
-
-pub struct BroadcastDay {
-    pub day: u64,
-    pub label: String,
-    pub today: bool,
-    pub page: Page,
-}
-
-pub fn schedule(app: &Application) -> Result<Vec<BroadcastDay>, RequestError> {
-    Ok(series::schedule(app)?
-        .into_iter()
-        .take(31)
-        .map(|day| {
-            let weekday = match day.weekday {
-                1 => "周一",
-                2 => "周二",
-                3 => "周三",
-                4 => "周四",
-                5 => "周五",
-                6 => "周六",
-                7 => "周日",
-                _ => "",
-            };
-            let label = format!("{}  {}", day.date, if day.today { "今天" } else { weekday });
-            BroadcastDay {
-                day: day.timestamp,
-                label: label.trim().to_owned(),
-                today: day.today,
-                page: seasons(series::Page {
-                    items: day.cards,
-                    next: None,
-                }),
-            }
-        })
-        .collect())
 }

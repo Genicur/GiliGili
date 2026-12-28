@@ -4,7 +4,11 @@ use crate::kit::{
     focus::reveal_focused,
     media::{TileState, Video, VideoCover, VideoTile},
 };
-use mobile_client::series::{self, RecentAnime};
+use app_core::pgc_browse::BrowseKind;
+use mobile_client::{
+    catalog::channels::FollowQuery,
+    series::{self, RecentAnime},
+};
 use std::{num::NonZeroU64, time::Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,28 +20,36 @@ pub(super) enum Entry {
 
 #[derive(Clone, Copy)]
 pub(super) struct Featured {
-    items: Signal<Rc<Vec<RecentAnime>>>,
-    loaded: Stored<Option<Instant>>,
-    request: Task,
+    items: [Signal<Rc<Vec<RecentAnime>>>; 2],
+    loaded: [Stored<Option<Instant>>; 2],
+    request: [Task; 2],
+}
+
+fn slot(kind: BrowseKind) -> usize {
+    usize::from(kind == BrowseKind::Film)
 }
 
 impl Featured {
     pub(super) fn new() -> Self {
         Self {
-            items: signal(Rc::default()),
-            loaded: stored(None),
-            request: Task::new(),
+            items: [signal(Rc::default()), signal(Rc::default())],
+            loaded: [stored(None), stored(None)],
+            request: [Task::new(), Task::new()],
         }
     }
 
     pub(super) fn cancel(self) {
-        self.request.cancel();
+        for request in self.request {
+            request.cancel();
+        }
     }
 
     pub(super) fn clear(self) {
-        self.request.cancel();
-        self.loaded.replace(None);
-        self.items.set(Rc::default());
+        for i in 0..2 {
+            self.request[i].cancel();
+            self.loaded[i].replace(None);
+            self.items[i].set(Rc::default());
+        }
     }
 
     pub(super) fn listen(self, b: Browser) {
@@ -48,22 +60,29 @@ impl Featured {
                 .route
                 .with(|route| matches!(route.target(), Some(Target::Series(_))));
             if watching.replace(series) && !series {
-                self.loaded.replace(None);
-                if b.route.get_untracked() == Browse::Home(Home::Anime) {
-                    self.load(b, true);
+                match b.route.get_untracked() {
+                    Browse::Home(Home::Anime) => {
+                        self.loaded[slot(BrowseKind::Anime)].replace(None);
+                        self.load(b, BrowseKind::Anime, true);
+                    }
+                    Browse::Home(Home::Film) => {
+                        self.loaded[slot(BrowseKind::Film)].replace(None);
+                        self.load(b, BrowseKind::Film, true);
+                    }
+                    _ => {}
                 }
             }
         });
     }
 
-    pub(super) fn load(self, b: Browser, refresh: bool) {
+    pub(super) fn load(self, b: Browser, kind: BrowseKind, refresh: bool) {
         let shell = b.shell;
-        if !shell.secure_storage || !shell.policy_untracked().is_tablet() {
+        if !shell.secure_storage || shell.policy_untracked().is_tv() {
             return;
         }
+        let i = slot(kind);
         if !refresh
-            && self
-                .loaded
+            && self.loaded[i]
                 .get()
                 .is_some_and(|t| t.elapsed() < app_core::snapshots::FOLLOW_POLICY.fresh_for)
         {
@@ -71,23 +90,23 @@ impl Featured {
         }
         let epoch = shell.identity_epoch.get_untracked();
         shell.load(
-            self.request,
+            self.request[i],
             Priority::Background,
-            series::recent_anime,
+            move |app| series::recent_follows(app, kind),
             move |result| {
                 if epoch != shell.identity_epoch.get_untracked() {
                     return;
                 }
                 match result {
                     Ok(items) => {
-                        self.loaded.replace(Some(Instant::now()));
-                        self.items.set(Rc::new(items));
+                        self.loaded[i].replace(Some(Instant::now()));
+                        self.items[i].set(Rc::new(items));
                     }
                     Err(e) if e.needs_sign_in() => self.clear(),
-                    Err(e) => log::warn!("continue anime: {}", e.diagnostic()),
+                    Err(e) => log::warn!("continue {kind:?}: {}", e.diagnostic()),
                 }
                 if let Focus::Anime(entry) = b.focus.get_untracked()
-                    && !self.entries().contains(&Focus::Anime(entry))
+                    && !self.entries(kind).contains(&Focus::Anime(entry))
                 {
                     b.focus.set(Focus::Anime(Entry::Index));
                 }
@@ -95,156 +114,295 @@ impl Featured {
         );
     }
 
-    pub(super) fn entries(self) -> Vec<Focus> {
-        self.items.with_untracked(|items| {
-            let mut entries = Vec::new();
-            if !items.is_empty() {
-                entries.push(Focus::Anime(Entry::All));
-                entries.extend(
-                    items
-                        .iter()
-                        .map(|item| Focus::Anime(Entry::Season(item.id))),
-                );
-            }
+    pub(super) fn entries(self, kind: BrowseKind) -> Vec<Focus> {
+        self.items[slot(kind)].with_untracked(|items| {
+            let mut entries = vec![Focus::Anime(Entry::All)];
+            entries.extend(
+                items
+                    .iter()
+                    .map(|item| Focus::Anime(Entry::Season(item.id))),
+            );
             entries.push(Focus::Anime(Entry::Index));
             entries
         })
     }
 
-    pub(super) fn step(self, entry: Entry, key: &str, rail: Focus) -> Focus {
+    pub(super) fn step(self, kind: BrowseKind, entry: Entry, key: &str, rail: Focus) -> Focus {
         use Entry::{All, Index, Season};
         let current = Focus::Anime(entry);
-        let entries = self.entries();
+        let entries = self.entries(kind);
+        let has_rail = entries.len() > 2;
         let Some(at) = entries.iter().position(|&e| e == current) else {
             return Focus::Anime(Index);
         };
         match (entry, key) {
             (Season(_), "left") if at > 1 => entries[at - 1],
+            (Index, "left") if !has_rail => Focus::Anime(All),
             (_, "left") => rail,
+            (All, "right") if !has_rail => Focus::Anime(Index),
             (Season(_), "right") if at + 2 < entries.len() => entries[at + 1],
-            (All, "down") => entries[1],
+            (All, "down") if has_rail => entries[1],
+            (All, "down") => Focus::Card(0),
             (Season(_), "up") => Focus::Anime(All),
             (Season(_), "down") => Focus::Anime(Index),
-            (Index, "up") if at > 0 => entries[1],
+            (Index, "up") if has_rail => entries[1],
             (_, "up") => Focus::Filter(0),
             (Index, "down") => Focus::Card(0),
             _ => current,
         }
     }
 
-    pub(super) fn open(self, b: Browser, entry: Entry) {
+    pub(super) fn open(self, b: Browser, kind: BrowseKind, entry: Entry) {
+        let home = if kind == BrowseKind::Anime {
+            Home::Anime
+        } else {
+            Home::Film
+        };
         match entry {
-            Entry::All => channels::activate(b, Home::Anime, 1),
-            Entry::Index => channels::activate(b, Home::Anime, 3),
-            Entry::Season(id) => {
-                if let Some(item) = self.items.get_untracked().iter().find(|item| item.id == id) {
-                    b.focus.set(Focus::Anime(entry));
-                    b.detail.resume_season(id, item.resume);
+            Entry::All => {
+                let route = Browse::Channel(Channel::Following(FollowQuery { kind, status: None }));
+                if b.shell.family == UiFamily::Phone {
+                    b.open_grid(route, None);
+                } else {
+                    b.go(route);
                 }
             }
+            Entry::Index => channels::activate(b, home, 1),
+            Entry::Season(id) => self.open_season(b, kind, id, true),
         }
     }
 
-    pub(super) fn header(self, b: Browser) -> View {
+    fn open_season(self, b: Browser, kind: BrowseKind, id: NonZeroU64, focus: bool) {
+        if let Some(item) = self.items[slot(kind)]
+            .get_untracked()
+            .iter()
+            .find(|item| item.id == id)
+        {
+            if focus {
+                b.focus.set(Focus::Anime(Entry::Season(id)));
+            }
+            b.detail.resume_season(id, item.resume);
+        }
+    }
+
+    fn rail(
+        self,
+        b: Browser,
+        kind: BrowseKind,
+        items: Rc<Vec<RecentAnime>>,
+        list_id: &'static str,
+        card_prefix: &'static str,
+        focusable: bool,
+    ) -> impl IntoElement {
         let ctx = b.shell.ui_ctx;
-        let heading = move |title, action, entry, id| {
-            ui_nsh_widgets::browse::heading(
-                ctx,
-                title,
-                action,
-                move || b.focused(Focus::Anime(entry)),
+        let geo = b.geometry;
+        let single = computed({
+            let items = items.clone();
+            move || {
+                items
+                    .iter()
+                    .all(|item| geo.get().metrics.fits_title(&item.title))
+            }
+        });
+        let cards = items.iter().enumerate().map(|(i, item)| {
+            let id = item.id;
+            let entry = Entry::Season(id);
+            let focused = move || focusable && b.focused(Focus::Anime(entry));
+            let items = items.clone();
+            let cover = VideoCover::new(ctx, move || {
+                let item = &items[i];
+                Video {
+                    title: item.title.clone(),
+                    owner: item.progress.clone(),
+                    badge: item.badge.clone(),
+                    cover: catalog::cover_url(item.cover.as_deref(), 480, true),
+                    ..Default::default()
+                }
+            });
+            VideoTile {
+                cover,
+                metrics: computed(move || geo.get().metrics),
+            }
+            .grid(
+                move || MAX_CARDS + i,
+                move || TileState {
+                    focused: focused(),
+                    single_line: single.get(),
+                    ..Default::default()
+                },
                 move || {
                     b.shell.note_touch_input();
-                    self.open(b, entry);
+                    self.open_season(b, kind, id, focusable);
                 },
-                id,
+                || {},
+                || {},
             )
-            .px(px(TileMetrics::INSET))
+            .test_id(&format!("{card_prefix}-{i}"))
+            .element_ref(&reveal_focused(ctx, focused))
+            .w(move || px(geo.get().width))
+            .flex_none()
+        });
+        scroll()
+            .horizontal()
+            .scrollbar(false)
+            .test_id(list_id)
+            .w_full()
+            .h(move || px(geo.get().estimated))
+            .on_scroll_drag_start(move |_: &Point<Points>| b.shell.note_touch_input())
+            .child(
+                view()
+                    .flex_row()
+                    .gap(move || px(geo.get().spacing))
+                    .children(cards),
+            )
+    }
+
+    pub(super) fn header(self, b: Browser, kind: BrowseKind) -> View {
+        if b.shell.family == UiFamily::Phone {
+            return self.phone_header(b, kind);
+        }
+        let ctx = b.shell.ui_ctx;
+        let (continue_title, follows_title, follows_id, index_id, list_id) = match kind {
+            BrowseKind::Anime => (
+                "继续追番",
+                "我的追番",
+                "anime-follows",
+                "anime-index",
+                "continue-anime",
+            ),
+            BrowseKind::Film => (
+                "继续追剧",
+                "我的追剧",
+                "film-follows",
+                "film-index",
+                "continue-film",
+            ),
+        };
+        let action_button = move |label: &'static str, entry: Entry, id: &'static str| {
+            let focused = move || b.focused(Focus::Anime(entry));
+            ui_nsh_widgets::controls::button(
+                ctx,
+                None,
+                label,
+                ui_nsh_widgets::controls::ButtonVariant::Subtle,
+                focused,
+                || false,
+                || true,
+                move || {
+                    b.shell.note_touch_input();
+                    self.open(b, kind, entry);
+                },
+            )
+            .gap(px(3.))
+            .child(icon(CHEVRON_RIGHT, 12., || tokens::MUTED.rgba()))
+            .test_id(id)
+            .element_ref(&reveal_focused(ctx, focused))
         };
         view()
             .w_full()
             .gap(px(tokens::space::SM))
             .child(dynamic(move || {
-                let items = self.items.get();
+                let items = self.items[slot(kind)].get();
                 if items.is_empty() {
-                    return None;
-                }
-                let geo = b.geometry;
-                let single = computed({
-                    let items = items.clone();
-                    move || {
-                        items
-                            .iter()
-                            .all(|item| geo.get().metrics.fits_title(&item.title))
-                    }
-                });
-                let cards = items.iter().enumerate().map(|(i, item)| {
-                    let entry = Entry::Season(item.id);
-                    let focused = move || b.focused(Focus::Anime(entry));
-                    let items = items.clone();
-                    let cover = VideoCover::new(ctx, move || {
-                        let item = &items[i];
-                        Video {
-                            title: item.title.clone(),
-                            owner: item.progress.clone(),
-                            badge: item.badge.clone(),
-                            cover: catalog::cover_url(item.cover.as_deref(), 480, true),
-                            ..Default::default()
-                        }
-                    });
-                    VideoTile {
-                        cover,
-                        metrics: computed(move || geo.get().metrics),
-                    }
-                    .grid(
-                        move || MAX_CARDS + i,
-                        move || TileState {
-                            focused: focused(),
-                            single_line: single.get(),
-                            ..Default::default()
-                        },
-                        move || {
-                            b.shell.note_touch_input();
-                            self.open(b, entry);
-                        },
-                        || {},
-                        || {},
-                    )
-                    .test_id(&format!("continue-anime-{i}"))
-                    .element_ref(&reveal_focused(ctx, focused))
-                    .w(move || px(geo.get().width))
-                    .flex_none()
-                });
-                Some(
-                    view()
-                        .gap(px(tokens::space::SM))
-                        .child(heading("继续追番", "全部", Entry::All, "anime-follows"))
+                    return view()
+                        .w_full()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(tokens::space::XS))
+                        .px(px(TileMetrics::INSET))
                         .child(
-                            scroll()
-                                .horizontal()
-                                .scrollbar(false)
-                                .test_id("continue-anime")
-                                .w_full()
-                                .h(move || px(geo.get().estimated))
-                                .on_scroll_drag_start(move |_: &Point<Points>| {
-                                    b.shell.note_touch_input()
-                                })
-                                .child(
-                                    view()
-                                        .flex_row()
-                                        .gap(move || px(geo.get().spacing))
-                                        .children(cards),
-                                ),
+                            text("精选推荐")
+                                .text_color(tokens::INK)
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_size(move || px(TypeScale::for_distance(ctx.get().distance).section))
+                                .number_of_lines(1),
                         )
-                        .child(divider()),
-                )
+                        .child(view().flex_1())
+                        .child(action_button(follows_title, Entry::All, follows_id))
+                        .child(action_button("查看全部", Entry::Index, index_id));
+                }
+                view()
+                    .w_full()
+                    .gap(px(tokens::space::SM))
+                    .child(
+                        ui_nsh_widgets::browse::heading(
+                            ctx,
+                            continue_title,
+                            "全部",
+                            move || b.focused(Focus::Anime(Entry::All)),
+                            move || {
+                                b.shell.note_touch_input();
+                                self.open(b, kind, Entry::All);
+                            },
+                            follows_id,
+                        )
+                        .px(px(TileMetrics::INSET)),
+                    )
+                    .child(self.rail(b, kind, items, list_id, list_id, true))
+                    .child(divider())
+                    .child(
+                        ui_nsh_widgets::browse::heading(
+                            ctx,
+                            "精选推荐",
+                            "查看全部",
+                            move || b.focused(Focus::Anime(Entry::Index)),
+                            move || {
+                                b.shell.note_touch_input();
+                                self.open(b, kind, Entry::Index);
+                            },
+                            index_id,
+                        )
+                        .px(px(TileMetrics::INSET)),
+                    )
             }))
-            .child(heading(
-                "精选推荐",
-                "查看全部 ›",
-                Entry::Index,
-                "anime-index",
-            ))
+            .pb(px(tokens::space::XS))
+    }
+
+    fn phone_header(self, b: Browser, kind: BrowseKind) -> View {
+        let ctx = b.shell.ui_ctx;
+        let (continue_title, follows_title, follows_id, list_id) = match kind {
+            BrowseKind::Anime => ("继续追番", "我的追番", "anime-follows", "continue-anime"),
+            BrowseKind::Film => ("继续追剧", "我的追剧", "film-follows", "continue-film"),
+        };
+        let open_follows = move || {
+            b.shell.note_touch_input();
+            b.open_grid(
+                Browse::Channel(Channel::Following(FollowQuery { kind, status: None })),
+                None,
+            );
+        };
+        view()
+            .w_full()
+            .gap(px(tokens::space::SM))
+            .child(dynamic(move || {
+                let items = self.items[slot(kind)].get();
+                if items.is_empty() {
+                    return ui_nsh_widgets::browse::heading(
+                        ctx,
+                        "精选推荐",
+                        follows_title,
+                        || false,
+                        open_follows,
+                        follows_id,
+                    )
+                    .px(px(TileMetrics::INSET));
+                }
+                view()
+                    .gap(px(tokens::space::SM))
+                    .child(
+                        ui_nsh_widgets::browse::heading(
+                            ctx,
+                            continue_title,
+                            "全部",
+                            || false,
+                            open_follows,
+                            follows_id,
+                        )
+                        .px(px(TileMetrics::INSET)),
+                    )
+                    .child(self.rail(b, kind, items, list_id, list_id, false))
+                    .child(divider())
+            }))
             .pb(px(tokens::space::XS))
     }
 }
@@ -264,7 +422,7 @@ mod tests {
         crate::with_shell(|shell| {
             let b = browser(shell);
             b.route.set(Browse::Home(Home::Anime));
-            b.anime.items.set(Rc::new(
+            b.anime.items[slot(BrowseKind::Anime)].set(Rc::new(
                 (1..=8)
                     .map(|i| RecentAnime {
                         id: NonZeroU64::new(i).unwrap(),
@@ -359,11 +517,8 @@ mod tests {
         ui.send_host_event("giligili.key", json!("ok"))?;
         ui.wait_for("text:ss7")?;
         ui.press("id:anime-follows")?;
-        assert!(
-            ui.screen()
-                .accessibility_state("id:channel-option-1")?
-                .selected
-        );
+        ui.wait_for("id:channel-bar")?;
+        assert!(ui.shows("我的追番"));
         assert!(!ui.shows("继续追番"));
         Ok(())
     }

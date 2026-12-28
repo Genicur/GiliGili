@@ -7,7 +7,7 @@ use app_core::{
     network::ReadContext,
     pgc::{FollowStatus, Season, SeasonEpisode, SeasonLink},
     pgc_browse::{
-        AirDay, BrowseKind, CardPage, FollowFilter, FollowLibrary, FollowResume, IndexCategory,
+        BrowseKind, CardPage, FollowFilter, FollowLibrary, FollowResume, IndexCategory,
         IndexFilters, PgcCard,
     },
     streams::{CatalogRequest, StreamCatalog},
@@ -60,7 +60,7 @@ pub struct RecentAnime {
     pub resume: FollowResume,
 }
 
-pub fn recent_anime(app: &Application) -> Result<Vec<RecentAnime>, RequestError> {
+pub fn recent_follows(app: &Application, kind: BrowseKind) -> Result<Vec<RecentAnime>, RequestError> {
     let Some(identity) = VideoIdentity::selected(app)? else {
         return Ok(vec![]);
     };
@@ -69,7 +69,7 @@ pub fn recent_anime(app: &Application) -> Result<Vec<RecentAnime>, RequestError>
     let account = identity.account();
     let Some(mut library) = FollowLibrary::load(
         directory,
-        BrowseKind::Anime,
+        kind,
         &account,
         FollowFilter::Watching,
         || context.cancelled(),
@@ -96,7 +96,7 @@ pub fn recent_anime(app: &Application) -> Result<Vec<RecentAnime>, RequestError>
             title: item.card.title.clone(),
             cover: item.card.cover.clone(),
             badge: item.card.badge.clone(),
-            progress: ui_model::format::compact_follow_details(item, BrowseKind::Anime),
+            progress: ui_model::format::compact_follow_details(item, kind),
             resume: item.resume(account.mid),
         })
         .collect())
@@ -160,11 +160,6 @@ pub fn index_page(
             .pgc_index_page(category, filters, number, cookie.as_ref())?,
         number,
     )
-}
-
-pub fn schedule(app: &Application) -> Result<Vec<AirDay>, RequestError> {
-    let cookie = app.search_cookie(false)?;
-    app.season_directory().pgc_schedule(cookie.as_ref())
 }
 
 pub fn direct(input: &str) -> Option<SeasonLink> {

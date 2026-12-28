@@ -1,6 +1,6 @@
 use crate::controls::selection;
 use crate::{
-    icons::{DONE, WATCH_LATER, icon},
+    icons::{DONE, WATCH_LATER, pop_icon},
     tokens::{self, player, radius},
     video_tile,
 };
@@ -50,16 +50,19 @@ impl VideoCard {
                     .bg(rgb(player::SCRIM).opacity(player::COVER_ICON_BG_ALPHA))
                     .hover(|v| v.bg(rgb(player::SCRIM).opacity(0.6)))
                     .opacity(move || if busy() { 0.45_f32 } else { 1. })
-                    .child(dynamic(move || {
-                        let alpha = if saved() {
-                            player::COVER_ICON_ACTIVE_ALPHA
-                        } else {
-                            player::COVER_ICON_ALPHA
-                        };
-                        icon(if saved() { DONE } else { WATCH_LATER }, 15., move || {
+                    .child(pop_icon(
+                        move || if saved() { DONE } else { WATCH_LATER },
+                        saved,
+                        15.,
+                        move || {
+                            let alpha = if saved() {
+                                player::COVER_ICON_ACTIVE_ALPHA
+                            } else {
+                                player::COVER_ICON_ALPHA
+                            };
                             rgb(0xffffff).opacity(alpha)
-                        })
-                    })),
+                        },
+                    )),
             )
     }
 

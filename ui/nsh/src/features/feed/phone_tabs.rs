@@ -108,6 +108,7 @@ impl Browser {
         )
         .test_id("chart-back");
         let title = dynamic(move || {
+            use app_core::pgc_browse::{BrowseKind, IndexCategory};
             let route = self.route.get();
             let title = match &route {
                 Browse::Channel(Channel::Rank(category)) => {
@@ -118,6 +119,15 @@ impl Browser {
                 }
                 Browse::Home(Home::Weekly) => "每周必看 · 最新一期".into(),
                 Browse::Home(Home::Ranking) => "排行榜 · 全站".into(),
+                Browse::Channel(Channel::Following(query)) => match query.kind {
+                    BrowseKind::Anime => "我的追番".into(),
+                    BrowseKind::Film => "我的追剧".into(),
+                },
+                Browse::Channel(Channel::Index(IndexCategory::Anime, _)) => "番剧索引".into(),
+                Browse::Channel(Channel::Index(IndexCategory::Film(cat), _)) => {
+                    format!("影视索引 · {}", cat.label())
+                }
+                Browse::Live(mobile_client::live::Browse::Following, _) => "关注直播".into(),
                 _ => Home::Classics.label().to_owned(),
             };
             let row = view()
@@ -144,7 +154,7 @@ impl Browser {
                         .font_weight(FontWeight::MEDIUM)
                         .number_of_lines(1),
                 );
-            let inner = if channels::controls(&route).is_none() {
+            let inner = if !channels::has_picker(&route) {
                 row
             } else {
                 let focused = move || self.focused(Focus::Filter(0));
@@ -175,6 +185,8 @@ impl Browser {
             .w_full()
             .flex_none()
             .bg(tokens::CHROME)
+            .border_b_1()
+            .border_color(tokens::hairline)
             .pt(move || px(ctx.get().overscan_padding().top))
             .pl(move || px(ctx.get().overscan_padding().left))
             .pr(move || px(ctx.get().overscan_padding().right + 4.))
@@ -187,9 +199,36 @@ impl Browser {
                     .child(back)
                     .child(title)
                     .child(when(
-                        move || !self.route.with(Browse::portrait),
+                        move || self.route.with(|r| chart(r) && !r.portrait()),
                         move || playlist::button(self, 1),
-                    )),
+                    ))
+                    .child(dynamic(move || {
+                        let tab = match self.route.get() {
+                            Browse::Channel(Channel::Index(
+                                app_core::pgc_browse::IndexCategory::Anime,
+                                _,
+                            )) => Tab::Feed(Home::Anime),
+                            Browse::Channel(Channel::Index(
+                                app_core::pgc_browse::IndexCategory::Film(_),
+                                _,
+                            )) => Tab::Feed(Home::Film),
+                            _ => return None,
+                        };
+                        Some(
+                            crate::kit::controls::icon_button(
+                                ctx,
+                                FILTER,
+                                "筛选",
+                                || false,
+                                || false,
+                                move || {
+                                    self.shell.note_touch_input();
+                                    channels::open_index(self, tab);
+                                },
+                            )
+                            .test_id("index-filter"),
+                        )
+                    })),
             )
             .child(dynamic(move || {
                 self.revision.get();

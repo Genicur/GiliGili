@@ -5,6 +5,7 @@ use crate::kit::{
     sheet::{Popover, option_row, sheet_key},
 };
 use app_core::{feed::WeeklyIssue, pgc_browse::IndexField};
+use mobile_client::catalog::channels::FollowQuery;
 use mobile_client::live::{self, LiveArea};
 use ui_model::navigation::AreaSelection;
 use ui_nsh_widgets::browse;
@@ -13,7 +14,6 @@ use ui_nsh_widgets::browse;
 pub(in crate::features::feed) struct Sections {
     request: Task,
     areas: Stored<Vec<LiveArea>>,
-    days: Stored<Vec<BroadcastDay>>,
     issues: Stored<Vec<WeeklyIssue>>,
     filters: Stored<Option<(IndexCategory, IndexFilters)>>,
     version: Signal<u64>,
@@ -29,7 +29,6 @@ enum Entry {
     Area(usize),
     Subarea(usize),
     Rank(RankCategory),
-    Day(usize),
     Follow(FollowQuery),
     Film(FilmCategory),
     Select(usize),
@@ -45,7 +44,6 @@ impl Sections {
         Self {
             request: Task::new(),
             areas: stored(Vec::new()),
-            days: stored(Vec::new()),
             issues: stored(Vec::new()),
             filters: stored(None),
             version: signal(0),
@@ -58,7 +56,6 @@ impl Sections {
     pub(in crate::features::feed) fn clear(self) {
         self.request.cancel();
         self.areas.replace(vec![]);
-        self.days.replace(vec![]);
         self.issues.replace(vec![]);
         self.filters.replace(None);
         self.version.update(|n| *n += 1);
@@ -122,32 +119,6 @@ impl Sections {
     pub(in crate::features::feed) fn set_test_areas(self, areas: Vec<LiveArea>) {
         self.areas.replace(areas);
         self.version.update(|n| *n += 1);
-    }
-
-    pub(in crate::features::feed) async fn schedule(
-        self,
-        client: &Client,
-        day: Option<u64>,
-        refresh: bool,
-    ) -> Result<Option<catalog::Loaded>, RequestError> {
-        let page = || {
-            self.days.with(|days| {
-                days.iter()
-                    .find(|entry| day.map_or(entry.today, |d| d == entry.day))
-                    .map(|entry| entry.page.clone())
-            })
-        };
-        if !refresh && let Some(found) = page() {
-            return Ok(Some(found.into()));
-        }
-        let days = client
-            .read(Priority::Interactive, directory::schedule)
-            .await?;
-        self.days.replace(days);
-        self.version.update(|n| *n += 1);
-        page()
-            .map(|page| Some(page.into()))
-            .ok_or_else(|| RequestError::Unavailable("该日期暂无更新安排，请选择其他日期。".into()))
     }
 
     pub(in crate::features::feed) async fn live_area(
@@ -253,9 +224,6 @@ impl Sections {
                 .chain(FollowStatus::FOLLOWING.into_iter().map(Some))
                 .map(|status| Entry::Follow(FollowQuery { status, ..*query }))
                 .collect(),
-            Browse::Channel(Channel::Today | Channel::Schedule { .. }) => self
-                .days
-                .with(|days| (0..days.len()).map(Entry::Day).collect()),
             Browse::Channel(Channel::Index(category, _)) => {
                 let mut entries = Vec::new();
                 if matches!(category, IndexCategory::Film(_)) {
@@ -302,13 +270,6 @@ impl Sections {
             (Entry::Film(kind), Browse::Channel(Channel::Index(category, _))) => {
                 *category == IndexCategory::Film(kind)
             }
-            (Entry::Day(i), Browse::Channel(channel)) => self.days.with(|days| {
-                days.get(i).is_some_and(|day| match channel {
-                    Channel::Today => day.today,
-                    Channel::Schedule { day: d, .. } => day.day == *d,
-                    _ => false,
-                })
-            }),
             (Entry::Area(i), Browse::Live(LiveSection::Area { parent, .. }, _)) => {
                 self.areas.with(|areas| areas[i].id == *parent)
             }
@@ -355,18 +316,6 @@ impl Sections {
                     Browse::Channel(Channel::Rank(rank))
                 },
             ),
-            Entry::Day(index) => {
-                if !self.active(entry, &route)
-                    && let Some(channel) = self.days.with(|days| {
-                        days.get(index).map(|day| Channel::Schedule {
-                            day: day.day,
-                            label: day.label.clone(),
-                        })
-                    })
-                {
-                    self.go(b, Browse::Channel(channel));
-                }
-            }
             Entry::Follow(query) => self.go(b, Browse::Channel(Channel::Following(query))),
             Entry::Film(kind) => {
                 if !self.active(entry, &route) {
@@ -426,9 +375,10 @@ impl Sections {
             let count = self.issues.with(|v| v.len());
             let week = self.week(b);
             let mut row = bar.line();
-            if entries
-                .iter()
-                .all(|entry| matches!(entry, Entry::Follow(_)))
+            if !ctx.get().is_phone()
+                && entries
+                    .iter()
+                    .all(|entry| matches!(entry, Entry::Follow(_)))
             {
                 let active_index = entries.iter().position(|entry| self.active(*entry, &route));
                 let items = entries
@@ -502,10 +452,6 @@ impl Sections {
                             format!("follow-{i}"),
                         ),
                         Entry::Film(kind) => chip(kind.label().into(), format!("film-{i}")),
-                        Entry::Day(index) => chip(
-                            self.days.with(|v| v[index].label.clone()),
-                            format!("schedule-{i}"),
-                        ),
                         Entry::Queue => {
                             row = row.child(view().flex_1());
                             pill_button(ctx, Some(PLAY), "播放全部", focused, || true, press)

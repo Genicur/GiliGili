@@ -123,18 +123,18 @@ mod tests {
     fn only_the_current_browse_tab_scrolls_its_page_on_double_click() {
         for (tab, other, content) in [
             (
-                BrowseSubpage::Live(LiveTab::Area),
                 BrowseSubpage::Live(LiveTab::Hot),
+                BrowseSubpage::Live(LiveTab::Area),
                 PageContent::Live(Default::default()),
             ),
             (
                 BrowseSubpage::Anime(PgcMode::default()),
-                BrowseSubpage::Anime(PgcMode::Schedule),
+                BrowseSubpage::Anime(PgcMode::Cards(PgcCardList::Index)),
                 PageContent::Pgc(Default::default()),
             ),
             (
                 BrowseSubpage::Film(FilmTab::Featured),
-                BrowseSubpage::Film(FilmTab::Following),
+                BrowseSubpage::Film(FilmTab::Category(FilmTab::DEFAULT_CATEGORY)),
                 PageContent::Pgc(Default::default()),
             ),
         ] {

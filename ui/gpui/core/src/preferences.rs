@@ -158,6 +158,18 @@ impl NavigationPrefs {
         if !self.startup.can_start() {
             self.startup = Destination::Home;
         }
+        if self.live_start == Some(LiveTab::Following) {
+            self.live_start = Some(LiveTab::Hot);
+        }
+        if matches!(
+            self.anime_start,
+            Some(PgcMode::Schedule | PgcMode::Cards(crate::navigation::PgcCardList::Follows))
+        ) {
+            self.anime_start = Some(PgcMode::default());
+        }
+        if self.film_start == Some(FilmTab::Following) {
+            self.film_start = Some(FilmTab::Featured);
+        }
         if matches!(self.film_start, Some(FilmTab::Category(_))) {
             self.film_start = Some(FilmTab::Category(FilmTab::DEFAULT_CATEGORY));
         }
@@ -1114,7 +1126,10 @@ mod tests {
         for prefs in [NavigationPrefs::default(), serde_json::from_str("{}").unwrap()] {
             assert_eq!(prefs.home_start, Some(HomeTab::Recommend));
             assert_eq!(prefs.dynamics_start, Some(FeedTab::All));
-            assert_eq!(prefs.live_start, Some(LiveTab::Area));
+            assert_eq!(prefs.live_start, Some(LiveTab::Hot));
+        let mut legacy = NavigationPrefs { live_start: Some(LiveTab::Following), ..Default::default() };
+        legacy.normalize();
+        assert_eq!(legacy.live_start, Some(LiveTab::Hot));
             assert_eq!(prefs.anime_start, Some(PgcMode::Cards(PgcCardList::Recommendations)));
             assert_eq!(prefs.film_start, Some(FilmTab::Featured));
         }
@@ -1122,7 +1137,7 @@ mod tests {
         let prefs = NavigationPrefs {
             home_start: None,
             dynamics_start: Some(FeedTab::Video),
-            anime_start: Some(PgcMode::Schedule),
+            anime_start: Some(PgcMode::Cards(PgcCardList::Index)),
             film_start: None,
             ..Default::default()
         };
@@ -1130,8 +1145,17 @@ mod tests {
         let restored: NavigationPrefs = serde_json::from_value(saved).unwrap();
         assert_eq!(restored.home_start, None);
         assert_eq!(restored.dynamics_start, Some(FeedTab::Video));
-        assert_eq!(restored.anime_start, Some(PgcMode::Schedule));
+        assert_eq!(restored.anime_start, Some(PgcMode::Cards(PgcCardList::Index)));
         assert_eq!(restored.film_start, None);
+
+        let mut legacy = NavigationPrefs {
+            anime_start: Some(PgcMode::Schedule),
+            film_start: Some(FilmTab::Following),
+            ..Default::default()
+        };
+        legacy.normalize();
+        assert_eq!(legacy.anime_start, Some(PgcMode::default()));
+        assert_eq!(legacy.film_start, Some(FilmTab::Featured));
     }
 
     #[test]
