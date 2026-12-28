@@ -32,6 +32,7 @@ pub(super) struct Links {
     pub gallery: Gallery,
     before_gallery: Stored<Rc<dyn Fn()>>,
     pub follow: bool,
+    shell: Shell,
     tv: bool,
 }
 
@@ -45,6 +46,7 @@ impl Links {
             gallery: Gallery::new(shell),
             before_gallery: stored(Rc::new(before_gallery)),
             follow,
+            shell,
             tv: shell.tv,
         }
     }
@@ -56,9 +58,8 @@ impl Links {
     fn activate(self, action: Action) {
         if let Action::Web(url) = action {
             if !self.tv {
-                spawn(async move {
-                    let _ = open_url(url).await;
-                });
+                self.shell
+                    .open_web(crate::features::web::WebRequest::link(url));
             }
             return;
         }

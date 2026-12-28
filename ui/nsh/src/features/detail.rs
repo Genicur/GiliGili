@@ -1115,6 +1115,17 @@ impl Details {
             }
         });
         effect(move || {
+            if this.shell.web.visible() {
+                untracked(|| {
+                    if this.player.is_fullscreen_untracked() {
+                        this.player.set_full(false);
+                    }
+                    this.shell.release_orientation();
+                    this.player.pause_for_overlay();
+                });
+            }
+        });
+        effect(move || {
             if this.player.drawer_tab() == Some(FullscreenDrawerTab::Comments) {
                 this.discussion.show();
             }
@@ -2048,7 +2059,8 @@ impl Details {
     }
 
     pub(super) fn modal_open(self) -> bool {
-        self.links.visible()
+        self.shell.web.visible()
+            || self.links.visible()
             || self.workspace.actions().is_some_and(|p| p.visible())
             || self.locator.visible()
             || self.player.downloading.get()

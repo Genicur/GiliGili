@@ -15,6 +15,7 @@ mod settings;
 mod shortcuts;
 pub(super) mod sleep_timer;
 mod statistics;
+pub(crate) mod web;
 
 use crate::*;
 

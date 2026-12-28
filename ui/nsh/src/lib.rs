@@ -180,6 +180,7 @@ struct Shell {
     platform_blocks: Stored<std::collections::HashSet<std::num::NonZeroU64>>,
     block_load: Task,
     preferences: Signal<mobile_client::preferences::Preferences>,
+    web: features::web::WebOverlay,
 }
 
 fn spawn_in(owner: Owner, job: impl Future<Output = ()> + 'static) {
@@ -247,6 +248,18 @@ impl Shell {
         self.family != UiFamily::Phone && !self.tv
     }
 
+    pub(crate) fn open_web(self, req: features::web::WebRequest) {
+        self.web.open(self, req);
+    }
+
+    pub(crate) fn open_external_url(
+        self,
+        url: impl Into<String>,
+        on_error: Option<features::web::ErrorHook>,
+    ) {
+        self.web.open_external(url.into(), on_error);
+    }
+
     fn supports_playback_wheel(self) -> bool {
         self.family != UiFamily::Phone
     }
@@ -256,6 +269,9 @@ impl Shell {
             return;
         }
         on_host_event("giligili.key", move |event| {
+            if self.web.visible_untracked() {
+                return;
+            }
             if let Some(key) = event.as_str() {
                 handler(key);
             }
@@ -267,6 +283,9 @@ impl Shell {
             return;
         }
         on_host_event("giligili.shortcut", move |event| {
+            if self.web.visible_untracked() {
+                return;
+            }
             if let Some(key) = event.as_str() {
                 handler(key);
             }
@@ -633,6 +652,10 @@ pub fn incoming_links() -> nsh_core::url_scheme::AppLinks {
     AppLinks::new(Vec::new(), web)
 }
 
+pub fn webview_hosts() -> &'static [&'static str] {
+    mobile_client::web::HOSTS
+}
+
 #[component]
 pub fn App() -> impl IntoElement {
     with_shell(features::feed::page)
@@ -913,12 +936,21 @@ fn with_shell(page: fn(Shell) -> View) -> impl IntoElement {
                     creator_change: signal_with(None, SignalEquals::Never),
                     platform_blocks: stored(Default::default()),
                     block_load: Task::new(),
+                    web: features::web::WebOverlay::new(),
                 };
                 let recording = computed(move || preferences.with(|p| p.remember()));
                 effect(move || {
-                    shell.identity_epoch.get();
+                    let epoch = shell.identity_epoch.get();
                     recording.get();
                     shell.cdn_sample.replace(None);
+                    if epoch > 0 {
+                        untracked(|| shell.web.on_identity_changed(shell));
+                    }
+                });
+                on_host_event("giligili.key", move |event| {
+                    if let Some(key) = event.as_str() {
+                        let _ = shell.web.key(key);
+                    }
                 });
                 spawn(async move {
                     if let Ok(Value::Array(available)) =

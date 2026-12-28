@@ -839,6 +839,13 @@ fn browser(shell: Shell) -> Browser {
 pub(crate) fn page(shell: Shell) -> View {
     let b = browser(shell);
     let chrome = b.chrome;
+    shell.web.bind_handlers(
+        move |target| {
+            b.sheet.set(None);
+            b.open(target);
+        },
+        move |message| b.notify(message),
+    );
     b.mine_state.observe_account(shell);
     if !shell.tv {
         b.follows.observe(b);
@@ -988,7 +995,8 @@ pub(crate) fn page(shell: Shell) -> View {
     });
     if shell.system_menu {
         let can_back = computed(move || {
-            b.detail.is_open()
+            shell.web.visible()
+                || b.detail.is_open()
                 || b.detail.audio_queue_open.get()
                 || b.gallery.visible()
                 || b.sheet.get().is_some()
@@ -1064,12 +1072,14 @@ pub(crate) fn page(shell: Shell) -> View {
     // visible behind translucent sheets and dialogs.
     let index_opaque = signal(false);
     let opaque_covered = move || {
-        b.detail.is_open()
+        shell.web.visible()
+            || b.detail.is_open()
             || b.gallery.visible()
             || b.page_open()
             || (shell.family == UiFamily::LargeScreen && !shell.tv && b.search.get())
     };
-    let wallpaper_covered = move || b.detail.is_open() || b.gallery.visible();
+    let wallpaper_covered =
+        move || shell.web.visible() || b.detail.is_open() || b.gallery.visible();
     let ctx = shell.ui_ctx;
     let rail_page = move || {
         ctx.get().is_tablet()
@@ -1298,6 +1308,7 @@ pub(crate) fn page(shell: Shell) -> View {
         .child(b.anime.undo_toast(b))
         .child(b.detail.audio_queue(shell))
         .child(b.gallery.view())
+        .child(shell.web.view(shell))
 }
 
 impl Browser {
@@ -2206,11 +2217,13 @@ impl Browser {
             return;
         }
         if let Target::Course(id) = target {
-            spawn(async move {
-                if !open_url(format!("https://www.bilibili.com/cheese/play/ss{id}")).await {
-                    self.notify("无法打开课程页面");
-                }
-            });
+            self.shell.open_web(
+                crate::features::web::WebRequest::bilibili(format!(
+                    "https://www.bilibili.com/cheese/play/ss{id}"
+                ))
+                .title("课程")
+                .on_error(move |msg| self.notify(msg.to_owned())),
+            );
         } else if let Some(route) = target.grid() {
             self.open_grid(route, None);
         } else {
@@ -2385,6 +2398,9 @@ impl Browser {
     }
 
     fn back(self) -> bool {
+        if self.shell.web.key("back") {
+            return true;
+        }
         if self.gallery.key("back") {
             return true;
         }
@@ -2566,6 +2582,9 @@ impl Browser {
     }
 
     fn key(self, key: &str) {
+        if self.shell.web.key(key) {
+            return;
+        }
         if self.gallery.key(key) {
             return;
         }

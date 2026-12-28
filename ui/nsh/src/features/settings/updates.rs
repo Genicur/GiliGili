@@ -281,11 +281,12 @@ fn render_update_card(
 
 impl Editor {
     pub(super) fn open_external(self, url: String) {
-        spawn(async move {
-            if !open_url(url).await {
-                self.message.set("无法打开浏览器".into());
-            }
-        });
+        self.shell.open_external_url(
+            url,
+            Some(std::rc::Rc::new(move |msg| {
+                self.message.set(msg.to_owned())
+            })),
+        );
     }
 
     pub(super) fn app_update_row(self, focused: impl Fn() -> bool + Copy + 'static) -> View {

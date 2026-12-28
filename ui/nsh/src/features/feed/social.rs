@@ -403,11 +403,11 @@ impl Header {
             return;
         };
         let url = social::topic_report_url(data.id, &data.title);
-        spawn(async move {
-            if !open_url(url.to_string()).await {
-                b.notify("无法打开话题举报页");
-            }
-        });
+        b.shell.open_web(
+            crate::features::web::WebRequest::bilibili(url.to_string())
+                .title("举报话题")
+                .on_error(move |msg| b.notify(msg.to_owned())),
+        );
     }
 
     pub(super) fn topic_actions_row(self, b: Browser) -> View {

@@ -158,9 +158,8 @@ impl Browser {
                     {
                         self.open(target);
                     } else {
-                        spawn(async move {
-                            let _ = open_url(url).await;
-                        });
+                        self.shell
+                            .open_web(crate::features::web::WebRequest::link(url));
                     }
                 }
             }

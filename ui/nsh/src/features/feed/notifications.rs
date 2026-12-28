@@ -993,11 +993,10 @@ impl Panel {
                     return;
                 }
                 MessageTarget::Web(url) => {
-                    spawn_in(self.request.owner, async move {
-                        if !open_url(url.to_string()).await {
-                            b.notify("无法打开链接");
-                        }
-                    });
+                    b.shell.open_web(
+                        crate::features::web::WebRequest::link(url.to_string())
+                            .on_error(move |msg| b.notify(msg.to_owned())),
+                    );
                     return;
                 }
                 MessageTarget::Conversation(id) => MessagePage::Chat(id, id.uid().to_string()),
@@ -1399,12 +1398,15 @@ impl Panel {
                     cover,
                     body,
                     image: picture,
-                    hint: if !system
-                        && matches!(action, Some(Action::Target(MessageTarget::Web(_))))
-                    {
-                        "在浏览器打开 ↗".into()
-                    } else {
-                        String::new()
+                    hint: match &action {
+                        Some(Action::Target(MessageTarget::Web(url))) if !system => {
+                            if mobile_client::web::is_allowed_url(url.as_str()) {
+                                "查看详情 ↗".into()
+                            } else {
+                                "在浏览器打开 ↗".into()
+                            }
+                        }
+                        _ => String::new(),
                     },
                 }
                 .render(

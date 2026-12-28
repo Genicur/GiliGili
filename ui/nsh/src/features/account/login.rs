@@ -318,20 +318,26 @@ impl AccountPage {
                 }
             }
             Item::Terms | Item::Privacy => {
-                let url = if item == Item::Terms {
-                    "https://www.bilibili.com/blackboard/account-useragreement.html"
+                let (title, url) = if item == Item::Terms {
+                    (
+                        "用户协议",
+                        "https://www.bilibili.com/blackboard/account-useragreement.html",
+                    )
                 } else {
-                    "https://www.bilibili.com/blackboard/privacy-h5.html"
+                    (
+                        "隐私政策",
+                        "https://www.bilibili.com/blackboard/privacy-h5.html",
+                    )
                 };
                 if self.shell.ui_ctx.get_untracked().is_tv() {
                     self.message.set(format!("请在手机浏览器打开 {url}"));
                     return;
                 }
-                spawn(async move {
-                    if !open_url(url).await {
-                        self.message.set("无法打开浏览器。".into());
-                    }
-                });
+                self.shell.open_web(
+                    crate::features::web::WebRequest::anonymous(url)
+                        .title(title)
+                        .on_error(move |msg| self.message.set(msg.to_owned())),
+                );
             }
         }
     }

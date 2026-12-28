@@ -1400,6 +1400,10 @@ impl Player {
         self.set_full(!self.is_fullscreen_untracked());
     }
 
+    pub(in crate::features) fn pause_for_overlay(self) {
+        self.command("pause", Value::Null);
+    }
+
     #[cfg(test)]
     pub(in crate::features) fn set_active_for_test(self) {
         self.request.cancel();

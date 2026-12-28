@@ -303,7 +303,104 @@ public final class MainActivity extends Activity {
             }, "giligili-clear-data");
             t.start();
         });
+        app.handle("giligili.webSession", (value, reply) -> handleWebSession(value, reply));
         app.handle("giligili.finish", (ignored, reply) -> finish());
+    }
+
+    private void handleWebSession(Object value, NshHostReply reply) {
+        if (!(value instanceof Map<?, ?> map)) {
+            reply.resolve(false);
+            return;
+        }
+        String action = map.get("action") instanceof String s ? s : "";
+        boolean isTv = HostDevice.isTelevision(this);
+        if ("clear".equals(action)) {
+            try {
+                android.webkit.CookieManager cookies = android.webkit.CookieManager.getInstance();
+                cookies.removeAllCookies(ignored -> {
+                    cookies.flush();
+                    try {
+                        android.webkit.WebStorage.getInstance().deleteAllData();
+                    } catch (RuntimeException | LinkageError ignoredStorage) {
+                    }
+                    reply.resolve(true);
+                });
+            } catch (RuntimeException | LinkageError ignored) {
+                reply.resolve(true);
+            }
+            return;
+        }
+        if (isTv || !"sync".equals(action)) {
+            reply.resolve(false);
+            return;
+        }
+        String origin = map.get("origin") instanceof String s ? s : "";
+        android.net.Uri uri = android.net.Uri.parse(origin);
+        String host = uri.getHost() != null ? uri.getHost().toLowerCase(java.util.Locale.ROOT) : "";
+        if (!"https".equals(uri.getScheme()) || !(host.equals("bilibili.com") || host.endsWith(".bilibili.com"))) {
+            reply.resolve(false);
+            return;
+        }
+        Object rawCookies = map.get("cookies");
+        if (!(rawCookies instanceof java.util.List<?> list)) {
+            reply.resolve(false);
+            return;
+        }
+        java.util.List<String> headers = new java.util.ArrayList<>(list.size());
+        for (Object item : list) {
+            if (!(item instanceof Map<?, ?> entry)) continue;
+            String name = entry.get("name") instanceof String s ? s : "";
+            String val = entry.get("value") instanceof String s ? s : "";
+            String domain = entry.get("domain") instanceof String s ? s : ".bilibili.com";
+            String path = entry.get("path") instanceof String s ? s : "/";
+            boolean secure = !Boolean.FALSE.equals(entry.get("secure"));
+            boolean httpOnly = Boolean.TRUE.equals(entry.get("httpOnly"));
+            if (!isSafeCookieToken(name) || !isSafeCookieToken(val) || !isSafeCookieToken(path)) continue;
+            if (!(".bilibili.com".equals(domain) || "bilibili.com".equals(domain))) continue;
+            StringBuilder header = new StringBuilder();
+            header.append(name).append('=').append(val)
+                    .append("; Domain=").append(domain)
+                    .append("; Path=").append(path);
+            if (secure) header.append("; Secure");
+            if (httpOnly) header.append("; HttpOnly");
+            headers.add(header.toString());
+        }
+        try {
+            android.webkit.CookieManager cookies = android.webkit.CookieManager.getInstance();
+            cookies.setAcceptCookie(true);
+            cookies.removeAllCookies(ignored -> {
+                try {
+                    android.webkit.WebStorage.getInstance().deleteAllData();
+                } catch (RuntimeException | LinkageError ignoredStorage) {
+                }
+                if (headers.isEmpty()) {
+                    cookies.flush();
+                    reply.resolve(true);
+                    return;
+                }
+                java.util.concurrent.atomic.AtomicInteger remaining =
+                        new java.util.concurrent.atomic.AtomicInteger(headers.size());
+                for (String header : headers) {
+                    cookies.setCookie(origin, header, ignoredSet -> {
+                        if (remaining.decrementAndGet() == 0) {
+                            cookies.flush();
+                            reply.resolve(true);
+                        }
+                    });
+                }
+            });
+        } catch (RuntimeException | LinkageError ignored) {
+            reply.resolve(false);
+        }
+    }
+
+    private static boolean isSafeCookieToken(String value) {
+        if (value == null || value.isEmpty() || value.length() > 4096) return false;
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c <= 0x1F || c == 0x7F || c == ';') return false;
+        }
+        return true;
     }
 
     private static void clearHostCaches(File cacheDir) {

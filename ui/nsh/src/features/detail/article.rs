@@ -315,9 +315,8 @@ impl Reader {
             }
             mobile_client::rich::Action::Web(url) => {
                 if !this.shell.tv {
-                    spawn(async move {
-                        let _ = open_url(url).await;
-                    });
+                    this.shell
+                        .open_web(crate::features::web::WebRequest::link(url));
                 }
             }
             mobile_client::rich::Action::Jump(_) => {}
@@ -481,11 +480,12 @@ impl Reader {
             Entry::ShareDm => self.share_dm.set(true),
             Entry::Web => {
                 let url = self.document.get().source.url();
-                spawn_in(self.owner, async move {
-                    if !open_url(url.to_string()).await {
-                        self.feedback.set("无法打开链接".into());
-                    }
-                });
+                self.shell.open_external_url(
+                    url.to_string(),
+                    Some(std::rc::Rc::new(move |msg| {
+                        self.feedback.set(msg.to_owned())
+                    })),
+                );
             }
             Entry::Author => {
                 if let Some(author) = &self.document.get().author {
@@ -1440,11 +1440,11 @@ impl Reader {
                                     {
                                         self.follow(target);
                                     } else {
-                                        spawn(async move {
-                                            if !open_url(url).await {
-                                                self.feedback.set("无法打开链接".into());
-                                            }
-                                        });
+                                        self.shell.open_web(
+                                            crate::features::web::WebRequest::link(url).on_error(
+                                                move |msg| self.feedback.set(msg.to_owned()),
+                                            ),
+                                        );
                                     }
                                 },
                             )

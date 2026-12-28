@@ -122,6 +122,22 @@ impl Details {
         }
     }
 
+    pub(super) fn refresh_notes(self) {
+        let Some(panel) = self.workspace.notes() else {
+            return;
+        };
+        let page = panel
+            .page
+            .with_untracked(|current| current.as_ref().map(|p| p.number));
+        if let Some(number) = page {
+            self.load_notes(number);
+        } else if self.tab.get_untracked() == Tab::Notes
+            || untracked(|| self.split.layout().contains(Tab::Notes))
+        {
+            self.load_notes(NonZeroU32::MIN);
+        }
+    }
+
     fn load_notes(self, number: NonZeroU32) {
         let Some(panel) = self.workspace.notes() else {
             return;
@@ -226,12 +242,12 @@ impl Details {
                             || false,
                             move || {
                                 self.shell.note_touch_input();
-                                let url = url.clone();
-                                spawn(async move {
-                                    if !open_url(url).await {
-                                        self.player.message("无法打开链接");
-                                    }
-                                });
+                                self.shell.open_web(
+                                    crate::features::web::WebRequest::bilibili(url.clone())
+                                        .title("新建/编辑笔记")
+                                        .on_close(move || self.refresh_notes())
+                                        .on_error(move |msg| self.player.message(msg.to_owned())),
+                                );
                             },
                         )
                         .test_id("open-note-editor"),

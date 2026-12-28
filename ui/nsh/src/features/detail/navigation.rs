@@ -686,9 +686,8 @@ impl Details {
             }
             mobile_client::rich::Action::Web(url) => {
                 if !self.shell.tv {
-                    spawn(async move {
-                        let _ = open_url(url).await;
-                    });
+                    self.shell
+                        .open_web(crate::features::web::WebRequest::link(url));
                 }
             }
         }

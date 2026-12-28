@@ -33,6 +33,7 @@ pub mod timeline;
 pub mod updates;
 pub mod watch;
 pub mod watched;
+pub mod web;
 
 pub use downloads::{BackgroundProgress, NetworkKind, NetworkState};
 use preferences::Preferences;

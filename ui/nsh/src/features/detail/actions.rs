@@ -65,6 +65,8 @@ enum Action {
     Folders,
     Dislike,
     Notes,
+    NoteEditor(String),
+    ReportVideo(String),
     Web(String),
     Subscribe(engagement::Subscription, FollowStatus),
     Edit(Status, Edit),
@@ -79,7 +81,7 @@ impl Action {
             Self::CopyRow(_) => COPY,
             Self::RowVote(..) | Self::Edit(_, Edit::Like) | Self::Triple(_) => THUMB,
             Self::Recall(..) | Self::ConfirmRecall(_) => UNDO,
-            Self::Report(_) | Self::Reason(..) => FLAG,
+            Self::Report(_) | Self::ReportVideo(_) | Self::Reason(..) => FLAG,
             Self::Cancel => CLOSE,
             Self::React(button) => button.info().2,
             Self::Send(..) | Self::ShareDm(_) => SEND,
@@ -92,6 +94,7 @@ impl Action {
             Self::Folders => STAR,
             Self::Dislike | Self::Edit(_, Edit::Dislike) => DISLIKE,
             Self::Notes => NOTES,
+            Self::NoteEditor(_) => EDIT,
             Self::Web(_) => EXTERNAL,
             Self::Subscribe(..) => HEART,
             Self::Edit(_, Edit::Coin(CoinAmount::Two) | Edit::CoinLike(CoinAmount::Two)) => {
@@ -1129,7 +1132,7 @@ impl Panel {
         video: &app_core::VideoDetail,
     ) -> Option<(Choice, String)> {
         notes::editor_url_for_video(supported, is_upload, video)
-            .map(|url| (Choice::new("新建/编辑笔记", "在浏览器打开", false), url))
+            .map(|url| (Choice::new("新建/编辑笔记", "", false), url))
     }
 
     fn note_editor_choice(supported: bool, detail: &Detail) -> Option<(Choice, String)> {
@@ -1154,7 +1157,7 @@ impl Panel {
         if let Some((choice, url)) =
             Self::note_editor_choice(!d.shell.policy_untracked().is_tv(), &d.data.get())
         {
-            items.push((choice, Action::Web(url)));
+            items.push((choice, Action::NoteEditor(url)));
         }
         if let State::Ready(status) = self.status.get_untracked() {
             items.push((
@@ -1174,8 +1177,8 @@ impl Panel {
         }
         if let Some(target) = d.data.get().video.target() {
             items.push((
-                Choice::new("举报视频", "在浏览器打开", false),
-                Action::Web(target.report_url()),
+                Choice::new("举报视频", "", false),
+                Action::ReportVideo(target.report_url()),
             ));
         }
         self.present("更多操作", items);
@@ -1596,14 +1599,28 @@ impl Panel {
                     }
                 }
             }
+            Some(Action::NoteEditor(url)) => {
+                d.shell.open_web(
+                    crate::features::web::WebRequest::bilibili(url)
+                        .title("新建/编辑笔记")
+                        .on_close(move || d.refresh_notes())
+                        .on_error(move |msg| d.player.message(msg.to_owned())),
+                );
+            }
+            Some(Action::ReportVideo(url)) => {
+                d.shell.open_web(
+                    crate::features::web::WebRequest::bilibili(url)
+                        .title("举报视频")
+                        .on_error(move |msg| d.player.message(msg.to_owned())),
+                );
+            }
             Some(Action::Web(url)) => {
-                self.write.owner.run(|| {
-                    spawn(async move {
-                        if !open_url(url).await {
-                            d.player.message("无法打开链接");
-                        }
-                    });
-                });
+                d.shell.open_external_url(
+                    url,
+                    Some(std::rc::Rc::new(move |msg| {
+                        d.player.message(msg.to_owned())
+                    })),
+                );
             }
             Some(Action::Subscribe(old, next)) if old.status != next => {
                 self.submit_subscribe(d, old, next);
@@ -2238,7 +2255,7 @@ mod tests {
         };
         let (choice, url) = Panel::note_editor_choice_for_video(true, true, &video).unwrap();
         assert_eq!(choice.label, "新建/编辑笔记");
-        assert_eq!(choice.detail, "在浏览器打开");
+        assert_eq!(choice.detail, "");
         assert!(url.contains("oid=42"));
         assert!(Panel::note_editor_choice_for_video(false, true, &video).is_none());
         assert!(Panel::note_editor_choice_for_video(true, false, &video).is_none());

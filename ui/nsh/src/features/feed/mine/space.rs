@@ -476,11 +476,13 @@ impl Space {
             Action::Filter(s) => self.visit(b, &q, s, true),
             Action::Queue => b.offer_queue(None),
             Action::Submit => {
-                spawn(async move {
-                    if !open_url(app_core::space::account::SUBMISSION_URL).await {
-                        b.notify("无法打开浏览器");
-                    }
-                });
+                b.shell.open_web(
+                    crate::features::web::WebRequest::bilibili(
+                        app_core::space::account::SUBMISSION_URL,
+                    )
+                    .title("创作中心")
+                    .on_error(move |msg| b.notify(msg.to_owned())),
+                );
             }
         }
     }
@@ -915,7 +917,6 @@ impl Space {
         let primary_items = stored(primary_items);
         let primary_indices = stored(primary_indices);
         let margin = move || ctx.get().grid_margin();
-        let content_pad = move || margin().max(tokens::space::LG);
         let primary_trailing = (!has_filters && !trailing_controls.is_empty()).then(|| {
             view()
                 .flex_none()
@@ -972,10 +973,8 @@ impl Space {
                 .items_center()
                 .min_w_0()
                 .gap(px(6.))
-                .pl(move || px(content_pad()))
-                .pr(move || px(content_pad() + ctx.get().overscan_padding().right))
-                .border_b_1()
-                .border_color(tokens::hairline)
+                .pl(move || px(margin()))
+                .pr(move || px(margin() + ctx.get().overscan_padding().right))
                 .test_id("own-space-subfilters")
                 .child(filters)
                 .children(trailing_controls)

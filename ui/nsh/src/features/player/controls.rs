@@ -59,12 +59,11 @@ impl Player {
                         (
                             "在 B 站查看",
                             Rc::new(move || {
-                                let url = url.clone();
-                                spawn(async move {
-                                    if !open_url(url).await {
-                                        self.message("无法打开链接");
-                                    }
-                                });
+                                self.shell.open_web(
+                                    crate::features::web::WebRequest::bilibili(url.clone())
+                                        .title("在 B 站查看")
+                                        .on_error(move |msg| self.message(msg.to_owned())),
+                                );
                             }) as Rc<dyn Fn()>,
                         )
                     })

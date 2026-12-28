@@ -37,6 +37,8 @@ static CLEAR_ID: AtomicU64 = AtomicU64::new(1);
 static CLEAR_CALLS: Mutex<Option<HashMap<u64, HostCall>>> = Mutex::new(None);
 static SAVE_MEDIA_ID: AtomicU64 = AtomicU64::new(1);
 static SAVE_MEDIA_CALLS: Mutex<Option<HashMap<u64, HostCall>>> = Mutex::new(None);
+static WEB_SESSION_ID: AtomicU64 = AtomicU64::new(1);
+static WEB_SESSION_CALLS: Mutex<Option<HashMap<u64, HostCall>>> = Mutex::new(None);
 
 struct Log;
 impl log::Log for Log {
@@ -202,6 +204,7 @@ pub unsafe extern "C" fn giligili_install(
                 "lock" => Some("lock"),
                 "unlock" => Some("unlock"),
                 "release" => Some("release"),
+                "return_portrait" => Some("return_portrait"),
                 _ => None,
             },
             _ => None,
@@ -305,6 +308,25 @@ pub unsafe extern "C" fn giligili_install(
         unsafe { giligili_background_download_state(active, waiting) };
         call.resolve(Value::Bool(true));
     });
+    host.handle("giligili.webSession", |call| {
+        if TV {
+            call.resolve(Value::Bool(false));
+            return;
+        }
+        let Ok(payload) = serde_json::to_vec(call.data()) else {
+            call.resolve(Value::Bool(false));
+            return;
+        };
+        let id = WEB_SESSION_ID.fetch_add(1, Ordering::Relaxed);
+        {
+            let mut pending = WEB_SESSION_CALLS.lock().unwrap_or_else(|e| e.into_inner());
+            pending.get_or_insert_with(HashMap::new).insert(id, call);
+        }
+        unsafe extern "C" {
+            fn giligili_web_session(id: u64, bytes: *const u8, length: usize);
+        }
+        unsafe { giligili_web_session(id, payload.as_ptr(), payload.len()) };
+    });
     host.handle("giligili.finish", |call| call.resolve(Value::Null));
     view.set_ui_scale(UI_SCALE as f32);
     view.set_font_scale(Some(1.0));
@@ -329,6 +351,7 @@ pub unsafe extern "C" fn giligili_install(
             "giligili.scanQr",
             "giligili.saveMedia",
             "giligili.clearAppData",
+            "giligili.webSession",
             "giligili.backgroundDownload",
             "giligili.backgroundDownloadControl",
             "giligili.canBack"
@@ -336,7 +359,7 @@ pub unsafe extern "C" fn giligili_install(
         "picker": true,
         "clipboard": true,
         "notifications": !TV,
-        "webview": {"hosts": []},
+        "webview": {"hosts": if TV { &[][..] } else { ui_nsh::webview_hosts() }},
         "openUrl": {"schemes": ["https"]},
         "network": {"hosts": ["hdslb.com", "*.hdslb.com"]}
     });
@@ -461,6 +484,18 @@ pub unsafe extern "C" fn giligili_save_media_result(
         .and_then(|pending| pending.remove(&request));
     if let Some(call) = call {
         call.resolve(json!({"ok": ok, "message": text}));
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn giligili_web_session_result(request: u64, ok: bool) {
+    let call = WEB_SESSION_CALLS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_mut()
+        .and_then(|pending| pending.remove(&request));
+    if let Some(call) = call {
+        call.resolve(Value::Bool(ok));
     }
 }
 
