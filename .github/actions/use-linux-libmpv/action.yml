@@ -24,6 +24,9 @@ runs:
         name: linux-libmpv-${{ runner.arch }}
         path: ${{ runner.temp }}/mpv
 
+    - shell: bash
+      run: echo "MPV_DIR=$RUNNER_TEMP/mpv" >> "$GITHUB_ENV"
+
     - if: inputs.runtime == 'true' && runner.environment == 'github-hosted'
       shell: bash
       run: |
@@ -40,5 +43,4 @@ runs:
         lib="$RUNNER_TEMP/mpv"
         LC_ALL=C ldd -r "$lib/libmpv.so.2" 2>&1 | tee "$RUNNER_TEMP/mpv-dependencies"
         if grep -E 'not found|undefined symbol' "$RUNNER_TEMP/mpv-dependencies"; then exit 1; fi
-        echo "MPV_DIR=$lib" >> "$GITHUB_ENV"
         echo "LD_LIBRARY_PATH=$lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
