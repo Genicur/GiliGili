@@ -24,13 +24,13 @@ fn phone_detail_more_danmaku_and_public_notes_end_to_end() -> Result<(), String>
     assert!(ui.shows("查看笔记"));
     ui.press("text:点踩")?;
     expect(&mut ui, "text:需要登录主账号")?;
-    key(&mut ui, "back")?;
+    ui.back()?;
     ui.wait_for_gone("id:detail-actions-menu", Duration::from_secs(2))?;
 
     ui.press("id:player-more")?;
     expect(&mut ui, "id:player-more-tools")?;
     assert!(ui.screen().id("id:more-danmaku-list").is_err());
-    key(&mut ui, "back")?;
+    ui.back()?;
     ui.wait_for_gone("id:player-more-tools", Duration::from_secs(2))?;
 
     ui.native_event(
@@ -60,12 +60,12 @@ fn phone_detail_more_danmaku_and_public_notes_end_to_end() -> Result<(), String>
     assert!(ui.shows("点赞"));
     assert!(!ui.shows("取消点赞"));
     assert!(ui.shows("举报"));
-    key(&mut ui, "back")?;
+    ui.back()?;
     ui.wait_for_gone("id:detail-actions-menu", Duration::from_secs(2))?;
-    key(&mut ui, "back")?;
+    ui.back()?;
     expect(&mut ui, "id:detail-overview-feed")?;
 
-    ui.press("id:player-fullscreen")?;
+    toggle_fullscreen(&mut ui)?;
     ui.set_viewport(Size {
         width: px(844.),
         height: px(390.),
@@ -76,7 +76,7 @@ fn phone_detail_more_danmaku_and_public_notes_end_to_end() -> Result<(), String>
     ui.press("id:player-drawer-danmaku")?;
     expect(&mut ui, "id:player-fullscreen-drawer")?;
     expect(&mut ui, "id:detail-timeline")?;
-    key(&mut ui, "back")?;
+    ui.back()?;
     ui.wait_for_gone("id:player-fullscreen-drawer", Duration::from_secs(2))?;
 
     ui.set_viewport(Size {
@@ -91,8 +91,8 @@ fn phone_detail_more_danmaku_and_public_notes_end_to_end() -> Result<(), String>
     ui.press("id:more-danmaku-list")?;
     expect(&mut ui, "id:player-fullscreen-drawer")?;
     expect(&mut ui, "id:detail-timeline")?;
-    key(&mut ui, "back")?;
-    key(&mut ui, "back")?;
+    ui.back()?;
+    ui.back()?;
     expect(&mut ui, "id:detail-overview-feed")?;
 
     ui.press("id:detail-more")?;
@@ -109,7 +109,7 @@ fn phone_detail_more_danmaku_and_public_notes_end_to_end() -> Result<(), String>
     ui.wait_until("article opened", Duration::from_secs(5), |s| {
         media_id(s).is_none()
     })?;
-    key(&mut ui, "back")?;
+    ui.back()?;
     let restored = wait_media(&mut ui, id)?;
     assert!(restored > id);
     expect(&mut ui, "id:notes-list-2")?;
@@ -124,7 +124,7 @@ fn phone_detail_more_danmaku_and_public_notes_end_to_end() -> Result<(), String>
         height: px(844.),
     })
     .map_err(|e| e.to_string())?;
-    key(&mut ui, "back")?;
+    ui.back()?;
     expect(&mut ui, "id:detail-overview-feed")?;
     Ok(())
 }

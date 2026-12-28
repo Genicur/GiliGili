@@ -832,7 +832,7 @@ enum Menu {
 impl Menu {
     fn title(self) -> &'static str {
         match self {
-            Self::Video => "画质与编码",
+            Self::Video => "画质",
             Self::Audio => "音轨",
             Self::VideoRoutes => "视频线路",
             Self::AudioRoutes => "音频线路",
@@ -900,7 +900,7 @@ pub(in crate::features) enum MoreToolAction {
     RotateScreen,
     OrientationLock,
     Lock,
-    ExitFullscreen,
+    Fullscreen,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -920,7 +920,6 @@ enum Tool {
     Subtitles,
     Sound,
     More,
-    Expand,
     Picture,
     Background,
     Statistics,
@@ -931,7 +930,7 @@ enum Tool {
 }
 
 impl Tool {
-    const ALL: [Tool; 23] = [
+    const ALL: [Tool; 22] = [
         Self::Play,
         Self::Next,
         Self::Rewind,
@@ -947,7 +946,6 @@ impl Tool {
         Self::Subtitles,
         Self::Sound,
         Self::More,
-        Self::Expand,
         Self::Picture,
         Self::Background,
         Self::Statistics,
@@ -964,6 +962,7 @@ const COMPACT_WIDTH: f32 = 540.;
 struct Toolbar {
     compact: bool,
     tv: bool,
+    pointer: bool,
     phone: bool,
     small: bool,
     offline: bool,
@@ -974,6 +973,7 @@ struct Toolbar {
     full: bool,
     has_next: bool,
     wide: bool,
+    has_captions: bool,
     has_episodes: bool,
     has_related: bool,
     has_comments: bool,
@@ -999,15 +999,14 @@ impl Toolbar {
                     && (!self.offline || !self.audio_only)
             }
             Tool::DanmakuSettings => self.wide && !self.phone && !self.audio_only,
-            Tool::Expand => !self.tv || !self.full,
-            Tool::Sound => !self.compact || self.audio_only,
+            Tool::Sound => self.audio_only || (!self.compact && (self.tv || self.pointer)),
             Tool::Rate => !self.compact || self.offline || self.audio_only || self.tv,
             Tool::Rewind | Tool::Forward => {
                 !self.tv && !self.phone && !self.small && (self.full || self.audio_only)
             }
             Tool::Video => !self.offline,
             Tool::Danmaku => !self.audio_only,
-            Tool::Subtitles => !self.audio_only && !self.compact,
+            Tool::Subtitles => !self.audio_only && !self.compact && (self.tv || self.has_captions),
             Tool::Picture => !self.tv && self.pip && !self.audio_only,
             Tool::Background => !self.tv && self.background_audio && self.audio_only,
             Tool::Rotate | Tool::OrientationLock => {
@@ -1179,7 +1178,7 @@ pub(super) struct Player {
     credits: credits::Credits,
     menu_labels: Stored<Vec<String>>,
     stream_actions: Stored<Vec<audio::Item>>,
-    checked: Stored<usize>,
+    checked: Stored<Option<usize>>,
     item: Signal<usize>,
     triggers: popover::Triggers,
     menu_list: ElementRef,
@@ -1197,7 +1196,6 @@ pub(super) struct Player {
     pub(in crate::features) compose: ExitCallback,
     pub(in crate::features) reactions: ExitCallback,
     pub(in crate::features) theater_toggle: ExitCallback,
-    pub(in crate::features) sidebar_toggle: ExitCallback,
     pub(in crate::features) sidebar_open: Signal<bool>,
     pub(in crate::features) open_subtitles: Stored<Option<Rc<dyn Fn() -> bool>>>,
     danmaku: Signal<Comments>,
@@ -1506,6 +1504,10 @@ impl Player {
             .bg(rgb(tokens::player::CANVAS))
             .overflow_hidden()
             .test_id("player")
+            .when(ctx.get_untracked().is_tablet(), |v| {
+                v.on_mouse_enter(move |_: &MouseEvent| self.triggers.pointer_inside.set(true))
+                    .on_mouse_leave(move |_: &MouseEvent| self.triggers.pointer_inside.set(false))
+            })
             .on_layout(move |bounds: &Bounds<Points>| {
                 width.set(bounds.size.width.0);
                 height.set(bounds.size.height.0.max(1.));
@@ -1832,7 +1834,7 @@ mod tests {
     }
 
     #[test]
-    fn phone_inline_toolbar_has_minimal_five_bottom_controls_plus_more() {
+    fn phone_inline_toolbar_keeps_playback_and_more() {
         let phone = Toolbar {
             phone: true,
             compact: true,
@@ -1843,7 +1845,6 @@ mod tests {
         assert!(phone.visible(Tool::Play));
         assert!(phone.visible(Tool::Danmaku));
         assert!(phone.visible(Tool::Video));
-        assert!(phone.visible(Tool::Expand));
         assert!(phone.visible(Tool::More));
         assert!(!phone.visible(Tool::Rate));
         assert!(!phone.visible(Tool::Subtitles));
@@ -1863,7 +1864,7 @@ mod tests {
             rotate: true,
             ..Toolbar::default()
         };
-        assert_eq!(tablet_full.step(Some(Expand), true), Some(Rotate));
+        assert_eq!(tablet_full.step(Some(More), true), Some(Rotate));
         assert_eq!(tablet_full.step(Some(Rotate), true), Some(OrientationLock));
         assert_eq!(tablet_full.step(Some(OrientationLock), true), Some(Lock));
         assert_eq!(tablet_full.step(None, false), Some(Lock));
@@ -1919,6 +1920,7 @@ mod tests {
         assert!(!audio.visible(Video));
         assert!(!audio.visible(Danmaku));
         assert!(!audio.visible(Picture));
+        assert!(audio.visible(Sound));
         assert!(audio.visible(Background));
     }
 

@@ -49,6 +49,17 @@ fn retry_is_reachable_on_a_narrow_inline_player() -> Result<(), String> {
     Ok(())
 }
 
+fn seek_targets(ui: &Headless) -> Vec<u64> {
+    ui.screen()
+        .commands()
+        .iter()
+        .filter_map(|(_, cmd)| match cmd {
+            Command::Native { name, args } if name.as_ref() == "seek" => args.as_u64(),
+            _ => None,
+        })
+        .collect()
+}
+
 #[test]
 #[ignore = "uses public video metadata"]
 fn portrait_timeline_spans_above_one_row_of_touch_targets() -> Result<(), String> {
@@ -86,7 +97,6 @@ fn portrait_timeline_spans_above_one_row_of_touch_targets() -> Result<(), String
             "id:player-danmaku",
             "id:player-compose",
             "id:player-tracks",
-            "id:player-fullscreen",
         ] {
             let item = s.layout(name)?.ok_or(name)?;
             let b = item.bounds;
@@ -107,15 +117,31 @@ fn portrait_timeline_spans_above_one_row_of_touch_targets() -> Result<(), String
         }
         assert!((edge - (width - 4.)).abs() < 1.);
         ui.clear_commands();
+        for fraction in [0.2, 0.8] {
+            let at = point(px(width * fraction), stage.size.height * 0.5);
+            ui.press_at("id:player-stage", at)?;
+            ui.press_at("id:player-stage", at)?;
+        }
+        let seeks = seek_targets(&ui);
+        assert_eq!(seeks.len(), 2);
+        assert!(seeks[0] < seeks[1], "{width}: {seeks:?}");
+        assert!(ui.screen().id("id:player-exit-fullscreen").is_err());
+        ui.clear_commands();
         ui.drag(
             "id:player-progress",
             point(px(12.), px(0.)),
             DragOptions::default(),
         )?;
-        let seeks = ui.screen().commands().iter()
-            .filter(|(_, command)| matches!(command, Command::Native { name, .. } if name.as_ref() == "seek"))
-            .count();
-        assert_eq!(seeks, 1);
+        let seeks = seek_targets(&ui);
+        assert_eq!(seeks.len(), 1);
+        ui.native_event(
+            "id:native-player",
+            "status",
+            json!({
+                "id":id, "phase":"ready","firstFrame":true,"playing":false,
+                "foreground":true,"positionMs":seeks[0],"durationMs":duration,
+            }),
+        )?;
         ui.press("id:player-time")?;
         ui.wait_for("id:player-options")?;
         ui.back()?;

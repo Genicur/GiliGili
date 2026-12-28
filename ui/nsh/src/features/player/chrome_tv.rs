@@ -60,11 +60,14 @@ impl Player {
             ))
             .child(when(
                 move || is_full() && visible() && !overlay_open(),
-                move || self.tv_top_bar(),
+                move || self.tv_top_bar().map(crate::kit::transition::fade(150.)),
             ))
             .child(when(
                 move || is_full() && visible() && !overlay_open(),
-                move || self.large_controls(),
+                move || {
+                    self.large_controls(self.layout())
+                        .map(crate::kit::transition::fade(150.))
+                },
             ))
             .child(self.skip_button())
             .child(dynamic(move || {

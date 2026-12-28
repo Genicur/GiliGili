@@ -7,6 +7,7 @@ use crate::kit::{
 #[derive(Clone, Copy)]
 pub(super) struct Triggers {
     anchors: [ElementRef; 6],
+    pub(super) pointer_inside: Signal<bool>,
     pub(super) more: ElementRef,
     pub(super) hover: Stored<Option<Tool>>,
     pub(super) parent: Stored<usize>,
@@ -20,6 +21,7 @@ impl Triggers {
     pub(super) fn new() -> Self {
         Self {
             anchors: std::array::from_fn(|_| element_ref()),
+            pointer_inside: signal(false),
             more: element_ref(),
             hover: stored(None),
             parent: stored(0),

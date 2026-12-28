@@ -24,7 +24,8 @@ impl Player {
                 },
             ));
             [
-                self.touch_top_bar(Some(
+                self.touch_top_bar(
+                    bar,
                     when(
                         move || bar.get().visible(Tool::DanmakuList),
                         move || {
@@ -37,9 +38,8 @@ impl Player {
                             )
                             .test_id("player-drawer-danmaku")
                         },
-                    )
-                    .into_element(),
-                )),
+                    ),
+                ),
                 self.bottom_panel(self.playback_actions(row, bar)),
             ]
         })

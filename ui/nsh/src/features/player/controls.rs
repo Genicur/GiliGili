@@ -166,7 +166,7 @@ impl Player {
     pub(super) fn more_button(self) -> View {
         hud_icon_button(
             self.shell.ui_ctx,
-            SETTINGS,
+            MORE_VERT,
             "更多工具",
             move || self.hud_focused(Tool::More),
             move || self.more_open(),
@@ -269,7 +269,10 @@ impl Player {
             self.order_changed.get();
             self.is_fullscreen();
             self.mode.get();
-            self.shell.ui_ctx.get();
+            if self.shell.ui_ctx.get().is_tablet() {
+                self.triggers.pointer_inside.get();
+                self.surface.get();
+            }
             self.toolbar()
         })
     }
@@ -459,7 +462,7 @@ impl Player {
                 })
                 .child(dynamic(move || {
                     let on = enabled();
-                    icon(if on { CHAT } else { CHAT_OFF }, 17., move || {
+                    icon(if on { DANMAKU_ON } else { DANMAKU_OFF }, 16., move || {
                         if on {
                             tokens::PLAYER_ACCENT.rgba()
                         } else {
@@ -493,7 +496,7 @@ impl Player {
                 .tooltip(crate::kit::controls::icon_hint("弹幕设置"))
                 .accessibility_state(move || crate::kit::controls::selection(settings_active()))
                 .on_press(move || self.hud_press(Tool::DanmakuSettings))
-                .child(icon(FILTER, 16., move || {
+                .child(icon(DANMAKU_SETTINGS, 16., move || {
                     if settings_active() {
                         tokens::PLAYER_ACCENT.rgba()
                     } else {
@@ -596,7 +599,12 @@ impl Player {
                 self.menu_trigger(
                     hud_switch(
                         ctx,
-                        move || HudAction::new(if enabled() { CHAT } else { CHAT_OFF }, "弹幕"),
+                        move || {
+                            HudAction::new(
+                                if enabled() { DANMAKU_ON } else { DANMAKU_OFF },
+                                "弹幕",
+                            )
+                        },
                         move || self.hud_focused(Tool::Danmaku),
                         enabled,
                         move || self.hud_press(Tool::Danmaku),
@@ -620,7 +628,7 @@ impl Player {
                 self.menu_trigger(
                     self.action_icon(
                         Tool::DanmakuSettings,
-                        FILTER,
+                        DANMAKU_SETTINGS,
                         "弹幕设置",
                         "player-danmaku-settings",
                     ),
@@ -761,90 +769,6 @@ impl Player {
         .child(when(
             move || tv || !bar.get().compact,
             move || self.more_button().ml(spacing),
-        ))
-        .child(when(
-            move || {
-                ctx.get().is_tablet()
-                    && !bar.get().compact
-                    && !self.audio_only()
-                    && !self.is_fullscreen()
-                    && self.theater_toggle.get().is_some()
-            },
-            move || {
-                let active = move || self.is_theater();
-                hud_action(
-                    ctx,
-                    move || {
-                        HudAction::new(
-                            MEDIA_VIDEO,
-                            if active() {
-                                "退出影院模式"
-                            } else {
-                                "影院模式"
-                            },
-                        )
-                    },
-                    || false,
-                    active,
-                    move || {
-                        self.shell.note_touch_input();
-                        if let Some(toggle) = self.theater_toggle.get() {
-                            toggle();
-                        }
-                    },
-                )
-                .ml(spacing)
-                .test_id("player-theater")
-            },
-        ))
-        .child(when(
-            move || {
-                ctx.get().is_tablet()
-                    && !bar.get().compact
-                    && !self.audio_only()
-                    && !self.is_fullscreen()
-                    && self.is_theater()
-                    && self.sidebar_toggle.get().is_some()
-            },
-            move || {
-                let open = move || self.sidebar_open.get();
-                hud_action(
-                    ctx,
-                    move || {
-                        HudAction::new(
-                            PANEL_RIGHT,
-                            if open() {
-                                "收起侧栏"
-                            } else {
-                                "显示侧栏"
-                            },
-                        )
-                    },
-                    || false,
-                    open,
-                    move || {
-                        self.shell.note_touch_input();
-                        if let Some(toggle) = self.sidebar_toggle.get() {
-                            toggle();
-                        }
-                    },
-                )
-                .ml(spacing)
-                .test_id("player-sidebar-toggle")
-            },
-        ))
-        .child(when(
-            move || bar.get().visible(Tool::Expand),
-            move || {
-                when(
-                    move || self.is_fullscreen(),
-                    move || self.action_icon(Tool::Expand, SMALL, "退出全屏", "player-collapse"),
-                )
-                .otherwise(move || {
-                    self.action_icon(Tool::Expand, BIG, "全屏", "player-fullscreen")
-                        .ml(spacing)
-                })
-            },
         ))
     }
 

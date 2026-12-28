@@ -17,7 +17,7 @@ pub(super) fn wheel_action(event: &WheelEvent, size: [f32; 2]) -> Option<ScrollA
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Channel {
     Volume,
     Brightness,
@@ -127,8 +127,16 @@ impl Levels {
     }
 
     pub fn finish(self) {
+        self.hide_after(Duration::from_millis(800));
+    }
+
+    pub fn finish_touch(self) {
+        self.hide_after(Duration::from_millis(250));
+    }
+
+    fn hide_after(self, delay: Duration) {
         self.hide.start(async move {
-            timer(Duration::from_millis(800)).await;
+            timer(delay).await;
             self.shown.set(None);
         });
     }
@@ -150,8 +158,9 @@ impl Levels {
             };
             format!("{name}   {}%", self.value(channel))
         };
-        Some(ui_nsh_widgets::player::level_indicator(title, move || {
-            self.value(channel)
-        }))
+        Some(
+            ui_nsh_widgets::player::level_indicator(title, move || self.value(channel))
+                .map(crate::kit::transition::fade(120.)),
+        )
     }
 }

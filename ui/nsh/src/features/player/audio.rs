@@ -126,18 +126,14 @@ impl Player {
                     items.push(("仅播放音频".into(), Item::Track(Choice::AudioOnly(true))));
                 }
                 let automatic = if playback.video_choice().is_none() {
-                    format!("自动  ·  {}", playback.current_label())
+                    format!("自动 · {}", self.quality.get_untracked())
                 } else {
                     "自动".into()
                 };
                 items.push((automatic, Item::Track(Choice::Automatic)));
-                items.extend(
-                    playback
-                        .qualities()
-                        .into_iter()
-                        .enumerate()
-                        .map(|(index, label)| (label, Item::Track(Choice::Video(index)))),
-                );
+                items.extend(playback.qualities().into_iter().map(|(quality, label)| {
+                    (label.to_owned(), Item::Track(Choice::Video(quality)))
+                }));
                 if playback.multiple_audio_tracks() {
                     items.push(("选择音轨".into(), Item::AudioMenu));
                 }

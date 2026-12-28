@@ -91,7 +91,7 @@ fn workspace_keeps_player_size_while_reading_and_restores_video() -> Result<(), 
             .count(),
         1
     );
-    ui.press("id:player-fullscreen")?;
+    toggle_fullscreen(&mut ui)?;
     assert_eq!(stage_size(&ui)?.width.0, 1280.);
     key(&mut ui, "back")?;
     assert_eq!(rect(&ui, "id:player").size, compact.size);

@@ -42,11 +42,8 @@ impl ControlLock {
     }
 
     pub fn reveal(self) {
-        match self.state.get_untracked() {
-            LockState::Unlocked | LockState::Locked { hint_visible: true } => return,
-            LockState::Locked {
-                hint_visible: false,
-            } => {}
+        if matches!(self.state.get_untracked(), LockState::Unlocked) {
+            return;
         }
         self.state.set(LockState::Locked { hint_visible: true });
         self.hide.start(async move {
@@ -117,6 +114,7 @@ impl ControlLock {
                         shell.note_touch_input();
                         unlock();
                     })
+                    .map(crate::kit::transition::fade(150.))
                 },
             ))
     }

@@ -64,7 +64,7 @@ impl Player {
         let video = !self.audio_only();
         self.cancel_hold();
         match action {
-            Shortcut::Fullscreen => self.activate(Tool::Expand),
+            Shortcut::Fullscreen => self.toggle_fullscreen(),
             Shortcut::Lock if self.is_fullscreen_untracked() && video => self.activate(Tool::Lock),
             Shortcut::Pip if self.shell.pip && video => self.activate(Tool::Picture),
             Shortcut::Mute => self.activate(Tool::Sound),

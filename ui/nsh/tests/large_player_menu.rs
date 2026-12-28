@@ -12,7 +12,7 @@ fn tablet_menus_adjust_multiple_times_without_leaking_controls_or_exiting_fullsc
     let (_root, mut ui) = guest_with_device(false, false, true, false, Some(800))?;
     let id = open_upload(&mut ui, "https://www.bilibili.com/video/BV1et411b73Z?p=2")?;
     ui.native_event("id:native-player","status",json!({"id":id,"phase":"ready","playing":false,"firstFrame":true,"foreground":true,"durationMs":650000,"positionMs":12000}))?;
-    ui.press("id:player-fullscreen")?;
+    toggle_fullscreen(&mut ui)?;
     ui.wait_for("id:player-rate")?;
     ui.press("id:player-drawer-danmaku")?;
     ui.wait_for("id:detail-timeline")?;
@@ -46,7 +46,8 @@ fn tablet_menus_adjust_multiple_times_without_leaking_controls_or_exiting_fullsc
     assert!(ui.screen().id("id:player-options").is_err());
     assert!(!ui.screen().accessibility_state("id:player-rate")?.selected);
     ui.wait_for("id:player-exit-fullscreen")?;
-    ui.long_press("id:player-mute")?;
+    ui.press("id:player-more")?;
+    ui.press("id:more-sound")?;
     ui.wait_for("id:player-volume")?;
     ui.drag(
         "label:播放器音量",
@@ -67,9 +68,11 @@ fn tablet_menus_adjust_multiple_times_without_leaking_controls_or_exiting_fullsc
     assert!(volume(&ui) > start);
     assert!(!ui.screen().commands().iter().any(|(_,cmd)|matches!(cmd,Command::Native{name,..} if matches!(name.as_ref(),"seek"|"toggle"|"hold"))));
     key(&mut ui, "back")?;
+    ui.wait_for("id:player-more-tools")?;
+    key(&mut ui, "back")?;
     ui.wait_for("id:player-exit-fullscreen")?;
     key(&mut ui, "back")?;
-    ui.wait_for("id:player-fullscreen")?;
+    ui.wait_for_gone("id:player-exit-fullscreen", Duration::from_secs(2))?;
     assert_eq!(media_id(ui.screen()), Some(id));
     ui.set_viewport(Size {
         width: px(1280.),
@@ -105,7 +108,9 @@ fn tablet_menus_adjust_multiple_times_without_leaking_controls_or_exiting_fullsc
     key(&mut ui, "back")?;
     ui.wait_for("id:player-more-tools")?;
     let tools = ui.screen().layout("id:player-more-tools")?.ok_or("tools")?;
-    assert!(!tools.hidden && !tools.clipped && tools.bounds.size.height.0 < 600.);
+    assert!(!tools.hidden && !tools.clipped);
+    assert!(tools.bounds.origin.y.0 > 0. && tools.bounds.bottom().0 < 800.);
+    assert!(tools.bounds.size.width.0 < 360.);
     key(&mut ui, "back")?;
     ui.press("id:player-tracks")?;
     ui.wait_for("id:player-options")?;
@@ -128,6 +133,13 @@ fn tablet_menus_adjust_multiple_times_without_leaking_controls_or_exiting_fullsc
             );
             ui.wait(Duration::from_millis(32))
         };
+    mouse(&mut ui, "id:player", EventKind::MouseEnter)?;
+    mouse(&mut ui, "id:player-mute", EventKind::MouseEnter)?;
+    ui.wait_for("id:player-volume")?;
+    mouse(&mut ui, "id:player-mute", EventKind::MouseLeave)?;
+    mouse(&mut ui, "id:player", EventKind::MouseLeave)?;
+    ui.wait_for_gone("id:player-options", Duration::from_secs(2))?;
+    assert!(ui.screen().id("id:player-mute").is_err());
     mouse(&mut ui, "id:player-rate", EventKind::MouseEnter)?;
     ui.wait_for("id:player-options")?;
     mouse(&mut ui, "id:player-rate", EventKind::MouseLeave)?;

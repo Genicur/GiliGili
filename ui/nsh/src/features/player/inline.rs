@@ -183,22 +183,49 @@ impl Player {
                             self.danmaku
                                 .with(|p| c.selected(p) == if c == Area { i } else { 0 })
                         };
-                        button(label, move || {
-                            self.shell.note_touch_input();
-                            self.edit_comment(|p| {
-                                c.apply(p, if c == Area { i } else { 1 - c.selected(p) })
+                        let glyph = match c {
+                            Scroll => Some(DANMAKU_SCROLL),
+                            Top => Some(DANMAKU_TOP),
+                            Bottom => Some(DANMAKU_BOTTOM),
+                            _ => None,
+                        };
+                        let tile = if let Some(glyph) = glyph {
+                            view()
+                                .role(AccessibilityRole::Button)
+                                .label(label)
+                                .on_press(move || {
+                                    self.shell.note_touch_input();
+                                    self.edit_comment(|p| {
+                                        c.apply(p, if c == Area { i } else { 1 - c.selected(p) })
+                                    })
+                                })
+                                .flex_row()
+                                .items_center()
+                                .justify_center()
+                                .gap(px(3.))
+                                .min_w(px(32.))
+                                .rounded(px(6.))
+                                .child(icon(glyph, 14., || tokens::INK.rgba()))
+                                .child(text(label).text_size(px(12.5)).text_color(tokens::INK))
+                        } else {
+                            button(label, move || {
+                                self.shell.note_touch_input();
+                                self.edit_comment(|p| {
+                                    c.apply(p, if c == Area { i } else { 1 - c.selected(p) })
+                                })
                             })
-                        })
-                        .flex_1()
-                        .h(px(28.))
-                        .bg(move || {
-                            if active() {
-                                tokens::ACCENT.rgba().opacity(0.19)
-                            } else {
-                                tokens::INK.rgba().opacity(0.05)
-                            }
-                        })
-                        .opacity(move || if active() { 1. } else { 0.48_f32 })
+                        };
+                        tile
+                            .flex_1()
+                            .h(px(28.))
+                            .bg(move || {
+                                if active() {
+                                    tokens::ACCENT.rgba().opacity(0.19)
+                                } else {
+                                    tokens::INK.rgba().opacity(0.05)
+                                }
+                            })
+                            .opacity(move || if active() { 1. } else { 0.48_f32 })
                     },
                 )))
                 .child(line());
@@ -280,9 +307,18 @@ impl Player {
     }
 
     pub(super) fn light_available(self) -> bool {
-        !self.audio_only()
+        !self.shell.tv
+            && !self.audio_only()
             && (self.levels.light.get_untracked().is_some()
                 || self.with_native_untracked(|s| s.and_then(|s| s.system_light).is_some()))
+    }
+
+    pub(super) fn sound_title(self) -> &'static str {
+        if self.light_available() {
+            "声音与亮度"
+        } else {
+            Menu::Sound.title()
+        }
     }
 
     pub(super) fn inline_sound(self) -> View {

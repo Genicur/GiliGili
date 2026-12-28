@@ -19,6 +19,7 @@ use app_core::{
 
 use media_core::source::{LocalMedia, LocalTracks, TrackVolume};
 use serde::Serialize;
+use ui_model::format::{playable_video_qualities, video_label};
 use url::Url;
 
 use crate::catalog;
@@ -337,15 +338,8 @@ impl Playback {
         })
     }
 
-    pub fn qualities(&self) -> Vec<String> {
-        self.catalog
-            .video
-            .iter()
-            .map(|track| {
-                let codec = track.codec.map_or("", |c| c.label());
-                format!("{}  {codec}", track.label)
-            })
-            .collect()
+    pub fn qualities(&self) -> Vec<(u32, &str)> {
+        playable_video_qualities(&self.catalog).collect()
     }
 
     pub fn multiple_audio_tracks(&self) -> bool {
@@ -395,8 +389,8 @@ impl Playback {
         self.plan.choices(&self.catalog)
     }
 
-    pub fn video_choice(&self) -> Option<usize> {
-        (!self.plan.automatic).then_some(self.plan.tracks.video)
+    pub fn video_choice(&self) -> Option<u32> {
+        (!self.plan.automatic).then(|| self.catalog.video[self.plan.tracks.video].quality)
     }
 
     pub fn can_listen(&self) -> bool {
@@ -494,10 +488,11 @@ impl Playback {
             } else {
                 vec![]
             };
+            let track = &self.catalog.video[plan.tracks.video];
             (
                 primary,
                 audio,
-                self.catalog.video[plan.tracks.video].label.clone(),
+                video_label(track.quality, &track.label).to_owned(),
             )
         };
         let hdr = !plan.audio_only
