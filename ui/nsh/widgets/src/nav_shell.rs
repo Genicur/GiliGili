@@ -215,11 +215,22 @@ pub fn destinations<T: Copy + 'static>(
                                                 }),
                                         )
                                         .into_element(),
-                                    None => icon(glyph, 23., tint).into_element(),
+                                    None => if active() {
+                                        crate::icons::icon_bold(glyph, 23., tint).into_element()
+                                    } else {
+                                        icon(glyph, 23., tint).into_element()
+                                    },
                                 })
                                 .into_element()
                             }
-                            None => icon(glyph, 23., tint).into_element(),
+                            None => dynamic(move || {
+                                if active() {
+                                    crate::icons::icon_bold(glyph, 23., tint).into_element()
+                                } else {
+                                    icon(glyph, 23., tint).into_element()
+                                }
+                            })
+                            .into_element(),
                         };
                         let icon_slot = view()
                             .w(px(36.))

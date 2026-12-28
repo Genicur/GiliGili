@@ -6,6 +6,13 @@ use crate::{
 use nsh_core::{TouchEvent, TouchPhase, prelude::*};
 pub use ui_nsh_widgets::tabs::{ScrollableTabs, TabItem};
 
+const SWIPE_ACTIVATION_X_DP: f32 = 10.;
+const SWIPE_ACTIVATION_Y_DP: f32 = 12.;
+const SWIPE_DISTANCE_DP: f32 = 32.;
+const SWIPE_FLICK_DISTANCE_DP: f32 = 18.;
+const SWIPE_FLICK_VELOCITY_DP_PER_SEC: f32 = 320.;
+const SWIPE_DIRECTION_RATIO: f32 = 1.5;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Swipe {
     Previous,
@@ -16,7 +23,13 @@ impl Swipe {
     fn from_pan(event: &PanEvent) -> Option<Self> {
         let x = event.translation.x.0;
         let y = event.translation.y.0;
-        if event.cancelled || x.abs() < 48. || x.abs() < 2. * y.abs() {
+        if event.cancelled || x.abs() < SWIPE_DIRECTION_RATIO * y.abs() {
+            return None;
+        }
+        let flick = x.abs() >= SWIPE_FLICK_DISTANCE_DP
+            && event.velocity_x * x > 0.
+            && event.velocity_x.abs() >= SWIPE_FLICK_VELOCITY_DP_PER_SEC;
+        if !flick && x.abs() < SWIPE_DISTANCE_DP {
             return None;
         }
         Some(if x < 0. { Self::Next } else { Self::Previous })
@@ -54,7 +67,10 @@ pub(crate) fn swipe_from(
     }
     let start = stored(None);
     view()
-        .pan_activation(PanActivation::horizontal(px(14.), px(10.)))
+        .pan_activation(PanActivation::horizontal(
+            px(SWIPE_ACTIVATION_X_DP),
+            px(SWIPE_ACTIVATION_Y_DP),
+        ))
         .on_touch(move |event: &TouchEvent| {
             if event.phase == TouchPhase::Cancel || event.points.len() != 1 {
                 start.replace(None);
@@ -147,18 +163,24 @@ mod tests {
 
     #[test]
     fn swipe_requires_a_completed_horizontal_pan() {
-        let drag = |x, y, cancelled| {
+        let drag = |x, y, vx, cancelled| {
             Swipe::from_pan(&PanEvent {
                 translation: point(px(x), px(y)),
+                velocity_x: vx,
                 cancelled,
                 ..Default::default()
             })
         };
-        assert_eq!(drag(-80., 12., false), Some(Swipe::Next));
-        assert_eq!(drag(80., -12., false), Some(Swipe::Previous));
-        assert_eq!(drag(40., 0., false), None);
-        assert_eq!(drag(80., 56., false), None);
-        assert_eq!(drag(-80., -5., true), None);
+        assert_eq!(drag(-80., 12., 0., false), Some(Swipe::Next));
+        assert_eq!(drag(80., -12., 0., false), Some(Swipe::Previous));
+        assert_eq!(drag(-34., 18., 0., false), Some(Swipe::Next));
+        assert_eq!(drag(24., 0., 0., false), None);
+        assert_eq!(drag(-20., 6., -420., false), Some(Swipe::Next));
+        assert_eq!(drag(20., -6., 420., false), Some(Swipe::Previous));
+        assert_eq!(drag(20., 0., -420., false), None);
+        assert_eq!(drag(-14., 0., -600., false), None);
+        assert_eq!(drag(80., 56., 0., false), None);
+        assert_eq!(drag(-80., -5., -500., true), None);
     }
 
     #[test]

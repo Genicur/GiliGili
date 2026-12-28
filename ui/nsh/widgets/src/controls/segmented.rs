@@ -66,7 +66,7 @@ fn sliding_thumb(
         let Some(index) = index else { return };
         let x = width * index as f32;
         if !reduce_motion() && last.is_some_and(|(i, w)| i != index && w == width) {
-            let _ = offset.timing(x, 180., Easing::EaseOut);
+            let _ = offset.timing(x, 125., Easing::EaseOut);
         } else {
             offset.set(x);
         }
