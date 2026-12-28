@@ -548,12 +548,10 @@ impl Details {
         const HEIGHT: f32 = 36.;
         let visible = count.min(COMPACT_EPISODE_ROWS);
         let scroll = element_ref();
-        if let Some(index) = current.filter(|_| count > visible) {
-            spawn(async move {
-                next_frame().await;
-                scroll.scroll_to_index(index as u32, Percentage(0.5), px(0.), false);
-            });
-        }
+        let start = current
+            .unwrap_or_default()
+            .saturating_sub(visible / 2)
+            .min(count - visible);
         if !theater {
             effect(move || {
                 if let Focus::Phone(phone::Item::Episode(source, index)) = self.focus.get()
@@ -628,6 +626,7 @@ impl Details {
             })
         })
         .test_id("detail-compact-episodes")
+        .initial_scroll_index(start)
         .element_ref(&scroll)
         .w_full()
         .h(px(visible as f32 * HEIGHT))
