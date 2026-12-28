@@ -128,6 +128,9 @@ impl SeasonDirectory for Api {
         page: NonZeroU32,
         cookie: Option<&HeaderValue>,
     ) -> Result<CardPage, RequestError> {
+        if filters.has_multiple() {
+            return Err(RequestError::Unavailable("索引多选需要分批查询。".into()));
+        }
         let page = page.to_string();
         self.pgc_index_cards(
             filter_query(filters).chain([
@@ -239,6 +242,7 @@ fn filter_query(filters: &IndexFilters) -> impl Iterator<Item = (&str, &str)> {
             IndexField::Region => REGION_KEY,
             IndexField::Style => STYLE_KEY,
             IndexField::Year => YEAR_KEY,
+            IndexField::ReleaseDate => "release_date",
             IndexField::Status => STATUS_KEY,
             IndexField::Version => VERSION_KEY,
             IndexField::Filter(field) => field,
@@ -284,6 +288,7 @@ impl IndexConditions {
                     REGION_KEY => IndexField::Region,
                     STYLE_KEY => IndexField::Style,
                     YEAR_KEY => IndexField::Year,
+                    "release_date" => IndexField::ReleaseDate,
                     STATUS_KEY => IndexField::Status,
                     VERSION_KEY => IndexField::Version,
                     _ => IndexField::Filter(filter.field),

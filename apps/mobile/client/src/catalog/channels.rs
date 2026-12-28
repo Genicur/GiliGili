@@ -45,6 +45,23 @@ impl Channel {
         cursor: Option<&Cursor>,
         rules: &Filters,
     ) -> Result<Loaded, RequestError> {
+        if let Self::Index(category, filters) = self
+            && filters.has_multiple()
+        {
+            let position = match cursor {
+                Some(Cursor::Index(position)) => Some(position.as_ref()),
+                None => None,
+                _ => return Err(RequestError::Unavailable("索引分页位置无效。".into())),
+            };
+            let cookie = app.search_cookie(false)?;
+            let (items, next) = filters.load_batch(position, |query, number| {
+                app.season_directory()
+                    .pgc_index_page(*category, query, number, cookie.as_ref())
+            })?;
+            let mut page = seasons(series::Page { items, next: None });
+            page.next = next.map(|p| Cursor::Index(Box::new(p)));
+            return Ok(page.into());
+        }
         let number = page_number(cursor)?;
         if number != NonZeroU32::MIN && !matches!(self, Self::Index(..) | Self::Following(_)) {
             return Err(RequestError::Unavailable("此列表没有下一页。".into()));

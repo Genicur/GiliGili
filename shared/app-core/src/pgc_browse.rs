@@ -510,7 +510,7 @@ pub struct IndexGroup {
     #[serde(deserialize_with = "index_options")]
     options: Vec<IndexOption>,
     #[serde(skip)]
-    selected: usize,
+    selected: Vec<usize>,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
@@ -522,6 +522,7 @@ pub enum IndexField {
     Status,
     Version,
     Filter(String),
+    ReleaseDate,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
@@ -542,18 +543,11 @@ fn index_options<'de, D: serde::Deserializer<'de>>(
 }
 
 impl IndexGroup {
-    const DEFAULT_SELECTION: usize = 0;
-
     pub fn new(name: String, field: IndexField, options: Vec<IndexOption>) -> Option<Self> {
         if options.is_empty() {
             return None;
         }
-        Some(Self {
-            name,
-            field,
-            options,
-            selected: Self::DEFAULT_SELECTION,
-        })
+        Some(Self { name, field, options, selected: Vec::new() })
     }
 
     pub fn name(&self) -> &str {
@@ -565,11 +559,11 @@ impl IndexGroup {
     }
 
     pub fn selected_option(&self) -> &IndexOption {
-        &self.options[self.selected]
+        &self.options[self.selected()]
     }
 
     pub fn active_option(&self) -> Option<&IndexOption> {
-        (self.selected != Self::DEFAULT_SELECTION).then(|| self.selected_option())
+        self.selected.first().map(|&i| &self.options[i])
     }
 
     pub fn options(&self) -> impl Iterator<Item = &str> {
@@ -577,7 +571,31 @@ impl IndexGroup {
     }
 
     pub fn selected(&self) -> usize {
-        self.selected
+        self.selected.first().copied().unwrap_or(0)
+    }
+
+    pub fn selections(&self) -> &[usize] {
+        if self.selected.is_empty() {
+            &[0]
+        } else {
+            &self.selected
+        }
+    }
+
+    pub fn active_options(&self) -> impl Iterator<Item = &IndexOption> {
+        self.selected.iter().map(|&i| &self.options[i])
+    }
+
+    pub fn is_year(&self) -> bool {
+        matches!(self.field, IndexField::Year | IndexField::ReleaseDate)
+    }
+
+    fn set(&mut self, indices: Vec<usize>) -> bool {
+        if self.selected == indices {
+            return false;
+        }
+        self.selected = indices;
+        true
     }
 }
 
@@ -604,16 +622,24 @@ impl IndexFilters {
 
     pub fn retain_selections(&mut self, previous: &Self) {
         for group in &mut self.0 {
-            if let Some(option) = previous
-                .0
+            let Some(prior) = previous.0.iter().find(|prior| prior.field == group.field) else {
+                continue;
+            };
+            group.selected = group
+                .options
                 .iter()
-                .find(|prior| prior.field == group.field)
-                .and_then(IndexGroup::active_option)
-                && let Some(selected) = group.options.iter().position(|candidate| {
-                    candidate.keyword == option.keyword && candidate.sort == option.sort
+                .enumerate()
+                .skip(1)
+                .filter_map(|(i, option)| {
+                    prior
+                        .active_options()
+                        .any(|old| old.keyword == option.keyword && old.sort == option.sort)
+                        .then_some(i)
                 })
-            {
-                group.selected = selected;
+                .collect();
+            if group.is_year() && group.selected.len() > 1 {
+                group.selected =
+                    (group.selected[0]..=group.selected[group.selected.len() - 1]).collect();
             }
         }
     }
@@ -622,11 +648,15 @@ impl IndexFilters {
         self.0.len() == other.0.len()
             && self.0.iter().all(|group| {
                 other.0.iter().any(|prior| {
-                    let option = group.selected_option();
-                    let selected = prior.selected_option();
                     group.field == prior.field
-                        && option.keyword == selected.keyword
-                        && option.sort == selected.sort
+                        && group.selections().len() == prior.selections().len()
+                        && group.selections().iter().all(|&i| {
+                            let option = &group.options[i];
+                            prior.selections().iter().any(|&j| {
+                                let selected = &prior.options[j];
+                                option.keyword == selected.keyword && option.sort == selected.sort
+                            })
+                        })
                 })
             })
     }
@@ -639,24 +669,55 @@ impl IndexFilters {
         let Some(group) = self.0.get_mut(group) else {
             return false;
         };
-        if option >= group.options.len() || option == group.selected {
+        if option >= group.options.len() {
             return false;
         }
-        group.selected = option;
+        group.set(if option == 0 { Vec::new() } else { vec![option] })
+    }
+
+    pub fn toggle(&mut self, group: usize, option: usize) -> bool {
+        let Some(g) = self.0.get_mut(group) else {
+            return false;
+        };
+        if option == 0 || matches!(g.field, IndexField::Order) || g.is_year() {
+            return self.select(group, option);
+        }
+        if option >= g.options.len() {
+            return false;
+        }
+        match g.selected.binary_search(&option) {
+            Ok(i) => {
+                g.selected.remove(i);
+            }
+            Err(i) => g.selected.insert(i, option),
+        }
         true
+    }
+
+    pub fn select_years(&mut self, group: usize, a: usize, b: usize) -> bool {
+        let Some(g) = self.0.get_mut(group) else {
+            return false;
+        };
+        if !g.is_year() || a.min(b) == 0 || a.max(b) >= g.options.len() {
+            return false;
+        }
+        g.set((a.min(b)..=a.max(b)).collect())
     }
 
     pub fn reset(&mut self) -> bool {
         let mut changed = false;
         for group in &mut self.0 {
             if !matches!(group.field, IndexField::Order) && group.active_option().is_some() {
-                group.selected = IndexGroup::DEFAULT_SELECTION;
+                group.selected.clear();
                 changed = true;
             }
         }
         changed
     }
 }
+
+mod index;
+pub use index::IndexPosition;
 
 pub trait SeasonDirectory {
     fn pgc_recommendations(
