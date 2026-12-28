@@ -1970,7 +1970,7 @@ mod tests {
                     b.phone_workspace()
                 })
                 .child(b.history.dialog(b))
-                .child(dynamic(move || b.banner.get().map(|message| text(message))))
+                .child(dynamic(move || b.banner.get().map(text)))
                 .child(dynamic(move || match b.sheet.get()? {
                     Sheet::Library(mode) => Some(untracked(|| page(b, mode))),
                     Sheet::WatchLaterBatch => {
