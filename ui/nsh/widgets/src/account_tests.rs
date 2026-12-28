@@ -74,7 +74,7 @@ fn qr_confirmation_expiry_error_and_refresh_are_visible() -> Result<(), &'static
     let batch = core.commit().ok_or("render")?;
     assert!(shows(&batch, "正在生成登录二维码…"));
     for (event, message) in [
-        ("scan", "已扫码，请在手机确认登录。"),
+        ("scan", "等待确认登录"),
         ("expire", "二维码已过期，请重新生成。"),
         ("刷新二维码", "正在生成登录二维码…"),
         ("fail", "请求失败"),

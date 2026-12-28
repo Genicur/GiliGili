@@ -87,8 +87,8 @@ impl Qr {
     pub fn message(&self) -> &str {
         match self {
             Self::Loading => "正在生成登录二维码…",
-            Self::Ready(_) => "请用哔哩哔哩 App 扫码",
-            Self::Scanned => "已扫码，请在手机确认登录。",
+            Self::Ready(_) => "请用哔哩哔哩或 GiliGili 扫码",
+            Self::Scanned => "等待确认登录",
             Self::Expired => "二维码已过期，请重新生成。",
             Self::Error(message) => message,
             Self::Saving => "已确认，正在安全保存账号…",

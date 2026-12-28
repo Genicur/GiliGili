@@ -824,8 +824,10 @@ impl Editor {
                 super::shortcuts::help(self.shell, move || self.close_overlay()).into_element()
             }
             Overlay::Account(entry) => {
-                account::entry_page(self.shell, browser, entry, move || self.close_overlay())
-                    .into_element()
+                account::entry_page(self.shell, browser, entry, self.message, move || {
+                    self.close_overlay()
+                })
+                .into_element()
             }
             Overlay::AccountAction => self.account_action_view().into_element(),
             Overlay::AccountPurpose => self.account_purpose_view().into_element(),

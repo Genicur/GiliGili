@@ -169,8 +169,8 @@ impl<P: Copy + Eq + 'static> Manager<P> {
         }];
         if can_authorize && loaded && !empty {
             rows.push(Row {
-                label: "扫码授权其他设备".into(),
-                detail: "扫描桌面端、TV 或网页的登录二维码".into(),
+                label: "扫码授权".into(),
+                detail: String::new(),
                 command: Command::AuthorizeDevice,
                 selected: false,
             });
@@ -268,7 +268,7 @@ impl<P: Copy + Eq + 'static> Manager<P> {
                     "扫码添加家庭成员"
                 }
                 .into(),
-                detail: "使用手机哔哩哔哩扫码登录，随时切换成员或游客".into(),
+                detail: "扫码登录，随时切换成员或游客".into(),
                 command: Command::Login,
                 selected: false,
             },
@@ -343,7 +343,7 @@ impl<P: Copy + 'static> Row<P> {
                 ctx,
                 match self.command {
                     Command::Login if large => Some(icons::PLUS),
-                    Command::AuthorizeDevice => Some(icons::CAMERA),
+                    Command::AuthorizeDevice => Some(icons::SCAN_LINE),
                     _ => None,
                 },
                 self.label,

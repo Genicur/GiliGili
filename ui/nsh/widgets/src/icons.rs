@@ -2,6 +2,7 @@ use nsh_core::{element::ImageSrc, prelude::*};
 
 pub const PAUSE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>"#;
 pub const COMMENT: &str = include_str!("../../../../assets/icons/lucide/message-circle.svg");
+pub const SCAN_LINE: &str = include_str!("../../../../assets/icons/lucide/scan-line.svg");
 pub const REPOST: &str = include_str!("../../../../assets/icons/lucide/repeat-2.svg");
 pub const SOCIAL: &str = include_str!("../../../../assets/icons/custom/social.svg");
 pub const ASPECT: &str = include_str!("../../../../assets/icons/custom/aspect.svg");

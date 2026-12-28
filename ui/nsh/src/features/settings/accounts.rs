@@ -872,10 +872,14 @@ impl Editor {
                     view()
                         .test_id("settings-authorize-device")
                         .role(AccessibilityRole::Button)
-                        .label("授权设备")
-                        .h(px(30.))
-                        .hit_slop(EdgeInsets::all(px(6.)))
-                        .px(px(10.))
+                        .label(ui_model::device_login::TITLE)
+                        .w(px(tokens::MIN_TOUCH_TARGET))
+                        .h(px(32.))
+                        .hit_slop(EdgeInsets {
+                            top: px(6.),
+                            bottom: px(6.),
+                            ..EdgeInsets::default()
+                        })
                         .rounded(px(tokens::radius::SM))
                         .hover(|v| v.bg(tokens::HOVER))
                         .active(|v| v.bg(tokens::PRESSED))
@@ -886,12 +890,7 @@ impl Editor {
                             self.shell.note_touch_input();
                             self.open_overlay(Overlay::Account(AccountEntry::Authorize));
                         })
-                        .child(
-                            text("授权设备")
-                                .text_size(px(13.))
-                                .text_color(tokens::INK)
-                                .number_of_lines(1),
-                        )
+                        .child(icon(SCAN_LINE, 20., || tokens::INK.rgba()))
                 },
             ))
             .child(
@@ -1279,10 +1278,7 @@ impl Editor {
                 ctx,
                 None,
                 "同步观看记录到 B 站",
-                RowNote::Help(
-                    Setting::WatchSync.id(),
-                    "将本机播放进度上报至观看记录账号。",
-                ),
+                None,
                 watch_sync_trailing,
                 move || self.focused(FocusArea::Item(Setting::WatchSync)),
                 false,

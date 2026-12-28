@@ -89,10 +89,6 @@ pub fn parse_device_login(raw: &str) -> Result<DeviceLoginTarget, DeviceAuthErro
     DeviceLoginTarget::parse(raw).ok_or(DeviceAuthError::InvalidQr)
 }
 
-pub fn decode_qr_luma(width: usize, height: usize, luma: &[u8]) -> Option<String> {
-    qr::decode_luma(width, height, luma)
-}
-
 pub fn decode_qr_image_bytes(bytes: &[u8]) -> Option<String> {
     qr::decode_image_bytes(bytes)
 }

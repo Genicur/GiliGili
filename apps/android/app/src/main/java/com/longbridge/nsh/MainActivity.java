@@ -394,6 +394,7 @@ public final class MainActivity extends Activity {
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
         if (focused) {
+            if (qrScan != null) qrScan.onFocus();
             if (fullscreen) applyFullscreenBars();
             nudgeLaunchFrame("focus", false);
         } else if (app != null) {
@@ -503,7 +504,7 @@ public final class MainActivity extends Activity {
             return;
         }
         if (request == QrScanBridge.SCAN_QR) {
-            qrScan.finish(result, data);
+            qrScan.finish(result, data, hasWindowFocus());
             return;
         }
         if (request == VoiceSearchBridge.VOICE_SEARCH) {

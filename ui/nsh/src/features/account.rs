@@ -184,9 +184,18 @@ pub(super) fn entry_page(
     shell: Shell,
     browser: Option<Browser>,
     entry: Entry,
+    feedback: Signal<String>,
     close: impl Fn() + Copy + 'static,
 ) -> impl IntoElement {
-    open_page(shell, browser, false, None, entry, stored(Rc::new(close)))
+    open_page(
+        shell,
+        browser,
+        false,
+        None,
+        entry,
+        Some(feedback),
+        stored(Rc::new(close)),
+    )
 }
 
 pub(super) fn scoped_page(
@@ -202,18 +211,19 @@ pub(super) fn scoped_page(
         login,
         purpose,
         Entry::Directory,
+        None,
         stored(Rc::new(close)),
     )
 }
 
-fn open_page(
+fn account_page(
     shell: Shell,
     browser: Option<Browser>,
-    login: bool,
     purpose: Option<Purpose>,
     entry: Entry,
+    feedback: Option<Signal<String>>,
     close: Stored<Rc<dyn Fn()>>,
-) -> impl IntoElement {
+) -> AccountPage {
     let purpose = if shell.tv { None } else { purpose };
     let refresh_target = match entry {
         Entry::RefreshLogin(mid) => Some(mid),
@@ -221,8 +231,8 @@ fn open_page(
     };
     let mode = signal(AccountMode::Directory { remove: None });
     let form = Form::new();
-    let authorize = Authorize::new();
-    let page = AccountPage {
+    let authorize = Authorize::new(shell, feedback);
+    AccountPage {
         form,
         authorize,
         rail: PageRail::new(browser, Primary::Mine, move || {
@@ -251,7 +261,19 @@ fn open_page(
         polling: Task::new(),
         expiry: Task::new(),
         list: element_ref(),
-    };
+    }
+}
+
+fn open_page(
+    shell: Shell,
+    browser: Option<Browser>,
+    login: bool,
+    purpose: Option<Purpose>,
+    entry: Entry,
+    feedback: Option<Signal<String>>,
+    close: Stored<Rc<dyn Fn()>>,
+) -> impl IntoElement {
+    let page = account_page(shell, browser, purpose, entry, feedback, close);
     page.rebuild();
     page.reload();
     if login || entry != Entry::Directory {
@@ -310,7 +332,7 @@ fn open_page(
     });
     effect(move || {
         if lifecycle() != Lifecycle::Active {
-            form.hide_sensitive();
+            page.form.hide_sensitive();
         }
         if lifecycle() != Lifecycle::Active && page.mode.with(AccountMode::is_qr_live) {
             page.stop_qr();
@@ -324,6 +346,10 @@ fn open_page(
     shell.on_key(move |key| {
         let key = step_key(key, false);
         page.shell.note_key_event(key);
+        if page.authorize.picking.get_untracked() {
+            page.authorize_picker_key(key);
+            return;
+        }
         if key == "back" {
             page.leave();
             return;
@@ -512,6 +538,10 @@ fn open_page(
                 || false,
             ),
         )
+        .child(when(
+            move || page.authorize.picking.get(),
+            move || page.authorize_picker(),
+        ))
 }
 
 fn account_error(error: account::AccountError) -> RequestError {
@@ -565,7 +595,9 @@ impl AccountPage {
                 self.focus.set(2);
             }
             AccountMode::Authorize => {
-                if !self.authorize.is_busy() {
+                if self.authorize.picking.get_untracked() {
+                    self.authorize.picking.set(false);
+                } else if !self.authorize.is_busy() {
                     self.cancel_authorize();
                 }
             }
