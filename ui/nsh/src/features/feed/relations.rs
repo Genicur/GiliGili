@@ -1210,7 +1210,13 @@ impl Follows {
         ))
     }
 
-    pub(super) fn creator_button(self, b: Browser, uid: NonZeroU64, on_scrim: bool) -> View {
+    pub(super) fn creator_button(
+        self,
+        b: Browser,
+        uid: NonZeroU64,
+        on_scrim: bool,
+        fill_width: bool,
+    ) -> View {
         let width = move || px(ui_nsh_widgets::UserCard::follow_width(b.shell.ui_ctx.get()));
         let following = move || self.values.with(|values| values.contains(&uid));
         let busy = move || self.busy.get() == Some(uid);
@@ -1232,7 +1238,12 @@ impl Follows {
             };
             self.press_follow(b, uid, action);
         };
-        view().flex_none().child(when(
+        let host = if fill_width && !on_scrim {
+            view().flex_1().min_w_0()
+        } else {
+            view().flex_none()
+        };
+        host.child(when(
             move || b.main_uid() != Some(uid) && b.shell.secure_storage,
             move || {
                 if on_scrim {
@@ -1248,18 +1259,20 @@ impl Follows {
                     .w(width)
                     .test_id(&format!("follow-{uid}"))
                 } else {
-                    ui_nsh_widgets::controls::button(
+                    let button = ui_nsh_widgets::space::follow_button(
                         b.shell.ui_ctx,
-                        None,
                         caption,
-                        ui_nsh_widgets::controls::ButtonVariant::Outlined,
-                        || false,
+                        following,
                         || false,
                         move || enabled() && !busy(),
                         press,
                     )
-                    .w(width)
-                    .test_id(&format!("follow-{uid}"))
+                    .test_id(&format!("follow-{uid}"));
+                    if fill_width {
+                        button.w_full().min_w(width)
+                    } else {
+                        button.flex_none().w(width)
+                    }
                 }
             },
         ))

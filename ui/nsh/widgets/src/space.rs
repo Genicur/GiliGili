@@ -213,6 +213,45 @@ fn profile(narrow: bool, identity: View, actions: Option<View>) -> View {
         .child(actions)
 }
 
+pub fn profile_card(
+    attached: impl Fn() -> bool + Copy + 'static,
+    banner: View,
+    footer: impl IntoElement,
+) -> View {
+    view()
+        .w_full()
+        .rounded(px(tokens::radius::SM))
+        .overflow_hidden()
+        .bg(move || {
+            if attached() {
+                tokens::SURFACE.rgba()
+            } else {
+                tokens::transparent()
+            }
+        })
+        .border(move || px(if attached() { 1. } else { 0. }))
+        .border_color(move || {
+            if attached() {
+                tokens::hairline()
+            } else {
+                tokens::transparent()
+            }
+        })
+        .child(banner)
+        .child(footer)
+}
+
+pub fn attached_footer() -> View {
+    view()
+        .w_full()
+        .bg(tokens::SURFACE)
+        .border_t_1()
+        .border_color(tokens::hairline)
+        .px(px(12.))
+        .py(px(10.))
+        .gap(px(8.))
+}
+
 pub fn scrim_actions() -> View {
     view()
         .flex_none()
@@ -225,6 +264,99 @@ pub fn scrim_actions() -> View {
         .bg(rgb(tokens::player::SCRIM).opacity(0.56))
         .border_1()
         .border_color(rgb(0xffffff).opacity(0.14))
+}
+
+pub fn scrim_divider() -> View {
+    view()
+        .flex_none()
+        .w(px(1.))
+        .h(px(14.))
+        .mx(px(2.))
+        .bg(rgb(0xffffff).opacity(0.18))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn follow_button(
+    ctx: Memo<impl ControlContext>,
+    caption: impl IntoReactive<SharedString>,
+    following: impl Fn() -> bool + Copy + 'static,
+    focused: impl Fn() -> bool + Copy + 'static,
+    enabled: impl Fn() -> bool + Copy + 'static,
+    press: impl Fn() + 'static,
+) -> View {
+    let caption = caption.into_reactive();
+    let label = caption.clone();
+    let ring = move || enabled() && shows_focus(ctx.get(), focused());
+    let ink = move || {
+        if ring() {
+            tokens::ACCENT.rgba()
+        } else if following() {
+            tokens::MUTED.rgba()
+        } else {
+            tokens::INK.rgba()
+        }
+    };
+    view()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .h(move || px(ctx.get().controls().scale.pill_height))
+        .px(move || {
+            px(if ctx.get().controls().layout == ControlLayout::Tv {
+                tokens::space::LG
+            } else {
+                tokens::space::MD
+            })
+        })
+        .rounded(move || px(ctx.get().controls().radii.small))
+        .hit_slop(move || phone_hit_slop(ctx.get()))
+        .role(AccessibilityRole::Button)
+        .label(move || label.get())
+        .disabled(move || !enabled())
+        .opacity(move || if enabled() { 1. } else { 0.45_f32 })
+        .accessibility_state(move || AccessibilityState {
+            disabled: !enabled(),
+            ..selection(following() || ring())
+        })
+        .bg(move || {
+            if ring() {
+                tokens::FOCUS_SURFACE.rgba()
+            } else if following() {
+                tokens::SURFACE.rgba()
+            } else {
+                tokens::HOVER.rgba()
+            }
+        })
+        .border(move || {
+            px(if ring() {
+                focus_border_width(ctx.get())
+            } else {
+                1.
+            })
+        })
+        .border_color(move || {
+            if ring() {
+                tokens::FOCUS_RING.rgba()
+            } else if following() {
+                tokens::hairline()
+            } else {
+                tokens::BORDER.rgba()
+            }
+        })
+        .hover(|s| s.bg(tokens::PRESSED))
+        .active(|s| s.opacity(0.76))
+        .on_press(move || {
+            if enabled() {
+                press();
+            }
+        })
+        .child(
+            text(caption)
+                .text_size(move || px(ctx.get().controls().typography.label))
+                .text_color(ink)
+                .font_weight(FontWeight::MEDIUM)
+                .number_of_lines(1),
+        )
 }
 
 #[allow(clippy::too_many_arguments)]

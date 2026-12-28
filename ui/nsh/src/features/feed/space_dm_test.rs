@@ -865,20 +865,49 @@ fn phone_creator_space_separates_tabs_filters_stats_and_medals_notices() -> Resu
         );
     }
 
+    let card = ui
+        .screen()
+        .layout("id:creator-card")?
+        .ok_or("creator-card")?;
+    let summary = ui
+        .screen()
+        .layout("id:creator-summary")?
+        .ok_or("creator-summary")?;
+    assert!(
+        (summary.bounds.origin.y.0 - (banner.bounds.origin.y.0 + banner.bounds.size.height.0))
+            .abs()
+            <= 2.,
+        "portrait footer attaches directly beneath banner"
+    );
+    assert!(
+        summary.bounds.origin.y.0 + summary.bounds.size.height.0
+            <= card.bounds.origin.y.0 + card.bounds.size.height.0 + 1.,
+        "portrait footer stays inside integrated profile card"
+    );
     let follow = ui.screen().layout("id:follow-2002")?.ok_or("follow")?;
-    assert!((follow.bounds.size.width.0 - ui_nsh_widgets::UserCard::FOLLOW_WIDTH).abs() < 1.);
+    assert!(
+        follow.bounds.size.width.0 >= ui_nsh_widgets::UserCard::FOLLOW_WIDTH - 1.,
+        "portrait follow button fills attached card footer width"
+    );
     let stats = ui.screen().layout("id:creator-stats")?.ok_or("stats")?;
     let bio = ui.screen().layout("id:creator-bio")?.ok_or("bio")?;
     assert!(
-        stats.bounds.origin.x.0 >= 15.5,
-        "portrait stats left padding"
+        stats.bounds.origin.x.0 >= card.bounds.origin.x.0 + 11.5,
+        "portrait stats sit inside card footer"
     );
     assert!(
-        stats.bounds.origin.y.0 >= actions.bounds.origin.y.0 + actions.bounds.size.height.0 - 1.,
-        "portrait stats sit below action row"
+        stats.bounds.origin.y.0 >= banner.bounds.origin.y.0 + banner.bounds.size.height.0 - 1.,
+        "portrait stats sit below banner artwork"
     );
-    assert!(bio.bounds.origin.x.0 >= 15.5, "portrait bio left padding");
+    assert!(
+        bio.bounds.origin.x.0 >= card.bounds.origin.x.0 + 11.5,
+        "portrait bio sits inside card footer"
+    );
     assert!(bio.bounds.origin.y.0 >= stats.bounds.origin.y.0 + stats.bounds.size.height.0 - 1.);
+    assert!(
+        actions.bounds.origin.y.0 >= bio.bounds.origin.y.0 + bio.bounds.size.height.0 - 1.,
+        "portrait action row sits cleanly below stats and bio inside attached footer"
+    );
     assert!(ui.shows("1.3万 粉丝 · 42 关注"));
     assert!(ui.shows("测试个性签名"));
 
@@ -1550,6 +1579,58 @@ fn creator_banner_actions_match_frosted_glass_in_landscape_and_native_below_bann
         style_of(&pbatch, pmore)?.background_color,
         light.surface.to_packed()
     );
+
+    #[component]
+    fn NeutralFollowFixture() -> impl IntoElement {
+        let keyboard = signal(false);
+        let ctx = crate::policy::reactive_context(
+            crate::policy::DeviceKind::Handheld,
+            keyboard,
+            Some(360.),
+        );
+        tokens::provide_palette(computed(light_glacier_palette));
+        view()
+            .size_full()
+            .child(
+                ui_nsh_widgets::space::follow_button(
+                    ctx,
+                    "＋ 关注",
+                    || false,
+                    || false,
+                    || true,
+                    || {},
+                )
+                .test_id("neutral-follow-off"),
+            )
+            .child(
+                ui_nsh_widgets::space::follow_button(
+                    ctx,
+                    "已关注",
+                    || true,
+                    || false,
+                    || true,
+                    || {},
+                )
+                .test_id("neutral-follow-on"),
+            )
+    }
+    let mut neutral = nsh_core::Core::new(
+        nsh_core::ApproxTextEngine,
+        Size {
+            width: px(360.),
+            height: px(160.),
+        },
+    );
+    neutral.mount_root(&nsh_core::element::Root::of::<NeutralFollowFixture>());
+    let nbatch = neutral.commit().ok_or("missing neutral follow batch")?;
+    let off = find_id(&nbatch, "neutral-follow-off")?;
+    let on = find_id(&nbatch, "neutral-follow-on")?;
+    let off_style = style_of(&nbatch, off)?;
+    let on_style = style_of(&nbatch, on)?;
+    assert_eq!(off_style.background_color, light.hover.to_packed());
+    assert_ne!(off_style.background_color, light.accent.to_packed());
+    assert_eq!(on_style.background_color, light.surface.to_packed());
+    assert_ne!(on_style.background_color, light.accent.to_packed());
     Ok(())
 }
 

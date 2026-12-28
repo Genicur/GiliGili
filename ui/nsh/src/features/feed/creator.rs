@@ -363,6 +363,7 @@ impl Header {
         q: Query,
         room: Option<NonZeroU64>,
         on_scrim: bool,
+        fill_follow: bool,
     ) -> Option<View> {
         let ctx = browser.shell.ui_ctx;
         let uid = q.at.uid;
@@ -373,7 +374,9 @@ impl Header {
         if !(show_follow || show_whisper || room.is_some() || show_more) {
             return None;
         }
-        let follow = browser.follows.creator_button(browser, uid, on_scrim);
+        let follow = browser
+            .follows
+            .creator_button(browser, uid, on_scrim, fill_follow);
         let whisper = show_whisper.then(|| {
             let press = move || {
                 browser.shell.note_touch_input();
@@ -458,13 +461,35 @@ impl Header {
             }
             .test_id("creator-actions")
         });
+        let show_dock_stats = move || {
+            on_scrim && ctx.get().content_height() > 460. && self.data.with(|p| !p.stats.is_empty())
+        };
         let bar = if on_scrim {
             ui_nsh_widgets::space::scrim_actions()
+        } else if fill_follow {
+            view().w_full().flex_row().items_center().gap(px(6.))
         } else {
-            view().flex_row().flex_wrap().items_center().gap(px(6.))
+            view().flex_none().flex_row().items_center().gap(px(6.))
         };
         Some(
             bar.test_id("creator-banner-actions")
+                .child(when(show_dock_stats, move || {
+                    view()
+                        .flex_none()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(4.))
+                        .pl(px(6.))
+                        .child(
+                            text(move || self.data.with(|p| p.stats.clone()))
+                                .text_size(px(12.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(tokens::player::INK))
+                                .number_of_lines(1)
+                                .test_id("creator-stats"),
+                        )
+                        .child(ui_nsh_widgets::space::scrim_divider())
+                }))
                 .child(follow)
                 .child(whisper)
                 .child(live)
@@ -476,18 +501,18 @@ impl Header {
         let ctx = browser.shell.ui_ctx;
         let primary_tabs = crate::kit::tabs::ScrollableTabs::new().leading(true);
         let margin = move || ctx.get().grid_margin();
-        let content_pad = move || margin().max(tokens::space::LG);
-        let is_narrow = move || {
+        let available_width = move || {
             let policy = ctx.get();
-            let available = policy.content_width()
+            policy.content_width()
                 - if browser.geometry.get().bottom {
                     0.
                 } else {
                     policy.rail_width()
-                };
-            available < 650.
+                }
         };
-        let narrow = computed(is_narrow);
+        let narrow = computed(move || available_width() < 650.);
+        let stacked_footer = computed(move || available_width() < 480.);
+        let attached = computed(move || narrow.get() && ctx.get().content_height() > 460.);
         let uid = computed(move || match browser.route.get() {
             Browse::Creator(q) => Some(q.at.uid),
             _ => None,
@@ -505,8 +530,12 @@ impl Header {
             let policy = ctx.get();
             px(if policy.content_height() < 460. {
                 86.
-            } else if policy.content_width() < 360. {
-                126.
+            } else if narrow.get() {
+                if policy.content_width() < 360. {
+                    114.
+                } else {
+                    122.
+                }
             } else {
                 150.
             })
@@ -553,75 +582,117 @@ impl Header {
                         move || {
                             dynamic(move || {
                                 let (q, room) = actions_key.get()?;
-                                self.banner_actions(browser, q, room, true)
+                                self.banner_actions(browser, q, room, true, false)
                             })
                         },
                     );
-                    ui_nsh_widgets::space::reactive_banner(
+                    let banner = ui_nsh_widgets::space::reactive_banner(
                         move || self.data.with(|p| p.banner.clone()),
                         narrow,
                         identity,
                         banner_actions,
                     )
+                    .rounded(px(0.))
                     .test_id("creator-banner")
                     .min_h(height)
-                    .h(height)
+                    .h(height);
+                    let footer = when(
+                        move || attached.get(),
+                        move || {
+                            ui_nsh_widgets::space::attached_footer()
+                                .test_id("creator-summary")
+                                .child(dynamic(move || {
+                                    let stacked = stacked_footer.get();
+                                    let Browse::Creator(q) = browser.route.get() else {
+                                        return view();
+                                    };
+                                    let room = self.data.with(|p| p.room);
+                                    let stats = move || {
+                                        when(
+                                            move || self.data.with(|p| !p.stats.is_empty()),
+                                            move || {
+                                                text(move || self.data.with(|p| p.stats.clone()))
+                                                    .text_size(px(13.))
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(tokens::INK)
+                                                    .number_of_lines(1)
+                                                    .test_id("creator-stats")
+                                            },
+                                        )
+                                    };
+                                    let bio = move || {
+                                        when(
+                                            move || self.data.with(|p| !p.bio.is_empty()),
+                                            move || {
+                                                text(move || self.data.with(|p| p.bio.clone()))
+                                                    .text_size(px(12.))
+                                                    .text_color(tokens::MUTED)
+                                                    .number_of_lines(2)
+                                                    .test_id("creator-bio")
+                                            },
+                                        )
+                                    };
+                                    if stacked {
+                                        view()
+                                            .w_full()
+                                            .gap(px(8.))
+                                            .child(when(
+                                                move || {
+                                                    self.data.with(|p| {
+                                                        !p.stats.is_empty() || !p.bio.is_empty()
+                                                    })
+                                                },
+                                                move || {
+                                                    view().gap(px(3.)).child(stats()).child(bio())
+                                                },
+                                            ))
+                                            .child(
+                                                self.banner_actions(browser, q, room, false, true),
+                                            )
+                                    } else {
+                                        view()
+                                            .w_full()
+                                            .gap(px(6.))
+                                            .child(
+                                                view()
+                                                    .w_full()
+                                                    .flex_row()
+                                                    .items_center()
+                                                    .justify_between()
+                                                    .gap(px(8.))
+                                                    .child(view().flex_1().min_w_0().child(stats()))
+                                                    .child(self.banner_actions(
+                                                        browser, q, room, false, false,
+                                                    )),
+                                            )
+                                            .child(bio())
+                                    }
+                                }))
+                        },
+                    );
+                    ui_nsh_widgets::space::profile_card(move || attached.get(), banner, footer)
+                        .test_id("creator-card")
                 },
             )))
             .child(when(
                 move || {
-                    let has_meta = self.data.with(|p| !p.stats.is_empty() || !p.bio.is_empty())
-                        && ctx.get().content_height() > 460.;
-                    is_narrow() || has_meta
+                    !narrow.get()
+                        && ctx.get().content_height() > 460.
+                        && self.data.with(|p| !p.bio.is_empty())
                 },
                 move || {
                     view()
-                        .px(move || px(content_pad()))
+                        .px(move || px(margin()))
                         .pt(px(8.))
-                        .pb(px(4.))
-                        .gap(px(6.))
+                        .pb(px(2.))
                         .test_id("creator-summary")
-                        .child(dynamic(move || {
-                            if !is_narrow() {
-                                return None;
-                            }
-                            let Browse::Creator(q) = browser.route.get() else {
-                                return None;
-                            };
-                            let room = self.data.with(|p| p.room);
-                            self.banner_actions(browser, q, room, false)
-                        }))
-                        .child(when(
-                            move || {
-                                self.data.with(|p| !p.stats.is_empty() || !p.bio.is_empty())
-                                    && ctx.get().content_height() > 460.
-                            },
-                            move || {
-                                view()
-                                    .gap(px(3.))
-                                    .child(when(
-                                        move || self.data.with(|p| !p.stats.is_empty()),
-                                        move || {
-                                            text(move || self.data.with(|p| p.stats.clone()))
-                                                .text_size(px(13.))
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(tokens::INK)
-                                                .number_of_lines(1)
-                                                .test_id("creator-stats")
-                                        },
-                                    ))
-                                    .child(when(
-                                        move || self.data.with(|p| !p.bio.is_empty()),
-                                        move || {
-                                            text(move || self.data.with(|p| p.bio.clone()))
-                                                .text_size(px(12.))
-                                                .text_color(tokens::MUTED)
-                                                .number_of_lines(2)
-                                                .test_id("creator-bio")
-                                        },
-                                    ))
-                            },
-                        ))
+                        .child(
+                            text(move || self.data.with(|p| p.bio.clone()))
+                                .text_size(px(12.))
+                                .text_color(tokens::MUTED)
+                                .number_of_lines(2)
+                                .test_id("creator-bio"),
+                        )
                 },
             ))
             .child(
@@ -731,10 +802,8 @@ impl Header {
                         .items_center()
                         .min_w_0()
                         .gap(px(6.))
-                        .pl(move || px(content_pad()))
-                        .pr(move || px(content_pad() + ctx.get().overscan_padding().right))
-                        .border_b_1()
-                        .border_color(tokens::hairline)
+                        .pl(move || px(margin()))
+                        .pr(move || px(margin() + ctx.get().overscan_padding().right))
                         .test_id("creator-subfilters")
                         .child(filters)
                         .child(queue),
