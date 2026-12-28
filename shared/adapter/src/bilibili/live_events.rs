@@ -167,7 +167,7 @@ impl EventStream {
             }
             if self
                 .sender
-                .send(Ok(LiveEvent::Danmaku(Box::new(message))))
+                .send(Ok(LiveEvent::HistoryDanmaku(Box::new(message))))
                 .await
                 .is_err()
             {
@@ -340,6 +340,11 @@ impl EventStream {
                 Signal::Notification(LiveEvent::Danmaku(message)) => {
                     if self.accept_danmaku(message.id.as_deref()) {
                         let _ = self.sender.try_send(Ok(LiveEvent::Danmaku(message)));
+                    }
+                }
+                Signal::Notification(LiveEvent::HistoryDanmaku(message)) => {
+                    if self.accept_danmaku(message.id.as_deref()) {
+                        let _ = self.sender.try_send(Ok(LiveEvent::HistoryDanmaku(message)));
                     }
                 }
                 Signal::Notification(event @ LiveEvent::SuperChat(_)) => {

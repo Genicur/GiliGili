@@ -1315,6 +1315,7 @@ mod tests {
             text: "测试弹幕".into(),
             sender,
             report,
+            historical: false,
         }
     }
 

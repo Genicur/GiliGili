@@ -165,6 +165,15 @@ impl LiveView {
                         show_row,
                     );
                 }
+                Ok(LiveEvent::HistoryDanmaku(message)) => {
+                    self.messages.error = None;
+                    let show_row = self
+                        .messages
+                        .cleared_at
+                        .is_none_or(|cleared_at| received_at >= cleared_at);
+                    self.messages
+                        .push_chat(*message, received_at, false, self.chat.shields(), show_row);
+                }
                 Ok(LiveEvent::SuperChat(chat)) => {
                     self.messages.error = None;
                     self.messages.upsert_super_chat(chat);
@@ -551,9 +560,12 @@ async fn run_message_loop(
                 .await
         };
         if !received_content
-            && batch
-                .iter()
-                .any(|(_, event)| matches!(event, Ok(LiveEvent::Danmaku(_) | LiveEvent::SuperChat(_))))
+            && batch.iter().any(|(_, event)| {
+                matches!(
+                    event,
+                    Ok(LiveEvent::Danmaku(_) | LiveEvent::HistoryDanmaku(_) | LiveEvent::SuperChat(_))
+                )
+            })
         {
             received_content = true;
         }
@@ -769,6 +781,19 @@ mod tests {
                 view.refresh_live_cues();
                 assert_eq!(view.messages.cues.len(), 1);
                 assert_eq!(view.messages.rows.len(), 2);
+
+                view.apply_message_batch(
+                    vec![(
+                        cutoff + Duration::from_millis(1),
+                        Ok(LiveEvent::HistoryDanmaku(Box::new(danmaku("history".into())))),
+                    )],
+                    cx,
+                );
+                assert_eq!(view.messages.rows.len(), 3);
+                assert_eq!(view.messages.rows[2].message.text, "history");
+                assert_eq!(view.messages.rows[2].position, None);
+                view.refresh_live_cues();
+                assert_eq!(view.messages.cues.len(), 1);
             });
         });
     }

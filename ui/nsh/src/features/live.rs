@@ -550,16 +550,10 @@ pub(super) enum MoreAction {
     AudioOnly,
     Medals,
     Shields,
-    Quality,
-    Sound,
     AudioDelay,
-    ChatToggle,
     ChatTranscript,
-    Refresh,
     Statistics,
     Timer,
-    Picture,
-    Lock,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1880,19 +1874,6 @@ impl Room {
             actions.push(act);
         };
 
-        push(
-            ToolEntry::submenu(
-                "live-more-quality",
-                HD_DISPLAY,
-                "画质与线路",
-                Some(if self.audio_only.get_untracked() {
-                    "仅听".into()
-                } else {
-                    self.quality.get_untracked()
-                }),
-            ),
-            Some(MoreAction::Quality),
-        );
         if !shell.tv {
             push(
                 ToolEntry::toggle(
@@ -1920,20 +1901,13 @@ impl Room {
             ToolEntry::submenu("live-more-shields", SHIELD, "屏蔽直播消息", shield_summary),
             Some(MoreAction::Shields),
         );
-        let vol = if self.levels.silent() {
-            "静音".into()
-        } else {
-            format!("{}%", self.levels.volume.get_untracked().level)
-        };
-        push(
-            ToolEntry::submenu(
-                "live-more-sound",
-                if self.levels.silent() { MUTE } else { SOUND },
-                "播放器音量",
-                Some(vol),
-            ),
-            Some(MoreAction::Sound),
-        );
+        if shell.tv && self.chat.enabled.get_untracked() && self.expanded() {
+            push(
+                ToolEntry::action("live-more-transcript", LIST, "最近消息"),
+                Some(MoreAction::ChatTranscript),
+            );
+        }
+        push(ToolEntry::divider(), None);
         if !self.audio_only.get_untracked() {
             let delay = shell
                 .preferences
@@ -1944,42 +1918,12 @@ impl Room {
             );
         }
         push(
-            ToolEntry::toggle(
-                "live-more-chat",
-                CHAT,
-                "直播消息",
-                self.chat.enabled.get_untracked(),
-            ),
-            Some(MoreAction::ChatToggle),
-        );
-        if self.chat.enabled.get_untracked() && self.expanded() {
-            push(
-                ToolEntry::action("live-more-transcript", LIST, "最近消息"),
-                Some(MoreAction::ChatTranscript),
-            );
-        }
-        push(ToolEntry::divider(), None);
-        push(
-            ToolEntry::action("live-more-refresh", REFRESH, "重新连接直播"),
-            Some(MoreAction::Refresh),
-        );
-        if shell.pip {
-            push(
-                ToolEntry::action("live-more-pip", PICTURE, "画中画"),
-                Some(MoreAction::Picture),
-            );
-        }
-        push(
             ToolEntry::submenu("live-more-timer", TIMER, "定时暂停", shell.sleep.summary()),
             Some(MoreAction::Timer),
         );
         push(
             ToolEntry::action("live-more-stats", STATS, "播放统计"),
             Some(MoreAction::Statistics),
-        );
-        push(
-            ToolEntry::action("live-more-lock", tokens::icons::LOCK, "锁定控件"),
-            Some(MoreAction::Lock),
         );
 
         if shell.family == UiFamily::Phone {
@@ -1994,26 +1938,6 @@ impl Room {
                     )
                 }
             }
-        }
-        if !shell.tv && shell.can_rotate.get_untracked() {
-            let locked = shell.orientation_locked_untracked();
-            push(
-                ToolEntry::action("live-more-rotate", ROTATE, "切换横竖屏"),
-                Some(MoreAction::Navigate(Tool::Rotate)),
-            );
-            push(
-                ToolEntry::toggle(
-                    "live-more-orientation-lock",
-                    if locked {
-                        tokens::icons::LOCK
-                    } else {
-                        tokens::icons::UNLOCK
-                    },
-                    "锁定屏幕方向",
-                    locked,
-                ),
-                Some(MoreAction::Navigate(Tool::OrientationLock)),
-            );
         }
         let first = focus_action
             .and_then(|parent| actions.iter().position(|action| *action == Some(parent)))
@@ -2043,16 +1967,10 @@ impl Room {
                 self.chat.interactions.shield_focus.set(0);
                 self.set_overlay(LiveOverlay::Shields);
             }
-            MoreAction::Quality => self.show_picker(parent),
-            MoreAction::Sound => self.show_sound(parent),
             MoreAction::AudioDelay => self.show_audio_delay(parent),
-            MoreAction::ChatToggle => self.activate(Tool::Chat),
             MoreAction::ChatTranscript => self.set_overlay(LiveOverlay::ChatTranscript),
-            MoreAction::Refresh => self.activate(Tool::Refresh),
             MoreAction::Statistics => self.activate(Tool::Statistics),
             MoreAction::Timer => self.activate(Tool::Timer),
-            MoreAction::Picture => self.activate(Tool::Picture),
-            MoreAction::Lock => self.activate(Tool::Lock),
         }
     }
 
@@ -2927,6 +2845,7 @@ impl Room {
             && self.chat.room.get().is_some()
             && !self.audio_only.get()
             && !self.shell.in_pip.get()
+            && lifecycle() != Lifecycle::Background
     }
 
     fn sync_live_danmaku(self) {
@@ -4053,7 +3972,7 @@ mod tests {
     fn live_overlay_variants_keep_typed_menu_and_consistent_gating() {
         let quality = LiveOverlay::Menu {
             kind: LiveMenuKind::Quality,
-            parent: Some(MoreAction::Quality),
+            parent: None,
         };
         let volume = LiveOverlay::Menu {
             kind: LiveMenuKind::Volume,
@@ -4837,7 +4756,7 @@ mod tests {
         let (_tablet_dir, mut tablet) = open(false, 840.)?;
         assert_eq!(live_audio_delay(&tablet)?, 0);
         tablet.send_host_event("giligili.key", json!("menu"))?;
-        tablet.wait_for("id:live-more-sound")?;
+        assert!(tablet.screen().id("id:live-more-sound").is_err());
         tablet.wait_for("id:live-more-audio-delay")?;
         tablet.press("id:live-more-audio-delay")?;
         tablet.wait_for("id:live-audio-delay")?;
@@ -4983,6 +4902,7 @@ mod tests {
                 let Some(kind) = event.as_str() else { return };
                 match kind {
                     "old" => r.chat.push_test_row(1, "进全屏前的旧消息", None),
+                    "history" => r.chat.push_test_history_row(1, "历史补拉弹幕", None),
                     "other" => r.chat.push_test_row(2, "全屏新弹幕", None),
                     "own" => r
                         .chat
@@ -5174,6 +5094,117 @@ mod tests {
         })?;
         assert!(!danmaku_enabled(&ui)?);
         assert!(ui.screen().id("id:live-chat").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn floating_live_focus_loss_keeps_chat_and_ignores_history_in_overlay() -> Result<(), String> {
+        use nsh_core::platform::{Lifecycle, Os};
+        use nsh_engine::EngineConfig;
+        use nsh_testing::{Headless, windowed_root};
+
+        let private = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let dir = crate::fixture_storage();
+        let root = windowed_root::<LiveDanmakuFixture>()
+            .app_id("io.github.giligili.live-floating-focus")
+            .capabilities_json(r#"{"host":["giligili.environment","giligili.getEnvironment","giligili.multiWindow","giligili.key","giligili.shortcut","giligili.codecs","giligili.fullscreen","giligili.testChat"]}"#);
+        let mut cfg = EngineConfig::new(root);
+        cfg.environment.os = Os::Android;
+        cfg.viewport = Size {
+            width: px(390.),
+            height: px(844.),
+        };
+        cfg.support_dir = Some(private.path().join("runtime"));
+        cfg.data_dir = Some(private.path().join("state"));
+        cfg.host.send(
+            "giligili.environment",
+            json!({
+                "tv": false,
+                "device_kind": "handheld",
+                "smallest_width_dp": 390,
+                "secure_storage": false,
+                "files": dir.join("files"),
+                "cache": dir.join("cache")
+            }),
+        )?;
+        cfg.host
+            .handle("giligili.codecs", |call| call.resolve(json!(["video/avc"])));
+        cfg.host
+            .handle("giligili.fullscreen", |call| call.resolve(Value::Null));
+        let mut ui = Headless::start(cfg).map_err(|e| e.to_string())?;
+        ui.first_render()?;
+        ui.wait_for("id:live-fullscreen")?;
+
+        let read_overlay = |ui: &Headless| -> Result<(bool, Option<serde_json::Value>), String> {
+            let player = ui
+                .screen()
+                .native_component("id:live-player")?
+                .ok_or_else(|| "missing live-player".to_owned())?;
+            let enabled = player
+                .props
+                .get("danmaku")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let overlay = player
+                .props
+                .get("overlay")
+                .and_then(Value::as_str)
+                .map(|raw| serde_json::from_str(raw).map_err(|e| e.to_string()))
+                .transpose()?;
+            Ok((enabled, overlay))
+        };
+
+        ui.send_host_event("giligili.multiWindow", json!(true))?;
+        ui.set_viewport(Size {
+            width: px(450.),
+            height: px(450.),
+        })?;
+        ui.send_host_event("giligili.testChat", json!("other"))?;
+        let (enabled, before) = read_overlay(&ui)?;
+        assert!(enabled);
+        let before_items = before
+            .as_ref()
+            .and_then(|v| v["danmaku"].as_array())
+            .ok_or_else(|| "missing initial overlay items".to_owned())?;
+        assert_eq!(before_items.len(), 1);
+        let seq_before = before_items[0]["seq"].as_u64();
+
+        ui.set_environment("inactive", |env| env.lifecycle = Lifecycle::Inactive)?;
+        ui.set_environment("active", |env| env.lifecycle = Lifecycle::Active)?;
+        let (enabled, after_focus) = read_overlay(&ui)?;
+        assert!(enabled);
+        let after_items = after_focus
+            .as_ref()
+            .and_then(|v| v["danmaku"].as_array())
+            .ok_or_else(|| "missing overlay items after focus return".to_owned())?;
+        assert_eq!(after_items.len(), 1);
+        assert_eq!(after_items[0]["seq"].as_u64(), seq_before);
+
+        ui.set_environment("background", |env| env.lifecycle = Lifecycle::Background)?;
+        let (enabled, bg_overlay) = read_overlay(&ui)?;
+        assert!(!enabled);
+        assert!(bg_overlay.is_none());
+
+        ui.set_environment("foreground", |env| env.lifecycle = Lifecycle::Active)?;
+        ui.send_host_event("giligili.testChat", json!("history"))?;
+        let (enabled, after_history) = read_overlay(&ui)?;
+        assert!(enabled);
+        assert_eq!(
+            after_history
+                .as_ref()
+                .and_then(|v| v["danmaku"].as_array())
+                .map(Vec::len),
+            Some(0)
+        );
+
+        ui.send_host_event("giligili.testChat", json!("own"))?;
+        let (_, after_live) = read_overlay(&ui)?;
+        let live_items = after_live
+            .as_ref()
+            .and_then(|v| v["danmaku"].as_array())
+            .ok_or_else(|| "missing live items".to_owned())?;
+        assert_eq!(live_items.len(), 1);
+        assert_eq!(live_items[0]["text"], "自己发的弹幕");
         Ok(())
     }
 }

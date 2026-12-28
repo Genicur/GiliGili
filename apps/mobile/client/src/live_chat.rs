@@ -143,6 +143,7 @@ pub struct Row {
     pub text: String,
     pub sender: Option<NonZeroU64>,
     pub report: Option<LiveDanmaku>,
+    pub historical: bool,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -388,7 +389,12 @@ impl Subscription {
             Ok(LiveEvent::Danmaku(message)) => {
                 self.status = Status::Receiving;
                 self.diagnostic = None;
-                self.message(*message);
+                self.message(*message, false);
+            }
+            Ok(LiveEvent::HistoryDanmaku(message)) => {
+                self.status = Status::Receiving;
+                self.diagnostic = None;
+                self.message(*message, true);
             }
             Ok(LiveEvent::SuperChat(message)) => {
                 self.status = Status::Receiving;
@@ -406,7 +412,7 @@ impl Subscription {
         }
     }
 
-    fn message(&mut self, mut message: LiveDanmaku) {
+    fn message(&mut self, mut message: LiveDanmaku, historical: bool) {
         let sender = message.sender.as_ref().map(|sender| sender.uid);
         if message.text.trim().is_empty() || blocked(&message.text, sender, &self.shields) {
             return;
@@ -440,6 +446,7 @@ impl Subscription {
             text: message.text,
             sender,
             report,
+            historical,
         };
         if self.rows.len() == ROWS {
             self.rows.pop_front();
@@ -537,7 +544,7 @@ mod tests {
             "[笑]".into(),
             url::Url::parse("https://a.invalid/emote.png").unwrap(),
         ));
-        sub.message(*item);
+        sub.message(*item, false);
         let snapshot = sub.snapshot(1);
         let row = &snapshot.rows[0];
         assert_eq!(row.medal.as_deref(), Some("测试 4"));
@@ -897,5 +904,37 @@ mod tests {
         )
         .unwrap();
         assert!(*authed.reported.lock().unwrap() == vec![(room, ReportReason::Spam)]);
+    }
+
+    #[test]
+    fn history_danmaku_is_marked_historical_and_deduplicates_against_live_events() {
+        let (tx, rx) = async_channel::unbounded();
+        let mut sub = Subscription::new(rx);
+        let mk = |id: &str, text: &str| LiveDanmaku {
+            text: text.into(),
+            sender: None,
+            medal: None,
+            image: None,
+            emotes: Vec::new(),
+            id: Some(id.into()),
+            reply_to: None,
+            report: None,
+        };
+        tx.try_send(Ok(LiveEvent::HistoryDanmaku(Box::new(mk(
+            "id-1",
+            "旧消息",
+        )))))
+        .unwrap();
+        tx.try_send(Ok(LiveEvent::Danmaku(Box::new(mk("id-1", "旧消息")))))
+            .unwrap();
+        tx.try_send(Ok(LiveEvent::Danmaku(Box::new(mk("id-2", "新消息")))))
+            .unwrap();
+        sub.drain();
+        let snap = sub.snapshot(10);
+        assert_eq!(snap.rows.len(), 2);
+        assert_eq!(snap.rows[0].text, "旧消息");
+        assert!(snap.rows[0].historical);
+        assert_eq!(snap.rows[1].text, "新消息");
+        assert!(!snap.rows[1].historical);
     }
 }

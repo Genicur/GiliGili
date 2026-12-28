@@ -99,7 +99,7 @@ impl Chat {
             account: Task::new(),
         };
         let active = computed(move || {
-            if chat.enabled.get() && lifecycle() == Lifecycle::Active && !shell.in_pip.get() {
+            if chat.enabled.get() && lifecycle() != Lifecycle::Background && !shell.in_pip.get() {
                 chat.room.get()
             } else {
                 None
@@ -290,7 +290,7 @@ impl Chat {
                 .rev()
                 .filter_map(|row| {
                     let seq = Self::danmaku_seq(epoch, row.key);
-                    (seq > floor && !row.text.trim().is_empty()).then(|| {
+                    (!row.historical && seq > floor && !row.text.trim().is_empty()).then(|| {
                         mobile_client::overlay::LiveComment {
                             seq,
                             text: row.text.clone(),
@@ -309,6 +309,22 @@ impl Chat {
 
     #[cfg(test)]
     pub(super) fn push_test_row(self, key: u64, text: &str, sender: Option<NonZeroU64>) {
+        self.push_test_row_with_kind(key, text, sender, false);
+    }
+
+    #[cfg(test)]
+    pub(super) fn push_test_history_row(self, key: u64, text: &str, sender: Option<NonZeroU64>) {
+        self.push_test_row_with_kind(key, text, sender, true);
+    }
+
+    #[cfg(test)]
+    fn push_test_row_with_kind(
+        self,
+        key: u64,
+        text: &str,
+        sender: Option<NonZeroU64>,
+        historical: bool,
+    ) {
         self.rows.update(|rows| {
             rows.push(Arc::new(Row {
                 key,
@@ -318,6 +334,7 @@ impl Chat {
                 text: text.to_owned(),
                 sender,
                 report: None,
+                historical,
             }));
         });
     }
@@ -842,17 +859,21 @@ impl Chat {
                 let answer = crate::kit::status::copy_text(content, "已复制");
                 spawn_in(r.shell.owner, async move { r.notify(answer.await.into()) });
             }
-            Action::Space(_) | Action::Browser => {
-                let url = if let Action::Space(id) = action {
-                    format!("https://space.bilibili.com/{id}")
-                } else {
-                    format!("https://live.bilibili.com/{}", r.room.get_untracked())
-                };
-                spawn_in(r.shell.owner, async move {
-                    if !open_url(url).await {
-                        r.notify("无法打开链接".into())
-                    }
-                });
+            Action::Space(id) => {
+                r.shell.open_web(
+                    crate::features::web::WebRequest::link(format!(
+                        "https://space.bilibili.com/{id}"
+                    ))
+                    .title("主播主页")
+                    .on_error(move |msg| r.notify(msg.to_owned())),
+                );
+            }
+            Action::Browser => {
+                let url = format!("https://live.bilibili.com/{}", r.room.get_untracked());
+                r.shell.open_external_url(
+                    url,
+                    Some(std::rc::Rc::new(move |msg| r.notify(msg.to_owned()))),
+                );
             }
         }
     }
