@@ -282,26 +282,136 @@ pub fn drag_handle() -> View {
         )
 }
 
+fn should_dismiss_sheet(distance: f32, velocity_y: f32, height: f32, cancelled: bool) -> bool {
+    !cancelled
+        && distance > 0.
+        && (distance >= (height * 0.3).clamp(56., 180.) || velocity_y >= 600.)
+}
+
 pub fn sheet_backdrop(
     id: &'static str,
     layout: Memo<SheetLayout>,
     on_dismiss: impl Fn() + 'static,
     panel: View,
 ) -> View {
-    modal_backdrop(
-        move || {
+    let dismiss = std::rc::Rc::new(on_dismiss);
+    let bottom = move || layout.get().presentation == SheetPresentation::BottomSheet;
+    let drag_y = animated_value(0.);
+    let panel_height = animated_value(layout.get_untracked().height.max(1.));
+    let measured = stored(layout.get_untracked().height.max(1.));
+    let dismissing = signal(false);
+    let dismiss_task = stored(None::<Spawned<()>>);
+    cleanup(move || {
+        if let Some(task) = dismiss_task.replace(None) {
+            task.cancel();
+        }
+    });
+
+    let clamped_y = drag_y.interpolate(&[-1000., 0., 10000.], &[0., 0., 10000.]);
+    let backdrop_fade = clamped_y
+        .div(&panel_height)
+        .interpolate(&[0., 1.], &[1., 0.]);
+
+    let scrim = view()
+        .absolute()
+        .inset_0()
+        .bg(move || {
             if layout.get().dim {
                 rgb(tokens::player::SCRIM).opacity(tokens::player::BACKDROP_ALPHA)
             } else {
                 tokens::transparent()
             }
-        },
-        on_dismiss,
-    )
-    .test_id(id)
-    .justify_end()
-    .items_end()
-    .child(panel)
+        })
+        .bind_opacity(&backdrop_fade)
+        .on_press({
+            let dismiss = dismiss.clone();
+            move || {
+                if !dismissing.get_untracked() {
+                    dismiss();
+                }
+            }
+        });
+
+    let draggable = view()
+        .flex_none()
+        .on_layout(move |bounds: &Bounds<Points>| {
+            let h = bounds.size.height.0.max(1.);
+            measured.replace(h);
+            panel_height.set(h);
+        })
+        .bind_translate_y(&clamped_y)
+        .pan_activation(
+            PanActivation::default()
+                .direction(PanDirection::Down)
+                .active_offset_y(px(8.))
+                .fail_offset_x(px(12.)),
+        )
+        .pan_values(None, Some(&drag_y))
+        .pan_enabled(move || bottom() && !dismissing.get())
+        .pan_scroll_handoff(bottom)
+        .sheet_scroll_handoff(bottom)
+        .on_pan_start(move |_: &PanEvent| {
+            dismiss_keyboard();
+        })
+        .on_pan_end({
+            let dismiss = dismiss.clone();
+            move |e: &PanEvent| {
+                if dismissing.get_untracked() || !bottom() {
+                    return;
+                }
+                let distance = e.value_y.unwrap_or(e.translation.y.0).max(0.);
+                let height = measured.get().max(1.);
+                if should_dismiss_sheet(distance, e.velocity_y, height, e.cancelled) {
+                    dismissing.set(true);
+                    haptic(Haptic::Selection);
+                    if reduce_motion() {
+                        dismiss();
+                    } else {
+                        let dismiss = dismiss.clone();
+                        let exit = drag_y.spring(
+                            height,
+                            Spring {
+                                stiffness: 380.,
+                                damping: 36.,
+                                mass: 1.,
+                                velocity: Some(e.velocity_y.max(0.)),
+                                frame_rate: None,
+                            },
+                        );
+                        if let Some(prev) = dismiss_task.replace(Some(spawn(async move {
+                            let _ = exit.await;
+                            dismiss();
+                        }))) {
+                            prev.cancel();
+                        }
+                    }
+                } else if reduce_motion() {
+                    drag_y.set(0.);
+                } else {
+                    let _ = drag_y.spring(
+                        0.,
+                        Spring {
+                            stiffness: 420.,
+                            damping: 34.,
+                            mass: 1.,
+                            velocity: Some(e.velocity_y),
+                            frame_rate: None,
+                        },
+                    );
+                }
+            }
+        })
+        .child(panel);
+
+    view()
+        .test_id(id)
+        .absolute()
+        .inset_0()
+        .on_wheel(|_: &WheelEvent| {})
+        .justify_end()
+        .items_end()
+        .child(scrim)
+        .child(draggable)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -577,4 +687,21 @@ pub fn back_row(title: SharedString, dismiss: impl Fn() + 'static) -> View {
                 .text_color(tokens::INK)
                 .number_of_lines(1),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_dismiss_sheet;
+
+    #[test]
+    fn bottom_sheet_dismiss_uses_clamped_distance_or_flick_velocity() {
+        assert!(!should_dismiss_sheet(0., 900., 300., false));
+        assert!(!should_dismiss_sheet(50., 100., 300., false));
+        assert!(should_dismiss_sheet(90., 0., 300., false));
+        assert!(should_dismiss_sheet(20., 650., 300., false));
+        assert!(!should_dismiss_sheet(140., 800., 300., true));
+        assert!(!should_dismiss_sheet(40., 0., 120., false));
+        assert!(should_dismiss_sheet(56., 0., 120., false));
+        assert!(should_dismiss_sheet(180., 0., 900., false));
+    }
 }

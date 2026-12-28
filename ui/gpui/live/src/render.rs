@@ -862,7 +862,7 @@ impl LiveView {
                     })),
                 )
             })
-            .child(self.tool_page(ToolPage::Timer, "clock", &self.timer.read(cx).label(), palette, cx))
+            .child(self.tool_page(ToolPage::Timer, "timer", &self.timer.read(cx).label(), palette, cx))
             .children(
                 active.then(|| self.tool_page(ToolPage::Info, "info-circle", "播放信息", palette, cx)),
             )

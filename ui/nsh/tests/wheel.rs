@@ -47,7 +47,11 @@ fn wheel_routes_both_axes_without_changing_mute_or_brightness() -> Result<(), &'
     })
     .map_err(|_| "wide layout")?;
     assert_eq!(media_id(ui.screen()), Some(id));
-    ui.press("id:player-mute").map_err(|_| "mute")?;
+    ui.press("id:player-more").map_err(|_| "controls")?;
+    ui.press("id:more-sound").map_err(|_| "sound")?;
+    ui.press("id:player-choice-0").map_err(|_| "mute")?;
+    key(&mut ui, "back")?;
+    key(&mut ui, "back")?;
     ui.clear_commands();
     let stage = "id:player-stage";
     ui.wheel(stage, point(px(0.), px(24.)))
@@ -75,14 +79,15 @@ fn wheel_routes_both_axes_without_changing_mute_or_brightness() -> Result<(), &'
     assert_eq!(seeks.len(), 1);
     assert!(seeks[0] > 12_000);
     assert!(ui.screen().id("id:player-unmute").is_ok());
-    ui.long_press("id:player-unmute")
-        .map_err(|_| "sound settings")?;
+    ui.press("id:player-more").map_err(|_| "controls")?;
+    ui.press("id:more-sound").map_err(|_| "sound settings")?;
     expect(&mut ui, "id:player-options")?;
     ui.wheel(stage, point(px(0.), px(48.)))
         .map_err(|_| "covered")?;
     assert_eq!(read(&ui, "volume")?, volume);
     key(&mut ui, "back")?;
     assert!(ui.screen().id("id:player-options").is_err());
+    key(&mut ui, "back")?;
     assert_eq!(media_id(ui.screen()), Some(id));
     Ok(())
 }

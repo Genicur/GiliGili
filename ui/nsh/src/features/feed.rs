@@ -1286,7 +1286,7 @@ impl Browser {
         self.reset_grid();
     }
 
-    fn reset_grid(self) {
+    fn cancel_grid_work(self) {
         self.collection_request.cancel();
         self.favorites.finish_batch();
         self.watch_later_batch.finish();
@@ -1298,6 +1298,10 @@ impl Browser {
         self.anime.cancel();
         self.continue_watching.cancel();
         self.restore.cancel();
+    }
+
+    fn reset_grid(self) {
+        self.cancel_grid_work();
         self.rows.replace(Rows::default());
         self.count.set(0);
         self.visible.replace(None);
@@ -1760,8 +1764,12 @@ impl Browser {
         self.rows.replace(saved.rows);
         self.focus.set(focus);
         self.anchor.replace(anchor);
+        self.scrolled(saved.offset);
         self.count.set(count);
         self.revision.update(|n| *n += 1);
+        if untracked(|| self.geometry.get()) == saved.geometry {
+            self.list.scroll_to_offset(px(saved.offset), false);
+        }
         self.restore.start(async move {
             next_frame().await;
             if untracked(|| self.geometry.get()) == saved.geometry {
@@ -1931,10 +1939,24 @@ impl Browser {
             let saved = self.capture(old);
             self.tabs.with(|tabs| tabs.stash(saved));
         }
-        if self.shell.policy_untracked().is_tablet() && self.route.with_untracked(|previous|
+        let saved = (self.shell.family == UiFamily::Phone || !matches!(route, Browse::Live(..)))
+            .then(|| {
+                self.tabs
+                    .with(|tabs| tabs.enter(&route, self.shell.family))
+                    .or_else(|| self.section_snapshot(&route))
+            })
+            .flatten();
+        if saved.is_some() {
+            self.favorites.expanded.set(false);
+            self.creator.reset();
+            self.social.reset();
+            self.cancel_grid_work();
+            self.visible.replace(None);
+            self.load.set(FeedLoad::Idle);
+        } else if self.shell.policy_untracked().is_tablet() && self.route.with_untracked(|previous|
             matches!((previous, &route), (Browse::Creator(a),Browse::Creator(b)) if !a.mine && !b.mine && a.at.uid==b.at.uid)) {
             self.reset_grid();
-        }else{
+        } else {
             self.reset();
         }
         self.route.set(route.clone());
@@ -1956,12 +1978,7 @@ impl Browser {
                 _ => {}
             });
         }
-        if (self.shell.family == UiFamily::Phone || !matches!(route, Browse::Live(..)))
-            && let Some(saved) = self
-                .tabs
-                .with(|tabs| tabs.enter(&route, self.shell.family))
-                .or_else(|| self.section_snapshot(&route))
-        {
+        if let Some(saved) = saved {
             self.load_header(&route, false);
             self.recall(saved);
         } else if let Some(page) = prepared {
@@ -2138,13 +2155,20 @@ impl Browser {
                     Target::Reading(_) | Target::Social(mobile_client::social::Link::Topic(_))
                 ))
             {
-                if self.route.with_untracked(library::watch_later)
-                    && matches!(target, Target::Online(_))
-                {
-                    self.detail.start_watch_later(target);
-                } else {
-                    self.open(target);
+                if matches!(target, Target::Online(_)) {
+                    let watch_later = self.route.with_untracked(library::watch_later);
+                    if let Some(mut queue) = self.feed_queue(index) {
+                        self.collection_request.cancel();
+                        queue.watch_later = watch_later;
+                        self.detail.start_queue(queue);
+                        return;
+                    }
+                    if watch_later {
+                        self.detail.start_watch_later(target);
+                        return;
+                    }
                 }
+                self.open(target);
             }
         } else if self.count.get_untracked() == 0 && !self.load.with_untracked(FeedLoad::is_loading)
         {
@@ -3247,6 +3271,7 @@ impl Browser {
             self.list,
             layout,
             move || {
+                self.revision.get();
                 if posts {
                     self.count.get().div_ceil(geo.get().columns.max(1))
                 } else {
@@ -3426,9 +3451,11 @@ impl Browser {
             skeleton.get().then(|| {
                 let policy = ctx.get();
                 let metrics = geo.get().metrics;
-                layout().skeleton(policy.content_height(), move || {
-                    metrics.skeleton(policy.is_tablet())
-                })
+                layout()
+                    .skeleton(policy.content_height(), move || {
+                        metrics.skeleton(policy.is_tablet())
+                    })
+                    .map(crate::kit::transition::skeleton_pulse(ctx))
             })
         });
         let empty = when(

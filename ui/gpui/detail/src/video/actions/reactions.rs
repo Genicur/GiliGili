@@ -106,8 +106,8 @@ impl Reaction {
         match (self, selected) {
             (Self::Like, false) => "thumbs-up",
             (Self::Like, true) => "thumbs-up-solid",
-            (Self::Coin, false) => "coins",
-            (Self::Coin, true) => "coins-solid",
+            (Self::Coin, false) => "coin-single",
+            (Self::Coin, true) => "coin-single-solid",
             (Self::Favorite, false) => "star",
             (Self::Favorite, true) => "star-fill",
         }

@@ -100,8 +100,10 @@ impl Player {
                                 self.seek_step(false)
                             } else if fraction > 0.65 {
                                 self.seek_step(true)
-                            } else {
+                            } else if self.audio_only() {
                                 self.command("toggle", Value::Null)
+                            } else {
+                                self.toggle_fullscreen()
                             }
                         } else if !self.audio_only()
                             && self.chrome.is_visible_untracked()
@@ -126,23 +128,30 @@ impl Player {
                     Some(Rc::new(move || self.command("play", Value::Null))),
                 ))
             }))
-            .child(when(visible, bars))
+            .child(when(visible, move || {
+                let [top, bottom] = bars();
+                [
+                    top.map(crate::kit::transition::fade(150.)),
+                    bottom.map(crate::kit::transition::fade(150.)),
+                ]
+            }))
             .child(self.progress_meter())
             .child(self.skip_button())
-            // Fullscreen edge Lock (left) and Rotate (right) inside cutout-safe insets.
             .child(when(
                 move || visible() && self.is_fullscreen() && !self.audio_only(),
                 move || {
-                    stage_side(true).child(
-                        floating_pill_button(
-                            ctx,
-                            tokens::icons::LOCK,
-                            "锁定控件",
-                            move || focused(Tool::Lock),
-                            move || touch(Tool::Lock),
+                    stage_side(true)
+                        .map(crate::kit::transition::fade(150.))
+                        .child(
+                            floating_pill_button(
+                                ctx,
+                                tokens::icons::LOCK,
+                                "锁定控件",
+                                move || focused(Tool::Lock),
+                                move || touch(Tool::Lock),
+                            )
+                            .test_id("lock-controls"),
                         )
-                        .test_id("lock-controls"),
-                    )
                 },
             ))
             .child(when(
@@ -154,6 +163,7 @@ impl Player {
                 },
                 move || {
                     stage_side(false)
+                        .map(crate::kit::transition::fade(150.))
                         .gap(px(tokens::space::SM))
                         .child(
                             floating_pill_button(
@@ -200,7 +210,7 @@ impl Player {
             ))
     }
 
-    pub(super) fn touch_top_bar(self, drawers: Option<AnyElement>) -> View {
+    pub(super) fn touch_top_bar(self, bar: Memo<Toolbar>, drawers: impl IntoElement) -> View {
         let ctx = self.shell.ui_ctx;
         let focused = move |t: Tool| self.tool.get() == Some(t);
         let touch = move |t: Tool| {
@@ -354,6 +364,46 @@ impl Player {
                     ))
                     .child(drawers)
                     .child(when(
+                        move || {
+                            ctx.get().is_tablet()
+                                && !ctx.get().detail_two_pane()
+                                && !is_full()
+                                && !self.is_theater()
+                                && !self.audio_only()
+                                && self.theater_toggle.get().is_some()
+                        },
+                        move || {
+                            floating_icon_button(
+                                ctx,
+                                FRAME,
+                                "影院模式",
+                                || false,
+                                || false,
+                                move || {
+                                    self.shell.note_touch_input();
+                                    if let Some(toggle) = self.theater_toggle.get() {
+                                        toggle();
+                                    }
+                                },
+                            )
+                            .test_id("detail-theater")
+                        },
+                    ))
+                    .child(when(
+                        move || !bar.get().visible(Tool::Sound) && self.silent(),
+                        move || {
+                            floating_icon_button(
+                                ctx,
+                                MUTE,
+                                "取消静音",
+                                || false,
+                                || true,
+                                move || touch(Tool::Sound),
+                            )
+                            .test_id("player-unmute")
+                        },
+                    ))
+                    .child(when(
                         move || self.shell.background_audio && self.audio_only(),
                         move || self.background_button(),
                     ))
@@ -400,7 +450,7 @@ impl Player {
                                 {
                                     floating_icon_button(
                                         ctx,
-                                        SETTINGS,
+                                        MORE_VERT,
                                         "更多工具",
                                         move || self.hud_focused(Tool::More),
                                         move || self.more_open(),

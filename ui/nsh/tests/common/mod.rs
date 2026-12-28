@@ -185,6 +185,12 @@ pub fn open_upload(ui: &mut Headless, url: &str) -> Result<i64, &'static str> {
 }
 
 #[allow(dead_code)]
+pub fn toggle_fullscreen(ui: &mut Headless) -> Result<(), String> {
+    ui.press("id:player-stage")?;
+    ui.press("id:player-stage")
+}
+
+#[allow(dead_code)]
 pub fn stage_size(ui: &Headless) -> Result<Size<Points>, &'static str> {
     ui.screen()
         .layout("id:native-player")

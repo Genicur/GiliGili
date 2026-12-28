@@ -41,9 +41,41 @@ macro_rules! icons {
     };
 }
 
+macro_rules! custom_icons {
+    ($($name:literal => $asset:literal),+ $(,)?) => {
+        const CUSTOM_ICONS: &[(&str, &[u8])] = &[
+            $(($name, include_bytes!(concat!("../../../../../assets/icons/custom/", $asset, ".svg"))),)+
+        ];
+    };
+}
+
+custom_icons! {
+    "aspect" => "aspect",
+    "captions" => "danmaku-on",
+    "coin-double" => "coin-double",
+    "coin-double-solid" => "coin-double-solid",
+    "coin-single" => "coin-single",
+    "coin-single-solid" => "coin-single-solid",
+    "danmaku-bottom" => "danmaku-bottom",
+    "danmaku-off" => "danmaku-off",
+    "danmaku-on" => "danmaku-on",
+    "danmaku-scroll" => "danmaku-scroll",
+    "danmaku-settings" => "danmaku-settings",
+    "danmaku-top" => "danmaku-top",
+    "lock" => "lock",
+    "picture-in-picture" => "picture-in-picture",
+    "restart" => "restart",
+    "rotate-ccw-clock" => "history",
+    "rotate-screen" => "rotate-screen",
+    "speed" => "speed",
+    "square-play" => "watch-later",
+    "unlock" => "unlock",
+}
+
 icons! {
     "a-large-small" => "text-size",
     "activity" => "activity",
+    "airplay" => "airplay",
     "antenna" => "antenna-signal",
     "arrow-down" => "arrow-down",
     "arrow-left" => "arrow-left",
@@ -61,11 +93,11 @@ icons! {
     "bell" => "bell",
     "book-open" => "open-book",
     "bookmark" => "bookmark",
+    "bookmark-solid" => "bookmark-solid",
     "bot" => "info-circle",
     "building-2" => "building",
     "calendar" => "calendar",
     "camera" => "camera",
-    "captions" => "chat-lines",
     "case-sensitive" => "text",
     "chart-pie" => "stats-report",
     "chat-lines" => "chat-lines",
@@ -118,8 +150,11 @@ icons! {
     "github" => "github",
     "globe" => "globe",
     "hard-drive" => "hard-drive",
+    "hd-display" => "hd-display",
+    "headset" => "headset",
     "heart" => "heart",
     "heart-off" => "heart",
+    "heart-solid" => "heart-solid",
     "home-simple" => "home-simple",
     "house" => "home-simple",
     "image" => "media-image",
@@ -160,11 +195,10 @@ icons! {
     "panel-right-open" => "layout-right",
     "pause" => "pause-solid",
     "pencil" => "edit-pencil",
-    "picture-in-picture" => "frame",
     "play" => "play-solid",
     "play-outline" => "play",
     "plus" => "plus",
-    "radio" => "tv",
+    "radio" => "antenna-signal",
     "redo" => "redo-action",
     "redo-2" => "redo-action",
     "refresh" => "refresh",
@@ -197,11 +231,13 @@ icons! {
     "star-off" => "star",
     "step-back" => "skip-prev",
     "step-forward" => "skip-next",
-    "subtitles" => "chat-lines",
+    "subtitles" => "closed-captions-tag",
     "sun" => "sun-light",
     "thumbs-down" => "thumbs-down",
+    "thumbs-down-solid" => "thumbs-down-solid",
     "thumbs-up" => "thumbs-up",
     "thumbs-up-solid" => "thumbs-up-solid",
+    "timer" => "timer",
     "trash" => "trash",
     "triangle-alert" => "warning-triangle",
     "tv" => "tv",
@@ -262,6 +298,7 @@ impl AssetSource for Icons {
         if prefix.starts_with("iconoir") {
             return Ok(ICONS
                 .iter()
+                .chain(CUSTOM_ICONS.iter())
                 .map(|(name, _)| format!("iconoir/{name}.svg"))
                 .filter(|name| name.starts_with(prefix))
                 .map(Into::into)
@@ -282,8 +319,11 @@ pub fn sidebar_icon(name: IconName) -> Icon {
 
 fn icon(name: &str) -> Option<&'static [u8]> {
     let name = name.strip_suffix(".svg")?;
-    let index = ICONS.binary_search_by_key(&name, |(name, _)| *name).ok()?;
-    Some(ICONS[index].1)
+    if let Ok(index) = ICONS.binary_search_by_key(&name, |(name, _)| *name) {
+        return Some(ICONS[index].1);
+    }
+    let index = CUSTOM_ICONS.binary_search_by_key(&name, |(name, _)| *name).ok()?;
+    Some(CUSTOM_ICONS[index].1)
 }
 
 pub fn install(cx: &mut App) {
@@ -305,7 +345,8 @@ mod tests {
             let path = icon.path();
             assert!(Icons.load(&path).unwrap().is_some(), "{path}");
         }
-        for &(name, bytes) in ICONS {
+        assert!(CUSTOM_ICONS.windows(2).all(|pair| pair[0].0 < pair[1].0));
+        for &(name, bytes) in ICONS.iter().chain(CUSTOM_ICONS.iter()) {
             let path = format!("iconoir/{name}.svg");
             assert_eq!(Icons.load(&path).unwrap().as_deref(), Some(bytes), "{path}");
         }

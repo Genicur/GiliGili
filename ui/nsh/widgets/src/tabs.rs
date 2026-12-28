@@ -178,7 +178,7 @@ impl ScrollableTabs {
         effect(move || {
             self.scroll_to(
                 target(),
-                ctx.get().controls().layout == ControlLayout::Desktop && !reduce_motion(),
+                ctx.get().controls().layout != ControlLayout::Tv && !reduce_motion(),
             )
         });
         let width = signal(0.);
@@ -213,6 +213,26 @@ impl ScrollableTabs {
                             let on_select = on_select.clone();
                             let sliding = layout == ControlLayout::Desktop;
                             let count = tabs.len().max(1) as f32;
+                            let badge_width = tabs
+                                .iter()
+                                .filter_map(|t| t.badge.as_deref())
+                                .map(|badge| {
+                                    let size = ctx.get_untracked().controls().typography.badge;
+                                    tokens::space::XS
+                                        + measure_text(&format!("400 {size}px sans-serif"), badge).0
+                                })
+                                .sum::<f32>();
+                            let fitting =
+                                move || self.touch.is_some() && ctx.get().tabs().fit_touch_tabs;
+                            let show_badges =
+                                move || !fitting() || width.get() >= count * 36. + badge_width;
+                            let padding = move || {
+                                if !fitting() {
+                                    return px(10.);
+                                }
+                                let reserved = if show_badges() { badge_width } else { 0. };
+                                px((((width.get() - reserved) / count - 34.) / 2.).clamp(1., 10.))
+                            };
                             self.items
                                 .replace((0..tabs.len()).map(|_| element_ref()).collect());
                             view()
@@ -234,7 +254,7 @@ impl ScrollableTabs {
                                                 (!reduce_motion()).then(|| {
                                                     nsh_core::LayoutTransition::new(
                                                         nsh_core::LayoutCurve::EaseOut,
-                                                        160.,
+                                                        130.,
                                                     )
                                                 })
                                             })
@@ -245,43 +265,51 @@ impl ScrollableTabs {
                                     )
                                 })
                                 .children(tabs.into_iter().enumerate().map(move |(index, item)| {
-                                    self.render_tab(ctx, index, item, selection, on_select.clone())
-                                        .when(self.touch.is_some(), |tab| {
-                                            tab.px(move || {
-                                                px(if ctx.get().tabs().fit_touch_tabs {
-                                                    ((width.get() / count - 33.) / 2.)
-                                                        .clamp(1., 10.)
-                                                } else {
-                                                    10.
-                                                })
-                                            })
-                                        })
-                                }))
-                                .when(sliding && self.leading && !self.tinted, |row| {
-                                    let target = move || {
-                                        selected().and_then(|index| {
-                                            self.items.with(|refs| refs.get(index).copied())
-                                        })
-                                    };
-                                    row.child(
-                                        view()
-                                            .absolute()
-                                            .pointer_events(PointerEvents::None)
-                                            .follow(target)
-                                            .follow_transition(move || {
-                                                (!reduce_motion()).then(|| {
-                                                    nsh_core::LayoutTransition::new(
-                                                        nsh_core::LayoutCurve::EaseOut,
-                                                        160.,
-                                                    )
-                                                })
-                                            })
-                                            .mx(px(tokens::space::MD))
-                                            .bottom_0()
-                                            .h(px(2.))
-                                            .bg(tokens::ACCENT),
+                                    self.render_tab(
+                                        ctx,
+                                        index,
+                                        item,
+                                        selection,
+                                        on_select.clone(),
+                                        show_badges,
                                     )
-                                })
+                                    .when(self.touch.is_some(), |tab| tab.px(padding))
+                                }))
+                                .when(
+                                    !self.tinted
+                                        && ((sliding && self.leading)
+                                            || layout == ControlLayout::Phone),
+                                    |row| {
+                                        let target = move || {
+                                            selected().and_then(|index| {
+                                                self.items.with(|refs| refs.get(index).copied())
+                                            })
+                                        };
+                                        row.child(
+                                            view()
+                                                .absolute()
+                                                .pointer_events(PointerEvents::None)
+                                                .follow(target)
+                                                .follow_transition(move || {
+                                                    (!reduce_motion()).then(|| {
+                                                        nsh_core::LayoutTransition::new(
+                                                            nsh_core::LayoutCurve::EaseOut,
+                                                            130.,
+                                                        )
+                                                    })
+                                                })
+                                                .mx(px(tokens::space::MD))
+                                                .bottom(px(if layout == ControlLayout::Phone {
+                                                    2.
+                                                } else {
+                                                    0.
+                                                }))
+                                                .h(px(2.))
+                                                .rounded(px(1.))
+                                                .bg(tokens::ACCENT),
+                                        )
+                                    },
+                                )
                         })),
                 ),
             )
@@ -294,6 +322,7 @@ impl ScrollableTabs {
         item: TabItem,
         state: Stored<Rc<TabSelection>>,
         on_select: Rc<dyn Fn(usize)>,
+        show_badges: impl Fn() -> bool + 'static,
     ) -> View {
         let selected = move || state.get().selected.get();
         let focused = move || state.get().focused.get();
@@ -417,24 +446,26 @@ impl ScrollableTabs {
                             .number_of_lines(1)
                     }))
                     .children(badge_text.map(|badge| {
-                        text(badge)
-                            .text_size(move || px(ctx.get().controls().typography.badge))
-                            .text_color(move || {
-                                (if is_selected() {
-                                    tokens::MUTED
-                                } else {
-                                    tokens::META
+                        when(show_badges, move || {
+                            text(badge.clone())
+                                .text_size(move || px(ctx.get().controls().typography.badge))
+                                .text_color(move || {
+                                    (if is_selected() {
+                                        tokens::MUTED
+                                    } else {
+                                        tokens::META
+                                    })
+                                    .rgba()
                                 })
-                                .rgba()
-                            })
-                            .number_of_lines(1)
+                                .number_of_lines(1)
+                        })
                     })),
             )
             .child(when(
                 move || {
                     !self.tinted
-                        && layout != ControlLayout::Desktop
-                        && (layout == ControlLayout::Phone || self.leading)
+                        && layout == ControlLayout::Tv
+                        && self.leading
                         && is_selected()
                 },
                 move || {

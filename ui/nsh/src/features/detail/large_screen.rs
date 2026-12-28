@@ -843,7 +843,13 @@ impl Details {
             {
                 let count = panel.map_or_else(
                     || name.to_owned(),
-                    |p| p.adjusted_count(button, video.stats.as_ref()),
+                    |p| {
+                        p.adjusted_count(
+                            button,
+                            video.stats.as_ref(),
+                            self.shell.policy_untracked().is_tablet(),
+                        )
+                    },
                 );
                 Some(if show_name && count != name {
                     format!("{name} {count}")
@@ -873,11 +879,31 @@ impl Details {
             .label(name)
             .on_press(press)
             .when(item == Focus::Action(Button::Like), |v| {
-                v.on_long_press(move || {
-                    if let Some(panel) = panel {
-                        panel.triple(self)
-                    }
-                })
+                if tv {
+                    v.on_long_press(move || {
+                        if let Some(panel) = panel {
+                            panel.triple(self)
+                        }
+                    })
+                } else {
+                    let pending = stored(None);
+                    widgets::hold_to_triple(
+                        v,
+                        || tokens::ACCENT.rgba(),
+                        move || {
+                            self.shell.note_touch_input();
+                            let next = panel.and_then(|p| p.prepare_triple(self));
+                            let ok = next.is_some();
+                            pending.replace(next);
+                            ok
+                        },
+                        move || {
+                            if let (Some(panel), Some(status)) = (panel, pending.replace(None)) {
+                                panel.submit_triple(self, status);
+                            }
+                        },
+                    )
+                }
             })
             .when(item == Focus::Action(Button::Favorite), |v| {
                 v.on_long_press(move || {

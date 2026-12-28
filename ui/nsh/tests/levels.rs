@@ -74,6 +74,7 @@ fn vertical_adjustments_cancel_restore_and_never_clear_mute_or_seek() -> Result<
     .map_err(|_| "narrow layout")?;
     assert!(ui.screen().id("id:player-mute").is_err());
     ui.press("id:player-more").map_err(|_| "compact controls")?;
+    expect(&mut ui, "text:声音与亮度")?;
     ui.press("id:more-sound").map_err(|_| "compact volume")?;
     expect(&mut ui, "id:player-options")?;
     key(&mut ui, "back")?;
@@ -85,8 +86,12 @@ fn vertical_adjustments_cancel_restore_and_never_clear_mute_or_seek() -> Result<
     })
     .map_err(|_| "wide layout")?;
     assert_eq!(media_id(ui.screen()), Some(id));
-    ui.press("id:player-mute").map_err(|_| "volume")?;
+    assert!(ui.screen().id("id:player-mute").is_err());
+    ui.press("id:player-more").map_err(|_| "controls")?;
+    ui.press("id:more-sound").map_err(|_| "volume")?;
+    expect(&mut ui, "label:亮度恢复跟随系统")?;
     ui.press("id:player-choice-0").map_err(|_| "mute")?;
+    key(&mut ui, "back")?;
     key(&mut ui, "back")?;
     ui.clear_commands();
     drag(&mut ui, 0.22, -80., TouchAction::Cancel)?;
@@ -117,7 +122,8 @@ fn vertical_adjustments_cancel_restore_and_never_clear_mute_or_seek() -> Result<
             if pip { 0. } else { brightness }
         );
     }
-    ui.long_press("id:player-unmute").map_err(|_| "menu")?;
+    ui.press("id:player-more").map_err(|_| "menu")?;
+    ui.press("id:more-sound").map_err(|_| "sound")?;
     expect(&mut ui, "id:player-options")?;
     for _ in 0..3 {
         key(&mut ui, "pageUp")?;
@@ -136,14 +142,13 @@ fn vertical_adjustments_cancel_restore_and_never_clear_mute_or_seek() -> Result<
     assert_eq!(read(&ui, "volume")?, volume);
     // Reaching zero and then explicitly unmuting must not leave a silent
     // player behind an apparently active speaker icon.
-    drag(&mut ui, 0.8, 500., TouchAction::Up)?;
+    let height = stage_size(&ui)?.height.0;
+    drag(&mut ui, 0.8, height, TouchAction::Up)?;
     assert_eq!(read(&ui, "volume")?, 0.);
-    ui.press("id:player-unmute").map_err(|_| "volume at zero")?;
-    ui.press("id:player-choice-0")
-        .map_err(|_| "unmute at zero")?;
-    key(&mut ui, "back")?;
+    ui.press("id:player-unmute").map_err(|_| "unmute at zero")?;
     assert_eq!(read(&ui, "volume")?, 0.25);
-    assert!(ui.screen().id("id:player-mute").is_ok());
+    assert!(ui.screen().id("id:player-mute").is_err());
+    assert!(ui.screen().id("id:player-unmute").is_err());
     let stage = "id:player-stage";
     let bounds = ui
         .screen()

@@ -126,7 +126,7 @@ pub fn toolbar(
     let desktop = style.layout == ControlLayout::Desktop;
     let compact = style.layout != ControlLayout::Tv;
     let scale = style.typography.body / 14.;
-    let inline = count.is_none() && style.layout == ControlLayout::Phone;
+    let inline = count.is_none() && compact;
     let sort_control = dynamic(move || {
         let mut items = vec![
             (
@@ -139,7 +139,7 @@ pub fn toolbar(
         if mine() {
             items.push((Tool::Mine, "我的", "comment-mine"));
         }
-        if desktop {
+        if desktop && !inline {
             return view()
                 .flex_row()
                 .items_center()
@@ -234,7 +234,7 @@ pub fn toolbar(
         .flex_row()
         .items_center()
         .px(px(if desktop || inline { 0. } else { 12. }))
-        .when(desktop, |v| v.justify_end())
+        .when(desktop && !inline, |v| v.justify_end().py(px(space::XS)))
         .when(compact && !desktop && !inline, |v| {
             v.py(px(7.))
                 .border_b(move || px(1. / pixel_ratio().max(1.)))
@@ -263,7 +263,7 @@ pub fn toolbar(
                 },
             )
         }))
-        .child(desktop.then(|| view().w(px(1.)).h(px(14. * scale)).bg(BORDER)))
+        .child((desktop && !inline).then(|| view().w(px(1.)).h(px(14. * scale)).bg(BORDER)))
         .child(
             render_icon_button(
                 ctx,
@@ -428,7 +428,7 @@ impl Card {
                     .test_id(&format!("comment-more-{}", self.id))
                     .absolute()
                     .right(px(-6.))
-                    .top(px(-6.))
+                    .top(px((20. - style.scale.button) / 2.))
                     .size(px(style.scale.button))
                     .items_center()
                     .justify_center()
@@ -452,14 +452,14 @@ impl Card {
                 .min_h(px(20.))
                 .flex_row()
                 .items_center()
-                .when(more_action, |v| v.pr(px(28.)))
+                .when(more_action, |v| v.pr(px(style.scale.button - 6.)))
                 .child(author_badges)
                 .child(more_button);
             let mut content = view()
                 .flex_1()
                 .min_w_0()
                 .gap(px(4.))
-                .child(author_row)
+                .child(author_row.mb(px(1.)))
                 .child(self.quote)
                 .child(self.body)
                 .child(self.media);
@@ -467,7 +467,7 @@ impl Card {
                 let author_name = self.author.clone();
                 let ops = view()
                     .w_full()
-                    .pt(px(2.))
+                    .pt(px(1.))
                     .flex_row()
                     .flex_wrap()
                     .items_center()

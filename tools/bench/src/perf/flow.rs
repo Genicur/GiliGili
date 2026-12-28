@@ -415,14 +415,20 @@ impl Runner {
         Ok(())
     }
 
+    fn fullscreen_visible(nodes: &HashMap<String, Rect>) -> bool {
+        nodes.contains_key("player-exit-fullscreen")
+            || nodes.contains_key("tv-fullscreen-bottom-bar")
+            || nodes.contains_key("player-collapse")
+    }
+
     fn ensure_home_feed(&self) -> Result<HashMap<String, Rect>> {
         for _ in 0..4 {
             if let Ok(nodes) = self.dump_controls() {
                 let has_card = nodes.keys().any(|k| k.starts_with("video-card-"));
-                if has_card && !nodes.contains_key("detail") && !nodes.contains_key("player-collapse") {
+                if has_card && !nodes.contains_key("detail") && !Self::fullscreen_visible(&nodes) {
                     return Ok(nodes);
                 }
-                if nodes.contains_key("detail") || nodes.contains_key("player-collapse") {
+                if nodes.contains_key("detail") || Self::fullscreen_visible(&nodes) {
                     let _ = self.key("127");
                     mobile::sleep(0.25)?;
                     self.key("4")?;
@@ -452,14 +458,22 @@ impl Runner {
             let _ = self.key("127");
             mobile::sleep(0.35)?;
             if let Ok(nodes) = self.dump_controls() {
-                if nodes.contains_key("player-collapse") {
+                if Self::fullscreen_visible(&nodes) {
                     return Ok(());
                 }
-                if let Some(fs_btn) = nodes.get("player-fullscreen") {
-                    let (x, y) = fs_btn.center();
+                if let Some(button) =
+                    nodes.get("player-fullscreen").or_else(|| nodes.get("more-enter-full"))
+                {
+                    let (x, y) = button.center();
                     self.tap(x, y)?;
-                    mobile::sleep(0.6)?;
+                    self.wait_controls(5.0, Self::fullscreen_visible)?;
                     return Ok(());
+                }
+                if let Some(more) = nodes.get("player-more") {
+                    let (x, y) = more.center();
+                    self.tap(x, y)?;
+                    mobile::sleep(0.4)?;
+                    continue;
                 }
                 if let Some(player) = nodes.get("player").or_else(|| nodes.get("detail-player-surface"))
                 {
@@ -474,7 +488,7 @@ impl Runner {
                 mobile::sleep(0.45)?;
             }
         }
-        bail!("未能在详情页找到全屏入口 player-fullscreen")
+        bail!("未能在详情页进入全屏")
     }
 
     fn run_round(&self, round: u32, options: &Options) -> Result<RoundSummary> {

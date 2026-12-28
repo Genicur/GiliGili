@@ -13,8 +13,8 @@ use app_core::{
     Application, RequestError,
     pgc::{PlaybackEpisode, SeasonKind},
     streams::{
-        AudioQualityPreference, AudioTranslation, PlaybackAccess, QualityAvailability, Selection,
-        StreamCatalog, VideoQuality, VideoQualityPreference,
+        AudioQualityPreference, AudioTranslation, PlaybackAccess, Selection, StreamCatalog,
+        VideoQuality, VideoQualityPreference,
     },
 };
 use gpui_kit::{
@@ -643,14 +643,8 @@ impl DetailView {
         }
         std::iter::once((None, "自动".into()))
             .chain(
-                streams
-                    .catalog
-                    .video_qualities()
-                    .into_iter()
-                    .filter(|option| option.availability == QualityAvailability::Playable)
-                    .map(|option| {
-                        (Some(option.quality), video_label(option.quality, option.label).to_owned())
-                    }),
+                ui_core::format::playable_video_qualities(&streams.catalog)
+                    .map(|(quality, label)| (Some(quality), label.to_owned())),
             )
             .collect()
     }

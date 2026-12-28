@@ -1,6 +1,6 @@
 use crate::controls::selection;
 use crate::{
-    icons::{CLOCK, DONE, icon},
+    icons::{DONE, WATCH_LATER, icon},
     tokens::{self, player, radius},
     video_tile,
 };
@@ -56,7 +56,7 @@ impl VideoCard {
                         } else {
                             player::COVER_ICON_ALPHA
                         };
-                        icon(if saved() { DONE } else { CLOCK }, 15., move || {
+                        icon(if saved() { DONE } else { WATCH_LATER }, 15., move || {
                             rgb(0xffffff).opacity(alpha)
                         })
                     })),
@@ -150,6 +150,7 @@ impl VideoCard {
                         .inset_0()
                         .size_full()
                         .object_fit(ResizeMode::Cover)
+                        .fade_duration(move || if reduce_motion() { 0_f32 } else { 140. })
                         .on_load(move |_: &Size<DevicePixels>| {
                             result.set(if placeholder {
                                 url.get_untracked().map(|s| (s, true))

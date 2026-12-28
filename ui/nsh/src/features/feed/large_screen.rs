@@ -1,6 +1,16 @@
 use super::*;
 use crate::kit::navigation as chrome;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LargeContentKind {
+    SpaceAccount(std::num::NonZeroU64, mobile_client::creator::Section),
+    Grid {
+        directory: bool,
+        posts: bool,
+        header: GridHeader,
+    },
+}
+
 impl Browser {
     pub(super) fn large_workspace(self) -> View {
         let ctx = self.shell.ui_ctx;
@@ -19,18 +29,33 @@ impl Browser {
                 GridHeader::None
             }
         });
+        let content_kind = computed(move || {
+            if let Some((uid, section)) = route.with(mine::space::account) {
+                LargeContentKind::SpaceAccount(uid, section)
+            } else {
+                LargeContentKind::Grid {
+                    directory: route.with(social::directory)
+                        || (ctx.get().is_tablet() && route.with(filters::users)),
+                    posts: route.with(social::posts),
+                    header: header.get(),
+                }
+            }
+        });
         let favorites = move || route.with(|r| library::favorites::active(ctx.get(), r));
         let wide = move || library::favorites::width(ctx.get()) > 0.;
         let content =
             view()
-                .map(crate::kit::transition::changes(
+                .map(crate::kit::transition::changes_when(
                     ctx,
                     move || route.get(),
                     |old, new| match (old, new) {
-                        (Browse::Search(a), Browse::Search(b)) => filters::slide(a, b),
-                        (_, Browse::Creator(_)) => 12.,
-                        (Browse::Creator(_), _) => -10.,
-                        _ => 0.,
+                        (Browse::Search(a), Browse::Search(b)) => {
+                            let delta = filters::slide(a, b);
+                            (delta != 0.).then_some(delta)
+                        }
+                        (_, Browse::Creator(_)) => Some(12.),
+                        (Browse::Creator(_), _) => Some(-10.),
+                        _ => None,
                     },
                 ))
                 .flex_1()
@@ -81,21 +106,20 @@ impl Browser {
                                                 move || self.large_social_body(),
                                             )
                                             .otherwise(move || {
-                                                dynamic(move || {
-                                                    if let Some((uid, section)) =
-                                                        route.with(mine::space::account)
-                                                    {
-                                                        return untracked(|| {
-                                                            self.space.account(self, uid, section)
-                                                        });
-                                                    }
-                                                    self.grid_with_header(
-                                                        route.with(social::directory)
-                                                            || (ctx.get().is_tablet()
-                                                                && route.with(filters::users)),
-                                                        route.with(social::posts),
-                                                        header.get(),
-                                                    )
+                                                dynamic(move || match content_kind.get() {
+                                                    LargeContentKind::SpaceAccount(
+                                                        uid,
+                                                        section,
+                                                    ) => untracked(|| {
+                                                        self.space.account(self, uid, section)
+                                                    }),
+                                                    LargeContentKind::Grid {
+                                                        directory,
+                                                        posts,
+                                                        header,
+                                                    } => self.grid_with_header(
+                                                        directory, posts, header,
+                                                    ),
                                                 })
                                             }),
                                         )

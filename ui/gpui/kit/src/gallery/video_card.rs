@@ -844,7 +844,7 @@ impl LaterAction {
         let icon = if self.added {
             IconName::Check
         } else {
-            IconName::Clock
+            IconName::SquarePlay
         };
         RowActions::icon_button("watch-later", icon, self.label())
             .disabled(self.pending)
@@ -856,7 +856,7 @@ impl LaterAction {
 
     fn item(&self) -> PopupMenuItem {
         PopupMenuItem::new(self.label())
-            .icon(menu_icon(IconName::Clock))
+            .icon(menu_icon(IconName::SquarePlay))
             .disabled(self.pending)
             .action(Box::new(self.action.clone()))
     }

@@ -4,7 +4,13 @@
 //! `Memo<UiContext>` and never perform network, storage, or DTO logic.
 
 use crate::policy::UiContext;
-use nsh_core::prelude::{Memo, Signal};
+use nsh_core::prelude::{Haptic, Memo, Signal, haptic};
+
+pub(crate) fn trigger_haptic(policy: UiContext, effect: Haptic) {
+    if policy.is_touch() && policy.touch_gestures_enabled() {
+        haptic(effect);
+    }
+}
 
 #[derive(Clone, Copy)]
 pub struct InputContext {

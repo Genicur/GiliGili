@@ -84,6 +84,15 @@ impl Entries {
         self.anchor
     }
 
+    pub fn feed(self) -> Option<Queue> {
+        if self.items.len() < 2 {
+            return None;
+        }
+        let mut queue = self.build(Start::Here, None).ok()?;
+        queue.origin = Origin::Feed;
+        Some(queue)
+    }
+
     pub fn start(
         self,
         app: &Application,
@@ -141,7 +150,7 @@ impl Entries {
             from_beginning: start.from_beginning,
             initial: None,
             following: None,
-            automatic: false,
+            origin: Origin::Explicit,
             watch_later: false,
             start_audio: mode == Start::Audio,
         })
@@ -259,7 +268,7 @@ impl LocalEntries {
             from_beginning: false,
             initial: None,
             following: None,
-            automatic: false,
+            origin: Origin::Explicit,
             watch_later: false,
             start_audio: false,
         })
@@ -272,12 +281,19 @@ pub enum Move {
     Select(usize),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Origin {
+    Explicit,
+    Collection,
+    Feed,
+}
+
 pub struct Queue {
     list: Playlist<Clip>,
     from_beginning: bool,
     initial: Option<Continuation>,
     following: Option<usize>,
-    pub automatic: bool,
+    origin: Origin,
     pub watch_later: bool,
     start_audio: bool,
 }
@@ -310,7 +326,7 @@ impl Queue {
             offset,
         );
         if let Some(queue) = &mut queue {
-            queue.automatic = true;
+            queue.origin = Origin::Collection;
         }
         Ok(queue)
     }
@@ -339,7 +355,7 @@ impl Queue {
         let list = Playlist::new(entries, target.index().checked_sub(offset)?, Order::Forward)?;
         Some(Self {
             list,
-            automatic: false,
+            origin: Origin::Explicit,
             watch_later: false,
             initial: Some(target),
             following: Some(target.index().checked_sub(offset)?),
@@ -352,6 +368,14 @@ impl Queue {
     /// choice, including any explicit request to return to video.
     pub fn start_audio(&self) -> bool {
         self.start_audio
+    }
+
+    pub fn play_immediately(&self) -> bool {
+        self.origin == Origin::Explicit
+    }
+
+    pub fn advance_by_default(&self) -> bool {
+        self.origin != Origin::Feed
     }
 
     pub fn reviewing(&self) -> bool {
@@ -424,7 +448,10 @@ impl Trail {
         related: &[Card],
     ) -> Finish {
         use EndBehavior::*;
-        let behavior = EndBehavior::resolve(preference, queue.is_some());
+        let behavior = EndBehavior::resolve(
+            preference,
+            queue.as_deref().is_some_and(Queue::advance_by_default),
+        );
         if detail.video.interactive || behavior == Stop {
             return Finish::Stop;
         }
@@ -621,6 +648,25 @@ mod tests {
         let mut queue = batch.start(Order::Forward, true).unwrap();
         assert_eq!(queue.list().current().title(), "part 999");
         assert!(matches!(queue.change(Move::Next),Some(Target::Offline(k)) if k == rows[999].key));
+    }
+
+    #[test]
+    fn feed_keeps_the_clicked_video_and_respects_playback_preferences() {
+        let cards = [video(1), video(2), video(3)];
+        let mut queue = Entries::capture(cards.iter(), Some(1)).feed().unwrap();
+        assert_eq!(queue.target(), cards[1].target);
+        assert!(!queue.play_immediately());
+        assert!(!queue.advance_by_default());
+        assert_eq!(queue.change(Move::Select(2)), Some(cards[2].target.clone()));
+        assert!(
+            Entries::capture(cards[..1].iter(), Some(0))
+                .feed()
+                .is_none()
+        );
+        let explicit = Entries::capture(cards.iter(), Some(1))
+            .build(Start::Here, None)
+            .unwrap();
+        assert!(explicit.play_immediately() && explicit.advance_by_default());
     }
 
     #[test]

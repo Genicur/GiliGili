@@ -33,7 +33,7 @@ pub fn statistics_with_online(
         .gap(px(8.))
         .children(
             line.into_iter()
-                .zip([Some(PLAY), Some(CHAT), None])
+                .zip([Some(PLAY), Some(DANMAKU_ON), None])
                 .filter_map(|(value, glyph)| {
                     let value = value?;
                     Some(
@@ -67,6 +67,88 @@ pub fn warning(warning: Option<String>) -> Option<View> {
             .bg(tokens::ACCENT.rgba().opacity(0.09))
             .child(label(message, 11., tokens::ACCENT).test_id("detail-warning"))
     })
+}
+
+pub fn sidebar_follow(following: bool, press: impl Fn() + 'static) -> View {
+    view()
+        .test_id("detail-follow")
+        .w(px(66.))
+        .h(px(29.))
+        .hit_slop(EdgeInsets {
+            top: px(6.),
+            bottom: px(6.),
+            ..Default::default()
+        })
+        .rounded(px(tokens::radius::SM))
+        .items_center()
+        .justify_center()
+        .bg(if following {
+            tokens::SURFACE.rgba()
+        } else {
+            tokens::SELECTION.rgba()
+        })
+        .border_1()
+        .border_color(if following {
+            tokens::hairline()
+        } else {
+            tokens::ACCENT.rgba().opacity(0.35)
+        })
+        .role(AccessibilityRole::Button)
+        .label(if following { "已关注" } else { "关注" })
+        .accessibility_state(move || selection(following))
+        .hover(move |s| s.bg(tokens::HOVER.rgba()))
+        .active(|s| s.opacity(0.76))
+        .on_press(press)
+        .child(
+            text(if following { "已关注" } else { "关注" })
+                .text_size(px(14.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(if following {
+                    tokens::MUTED.rgba()
+                } else {
+                    tokens::ACCENT.rgba()
+                })
+                .number_of_lines(1),
+        )
+}
+
+pub fn sidebar_metadata(caption: Option<Text>, warning: Option<String>) -> View {
+    view()
+        .flex_1()
+        .min_w_0()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap_x(px(8.))
+        .gap_y(px(4.))
+        .child(caption.map(|text| text.max_w_full().text_size(px(12.)).line_height(px(21.))))
+        .child(sidebar_warning(warning))
+}
+
+fn sidebar_warning(warning: Option<String>) -> Option<View> {
+    use tokens::status::{WARNING, WARNING_TINT};
+    let message = warning.filter(|s| !s.trim().is_empty())?;
+    Some(
+        view()
+            .max_w_full()
+            .flex_row()
+            .items_center()
+            .gap(px(4.))
+            .rounded_full()
+            .px(px(8.))
+            .py(px(2.))
+            .bg(WARNING_TINT)
+            .child(icon(INFO, 12., || WARNING.rgba()))
+            .child(
+                text(message)
+                    .test_id("detail-warning")
+                    .min_w_0()
+                    .flex_shrink(1.)
+                    .text_size(px(12.))
+                    .line_height(px(17.))
+                    .text_color(WARNING),
+            ),
+    )
 }
 
 pub fn selectable_description(
@@ -197,19 +279,131 @@ impl Action {
             Self::Favorite => ("detail-favorite", "收藏", STAR),
             Self::Download => ("download-open", "下载", DOWNLOAD),
             Self::More => ("detail-more", "更多操作", MORE_HORIZ),
-            Self::Subscribe => ("detail-subscribe", "追番或追剧", PLUS),
+            Self::Subscribe => ("detail-subscribe", "追番或追剧", HEART),
             Self::Reviews => ("detail-reviews", "作品评价", STAR),
             Self::Share => ("detail-share", "分享", SHARE),
         }
     }
 
     pub fn glyph(self, active: bool) -> &'static str {
-        if self == Self::Like && active {
-            LIKED
-        } else {
-            self.info().2
+        if !active {
+            return self.info().2;
+        }
+        match self {
+            Self::Like => LIKED,
+            Self::Coin => COINS_SOLID,
+            Self::Favorite => STAR_SOLID,
+            Self::Download => DOWNLOAD_SOLID,
+            Self::Subscribe => HEART_SOLID,
+            _ => self.info().2,
         }
     }
+}
+
+pub fn hold_to_triple(
+    target: View,
+    accent: impl Fn() -> Rgba + Copy + 'static,
+    on_start: impl Fn() -> bool + 'static,
+    on_complete: impl Fn() + 'static,
+) -> View {
+    let charging = signal(false);
+    let progress = animated_value(0.);
+    let charge_task = stored(None::<Spawned<()>>);
+    let on_start = std::rc::Rc::new(on_start);
+    let on_complete = std::rc::Rc::new(on_complete);
+    let cancel_charge = move || {
+        if let Some(task) = charge_task.replace(None) {
+            task.cancel();
+        }
+        if !charging.get_untracked() {
+            return;
+        }
+        charging.set(false);
+        if reduce_motion() {
+            progress.set(0.);
+        } else {
+            let _ = progress.timing(0., 120., Easing::EaseOut);
+        }
+    };
+    cleanup(move || {
+        if let Some(task) = charge_task.replace(None) {
+            task.cancel();
+        }
+    });
+    target
+        .relative()
+        .long_press_delay(300.)
+        .on_long_press({
+            let on_start = on_start.clone();
+            let on_complete = on_complete.clone();
+            move || {
+                if charging.get_untracked() || !on_start() {
+                    return;
+                }
+                charging.set(true);
+                haptic(Haptic::Impact(HapticImpact::Light));
+                progress.set(0.);
+                let _ = progress.timing(1., 1000., Easing::Linear);
+                let on_complete = on_complete.clone();
+                if let Some(prev) = charge_task.replace(Some(spawn(async move {
+                    timer(std::time::Duration::from_millis(1000)).await;
+                    if charging.get_untracked() {
+                        charging.set(false);
+                        progress.set(0.);
+                        haptic(Haptic::Notification(HapticNotification::Success));
+                        on_complete();
+                    }
+                }))) {
+                    prev.cancel();
+                }
+            }
+        })
+        .on_press_up(move || cancel_charge())
+        .on_touch(move |e: &nsh_core::TouchEvent| {
+            if matches!(e.phase, nsh_core::TouchPhase::Cancel | nsh_core::TouchPhase::End)
+                || e.points.len() != 1
+            {
+                cancel_charge();
+            }
+        })
+        .child(when(
+            move || charging.get(),
+            move || {
+                view()
+                    .pointer_events(PointerEvents::None)
+                    .accessibility_elements_hidden(true)
+                    .absolute()
+                    .inset(px(2.))
+                    .rounded(px(tokens::radius::SM))
+                    .bg(move || accent().opacity(0.12))
+                    .bind_opacity(&progress)
+            },
+        ))
+        .child(when(
+            move || charging.get(),
+            move || {
+                view()
+                    .test_id("triple-hold-progress")
+                    .pointer_events(PointerEvents::None)
+                    .accessibility_elements_hidden(true)
+                    .absolute()
+                    .left(px(8.))
+                    .right(px(8.))
+                    .bottom(px(3.))
+                    .h(px(2.5))
+                    .rounded_full()
+                    .bg(move || accent().opacity(0.22))
+                    .overflow_hidden()
+                    .child(
+                        view()
+                            .size_full()
+                            .rounded_full()
+                            .bg(accent)
+                            .origin_left()
+                            .bind_transform(nsh_core::TransformKind::ScaleX, &progress),
+                    )
+            },
+        ))
 }
 
 pub fn reaction(
@@ -227,6 +421,22 @@ pub fn reaction(
         })
         .rgba()
     };
+    let scale = animated_value(1.);
+    let prev = stored(untracked(selected));
+    let pop = Animation::sequence([
+        Animation::timing(&scale, 1.16, Timing::new(65., Easing::EaseOut)),
+        Animation::timing(&scale, 1.0, Timing::new(85., Easing::EaseInOut)),
+    ]);
+    let pop_run = pop.clone();
+    effect(move || {
+        let now = selected();
+        let was = prev.replace(now);
+        if now && !was && !reduce_motion() {
+            scale.set(1.);
+            let _ = pop_run.start();
+        }
+    });
+    cleanup(move || pop.stop());
     view()
         .test_id(id)
         .flex_1()
@@ -235,22 +445,27 @@ pub fn reaction(
         .items_center()
         .justify_center()
         .gap(px(if tablet { 2. } else { 4. }))
+        .active(|s| s.opacity(0.76))
         .role(AccessibilityRole::Button)
         .label(name)
         .accessibility_state(move || selection(selected()))
-        .child(dynamic(move || {
-            icon(
-                button.glyph(selected()),
-                if tablet { 18. } else { 22. },
-                move || {
-                    if tablet && !selected() {
-                        tokens::INK.rgba()
-                    } else {
-                        tint()
-                    }
-                },
-            )
-        }))
+        .child(
+            view()
+                .bind_scale(&scale)
+                .child(dynamic(move || {
+                    icon(
+                        button.glyph(selected()),
+                        if tablet { 18. } else { 22. },
+                        move || {
+                            if tablet && !selected() {
+                                tokens::INK.rgba()
+                            } else {
+                                tint()
+                            }
+                        },
+                    )
+                })),
+        )
         .child(
             text(caption)
                 .text_size(px(if tablet { 12. } else { 11. }))

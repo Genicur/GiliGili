@@ -119,6 +119,7 @@ struct Details {
     related: Signal<Vec<Card>>,
     related_state: Signal<RelatedState>,
     get_related: Task,
+    queue_history: Signal<app_core::list::EpisodeHistory>,
     online_viewers: Signal<Option<String>>,
     get_online: Task,
     course_comments_opened: Signal<bool>,
@@ -862,6 +863,7 @@ impl Details {
             related,
             related_state: signal(RelatedState::Idle),
             get_related: Task::new(),
+            queue_history: signal(Default::default()),
             online_viewers: signal(None),
             get_online: Task::new(),
             course_comments_opened: signal(false),
@@ -873,11 +875,6 @@ impl Details {
             player
                 .theater_toggle
                 .replace(Some(std::rc::Rc::new(move || this.toggle_theater())));
-            player
-                .sidebar_toggle
-                .replace(Some(std::rc::Rc::new(move || {
-                    this.toggle_theater_sidebar()
-                })));
             player
                 .open_subtitles
                 .replace(Some(std::rc::Rc::new(move || {
@@ -933,6 +930,9 @@ impl Details {
         }
         if nav.playlist.queued() {
             this.observe_order();
+            if tablet_upload {
+                this.load_queue_history();
+            }
         }
         this.bind_departure();
         if nav.audio.get_untracked().is_some() {
@@ -2028,6 +2028,32 @@ impl Details {
         }
     }
 
+    fn tab_row(tabs: View) -> View {
+        view()
+            .flex_1()
+            .min_w_0()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(4.))
+            .child(tabs.min_w(px(72.)))
+    }
+
+    fn tab_comment_tools(self) -> impl IntoElement {
+        when(
+            move || self.tab.get() == Tab::Comments,
+            move || {
+                self.discussion.toolbar_without_count(
+                    move || match self.focus.get() {
+                        Focus::CommentTool(tool) => Some(tool),
+                        _ => None,
+                    },
+                    move |tool| self.comment_tool(tool, false),
+                )
+            },
+        )
+    }
+
     fn comment_panel(self, drawer: bool) -> View {
         let tab = FullscreenDrawerTab::Comments;
         let focused = move |i| {
@@ -2072,8 +2098,8 @@ impl Details {
             .child(when(
                 move || {
                     self.shell.tv
-                        || (drawer || self.workspace.phone().is_none())
-                            && ((!drawer && self.tablet_upload()) || !self.discussion.in_replies())
+                        || (drawer || self.workspace.phone().is_none() && !self.tablet_upload())
+                            && !self.discussion.in_replies()
                 },
                 move || {
                     if self.shell.tv {
@@ -2132,7 +2158,8 @@ impl Details {
                 t == tab || self.split_available() && t.is_section() && tab.is_section()
             })
         };
-        let strip = if untracked(|| self.tablet_upload()) {
+        let tablet = untracked(|| self.tablet_upload());
+        let strip = if tablet {
             self.tab_strip.tinted().on_tab_touch(move |i, e| {
                 if let Some(&(index, _)) = indices.get_untracked().get(i) {
                     self.drag_tab(index, e)
@@ -2140,6 +2167,63 @@ impl Details {
             })
         } else {
             self.tab_strip
+        };
+        let tabs = strip.view(
+            ctx,
+            move || {
+                indices
+                    .get()
+                    .iter()
+                    .map(|&(i, tab)| {
+                        let title = if sidebar() && self.tablet_upload() && tab == Tab::Danmaku {
+                            "弹幕".to_owned()
+                        } else if sidebar() && self.tablet_upload() && tab.is_section() {
+                            "选集".to_owned()
+                        } else if tab == Tab::Parts
+                            && ctx.get().is_tablet()
+                            && self.data.with(|d| d.series().is_none())
+                        {
+                            format!("分 P ({})", self.count_for(tab))
+                        } else if tab == Tab::Parts && ctx.get().is_tablet() {
+                            "分集".to_owned()
+                        } else {
+                            tab.label().to_owned()
+                        };
+                        let mut item = TabItem::new(title);
+                        if tablet
+                            && tab == Tab::Comments
+                            && let Some(total) = self.discussion.total.get()
+                        {
+                            item = item.with_badge(number(total));
+                        }
+                        item.with_test_id(if self.lower {
+                            format!("detail-bottom-tab-{i}")
+                        } else if sidebar() && tab == Tab::About {
+                            "detail-info".to_owned()
+                        } else if tab == Tab::Parts && ctx.get().is_tablet() {
+                            "detail-parts".to_owned()
+                        } else {
+                            format!("detail-tab-{i}")
+                        })
+                    })
+                    .collect()
+            },
+            move || visible_index(self.tab.get()).filter(|_| !self.sidebar_collapsed()),
+            move || match self.focus.get() {
+                Focus::Tab(i) => self.tabs.get().get(i).copied().and_then(visible_index),
+                _ => None,
+            },
+            move |i| {
+                self.shell.note_touch_input();
+                if let Some(&(index, _)) = indices.get_untracked().get(i) {
+                    self.select_tab(index);
+                }
+            },
+        );
+        let tabs = if tablet {
+            Self::tab_row(tabs).child(self.tab_comment_tools())
+        } else {
+            tabs
         };
         view()
             .flex_none()
@@ -2150,52 +2234,7 @@ impl Details {
             .border_color(tokens::hairline)
             .flex_row()
             .items_center()
-            .child(view().flex_1().min_w_0().child(strip.view(
-                ctx,
-                move || {
-                    indices
-                        .get()
-                        .iter()
-                        .map(|&(i, tab)| {
-                            let title = if sidebar() && self.tablet_upload() && tab == Tab::Danmaku
-                            {
-                                "弹幕".to_owned()
-                            } else if sidebar() && self.tablet_upload() && tab.is_section() {
-                                "选集".to_owned()
-                            } else if tab == Tab::Parts
-                                && ctx.get().is_tablet()
-                                && self.data.with(|d| d.series().is_none())
-                            {
-                                format!("分 P ({})", self.count_for(tab))
-                            } else if tab == Tab::Parts && ctx.get().is_tablet() {
-                                "分集".to_owned()
-                            } else {
-                                tab.label().to_owned()
-                            };
-                            TabItem::new(title).with_test_id(if self.lower {
-                                format!("detail-bottom-tab-{i}")
-                            } else if sidebar() && tab == Tab::About {
-                                "detail-info".to_owned()
-                            } else if tab == Tab::Parts && ctx.get().is_tablet() {
-                                "detail-parts".to_owned()
-                            } else {
-                                format!("detail-tab-{i}")
-                            })
-                        })
-                        .collect()
-                },
-                move || visible_index(self.tab.get()).filter(|_| !self.sidebar_collapsed()),
-                move || match self.focus.get() {
-                    Focus::Tab(i) => self.tabs.get().get(i).copied().and_then(visible_index),
-                    _ => None,
-                },
-                move |i| {
-                    self.shell.note_touch_input();
-                    if let Some(&(index, _)) = indices.get_untracked().get(i) {
-                        self.select_tab(index);
-                    }
-                },
-            )))
+            .child(tabs)
             .child(when(
                 move || {
                     self.split_available()

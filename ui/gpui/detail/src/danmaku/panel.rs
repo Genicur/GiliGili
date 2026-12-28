@@ -110,7 +110,7 @@ impl DetailView {
         cx: &mut Context<Self>,
     ) -> Div {
         if layout == ControlLayout::CompactMedia
-            && let Some(trigger) = self.danmaku_compose_button("chat-lines", cx)
+            && let Some(trigger) = self.danmaku_compose_button("danmaku-on", cx)
         {
             return div()
                 .flex_none()
@@ -120,7 +120,7 @@ impl DetailView {
         let toggle = player::danmaku_toggle(
             self.control_icon(
                 "danmaku-toggle",
-                if enabled { "chat-lines" } else { "chat-lines-off" },
+                if enabled { "danmaku-on" } else { "danmaku-off" },
                 self.danmaku_toggle_label(),
                 Some(Shortcut::Danmaku),
                 cx,
@@ -159,7 +159,7 @@ impl DetailView {
         player::danmaku_toolbar(
             toggle,
             self.danmaku_settings_popover(
-                self.control_icon("danmaku-settings", "sliders-horizontal", "弹幕设置", None, cx)
+                self.control_icon("danmaku-settings", "danmaku-settings", "弹幕设置", None, cx)
                     .track_focus(&settings_focus)
                     .capture_any_mouse_down(move |event, window, cx| {
                         if event.button == MouseButton::Left {

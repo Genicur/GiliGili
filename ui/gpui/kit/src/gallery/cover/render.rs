@@ -581,7 +581,7 @@ impl Gallery {
                                 .when(added, |button| {
                                     button.custom(ui::page::soft_accent_colors(palette, cx))
                                 })
-                                .icon(if added { IconName::Check } else { IconName::Clock })
+                                .icon(if added { IconName::Check } else { IconName::SquarePlay })
                                 .label(if pending {
                                     "处理中…"
                                 } else if added {

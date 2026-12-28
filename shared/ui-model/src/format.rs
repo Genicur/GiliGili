@@ -2,6 +2,7 @@
 use std::{borrow::Cow, time::Duration};
 use app_core::list::Progress;
 use app_core::pgc_browse::{BrowseKind, FollowedSeason};
+use app_core::streams::{QualityAvailability, StreamCatalog, VideoQuality};
 use chrono::{DateTime, Datelike, Local};
 
 pub fn search_matches(word: &str, query: &str) -> Vec<std::ops::Range<usize>> {
@@ -86,6 +87,31 @@ pub fn published_label(date: DateTime<Local>, now: DateTime<Local>) -> String {
         _ if date.year() == now.year() => date.format("%m-%d").to_string(),
         _ => date.format("%Y-%m-%d").to_string(),
     }
+}
+
+pub fn video_label(id: u32, fallback: &str) -> &str {
+    match VideoQuality::from_code(id) {
+        Some(VideoQuality::P8k) => "8K",
+        Some(VideoQuality::Hdr) => "HDR",
+        Some(VideoQuality::P4k) => "4K",
+        Some(VideoQuality::P1080p60) => "1080P60",
+        Some(VideoQuality::P1080High) => "1080P+",
+        Some(VideoQuality::P1080) => "1080P",
+        Some(VideoQuality::P720p60) => "720P60",
+        Some(VideoQuality::P720) => "720P",
+        Some(VideoQuality::P480) => "480P",
+        Some(VideoQuality::P360) => "360P",
+        Some(VideoQuality::P240) => "240P",
+        _ => fallback,
+    }
+}
+
+pub fn playable_video_qualities(catalog: &StreamCatalog) -> impl Iterator<Item = (u32, &str)> {
+    catalog
+        .video_qualities()
+        .into_iter()
+        .filter(|option| option.availability == QualityAvailability::Playable)
+        .map(|option| (option.quality, video_label(option.quality, option.label)))
 }
 
 pub fn partial_source(available: Duration, total: Duration) -> String {

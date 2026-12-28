@@ -589,6 +589,9 @@ impl Discussion {
                 }
             },
         )
+        .when(self.shell.policy_untracked().is_tablet(), |list| {
+            list.scrollbar(false)
+        })
         .map(crate::kit::transition::changes(
             self.shell.ui_ctx,
             move || self.inline(target).is_some_and(|p| p.overlay),

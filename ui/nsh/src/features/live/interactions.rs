@@ -722,7 +722,7 @@ impl Interactions {
                         "live-msg-shield-user",
                     ),
                     MessageActionKind::ShieldText => (
-                        icons::CHAT_OFF,
+                        icons::DANMAKU_OFF,
                         "屏蔽此弹幕文本",
                         "将整条弹幕内容加入屏蔽词",
                         "live-msg-shield-text",

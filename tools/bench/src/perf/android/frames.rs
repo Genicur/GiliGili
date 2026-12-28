@@ -51,18 +51,17 @@ pub(super) struct Frames {
     histogram: Option<(u64, Bins)>,
 }
 
+pub(super) struct FrameBatch {
+    pub(super) durations_ms: Vec<f64>,
+    pub(super) classified: u64,
+    pub(super) missed: u64,
+    pub(super) disjoint: bool,
+    pub(super) parsed: bool,
+    pub(super) valid: u64,
+}
+
 impl Frames {
-    pub(super) fn consume(&mut self, text: &str, hz: Option<f64>, baseline: bool) -> Value {
-        let prior = std::mem::replace(&mut self.histogram, histogram(text));
-        let delta = prior.zip(self.histogram).and_then(|((before, old), (after, new))| {
-            if before != after || baseline {
-                return None;
-            }
-            new.iter()
-                .zip(old)
-                .map(|(end, start)| end.checked_sub(start))
-                .collect::<Option<Vec<_>>>()
-        });
+    pub(super) fn collect(&mut self, text: &str, hz: Option<f64>, baseline: bool) -> FrameBatch {
         let mut durations = Vec::new();
         let mut valid = 0;
         let mut classified = 0;
@@ -118,10 +117,35 @@ impl Frames {
         if let Some((_, latest)) = bounds {
             self.latest = Some(latest);
         }
-        json!({"new_frames":indexes.map(|_|durations.len()),"disjoint_ring_windows":disjoint,
-            "frame_duration_ms":distribution(durations),"gpu_delta":delta,"hwui":resources(text),
-            "missed_deadline_frames":(classified>0).then_some(missed),"deadline_classified_frames":classified,
-            "ring_rows_available":valid})
+        FrameBatch {
+            durations_ms: durations,
+            classified,
+            missed,
+            disjoint,
+            parsed: indexes.is_some(),
+            valid,
+        }
+    }
+
+    pub(super) fn consume(&mut self, text: &str, hz: Option<f64>, baseline: bool) -> Value {
+        let prior = std::mem::replace(&mut self.histogram, histogram(text));
+        let delta = prior.zip(self.histogram).and_then(|((before, old), (after, new))| {
+            if before != after || baseline {
+                return None;
+            }
+            new.iter()
+                .zip(old)
+                .map(|(end, start)| end.checked_sub(start))
+                .collect::<Option<Vec<_>>>()
+        });
+        let batch = self.collect(text, hz, baseline);
+        json!({"new_frames":batch.parsed.then_some(batch.durations_ms.len()),
+            "disjoint_ring_windows":batch.disjoint,
+            "frame_duration_ms":distribution(batch.durations_ms),
+            "gpu_delta":delta,"hwui":resources(text),
+            "missed_deadline_frames":(batch.classified>0).then_some(batch.missed),
+            "deadline_classified_frames":batch.classified,
+            "ring_rows_available":batch.valid})
     }
 }
 

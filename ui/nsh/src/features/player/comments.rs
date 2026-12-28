@@ -24,11 +24,10 @@ impl Player {
             ) && self.menu_parent_untracked().is_none())
         {
             self.show_menu_at(Menu::Video, Some(self.triggers.parent.get()));
-        } else if matches!(menu,Menu::Caption(c) if c!=captions::Panel::Tracks) {
-            self.show_menu_at(
-                Menu::Caption(captions::Panel::Tracks),
-                Some(self.triggers.parent.get()),
-            );
+        } else if let Menu::Caption(panel) = menu
+            && let Some(parent) = panel.parent(self.shell.tv)
+        {
+            self.show_menu(Menu::Caption(parent));
         } else if menu == Menu::Order {
             self.show_menu_at(Menu::End, Some(self.end_labels().len().saturating_sub(1)));
         } else if let Menu::Comments(Some(c)) = menu {

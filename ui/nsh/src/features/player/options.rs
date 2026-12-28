@@ -362,7 +362,7 @@ impl Player {
                 .map(|_| "返回播放工具")
                 .or(Some("画质与音频")),
             Menu::Order => Some("播完后"),
-            Menu::Caption(c) if c != captions::Panel::Tracks => Some("字幕"),
+            Menu::Caption(c) if let Some(parent) = c.parent(self.shell.tv) => Some(parent.title()),
             Menu::Comments(Some(_)) => Some("弹幕"),
             _ => self.menu_parent_untracked().map(|_| "返回播放工具"),
         }
@@ -374,9 +374,7 @@ impl Player {
         let title = match menu {
             Menu::Video if self.audio_only() => "音质与画面",
             Menu::Video if self.can_listen() => "画质与音频",
-            Menu::Sound if self.levels.light.get_untracked().is_some() && !self.audio_only() => {
-                "声音与亮度"
-            }
+            Menu::Sound => self.sound_title(),
             _ => menu.title(),
         };
         let is_sub = self.menu_parent_untracked().is_some()
@@ -448,12 +446,11 @@ impl Player {
                                     )
                                 )
                             });
-                        let (caption_group, caption_link) =
-                            if menu == Menu::Caption(captions::Panel::Tracks) {
-                                self.captions.entry(index)
-                            } else {
-                                (false, false)
-                            };
+                        let (caption_group, caption_link) = if matches!(menu, Menu::Caption(_)) {
+                            self.captions.entry(index)
+                        } else {
+                            (false, false)
+                        };
                         let divider = compact
                             && (audio_menu
                                 || caption_group
@@ -506,22 +503,8 @@ impl Player {
                                 press,
                             )
                         } else {
-                            let (title, codec) = if menu == Menu::Video && !self.shell.tv {
-                                match title.rsplit_once(' ') {
-                                    Some((quality, codec @ ("AVC" | "HEVC" | "AV1" | "Dolby"))) => {
-                                        (
-                                            quality.trim_end().replace("  ·  ", " · "),
-                                            Some(SharedString::from(codec.to_owned())),
-                                        )
-                                    }
-                                    _ => (title, None),
-                                }
-                            } else {
-                                (title, None)
-                            };
-                            let detail = control
-                                .map(|c| SharedString::from(c.value(&self.danmaku.get())))
-                                .or(codec);
+                            let detail =
+                                control.map(|c| SharedString::from(c.value(&self.danmaku.get())));
                             let checked = move || {
                                 if menu == Menu::Speed && compact {
                                     self.rates.with(|rates| {
@@ -530,10 +513,7 @@ impl Player {
                                         })
                                     })
                                 } else {
-                                    !matches!(
-                                        menu,
-                                        Menu::Comments(None) | Menu::Time | Menu::Markers
-                                    ) && index == selected
+                                    selected == Some(index)
                                 }
                             };
                             styled_row(

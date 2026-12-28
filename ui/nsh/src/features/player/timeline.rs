@@ -83,6 +83,7 @@ pub(super) struct Guide {
     clear: Task,
     discard: Task,
     gesture: Stored<ActiveGesture>,
+    scrub_chapter: Stored<Option<usize>>,
 }
 
 impl Guide {
@@ -103,6 +104,7 @@ impl Guide {
             gesture: stored(ActiveGesture::Idle {
                 suppress_click: false,
             }),
+            scrub_chapter: stored(None),
         }
     }
 
@@ -120,6 +122,7 @@ impl Guide {
         self.gesture.replace(ActiveGesture::Idle {
             suppress_click: false,
         });
+        self.scrub_chapter.replace(None);
         self.drop_sheet();
     }
 
@@ -150,6 +153,15 @@ impl Guide {
             | ActiveGesture::Relative { .. }
             | ActiveGesture::Vertical { .. } => false,
         }
+    }
+
+    fn chapter_index(self, seconds: f64) -> Option<usize> {
+        self.chapters.with_untracked(|value| {
+            let chapters = value.as_ref()?.as_ref().ok()?;
+            let at = chapters.partition_point(|chapter| chapter.start <= seconds);
+            let index = at.checked_sub(1)?;
+            (chapters.get(index)?.end > seconds).then_some(index)
+        })
     }
 
     fn current_chapter(self, seconds: f64) -> Option<String> {
@@ -343,11 +355,21 @@ impl Player {
     }
 
     pub(super) fn show_sample(self, target: u64, momentary: bool) {
-        if self.scrub.get_untracked().is_none() {
+        let starting = self.scrub.get_untracked().is_none();
+        if starting {
             self.clear_hint.cancel();
             self.hint.set(None);
             self.guide.discard.cancel();
+            self.guide
+                .scrub_chapter
+                .replace(self.guide.chapter_index(target as f64 / 1000.));
             self.reveal();
+        } else if !momentary {
+            let next = self.guide.chapter_index(target as f64 / 1000.);
+            let prev = self.guide.scrub_chapter.replace(next);
+            if prev.is_some() && next.is_some() && prev != next {
+                crate::kit::trigger_haptic(self.shell.policy_untracked(), Haptic::Selection);
+            }
         }
         self.scrub.set(Some(target));
         self.update_tile();
@@ -383,6 +405,7 @@ impl Player {
         }
         self.scrub.set(None);
         self.guide.cell.set(None);
+        self.guide.scrub_chapter.replace(None);
         self.guide.discard.start(async move {
             timer(Duration::from_secs(12)).await;
             self.guide.load_sheet.cancel();
@@ -418,7 +441,14 @@ impl Player {
         if event.phase == TouchPhase::Start {
             self.cancel_hold();
             let duration = self.duration_ms_untracked();
-            if duration == 0 {
+            if duration == 0
+                || (bar.is_none()
+                    && self.shell.policy_untracked().is_touch()
+                    && in_edge_guard(
+                        point.page.x.0,
+                        self.shell.ui_ctx.get_untracked().viewport.width.0,
+                    ))
+            {
                 guide.gesture.replace(ActiveGesture::Idle {
                     suppress_click: false,
                 });
@@ -464,8 +494,8 @@ impl Player {
         }
         let target = gesture.update(point.page.x.0, point.page.y.0, point.location.x.0);
         let moved = !matches!(gesture, ActiveGesture::Pending { .. });
-        if let ActiveGesture::Vertical { y, vertical, .. } = gesture {
-            let dy = point.page.y.0 - y;
+        if let ActiveGesture::Vertical { y, vertical, .. } = &mut gesture {
+            let dy = point.page.y.0 - *y;
             match vertical {
                 Some(Vertical::Level(level)) => level.update(self, dy),
                 Some(Vertical::Caption(drag)) => drag.update(self, dy),
@@ -478,7 +508,7 @@ impl Player {
             });
             if let ActiveGesture::Vertical { vertical, .. } = gesture {
                 match vertical {
-                    Some(Vertical::Level(_)) => self.levels.finish(),
+                    Some(Vertical::Level(_)) => self.levels.finish_touch(),
                     Some(Vertical::Caption(_)) => self.finish_caption_drag(),
                     None => {}
                 }
@@ -874,6 +904,13 @@ impl ActiveGesture {
     }
 }
 
+const EDGE_GUARD_DP: f32 = 30.;
+
+fn in_edge_guard(page_x: f32, viewport_width: f32) -> bool {
+    viewport_width > EDGE_GUARD_DP * 4.
+        && (page_x <= EDGE_GUARD_DP || page_x >= viewport_width - EDGE_GUARD_DP)
+}
+
 fn graph(heat: &Heatmap, duration_ms: u64) -> Option<String> {
     timeline::heat_graph(heat.points(), heat.interval(), duration_ms as f64 / 1000.)
 }
@@ -953,5 +990,16 @@ mod tests {
         let graph = graph(&heat, 5_000_000).unwrap();
         assert_eq!(graph.matches('L').count(), 251);
         assert!(graph.contains("L250 1L") && graph.len() < 4096);
+    }
+
+    #[test]
+    fn edge_guard_excludes_left_and_right_back_gesture_strips() {
+        assert!(in_edge_guard(10., 421.));
+        assert!(in_edge_guard(30., 421.));
+        assert!(!in_edge_guard(31., 421.));
+        assert!(!in_edge_guard(390., 421.));
+        assert!(in_edge_guard(391., 421.));
+        assert!(in_edge_guard(418., 421.));
+        assert!(!in_edge_guard(10., 100.));
     }
 }

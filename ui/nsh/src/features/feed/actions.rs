@@ -14,7 +14,7 @@ use mobile_client::{
         engagement,
         feed::{self as feed_api, FeedbackReceipt, FeedbackTarget},
     },
-    playlist::{Entries, Start},
+    playlist::Start,
     preferences::feed::{Change as FeedChange, MAX_INPUT, TextField},
 };
 use nsh_core::element::{ClipboardWrite, set_clipboard_text};
@@ -320,22 +320,22 @@ impl Menu {
             } else {
                 "加入稍后再看"
             };
-            (action, Choice::new(title, detail, false).icon(icons::CLOCK))
+            (action, Choice::new(title, detail, false).icon(icons::WATCH_LATER))
         });
         let favorite_entry = self.later.get().and_then(|action| match action {
             Action::Later(uid) | Action::RemoveLater(uid) => Some((
                 Action::Favorite(uid),
                 Choice::new("收藏", "", false)
-                    .icon(icons::SAVE)
+                    .icon(icons::STAR)
                     .submenu(true),
             )),
             Action::Login => Some((
                 Action::Login,
-                Choice::new("收藏", "请先登录主账号", false).icon(icons::SAVE),
+                Choice::new("收藏", "请先登录主账号", false).icon(icons::STAR),
             )),
             Action::Retry => Some((
                 Action::Retry,
-                Choice::new("收藏", "重试读取账号", false).icon(icons::SAVE),
+                Choice::new("收藏", "重试读取账号", false).icon(icons::STAR),
             )),
             _ => None,
         });
@@ -359,7 +359,7 @@ impl Menu {
         if shell.online_audio {
             rows.push((
                 Action::Listen,
-                Choice::new("听视频", "", false).icon(icons::SOUND),
+                Choice::new("听视频", "", false).icon(icons::HEADSET),
             ));
         }
         if tv && !in_mine {
@@ -586,9 +586,7 @@ impl Menu {
             b.notify("列表已更新，请重新选择");
             return;
         };
-        let entries = b
-            .rows
-            .with(|rows| Entries::capture(rows.items.iter().map(Rc::as_ref), Some(index)));
+        let entries = b.playlist_entries(Some(index));
         let remember = b.shell.preferences.with_untracked(|p| p.remember());
         let sync = b.shell.preferences.with_untracked(|p| p.watch_sync);
         let from_watch_later = b.route.with_untracked(library::watch_later);

@@ -186,7 +186,7 @@ impl HudAction {
         if playing {
             Self::new(icons::PAUSE, "暂停")
         } else {
-            Self::new(icons::PLAY, "播放")
+            Self::new(icons::PLAY_SOLID, "播放")
         }
     }
 

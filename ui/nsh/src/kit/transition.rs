@@ -11,6 +11,34 @@ fn horizontal(x: f32, opacity: f32, ms: f32) -> MotionSpec {
     spec(MotionChannel::TranslateX, x, opacity, ms)
 }
 
+pub(crate) fn fade(ms: f32) -> impl FnOnce(View) -> View {
+    move |v| {
+        if untracked(reduce_motion) {
+            return v;
+        }
+        let enter = MotionSpec::new(KeyframeTiming::new(ms).easing(Easing::EaseOut))
+            .values(MotionChannel::Opacity, [0., 1.]);
+        v.bind_motion(&motion().entering(enter))
+    }
+}
+
+pub(crate) fn skeleton_pulse(ctx: Memo<UiContext>) -> impl FnOnce(View) -> View {
+    move |v| {
+        if ctx.get_untracked().is_tv() || untracked(reduce_motion) {
+            return v;
+        }
+        let opacity = animated_value(1.0);
+        let pulse = Animation::sequence([
+            Animation::timing(&opacity, 0.55, Timing::new(900., Easing::EaseInOut)),
+            Animation::timing(&opacity, 1.0, Timing::new(900., Easing::EaseInOut)),
+        ])
+        .looped(None);
+        let _ = pulse.start();
+        cleanup(move || pulse.stop());
+        v.bind_opacity(&opacity)
+    }
+}
+
 pub(crate) fn panel(ctx: Memo<UiContext>) -> View {
     sheet(ctx, ctx.get_untracked().into())
 }
@@ -83,7 +111,15 @@ pub(crate) fn changes<V: Element, T: PartialEq + 'static>(
     key: impl Fn() -> T + 'static,
     direction: impl Fn(&T, &T) -> f32 + 'static,
 ) -> impl FnOnce(V) -> V {
-    on_change(ctx, key, move |old, new| Some(direction(old, new)))
+    changes_when(ctx, key, move |old, new| Some(direction(old, new)))
+}
+
+pub(crate) fn changes_when<V: Element, T: PartialEq + 'static>(
+    ctx: Memo<UiContext>,
+    key: impl Fn() -> T + 'static,
+    direction: impl Fn(&T, &T) -> Option<f32> + 'static,
+) -> impl FnOnce(V) -> V {
+    on_change(ctx, key, direction)
 }
 
 pub(crate) fn reveal<V: Element>(
@@ -121,13 +157,17 @@ fn on_change<V: Element, T: PartialEq + 'static>(
                     && let Some(x) = untracked(|| direction(&old, current))
                 {
                     let ms = if x == 0. {
-                        120.
+                        95.
                     } else if x < 0. {
-                        140.
+                        115.
                     } else {
-                        155.
+                        125.
                     };
-                    let _ = transition.play(horizontal(x, 0.76, ms));
+                    let enter =
+                        MotionSpec::new(KeyframeTiming::new(ms).easing(Easing::EaseOut))
+                            .values(MotionChannel::Opacity, [0.88, 1.])
+                            .values(MotionChannel::TranslateX, [x, 0.]);
+                    let _ = transition.play(enter);
                 }
             });
         });

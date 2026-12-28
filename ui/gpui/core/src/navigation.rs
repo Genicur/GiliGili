@@ -110,9 +110,9 @@ impl Destination {
         (Self::Live, "直播", IconName::Antenna),
         (Self::Anime, "番剧", IconName::Tv),
         (Self::Film, "影视", IconName::Clapperboard),
-        (Self::WatchLater, "待看", IconName::Clock),
+        (Self::WatchLater, "待看", IconName::SquarePlay),
         (Self::Favorites, "收藏", IconName::Star),
-        (Self::History, "历史", IconName::ListVideo),
+        (Self::History, "历史", IconName::RotateCcwClock),
         (Self::Offline, "缓存", IconName::Download),
         (Self::Messages, "消息", IconName::Bell),
         (Self::Me, "我的", IconName::CircleUser),
@@ -225,8 +225,8 @@ impl Library {
 
     pub fn icon(self) -> IconName {
         match self {
-            Self::History => IconName::ListVideo,
-            Self::WatchLater => IconName::Clock,
+            Self::History => IconName::RotateCcwClock,
+            Self::WatchLater => IconName::SquarePlay,
             Self::Favorites => IconName::Star,
             Self::Subscriptions => IconName::Bookmark,
             Self::Offline => IconName::Download,
