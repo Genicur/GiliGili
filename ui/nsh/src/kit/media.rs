@@ -232,7 +232,7 @@ impl VideoCover {
         let radius = TileMetrics::cover_radius(large);
         let art = VideoCard::cover_image(
             move || data.with(|v| v.cover.clone()),
-            format == Format::Row && ctx.get_untracked().is_tablet(),
+            matches!(format, Format::Row) && ctx.get_untracked().is_tablet(),
             move || {
                 view()
                     .absolute()
