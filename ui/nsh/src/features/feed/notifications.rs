@@ -1260,16 +1260,19 @@ impl Panel {
                 ))),
                 _ => None,
             });
+            let can_pull = ctx.get_untracked().is_tablet() && !history;
+            let pull = animated_value(0.0);
+            let refreshing = move || self.state.get() == State::Loading && self.next.get().is_none();
             let list = workspace::rows(move || self.rows.with(Vec::len), move |at| self.row(at))
                 .element_ref(&self.list)
-                .when(ctx.get_untracked().is_tablet() && !history, |v| {
-                    v.refreshing(move || {
-                        self.state.get() == State::Loading && self.next.get().is_none()
-                    })
-                    .on_refresh(move || self.refresh())
+                .when(can_pull, |v| {
+                    v.refreshing(refreshing)
+                        .pull_value(&pull)
+                        .refresh_indicator(Some(px(ui_nsh_widgets::status::PULL_REFRESH_HEIGHT)))
+                        .on_refresh(move || self.refresh())
                 })
                 .on_scroll_drag_start(move |_: &Point<Points>| self.shell.note_touch_input());
-            if history {
+            let list = if history {
                 list.header(status)
             } else {
                 list.footer(status)
@@ -1282,7 +1285,15 @@ impl Panel {
                             self.load(true);
                         }
                     })
-            }
+            };
+            view()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .child(list)
+                .child(can_pull.then(|| {
+                    ui_nsh_widgets::status::pull_refresh_indicator(pull, refreshing)
+                }))
         })
     }
 
