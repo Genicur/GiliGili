@@ -796,7 +796,7 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
         Activity host = activity();
         return !destroyed() && attached && hostVisibility == HostVisibility.FOREGROUND && host != null && activePlayer() != null
                 && lifecycle.resumed(host) && !host.isInPictureInPictureMode() && stage.hasWindowFocus()
-                && media != null && !media.source.live && !media.source.audioOnly()
+                && media != null && !media.source.audioOnly()
                 && !HostDevice.isTelevision(context);
     }
 

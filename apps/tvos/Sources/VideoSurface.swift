@@ -490,7 +490,7 @@ final class GiliGiliVideoSurface: UIView {
 
     private func applyWindowBrightness() {
         guard !isDisposed, foreground, window != nil, !pip.isActive,
-              source?.live != true, source?.audioOnly != true,
+              source?.audioOnly != true,
               requestedLight > 0 else {
             windowLight.restore()
             return
@@ -2206,7 +2206,7 @@ final class GiliGiliVideoSurface: UIView {
         data["playing"] = isPlaying
         data["muted"] = muted || volume == 0
         #if os(iOS)
-        if windowLight.systemLight > 0 && !source.live && !source.audioOnly && foreground && window != nil && !pip.isActive {
+        if windowLight.systemLight > 0 && !source.audioOnly && foreground && window != nil && !pip.isActive {
             data["systemLight"] = windowLight.systemLight
         }
         #endif

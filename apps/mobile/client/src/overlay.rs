@@ -191,6 +191,44 @@ impl Comment {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveComment {
+    pub seq: u64,
+    pub text: String,
+    pub mode: &'static str,
+    pub color: u32,
+    pub own: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LiveTimeline<'a> {
+    id: i64,
+    live: bool,
+    danmaku: &'a [LiveComment],
+    style: Style,
+}
+
+pub fn live_frame(
+    id: i64,
+    comments: &[LiveComment],
+    settings: &Comments,
+    fullscreen: bool,
+) -> Result<String, String> {
+    let timeline = LiveTimeline {
+        id,
+        live: true,
+        danmaku: comments,
+        style: Style::new(settings, fullscreen),
+    };
+    let json = serde_json::to_string(&timeline).map_err(|_| "无法生成直播弹幕时间轴")?;
+    if json.len() > 1 << 20 {
+        return Err("直播弹幕窗口过大".into());
+    }
+    Ok(json)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Style {
@@ -931,5 +969,36 @@ mod tests {
         let blocked = window.display_comments(&settings, None, true);
         assert_eq!(blocked.len(), 1);
         assert_eq!(blocked[0].mode, "scroll");
+    }
+
+    #[test]
+    fn live_frame_encodes_live_flag_sequences_and_fullscreen_style() {
+        let settings = Comments::default();
+        let rows = [
+            LiveComment {
+                seq: 11,
+                text: "666".into(),
+                mode: "scroll",
+                color: 0xffffff,
+                own: false,
+            },
+            LiveComment {
+                seq: 12,
+                text: "主播好".into(),
+                mode: "scroll",
+                color: 0xffffff,
+                own: true,
+            },
+        ];
+        let encoded = live_frame(42, &rows, &settings, true).unwrap();
+        let data: serde_json::Value = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(data["id"], 42);
+        assert_eq!(data["live"], true);
+        assert_eq!(data["style"]["scale"], 100);
+        assert_eq!(data["danmaku"][0]["seq"], 11);
+        assert_eq!(data["danmaku"][0]["text"], "666");
+        assert_eq!(data["danmaku"][0]["own"], false);
+        assert_eq!(data["danmaku"][1]["seq"], 12);
+        assert_eq!(data["danmaku"][1]["own"], true);
     }
 }

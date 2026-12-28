@@ -29,11 +29,43 @@ import org.json.JSONObject;
 /** Media-clock overlay. Public entry points, like Player, belong to the main thread. */
 public final class VideoOverlay extends ViewGroup {
     private static final int MAX_ACTIVE = 32, MAX_ACTIVE_ADVANCED = 64, MAX_JSON_CHARS = 1_048_576;
+    private static final int LIVE_HEADER = 9, LIVE_ACTIVE_STRIDE = 6, MAX_LIVE_BATCH = 64, MAX_LIVE_JSON_CHARS = 65_536;
+    private static final long LIVE_STAGGER_WINDOW_MS = 240;
     private static final int ADVANCED_HEADER = 6, ADVANCED_STRIDE = 26, MAX_ADVANCED = 256, MAX_PATH_POINTS = 4096;
     private static final long LAYER_BUDGET = 4 * 1024 * 1024;
     private static native boolean layoutBatch(double[] values);
     private static native int nextMotion(double elapsedMs, long positionMs, float speed, boolean active, double[] state);
     private final Motion motion = new Motion();
+    private final LiveClock liveClock = new LiveClock();
+
+    static final class LiveClock {
+        private double positionMs;
+        private long anchorNs;
+        private boolean running;
+
+        void reset() {
+            positionMs = 0;
+            anchorNs = 0;
+            running = false;
+        }
+
+        void pause(long ns) {
+            sample(ns, false);
+        }
+
+        double sample(long ns, boolean playing) {
+            if (running) {
+                positionMs += Math.max(0.0, (ns - anchorNs) / 1_000_000.0);
+            }
+            if (playing) {
+                anchorNs = ns;
+                running = true;
+            } else {
+                running = false;
+            }
+            return positionMs;
+        }
+    }
 
     /** Sample the player at most every 50 ms for moving text. Frame timestamps
      * stay in Java. The shared clock sets the correction and expiry limits. */
@@ -272,6 +304,26 @@ public final class VideoOverlay extends ViewGroup {
     private boolean active = true, danmakuEnabled = true, subtitlesEnabled = true;
     private boolean released, ready, rebuild = true;
     private long ticks, transforms, recordings;
+    private boolean liveMode;
+    private long lastLiveSeq, liveSessionId = -1;
+    private LiveConfig liveConfig;
+    private final ArrayList<LiveItem> liveQueue = new ArrayList<>();
+
+    private record LiveStyleKey(int scale, int weight, int lineHeight, int outline, int opacity,
+                                int area, int scrollMs, int fixedMs, boolean fixedSpeed, boolean massive) {}
+    private record LiveConfig(long id, int width, int height, float density, float fontScale,
+                              LiveStyleKey style, float usableHeight, float step, float edge,
+                              Paint paint, Plan plan) {}
+    private record LiveDraft(String text, int color, float width, int mode, boolean own) {}
+    private static final class LiveItem {
+        final int lane;
+        final Comment comment;
+        boolean spawned;
+        LiveItem(int lane, Comment comment) {
+            this.lane = lane;
+            this.comment = comment;
+        }
+    }
 
     private record Draft(long start, String text, int color, float width) {}
     private record Comment(long start, long end, String text, int color,
@@ -382,6 +434,13 @@ public final class VideoOverlay extends ViewGroup {
     public void setSessionId(long id) {
         if (released || sessionId == id) return;
         sessionId = id;
+        if (liveMode && liveSessionId != id) {
+            liveConfig = null;
+            liveQueue.clear();
+            liveClock.reset();
+            lastLiveSeq = 0;
+            liveSessionId = -1;
+        }
         rebuild = true;
         tick();
     }
@@ -436,6 +495,12 @@ public final class VideoOverlay extends ViewGroup {
         pool.clear();
         subtitle = null;
         planState = PlanState.None.INSTANCE;
+        liveMode = false;
+        liveConfig = null;
+        liveQueue.clear();
+        liveClock.reset();
+        lastLiveSeq = 0;
+        liveSessionId = -1;
         json = null;
     }
 
@@ -455,12 +520,213 @@ public final class VideoOverlay extends ViewGroup {
                 && active && isAttachedToWindow() && isShown();
     }
 
+    private static boolean looksLive(String input) {
+        return input != null && input.length() <= MAX_LIVE_JSON_CHARS && input.contains("\"live\":true");
+    }
+
+    private void resetLiveState() {
+        liveMode = false;
+        liveConfig = null;
+        liveQueue.clear();
+        liveClock.reset();
+        lastLiveSeq = 0;
+        liveSessionId = -1;
+    }
+
+    private boolean applyLiveTimeline(String input) {
+        JSONObject root;
+        try {
+            root = new JSONObject(input);
+        } catch (Exception ignored) {
+            return false;
+        }
+        if (!root.optBoolean("live", false)) return false;
+        long id;
+        try {
+            id = root.getLong("id");
+        } catch (Exception ignored) {
+            return true;
+        }
+        generation.incrementAndGet();
+        worker.getQueue().clear();
+        main.removeCallbacksAndMessages(this);
+        liveMode = true;
+        if (id != liveSessionId) {
+            liveSessionId = id;
+            lastLiveSeq = 0;
+            liveClock.reset();
+            liveConfig = null;
+            liveQueue.clear();
+            clearVisible();
+            stopScheduling();
+        }
+        if (!canBuildPlan()) {
+            liveConfig = null;
+            liveQueue.clear();
+            clearVisible();
+            stopScheduling();
+            planState = PlanState.None.INSTANCE;
+            return true;
+        }
+        int width = getWidth(), height = getHeight();
+        float density = getResources().getDisplayMetrics().density;
+        float fontScale = getResources().getConfiguration().fontScale;
+        JSONObject style = root.optJSONObject("style");
+        if (style == null) style = new JSONObject();
+        LiveStyleKey styleKey = new LiveStyleKey(
+                bounded(style, "scale", 100, 60, 180),
+                bounded(style, "weight", 600, 100, 900),
+                bounded(style, "lineHeight", 16, 10, 30),
+                bounded(style, "outline", 15, 0, 50),
+                bounded(style, "opacity", 100, 0, 100),
+                bounded(style, "area", 50, 10, 100),
+                bounded(style, "scrollMs", 7000, 1000, 20000),
+                bounded(style, "fixedMs", 4000, 1000, 20000),
+                style.optBoolean("fixedSpeed"),
+                style.optBoolean("massive")
+        );
+        boolean sameConfig = liveConfig != null
+                && liveConfig.id == id
+                && liveConfig.width == width
+                && liveConfig.height == height
+                && Float.compare(liveConfig.density, density) == 0
+                && Float.compare(liveConfig.fontScale, fontScale) == 0
+                && liveConfig.style.equals(styleKey);
+        if (!sameConfig) {
+            liveConfig = buildLiveConfig(id, width, height, density, fontScale, styleKey, root);
+            liveQueue.clear();
+            clearVisible();
+            stopScheduling();
+            planState = new PlanState.Ready(liveConfig.plan, SubjectMaskState.None.INSTANCE);
+        }
+        JSONArray ds = root.optJSONArray("danmaku");
+        if (ds != null && ds.length() > 0) {
+            ArrayList<LiveDraft> drafts = new ArrayList<>();
+            long maxSeq = lastLiveSeq;
+            boolean collect = danmakuEnabled && liveConfig.plan.opacity > 0;
+            for (int i = 0; i < Math.min(ds.length(), MAX_LIVE_BATCH); i++) {
+                JSONObject item = ds.optJSONObject(i);
+                if (item == null) continue;
+                long seq = item.optLong("seq", 0);
+                if (seq <= lastLiveSeq) continue;
+                if (seq > maxSeq) maxSeq = seq;
+                if (!collect) continue;
+                String raw = item.optString("text", "");
+                String original = limited(raw, 240).replace('\n', ' ').replace('\r', ' ');
+                int count = fitting(liveConfig.paint, original, 0, width * 1.5f);
+                if (count == 0) continue;
+                String text = original.substring(0, count);
+                float measured = liveConfig.paint.measureText(text);
+                int mode = switch (item.optString("mode", "scroll")) {
+                    case "reverse" -> 1;
+                    case "top" -> 2;
+                    case "bottom" -> 3;
+                    default -> 0;
+                };
+                drafts.add(new LiveDraft(text, 0xff000000 | item.optInt("color", 0xffffff),
+                        measured, mode, item.optBoolean("own")));
+            }
+            lastLiveSeq = maxSeq;
+            if (!drafts.isEmpty()) {
+                enqueueLiveDrafts(drafts);
+            }
+        }
+        tick();
+        return true;
+    }
+
+    private static LiveConfig buildLiveConfig(long id, int width, int height, float density, float fontScale,
+                                              LiveStyleKey style, JSONObject root) {
+        float base = Math.max(16 * density * fontScale,
+                Math.min(24 * density * fontScale, height / 22f * fontScale));
+        float size = base * style.scale / 100f;
+        float lane = size * style.lineHeight / 10f;
+        float opacity = style.opacity / 100f;
+        float outline = style.outline / 15f;
+        Typeface face = Typeface.create(Typeface.DEFAULT, style.weight, false);
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        paint.setTypeface(face);
+        paint.setTextSize(size);
+        Paint.FontMetrics metrics = paint.getFontMetrics();
+        float edge = Math.max(padding(false, size, density),
+                Math.max(2 * density, size * .1f) * outline / 2 + density);
+        float step = Math.max(lane, (float) Math.ceil(metrics.descent - metrics.ascent + edge * 2));
+        float usableHeight = Math.max(1f, height * style.area / 100f);
+        CaptionStyle caption = CaptionStyle.from(root, width, height);
+        Plan plan = new Plan(id, width, height, density, size, lane, face, outline, opacity,
+                metrics.ascent, metrics.descent, base * 1.1f, base * 1.45f, metrics.ascent, metrics.descent,
+                caption, style.scrollMs, new Comment[0], new Cue[0], 0);
+        return new LiveConfig(id, width, height, density, fontScale, style, usableHeight, step, edge, paint, plan);
+    }
+
+    private void enqueueLiveDrafts(ArrayList<LiveDraft> drafts) {
+        if (liveConfig == null) return;
+        boolean playing = player != null && player.isPlaying();
+        long now = (long) Math.floor(liveClock.sample(System.nanoTime(), playing));
+        for (int i = liveQueue.size() - 1; i >= 0; i--) {
+            if (liveQueue.get(i).comment.end <= now) liveQueue.remove(i);
+        }
+        int activeCount = Math.min(liveQueue.size(), MAX_ACTIVE);
+        int activeStart = liveQueue.size() - activeCount;
+        double[] batch = new double[LIVE_HEADER + activeCount * LIVE_ACTIVE_STRIDE + drafts.size() * 4];
+        batch[0] = 2;
+        batch[1] = liveConfig.width;
+        batch[2] = liveConfig.usableHeight;
+        batch[3] = liveConfig.step;
+        batch[4] = liveConfig.style.scrollMs;
+        batch[5] = liveConfig.style.fixedMs;
+        batch[6] = liveConfig.style.fixedSpeed ? 1 : 0;
+        batch[7] = liveConfig.style.massive ? 1 : 0;
+        batch[8] = activeCount;
+        for (int i = 0; i < activeCount; i++) {
+            LiveItem item = liveQueue.get(activeStart + i);
+            int off = LIVE_HEADER + i * LIVE_ACTIVE_STRIDE;
+            batch[off] = item.lane;
+            batch[off + 1] = item.comment.start;
+            batch[off + 2] = item.comment.end;
+            batch[off + 3] = item.comment.width;
+            batch[off + 4] = item.comment.left;
+            batch[off + 5] = item.comment.velocity;
+        }
+        int newBase = LIVE_HEADER + activeCount * LIVE_ACTIVE_STRIDE;
+        long[] starts = new long[drafts.size()];
+        for (int i = 0; i < drafts.size(); i++) {
+            LiveDraft draft = drafts.get(i);
+            long start = now + (drafts.size() > 1 ? (LIVE_STAGGER_WINDOW_MS * i) / drafts.size() : 0);
+            starts[i] = start;
+            int off = newBase + i * 4;
+            batch[off] = start;
+            batch[off + 1] = draft.width;
+            batch[off + 2] = draft.mode;
+            batch[off + 3] = draft.own ? 1 : 0;
+        }
+        if (!layoutBatch(batch)) return;
+        for (int i = 0; i < drafts.size(); i++) {
+            int off = newBase + i * 4;
+            if (batch[off + 1] < 0) continue;
+            LiveDraft draft = drafts.get(i);
+            float y = (float) batch[off + 1];
+            int lane = Math.max(0, Math.min(MAX_ACTIVE - 1, Math.round(y / liveConfig.step)));
+            long duration = (long) batch[off + 3];
+            float baseline = y - liveConfig.plan.ascent + liveConfig.edge;
+            Comment placed = new Comment(starts[i], starts[i] + duration, draft.text, draft.color,
+                    draft.width, baseline, (float) batch[off], (float) batch[off + 2]);
+            liveQueue.add(new LiveItem(lane, placed));
+        }
+    }
+
     private void requestPlan() {
         if (!ready || released) return;
+        String input = json;
+        if (looksLive(input) && applyLiveTimeline(input)) return;
+        if (liveMode) {
+            resetLiveState();
+            clearVisible();
+            stopScheduling();
+        }
         int ticket = generation.incrementAndGet();
         worker.getQueue().clear();
         main.removeCallbacksAndMessages(this);
-        String input = json;
         int width = getWidth(), height = getHeight();
         float density = getResources().getDisplayMetrics().density;
         float fontScale = getResources().getConfiguration().fontScale;
@@ -900,10 +1166,74 @@ public final class VideoOverlay extends ViewGroup {
         return active == visible.size();
     }
 
+    private void tickLive(long frameNs, Plan plan) {
+        if (!drawable(plan)) {
+            liveClock.pause(frameNs);
+            clearVisible();
+            liveQueue.clear();
+            return;
+        }
+        ticks++;
+        boolean playing = player.isPlaying();
+        double now = liveClock.sample(frameNs, playing);
+        if (!danmakuEnabled) {
+            clearVisible();
+            liveQueue.clear();
+            return;
+        }
+        for (int i = visible.size() - 1; i >= 0; i--) {
+            if (visible.get(i).comment.end <= now) retire(i);
+        }
+        for (int i = liveQueue.size() - 1; i >= 0; i--) {
+            if (liveQueue.get(i).comment.end <= now) liveQueue.remove(i);
+        }
+        long next = Long.MAX_VALUE;
+        for (LiveItem item : liveQueue) {
+            Comment c = item.comment;
+            if (c.start > now) {
+                next = Math.min(next, c.start);
+                continue;
+            }
+            if (item.spawned) continue;
+            item.spawned = true;
+            if (visible.size() >= MAX_ACTIVE) continue;
+            Glyph glyph = pool.pollFirst();
+            if (glyph == null) { glyph = new Glyph(getContext()); addView(glyph, new LayoutParams(0, 0)); }
+            glyph.bind(plan, c.text, c.width, c.color, c.baseline);
+            maskBehindCaption(plan, glyph);
+            visible.add(new Active(c, glyph, -1));
+        }
+        boolean moving = false;
+        for (Active item : visible) {
+            Comment c = item.comment;
+            next = Math.min(next, c.end);
+            float x = c.left + (float) Math.max(0.0, now - c.start) * c.velocity;
+            float translated = x - item.glyph.padding;
+            if (Float.compare(item.glyph.getTranslationX(), translated) != 0) {
+                item.glyph.setTranslationX(translated);
+                transforms++;
+            }
+            moving |= c.velocity != 0 && item.glyph.getAlpha() > 0;
+        }
+        if (!playing) return;
+        if (moving) {
+            clockMode = ClockMode.AnimatingFrame.INSTANCE;
+            choreographer.postFrameCallback(frame);
+        } else if (next != Long.MAX_VALUE) {
+            long delay = Math.max(1, (long) Math.ceil(next - now));
+            clockMode = ClockMode.WaitingBoundary.INSTANCE;
+            main.postDelayed(boundary, delay);
+        }
+    }
+
     private void tick(long frameNs) {
         if (!ready || released) return;
         stopScheduling();
         Plan plan = planState.activePlan();
+        if (liveMode) {
+            tickLive(frameNs, plan);
+            return;
+        }
         if (!drawable(plan)) { clearVisible(); rebuild = true; return; }
         ticks++;
         long now = Math.max(0, player.getCurrentPosition());
@@ -1330,6 +1660,8 @@ public final class VideoOverlay extends ViewGroup {
         if (!isShown() || getWindowVisibility() != VISIBLE) {
             cancelPlan();
             stopScheduling();
+            liveClock.pause(System.nanoTime());
+            liveQueue.clear();
             clearVisible();
             rebuild = true;
         } else {
@@ -1340,7 +1672,7 @@ public final class VideoOverlay extends ViewGroup {
     @Override protected void onVisibilityChanged(View changed, int visibility) { super.onVisibilityChanged(changed, visibility); visibilityChanged(); }
     @Override protected void onWindowVisibilityChanged(int visibility) { super.onWindowVisibilityChanged(visibility); visibilityChanged(); }
     @Override protected void onAttachedToWindow() { super.onAttachedToWindow(); rebuild = true; resumePlanOrTick(); }
-    @Override protected void onDetachedFromWindow() { stopScheduling(); cancelPlan(); clearVisible(); rebuild = true; super.onDetachedFromWindow(); }
+    @Override protected void onDetachedFromWindow() { stopScheduling(); cancelPlan(); liveClock.pause(System.nanoTime()); liveQueue.clear(); clearVisible(); rebuild = true; super.onDetachedFromWindow(); }
 
     record Metrics(int activeComments, int retainedViews, long estimatedLayerBytes, boolean frameScheduled,
                    boolean boundaryScheduled, long clockUpdates, long translations, long textRecordings,

@@ -140,6 +140,8 @@ pub unsafe extern "C" fn giligili_install(
         "clipboard": !TV,
         "qr_scan": !TV,
         "screenshot": !TV,
+        "app_update": false,
+        "auto_update_check": true,
         "system_menu": TV,
         "fullscreen_input": TV,
     });

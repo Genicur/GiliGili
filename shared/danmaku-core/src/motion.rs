@@ -141,6 +141,37 @@ impl Planner {
         })
     }
 
+    pub fn seed(
+        &mut self,
+        lane: usize,
+        start: u64,
+        end: u64,
+        width: f64,
+        left: f64,
+        velocity: f64,
+    ) -> bool {
+        if lane >= self.lanes
+            || end <= start
+            || self.active.len() >= MAX_VISIBLE
+            || !width.is_finite()
+            || width <= 0.
+            || width > self.stage.width * 2.
+            || !left.is_finite()
+            || !velocity.is_finite()
+        {
+            return false;
+        }
+        let duration_ms = end - start;
+        let placement = Placement {
+            left,
+            y: lane as f64 * self.stage.step,
+            velocity,
+            duration_ms,
+        };
+        self.active.push((lane, Motion { start, end, width, placement }));
+        true
+    }
+
     /// Supply measured cues in nondecreasing media time. A missing placement
     /// drops just this row, with no waiting list retained for later frames.
     pub fn place(&mut self, start: u64, mode: Mode, width: f64, own: bool) -> Option<Placement> {
@@ -250,5 +281,29 @@ mod tests {
         assert!(p.place(u64::MAX, Mode::Reverse, 100., false).is_none());
         let mut tiny = Planner::new(Viewport { height: 49., ..STAGE }).unwrap();
         assert!(tiny.place(0, Mode::Top, 30., true).is_none());
+    }
+
+    #[test]
+    fn seeded_active_lanes_prevent_incremental_overlap_and_reuse_expired_lanes() {
+        let mut p = Planner::new(Viewport { height: 100., ..STAGE }).unwrap();
+        let first = p.place(1000, Mode::Scroll, 120., false).unwrap();
+        assert_eq!(first.y, 0.);
+
+        let mut incremental = Planner::new(Viewport { height: 100., ..STAGE }).unwrap();
+        assert!(incremental.seed(
+            0,
+            1000,
+            1000 + first.duration_ms,
+            120.,
+            first.left,
+            first.velocity,
+        ));
+        let second = incremental.place(1200, Mode::Scroll, 120., false).unwrap();
+        assert_eq!(second.y, 50.);
+
+        let third = incremental
+            .place(1000 + first.duration_ms, Mode::Scroll, 120., false)
+            .unwrap();
+        assert_eq!(third.y, 0.);
     }
 }

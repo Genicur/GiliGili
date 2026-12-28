@@ -33,6 +33,90 @@ private struct GiliGiliOverlayMotion {
     }
 }
 
+private struct GiliGiliLiveClock {
+    private var positionMs = 0.0
+    private var anchorTime = 0.0
+    private var running = false
+
+    mutating func reset() {
+        positionMs = 0
+        anchorTime = 0
+        running = false
+    }
+
+    mutating func pause(timestamp: Double = CACurrentMediaTime()) {
+        _ = sample(timestamp: timestamp, playing: false)
+    }
+
+    mutating func sample(timestamp: Double = CACurrentMediaTime(), playing: Bool) -> Double {
+        if running {
+            positionMs += max(0.0, (timestamp - anchorTime) * 1000.0)
+        }
+        if playing {
+            anchorTime = timestamp
+            running = true
+        } else {
+            running = false
+        }
+        return positionMs
+    }
+}
+
+private struct GiliGiliLiveStyle: Equatable {
+    let scale, weight, lineHeight, outline, area, opacity, scrollMs, fixedMs: Int
+    let fixedSpeed, massive: Bool
+}
+
+private struct GiliGiliLiveItem {
+    let lane: Int
+    let comment: GiliGiliOverlayComment
+}
+
+private final class GiliGiliLiveState {
+    let id: Int64
+    let size: CGSize
+    let scale: CGFloat
+    let style: GiliGiliLiveStyle
+    let opacity: Float
+    let font: CTFont
+    let stroke: Double
+    let usableHeight: CGFloat
+    var step: CGFloat
+    var nextCommentID = 0
+    var items: [GiliGiliLiveItem] = []
+
+    init(id: Int64, size: CGSize, scale: CGFloat, style: GiliGiliLiveStyle, opacity: Float,
+         font: CTFont, stroke: Double, usableHeight: CGFloat, step: CGFloat) {
+        self.id = id
+        self.size = size
+        self.scale = scale
+        self.style = style
+        self.opacity = opacity
+        self.font = font
+        self.stroke = stroke
+        self.usableHeight = usableHeight
+        self.step = step
+    }
+}
+
+private struct GiliGiliLivePayload: Decodable {
+    struct Style: Decodable {
+        let scale, weight, lineHeight, outline, area, opacity, scrollMs, fixedMs: Int?
+        let fixedSpeed, massive: Bool?
+    }
+    struct Comment: Decodable {
+        let seq: UInt64
+        let text: String
+        let mode: String?
+        let color: UInt32?
+        let own: Bool?
+    }
+    let id: Int64
+    let live: Bool
+    let danmaku: [Comment]?
+    let style: Style?
+}
+
 private struct GiliGiliVideoViewport: Equatable, Sendable {
     let rect: CGRect
     let transform: CGAffineTransform
@@ -54,17 +138,22 @@ final class GiliGiliVideoOverlay: UIView {
         case idle
         case displayLink(CADisplayLink)
         case boundary(player: AVPlayer, observer: Any, time: Double, revision: Int)
+        case liveTimer(Task<Void, Never>)
     }
 
     private enum LayoutState {
         case empty
         case preparing(Task<Void, Never>)
         case ready(layout: GiliGiliOverlayLayout, subjectChanges: [Int: [Double]], maskTask: Task<Void, Never>?)
+        case live(GiliGiliLiveState)
         case disposed
     }
 
     private let preparation = GiliGiliOverlayPreparation()
     private var motion = GiliGiliOverlayMotion()
+    private var liveClock = GiliGiliLiveClock()
+    private var liveSessionID: Int64 = -1
+    private var lastLiveSeq: UInt64 = 0
     private var layoutState: LayoutState = .empty
     private var clockSource: ClockSource = .detached
     private var renderSchedule: RenderSchedule = .idle
@@ -106,7 +195,7 @@ final class GiliGiliVideoOverlay: UIView {
     private var isDisposed: Bool {
         switch layoutState {
         case .disposed: return true
-        case .empty, .preparing, .ready: return false
+        case .empty, .preparing, .ready, .live: return false
         }
     }
 
@@ -121,7 +210,7 @@ final class GiliGiliVideoOverlay: UIView {
     var isAnimating: Bool {
         switch renderSchedule {
         case .displayLink: return true
-        case .idle, .boundary: return false
+        case .idle, .boundary, .liveTimer: return false
         }
     }
 
@@ -139,7 +228,7 @@ final class GiliGiliVideoOverlay: UIView {
 
     deinit {
         switch layoutState {
-        case .empty, .disposed:
+        case .empty, .live, .disposed:
             break
         case .preparing(let task):
             task.cancel()
@@ -153,6 +242,8 @@ final class GiliGiliVideoOverlay: UIView {
             link.invalidate()
         case .boundary(let player, let observer, _, _):
             player.removeTimeObserver(observer)
+        case .liveTimer(let item):
+            item.cancel()
         }
         switch clockSource {
         case .detached, .mpv:
@@ -178,7 +269,7 @@ final class GiliGiliVideoOverlay: UIView {
             maskTask?.cancel()
             layoutState = .ready(layout: layout, subjectChanges: [:], maskTask: nil)
             if preparedSize == bounds.size { updateSubjects() }
-        case .empty, .preparing, .disposed:
+        case .empty, .preparing, .live, .disposed:
             break
         }
     }
@@ -196,7 +287,7 @@ final class GiliGiliVideoOverlay: UIView {
                 layoutState = .ready(layout: layout, subjectChanges: existingChanges, maskTask: nil)
                 updateSubjects()
             }
-        case .empty, .preparing, .disposed:
+        case .empty, .preparing, .live, .disposed:
             break
         }
     }
@@ -224,6 +315,13 @@ final class GiliGiliVideoOverlay: UIView {
     func setSessionID(_ id: Int64) {
         guard sessionID != id else { return }
         sessionID = id
+        if case .live(let state) = layoutState, state.id != id {
+            liveClock.reset()
+            lastLiveSeq = 0
+            liveSessionID = -1
+            layoutState = .empty
+            clearLayers()
+        }
         refresh()
     }
 
@@ -233,7 +331,10 @@ final class GiliGiliVideoOverlay: UIView {
         customPosition = custom.flatMap { (0...1).contains($0) ? $0 : nil }
         controlsTop = max(0, min(1, top))
         controlsBottom = max(0, min(1, bottom))
-        if case .ready = layoutState { refresh() }
+        switch layoutState {
+        case .ready, .live: refresh()
+        case .empty, .preparing, .disposed: break
+        }
     }
 
     func setEnabled(danmaku: Bool, subtitles: Bool) {
@@ -295,6 +396,9 @@ final class GiliGiliVideoOverlay: UIView {
         generation += 1
         cancelLayoutTasks()
         layoutState = .disposed
+        liveClock.reset()
+        liveSessionID = -1
+        lastLiveSeq = 0
         lastJSON = ""
         advancedBatch = []
         clearLayers()
@@ -312,7 +416,7 @@ final class GiliGiliVideoOverlay: UIView {
 
     private func cancelLayoutTasks() {
         switch layoutState {
-        case .empty, .disposed:
+        case .empty, .live, .disposed:
             break
         case .preparing(let task):
             task.cancel()
@@ -321,8 +425,197 @@ final class GiliGiliVideoOverlay: UIView {
         }
     }
 
+    private func decodeLivePayload(_ json: String) -> GiliGiliLivePayload? {
+        guard json.utf8.count <= 65_536, json.contains("\"live\":true") else { return nil }
+        guard let payload = try? JSONDecoder().decode(GiliGiliLivePayload.self, from: Data(json.utf8)),
+              payload.live else { return nil }
+        return payload
+    }
+
+    private func applyLivePayload(_ payload: GiliGiliLivePayload) {
+        generation += 1
+        cancelLayoutTasks()
+        let size = bounds.size
+        let scale = max(1, min(2, traitCollection.displayScale))
+        preparedSize = size
+        preparedScale = scale
+        if payload.id != liveSessionID {
+            liveSessionID = payload.id
+            lastLiveSeq = 0
+            liveClock.reset()
+            layoutState = .empty
+            clearLayers()
+            cancelSchedule()
+        }
+        guard size.width > 0, size.height > 0 else {
+            layoutState = .empty
+            clearLayers()
+            cancelSchedule()
+            return
+        }
+        let s = payload.style
+        let nextStyle = GiliGiliLiveStyle(
+            scale: max(60, min(180, s?.scale ?? 100)),
+            weight: max(100, min(900, s?.weight ?? 600)),
+            lineHeight: max(10, min(30, s?.lineHeight ?? 16)),
+            outline: max(0, min(50, s?.outline ?? 15)),
+            area: max(10, min(100, s?.area ?? 50)),
+            opacity: max(0, min(100, s?.opacity ?? 100)),
+            scrollMs: max(1000, min(20000, s?.scrollMs ?? 7000)),
+            fixedMs: max(1000, min(20000, s?.fixedMs ?? 4000)),
+            fixedSpeed: s?.fixedSpeed ?? false,
+            massive: s?.massive ?? false
+        )
+        let state: GiliGiliLiveState
+        if case .live(let current) = layoutState,
+           current.id == payload.id,
+           current.size == size,
+           current.scale == scale,
+           current.style == nextStyle {
+            state = current
+        } else {
+            let base = max(22, min(36, size.height / 22))
+            let fontSize = base * CGFloat(nextStyle.scale) / 100
+            let defaultFont = CTFontCreateUIFontForLanguage(.system, fontSize, nil)
+                ?? CTFontCreateWithName("Helvetica" as CFString, fontSize, nil)
+            let weight: UIFont.Weight
+            switch nextStyle.weight {
+            case 0..<450: weight = .regular
+            case 450..<550: weight = .medium
+            case 550..<650: weight = .semibold
+            default: weight = .bold
+            }
+            let traits = [kCTFontWeightTrait as String: weight.rawValue]
+            let descriptor = CTFontDescriptorCreateWithAttributes([kCTFontTraitsAttribute as String: traits] as CFDictionary)
+            let font = CTFontCreateCopyWithAttributes(defaultFont, fontSize, nil, descriptor)
+            let lane = fontSize * CGFloat(nextStyle.lineHeight) / 10
+            let usableHeight = max(1, size.height * CGFloat(nextStyle.area) / 100)
+            let stroke = 7.0 * Double(nextStyle.outline) / 15
+            state = GiliGiliLiveState(
+                id: payload.id,
+                size: size,
+                scale: scale,
+                style: nextStyle,
+                opacity: Float(nextStyle.opacity) / 100,
+                font: font,
+                stroke: stroke,
+                usableHeight: usableHeight,
+                step: lane
+            )
+            clearLayers()
+            cancelSchedule()
+            layoutState = .live(state)
+        }
+        if let incoming = payload.danmaku, !incoming.isEmpty {
+            var drafts: [(glyph: GiliGiliOverlayGlyph, mode: Double, own: Bool)] = []
+            var maxSeq = lastLiveSeq
+            let collect = danmakuEnabled && state.opacity > 0
+            for item in incoming.prefix(64) {
+                guard item.seq > lastLiveSeq else { continue }
+                if item.seq > maxSeq { maxSeq = item.seq }
+                guard collect else { continue }
+                let text = String(item.text.prefix(240))
+                    .replacingOccurrences(of: "\n", with: " ")
+                    .replacingOccurrences(of: "\r", with: " ")
+                guard !text.isEmpty else { continue }
+                let glyph = GiliGiliOverlayPreparation.makeGlyph(
+                    text,
+                    font: state.font,
+                    color: item.color ?? 0xffffff,
+                    width: size.width * 1.5,
+                    multiline: false,
+                    stroke: state.stroke
+                )
+                guard !glyph.lines.isEmpty else { continue }
+                state.step = max(state.step, glyph.height)
+                let mode: Double
+                switch item.mode ?? "scroll" {
+                case "reverse": mode = 1
+                case "top": mode = 2
+                case "bottom": mode = 3
+                default: mode = 0
+                }
+                drafts.append((glyph: glyph, mode: mode, own: item.own ?? false))
+            }
+            lastLiveSeq = maxSeq
+            if !drafts.isEmpty {
+                enqueueLiveDrafts(drafts, into: state)
+            }
+        }
+        refresh()
+    }
+
+    private func enqueueLiveDrafts(_ drafts: [(glyph: GiliGiliOverlayGlyph, mode: Double, own: Bool)],
+                                   into state: GiliGiliLiveState) {
+        let now = floor(liveClock.sample(playing: playing))
+        state.items.removeAll { $0.comment.end <= now }
+        let activeSlice = state.items.suffix(32)
+        let activeCount = activeSlice.count
+        var batch: [Double] = [
+            2,
+            Double(state.size.width),
+            Double(state.usableHeight),
+            Double(state.step),
+            Double(state.style.scrollMs),
+            Double(state.style.fixedMs),
+            state.style.fixedSpeed ? 1 : 0,
+            state.style.massive ? 1 : 0,
+            Double(activeCount),
+        ]
+        batch.reserveCapacity(9 + activeCount * 6 + drafts.count * 4)
+        for item in activeSlice {
+            batch.append(Double(item.lane))
+            batch.append(item.comment.start)
+            batch.append(item.comment.end)
+            batch.append(Double(item.comment.glyph.width))
+            batch.append(Double(item.comment.left))
+            batch.append(Double(item.comment.velocity))
+        }
+        let newBase = batch.count
+        var starts: [Double] = []
+        starts.reserveCapacity(drafts.count)
+        for (index, draft) in drafts.enumerated() {
+            let offset = drafts.count > 1 ? floor(240.0 * Double(index) / Double(drafts.count)) : 0.0
+            let start = now + offset
+            starts.append(start)
+            batch.append(start)
+            batch.append(Double(draft.glyph.width))
+            batch.append(draft.mode)
+            batch.append(draft.own ? 1 : 0)
+        }
+        let valid = batch.withUnsafeMutableBufferPointer { giligili_plan_comments($0.baseAddress, $0.count) }
+        guard valid != 0 else { return }
+        for (index, draft) in drafts.enumerated() {
+            let off = newBase + index * 4
+            guard batch[off + 1] >= 0 else { continue }
+            let y = CGFloat(batch[off + 1])
+            let lane = max(0, min(31, Int((y / max(1, state.step)).rounded())))
+            let start = starts[index]
+            let duration = batch[off + 3]
+            let commentID = state.nextCommentID
+            state.nextCommentID += 1
+            let comment = GiliGiliOverlayComment(
+                id: commentID,
+                start: start,
+                end: start + duration,
+                y: y,
+                left: CGFloat(batch[off]),
+                velocity: CGFloat(batch[off + 2]),
+                glyph: draft.glyph
+            )
+            state.items.append(GiliGiliLiveItem(lane: lane, comment: comment))
+        }
+    }
+
     private func prepare() {
         guard !isDisposed else { return }
+        if let livePayload = decodeLivePayload(lastJSON) {
+            applyLivePayload(livePayload)
+            return
+        }
+        liveSessionID = -1
+        lastLiveSeq = 0
+        liveClock.reset()
         generation += 1
         let token = generation
         let key = subjectKey
@@ -363,16 +656,25 @@ final class GiliGiliVideoOverlay: UIView {
         layoutState = .preparing(task)
     }
 
-    private func eligible() -> Bool {
-        guard active, window != nil, sessionID >= 0,
-              case .ready(let layout, _, _) = layoutState,
-              layout.id == sessionID else { return false }
+    private func viewDrawable(id: Int64) -> Bool {
+        guard active, window != nil, sessionID >= 0, id == sessionID else { return false }
         var ancestor: UIView? = self
         while let view = ancestor {
             if view.isHidden || view.alpha <= 0 { return false }
             ancestor = view.superview
         }
         return true
+    }
+
+    private func eligible() -> Bool {
+        switch layoutState {
+        case .ready(let layout, _, _):
+            return viewDrawable(id: layout.id)
+        case .live(let state):
+            return viewDrawable(id: state.id)
+        case .empty, .preparing, .disposed:
+            return false
+        }
     }
 
     private func position(timestamp: Double = CACurrentMediaTime()) -> Double {
@@ -398,6 +700,12 @@ final class GiliGiliVideoOverlay: UIView {
 
     func clockChanged() {
         guard case .mpv(let ref) = clockSource, let mpv = ref.value else { return }
+        if case .live(let state) = layoutState {
+            if !mpv.playing || (!isAnimating && !state.items.isEmpty) {
+                refresh()
+            }
+            return
+        }
         if !mpv.playing {
             motion.reset()
             refresh()
@@ -413,7 +721,122 @@ final class GiliGiliVideoOverlay: UIView {
         if ((!moving.isEmpty || advancedAnimating) && !isAnimating) || now < lastPosition || now >= nextChange { refresh() }
     }
 
+    private func refreshLive(_ state: GiliGiliLiveState, timestamp: Double = CACurrentMediaTime()) {
+        guard viewDrawable(id: state.id) else {
+            liveClock.pause(timestamp: timestamp)
+            state.items.removeAll(keepingCapacity: false)
+            cancelSchedule()
+            clearLayers()
+            return
+        }
+        switch clockSource {
+        case .detached:
+            liveClock.pause(timestamp: timestamp)
+            state.items.removeAll(keepingCapacity: false)
+            cancelSchedule()
+            clearLayers()
+            return
+        case .avPlayer:
+            break
+        case .mpv(let ref):
+            guard ref.value != nil else {
+                liveClock.pause(timestamp: timestamp)
+                state.items.removeAll(keepingCapacity: false)
+                cancelSchedule()
+                clearLayers()
+                return
+            }
+        }
+        let now = liveClock.sample(timestamp: timestamp, playing: playing)
+        lastPosition = now
+        nextChange = .infinity
+        if !danmakuEnabled {
+            state.items.removeAll(keepingCapacity: false)
+            cancelSchedule()
+            clearLayers()
+            return
+        }
+        state.items.removeAll { $0.comment.end <= now }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let stageHeight = superview?.bounds.height ?? frame.maxY
+        let upper = max(0, controlsTop * stageHeight - frame.minY)
+        let lower = max(0, controlsBottom * stageHeight - (stageHeight - frame.maxY))
+        var keep: Set<Int> = []
+        moving.removeAll(keepingCapacity: true)
+        var bytes = 0.0
+        for item in state.items {
+            let comment = item.comment
+            if comment.start > now {
+                nextChange = min(nextChange, comment.start)
+                continue
+            }
+            if comment.end <= now { continue }
+            nextChange = min(nextChange, comment.end)
+            let frame = comment.frame(now: now)
+            if frame.minY < upper || frame.maxY > bounds.height - lower { continue }
+            let cost = Double(comment.glyph.width * comment.glyph.height * preparedScale * preparedScale * 4)
+            guard keep.count < 64, bytes + cost <= 16 * 1024 * 1024 else { continue }
+            bytes += cost
+            keep.insert(comment.id)
+            let layer: GiliGiliOverlayGlyphLayer
+            if let existing = visible[comment.id] {
+                layer = existing
+            } else {
+                layer = GiliGiliOverlayGlyphLayer(comment.glyph, subtitle: false, scale: preparedScale)
+                self.layer.addSublayer(layer)
+                visible[comment.id] = layer
+            }
+            layer.opacity = state.opacity
+            layer.frame = frame
+            if comment.velocity != 0 { moving.append(comment) }
+        }
+        for id in Array(visible.keys) where !keep.contains(id) {
+            visible.removeValue(forKey: id)?.removeFromSuperlayer()
+        }
+        CATransaction.commit()
+        scheduleLive(playing: playing, now: now)
+    }
+
+    private func scheduleLive(playing: Bool, now: Double) {
+        guard playing else { cancelSchedule(); return }
+        if !moving.isEmpty {
+            switch renderSchedule {
+            case .displayLink:
+                return
+            case .boundary(let player, let observer, _, _):
+                player.removeTimeObserver(observer)
+                boundaryRevision += 1
+            case .liveTimer(let item):
+                item.cancel()
+            case .idle:
+                break
+            }
+            let link = CADisplayLink(target: displayTarget, selector: #selector(GiliGiliOverlayDisplayTarget.tick(_:)))
+            let maxFps = Float(max(60, window?.windowScene?.screen.maximumFramesPerSecond ?? 60))
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: maxFps, preferred: maxFps)
+            link.add(to: .main, forMode: .common)
+            renderSchedule = .displayLink(link)
+        } else if nextChange.isFinite {
+            cancelSchedule()
+            let delayNs = UInt64(max(1_000_000.0, min(60_000_000_000.0, (nextChange - now) * 1_000_000.0)))
+            let task = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: delayNs)
+                guard !Task.isCancelled, let self else { return }
+                self.renderSchedule = .idle
+                self.refresh()
+            }
+            renderSchedule = .liveTimer(task)
+        } else {
+            cancelSchedule()
+        }
+    }
+
     private func refresh() {
+        if case .live(let state) = layoutState {
+            refreshLive(state)
+            return
+        }
         guard eligible(), case .ready(let layout, let subjectChanges, _) = layoutState else {
             cancelSchedule()
             clearLayers()
@@ -570,6 +993,20 @@ final class GiliGiliVideoOverlay: UIView {
     }
 
     fileprivate func frameTick(timestamp: CFTimeInterval) {
+        if case .live(let state) = layoutState {
+            guard viewDrawable(id: state.id), playing else { refreshLive(state, timestamp: timestamp); return }
+            let now = liveClock.sample(timestamp: timestamp, playing: true)
+            if now >= nextChange {
+                refreshLive(state, timestamp: timestamp)
+                return
+            }
+            lastPosition = now
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            for comment in moving { visible[comment.id]?.frame = comment.frame(now: now) }
+            CATransaction.commit()
+            return
+        }
         guard eligible(), playing, case .ready(let layout, _, _) = layoutState else { refresh(); return }
         let now = position(timestamp: timestamp)
         if now >= nextChange || now < lastPosition - 100 { refresh(); return }
@@ -596,6 +1033,8 @@ final class GiliGiliVideoOverlay: UIView {
             case .boundary(let player, let observer, _, _):
                 player.removeTimeObserver(observer)
                 boundaryRevision += 1
+            case .liveTimer(let item):
+                item.cancel()
             case .idle:
                 break
             }
@@ -643,6 +1082,8 @@ final class GiliGiliVideoOverlay: UIView {
             link.invalidate()
         case .boundary(let player, let observer, _, _):
             player.removeTimeObserver(observer)
+        case .liveTimer(let item):
+            item.cancel()
         }
         renderSchedule = .idle
     }
@@ -1135,6 +1576,11 @@ private actor GiliGiliOverlayPreparation {
 
     private func makeGlyph(_ text: String, font: CTFont, color: UInt32, width: CGFloat,
                            multiline: Bool, stroke: Double = 7, background: CGFloat = 0) -> GiliGiliOverlayGlyph {
+        Self.makeGlyph(text, font: font, color: color, width: width, multiline: multiline, stroke: stroke, background: background)
+    }
+
+    nonisolated static func makeGlyph(_ text: String, font: CTFont, color: UInt32, width: CGFloat,
+                                      multiline: Bool, stroke: Double = 7, background: CGFloat = 0) -> GiliGiliOverlayGlyph {
         let ink = CGColor(red: CGFloat((color >> 16) & 255) / 255, green: CGFloat((color >> 8) & 255) / 255,
                           blue: CGFloat(color & 255) / 255, alpha: 1)
         let attributes: [NSAttributedString.Key: Any] = [

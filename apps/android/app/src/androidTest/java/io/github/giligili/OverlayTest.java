@@ -49,6 +49,14 @@ public final class OverlayTest {
         require(Math.abs(stalled - 42_560) <= Math.ulp(42_560.0), "stalled clock stops");
         require(clock.project(first + 1_500_000_000, 43_000, 1f) == stalled, "resume catches up continuously");
         require(clock.project(first + 1_600_000_000, 46_000, 1f) == 46_000, "large forward jump reanchors");
+
+        VideoOverlay.LiveClock live = new VideoOverlay.LiveClock();
+        require(live.sample(first, true) == 0.0, "live clock starts at zero");
+        require(Math.abs(live.sample(first + 100_000_000L, true) - 100.0) < 0.01, "live clock advances while playing");
+        require(Math.abs(live.sample(first + 150_000_000L, false) - 150.0) < 0.01, "live clock stops on pause");
+        require(Math.abs(live.sample(first + 500_000_000L, false) - 150.0) < 0.01, "live clock stays frozen while paused");
+        require(Math.abs(live.sample(first + 600_000_000L, true) - 150.0) < 0.01, "live clock resumes without jumping");
+        require(Math.abs(live.sample(first + 700_000_000L, true) - 250.0) < 0.01, "live clock advances after resume");
     }
 
     public static void run(Instrumentation runner, Activity host) throws Exception {
@@ -210,6 +218,23 @@ public final class OverlayTest {
                     require(pixels.getPixel(2, caption.getHeight() / 2) == 0, "transparent caption background");
                     pixels.recycle();
                 }
+                overlay.setSessionId(11);
+                clock.play(true);
+                overlay.setTimeline(liveTimeline(11, new long[] {1}, new String[] {"第一条直播弹幕"}));
+                return null;
+            });
+            waitFor(runner, () -> overlay.metrics().activeComments() == 1 && overlay.metrics().frameScheduled(),
+                    "live danmaku renders and animates");
+            long liveRecordings = main(runner, () -> overlay.metrics().textRecordings());
+            main(runner, () -> {
+                overlay.setTimeline(liveTimeline(11, new long[] {1, 2}, new String[] {"第一条直播弹幕", "第二条直播弹幕"}));
+                return null;
+            });
+            waitFor(runner, () -> overlay.metrics().activeComments() == 2, "incremental live batch appends without clearing first");
+            main(runner, () -> {
+                require(overlay.metrics().textRecordings() >= liveRecordings, "incremental live batch preserves active glyphs");
+                clock.play(false);
+                require(!overlay.metrics().frameScheduled() && !overlay.metrics().boundaryScheduled(), "paused live cancels callbacks");
                 overlay.attach(null);
                 require(!overlay.metrics().frameScheduled() && overlay.metrics().activeComments() == 0, "player detach freezes work");
                 overlay.release();
@@ -224,6 +249,14 @@ public final class OverlayTest {
                 return null;
             });
         }
+    }
+
+    private static String liveTimeline(long id, long[] seqs, String[] texts) throws Exception {
+        JSONArray list = new JSONArray();
+        for (int i = 0; i < seqs.length; i++) {
+            list.put(new JSONObject().put("seq", seqs[i]).put("text", texts[i]).put("mode", "scroll").put("color", 0xffffff).put("own", false));
+        }
+        return new JSONObject().put("id", id).put("live", true).put("danmaku", list).toString();
     }
 
     private static String timeline(long id, String text, String mode, boolean caption) throws Exception {
