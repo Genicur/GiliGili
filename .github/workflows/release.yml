@@ -1101,6 +1101,12 @@ jobs:
     steps:
       - *checkout
 
+      - name: Configure mold linker for CI tests
+        run: |
+          if [[ "$RUNNER_ENVIRONMENT" == "github-hosted" ]] || command -v mold >/dev/null; then
+            echo "RUSTFLAGS=${RUSTFLAGS:+$RUSTFLAGS }-C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
+          fi
+
       - name: Prepare native toolchain
         run: |
           rustup toolchain install --profile minimal --no-self-update
@@ -1116,7 +1122,7 @@ jobs:
       - name: Install system dependencies
         if: runner.environment == 'github-hosted'
         run: |
-          packages=(libgbm-dev libssl-dev pkg-config)
+          packages=(libgbm-dev libssl-dev pkg-config mold)
           if [[ '${{ matrix.suite }}' == desktop ]]; then
             packages+=(
               libfontconfig-dev libglib2.0-dev libwayland-dev libx11-xcb-dev

@@ -130,7 +130,15 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
-            libglib2.0-dev libssl-dev pkg-config libmpv2
+            libglib2.0-dev libssl-dev pkg-config libmpv2 mold
+
+      - &linux-linker
+        name: Configure mold linker for CI tests
+        shell: bash
+        run: |
+          if [[ "$RUNNER_ENVIRONMENT" == "github-hosted" ]] || command -v mold >/dev/null; then
+            echo "RUSTFLAGS=${RUSTFLAGS:+$RUSTFLAGS }-C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
+          fi
 
       - name: Configure mobile cache paths
         shell: bash
@@ -246,7 +254,7 @@ jobs:
               sudo apt-get install -y --no-install-recommends \
                 libgbm-dev libssl-dev pkg-config libfontconfig-dev libglib2.0-dev \
                 libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev libxpresent-dev \
-                libxrandr-dev libxss-dev libmpv2 \
+                libxrandr-dev libxss-dev libmpv2 mold \
                 libegl1 libgl1-mesa-dri mesa-vulkan-drivers fonts-dejavu-core fonts-noto-cjk \
                 ffmpeg imagemagick pulseaudio pulseaudio-utils xauth xvfb weston wayland-utils \
                 libasound2t64 libpulse0 libva-drm2 libva-x11-2 libvdpau1 libzimg2 liblcms2-2 \
@@ -254,6 +262,7 @@ jobs:
             echo "$?" > "$RUNNER_TEMP/apt-status"
           ) > "$RUNNER_TEMP/apt.log" 2>&1 < /dev/null &
           echo "$!" > "$RUNNER_TEMP/apt-pid"
+      - *linux-linker
       - &install-rust
         name: Install Rust toolchain
         shell: bash
