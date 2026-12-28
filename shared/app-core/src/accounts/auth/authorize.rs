@@ -175,6 +175,27 @@ pub struct DeviceLoginConfirmation {
     pub env_key: Option<String>,
 }
 
+impl DeviceLoginScene {
+    pub fn confirmation(
+        &self,
+        environment: Option<usize>,
+        transient: bool,
+    ) -> Option<DeviceLoginConfirmation> {
+        if self.requires_phone_verification {
+            return None;
+        }
+        let env_key = if self.environments.is_empty() {
+            None
+        } else {
+            Some(self.environments.get(environment?)?.key.clone())
+        };
+        Some(DeviceLoginConfirmation {
+            transient: self.supports_transient && transient,
+            env_key,
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DeviceAuthError {
     InvalidQr,
@@ -233,6 +254,37 @@ pub trait DeviceAuthorization {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn confirmation_requires_the_current_environment_and_allows_only_supported_options() {
+        let mut scene = DeviceLoginScene {
+            target: DeviceLoginTarget {
+                kind: DeviceLoginKind::Web { qrcode_key: "test".into() },
+            },
+            app_title: None,
+            location: None,
+            location_diff: false,
+            checked: true,
+            requires_phone_verification: false,
+            supports_transient: true,
+            environments: vec![LoginEnvironmentOption {
+                key: "public".into(),
+                description: "公共设备".into(),
+            }],
+        };
+        assert_eq!(scene.confirmation(None, true), None);
+        assert_eq!(scene.confirmation(Some(1), false), None);
+        assert_eq!(
+            scene.confirmation(Some(0), true),
+            Some(DeviceLoginConfirmation { env_key: Some("public".into()), transient: true })
+        );
+        scene.requires_phone_verification = true;
+        assert_eq!(scene.confirmation(Some(0), true), None);
+        scene.requires_phone_verification = false;
+        scene.environments.clear();
+        scene.supports_transient = false;
+        assert_eq!(scene.confirmation(Some(0), true), Some(DeviceLoginConfirmation::default()));
+    }
 
     #[test]
     fn parses_supported_web_and_tv_login_urls() {
