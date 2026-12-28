@@ -9,6 +9,70 @@ const SEGMENT_INSET: f32 = 3.;
 const SEGMENT_PADDING: f32 = 5.;
 const SWATCH_GAP: f32 = 5.;
 
+pub fn stepper(
+    ctx: Memo<impl ControlContext>,
+    id: &'static str,
+    title: &'static str,
+    value: impl Fn() -> String + 'static,
+    reset: Option<&'static str>,
+    enabled: impl Fn(isize) -> bool + Copy + 'static,
+    change: impl Fn(isize) + Copy + 'static,
+) -> View {
+    let step = move |label: &'static str, name: &'static str, delta| {
+        let action = if delta < 0 { "decrease" } else { "increase" };
+        button(
+            ctx,
+            None,
+            label,
+            ButtonVariant::Ghost,
+            || false,
+            || false,
+            move || enabled(delta),
+            move || change(delta),
+        )
+        .label(format!("{name}{title}"))
+        .test_id(&format!("{id}-{action}"))
+        .size(px(36.))
+    };
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(tokens::space::XS))
+        .children(reset.map(|label| {
+            controls::icon_button_base(
+                ctx,
+                crate::icons::UNDO,
+                label,
+                Some(34.),
+                || false,
+                || false,
+                move || enabled(0),
+                move || change(0),
+            )
+            .test_id(&format!("{id}-reset"))
+        }))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .rounded(px(tokens::radius::MD))
+                .bg(tokens::SEGMENT_TROUGH)
+                .child(step("−", "减少", -1))
+                .child(
+                    view()
+                        .min_w(move || px(76. * font_scale()))
+                        .items_center()
+                        .child(
+                            text(value)
+                                .text_size(px(13.))
+                                .text_color(tokens::INK)
+                                .number_of_lines(1),
+                        ),
+                )
+                .child(step("+", "增加", 1)),
+        )
+}
+
 pub fn segments_width(labels: &[String], swatch: bool) -> f32 {
     let font = format!("500 {}px sans-serif", SEGMENT_FONT * font_scale());
     let longest = labels
@@ -295,12 +359,12 @@ pub fn slider(
     stacked: bool,
     compact: bool,
     selected: impl Fn() -> usize + Copy + 'static,
+    draft: Signal<Option<usize>>,
     saved: impl Fn() -> String + Copy + 'static,
     enabled: impl Fn() -> bool + Copy + 'static,
     commit: impl Fn(usize) + Copy + 'static,
 ) -> View {
     let count = labels.len();
-    let draft = signal(None::<usize>);
     let width = stored(0.);
     let fraction = move || {
         let index = draft.get().unwrap_or_else(selected);

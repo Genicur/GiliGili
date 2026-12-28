@@ -119,6 +119,7 @@ enum Relation {
 
 #[derive(Clone, Copy)]
 struct Reader {
+    owner: Owner,
     shell: Shell,
     nav: Navigation,
     grid_link: GridLink,
@@ -256,6 +257,7 @@ impl Reader {
             },
         );
         let this = Self {
+            owner: Owner::current(),
             shell,
             nav,
             grid_link,
@@ -481,7 +483,7 @@ impl Reader {
             Entry::ShareDm => self.share_dm.set(true),
             Entry::Web => {
                 let url = self.document.get().source.url();
-                spawn(async move {
+                spawn_in(self.owner, async move {
                     if !open_url(url.to_string()).await {
                         self.feedback.set("无法打开链接".into());
                     }
@@ -496,7 +498,7 @@ impl Reader {
                 let top = self.top.get();
                 self.scale.set(value);
                 self.focus.set(Focus::Body);
-                spawn(async move {
+                spawn_in(self.owner, async move {
                     next_frame().await;
                     self.go_to(top);
                 });
@@ -1218,13 +1220,11 @@ impl Reader {
         Owner::detached().run(|| {
             spawn(async move {
                 let result = client.write(move |app| doc.update(app, action)).await;
-                if self.working.try_get().is_some()
+                if self.working.try_set(false)
                     && self.shell.identity_epoch.try_get() == Some(epoch)
+                    && let Err(error) = result
                 {
-                    self.working.set(false);
-                    if let Err(error) = result {
-                        self.feedback.set(describe(&error));
-                    }
+                    self.feedback.set(describe(&error));
                 }
             })
         });
@@ -1235,7 +1235,7 @@ impl Reader {
             self.document.get().source.url().to_string(),
             "已复制链接",
         );
-        spawn(async move {
+        spawn_in(self.owner, async move {
             self.feedback.set(copy.await.into());
         });
     }
@@ -1303,7 +1303,7 @@ impl Reader {
 
     fn export_image(self) {
         if let Some(meta) = &self.document.get().dynamic {
-            modals::export_long_image(self.shell, meta.post.clone(), move |msg| {
+            modals::export_long_image(self.shell, self.owner, meta.post.clone(), move |msg| {
                 self.feedback.set(msg);
             });
         }
@@ -1321,16 +1321,14 @@ impl Reader {
         self.feedback.set(String::new());
         let client = self.shell.client.get();
         let epoch = self.shell.identity_epoch.get_untracked();
-        spawn(async move {
+        spawn_in(self.owner, async move {
             let result = client
                 .write(move |app| social::action(app, id, DynamicAction::Pin(pinned)))
                 .await;
-            if self.working.try_get().is_none()
-                || self.shell.identity_epoch.try_get() != Some(epoch)
-            {
+            self.working.set(false);
+            if self.shell.identity_epoch.get_untracked() != epoch {
                 return;
             }
-            self.working.set(false);
             match result {
                 Ok(()) => {
                     self.pinned.set(pinned);
@@ -1364,16 +1362,14 @@ impl Reader {
         self.feedback.set(String::new());
         let client = self.shell.client.get();
         let epoch = self.shell.identity_epoch.get_untracked();
-        spawn(async move {
+        spawn_in(self.owner, async move {
             let result = client
                 .write(move |app| social::toggle_reservation(app, id, &reservation))
                 .await;
-            if self.reservation_busy.try_get().is_none()
-                || self.shell.identity_epoch.try_get() != Some(epoch)
-            {
+            self.reservation_busy.set(false);
+            if self.shell.identity_epoch.get_untracked() != epoch {
                 return;
             }
-            self.reservation_busy.set(false);
             match result {
                 Ok(update) => {
                     self.reservation.update(|current| {
@@ -1411,7 +1407,7 @@ impl Reader {
                     return None;
                 }
                 let post_id = meta.id;
-                let busy = self.reservation_busy.get();
+                let busy = move || self.reservation_busy.get();
                 let desktop = self.shell.ui_ctx.get_untracked().is_tablet();
                 Some(
                     view()

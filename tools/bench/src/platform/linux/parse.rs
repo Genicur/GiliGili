@@ -245,7 +245,7 @@ pub fn detect_virtualized_strings(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{metrics::ProcessIdentity, platform::descendants};
+    use crate::{core::metrics::ProcessIdentity, platform::descendants};
     use std::collections::{HashMap, HashSet};
 
     #[test]

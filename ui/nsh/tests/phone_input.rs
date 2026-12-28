@@ -32,7 +32,7 @@ fn phone_ignores_keyboard_navigation_and_hides_shortcuts() -> Result<(), String>
     assert!(!ui.shows("播放器和快捷键共用"));
 
     ui.press("id:settings-cat-4")?;
-    ui.wait_for("id:settings-general")?;
+    ui.wait_for("id:settings-proxy")?;
     assert!(ui.screen().id("id:settings-keys").is_err());
     assert!(ui.screen().id("id:settings-shortcuts").is_err());
 

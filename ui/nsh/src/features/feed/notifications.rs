@@ -950,7 +950,7 @@ impl Panel {
             if let Some(index) = index
                 && self.shell.policy_untracked().content_width() < 840.
             {
-                spawn(async move {
+                spawn_in(root.request.owner, async move {
                     next_frame().await;
                     if root.selected.try_get() == Some(None) {
                         root.list
@@ -993,7 +993,7 @@ impl Panel {
                     return;
                 }
                 MessageTarget::Web(url) => {
-                    spawn(async move {
+                    spawn_in(self.request.owner, async move {
                         if !open_url(url.to_string()).await {
                             b.notify("无法打开链接");
                         }

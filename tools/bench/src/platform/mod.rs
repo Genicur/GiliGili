@@ -1,4 +1,4 @@
-use crate::metrics::ProcessIdentity;
+use crate::core::metrics::ProcessIdentity;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet, VecDeque},

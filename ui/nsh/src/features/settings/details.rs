@@ -19,12 +19,16 @@ pub(super) enum Detail {
     Badges,
     Inbox,
     Keywords,
-    Network,
-    Cdn,
     Cache,
+    Records,
     Backup,
+    WebDav,
+    Interaction,
+    Motion,
     Diagnostics,
     Sponsor,
+    Engine,
+    Decoding,
 }
 
 impl Detail {
@@ -40,11 +44,15 @@ impl Detail {
             Self::Badges => ("settings-badges", "未读红点标记"),
             Self::Inbox => ("settings-inbox", ui_model::messages::ACCOUNT_SETTINGS),
             Self::Keywords => ("settings-message-words", ui_model::messages::KEYWORDS),
-            Self::Cdn => ("settings-cdn", "CDN 测速"),
-            Self::Network => ("settings-network", "网络连接"),
-            Self::Cache => ("settings-cache", "缓存与本机记录"),
-            Self::Backup => ("settings-backup", "备份与恢复"),
+            Self::Cache => ("settings-cache", "缓存管理"),
+            Self::Records => ("settings-records", "本机记录管理"),
+            Self::Backup => ("settings-backup", "本地备份与恢复"),
+            Self::WebDav => ("settings-webdav", "WebDAV 云备份"),
+            Self::Interaction => ("settings-interaction", "更多播放设置"),
+            Self::Motion => ("settings-danmaku-motion", "弹幕运动与交互"),
             Self::Diagnostics => ("settings-diagnostics", "版本与诊断信息"),
+            Self::Engine => ("settings-engine", "编码、解码与缓冲"),
+            Self::Decoding => ("settings-engine", "编码与解码"),
             Self::Sponsor => ("settings-sponsor", "空降助手 · SponsorBlock"),
             Self::Navigation => ("settings-navigation", "首页与导航"),
         }
@@ -56,11 +64,12 @@ impl Detail {
                 Category::Content
             }
             Self::Navigation => Category::Appearance,
-            Self::Typeface | Self::Cloud => Category::Danmaku,
-            Self::Sponsor => Category::Playback,
+            Self::Typeface | Self::Cloud | Self::Motion => Category::Danmaku,
+            Self::Sponsor | Self::Engine | Self::Decoding | Self::Interaction => Category::Playback,
             Self::Badges | Self::Inbox | Self::Keywords => Category::Accounts,
-            Self::Network | Self::Cdn | Self::Cache | Self::Backup => Category::Data,
-            Self::Diagnostics => Category::Privacy,
+            Self::Cache | Self::Records | Self::Backup | Self::WebDav | Self::Diagnostics => {
+                Category::System
+            }
         }
     }
 
@@ -89,38 +98,53 @@ impl Detail {
                 ("管理规则", &[CloudCopy, CloudUpload, CloudRemove]),
             ],
             Self::Sponsor => sponsor::GROUPS,
+            Self::Engine | Self::Decoding => &[
+                ("编码与解码", &[PreferredCodec, HardwareDecode]),
+                (
+                    "网络缓冲",
+                    &[VodSize, VodDuration, LiveSize, LiveDuration, ResetBuffers],
+                ),
+            ],
             Self::Diagnostics => &[
                 ("运行日志", &[ErrorLog, ClearErrorLog]),
                 ("反馈问题", &[CopyInfo]),
+                ("CDN 测速", &[CdnVideo, CdnStart]),
             ],
-            Self::Backup => &[
-                ("本地文件", &[Export, Import]),
+            Self::Interaction => &[
                 (
-                    "WebDAV",
+                    "全屏与控件",
+                    &[EnterFullscreen, ExitFullscreen, ProgressStyle],
+                ),
+                ("音量与同步", &[VolumeBalance, AudioDelay]),
+            ],
+            Self::Motion => &[
+                (
+                    "速度与时长",
                     &[
-                        WebAddress,
-                        WebUser,
-                        WebPassword,
-                        WebCheck,
-                        WebUpload,
-                        WebRestore,
+                        Comment(Control::Duration),
+                        Comment(Control::FixedDuration),
+                        Comment(Control::FixedSpeed),
                     ],
                 ),
-                ("重置", &[Reset, ClearAllData]),
-            ],
-            Self::Network => &[
-                ("接口请求", &[Proxy, Http2]),
-                ("网络重试", &[RetryCount, RetryDelay]),
-                ("离线下载", &[WifiOnlyDownload]),
-            ],
-            Self::Cdn => &[("测速目标", &[CdnVideo, CdnStart])],
-            Self::Cache => &[
-                ("请求与页面缓存", &[CacheUsage, CacheLimit, ClearCache]),
                 (
-                    "本机数据",
-                    &[OfflineMedia, ClearOfflineFiles, LocalHistory, ClearSearch],
+                    "滚动与轨道",
+                    &[Comment(Control::Convert), Comment(Control::Massive)],
                 ),
             ],
+            Self::Backup => &[("本地文件", &[Export, Import])],
+            Self::WebDav => &[(
+                "WebDAV",
+                &[
+                    WebAddress,
+                    WebUser,
+                    WebPassword,
+                    WebCheck,
+                    WebUpload,
+                    WebRestore,
+                ],
+            )],
+            Self::Cache => &[("缓存占用", &[CacheUsage, ClearCache])],
+            Self::Records => &[("本机记录", &[LocalHistory, ClearSearch])],
             Self::Typeface => &[
                 (
                     "弹幕字号",
@@ -168,13 +192,18 @@ impl Detail {
             Self::Video => &[
                 ("过滤范围", &[Exempt, Related]),
                 (
-                    "屏蔽与门槛",
+                    "关键词与正则",
                     &[
                         Filter(TextField::Titles),
                         Filter(TextField::Rule(FilterField::Pattern)),
                         Filter(TextField::Owners),
                         Filter(TextField::Rule(FilterField::OwnerPattern)),
                         Filter(TextField::Categories),
+                    ],
+                ),
+                (
+                    "视频门槛",
+                    &[
                         Filter(TextField::Rule(FilterField::Duration)),
                         Filter(TextField::Rule(FilterField::Views)),
                         Filter(TextField::Rule(FilterField::Likes)),
@@ -241,8 +270,11 @@ impl Detail {
                 usize::from(p.dynamics.hide_commercial) + p.dynamics.hidden_cards.len(),
             ),
             Self::Navigation => p.navigation.home_start.label().into(),
-            Self::Network => network::proxy_name(&p.network.proxy).into(),
-            Self::Cdn => "延迟与速率".into(),
+            Self::Engine | Self::Decoding => format!(
+                "{} · {}",
+                p.preferred_codec.map_or("自动", |codec| codec.label()),
+                mobile_client::preferences::hardware_decode_label(p.hardware_decode)
+            ),
             Self::Badges => {
                 use ui_model::messages::badge::BadgeSource;
                 let enabled = BadgeSource::ALL
@@ -257,10 +289,16 @@ impl Detail {
                     format!("已开启 {enabled} 项")
                 }
             }
-            Self::Cache if p.network.cache_max_bytes == 0 => "HTTP 缓存已停用".into(),
-            Self::Cache => format!("上限 {}", Setting::CacheLimit.value(p)),
+            Self::Records => "观看与搜索".into(),
             Self::Blacklist => "屏蔽的 UP 主".into(),
-            Self::Backup => "本机文件与 WebDAV".into(),
+            Self::Backup => "JSON 文件".into(),
+            Self::WebDav => "上传与恢复".into(),
+            Self::Interaction => "音量与音画同步".into(),
+            Self::Motion => format!(
+                "滚动 {} · 固定 {}",
+                Control::Duration.value(&p.danmaku),
+                Control::FixedDuration.value(&p.danmaku)
+            ),
             Self::Diagnostics => env!("CARGO_PKG_VERSION").into(),
             Self::Sponsor => if p.sponsor.enabled() {
                 "已开启"
@@ -268,7 +306,7 @@ impl Detail {
                 "未开启"
             }
             .into(),
-            Self::Cloud | Self::Inbox | Self::Keywords => String::new(),
+            Self::Cache | Self::Cloud | Self::Inbox | Self::Keywords => String::new(),
             Self::Typeface => format!(
                 "{} / {}",
                 Control::WindowSize.value(&p.danmaku),
@@ -307,8 +345,8 @@ fn summary(words: usize, n: usize) -> String {
 
 #[derive(Clone, Copy)]
 pub(super) struct TextEdit {
-    input: ElementRef,
-    draft: Signal<String>,
+    pub(super) input: ElementRef,
+    pub(super) draft: Signal<String>,
     pub(super) error: Signal<String>,
 }
 
@@ -346,11 +384,14 @@ impl Editor {
                 Detail::Inbox => "inbox-settings",
                 Detail::Keywords => "message-words-settings",
                 Detail::Cache => "cache-settings",
-                Detail::Network => "network-settings",
-                Detail::Cdn => "cdn-settings",
+                Detail::Records => "records-settings",
                 Detail::Backup => "backup-settings",
+                Detail::WebDav => "webdav-settings",
+                Detail::Interaction => "interaction-settings",
+                Detail::Motion => "motion-settings",
                 Detail::Diagnostics => "diagnostic-settings",
                 Detail::Sponsor => "sponsor-settings",
+                Detail::Engine | Detail::Decoding => "engine-settings",
             })
             .flex_none()
             .w_full()
@@ -424,12 +465,12 @@ impl Editor {
                 Setting::Visual(Visual::Seed) => {
                     prefs.appearance.seed.map(personal::hex).unwrap_or_default()
                 }
-                Setting::Rates => prefs
-                    .rates
-                    .iter()
-                    .map(|v| (f64::from(*v) / 100.).to_string())
-                    .collect::<Vec<_>>()
-                    .join(", "),
+                Setting::Rates => {
+                    self.rates
+                        .set(prefs.playback_rates(self.shell.tv, prefs.rate_percent));
+                    self.choice.set(0);
+                    String::new()
+                }
                 Setting::Filter(field) => field.saved(&prefs.feed),
                 _ => String::new(),
             });
@@ -510,13 +551,6 @@ impl Editor {
             }
             return;
         }
-        if setting == Setting::Rates {
-            match prefs.set_rates(value) {
-                Ok(()) => self.persist_then(prefs.normalized(), move || self.close_text()),
-                Err(error) => self.text.error.set(error.into()),
-            }
-            return;
-        }
         if matches!(setting, Setting::CommentWords | Setting::PostWords) {
             let mut keywords = Vec::new();
             app_core::feed::preferences::append_keywords(&mut keywords, value);
@@ -553,6 +587,9 @@ impl Editor {
     }
 
     pub(super) fn text_key(self, setting: Setting, key: &str) {
+        if setting == Setting::Rates {
+            return self.rates_key(key);
+        }
         match key {
             "back" => self.close_text(),
             "ok" if self.shell.fullscreen_input => self.text.input.focus(),
@@ -618,11 +655,7 @@ impl Editor {
                 "输入 160–520 dp 的整数，留空跟随密度。选择密度预设会重置两项宽度。",
                 8,
             ),
-            Setting::Rates => (
-                "settings-rates-input",
-                "用逗号分隔 0.25–4，如 0.75, 1, 1.5。始终保留 1×，留空恢复默认。",
-                2400,
-            ),
+            Setting::Rates => return self.rates_dialog(),
             Setting::Filter(field) => ("feed-input", feed::hint(field), MAX_INPUT),
             _ => ("settings-input", "", MAX_INPUT),
         };

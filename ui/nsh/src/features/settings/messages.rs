@@ -274,12 +274,8 @@ impl Editor {
                 }
                 self.busy.set(true);
                 self.message.set(String::new());
-                let scope = Owner::current();
                 self.save.start(async move {
                     let permission = request_notification_permission().await;
-                    if !scope.is_live() {
-                        return;
-                    }
                     self.busy.set(false);
                     match permission {
                         nsh_core::notifications::NotificationPermission::Granted

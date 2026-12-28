@@ -49,6 +49,8 @@ fn settings_audio_delay_persists_across_tv_tablet_and_phone() -> Result<(), Stri
         let mut tablet = guest_in(dir.path(), false, false, false, false, Some(800))?;
         tablet.wait_for("id:rail-settings")?;
         tablet.press("id:rail-settings")?;
+        tablet.wait_for("id:settings-interaction")?;
+        tablet.press("id:settings-interaction")?;
         tablet.wait_for("id:settings-audio-delay")?;
         assert!(tablet.shows("-100 ms"));
         tablet.press("id:settings-search")?;
@@ -82,8 +84,15 @@ fn settings_audio_delay_persists_across_tv_tablet_and_phone() -> Result<(), Stri
         phone.press("id:nav-mine")?;
         phone.wait_for("id:mine-settings")?;
         phone.press("id:mine-settings")?;
+        phone.wait_for("id:settings-interaction")?;
+        phone.press("id:settings-interaction")?;
         phone.wait_for("id:settings-audio-delay")?;
         assert!(phone.shows("+100 ms"));
+        phone.press("id:settings-audio-delay-decrease")?;
+        phone.wait_for("id:settings-audio-delay >> text:+75 ms")?;
+        phone.press("id:settings-audio-delay-reset")?;
+        phone.wait_for("id:settings-audio-delay >> text:0 ms（同步）")?;
+        assert_eq!(Preferences::load().map_err(|_| "load")?.audio_delay_ms, 0);
     }
 
     Ok(())

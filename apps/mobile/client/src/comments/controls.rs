@@ -100,7 +100,7 @@ impl Control {
             Self::FixedDuration => "固定弹幕时长",
             Self::FixedSpeed => "等速滚动",
             Self::Merge => "合并重复弹幕",
-            Self::Convert => "固定转滚动",
+            Self::Convert => "顶/底类弹幕转滚动",
             Self::Massive => "密集弹幕",
             Self::Weight => "按权重屏蔽",
             Self::Scroll => "屏蔽滚动弹幕",

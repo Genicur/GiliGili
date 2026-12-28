@@ -15,13 +15,13 @@ fn settings_nested_search_navigation_and_rules_modals_dismiss_in_strict_order() 
     ui.wait_for("id:find-settings-proxy")?;
     ui.press("id:find-settings-proxy")?;
     assert!(ui.screen().id("id:settings-query").is_err());
-    ui.wait_for("id:network-settings")?;
+    ui.wait_for("id:settings-proxy")?;
     ui.press("id:settings-proxy")?;
     ui.wait_for("id:choice-panel")?;
     key(&mut ui, "back")?;
     assert!(ui.screen().id("id:choice-panel").is_err());
     assert!(ui.screen().id("id:settings-query").is_err());
-    ui.wait_for("id:network-settings")?;
+    ui.wait_for("id:settings-proxy")?;
 
     ui.press("id:settings-cat-1")?;
     ui.wait_for("id:settings-navigation")?;

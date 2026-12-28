@@ -17,11 +17,31 @@ fn phone_exposes_manual_decode_and_super_resolution_settings() -> Result<(), Str
     ui.wait_for("id:mine-settings")?;
     ui.press("id:mine-settings")?;
     ui.wait_for("id:settings-quality")?;
-    wait_selected(&mut ui, "id:settings-hardware-decode-option-0")?;
+    assert!(ui.shows("画质与音质"));
+    let mut bottom = 0.;
+    for id in [
+        "id:settings-quality",
+        "id:settings-cellular-quality",
+        "id:settings-live-quality",
+        "id:settings-audio-quality",
+        "id:settings-engine",
+    ] {
+        let row = ui.screen().layout(id)?.ok_or(id)?;
+        assert!(
+            !row.clipped && !row.hidden && row.bounds.origin.y.0 >= bottom,
+            "{id}"
+        );
+        bottom = row.bounds.origin.y.0 + row.bounds.size.height.0;
+    }
     wait_selected(&mut ui, "id:settings-super-resolution-option-0")?;
 
+    assert!(ui.screen().id("id:settings-hardware-decode").is_err());
+    ui.press("id:settings-engine")?;
+    wait_selected(&mut ui, "id:settings-hardware-decode-option-0")?;
     ui.press("id:settings-hardware-decode-option-2")?;
     wait_selected(&mut ui, "id:settings-hardware-decode-option-2")?;
+    ui.press("id:settings-parent")?;
+    ui.wait_for("id:settings-engine >> text:自动 · 软件解码")?;
     ui.press("id:settings-super-resolution-option-2")?;
     wait_selected(&mut ui, "id:settings-super-resolution-option-2")?;
     let saved = Preferences::load().map_err(|_| "load prefs")?;

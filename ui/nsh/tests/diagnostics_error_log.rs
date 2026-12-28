@@ -20,7 +20,6 @@ fn diagnostics_shows_redacted_error_log_copies_and_clears() -> Result<(), String
     ui.press("id:rail-settings")?;
     ui.wait_for("id:settings-cat-4")?;
     ui.press("id:settings-cat-4")?;
-    ui.press("id:settings-general")?;
     ui.press("id:settings-diagnostics")?;
     ui.wait_for("id:diagnostic-settings")?;
     ui.wait_for("id:settings-error-log")?;

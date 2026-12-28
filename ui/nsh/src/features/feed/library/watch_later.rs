@@ -567,7 +567,7 @@ impl BatchMenu {
         let removed_set: HashSet<NonZeroU64> = aids.iter().copied().collect();
         let epoch = b.shell.identity_epoch.get_untracked();
         let client = b.shell.client.get();
-        let owner = Owner::current();
+        let owner = self.task.owner;
         self.busy.replace(true);
         self.picker.set("正在移除所选视频…", Vec::new(), None);
         Owner::detached().run(|| {
@@ -625,7 +625,7 @@ impl BatchMenu {
         let moved_set: HashSet<NonZeroU64> = aids.iter().copied().collect();
         let epoch = b.shell.identity_epoch.get_untracked();
         let client = b.shell.client.get();
-        let owner = Owner::current();
+        let owner = self.task.owner;
         self.busy.replace(true);
         self.picker.set("正在整理稍后再看…", Vec::new(), None);
         Owner::detached().run(|| {

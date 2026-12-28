@@ -2003,22 +2003,23 @@ impl Panel {
                                         .get()
                                         .is_some_and(|current| current >= score)
                                 };
+                                let tint = move || {
+                                    if active() {
+                                        tokens::ACCENT.rgba()
+                                    } else {
+                                        tokens::MUTED.rgba()
+                                    }
+                                };
                                 view()
                                     .test_id(&format!("review-star-{}", score.stars()))
                                     .flex_1()
-                                    .h(px(40.))
-                                    .rounded(px(tokens::radius::SM))
+                                    .h(px(tokens::MIN_TOUCH_TARGET))
                                     .items_center()
                                     .justify_center()
                                     .flex_row()
                                     .gap(px(4.))
-                                    .bg(move || {
-                                        if active() {
-                                            tokens::active_fill_rgba()
-                                        } else {
-                                            tokens::RAISED.rgba()
-                                        }
-                                    })
+                                    .hover(|s| s.opacity(0.85))
+                                    .active(|s| s.opacity(0.76))
                                     .role(AccessibilityRole::Button)
                                     .label(format!("{} 星", score.stars()))
                                     .accessibility_state(move || selection(active()))
@@ -2027,23 +2028,13 @@ impl Panel {
                                         self.review_score.set(Some(score));
                                         self.review_notice.set(String::new());
                                     })
-                                    .child(icon(STAR, 16., move || {
-                                        if active() {
-                                            tokens::ACCENT.rgba()
-                                        } else {
-                                            tokens::MUTED.rgba()
-                                        }
+                                    .child(dynamic(move || {
+                                        icon(if active() { STAR_SOLID } else { STAR }, 18., tint)
                                     }))
                                     .child(
                                         text(format!("{}", score.stars() * 2))
                                             .text_size(px(12.))
-                                            .text_color(move || {
-                                                if active() {
-                                                    tokens::ACCENT.rgba()
-                                                } else {
-                                                    tokens::MUTED.rgba()
-                                                }
-                                            }),
+                                            .text_color(tint),
                                     )
                             }),
                         )),

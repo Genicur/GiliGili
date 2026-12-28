@@ -125,9 +125,15 @@ impl Lightbox {
         self
     }
 
-    pub fn set_save_state(self, busy: bool, status: Option<String>) {
-        self.save_busy.set(busy);
-        self.save_status.set(status);
+    pub fn begin_save(self, status: String) -> impl FnOnce(String) {
+        let generation = self.generation.get();
+        self.save_busy.set(true);
+        self.save_status.set(Some(status));
+        move |message| {
+            if self.save_busy.try_set(false) && self.generation.get() == generation {
+                self.save_status.set(Some(message));
+            }
+        }
     }
 
     pub fn show(self, pictures: Vec<Picture>, index: usize) {
@@ -882,9 +888,19 @@ mod tests {
         assert_eq!(viewer.index.get_untracked(), Some(0));
         viewer.toggle_live();
         assert!(viewer.live_playing.get_untracked());
+        let finish = viewer.begin_save("正在保存…".into());
+        assert!(viewer.save_busy.get_untracked());
         viewer.key("next");
         assert_eq!(viewer.index.get_untracked(), Some(1));
         assert!(!viewer.live_playing.get_untracked());
+        finish("实况照片已保存".into());
+        assert!(!viewer.save_busy.get_untracked());
+        assert!(viewer.save_status.get_untracked().is_none());
+        viewer.begin_save("正在保存…".into())("原图已保存".into());
+        assert_eq!(
+            viewer.save_status.get_untracked().as_deref(),
+            Some("原图已保存")
+        );
         viewer.toggle_live();
         assert!(!viewer.live_playing.get_untracked());
         viewer.key("next");

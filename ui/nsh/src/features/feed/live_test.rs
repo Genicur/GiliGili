@@ -56,13 +56,92 @@ fn live_areas_fixture() -> Vec<LiveArea> {
     ]
 }
 
+fn index_fixture() -> app_core::pgc_browse::IndexFilters {
+    use app_core::pgc_browse::{IndexField, IndexFilters, IndexGroup, IndexOption};
+    let group = |name: &str, field, options: &[&str]| {
+        IndexGroup::new(
+            name.into(),
+            field,
+            options
+                .iter()
+                .map(|name| IndexOption {
+                    name: name.to_string(),
+                    keyword: name.to_string(),
+                    sort: None,
+                })
+                .collect(),
+        )
+        .unwrap()
+    };
+    IndexFilters(vec![
+        group("排序", IndexField::Order, &["综合排序", "最近更新"]),
+        group(
+            "风格",
+            IndexField::Style,
+            &[
+                "全部风格",
+                "原创",
+                "漫画改",
+                "小说改",
+                "游戏改",
+                "特摄",
+                "布袋戏",
+                "动态漫",
+                "热血",
+                "穿越",
+            ],
+        ),
+        group(
+            "年份",
+            IndexField::Year,
+            &[
+                "全部年份",
+                "2026",
+                "2025",
+                "2024",
+                "2023",
+                "2022",
+                "2021",
+                "2020",
+                "2019",
+                "2018",
+                "90年代",
+            ],
+        ),
+    ])
+}
+
+fn gallery(ids: std::ops::RangeInclusive<u64>) -> mobile_client::live::Page {
+    mobile_client::live::Page {
+        rooms: ids
+            .map(|id| mobile_client::live::LiveRoomCard {
+                room: NonZeroU64::new(id).unwrap(),
+                title: format!("直播间 {id}"),
+                streamer_id: None,
+                streamer: Some(format!("关注主播 {id}")),
+                area: Some("游戏".into()),
+                cover: None,
+                first_frame: None,
+                live: id != 9,
+                online: None,
+            })
+            .collect(),
+        next: None,
+    }
+}
+
 #[component]
 fn LiveHarness() -> impl IntoElement {
     crate::with_shell(|shell| {
         let b = browser(shell);
         b.confirm.listen(b);
-        b.route
-            .set(Browse::Live(LiveSection::Following, "关注".into()));
+        let initial = if shell.family == UiFamily::Phone {
+            b.live_following.apply(gallery(1..=9), true);
+            Tab::Live.root()
+        } else {
+            Browse::Live(LiveSection::Following, "关注".into())
+        };
+        b.route.set(initial.clone());
         b.display(live_page(101..=112, None).into(), Load::Open);
         b.load.set(FeedLoad::Idle);
         on_host_event("giligili.key", move |event| {
@@ -77,14 +156,16 @@ fn LiveHarness() -> impl IntoElement {
             }
         });
         on_host_event("test.live", move |event| match event.as_str() {
+            Some("gallery_more") => b.live_following.apply(gallery(8..=12), false),
+            Some("gallery_empty") => b.live_following.apply(gallery(9..=9), true),
+            Some("next_room") => b.change_room(NonZeroU64::new(2).unwrap(), true),
             Some("append_page_2") => {
                 b.display(live_page(113..=118, None).into(), Load::More);
                 b.load.set(FeedLoad::Idle);
             }
             Some("empty") => {
                 b.reset_grid();
-                b.route
-                    .set(Browse::Live(LiveSection::Following, "关注".into()));
+                b.route.set(initial.clone());
                 b.display(
                     catalog::Page {
                         items: vec![],
@@ -97,8 +178,7 @@ fn LiveHarness() -> impl IntoElement {
             }
             Some("error_initial") => {
                 b.reset_grid();
-                b.route
-                    .set(Browse::Live(LiveSection::Following, "关注".into()));
+                b.route.set(initial.clone());
                 b.load.set(FeedLoad::Failed {
                     mode: Load::Refresh,
                     message: "网络连接失败".into(),
@@ -106,8 +186,7 @@ fn LiveHarness() -> impl IntoElement {
                 });
             }
             Some("error_refresh") => {
-                b.route
-                    .set(Browse::Live(LiveSection::Following, "关注".into()));
+                b.route.set(initial.clone());
                 b.display(live_page(201..=204, None).into(), Load::Open);
                 b.load.set(FeedLoad::Failed {
                     mode: Load::Refresh,
@@ -123,8 +202,13 @@ fn LiveHarness() -> impl IntoElement {
                 });
             }
             Some("stale_switch") => {
-                b.route
-                    .set(Browse::Live(LiveSection::Following, "关注".into()));
+                b.route.set(Browse::Live(
+                    LiveSection::Area {
+                        parent: NonZeroU32::MIN,
+                        child: None,
+                    },
+                    "网游".into(),
+                ));
                 b.request.start(async move {
                     timer(std::time::Duration::from_millis(60)).await;
                     b.display(live_page(901..=903, None).into(), Load::Open);
@@ -161,7 +245,22 @@ fn LiveHarness() -> impl IntoElement {
             .child(dynamic(move || {
                 b.sheet.get().map(|sheet| match sheet {
                     Sheet::Section(i) => b.sections.options(b, i).into_element(),
-                    Sheet::Areas => areas::page(b).into_element(),
+                    Sheet::Index(index::Page::Series(category)) => view()
+                        .absolute()
+                        .inset_0()
+                        .bg(tokens::BG)
+                        .child(index::form(b, signal(category), index_fixture()))
+                        .into_element(),
+                    Sheet::Index(index::Page::Live) => view()
+                        .absolute()
+                        .inset_0()
+                        .bg(tokens::BG)
+                        .child(areas::directory(
+                            b,
+                            signal(Some(Ok(Rc::new(live_areas_fixture())))),
+                            || {},
+                        ))
+                        .into_element(),
                     _ => view().into_element(),
                 })
             }))
@@ -237,17 +336,17 @@ fn following_live_rows_paginate_deduplicate_and_stop_at_tail() {
 }
 
 #[test]
-fn phone_following_live_covers_pagination_rotation_room_return_errors_and_cancellation()
+fn phone_live_grid_covers_pagination_rotation_room_return_errors_and_cancellation()
 -> Result<(), String> {
     let (_private, mut ui) = start_harness(false, 390., 844., 412)?;
-    ui.wait_for("id:live-tab-following")?;
+    ui.wait_for("id:live-following-0")?;
     assert!(
         ui.screen()
-            .accessibility_state("id:live-tab-following")?
+            .accessibility_state("id:home-tab-live")?
             .selected
     );
     ui.wait_for("id:video-card-0")?;
-    assert!(ui.shows("关注直播间 101") && !ui.shows("直播中"));
+    assert!(ui.shows("关注直播间 101") && ui.shows("关注主播 1"));
 
     ui.send_host_event("test.live", json!("append_page_2"))?;
     ui.scroll("id:videos", px(1600.))?;
@@ -276,7 +375,7 @@ fn phone_following_live_covers_pagination_rotation_room_return_errors_and_cancel
     ui.wait_for("id:side-rail")?;
     assert!(
         ui.screen()
-            .accessibility_state("id:live-tab-following")?
+            .accessibility_state("id:home-tab-live")?
             .selected
     );
     assert!(ui.shows("关注直播间 101"));
@@ -292,7 +391,7 @@ fn phone_following_live_covers_pagination_rotation_room_return_errors_and_cancel
 
     ui.send_host_event("test.live", json!("empty"))?;
     ui.wait_for("id:grid-empty")?;
-    assert!(ui.shows("关注的主播暂未开播") && !ui.shows("重新加载"));
+    assert!(ui.shows("暂无热门直播") && ui.shows("关注主播 1"));
 
     ui.send_host_event("test.live", json!("error_initial"))?;
     ui.wait_for("id:grid-empty")?;
@@ -311,7 +410,11 @@ fn phone_following_live_covers_pagination_rotation_room_return_errors_and_cancel
     std::thread::sleep(std::time::Duration::from_millis(90));
     ui.wait_for("text:关注直播间 301")?;
     assert!(!ui.shows("关注直播间 901"));
-    assert!(ui.screen().accessibility_state("id:live-tab-hot")?.selected);
+    assert!(
+        ui.screen()
+            .accessibility_state("id:home-tab-live")?
+            .selected
+    );
     Ok(())
 }
 
@@ -356,71 +459,229 @@ fn tv_following_live_restores_focus_by_content_and_navigates_areas() -> Result<(
 }
 
 #[test]
-fn phone_live_header_groups_tabs_in_segmented_control_with_bordered_area_button()
--> Result<(), String> {
+fn phone_live_gallery_scrolls_independently_and_opens_followed_rooms() -> Result<(), String> {
     let (_private, mut ui) = start_harness(false, 390., 844., 412)?;
-    ui.wait_for("id:live-tab-segment")?;
-    ui.wait_for("id:live-tab-following")?;
-    ui.wait_for("id:live-tab-hot")?;
-    ui.wait_for("id:areas-open")?;
-
-    let seg = ui
+    ui.wait_for("id:live-following-1")?;
+    let card = ui.screen().layout("id:video-card-0")?.unwrap().bounds;
+    let gallery = ui.screen().layout("id:live-following")?.unwrap().bounds;
+    assert!(gallery.origin.y.0 + gallery.size.height.0 <= card.origin.y.0);
+    ui.press("id:live-following-1")?;
+    ui.wait_for("text:live-room-2")?;
+    ui.send_host_event("test.live", json!("next_room"))?;
+    ui.wait_for("text:live-room-3")?;
+    ui.send_host_event("giligili.key", json!("back"))?;
+    let before = ui
         .screen()
-        .layout("id:live-tab-segment")?
-        .ok_or("live-tab-segment")?;
-    let following = ui
-        .screen()
-        .layout("id:live-tab-following")?
-        .ok_or("live-tab-following")?;
-    let hot = ui
-        .screen()
-        .layout("id:live-tab-hot")?
-        .ok_or("live-tab-hot")?;
-    let areas = ui.screen().layout("id:areas-open")?.ok_or("areas-open")?;
-
-    assert!(!seg.hidden && !seg.clipped);
-    assert!((seg.bounds.size.height.0 - 32.).abs() <= 0.5);
-    assert!(following.bounds.origin.x.0 >= seg.bounds.origin.x.0 - 0.5);
+        .layout("id:live-following-1")?
+        .unwrap()
+        .bounds
+        .origin
+        .x;
+    ui.drag(
+        "id:live-following-1",
+        point(px(-130.), px(4.)),
+        nsh_testing::DragOptions::default(),
+    )?;
     assert!(
-        hot.bounds.origin.x.0 + hot.bounds.size.width.0
-            <= seg.bounds.origin.x.0 + seg.bounds.size.width.0 + 0.5
-    );
-    assert!((areas.bounds.size.height.0 - 32.).abs() <= 0.5);
-    assert!(areas.bounds.origin.x.0 >= seg.bounds.origin.x.0 + seg.bounds.size.width.0);
-
-    let area_idle_style = ui
-        .screen()
-        .view_style("id:areas-open")?
-        .ok_or("areas-open style")?;
-    assert_eq!(area_idle_style.background_color, None);
-    assert_eq!(
-        area_idle_style.corner_radii,
-        [px(crate::tokens::radius::SM); 4]
-    );
-    assert!(area_idle_style.border_widths.iter().all(|w| w.0 > 0.));
-
-    ui.send_host_event("test.live", json!("areas"))?;
-    ui.wait_for("text:网游")?;
-    assert!(
-        !ui.screen()
-            .accessibility_state("id:live-tab-following")?
+        ui.screen()
+            .accessibility_state("id:home-tab-live")?
             .selected
     );
-    assert!(!ui.screen().accessibility_state("id:live-tab-hot")?.selected);
-    assert!(ui.screen().accessibility_state("id:areas-open")?.selected);
-
-    let area_active_style = ui
-        .screen()
-        .view_style("id:areas-open")?
-        .ok_or("areas-open active style")?;
-    assert!(area_active_style.background_color.is_some());
-    assert_eq!(
-        area_active_style.corner_radii,
-        [px(crate::tokens::radius::SM); 4]
+    assert!(
+        ui.screen()
+            .layout("id:live-following-1")?
+            .unwrap()
+            .bounds
+            .origin
+            .x
+            < before
     );
-    assert_ne!(
-        area_active_style.border_colors[0],
-        area_idle_style.border_colors[0]
+    ui.send_host_event("test.live", json!("gallery_more"))?;
+    ui.scroll("id:live-following-list", px(1400.))?;
+    ui.wait_for("text:关注主播 12")?;
+    assert!(!ui.shows("关注主播 9"));
+    assert!(ui.shows("关注直播间 101"));
+    ui.send_host_event("test.live", json!("gallery_empty"))?;
+    ui.wait_for("id:video-card-0")?;
+    assert!(ui.screen().id("id:live-following").is_err());
+    assert!(
+        ui.screen()
+            .layout("id:video-card-0")?
+            .unwrap()
+            .bounds
+            .origin
+            .y
+            < card.origin.y
+    );
+    Ok(())
+}
+
+#[test]
+fn phone_live_directory_search_and_browse_reach_the_same_area() -> Result<(), String> {
+    let (_private, mut ui) = start_harness(false, 320., 660., 412)?;
+    ui.wait_for("id:home-tab-live")?;
+    ui.long_press("id:home-tab-live")?;
+    ui.wait_for("id:area-query")?;
+    assert!(ui.shows("网游") && ui.shows("手游"));
+    ui.type_text("id:area-query", "不存在")?;
+    ui.wait_for("text:未找到匹配的分区")?;
+    ui.press("id:area-clear")?;
+    ui.type_text("id:area-query", "英雄")?;
+    ui.wait_for("id:area-result-0-1")?;
+    assert!(ui.shows("英雄联盟"));
+    ui.press("id:area-result-0-1")?;
+    ui.long_press("id:home-tab-live")?;
+    assert!(ui.screen().accessibility_state("id:live-area-0")?.selected);
+    ui.press("id:live-area-0")?;
+    ui.wait_for("id:live-subarea-1")?;
+    assert!(ui.shows("全部网游") && ui.shows("无畏契约"));
+    assert!(
+        ui.screen()
+            .accessibility_state("id:live-subarea-1")?
+            .selected
+    );
+    ui.press("id:live-subarea-0")?;
+    ui.long_press("id:home-tab-live")?;
+    ui.press("id:live-area-0")?;
+    assert!(
+        ui.screen()
+            .accessibility_state("id:live-subarea-0")?
+            .selected
+    );
+    ui.back()?;
+    ui.press("id:live-area-1")?;
+    ui.long_press("id:home-tab-live")?;
+    assert!(ui.screen().accessibility_state("id:live-area-1")?.selected);
+    ui.press("id:areas-hot")?;
+    ui.wait_for("id:video-card-0")?;
+    Ok(())
+}
+
+#[test]
+fn phone_index_keeps_choices_visible_when_collapsed_and_resets_only_filters() -> Result<(), String>
+{
+    let (_private, mut ui) = start_harness(false, 320., 660., 320)?;
+    ui.wait_for("id:home-tab-5")?;
+    ui.long_press("id:home-tab-5")?;
+    ui.wait_for("id:index-apply")?;
+    assert!(ui.screen().id("id:index-option-1-9").is_err());
+    ui.press("id:index-option-0-1")?;
+    ui.press("id:index-option-1-1")?;
+    ui.press("id:index-expand-1")?;
+    ui.press("id:index-option-1-9")?;
+    ui.press("id:index-expand-1")?;
+    assert!(
+        ui.screen()
+            .accessibility_state("id:index-option-1-1")?
+            .selected
+    );
+    assert!(
+        ui.screen()
+            .accessibility_state("id:index-option-1-9")?
+            .selected
+    );
+    ui.set_viewport(Size {
+        width: px(740.),
+        height: px(320.),
+    })?;
+    assert!(!ui.screen().layout("id:index-apply")?.unwrap().clipped);
+    ui.press("id:index-reset")?;
+    assert!(
+        ui.screen()
+            .accessibility_state("id:index-option-0-1")?
+            .selected
+    );
+    assert!(
+        ui.screen()
+            .accessibility_state("id:index-option-1-0")?
+            .selected
+    );
+    ui.press("id:index-apply")?;
+    ui.wait_for("id:channel-bar")?;
+    assert!(ui.screen().accessibility_state("id:home-tab-5")?.selected);
+    Ok(())
+}
+
+#[test]
+fn phone_index_combines_options_and_restores_year_endpoints_on_reopen() -> Result<(), String> {
+    let (_private, mut ui) = start_harness(false, 390., 870., 390)?;
+    ui.wait_for("id:home-tab-5")?;
+    ui.long_press("id:home-tab-5")?;
+    ui.wait_for("id:index-apply")?;
+    assert!(ui.screen().id("id:index-reset").is_err());
+    ui.press("id:index-option-1-2")?;
+    ui.press("id:index-option-1-3")?;
+    ui.press("id:index-option-1-3")?;
+    assert!(
+        !ui.screen()
+            .accessibility_state("id:index-option-1-3")?
+            .selected
+    );
+    ui.press("id:index-option-1-4")?;
+    ui.press("id:index-year-range")?;
+    ui.press("id:index-option-2-6")?;
+    ui.press("id:index-option-2-3")?;
+    ui.wait_for("text:2021–2024")?;
+    ui.press("id:index-apply")?;
+    ui.wait_for("id:channel-bar")?;
+    assert!(ui.screen().id("id:channel-option-3").is_err());
+    for i in 0..3 {
+        assert!(
+            !ui.screen()
+                .accessibility_state(&format!("id:channel-option-{i}"))?
+                .selected
+        );
+    }
+    assert!(!ui.shows("漫画改、游戏改 · 2021–2024"));
+    ui.long_press("id:home-tab-5")?;
+    ui.wait_for("text:2021–2024")?;
+    for choice in ["1-2", "1-4", "2-3", "2-4", "2-5", "2-6"] {
+        assert!(
+            ui.screen()
+                .accessibility_state(&format!("id:index-option-{choice}"))?
+                .selected
+        );
+    }
+    ui.press("id:index-option-1-0")?;
+    ui.press("id:index-option-2-2")?;
+    assert!(
+        !ui.screen()
+            .accessibility_state("id:index-option-2-6")?
+            .selected
+    );
+    assert!(
+        ui.screen()
+            .accessibility_state("id:index-option-1-0")?
+            .selected
+    );
+    Ok(())
+}
+
+#[test]
+fn phone_index_film_reopens_by_long_press_without_a_secondary_index_tab() -> Result<(), String> {
+    let (_private, mut ui) = start_harness(false, 320., 660., 320)?;
+    ui.wait_for("id:home-tab-6")?;
+    ui.long_press("id:home-tab-6")?;
+    ui.wait_for("id:index-apply")?;
+    ui.press("text:电影")?;
+    ui.press("id:index-option-1-2")?;
+    ui.press("id:index-apply")?;
+    ui.wait_for("id:channel-option-1")?;
+    assert!(ui.screen().id("id:channel-option-2").is_err());
+    assert!(!ui.shows("漫画改"));
+    for i in 0..2 {
+        assert!(
+            !ui.screen()
+                .accessibility_state(&format!("id:channel-option-{i}"))?
+                .selected
+        );
+    }
+    ui.long_press("id:home-tab-6")?;
+    ui.wait_for("id:index-option-1-2")?;
+    assert!(
+        ui.screen()
+            .accessibility_state("id:index-option-1-2")?
+            .selected
     );
     Ok(())
 }

@@ -67,6 +67,21 @@ impl TabItem {
     }
 }
 
+const COUNT_FONT: f32 = 10.;
+const COUNT_GAP: f32 = 2.;
+
+pub fn tab_count_width(value: &str) -> f32 {
+    COUNT_GAP + measure_text(&format!("400 {COUNT_FONT}px sans-serif"), value).0
+}
+
+pub fn tab_count(value: impl IntoReactive<SharedString>) -> Text {
+    text(value)
+        .text_size(px(COUNT_FONT))
+        .ml(px(COUNT_GAP))
+        .mb(px(7.))
+        .number_of_lines(1)
+}
+
 struct TabSelection {
     selected: Reactive<Option<usize>>,
     focused: Reactive<Option<usize>>,
@@ -217,6 +232,9 @@ impl ScrollableTabs {
                                 .iter()
                                 .filter_map(|t| t.badge.as_deref())
                                 .map(|badge| {
+                                    if self.tinted {
+                                        return tab_count_width(badge);
+                                    }
                                     let size = ctx.get_untracked().controls().typography.badge;
                                     tokens::space::XS
                                         + measure_text(&format!("400 {size}px sans-serif"), badge).0
@@ -408,7 +426,7 @@ impl ScrollableTabs {
                 view()
                     .flex_row()
                     .items_center()
-                    .gap(px(tokens::space::XS))
+                    .when(!self.tinted, |row| row.gap(px(tokens::space::XS)))
                     .child(dynamic(move || {
                         let weight = if is_selected() {
                             ctx.get().tabs().selected_weight
@@ -447,6 +465,15 @@ impl ScrollableTabs {
                     }))
                     .children(badge_text.map(|badge| {
                         when(show_badges, move || {
+                            if self.tinted {
+                                return tab_count(badge.clone()).text_color(move || {
+                                    if is_selected() {
+                                        tokens::ACCENT.rgba()
+                                    } else {
+                                        tokens::MUTED.rgba()
+                                    }
+                                });
+                            }
                             text(badge.clone())
                                 .text_size(move || px(ctx.get().controls().typography.badge))
                                 .text_color(move || {

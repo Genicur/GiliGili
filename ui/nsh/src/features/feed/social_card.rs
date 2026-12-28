@@ -168,10 +168,8 @@ impl Browser {
             if let Some(post) = &card.post {
                 match ctx.get_untracked().is_tv() {
                     false => {
-                        let busy = post
-                            .source
-                            .dynamic_id()
-                            .is_some_and(|id| self.social.is_card_busy(id));
+                        let post_id = post.source.dynamic_id();
+                        let busy = move || post_id.is_some_and(|id| self.social.is_card_busy(id));
                         crate::kit::controls::with_card_menu(
                             base.when(grid, |v| {
                                 v.border_1()
@@ -253,7 +251,7 @@ fn post_view(
     post: &PostPreview,
     column_width: f32,
     grid: bool,
-    busy: bool,
+    busy: impl Fn() -> bool + Copy + 'static,
     activate: impl Fn(Action) + Copy + 'static,
     later: impl Fn(&str, &app_core::links::VideoId) -> Option<View> + Copy,
 ) -> View {
@@ -474,7 +472,7 @@ fn model(post: &PostPreview, desktop: bool, show_more: bool) -> d::Card<Action> 
 fn inline_attachments(
     id: &str,
     post: &PostPreview,
-    busy: bool,
+    busy: impl Fn() -> bool + Copy + 'static,
     desktop: bool,
     activate: impl Fn(Action) + Copy + 'static,
 ) -> Option<View> {

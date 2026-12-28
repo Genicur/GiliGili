@@ -79,7 +79,7 @@ fn portrait_timeline_spans_above_one_row_of_touch_targets() -> Result<(), String
             "id:native-player",
             "status",
             json!({
-                "id":id, "phase":"ready","firstFrame":true,"playing":false,
+                "id":id, "phase":"ready","firstFrame":true,"playing":true,"requested":true,
                 "foreground":true,"positionMs":duration-5000,"durationMs":duration,
             }),
         )?;
@@ -92,11 +92,12 @@ fn portrait_timeline_spans_above_one_row_of_touch_targets() -> Result<(), String
         assert!(track.bounds.size.height.0 >= 44.);
         let mut edge = stage.origin.x.0;
         for name in [
-            "id:player-play",
+            "id:player-pause",
             "id:player-time",
             "id:player-danmaku",
             "id:player-compose",
             "id:player-tracks",
+            "id:player-fullscreen",
         ] {
             let item = s.layout(name)?.ok_or(name)?;
             let b = item.bounds;
@@ -116,6 +117,7 @@ fn portrait_timeline_spans_above_one_row_of_touch_targets() -> Result<(), String
             );
         }
         assert!((edge - (width - 4.)).abs() < 1.);
+        check_double_tap_playback(&mut ui, 0.5)?;
         ui.clear_commands();
         for fraction in [0.2, 0.8] {
             let at = point(px(width * fraction), stage.size.height * 0.5);

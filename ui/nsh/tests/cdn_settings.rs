@@ -23,7 +23,7 @@ fn cdn_target_validation_retains_only_the_video_and_part_for_this_page() -> Resu
     assert!(text.ends_with("?p=3"));
     key(&mut ui, "back")?;
     key(&mut ui, "back")?;
-    ui.press("id:settings-cdn")?;
+    ui.press("id:settings-diagnostics")?;
     ui.wait_for("id:settings-cdn-video >> text:未设置")?;
     assert!(ui.screen().id("id:cdn-report").is_err());
     Ok(())

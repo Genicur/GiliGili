@@ -25,9 +25,16 @@ fn DetailFixture() -> impl IntoElement {
         .child(action_bar(
             None,
             vec![
-                reaction(Action::Like, || false, || "赞".to_owned(), false)
-                    .on_press(move || result.set("liked".into()))
-                    .on_long_press(move || result.set("triple".into())),
+                reaction(
+                    computed(crate::tokens::ControlStyle::default),
+                    Action::Like,
+                    || false,
+                    || false,
+                    || "赞".to_owned(),
+                    false,
+                )
+                .on_press(move || result.set("liked".into()))
+                .on_long_press(move || result.set("triple".into())),
             ],
             vec![],
             false,

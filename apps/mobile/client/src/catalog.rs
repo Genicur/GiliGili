@@ -27,7 +27,7 @@ use app_core::{
     history::ResumePoint,
     links::{CommentAnchor, LinkTarget, VideoId, VideoLink},
     list::{HistoryKey, Progress},
-    pgc::{Season, SeasonLink},
+    pgc::{Season, SeasonKind, SeasonLink},
     pgc_browse::BrowseKind,
     streams::{
         AudioQualityPreference, CatalogRequest, Codec, Selection, StreamCatalog,
@@ -100,6 +100,7 @@ pub enum Cursor {
     Library(library::Cursor),
     Uploads(creator::Position),
     Social(Box<social::Position>),
+    Index(Box<app_core::pgc_browse::IndexPosition>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -575,6 +576,7 @@ pub fn direct(input: &str) -> Option<VideoLink> {
 
 pub struct Local {
     pub cover: Option<crate::downloads::Poster>,
+    season_kind: Option<SeasonKind>,
     pub key: app_core::offline::Key,
     pub metadata: Arc<app_core::offline::Metadata>,
     pub source: crate::playback::Source,
@@ -670,6 +672,14 @@ impl Detail {
             Some(series)
         } else {
             None
+        }
+    }
+
+    pub fn season_kind(&self) -> Option<SeasonKind> {
+        match &self.content {
+            Content::Upload => None,
+            Content::Series(series) => Some(series.info.kind),
+            Content::Offline(local) => local.season_kind,
         }
     }
 
@@ -1040,6 +1050,22 @@ impl Detail {
     ) -> Result<Self, RequestError> {
         let recording = records::recording(remember);
         let offline = queue.local(&key, recording.is_some())?;
+        Self::from_offline(key, offline, recording)
+    }
+
+    #[cfg(feature = "test-fixtures")]
+    pub fn offline_fixture(
+        key: app_core::offline::Key,
+        offline: crate::downloads::OfflinePlayback,
+    ) -> Result<Self, RequestError> {
+        Self::from_offline(key, offline, None)
+    }
+
+    fn from_offline(
+        key: app_core::offline::Key,
+        offline: crate::downloads::OfflinePlayback,
+        recording: Option<records::Recording>,
+    ) -> Result<Self, RequestError> {
         let position = Duration::from_millis(offline.position_ms);
         let source = crate::playback::Source::local(offline.media, position)?;
         let part = offline
@@ -1063,6 +1089,7 @@ impl Detail {
             recording,
             content: Content::Offline(Box::new(Local {
                 cover: offline.cover,
+                season_kind: offline.season_kind,
                 key,
                 metadata: Arc::new(offline.metadata),
                 source,

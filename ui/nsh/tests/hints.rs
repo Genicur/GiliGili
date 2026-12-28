@@ -106,7 +106,7 @@ fn apple_tv_home_chrome_and_immediate_search_tab_switching() -> Result<(), Strin
     // Open Settings on Apple TV: 2-pane categorized Settings with Siri Remote-accurate copy.
     ui.press("id:rail-settings")?;
     ui.wait_for("id:settings-cat-0")?;
-    assert!(ui.shows("播放与画质"));
+    assert!(ui.shows("画质与音质"));
     assert!(ui.shows("外观") && ui.shows("观看") && ui.shows("字幕"));
     assert!(
         !ui.screen().texts().iter().any(|t| t.contains("按上键")),

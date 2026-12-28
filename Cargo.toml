@@ -1,7 +1,7 @@
 [workspace]
-members = ["apps/desktop/*", "shared/*", "ui/gpui/*", "tools/xtask", "tools/bench"]
+members = ["apps/desktop/*", "shared/*", "ui/gpui/*", "tools/xtask"]
 default-members = ["apps/desktop/*", "shared/*", "ui/gpui/*"]
-exclude = ["apps/android", "apps/mobile", "apps/tvos", "ui/nsh", "outputs/mobile"]
+exclude = ["apps/android", "apps/mobile", "apps/tvos", "ui/nsh", "outputs/mobile", "tools/bench"]
 resolver = "3"
 
 [workspace.package]

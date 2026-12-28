@@ -1,5 +1,20 @@
 pub mod generated;
 
+pub mod wallpaper {
+    use std::ops::RangeInclusive;
+
+    pub const BLUR: RangeInclusive<u8> = 0..=60;
+    pub const MASK: RangeInclusive<u8> = 0..=90;
+    pub const OPACITY: RangeInclusive<u8> = 0..=100;
+    pub const DEFAULT_BLUR: u8 = 24;
+    pub const DEFAULT_MASK: u8 = 65;
+    pub const DEFAULT_CHROME_OPACITY: u8 = 20;
+
+    pub fn interface_opacity(value: Option<u8>, dark: bool) -> u8 {
+        value.unwrap_or(if dark { 25 } else { 30 }).min(*OPACITY.end())
+    }
+}
+
 use app_core::segments::Category;
 use serde::{Deserialize, Serialize};
 use crate::design;

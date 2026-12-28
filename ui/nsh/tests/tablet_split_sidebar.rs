@@ -13,10 +13,13 @@ fn tablet_split_sidebar() -> Result<(), String> {
     })?;
     expect(&mut ui, "id:rail-home")?;
     let media = open_upload(&mut ui, "https://www.bilibili.com/video/BV1et411b73Z?p=2")?;
-    expect(&mut ui, "id:detail-split")?;
     expect(&mut ui, "id:detail-info")?;
     ui.press("id:detail-parts")?;
-    ui.press("id:detail-split")?;
+    ui.drag(
+        "id:detail-tab-2",
+        point(px(0.), px(460.)),
+        DragOptions::default(),
+    )?;
     let divider = "id:detail-split-divider";
     expect(&mut ui, divider)?;
     let y = |ui: &nsh_testing::Headless| {
@@ -42,16 +45,18 @@ fn tablet_split_sidebar() -> Result<(), String> {
     let middle = y(&ui);
     expect(&mut ui, "id:comment-input")?;
     assert!(input_y(&ui) > middle);
-    ui.press("id:detail-tab-2")?;
-    assert!(input_y(&ui) < middle);
-    ui.press("id:detail-bottom-tab-2")?;
+    expect(&mut ui, "id:detail-bottom-tab-2")?;
+    assert!(ui.screen().id("id:detail-tab-2").is_err());
+    assert!(ui.screen().id("id:detail-bottom-tab-1").is_err());
+    ui.press("id:detail-info")?;
     assert!(input_y(&ui) > middle);
     ui.drag(divider, point(px(0.), px(-115.)), DragOptions::default())?;
     assert!(y(&ui) < middle - 90.);
     ui.drag(divider, point(px(0.), px(100.)), DragOptions::default())?;
     assert!((y(&ui) - middle).abs() < 25.);
     ui.drag(divider, point(px(0.), px(290.)), DragOptions::default())?;
-    expect(&mut ui, "id:detail-split")?;
+    expect(&mut ui, "id:detail-tab-2")?;
+    assert!(ui.screen().id(divider).is_err());
     ui.drag(
         "id:detail-tab-2",
         point(px(0.), px(530.)),

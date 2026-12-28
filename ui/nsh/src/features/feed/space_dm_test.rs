@@ -101,7 +101,7 @@ fn directory_card(id: u64, name: &str, subtitle: &str) -> Card {
     }
 }
 
-fn start_harness<C: Component>(
+pub(super) fn start_harness<C: Component>(
     width: f32,
     height: f32,
     smallest_width_dp: u16,

@@ -162,7 +162,7 @@ impl Interactions {
         let anchor = r.chat.anchor_uid();
         let generation = r.chat.generation_id();
         let client = r.shell.client.get();
-        spawn(async move {
+        r.chat.spawn_write(async move {
             let result = client
                 .write(move |app| live::like(app, room, anchor, actor, count))
                 .await;
@@ -243,7 +243,7 @@ impl Interactions {
             let submitted = edit.clone();
             let generation = r.chat.generation_id();
             let client = r.shell.client.get();
-            spawn(async move {
+            r.chat.spawn_write(async move {
                 let result = client
                     .write(move |app| live_chat::edit_shield(app, room, actor, &submitted))
                     .await;
@@ -345,13 +345,13 @@ impl Interactions {
         if self.reporting.get_untracked() {
             return;
         }
-        let (Some(room), Some(actor), Some(reason), Some(raw)) = (
+        let (Some(room), Some(actor), Some(reason), Some((key, raw))) = (
             r.chat.room.get_untracked(),
             r.chat.actor.get_untracked(),
             self.report_reason.get_untracked(),
             self.selected_row
                 .get_untracked()
-                .and_then(|row| row.report.clone()),
+                .and_then(|row| Some((row.key, row.report.clone()?))),
         ) else {
             self.report_error
                 .set(Some("无法提交举报，请检查登录状态和举报理由".into()));
@@ -361,7 +361,7 @@ impl Interactions {
         self.report_error.set(None);
         let generation = r.chat.generation_id();
         let client = r.shell.client.get();
-        spawn(async move {
+        r.chat.spawn_write(async move {
             let result = client
                 .write(move |app| live_chat::report(app, room, actor, &raw, reason))
                 .await;
@@ -369,16 +369,21 @@ impl Interactions {
                 return;
             }
             self.reporting.set(false);
+            let current = r.overlay.get_untracked() == LiveOverlay::ReportDanmaku
+                && self
+                    .selected_row
+                    .with_untracked(|row| row.as_ref().is_some_and(|row| row.key == key));
             match result {
                 Ok(()) => {
-                    self.selected_row.set(None);
-                    self.report_reason.set(None);
-                    r.set_overlay(LiveOverlay::None);
+                    if current {
+                        self.selected_row.set(None);
+                        self.report_reason.set(None);
+                        r.set_overlay(LiveOverlay::None);
+                    }
                     r.notify("举报已提交".into());
                 }
-                Err(e) => {
-                    self.report_error.set(Some(describe(&e)));
-                }
+                Err(e) if current => self.report_error.set(Some(describe(&e))),
+                Err(e) => r.notify(describe(&e)),
             }
         });
     }
@@ -462,7 +467,7 @@ impl Interactions {
         self.medals_error.set(None);
         let generation = r.chat.generation_id();
         let client = r.shell.client.get();
-        spawn(async move {
+        r.chat.spawn_write(async move {
             let result = client
                 .write(move |app| live::wear_medal(app, room, actor, medal))
                 .await;
@@ -501,7 +506,7 @@ impl Interactions {
         self.medals_error.set(None);
         let generation = r.chat.generation_id();
         let client = r.shell.client.get();
-        spawn(async move {
+        r.chat.spawn_write(async move {
             let result = client
                 .write(move |app| live::set_medal_display(app, room, actor, option, value))
                 .await;

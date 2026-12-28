@@ -27,7 +27,6 @@ fn builtin_shortcuts_open_settings_and_read_only_cheat_sheet() -> Result<(), Str
     chord(&mut ui, "secondary-,")?;
     ui.wait_for("id:settings-cat-4")?;
     ui.press("id:settings-cat-4")?;
-    ui.press("id:settings-keys")?;
     ui.wait_for("id:settings-shortcuts")?;
     assert!(ui.screen().id("id:settings-key-settings").is_err());
     assert!(ui.screen().id("id:settings-reset-keys").is_err());

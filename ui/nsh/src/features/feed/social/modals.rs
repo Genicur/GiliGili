@@ -160,7 +160,7 @@ pub(in crate::features) fn vote_card(
 pub(in crate::features) fn reservation_card(
     id: &str,
     reservation: &Reservation,
-    busy: bool,
+    busy: impl Fn() -> bool + Copy + 'static,
     desktop: bool,
     on_toggle: impl Fn() + 'static,
     on_link: impl Fn(String) + 'static,
@@ -218,27 +218,33 @@ pub(in crate::features) fn reservation_card(
                     }
                 })
                 .disabled(busy)
-                .when(busy, |v| v.opacity(0.6))
+                .opacity(move || if busy() { 0.6_f32 } else { 1. })
                 .on_press(move || {
-                    if !busy {
+                    if !untracked(busy) {
                         on_toggle();
                     }
                 })
                 .child(
-                    text(if busy { "处理中…".into() } else { label })
-                        .text_size(px(if desktop { 12. } else { 13. }))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(if desktop {
-                            if active {
-                                tokens::ACCENT
-                            } else {
-                                tokens::MUTED
-                            }
-                        } else if reserved {
+                    text(move || {
+                        if busy() {
+                            "处理中…".into()
+                        } else {
+                            label.clone()
+                        }
+                    })
+                    .text_size(px(if desktop { 12. } else { 13. }))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(if desktop {
+                        if active {
                             tokens::ACCENT
                         } else {
-                            tokens::ON_ACCENT
-                        }),
+                            tokens::MUTED
+                        }
+                    } else if reserved {
+                        tokens::ACCENT
+                    } else {
+                        tokens::ON_ACCENT
+                    }),
                 )
                 .into_element()
         }
@@ -375,12 +381,13 @@ pub(in crate::features) fn dynamic_error(error: &app_core::RequestError) -> Stri
 
 pub(in crate::features) fn export_long_image(
     shell: Shell,
+    owner: Owner,
     post: Arc<Post>,
     on_status: impl Fn(String) + Copy + 'static,
 ) {
     on_status("正在生成动态长图…".into());
     let client = shell.client.get();
-    spawn(async move {
+    crate::spawn_in(owner, async move {
         let result = client
             .read(Priority::Background, move |app| {
                 mobile_client::article::export::export_dynamic_long_image(app, &post)
@@ -2262,7 +2269,7 @@ mod tests {
             .child(reservation_card(
                 "c0",
                 &reservation,
-                false,
+                || false,
                 false,
                 move || state.set("reservation-toggled"),
                 move |_| state.set("reservation-link"),

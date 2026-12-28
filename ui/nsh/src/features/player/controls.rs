@@ -768,7 +768,7 @@ impl Player {
                         move || self.menu_active(Tool::Video),
                         move || self.hud_press(Tool::Video),
                     )
-                    .max_w(px(if tv { 110. } else { 72. }))
+                    .max_w(px(if tv { 110. } else { QUALITY_WIDTH }))
                     .tooltip(crate::kit::controls::icon_hint(Menu::Video.title()))
                     .test_id("player-tracks"),
                     Tool::Video,
@@ -843,6 +843,31 @@ impl Player {
         .child(when(
             move || tv || !bar.get().compact,
             move || self.more_button().ml(spacing),
+        ))
+        .child(when(
+            move || bar.get().visible(Tool::Fullscreen),
+            move || {
+                hud_action(
+                    ctx,
+                    move || {
+                        if self.is_fullscreen() {
+                            HudAction::new(SMALL, "退出全屏")
+                        } else {
+                            HudAction::new(BIG, "进入全屏")
+                        }
+                    },
+                    move || self.hud_focused(Tool::Fullscreen),
+                    || false,
+                    move || self.hud_press(Tool::Fullscreen),
+                )
+                .bind_test_id(move || {
+                    if self.is_fullscreen() {
+                        "player-collapse".to_owned()
+                    } else {
+                        "player-fullscreen".to_owned()
+                    }
+                })
+            },
         ))
     }
 

@@ -12,13 +12,17 @@ fn tablet_uses_the_edited_rates_and_remembers_stream_defaults() -> Result<(), St
     open_setting(&mut ui, "id:settings-rates")?;
     let input = "id:settings-rates-input";
     ui.wait_for(input)?;
-    ui.clear(input)?;
+    for index in [0, 1, 3, 4, 7] {
+        ui.press(&format!("id:rate-option-{index}"))?;
+    }
     ui.type_text(input, "NaN")?;
     ui.submit(input)?;
     ui.wait_for("text:请输入 0.25 到 4 之间的倍速")?;
     ui.clear(input)?;
-    ui.type_text(input, "2, 1.35, 2")?;
-    ui.submit(input)?;
+    ui.type_text(input, "1.35")?;
+    ui.press("id:rates-add")?;
+    ui.wait_for("id:rate-option-4 >> text:1.35")?;
+    ui.press("id:rates-save")?;
     ui.wait_for("id:settings-rates >> text:3 档")?;
     ui.press("id:settings-rate")?;
     ui.wait_for("id:setting-choice-1 >> text:1.35×")?;

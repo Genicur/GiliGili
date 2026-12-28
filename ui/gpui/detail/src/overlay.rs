@@ -11,7 +11,7 @@ use gpui_kit::{
     prelude::*,
     px, rgb, rgba, white,
 };
-use media_core::playback::{Phase, ProgressStyle};
+use media_core::playback::Phase;
 
 use ui_core::preferences::media::PlayerSidebarWidth;
 use ui_kit::ui::{self, theme::player as color};
@@ -443,11 +443,8 @@ impl DetailView {
         }
         let active = self.playback.active().map(|active| &active.status);
         if presence.should_render() {
-            self.sync_timeline_preview_for_render(
-                active.map(AsRef::as_ref),
-                layout.fullscreen().is_some(),
-                cx,
-            );
+            let markers =
+                self.timeline_overlay(active.map(AsRef::as_ref), layout.fullscreen().is_some(), cx);
             let controls = div()
                 .id(("vod-controls", usize::from(layout.fullscreen().is_some())))
                 .relative()
@@ -459,6 +456,7 @@ impl DetailView {
                     view.refresh_controls(window, cx);
                 }))
                 .child(ui_kit::ui::page::scaled_content(scale, self.control_strip(height)))
+                .children(markers)
                 .child(ui_kit::ui::page::scaled_content(scale, self.timeline_preview.clone()));
             if let Some(layout) = layout.fullscreen() {
                 let dock = controls
@@ -517,10 +515,18 @@ impl DetailView {
                     ),
                 ))
             })
-            .children(
-                (self.options.progress_style != ProgressStyle::Hidden
-                    && active.is_some_and(|status| status.duration > 0.))
-                .then(|| self.progress_meter.clone()),
+            .when_some(
+                ui_core::playlist::progress_height(self.options.progress_style),
+                |footer, height| {
+                    let Some(status) = active.filter(|status| status.duration > 0.) else {
+                        return footer;
+                    };
+                    footer
+                        .child(self.progress_meter.clone())
+                        .when(layout.fullscreen().is_some(), |footer| {
+                            footer.children(self.meter_markers(status.duration, height))
+                        })
+                },
             )
     }
 

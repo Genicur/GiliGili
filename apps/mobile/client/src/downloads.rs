@@ -296,6 +296,7 @@ pub struct Snapshot {
 
 pub struct OfflinePlayback {
     pub cover: Option<Poster>,
+    pub season_kind: Option<app_core::pgc::SeasonKind>,
     pub detail: VideoDetail,
     pub media: LocalMedia,
     pub metadata: Metadata,
@@ -845,6 +846,11 @@ impl Downloads {
             .map_err(|_| failure("无法读取离线播放信息。"))?;
         Ok(OfflinePlayback {
             cover: Poster::for_entry(&entry, &self.0.root, &host),
+            season_kind: entry
+                .episode
+                .group
+                .as_ref()
+                .and_then(|group| group.season_kind),
             detail: entry.episode.local_detail(),
             media,
             metadata,

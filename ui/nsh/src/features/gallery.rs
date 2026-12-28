@@ -26,11 +26,11 @@ impl Gallery {
                     SaveKind::Original => "正在保存原图…",
                     SaveKind::LivePhoto => "正在保存实况照片…",
                 };
-                save_box.set_save_state(true, Some(pending.into()));
+                let finish = save_box.begin_save(pending.into());
                 let client = shell.client.get();
                 let url = picture.url.clone();
                 let motion = picture.motion.clone();
-                spawn(async move {
+                spawn_in(shell.owner, async move {
                     let result = match kind {
                         SaveKind::Original => {
                             client
@@ -101,10 +101,10 @@ impl Gallery {
                                     }
                                 }
                             };
-                            save_box.set_save_state(false, Some(feedback));
+                            finish(feedback);
                         }
                         Err(error) => {
-                            save_box.set_save_state(false, Some(describe(&error)));
+                            finish(describe(&error));
                         }
                     }
                 });

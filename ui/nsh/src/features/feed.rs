@@ -11,12 +11,14 @@ mod following;
 mod grid_width;
 mod history;
 mod incoming;
+mod index;
 mod keyboard;
 mod large_screen;
 mod later;
 mod library;
 #[cfg(test)]
 mod listen_test;
+mod live_following;
 #[cfg(test)]
 mod live_test;
 mod mine;
@@ -105,7 +107,7 @@ enum Sheet {
     MineCard(mine::Rail, usize),
     Shortcuts,
     Filters(Option<usize>),
-    Areas,
+    Index(index::Page),
     Downloads,
     Account,
     AccountFor(app_core::accounts::Purpose),
@@ -196,12 +198,14 @@ impl Rows {
         let paused = !added
             && !overlapping
             && self.items.len() < MAX_CARDS
-            && (matches!(page.next, Some(Cursor::Social(_) | Cursor::Uploads(_)))
-                || (empty
-                    && matches!(
-                        page.next,
-                        Some(Cursor::Recommendation(_) | Cursor::Page(_) | Cursor::Library(_))
-                    )))
+            && (matches!(
+                page.next,
+                Some(Cursor::Social(_) | Cursor::Uploads(_) | Cursor::Index(_))
+            ) || (empty
+                && matches!(
+                    page.next,
+                    Some(Cursor::Recommendation(_) | Cursor::Page(_) | Cursor::Library(_))
+                )))
             && page.next.as_ref() != self.tail.cursor();
         let next = page
             .next
@@ -526,6 +530,7 @@ pub(in crate::features) struct Browser {
     social: social::Header,
     follows: relations::Follows,
     following: following::Following,
+    live_following: live_following::Following,
     anime: anime::Featured,
     continue_watching: continue_watching::ContinueWatching,
     offset: Stored<f32>,
@@ -740,6 +745,7 @@ fn browser(shell: Shell) -> Browser {
         social: social::Header::new(),
         follows: relations::Follows::new(),
         following: following::Following::new(),
+        live_following: live_following::Following::new(),
         anime: anime::Featured::new(),
         continue_watching: continue_watching::ContinueWatching::new(),
         offset: stored(0.),
@@ -925,9 +931,17 @@ pub(crate) fn page(shell: Shell) -> View {
     }
     effect(move || {
         if b.detail.is_open() {
+            if shell.policy_untracked().is_tablet()
+                && b.detail
+                    .route
+                    .with_untracked(|route| matches!(route, detail::DetailRoute::Open { .. }))
+            {
+                b.forward.with(VecDeque::clear);
+            }
             b.departed.replace(None);
             return;
         }
+        b.live_following.finish_playback();
         b.detail_focus.set(None);
         if !b.search.get() && b.sheet.get().is_none() {
             untracked(|| {
@@ -966,6 +980,7 @@ pub(crate) fn page(shell: Shell) -> View {
                 b.space.clear();
                 b.follows.clear_management();
                 b.following.clear();
+                b.live_following.clear();
                 b.anime.clear();
                 b.continue_watching.clear();
                 b.favorites.clear();
@@ -973,6 +988,7 @@ pub(crate) fn page(shell: Shell) -> View {
                 b.cloud_history.clear();
                 b.previous.with(VecDeque::clear);
                 b.forward.with(VecDeque::clear);
+                b.detail.clear_forward();
                 if let Some(reset) = b.route.with_untracked(|r| {
                     if !shell.tv && library::history(r) {
                         return Some(Browser::initial_history(shell));
@@ -1011,6 +1027,7 @@ pub(crate) fn page(shell: Shell) -> View {
     // when covered by opaque fullscreen overlays so scroll/focus state is
     // preserved while preventing uiautomator node bleed-through. Keep Browse
     // visible behind translucent sheets and dialogs.
+    let index_opaque = signal(false);
     let opaque_covered = move || {
         b.detail.is_open()
             || b.gallery.visible()
@@ -1019,6 +1036,18 @@ pub(crate) fn page(shell: Shell) -> View {
     };
     let wallpaper_covered = move || b.detail.is_open() || b.gallery.visible();
     let ctx = shell.ui_ctx;
+    let rail_page = move || {
+        ctx.get().is_tablet()
+            && matches!(
+                b.sheet.get(),
+                Some(
+                    Sheet::Settings
+                        | Sheet::Notifications
+                        | Sheet::NotificationsFor(_)
+                        | Sheet::Chat(_)
+                )
+            )
+    };
 
     root.bg(tokens::BG)
         .child(crate::theme::local::wallpaper_hidden(wallpaper_covered))
@@ -1029,14 +1058,28 @@ pub(crate) fn page(shell: Shell) -> View {
                 .accessibility_elements_hidden(move || b.covered())
                 .map(crate::kit::transition::reveal(
                     ctx,
-                    opaque_covered,
+                    move || !rail_page() && opaque_covered(),
                     move || {
-                        b.sheet.get().is_some()
+                        (!rail_page() && b.sheet.get().is_some())
                             || b.history.confirming()
                             || b.detail.audio_queue_open.get()
                     },
                 ))
-                .style_when(opaque_covered, |s| s.invisible())
+                .pointer_events(move || {
+                    if matches!(b.sheet.get(), Some(Sheet::Index(_))) {
+                        PointerEvents::None
+                    } else {
+                        PointerEvents::Auto
+                    }
+                })
+                .style_when(
+                    move || {
+                        opaque_covered()
+                            && (!matches!(b.sheet.get(), Some(Sheet::Index(_)))
+                                || index_opaque.get())
+                    },
+                    |s| s.invisible(),
+                )
                 .child(match shell.family {
                     UiFamily::Phone => b.phone_workspace(),
                     UiFamily::LargeScreen => b.large_workspace(),
@@ -1132,7 +1175,7 @@ pub(crate) fn page(shell: Shell) -> View {
                         Sheet::Unfollow(uid) => b.follows.confirm(b, uid).into_element(),
                         Sheet::Social => social::more(b).into_element(),
                         Sheet::Post(i) => social::post_menu(b, i).into_element(),
-                        Sheet::Areas => areas::page(b).into_element(),
+                        Sheet::Index(page) => index::page(b, page).into_element(),
                         Sheet::Section(i) => b.sections.options(b, i).into_element(),
                         Sheet::Channels(directory) => channels::page(b, directory).into_element(),
                         Sheet::MineCard(rail, index) => b.mine_actions(rail, index).into_element(),
@@ -1172,7 +1215,12 @@ pub(crate) fn page(shell: Shell) -> View {
                         }
                         Sheet::Account => account::page(shell, Some(b), true, close).into_element(),
                     };
-                    if b.page_open() && !matches!(sheet, Sheet::Account | Sheet::AccountFor(_)) {
+                    if matches!(sheet, Sheet::Index(_)) {
+                        index::surface(index_opaque)
+                    } else if b.page_open()
+                        && !rail_page()
+                        && !matches!(sheet, Sheet::Account | Sheet::AccountFor(_))
+                    {
                         crate::kit::transition::page(ctx).bg(tokens::BG)
                     } else {
                         view()
@@ -1231,6 +1279,9 @@ impl Browser {
     }
 
     fn adjacent(&self, room: std::num::NonZeroU64, forward: bool) -> Option<usize> {
+        if self.live_following.playing(room) {
+            return self.live_following.adjacent(room, forward);
+        }
         self.rows.with(|rows| {
             let current = rows
                 .items
@@ -1247,6 +1298,9 @@ impl Browser {
 
     fn change_room(self, room: std::num::NonZeroU64, forward: bool) {
         if let Some(index) = self.adjacent(room, forward) {
+            if self.live_following.playing(room) {
+                return self.live_following.open(self, index);
+            }
             self.anchor.replace(index);
             self.scroll_to_card(index, 0.5, 0.);
             self.show(index);
@@ -1297,6 +1351,7 @@ impl Browser {
         self.request.cancel();
         self.anime.cancel();
         self.continue_watching.cancel();
+        self.live_following.cancel();
         self.restore.cancel();
     }
 
@@ -1358,6 +1413,9 @@ impl Browser {
             self.cloud_history.load_status(self);
         }
         match route {
+            Browse::Live(..) if self.shell.family == UiFamily::Phone => {
+                self.live_following.load(self, refresh)
+            }
             Browse::Home(Home::Recommended) => self.continue_watching.load(self, refresh),
             Browse::Home(Home::Anime) => self.anime.load(self, refresh),
             Browse::Creator(query) if query.mine => {
@@ -2226,7 +2284,8 @@ impl Browser {
         matches!(
             self.sheet.get(),
             Some(
-                Sheet::Downloads
+                Sheet::Index(_)
+                    | Sheet::Downloads
                     | Sheet::Settings
                     | Sheet::Account
                     | Sheet::AccountFor(_)
@@ -3315,7 +3374,10 @@ impl Browser {
             },
         )
         .test_id("videos")
-        .scrollable(move || !self.covered() && (header == GridHeader::Anime || !skeleton.get()))
+        .scrollable(move || {
+            !self.covered()
+                && (matches!(header, GridHeader::Anime | GridHeader::Live) || !skeleton.get())
+        })
         .content_padding_y(padding)
         .on_viewable_items_change(move |v: &ViewableItems| {
             // List visibility follows layout. A successful response by
@@ -3377,7 +3439,9 @@ impl Browser {
         let popular = move || {
             self.shell.family == UiFamily::Phone && self.route.get() == Browse::Home(Home::Popular)
         };
-        let items = if popular() {
+        let items = if header == GridHeader::Live {
+            items.header(self.live_following.header(self))
+        } else if popular() {
             items.header(when(
                 move || self.count.get() > 0 || skeleton.get(),
                 move || self.popular_entries(),
@@ -3458,11 +3522,18 @@ impl Browser {
                     .map(crate::kit::transition::skeleton_pulse(ctx))
             })
         });
+        let has_header = matches!(
+            header,
+            GridHeader::Anime | GridHeader::ContinueWatching | GridHeader::Live
+        );
         let empty = when(
             move || self.count.get() == 0 && !skeleton.get(),
             move || {
                 view()
-                    .when(header == GridHeader::Anime, |v| v.h(px(180.)))
+                    .when(
+                        matches!(header, GridHeader::Anime | GridHeader::Live),
+                        |v| v.h(px(180.)),
+                    )
                     .when(header == GridHeader::ContinueWatching, |v| {
                         v.h(move || {
                             px(if self.continue_watching.has_items() {
@@ -3472,10 +3543,7 @@ impl Browser {
                             })
                         })
                     })
-                    .when(
-                        !matches!(header, GridHeader::Anime | GridHeader::ContinueWatching),
-                        |v| v.absolute().inset_0(),
-                    )
+                    .when(!has_header, |v| v.absolute().inset_0())
                     .bg(tokens::BG)
                     .child(when(popular, move || {
                         view()
@@ -3694,7 +3762,6 @@ impl Browser {
             },
         );
         let viewport_h = signal(0.0_f32);
-        let has_header = matches!(header, GridHeader::Anime | GridHeader::ContinueWatching);
         view()
             .relative()
             .flex_1()
@@ -3728,6 +3795,7 @@ fn featured_placeholder(mut layout: Geometry, ctx: UiContext) -> Option<TileMetr
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum GridHeader {
     None,
+    Live,
     Related,
     Anime,
     ContinueWatching,

@@ -758,8 +758,13 @@ impl Player {
         let next_epoch = shell.watched_epoch.get_untracked().wrapping_add(1);
         shell.watched_epoch.set(next_epoch);
         self.watched.epoch.replace(next_epoch);
-        spawn(async move {
-            match client.write(watched::clear_all).await {
+        let player = self.watched.load.owner;
+        spawn_in(shell.owner, async move {
+            let result = client.write(watched::clear_all).await;
+            if !player.is_live() || shell.watched_epoch.get_untracked() != next_epoch {
+                return;
+            }
+            match result {
                 Ok(()) => self.message("已清除已看区间"),
                 Err(_) => self.message("清除已看区间失败，请重试"),
             }

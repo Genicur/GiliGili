@@ -273,7 +273,8 @@ pub(super) struct Header {
     request: Task,
     modal: Signal<Option<modals::DynamicModal>>,
     topic_busy: Signal<bool>,
-    card_busy: Signal<Option<DynamicId>>,
+    card_busy: Signal<HashSet<DynamicId>>,
+    generation: Stored<u64>,
 }
 
 impl Header {
@@ -284,7 +285,8 @@ impl Header {
             request: Task::new(),
             modal: signal_with(None, SignalEquals::Never),
             topic_busy: signal(false),
-            card_busy: signal(None),
+            card_busy: signal(HashSet::new()),
+            generation: stored(0),
         }
     }
 
@@ -294,7 +296,9 @@ impl Header {
         self.data.set(None);
         self.modal.set(None);
         self.topic_busy.set(false);
-        self.card_busy.set(None);
+        self.card_busy.update(HashSet::clear);
+        self.generation
+            .replace(self.generation.get().wrapping_add(1));
     }
 
     pub(super) fn open_modal(self, b: Browser, modal: modals::DynamicModal) {
@@ -348,21 +352,23 @@ impl Header {
         self.topic_busy.set(true);
         let client = b.shell.client.get();
         let epoch = b.shell.identity_epoch.get_untracked();
-        spawn(async move {
+        let generation = self.generation.get();
+        spawn_in(self.request.owner, async move {
             let result = client
                 .write(move |app| social::topic_action(app, id, action))
                 .await;
-            if self.topic_busy.try_get().is_none()
-                || b.shell.identity_epoch.try_get() != Some(epoch)
+            if self.generation.get() != generation
+                || b.shell.identity_epoch.get_untracked() != epoch
             {
                 return;
             }
             self.topic_busy.set(false);
+            if self.id.get() != Some(id) {
+                return;
+            }
             match result {
                 Ok(()) => {
-                    if self.id.get() == Some(id)
-                        && let Some(prev) = self.data.get_untracked()
-                    {
+                    if let Some(prev) = self.data.get_untracked() {
                         let mut next = (*prev).clone();
                         match action {
                             TopicAction::Like(liked) if next.liked != liked => {
@@ -489,42 +495,66 @@ impl Header {
         }))
     }
 
+    fn write_post<T: Send + 'static>(
+        self,
+        b: Browser,
+        id: DynamicId,
+        write: impl FnOnce(&app_core::Application) -> Result<T, RequestError> + Send + 'static,
+        apply: impl FnOnce(T) + 'static,
+    ) {
+        if self
+            .card_busy
+            .with_untracked(|pending| pending.contains(&id))
+        {
+            return;
+        }
+        self.card_busy.update(|pending| {
+            pending.insert(id);
+        });
+        let client = b.shell.client.get();
+        let epoch = b.shell.identity_epoch.get_untracked();
+        let generation = self.generation.get();
+        let route = b.route.get_untracked();
+        spawn_in(self.request.owner, async move {
+            let result = client.write(write).await;
+            if self.generation.get() != generation {
+                return;
+            }
+            self.card_busy.update(|pending| {
+                pending.remove(&id);
+            });
+            if b.shell.identity_epoch.get_untracked() != epoch || b.route.get_untracked() != route {
+                return;
+            }
+            match result {
+                Ok(value) => apply(value),
+                Err(error) => b.notify(modals::dynamic_error(&error)),
+            }
+        });
+    }
+
     pub(super) fn like_post(self, b: Browser, id: DynamicId, liked: bool) {
         if !b.shell.secure_storage {
             b.notify("登录主账号后可点赞动态");
             return;
         }
-        if self.card_busy.get_untracked() == Some(id) {
-            return;
-        }
-        self.card_busy.set(Some(id));
-        let client = b.shell.client.get();
-        let epoch = b.shell.identity_epoch.get_untracked();
-        spawn(async move {
-            let result = client
-                .write(move |app| social::action(app, id, DynamicAction::Like(liked)))
-                .await;
-            if self.card_busy.try_get().is_none() || b.shell.identity_epoch.try_get() != Some(epoch)
-            {
-                return;
-            }
-            self.card_busy.set(None);
-            match result {
-                Ok(()) => {
-                    update_row_post(b, id, |post| {
-                        if post.stats.liked != liked {
-                            post.stats.liked = liked;
-                            post.stats.likes = if liked {
-                                post.stats.likes.saturating_add(1)
-                            } else {
-                                post.stats.likes.saturating_sub(1)
-                            };
-                        }
-                    });
-                }
-                Err(error) => b.notify(modals::dynamic_error(&error)),
-            }
-        });
+        self.write_post(
+            b,
+            id,
+            move |app| social::action(app, id, DynamicAction::Like(liked)),
+            move |()| {
+                update_row_post(b, id, |post| {
+                    if post.stats.liked != liked {
+                        post.stats.liked = liked;
+                        post.stats.likes = if liked {
+                            post.stats.likes.saturating_add(1)
+                        } else {
+                            post.stats.likes.saturating_sub(1)
+                        };
+                    }
+                })
+            },
+        );
     }
 
     pub(super) fn set_post_access(
@@ -533,65 +563,37 @@ impl Header {
         id: DynamicId,
         access: app_core::dynamics::Access,
     ) {
-        if self.card_busy.get_untracked() == Some(id) {
-            return;
-        }
-        self.card_busy.set(Some(id));
-        let client = b.shell.client.get();
-        let epoch = b.shell.identity_epoch.get_untracked();
-        spawn(async move {
-            let result = client
-                .write(move |app| social::action(app, id, DynamicAction::Access(access)))
-                .await;
-            if self.card_busy.try_get().is_none() || b.shell.identity_epoch.try_get() != Some(epoch)
-            {
-                return;
-            }
-            self.card_busy.set(None);
-            match result {
-                Ok(()) => {
-                    let private = access == app_core::dynamics::Access::Private;
-                    update_row_post(b, id, |post| post.private = private);
-                    b.notify(if private {
-                        "已设为仅自己可见"
-                    } else {
-                        "已设为所有人可见"
-                    });
-                }
-                Err(error) => b.notify(modals::dynamic_error(&error)),
-            }
-        });
+        self.write_post(
+            b,
+            id,
+            move |app| social::action(app, id, DynamicAction::Access(access)),
+            move |()| {
+                let private = access == app_core::dynamics::Access::Private;
+                update_row_post(b, id, |post| post.private = private);
+                b.notify(if private {
+                    "已设为仅自己可见"
+                } else {
+                    "已设为所有人可见"
+                });
+            },
+        );
     }
 
     pub(super) fn pin_post(self, b: Browser, id: DynamicId, pinned: bool) {
-        if self.card_busy.get_untracked() == Some(id) {
-            return;
-        }
-        self.card_busy.set(Some(id));
-        let client = b.shell.client.get();
-        let epoch = b.shell.identity_epoch.get_untracked();
-        spawn(async move {
-            let result = client
-                .write(move |app| social::action(app, id, DynamicAction::Pin(pinned)))
-                .await;
-            if self.card_busy.try_get().is_none() || b.shell.identity_epoch.try_get() != Some(epoch)
-            {
-                return;
-            }
-            self.card_busy.set(None);
-            match result {
-                Ok(()) => {
-                    update_row_post(b, id, |post| post.pinned = pinned);
-                    b.notify(if pinned {
-                        "已置顶动态"
-                    } else {
-                        "已取消置顶"
-                    });
-                    b.fetch(Load::Refresh);
-                }
-                Err(error) => b.notify(modals::dynamic_error(&error)),
-            }
-        });
+        self.write_post(
+            b,
+            id,
+            move |app| social::action(app, id, DynamicAction::Pin(pinned)),
+            move |()| {
+                update_row_post(b, id, |post| post.pinned = pinned);
+                b.notify(if pinned {
+                    "已置顶动态"
+                } else {
+                    "已取消置顶"
+                });
+                b.fetch(Load::Refresh);
+            },
+        );
     }
 
     pub(super) fn toggle_reservation(
@@ -604,34 +606,20 @@ impl Header {
             b.notify("登录主账号后可预约直播");
             return;
         }
-        if self.card_busy.get_untracked() == Some(post_id) {
-            return;
-        }
         let res_id = reservation.id;
-        self.card_busy.set(Some(post_id));
-        let client = b.shell.client.get();
-        let epoch = b.shell.identity_epoch.get_untracked();
-        spawn(async move {
-            let result = client
-                .write(move |app| social::toggle_reservation(app, post_id, &reservation))
-                .await;
-            if self.card_busy.try_get().is_none() || b.shell.identity_epoch.try_get() != Some(epoch)
-            {
-                return;
-            }
-            self.card_busy.set(None);
-            match result {
-                Ok(update) => {
-                    update_row_reservation(b, res_id, &update);
-                    b.notify("已更新直播预约状态");
-                }
-                Err(error) => b.notify(modals::dynamic_error(&error)),
-            }
-        });
+        self.write_post(
+            b,
+            post_id,
+            move |app| social::toggle_reservation(app, post_id, &reservation),
+            move |update| {
+                update_row_reservation(b, res_id, &update);
+                b.notify("已更新直播预约状态");
+            },
+        );
     }
 
     pub(super) fn is_card_busy(self, id: DynamicId) -> bool {
-        self.card_busy.get() == Some(id)
+        self.card_busy.with(|pending| pending.contains(&id))
     }
 
     pub(super) fn load(self, shell: Shell, query: &Query, refresh: bool) {
@@ -1266,7 +1254,9 @@ pub(super) fn post_menu(b: Browser, index: usize) -> View {
             Entry::ExportImage => {
                 close();
                 if let Some(raw) = snapshot.post.clone() {
-                    modals::export_long_image(b.shell, raw, move |msg| b.notify(msg));
+                    modals::export_long_image(b.shell, b.social.request.owner, raw, move |msg| {
+                        b.notify(msg)
+                    });
                 }
             }
             Entry::Edit => {

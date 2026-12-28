@@ -113,8 +113,6 @@ fn tablet_workspace_handles_rail_hybrid_input_and_live_ime() -> Result<(), Strin
     ui.press("id:rail-settings")?;
     ui.wait_for("id:settings-cat-1")?;
     ui.press("id:settings-cat-4")?;
-    ui.wait_for("id:settings-keys")?;
-    ui.press("id:settings-keys")?;
     ui.wait_for("id:settings-shortcuts")?;
     ui.press("id:settings-shortcuts")?;
     ui.wait_for("id:keys-help")?;

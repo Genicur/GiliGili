@@ -185,9 +185,32 @@ pub fn open_upload(ui: &mut Headless, url: &str) -> Result<i64, &'static str> {
 }
 
 #[allow(dead_code)]
-pub fn toggle_fullscreen(ui: &mut Headless) -> Result<(), String> {
-    ui.press("id:player-stage")?;
-    ui.press("id:player-stage")
+pub fn check_double_tap_playback(ui: &mut Headless, fraction: f32) -> Result<(), String> {
+    let size = stage_size(ui)?;
+    let at = point(size.width * fraction, size.height * 0.5);
+    ui.clear_commands();
+    let playing = ui.screen().id("id:player-pause").is_ok();
+    ui.press_at("id:player-stage", at)?;
+    if playing {
+        assert!(ui.screen().id("id:player-bottom-bar").is_err());
+    }
+    ui.press_at("id:player-stage", at)?;
+    let actions = ui
+        .screen()
+        .commands()
+        .iter()
+        .filter_map(|(_, cmd)| match cmd {
+            nsh_core::Command::Native { name, .. }
+                if matches!(name.as_ref(), "toggle" | "seek") =>
+            {
+                Some(name.as_ref())
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(actions, ["toggle"]);
+    assert_eq!(stage_size(ui)?, size);
+    Ok(())
 }
 
 #[allow(dead_code)]
@@ -206,8 +229,7 @@ pub fn open_cdn(ui: &mut Headless) -> Result<(), String> {
     ui.press("id:rail-settings")?;
     ui.wait_for("id:settings-cat-4")?;
     ui.press("id:settings-cat-4")?;
-    ui.press("id:settings-data")?;
-    ui.press("id:settings-cdn")?;
-    ui.wait_for("id:cdn-settings")?;
+    ui.press("id:settings-diagnostics")?;
+    ui.wait_for("id:settings-cdn-start")?;
     Ok(())
 }

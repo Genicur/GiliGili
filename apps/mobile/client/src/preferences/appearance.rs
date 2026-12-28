@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use ui_model::design::theme::wallpaper;
+
 mod assets;
 pub use assets::{EDGE, FONT_LIMIT, Import, Local, Picture};
 pub use ui_model::design::theme::{AccentChoice, AppearanceMode, DarkTheme, LightTheme};
@@ -67,39 +69,27 @@ impl Source {
 pub struct Backdrop {
     pub blur: u8,
     pub mask: u8,
-    pub surface: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub surface: Option<u8>,
     pub chrome: u8,
 }
 
 impl Default for Backdrop {
     fn default() -> Self {
         Self {
-            blur: 8,
-            mask: 75,
-            surface: 85,
-            chrome: 90,
+            blur: wallpaper::DEFAULT_BLUR,
+            mask: wallpaper::DEFAULT_MASK,
+            surface: None,
+            chrome: wallpaper::DEFAULT_CHROME_OPACITY,
         }
     }
 }
 
 impl Backdrop {
-    pub const BLUR: [u8; 6] = [0, 4, 8, 12, 16, 24];
-    pub const MASK: [u8; 7] = [65, 70, 75, 80, 85, 90, 95];
-    pub const OPACITY: [u8; 7] = [70, 75, 80, 85, 90, 95, 100];
-
     fn normalize(&mut self) {
-        let defaults = Self::default();
-        if !Self::BLUR.contains(&self.blur) {
-            self.blur = defaults.blur;
-        }
-        if !Self::MASK.contains(&self.mask) {
-            self.mask = defaults.mask;
-        }
-        if !Self::OPACITY.contains(&self.surface) {
-            self.surface = defaults.surface;
-        }
-        if !Self::OPACITY.contains(&self.chrome) {
-            self.chrome = defaults.chrome;
-        }
+        self.blur = self.blur.min(*wallpaper::BLUR.end());
+        self.mask = self.mask.min(*wallpaper::MASK.end());
+        self.surface = self.surface.map(|v| v.min(*wallpaper::OPACITY.end()));
+        self.chrome = self.chrome.min(*wallpaper::OPACITY.end());
     }
 }

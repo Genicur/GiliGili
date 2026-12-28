@@ -11,9 +11,7 @@ impl Category {
             Self::Danmaku => Page::Danmaku,
             Self::Subtitles => Page::Subtitles,
             Self::Content => Page::Content,
-            Self::Privacy => Page::General,
-            Self::Keys => Page::Shortcuts,
-            Self::Data => Page::NetworkData,
+            Self::System => Page::General,
             Self::Detail(detail) => detail.parent().page(),
         }
     }
@@ -28,9 +26,7 @@ impl From<Page> for Category {
             Page::Danmaku => Self::Danmaku,
             Page::Subtitles => Self::Subtitles,
             Page::Content => Self::Content,
-            Page::General => Self::Privacy,
-            Page::Shortcuts => Self::Keys,
-            Page::NetworkData => Self::Data,
+            Page::General | Page::Shortcuts | Page::NetworkData => Self::System,
         }
     }
 }
@@ -50,9 +46,6 @@ fn tab_id(page: Page) -> &'static str {
         Page::Playback => "settings-cat-0",
         Page::Danmaku => "settings-cat-2",
         Page::Subtitles => "settings-cat-3",
-        Page::General => "settings-general",
-        Page::Shortcuts => "settings-keys",
-        Page::NetworkData => "settings-data",
         _ => id(page.category()),
     }
 }
@@ -73,16 +66,10 @@ impl Editor {
             self.origin.replace(None);
         }
         let page = cat.page();
-        match page.category() {
-            Section::Viewing => {
-                self.viewing.replace(page);
-            }
-            Section::System => {
-                self.system.replace(page);
-            }
-            _ => {}
+        if page.category() == Section::Viewing {
+            self.viewing.replace(page);
         }
-        if cat != Category::Detail(Detail::Backup) {
+        if cat != Category::Detail(Detail::WebDav) {
             self.backup.clear();
         }
         self.category.set(cat);
@@ -102,11 +89,7 @@ impl Editor {
     }
 
     fn open_section(self, section: Section) {
-        let last = match section {
-            Section::System => self.system.get(),
-            _ => self.viewing.get(),
-        };
-        self.select(section.target(last).into());
+        self.select(section.target(self.viewing.get()).into());
     }
 
     fn sections(self) -> impl Iterator<Item = Section> {
@@ -143,8 +126,8 @@ impl Editor {
     }
 
     pub(super) fn section_tabs(self, section: Section) -> &'static [Page] {
-        if section == Section::System && !self.shell.supports_shortcuts() {
-            &[Page::General, Page::NetworkData]
+        if section == Section::System {
+            &[]
         } else {
             section.tabs()
         }

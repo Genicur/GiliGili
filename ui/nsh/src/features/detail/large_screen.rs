@@ -70,8 +70,9 @@ impl Details {
     }
 
     pub(super) fn toggle_theater(self) {
-        self.player
-            .toggle_theater(self.theater_available_untracked());
+        self.player.set_theater(
+            self.player.is_fullscreen_untracked() || !self.player.is_theater_untracked(),
+        );
         self.focus.set(Focus::Player);
     }
 
@@ -571,7 +572,7 @@ impl Details {
                     },
                 ))
                 .child(when(
-                    move || self.theater_available(),
+                    move || self.can_toggle_theater(),
                     move || {
                         dynamic(move || {
                             let active = self.player.is_theater();
@@ -967,7 +968,17 @@ impl Details {
                     .text_size(px(scale.meta))
                     .number_of_lines(1)
             }));
-        focus_chrome(row, ctx, focused, highlighted, tokens::radius::SM)
+        let reaction = matches!(
+            item,
+            Focus::Action(Button::Like | Button::Coin | Button::Favorite)
+        );
+        focus_chrome(
+            row,
+            ctx,
+            focused,
+            move || !reaction && highlighted(),
+            tokens::radius::SM,
+        )
     }
 
     fn main_conversation(self, byline: View) -> View {

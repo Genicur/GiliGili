@@ -84,6 +84,47 @@ fn focus_chrome_inner(target: View, background: Reactive<AdaptiveColor>) -> View
         .active(|s| s.opacity(0.76))
 }
 
+pub fn compact_target(
+    target: View,
+    content: View,
+    ctx: Memo<impl ControlContext>,
+    focused: impl Fn() -> bool + Copy + 'static,
+) -> View {
+    target
+        .group()
+        .items_center()
+        .justify_center()
+        .px(px(2.))
+        .active(|s| s.opacity(0.76))
+        .child(
+            content
+                .max_w_full()
+                .items_center()
+                .justify_center()
+                .pointer_events(PointerEvents::None)
+                .rounded(px(tokens::radius::SM))
+                .bg(move || {
+                    if shows_focus(ctx.get(), focused()) {
+                        tokens::FOCUS_SURFACE.rgba()
+                    } else {
+                        tokens::transparent()
+                    }
+                })
+                .group_hover(|s| s.bg(tokens::HOVER).opacity(0.85)),
+        )
+}
+
+pub fn tab_indicator() -> View {
+    view()
+        .absolute()
+        .bottom_0()
+        .w(px(28.))
+        .h(px(2.))
+        .rounded(px(1.))
+        .bg(tokens::ACCENT)
+        .pointer_events(PointerEvents::None)
+}
+
 /// Apply focus ring + gentle neutral surface lift to media cards (video, live, social tiles).
 pub fn focus_card_chrome(
     target: View,

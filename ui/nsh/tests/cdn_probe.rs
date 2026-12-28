@@ -36,15 +36,14 @@ fn cancelled_probe_cannot_replace_the_next_result() -> Result<(), String> {
     assert!((1..=4).contains(&measured));
     assert!(rows.iter().all(|v| !v.contains("://") && !v.contains('?')));
     key(&mut ui, "back")?;
-    ui.press("id:settings-cdn")?;
+    ui.press("id:settings-diagnostics")?;
     assert!(ui.screen().id("id:cdn-report").is_err());
     key(&mut ui, "back")?;
-    ui.press("id:settings-general")?;
+    ui.press("id:settings-account")?;
     ui.press("id:settings-remember")?;
-    ui.press("id:setting-choice-1")?;
     ui.wait_for("text:已保存")?;
-    ui.press("id:settings-data")?;
-    ui.press("id:settings-cdn")?;
+    ui.press("id:settings-cat-4")?;
+    ui.press("id:settings-diagnostics")?;
     ui.wait_for("id:settings-cdn-video >> text:未设置")?;
     Ok(())
 }

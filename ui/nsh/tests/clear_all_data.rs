@@ -106,9 +106,6 @@ fn clear_all_data_requires_confirmation_invokes_host_hook_and_schedules_reset() 
 
     ui.wait_for("id:settings-cat-4")?;
     ui.press("id:settings-cat-4")?;
-    ui.press("id:settings-data")?;
-    ui.press("id:settings-backup")?;
-    ui.wait_for("id:backup-settings")?;
     ui.wait_for("id:settings-reset")?;
     ui.wait_for("id:settings-clear-all-data")?;
 

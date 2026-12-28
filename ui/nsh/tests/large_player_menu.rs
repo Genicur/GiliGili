@@ -12,8 +12,9 @@ fn tablet_menus_adjust_multiple_times_without_leaking_controls_or_exiting_fullsc
     let (_root, mut ui) = guest_with_device(false, false, true, false, Some(800))?;
     let id = open_upload(&mut ui, "https://www.bilibili.com/video/BV1et411b73Z?p=2")?;
     ui.native_event("id:native-player","status",json!({"id":id,"phase":"ready","playing":false,"firstFrame":true,"foreground":true,"durationMs":650000,"positionMs":12000}))?;
-    toggle_fullscreen(&mut ui)?;
+    ui.press("id:player-fullscreen")?;
     ui.wait_for("id:player-rate")?;
+    check_double_tap_playback(&mut ui, 0.7)?;
     ui.press("id:player-drawer-danmaku")?;
     ui.wait_for("id:detail-timeline")?;
     key(&mut ui, "back")?;

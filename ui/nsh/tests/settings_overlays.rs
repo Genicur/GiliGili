@@ -9,9 +9,7 @@ fn settings_overlays_replace_cleanly_and_dismiss_visible_surface_on_back() -> Re
     ui.wait_for("id:settings-cat-4")?;
 
     ui.press("id:settings-cat-4")?;
-    ui.press("id:settings-data")?;
-    ui.press("id:settings-network")?;
-    ui.wait_for("id:network-settings")?;
+    ui.wait_for("id:settings-proxy")?;
     ui.press("id:settings-proxy")?;
     ui.wait_for("id:choice-panel")?;
     ui.press("id:setting-choice-2")?;
@@ -20,13 +18,13 @@ fn settings_overlays_replace_cleanly_and_dismiss_visible_surface_on_back() -> Re
     key(&mut ui, "back")?;
     assert!(ui.screen().id("id:settings-proxy-input").is_err());
     assert!(ui.screen().id("id:choice-panel").is_err());
-    ui.wait_for("id:network-settings")?;
+    ui.wait_for("id:settings-proxy")?;
 
     ui.press("id:settings-search")?;
     ui.wait_for("id:settings-query")?;
     key(&mut ui, "back")?;
     assert!(ui.screen().id("id:settings-query").is_err());
-    ui.wait_for("id:network-settings")?;
+    ui.wait_for("id:settings-proxy")?;
 
     ui.press("id:settings-content")?;
     ui.press("id:settings-blacklist")?;
@@ -58,7 +56,6 @@ fn settings_overlays_replace_cleanly_and_dismiss_visible_surface_on_back() -> Re
     ui.wait_for("id:settings-comment-rules")?;
 
     ui.press("id:settings-cat-4")?;
-    ui.press("id:settings-keys")?;
     ui.wait_for("id:settings-shortcuts")?;
     ui.press("id:settings-shortcuts")?;
     ui.wait_for("id:keys-help")?;

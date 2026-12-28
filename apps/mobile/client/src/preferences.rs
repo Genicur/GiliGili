@@ -20,9 +20,8 @@ use app_core::{
 };
 use media_core::{
     playback::{
-        Buffer, DEFAULT_RATES, EnhancementPreset, EnhancementTier, HardwareDecode, HoldRate,
-        PlayerOptions, ProgressStyle, SubtitlePolicy, SuperResolution, Volume, normalize_rates,
-        parse_rates,
+        Buffer, EnhancementPreset, EnhancementTier, HardwareDecode, HoldRate, PlayerOptions,
+        ProgressStyle, SubtitlePolicy, SuperResolution, Volume, normalize_rates,
     },
     playlist::EndBehavior,
 };
@@ -32,33 +31,33 @@ use serde_json::{Map, Value};
 const VERSION: u64 = 1;
 pub const BUFFER_MIB: [u16; 6] = [8, 16, 32, 64, 96, 128];
 pub const BUFFER_SECONDS: [u16; 11] = [3, 5, 8, 10, 12, 16, 20, 30, 45, 60, 90];
+#[cfg(not(any(target_os = "ios", target_os = "tvos")))]
+pub const SKIP_SECONDS: [u16; 3] = [5, 10, 15];
+#[cfg(not(any(target_os = "ios", target_os = "tvos")))]
+pub const HOLD_RATES: [u16; 3] = [150, 200, 300];
+#[cfg(any(target_os = "ios", target_os = "tvos"))]
 pub const SKIP_SECONDS: [u16; 4] = [5, 10, 15, 30];
+#[cfg(any(target_os = "ios", target_os = "tvos"))]
 pub const HOLD_RATES: [u16; 4] = [150, 200, 250, 300];
-pub const MOBILE_SPEED_PRESETS: [u16; 7] = [50, 75, 100, 125, 150, 200, 300];
+pub const RATE_PRESETS: [u16; 8] = [50, 75, 100, 125, 150, 200, 250, 300];
+const MOBILE_SPEED_PRESETS: [u16; 7] = [50, 75, 100, 125, 150, 200, 300];
+
+pub fn default_rates(tv: bool) -> &'static [u16] {
+    if tv {
+        &RATE_PRESETS
+    } else {
+        &MOBILE_SPEED_PRESETS
+    }
+}
+
+pub fn rate_number(rate: u16) -> String {
+    (f64::from(rate) / 100.).to_string()
+}
 
 pub fn format_rate(rate: u16) -> String {
-    if rate.is_multiple_of(100) {
-        format!("{}×", rate / 100)
-    } else if rate.is_multiple_of(10) {
-        format!("{}.{}×", rate / 100, (rate % 100) / 10)
-    } else {
-        format!("{}.{:02}×", rate / 100, rate % 100)
-    }
+    format!("{}×", rate_number(rate))
 }
 
-pub fn mobile_rates(rates: &[u16], active: u16) -> Vec<u16> {
-    let mut list = if rates == DEFAULT_RATES {
-        MOBILE_SPEED_PRESETS.to_vec()
-    } else {
-        rates.to_vec()
-    };
-    if active > 0 && !list.contains(&active) {
-        list.push(active);
-        list.sort_unstable();
-        list.dedup();
-    }
-    list
-}
 pub const CAPTION_SCALES: [u16; 4] = [80, 100, 120, 140];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -215,6 +214,21 @@ impl LayoutPrefs {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Network {
+    pub proxy: app_core::network::ProxyMode,
+}
+
+impl Network {
+    pub(crate) fn requests(&self) -> app_core::NetworkPrefs {
+        app_core::NetworkPrefs {
+            proxy: self.proxy.clone(),
+            ..Default::default()
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
@@ -228,7 +242,7 @@ pub struct Preferences {
     pub dynamics: app_core::dynamics::Filters,
     pub feed: FeedPrefs,
     pub navigation: navigation::Navigation,
-    pub network: app_core::NetworkPrefs,
+    pub network: Network,
     pub appearance: appearance::Appearance,
     pub visuals: appearance::Local,
     pub card_density: CardDensity,
@@ -256,7 +270,7 @@ pub struct Preferences {
     pub caption_scale: u16,
     pub fullscreen_caption_scale: Option<u16>,
     pub caption_style: subtitles::CaptionStyle,
-    pub rates: Vec<u16>,
+    pub rates: Option<Vec<u16>>,
     pub rate_percent: u16,
     pub hold_rate: HoldRate,
     pub quality: VideoQualityPreference,
@@ -292,10 +306,7 @@ impl Default for Preferences {
             dynamics: Default::default(),
             feed: FeedPrefs::default(),
             navigation: navigation::Navigation::default(),
-            network: app_core::NetworkPrefs {
-                cache_max_bytes: crate::maintenance::DEFAULT_CACHE_LIMIT,
-                ..Default::default()
-            },
+            network: Network::default(),
             appearance: Default::default(),
             visuals: Default::default(),
             card_density: CardDensity::default(),
@@ -323,7 +334,7 @@ impl Default for Preferences {
             caption_scale: 100,
             fullscreen_caption_scale: None,
             caption_style: Default::default(),
-            rates: player.rates,
+            rates: None,
             rate_percent: player.video.rate,
             hold_rate: player.hold_rate,
             quality: VideoQualityPreference::Automatic,
@@ -461,9 +472,18 @@ impl Preferences {
         }
     }
 
-    pub fn set_rates(&mut self, value: &str) -> Result<(), &'static str> {
-        self.rates = parse_rates(value)?;
-        Ok(())
+    pub fn playback_rates(&self, tv: bool, active: u16) -> Vec<u16> {
+        let mut rates = self
+            .rates
+            .as_deref()
+            .unwrap_or_else(|| default_rates(tv))
+            .to_vec();
+        if active > 0
+            && let Err(index) = rates.binary_search(&active)
+        {
+            rates.insert(index, active);
+        }
+        rates
     }
 
     pub fn caption_scales(&self) -> subtitles::Scales {
@@ -506,18 +526,6 @@ impl Preferences {
                 buffer.seconds = default.seconds;
             }
         }
-        self.network.retry_count = self
-            .network
-            .retry_count
-            .min(app_core::NetworkPrefs::MAX_RETRY_COUNT);
-        self.network.retry_delay_ms = self
-            .network
-            .retry_delay_ms
-            .min(app_core::NetworkPrefs::MAX_RETRY_DELAY_MS);
-        self.network.cache_max_bytes = self
-            .network
-            .cache_max_bytes
-            .min(app_core::NetworkPrefs::MAX_CACHE_BYTES);
         self.appearance.normalize(self.visuals);
         self.navigation.normalize();
         self.comments.normalize();
@@ -529,18 +537,21 @@ impl Preferences {
         {
             self.audio_quality = Self::default().audio_quality;
         }
-        normalize_rates(&mut self.rates);
-        if self.rates.len() < 2 {
-            self.rates = DEFAULT_RATES.to_vec();
+        if let Some(rates) = &mut self.rates {
+            normalize_rates(rates);
+            if rates.len() < 2 {
+                self.rates = None;
+            }
         }
-        if !self.rates.contains(&self.rate_percent) {
+        let rates = self.rates.as_deref().unwrap_or(&RATE_PRESETS);
+        if !rates.contains(&self.rate_percent) {
             self.rate_percent = Self::default().rate_percent;
         }
         if let HoldRate::Fixed(rate) = self.hold_rate {
             if rate <= 100 {
                 self.hold_rate = HoldRate::Fixed(200);
             } else if !HOLD_RATES.contains(&rate)
-                && !self.rates.contains(&rate)
+                && !rates.contains(&rate)
                 && !matches!(rate, 200 | 400)
             {
                 self.hold_rate = Self::default().hold_rate;
@@ -571,24 +582,7 @@ impl Preferences {
             dynamics: field(&map, "dynamics", default.dynamics),
             feed: field(&map, "feed", default.feed),
             navigation: field(&map, "navigation", default.navigation),
-            network: match map.get("network").and_then(Value::as_object) {
-                None => default.network,
-                Some(network) => app_core::NetworkPrefs {
-                    proxy: field(network, "proxy", default.network.proxy),
-                    http2: field(network, "http2", default.network.http2),
-                    retry_delay_ms: field(
-                        network,
-                        "retry_delay_ms",
-                        default.network.retry_delay_ms,
-                    ),
-                    retry_count: field(network, "retry_count", default.network.retry_count),
-                    cache_max_bytes: field(
-                        network,
-                        "cache_max_bytes",
-                        default.network.cache_max_bytes,
-                    ),
-                },
-            },
+            network: field(&map, "network", default.network),
             appearance: field(&map, "appearance", default.appearance),
             visuals: field(&map, "visuals", default.visuals),
             card_density: field(&map, "card_density", default.card_density),
@@ -959,21 +953,21 @@ mod tests {
     }
 
     #[test]
-    fn rate_editor_rejects_unsupported_input_and_keeps_normal_speed() {
+    fn custom_rates_round_trip_and_reset_to_device_defaults() {
         let mut prefs = Preferences::default();
-        for text in ["4.01", "0.24", "NaN", "1.0", "1.5,broken"] {
-            assert!(prefs.set_rates(text).is_err());
-            assert_eq!(prefs.rates, DEFAULT_RATES);
-        }
-        prefs.set_rates("4×， 1.35、0.25,1.35x").unwrap();
+        assert_eq!(prefs.playback_rates(false, 100), MOBILE_SPEED_PRESETS);
+        assert_eq!(prefs.playback_rates(true, 100), RATE_PRESETS);
+        prefs.rates = Some(RATE_PRESETS.to_vec());
+        assert_eq!(prefs.playback_rates(false, 100), RATE_PRESETS);
+        prefs.rates = Some(vec![400, 135, 25, 135]);
         prefs.rate_percent = 135;
         prefs.hold_rate = HoldRate::Fixed(400);
         let mut saved = Preferences::decode(prefs.encode(Value::Null).unwrap()).unwrap();
-        assert_eq!(saved.rates, [25, 100, 135, 400]);
+        assert_eq!(saved.rates, Some(vec![25, 100, 135, 400]));
         assert_eq!(saved.rate_percent, 135);
-        saved.set_rates("").unwrap();
+        saved.rates = None;
         let reset = saved.normalized();
-        assert_eq!(reset.rates, DEFAULT_RATES);
+        assert_eq!(reset.rates, None);
         assert_eq!(reset.rate_percent, 100);
         assert_eq!(reset.hold_rate, HoldRate::Fixed(400));
     }
@@ -1002,9 +996,9 @@ mod tests {
         assert_eq!(format_rate(200), "2×");
         assert_eq!(format_rate(250), "2.5×");
         assert_eq!(format_rate(300), "3×");
-        assert_eq!(mobile_rates(DEFAULT_RATES, 100), MOBILE_SPEED_PRESETS);
+
         assert_eq!(
-            mobile_rates(DEFAULT_RATES, 250),
+            Preferences::default().playback_rates(false, 250),
             vec![50, 75, 100, 125, 150, 200, 250, 300]
         );
     }
@@ -1143,23 +1137,22 @@ mod tests {
     }
 
     #[test]
-    fn network_decode_keeps_the_mobile_limit_and_valid_overrides() {
-        let legacy = Preferences::decode(json!({"network":{"http2":false, "retry_count":99, "retry_delay_ms":9000,"proxy":"ftp://host"}})).unwrap();
-        assert_eq!(legacy.network.cache_max_bytes, 64 << 20);
+    fn legacy_network_keeps_only_the_proxy() {
+        let old = json!({"network":{"http2":false, "retry_count":0, "retry_delay_ms":9000, "cache_max_bytes":0,"proxy":"direct"}});
+        let prefs = Preferences::decode(old.clone()).unwrap();
         assert_eq!(
-            legacy.network.retry_count,
-            app_core::NetworkPrefs::MAX_RETRY_COUNT
+            prefs.network.requests(),
+            app_core::NetworkPrefs {
+                proxy: app_core::network::ProxyMode::Direct,
+                ..Default::default()
+            }
         );
         assert_eq!(
-            legacy.network.retry_delay_ms,
-            app_core::NetworkPrefs::MAX_RETRY_DELAY_MS
+            prefs.encode(old).unwrap()["network"],
+            json!({"proxy":"direct"})
         );
-        assert_eq!(legacy.network.proxy, app_core::network::ProxyMode::System);
-        assert!(!legacy.network.http2);
-        assert_eq!(
-            Preferences::decode(legacy.encode(Value::Null).unwrap()).unwrap(),
-            legacy
-        );
+        let invalid = Preferences::decode(json!({"network":{"proxy":"ftp://host"}})).unwrap();
+        assert_eq!(invalid.network, Network::default());
     }
 
     #[test]
@@ -1170,6 +1163,7 @@ mod tests {
                 detail: Some(390),
                 fullscreen: Some(422),
             },
+            rates: Some(vec![100, 175]),
             rate_percent: 175,
             end_behavior: Some(EndBehavior::RepeatList),
             caption_position: CaptionPosition::Raised,
@@ -1182,7 +1176,7 @@ mod tests {
                 side_margin: 8,
                 bottom_margin: 2,
             },
-            skip_seconds: 30,
+            skip_seconds: 15,
             opening: Policy::SkipOnce,
             ending: Policy::ShowOnly,
             quality: VideoQualityPreference::Fixed(VideoQuality::P1080),

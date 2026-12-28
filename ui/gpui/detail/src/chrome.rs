@@ -389,8 +389,6 @@ impl DetailView {
         let progress = &controls.progress;
         let width = controls.width;
         let fullscreen = controls.fullscreen;
-        let idle = Status::default();
-        let status = active.unwrap_or(&idle);
         let (icon, label) = match active.map(|status| &status.phase) {
             Some(Phase::Loading | Phase::Playing | Phase::Buffering) => ("pause", "暂停"),
             Some(Phase::Ended) => ("play", "重播"),
@@ -450,11 +448,7 @@ impl DetailView {
                     }
                 })
             })
-            .child(
-                div()
-                    .px(CONTENT_INSET)
-                    .child(self.timeline(status, progress, window, cx)),
-            )
+            .child(div().px(CONTENT_INSET).child(self.timeline(progress, window, cx)))
             .child(
                 player::control_row()
                     .h(rem(vod::CONTROL_SIZE))

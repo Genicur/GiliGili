@@ -86,7 +86,7 @@ pub(super) fn hint(field: TextField) -> &'static str {
     }
 }
 
-pub(super) fn source_label(prefs: &FeedPrefs) -> &'static str {
+fn source_label(prefs: &FeedPrefs) -> &'static str {
     FeedPrefs::SOURCES
         .into_iter()
         .find(|(s, _)| *s == prefs.source)
@@ -158,7 +158,7 @@ impl Panel {
         true
     }
 
-    pub(super) fn show(self, focus: usize) {
+    fn show(self, focus: usize) {
         self.standalone.replace(None);
         self.step.replace(Step::Main);
         self.creators.with(Vec::clear);

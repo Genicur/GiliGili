@@ -23,7 +23,32 @@ fn tablet_previews_custom_danmaku_and_separate_caption_sizes() -> Result<(), Str
         .caption_scales();
     assert_eq!(saved.current(false), 100);
     assert_eq!(saved.current(true), 120);
+    assert!(ui.screen().id("id:settings-caption-weight").is_err());
+    ui.press("id:settings-typography")?;
+    ui.wait_for("id:settings-caption-weight")?;
+    ui.press("id:settings-typography")?;
+    ui.press("id:settings-search")?;
+    ui.type_text("id:settings-query", "字幕字重")?;
+    ui.press("id:find-settings-caption-weight")?;
+    ui.wait_for("id:settings-caption-weight")?;
     ui.press("id:settings-cat-2")?;
+    assert!(ui.screen().id("id:settings-dm-duration").is_err());
+    assert!(ui.screen().id("id:settings-dm-convert").is_err());
+    ui.press("id:settings-danmaku-motion")?;
+    ui.wait_for("id:settings-dm-duration")?;
+    ui.wait_for("id:settings-dm-convert >> text:顶/底类弹幕转滚动")?;
+    key(&mut ui, "back")?;
+    ui.press("id:settings-search")?;
+    ui.type_text("id:settings-query", "固定转滚动")?;
+    ui.press("id:find-settings-dm-convert")?;
+    ui.wait_for("id:motion-settings")?;
+    ui.press("id:settings-dm-convert")?;
+    ui.wait_until(
+        "convert fixed comments",
+        std::time::Duration::from_secs(4),
+        |_| Preferences::load().is_ok_and(|prefs| Control::Convert.selected(&prefs.danmaku) == 1),
+    )?;
+    key(&mut ui, "back")?;
     ui.press("id:settings-danmaku-style")?;
     ui.wait_for("id:danmaku-preview")?;
     ui.press("id:settings-dm-font-weight")?;

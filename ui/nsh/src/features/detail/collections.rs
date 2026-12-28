@@ -68,6 +68,7 @@ impl Details {
     }
 
     pub(super) fn collection_style(self) -> impl IntoElement {
+        let owner = Owner::current();
         dynamic(move || {
             let plain = self.nav.plain_collection.get();
             crate::kit::controls::sized_icon_button(
@@ -84,8 +85,13 @@ impl Details {
                 move || {
                     self.nav.plain_collection.set(!plain);
                     if let Some(index) = self.active_row(Tab::Collection) {
-                        spawn(async move {
+                        spawn_in(owner, async move {
                             next_frame().await;
+                            if self.tab.get_untracked() != Tab::Collection
+                                || self.nav.plain_collection.get_untracked() == plain
+                            {
+                                return;
+                            }
                             self.panel.scroll_to_index(
                                 index as u32,
                                 Percentage(0.5),
