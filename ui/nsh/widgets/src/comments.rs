@@ -584,14 +584,13 @@ impl Card {
                                 right: px(2.),
                             })
                             .on_press(on(kind))
-                            .child(icon(
-                                glyph,
-                                if phone { 15.5 } else { 14.5 },
-                                move || tint.rgba(),
-                            ))
-                            .child((!caption.is_empty()).then(|| {
-                                label(caption, if phone { 12.5 } else { 12. }, tint)
-                            }));
+                            .child(icon(glyph, if phone { 15.5 } else { 14.5 }, move || {
+                                tint.rgba()
+                            }))
+                            .child(
+                                (!caption.is_empty())
+                                    .then(|| label(caption, if phone { 12.5 } else { 12. }, tint)),
+                            );
                         focus::focus_chrome(
                             button,
                             ctx,
@@ -609,13 +608,11 @@ impl Card {
                             .child(label("UP 主点赞", 11., MUTED))
                     }))
                     .child(view().flex_1().min_w_0())
-                    .child(
-                        (!self.meta.is_empty()).then(|| {
-                            label(self.meta, if phone { 12. } else { 11.5 }, MUTED)
-                                .flex_none()
-                                .number_of_lines(1)
-                        }),
-                    );
+                    .child((!self.meta.is_empty()).then(|| {
+                        label(self.meta, if phone { 12. } else { 11.5 }, MUTED)
+                            .flex_none()
+                            .number_of_lines(1)
+                    }));
                 content = content.child(ops);
             }
             if phone && self.author_liked {
@@ -690,8 +687,7 @@ impl Card {
                             .child(view().flex_row().items_center().child(thread_entry)),
                     );
                 } else {
-                    content =
-                        content.child(view().flex_row().items_center().child(thread_entry));
+                    content = content.child(view().flex_row().items_center().child(thread_entry));
                 }
             }
             let item = view()

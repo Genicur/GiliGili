@@ -68,25 +68,21 @@ impl Details {
             .border_b(move || px(1. / pixel_ratio().max(1.)))
             .border_color(tokens::BORDER)
             .child(
-                view()
-                    .flex_1()
-                    .min_w(px(TABS_WIDTH))
-                    .items_start()
-                    .child(
-                        kit::SegmentedControl::new()
-                            .role(AccessibilityRole::Tab)
-                            .view(
-                                ctx,
-                                items,
-                                move || usize::from(self.tab.get() == Tab::Comments),
-                                move |i| self.focus.get() == Focus::Tab(i),
-                                || true,
-                                move |i| {
-                                    self.shell.note_touch_input();
-                                    self.select_tab(i);
-                                },
-                            ),
-                    ),
+                view().flex_1().min_w(px(TABS_WIDTH)).items_start().child(
+                    kit::SegmentedControl::new()
+                        .role(AccessibilityRole::Tab)
+                        .view(
+                            ctx,
+                            items,
+                            move || usize::from(self.tab.get() == Tab::Comments),
+                            move |i| self.focus.get() == Focus::Tab(i),
+                            || true,
+                            move |i| {
+                                self.shell.note_touch_input();
+                                self.select_tab(i);
+                            },
+                        ),
+                ),
             )
             .child(self.tab_comment_tools())
             .child(when(

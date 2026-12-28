@@ -3039,10 +3039,7 @@ impl Browser {
         }
         if matches!(
             next,
-            Focus::Related(_)
-            | Focus::Anime(_)
-            | Focus::LiveFollowing(_)
-            | Focus::Continue(_)
+            Focus::Related(_) | Focus::Anime(_) | Focus::LiveFollowing(_) | Focus::Continue(_)
         ) {
             self.list.scroll_to_offset(px(0.), false);
         }
@@ -3460,8 +3457,10 @@ impl Browser {
         .test_id("videos")
         .scrollable(move || {
             !self.covered()
-                && (matches!(header, GridHeader::Anime | GridHeader::Film | GridHeader::Live)
-                    || !skeleton.get())
+                && (matches!(
+                    header,
+                    GridHeader::Anime | GridHeader::Film | GridHeader::Live
+                ) || !skeleton.get())
         })
         .content_padding_y(padding)
         .on_viewable_items_change(move |v: &ViewableItems| {
@@ -3550,9 +3549,15 @@ impl Browser {
                 }),
             )
         } else if header == GridHeader::Anime {
-            items.header(self.anime.header(self, app_core::pgc_browse::BrowseKind::Anime))
+            items.header(
+                self.anime
+                    .header(self, app_core::pgc_browse::BrowseKind::Anime),
+            )
         } else if header == GridHeader::Film {
-            items.header(self.anime.header(self, app_core::pgc_browse::BrowseKind::Film))
+            items.header(
+                self.anime
+                    .header(self, app_core::pgc_browse::BrowseKind::Film),
+            )
         } else if header == GridHeader::ContinueWatching {
             items.header(self.continue_watching.header(self))
         } else if header == GridHeader::Related {
@@ -3618,7 +3623,10 @@ impl Browser {
             move || {
                 view()
                     .when(
-                        matches!(header, GridHeader::Anime | GridHeader::Film | GridHeader::Live),
+                        matches!(
+                            header,
+                            GridHeader::Anime | GridHeader::Film | GridHeader::Live
+                        ),
                         |v| v.h(px(180.)),
                     )
                     .when(header == GridHeader::ContinueWatching, |v| {

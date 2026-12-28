@@ -290,14 +290,7 @@ mod tests {
         assert_eq!(first.y, 0.);
 
         let mut incremental = Planner::new(Viewport { height: 100., ..STAGE }).unwrap();
-        assert!(incremental.seed(
-            0,
-            1000,
-            1000 + first.duration_ms,
-            120.,
-            first.left,
-            first.velocity,
-        ));
+        assert!(incremental.seed(0, 1000, 1000 + first.duration_ms, 120., first.left, first.velocity,));
         let second = incremental.place(1200, Mode::Scroll, 120., false).unwrap();
         assert_eq!(second.y, 50.);
 

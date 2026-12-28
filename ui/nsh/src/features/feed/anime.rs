@@ -314,7 +314,9 @@ impl Featured {
                             text("精选推荐")
                                 .text_color(tokens::INK)
                                 .font_weight(FontWeight::MEDIUM)
-                                .text_size(move || px(TypeScale::for_distance(ctx.get().distance).section))
+                                .text_size(move || {
+                                    px(TypeScale::for_distance(ctx.get().distance).section)
+                                })
                                 .number_of_lines(1),
                         )
                         .child(view().flex_1())

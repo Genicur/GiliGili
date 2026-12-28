@@ -1,6 +1,6 @@
 mod common;
-use common::*;
 use app_core::updates::UpdateChannel;
+use common::*;
 use mobile_client::preferences::Preferences;
 use std::time::Duration;
 
@@ -34,12 +34,16 @@ fn about_and_updates_section_persists_channel_auto_check_and_adapts_for_tv() -> 
     ui.press("id:settings-update-channel")?;
     ui.wait_for("text:预览版")?;
     ui.press("text:预览版")?;
-    ui.wait_until("channel switched to preview", Duration::from_secs(3), |_| {
-        Preferences::load().is_ok_and(|prefs| prefs.update_channel == UpdateChannel::Preview)
-    })?;
-    ui.wait_until("channel switch triggers check", Duration::from_secs(3), |screen| {
-        !screen.texts().contains(&"尚未检查更新")
-    })?;
+    ui.wait_until(
+        "channel switched to preview",
+        Duration::from_secs(3),
+        |_| Preferences::load().is_ok_and(|prefs| prefs.update_channel == UpdateChannel::Preview),
+    )?;
+    ui.wait_until(
+        "channel switch triggers check",
+        Duration::from_secs(3),
+        |screen| !screen.texts().contains(&"尚未检查更新"),
+    )?;
 
     ui.press("id:settings-search")?;
     ui.type_text("id:settings-query", "更新通道")?;

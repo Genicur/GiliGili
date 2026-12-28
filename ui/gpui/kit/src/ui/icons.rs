@@ -351,20 +351,15 @@ pub struct RotatingChevron {
     size: Pixels,
 }
 
-pub fn rotating_chevron(
-    id: impl Into<ElementId>,
-    open: bool,
-    size: Pixels,
-) -> RotatingChevron {
+pub fn rotating_chevron(id: impl Into<ElementId>, open: bool, size: Pixels) -> RotatingChevron {
     RotatingChevron { id: id.into(), open, size }
 }
 
 impl RenderOnce for RotatingChevron {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let open = self.open;
-        let state = window.use_keyed_state((self.id.clone(), "icon-chevron"), cx, |_, _| {
-            ChevronTransition::new(open)
-        });
+        let state = window
+            .use_keyed_state((self.id.clone(), "icon-chevron"), cx, |_, _| ChevronTransition::new(open));
         let reduce = cx.reduce_motion();
         let transition = state.update(cx, |state, _| state.advance(open, reduce));
         let base = Icon::new(IconName::ChevronDown).size(self.size);
@@ -376,9 +371,7 @@ impl RenderOnce for RotatingChevron {
             (self.id, format!("icon-chevron-{}", transition.generation)),
             Animation::new(Duration::from_millis(ui_core::motion::CHEVRON_TURN_MS)),
             move |icon, t| {
-                icon.rotate(radians(
-                    ui_core::motion::chevron_degrees(from, open, t).to_radians(),
-                ))
+                icon.rotate(radians(ui_core::motion::chevron_degrees(from, open, t).to_radians()))
             },
         )
         .into_any_element()
@@ -455,11 +448,21 @@ pub struct AnimatedIcon {
 }
 
 pub fn pulse_on_change(id: impl Into<ElementId>, key: u64, icon: Icon) -> AnimatedIcon {
-    AnimatedIcon { id: id.into(), key, rule: MotionRule::PulseOnChange, icon }
+    AnimatedIcon {
+        id: id.into(),
+        key,
+        rule: MotionRule::PulseOnChange,
+        icon,
+    }
 }
 
 pub fn confirm_pop(id: impl Into<ElementId>, confirmed: bool, icon: Icon) -> AnimatedIcon {
-    AnimatedIcon { id: id.into(), key: u64::from(confirmed), rule: MotionRule::ConfirmOnTrue, icon }
+    AnimatedIcon {
+        id: id.into(),
+        key: u64::from(confirmed),
+        rule: MotionRule::ConfirmOnTrue,
+        icon,
+    }
 }
 
 pub fn toggle_motion(
@@ -480,9 +483,8 @@ impl RenderOnce for AnimatedIcon {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let key = self.key;
         let rule = self.rule;
-        let state = window.use_keyed_state((self.id.clone(), "icon-motion"), cx, |_, _| {
-            IconTransition::new(key)
-        });
+        let state = window
+            .use_keyed_state((self.id.clone(), "icon-motion"), cx, |_, _| IconTransition::new(key));
         let reduce = cx.reduce_motion();
         let transition = state.update(cx, |state, _| state.advance(key, rule, reduce));
         if reduce || transition.generation == 0 || transition.effect == IconEffect::None {
@@ -617,12 +619,21 @@ mod tests {
 
         let mut chevron = ChevronTransition::new(false);
         assert_eq!(chevron.advance(false, false).generation, 0);
-        assert_eq!(chevron.advance(true, false), ChevronTransition { from: false, open: true, generation: 1 });
-        assert_eq!(chevron.advance(false, true), ChevronTransition { from: true, open: false, generation: 0 });
+        assert_eq!(
+            chevron.advance(true, false),
+            ChevronTransition { from: false, open: true, generation: 1 }
+        );
+        assert_eq!(
+            chevron.advance(false, true),
+            ChevronTransition { from: true, open: false, generation: 0 }
+        );
 
         let mut confirm = IconTransition::new(0);
         assert_eq!(confirm.advance(0, MotionRule::ConfirmOnTrue, false).generation, 0);
-        assert_eq!(confirm.advance(1, MotionRule::ConfirmOnTrue, false).effect, IconEffect::ConfirmPop);
+        assert_eq!(
+            confirm.advance(1, MotionRule::ConfirmOnTrue, false).effect,
+            IconEffect::ConfirmPop
+        );
         assert_eq!(confirm.advance(0, MotionRule::ConfirmOnTrue, false).effect, IconEffect::None);
 
         let mut mute = IconTransition::new(0);
@@ -646,18 +657,19 @@ mod tests {
                         "test-mute",
                         self.muted,
                         true,
-                        Icon::new(if self.muted { IconName::VolumeX } else { IconName::Volume2 }),
+                        Icon::new(if self.muted {
+                            IconName::VolumeX
+                        } else {
+                            IconName::Volume2
+                        }),
                     ))
             }
         }
 
         let mut app = TestAppContext::build(TestDispatcher::new(0), None);
         app.update(gpui_kit::init);
-        let (view, cx) = app.add_window_view(|_, _| Fixture {
-            open: false,
-            confirmed: false,
-            muted: false,
-        });
+        let (view, cx) =
+            app.add_window_view(|_, _| Fixture { open: false, confirmed: false, muted: false });
         let draw = |cx: &mut gpui_kit::VisualTestContext| {
             cx.update(|window, cx| {
                 window.draw(cx).clear(cx);

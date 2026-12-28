@@ -157,7 +157,9 @@ impl Chat {
                         timer(Duration::from_millis(250)).await;
                         let latest_shields = self.interactions.shields_version.get_untracked();
                         if latest_shields != applied_shields {
-                            stream.set_shields(self.interactions.shields.get_untracked().to_shields());
+                            stream.set_shields(
+                                self.interactions.shields.get_untracked().to_shields(),
+                            );
                             applied_shields = latest_shields;
                         }
                     }
@@ -272,8 +274,10 @@ impl Chat {
     pub fn latest_danmaku_seq(self) -> u64 {
         let epoch = self.connect_epoch.get();
         self.rows.with(|rows| {
-            rows.last()
-                .map_or_else(|| u64::from(epoch) << 24, |row| Self::danmaku_seq(epoch, row.key))
+            rows.last().map_or_else(
+                || u64::from(epoch) << 24,
+                |row| Self::danmaku_seq(epoch, row.key),
+            )
         })
     }
 

@@ -60,20 +60,20 @@ pub struct RecentAnime {
     pub resume: FollowResume,
 }
 
-pub fn recent_follows(app: &Application, kind: BrowseKind) -> Result<Vec<RecentAnime>, RequestError> {
+pub fn recent_follows(
+    app: &Application,
+    kind: BrowseKind,
+) -> Result<Vec<RecentAnime>, RequestError> {
     let Some(identity) = VideoIdentity::selected(app)? else {
         return Ok(vec![]);
     };
     let context = ReadContext::current();
     let directory = app.season_directory();
     let account = identity.account();
-    let Some(mut library) = FollowLibrary::load(
-        directory,
-        kind,
-        &account,
-        FollowFilter::Watching,
-        || context.cancelled(),
-    )?
+    let Some(mut library) =
+        FollowLibrary::load(directory, kind, &account, FollowFilter::Watching, || {
+            context.cancelled()
+        })?
     else {
         return Ok(vec![]);
     };

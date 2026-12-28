@@ -1350,33 +1350,30 @@ impl CommentsView {
             .when_some(row.author.level.filter(|_| self.prefs.show_level), |bar, level| {
                 bar.child(ui::badge(palette, format!("LV{level}"), None, false))
             })
-            .when_some(
-                row.author.medal.as_ref().filter(|_| !in_sidebar),
-                |bar, medal| {
-                    bar.child(
-                        div()
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .min_h(rem(18.))
-                            .px(rem(5.))
-                            .rounded(rem(4.))
-                            .border_1()
-                            .border_color(palette.panel_border().opacity(0.75))
-                            .bg(palette.surface_fill())
-                            .text_size(rem(11.))
-                            .line_height(rem(16.))
-                            .child(div().text_color(muted).child(medal.name.clone()))
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(rgb(palette.ink))
-                                    .child(medal.level.to_string()),
-                            ),
-                    )
-                },
-            )
+            .when_some(row.author.medal.as_ref().filter(|_| !in_sidebar), |bar, medal| {
+                bar.child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .min_h(rem(18.))
+                        .px(rem(5.))
+                        .rounded(rem(4.))
+                        .border_1()
+                        .border_color(palette.panel_border().opacity(0.75))
+                        .bg(palette.surface_fill())
+                        .text_size(rem(11.))
+                        .line_height(rem(16.))
+                        .child(div().text_color(muted).child(medal.name.clone()))
+                        .child(
+                            div()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(palette.ink))
+                                .child(medal.level.to_string()),
+                        ),
+                )
+            })
             .when(self.prefs.show_vip && row.author.vip, |bar| {
                 bar.child(ui::caption(palette).flex_none().text_xs().child("大会员"))
             })

@@ -861,9 +861,7 @@ impl Setting {
                 ],
                 |p, v| p.update_channel = v,
             ),
-            Self::AutoCheckUpdates => toggle(p.auto_check_updates, |p, b| {
-                p.auto_check_updates = b
-            }),
+            Self::AutoCheckUpdates => toggle(p.auto_check_updates, |p, b| p.auto_check_updates = b),
             Self::Remember => toggle(p.history_mode == HistoryMode::Remember, |p, remember| {
                 p.history_mode = HistoryMode::from(remember);
             }),

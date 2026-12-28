@@ -1,9 +1,5 @@
 use gpui_kit::{
-    App, Context, Div, Pixels, Window,
-    component::ActiveTheme,
-    div,
-    prelude::*,
-    px, relative, rgb,
+    App, Context, Div, Pixels, Window, component::ActiveTheme, div, prelude::*, px, relative, rgb,
 };
 
 use ui_core::preferences::media::PlayerSidebarWidth;

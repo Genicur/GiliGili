@@ -411,10 +411,7 @@ fn small_number(value: &Value) -> Option<u32> {
 fn fan_medal(value: &Value) -> Option<FanMedal> {
     let name = text(&value["medal_name"])?.trim();
     let level = small_number(&value["level"]).filter(|&level| level > 0)?;
-    (!name.is_empty()).then(|| FanMedal {
-        name: name.chars().take(16).collect(),
-        level,
-    })
+    (!name.is_empty()).then(|| FanMedal { name: name.chars().take(16).collect(), level })
 }
 
 pub(super) fn field_id(value: &Value, number_field: &str, string_field: &str) -> Option<NonZeroU64> {

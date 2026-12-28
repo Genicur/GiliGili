@@ -503,7 +503,9 @@ impl Discussion {
         .flatten()
         .map(str::to_owned)
         .collect();
-        if self.shell.tv && let Some(level) = row.author.level {
+        if self.shell.tv
+            && let Some(level) = row.author.level
+        {
             card.badges.push(format!("Lv{level}"));
             card.level = None;
         }
@@ -533,23 +535,20 @@ impl Discussion {
                 } else {
                     13.
                 };
-                card.previews = Some(
-                    view()
-                        .w_full()
-                        .gap(px(4.))
-                        .children(row.previews.iter().take(2).map(|preview| {
-                            let is_owner = owner.is_some() && preview.author_id == owner;
-                            self.links
-                                .reply_preview_row(
-                                    &preview.author,
-                                    is_owner,
-                                    &preview.message,
-                                    &preview.emotes,
-                                    preview_font,
-                                )
-                                .number_of_lines(2)
-                        })),
-                );
+                card.previews = Some(view().w_full().gap(px(4.)).children(
+                    row.previews.iter().take(2).map(|preview| {
+                        let is_owner = owner.is_some() && preview.author_id == owner;
+                        self.links
+                            .reply_preview_row(
+                                &preview.author,
+                                is_owner,
+                                &preview.message,
+                                &preview.emotes,
+                                preview_font,
+                            )
+                            .number_of_lines(2)
+                    }),
+                ));
             }
         }
         card

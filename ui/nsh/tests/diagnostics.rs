@@ -41,7 +41,11 @@ fn system_shows_one_list_and_diagnostics_copy_environment_only() -> Result<(), S
     ui.wait_for("id:diagnostic-settings")?;
     ui.wait_for("id:settings-cdn-start")?;
     ui.wait_for("id:settings-copy-info-icon")?;
-    assert!(ui.screen().id("id:settings-copy-info >> text:复制").is_err());
+    assert!(
+        ui.screen()
+            .id("id:settings-copy-info >> text:复制")
+            .is_err()
+    );
     ui.press("id:settings-copy-info")?;
     ui.wait_for("id:settings-copy-info >> text:已复制")?;
     ui.wait_until(

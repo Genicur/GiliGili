@@ -124,11 +124,8 @@ impl FollowingRail {
     fn accept_rooms(&mut self, rooms: Vec<LiveRoomCard>) {
         let previous = std::mem::take(&mut self.rooms);
         let mut seen = HashSet::new();
-        self.rooms.extend(
-            rooms
-                .into_iter()
-                .filter(|room| room.live && seen.insert(room.room)),
-        );
+        self.rooms
+            .extend(rooms.into_iter().filter(|room| room.live && seen.insert(room.room)));
         self.covers.get_mut().retain_shown(self.rooms.iter().map(|room| {
             previous
                 .iter()
@@ -731,7 +728,13 @@ impl MainView {
         let offset = -rail.offset().x;
         let arrows = [
             ("live-following-prev", "向左翻页", IconName::ChevronLeft, 1., offset > px(0.5)),
-            ("live-following-next", "向右翻页", IconName::ChevronRight, -1., overflow - offset > px(0.5)),
+            (
+                "live-following-next",
+                "向右翻页",
+                IconName::ChevronRight,
+                -1.,
+                overflow - offset > px(0.5),
+            ),
         ]
         .into_iter()
         .filter(|(_, _, _, _, available)| *available)
@@ -779,37 +782,38 @@ impl MainView {
                 let card_room = room.clone();
                 let prepared = prepared.clone();
                 let view = view.clone();
-                let cover = div()
-                    .id(("live-following-cover", room_id.get()))
-                    .w_full()
-                    .h(layout.cover_height)
-                    .when(room.live, |el| {
-                        Self::live_card_hover(el, page, Some(Scope::Hot), room, size, cx)
-                    })
-                    .child(ui::deferred_content(move |_, window, cx| {
-                        let url = room_cover(&card_room);
-                        let tile = match prepared.get() {
-                            Some(batch) => batch.render(index, url, cx),
-                            None => CoverTile {
-                                image: style.fallback(url),
-                                visual: CoverVisual::EMPTY,
-                            },
-                        };
-                        let tile = view
-                            .read_with(cx, |view, cx| {
-                                view.live_card_cover(&card_room, tile, size, window, cx)
-                            })
-                            .unwrap_or_else(|_| CoverTile {
-                                image: style.fallback(url),
-                                visual: CoverVisual::EMPTY,
-                            });
-                        let visual = tile.visual;
-                        tile.image.children(card_room.online.map(|online| {
-                            div().absolute().opacity(visual.opacity).right_2().bottom_2().child(
-                                ui::badge(Palette::DARK, format!("{online} 人在线"), None, false),
-                            )
-                        }))
-                    }));
+                let cover =
+                    div()
+                        .id(("live-following-cover", room_id.get()))
+                        .w_full()
+                        .h(layout.cover_height)
+                        .when(room.live, |el| {
+                            Self::live_card_hover(el, page, Some(Scope::Hot), room, size, cx)
+                        })
+                        .child(ui::deferred_content(move |_, window, cx| {
+                            let url = room_cover(&card_room);
+                            let tile = match prepared.get() {
+                                Some(batch) => batch.render(index, url, cx),
+                                None => CoverTile {
+                                    image: style.fallback(url),
+                                    visual: CoverVisual::EMPTY,
+                                },
+                            };
+                            let tile = view
+                                .read_with(cx, |view, cx| {
+                                    view.live_card_cover(&card_room, tile, size, window, cx)
+                                })
+                                .unwrap_or_else(|_| CoverTile {
+                                    image: style.fallback(url),
+                                    visual: CoverVisual::EMPTY,
+                                });
+                            let visual = tile.visual;
+                            tile.image.children(card_room.online.map(|online| {
+                                div().absolute().opacity(visual.opacity).right_2().bottom_2().child(
+                                    ui::badge(Palette::DARK, format!("{online} 人在线"), None, false),
+                                )
+                            }))
+                        }));
                 let button = Button::new(format!("live-following-room-{room_id}"))
                     .ghost()
                     .p_0()
@@ -863,16 +867,15 @@ impl MainView {
             .gap(px(gap))
             .child(coordinate_row)
             .children(tiles);
-        let header = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("关注直播"))
-            .child(
-                section_more_link("live-following-all", "全部", palette, cx).on_click(
+        let header =
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("关注直播"))
+                .child(section_more_link("live-following-all", "全部", palette, cx).on_click(
                     Self::select_browse_tab(page, BrowseSubpage::Live(LiveTab::Following), cx),
-                ),
-            );
+                ));
         Some(
             div()
                 .flex()
@@ -883,12 +886,8 @@ impl MainView {
                 .border_color(palette.panel_border().opacity(0.65))
                 .child(header)
                 .child(
-                    horizontal_strip(
-                        div().id("live-following").group("live-following"),
-                        row,
-                        &rail,
-                    )
-                    .children(arrows),
+                    horizontal_strip(div().id("live-following").group("live-following"), row, &rail)
+                        .children(arrows),
                 ),
         )
     }

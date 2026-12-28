@@ -962,14 +962,12 @@ impl DetailView {
             })
             .aria_expanded(details_open)
             .child(if details_open { "收起" } else { "展开" })
-            .child(
-                self.shortcut_hints.icon(
-                    ui_core::shortcuts::Shortcut::VideoDetails,
-                    ui::icons::rotating_chevron("sidebar-details-chevron", details_open, px(12.)),
-                    12.,
-                    cx,
-                ),
-            )
+            .child(self.shortcut_hints.icon(
+                ui_core::shortcuts::Shortcut::VideoDetails,
+                ui::icons::rotating_chevron("sidebar-details-chevron", details_open, px(12.)),
+                12.,
+                cx,
+            ))
             .track_focus(&self.action_buttons(site, cx).details)
             .on_click(cx.listener(move |view, _, window, cx| {
                 view.toggle_video_details(PanelOrigin::new(site), window, cx);

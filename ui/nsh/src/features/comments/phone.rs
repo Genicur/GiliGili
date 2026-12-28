@@ -183,7 +183,8 @@ impl Discussion {
         let lines = if root == Some(id) { 0 } else { self.lines() };
         let folded = row.folded;
         let expanded = signal(self.is_expanded(id));
-        let (comment_text, has_large_emote) = self.comment_body(row, body, folded && expanded.get_untracked());
+        let (comment_text, has_large_emote) =
+            self.comment_body(row, body, folded && expanded.get_untracked());
         let line_height = ui_nsh_widgets::rich_text::line_height_for(body, has_large_emote);
         let text = if folded {
             let row_for_fold = row.clone();

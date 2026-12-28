@@ -25,7 +25,10 @@ impl Browser {
             if route.get() == Browse::Home(Home::Film) {
                 return GridHeader::Film;
             }
-            if matches!(route.get(), Browse::Live(mobile_client::live::Browse::Hot, _)) {
+            if matches!(
+                route.get(),
+                Browse::Live(mobile_client::live::Browse::Hot, _)
+            ) {
                 return GridHeader::Live;
             }
             self.revision.get();

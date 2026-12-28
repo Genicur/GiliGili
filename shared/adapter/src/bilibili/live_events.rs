@@ -758,14 +758,7 @@ mod tests {
                 name: "观众".into(),
             })
         );
-        assert_eq!(
-            msg.medal,
-            Some(DanmakuMedal {
-                name: "星光".into(),
-                level: 12,
-                lit: true,
-            })
-        );
+        assert_eq!(msg.medal, Some(DanmakuMedal { name: "星光".into(), level: 12, lit: true }));
         assert_eq!(msg.id.as_deref(), Some("hist-1"));
         assert_eq!(msg.emotes.len(), 1);
         assert_eq!(msg.emotes[0].0, "[赞]");

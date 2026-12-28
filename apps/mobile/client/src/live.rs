@@ -191,9 +191,9 @@ pub fn room_with_mode(
     let account = app.playback_account()?;
     loop {
         let requested = (!audio_only).then(|| policy.requested()).flatten();
-        let room = app
-            .streams()
-            .live_room_play(id, requested, audio_only, account.cookie.as_ref())?;
+        let room =
+            app.streams()
+                .live_room_play(id, requested, audio_only, account.cookie.as_ref())?;
         let playback = room
             .stream
             .map(|stream| Playback::from_stream(stream, codecs));

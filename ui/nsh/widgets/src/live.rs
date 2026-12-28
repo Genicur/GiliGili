@@ -138,7 +138,11 @@ pub fn anchor_bar(style: Style, h: Header, send: impl Fn(Action) + Copy + 'stati
             controls::sized_icon_button(
                 style,
                 icons::HEADSET,
-                if active { "恢复画面" } else { "仅听直播" },
+                if active {
+                    "恢复画面"
+                } else {
+                    "仅听直播"
+                },
                 34.,
                 || false,
                 move || active,
@@ -174,21 +178,20 @@ pub fn anchor_bar(style: Style, h: Header, send: impl Fn(Action) + Copy + 'stati
 
 fn room_info(style: Style, info: RoomInfo, send: impl Fn(Action) + Copy + 'static) -> View {
     let notice = info.notice.filter(|s| !s.trim().is_empty()).map(|s| {
-        view()
-            .gap(px(3.))
-            .child(caption("直播公告"))
-            .child(text(s).text_color(INK).text_size(px(13.)).line_height(px(19.)))
+        view().gap(px(3.)).child(caption("直播公告")).child(
+            text(s)
+                .text_color(INK)
+                .text_size(px(13.))
+                .line_height(px(19.)),
+        )
     });
     let bio = (!info.description.trim().is_empty()).then(|| {
-        view()
-            .gap(px(3.))
-            .child(caption("主播简介"))
-            .child(
-                text(info.description)
-                    .text_color(INK)
-                    .text_size(px(13.))
-                    .line_height(px(19.)),
-            )
+        view().gap(px(3.)).child(caption("主播简介")).child(
+            text(info.description)
+                .text_color(INK)
+                .text_size(px(13.))
+                .line_height(px(19.)),
+        )
     });
     let room = info.room.map(|id| {
         controls::button(

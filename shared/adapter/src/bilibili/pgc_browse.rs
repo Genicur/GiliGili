@@ -1,9 +1,8 @@
 use app_core::{
     list::HistoryPosition,
     pgc_browse::{
-        BrowseKind, CardPage, FilmCategory, FollowPage, FollowPosition, FollowedSeason,
-        IndexCategory, IndexField, IndexFilters, IndexGroup, IndexOption, PgcCard, PgcWatchPage,
-        SeasonDirectory,
+        BrowseKind, CardPage, FilmCategory, FollowPage, FollowPosition, FollowedSeason, IndexCategory,
+        IndexField, IndexFilters, IndexGroup, IndexOption, PgcCard, PgcWatchPage, SeasonDirectory,
     },
 };
 use std::{

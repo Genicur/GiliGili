@@ -190,9 +190,7 @@ pub fn paragraph<A: Clone + 'static>(
                 };
                 match link_icon {
                     Some(LinkIcon::Search) => {
-                        let span = text(label)
-                            .text_color(ACCENT)
-                            .on_press(trigger.clone());
+                        let span = text(label).text_color(ACCENT).on_press(trigger.clone());
                         text("")
                             .child(span)
                             .child(inline_icon(SEARCH, (font * 0.72).max(10.), 1.5, 1.))
@@ -205,9 +203,7 @@ pub fn paragraph<A: Clone + 'static>(
                             LinkIcon::Comment => COMMENT,
                             LinkIcon::Search => SEARCH,
                         };
-                        let span = text(label)
-                            .text_color(ACCENT)
-                            .on_press(trigger.clone());
+                        let span = text(label).text_color(ACCENT).on_press(trigger.clone());
                         text("")
                             .child(inline_icon(glyph, (font * 0.78).max(11.), 0., 2.))
                             .child(span)
@@ -243,60 +239,58 @@ pub fn expandable(
             })
         });
     let toggle = Rc::new(toggle);
-    view()
-        .min_w_0()
-        .child(body)
-        .child(when(more, move || {
-            let toggle = toggle.clone();
+    view().min_w_0().child(body).child(when(more, move || {
+        let toggle = toggle.clone();
+        view().flex_row().pt(px(2.)).child(
             view()
+                .test_id(&format!("comment-expand-{id}"))
+                .role(AccessibilityRole::Button)
+                .label(move || {
+                    if expanded.get() {
+                        "收起"
+                    } else {
+                        "展开全文"
+                    }
+                })
+                .accessibility_state(move || AccessibilityState {
+                    expanded: Some(expanded.get()),
+                    ..Default::default()
+                })
                 .flex_row()
-                .pt(px(2.))
-                .child(
+                .items_center()
+                .gap(px(2.))
+                .hit_slop(EdgeInsets {
+                    top: px(8.),
+                    bottom: px(8.),
+                    left: px(4.),
+                    right: px(12.),
+                })
+                .on_press(move || toggle())
+                .child(dynamic(move || {
+                    let is_expanded = expanded.get();
+                    let tint = if is_expanded { MUTED } else { ACCENT };
+                    let glyph = if is_expanded {
+                        CHEVRON_UP
+                    } else {
+                        CHEVRON_DOWN
+                    };
+                    let label_text = if is_expanded {
+                        "收起"
+                    } else {
+                        "展开全文"
+                    };
                     view()
-                        .test_id(&format!("comment-expand-{id}"))
-                        .role(AccessibilityRole::Button)
-                        .label(move || {
-                            if expanded.get() {
-                                "收起"
-                            } else {
-                                "展开全文"
-                            }
-                        })
-                        .accessibility_state(move || AccessibilityState {
-                            expanded: Some(expanded.get()),
-                            ..Default::default()
-                        })
                         .flex_row()
                         .items_center()
                         .gap(px(2.))
-                        .hit_slop(EdgeInsets {
-                            top: px(8.),
-                            bottom: px(8.),
-                            left: px(4.),
-                            right: px(12.),
-                        })
-                        .on_press(move || toggle())
-                        .child(dynamic(move || {
-                            let is_expanded = expanded.get();
-                            let tint = if is_expanded { MUTED } else { ACCENT };
-                            let glyph = if is_expanded {
-                                CHEVRON_UP
-                            } else {
-                                CHEVRON_DOWN
-                            };
-                            let label_text = if is_expanded { "收起" } else { "展开全文" };
-                            view()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(2.))
-                                .child(
-                                    text(label_text)
-                                        .text_size(px(13.))
-                                        .line_height(px(18.))
-                                        .text_color(tint),
-                                )
-                                .child(icon(glyph, 12., move || tint.rgba()))
-                        })),
-                )
-        }))
+                        .child(
+                            text(label_text)
+                                .text_size(px(13.))
+                                .line_height(px(18.))
+                                .text_color(tint),
+                        )
+                        .child(icon(glyph, 12., move || tint.rgba()))
+                })),
+        )
+    }))
 }

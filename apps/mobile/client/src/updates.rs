@@ -163,7 +163,9 @@ mod tests {
         assert!(
             path.file_name()
                 .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with(PACKAGE_PREFIX) && name.ends_with(PACKAGE_SUFFIX))
+                .is_some_and(
+                    |name| name.starts_with(PACKAGE_PREFIX) && name.ends_with(PACKAGE_SUFFIX)
+                )
         );
         drop(staged);
         assert!(!path.exists());

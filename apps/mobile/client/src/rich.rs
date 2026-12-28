@@ -197,7 +197,11 @@ impl Prose {
                 } else {
                     t.into()
                 }),
-                Fragment::Link { label, icon, action } => {
+                Fragment::Link {
+                    label,
+                    icon,
+                    action,
+                } => {
                     if let Some(act) = Action::from_inline(action).filter(allow)
                         && let Some(index) = result.choice(&label, act)
                     {

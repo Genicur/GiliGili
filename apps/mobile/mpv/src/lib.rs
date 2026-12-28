@@ -769,13 +769,26 @@ mod tests {
         live_request.live = true;
         let (live_output, live_gain) = live_request.output();
         let live_mpv = Mpv::with_initializer(|init| {
-            media_mpv::configure(&init, &live_output, &live_request.agent, true, true, live_gain)?;
+            media_mpv::configure(
+                &init,
+                &live_output,
+                &live_request.agent,
+                true,
+                true,
+                live_gain,
+            )?;
             init.set_option("vo", "null")?;
             init.set_option("ao", "null")?;
             init.set_option("hwdec", "no")
         })?;
-        assert_eq!(live_mpv.get_property::<i64>("options/demuxer-lavf-probesize")?, 262_144);
-        assert!((live_mpv.get_property::<f64>("options/demuxer-lavf-analyzeduration")? - 0.5).abs() < 1e-6);
+        assert_eq!(
+            live_mpv.get_property::<i64>("options/demuxer-lavf-probesize")?,
+            262_144
+        );
+        assert!(
+            (live_mpv.get_property::<f64>("options/demuxer-lavf-analyzeduration")? - 0.5).abs()
+                < 1e-6
+        );
         assert!((live_mpv.get_property::<f64>("options/cache-pause-wait")? - 0.2).abs() < 1e-6);
         assert!((live_mpv.get_property::<f64>("options/network-timeout")? - 4.0).abs() < 1e-6);
         Ok(())

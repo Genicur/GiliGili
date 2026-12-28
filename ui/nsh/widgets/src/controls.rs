@@ -291,12 +291,8 @@ pub fn switch_colors(
 
 pub fn loading_spinner(size: f32, color: impl Fn() -> Rgba + Copy + 'static) -> View {
     let turn = animated_value(0.0);
-    let spin = Animation::timing(
-        &turn,
-        360.0,
-        Timing::new(SPINNER_PERIOD_MS, Easing::Linear),
-    )
-    .looped(None);
+    let spin = Animation::timing(&turn, 360.0, Timing::new(SPINNER_PERIOD_MS, Easing::Linear))
+        .looped(None);
     let running = spin.clone();
     effect(move || {
         if reduce_motion() {

@@ -150,7 +150,10 @@ pub fn pop_icon(
         Animation::timing(
             &scale,
             1.0,
-            Timing::new(crate::tokens::motion::CONFIRM_POP_SETTLE_MS, Easing::EaseInOut),
+            Timing::new(
+                crate::tokens::motion::CONFIRM_POP_SETTLE_MS,
+                Easing::EaseInOut,
+            ),
         ),
     ]);
     effect(move || {
@@ -188,7 +191,10 @@ pub fn toggle_icon(
         Animation::timing(
             &scale,
             1.0,
-            Timing::new(crate::tokens::motion::TOGGLE_PULSE_SETTLE_MS, Easing::EaseInOut),
+            Timing::new(
+                crate::tokens::motion::TOGGLE_PULSE_SETTLE_MS,
+                Easing::EaseInOut,
+            ),
         ),
     ]);
     let step = crate::tokens::motion::REJECT_SHAKE_STEP_MS;

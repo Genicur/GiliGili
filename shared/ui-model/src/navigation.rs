@@ -177,8 +177,7 @@ pub enum LiveTab {
 }
 
 impl LiveTab {
-    pub const TABS: [(Self, &'static str); 2] =
-        [(Self::Hot, "推荐"), (Self::Area, "全部分区")];
+    pub const TABS: [(Self, &'static str); 2] = [(Self::Hot, "推荐"), (Self::Area, "全部分区")];
 
     pub fn tab_index(self) -> Option<usize> {
         Self::TABS.iter().position(|&(tab, _)| tab == self)
@@ -238,10 +237,7 @@ impl FilmTab {
     pub const DEFAULT_CATEGORY: FilmCategory = FilmCategory::Movie;
 
     pub fn tabs(category: FilmCategory) -> [(Self, &'static str); 2] {
-        [
-            (Self::Featured, "精选"),
-            (Self::Category(category), "全部影视"),
-        ]
+        [(Self::Featured, "精选"), (Self::Category(category), "全部影视")]
     }
 
     pub const CATEGORIES: [FilmCategory; 4] = [

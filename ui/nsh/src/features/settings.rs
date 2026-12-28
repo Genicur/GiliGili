@@ -1206,7 +1206,9 @@ impl Editor {
                     .gap(px(tokens::space::XS))
                     .child(
                         text(value)
-                            .text_size(move || px(TypeScale::for_distance(ctx.get().distance).label))
+                            .text_size(
+                                move || px(TypeScale::for_distance(ctx.get().distance).label),
+                            )
                             .text_color(tokens::MUTED)
                             .number_of_lines(1),
                     )

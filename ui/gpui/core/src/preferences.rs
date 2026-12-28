@@ -1127,9 +1127,12 @@ mod tests {
             assert_eq!(prefs.home_start, Some(HomeTab::Recommend));
             assert_eq!(prefs.dynamics_start, Some(FeedTab::All));
             assert_eq!(prefs.live_start, Some(LiveTab::Hot));
-        let mut legacy = NavigationPrefs { live_start: Some(LiveTab::Following), ..Default::default() };
-        legacy.normalize();
-        assert_eq!(legacy.live_start, Some(LiveTab::Hot));
+            let mut legacy = NavigationPrefs {
+                live_start: Some(LiveTab::Following),
+                ..Default::default()
+            };
+            legacy.normalize();
+            assert_eq!(legacy.live_start, Some(LiveTab::Hot));
             assert_eq!(prefs.anime_start, Some(PgcMode::Cards(PgcCardList::Recommendations)));
             assert_eq!(prefs.film_start, Some(FilmTab::Featured));
         }

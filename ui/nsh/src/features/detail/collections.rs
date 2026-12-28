@@ -224,11 +224,7 @@ impl Details {
                                         label(title.clone(), if tv { 16. } else { 13. }, PRIMARY)
                                             .flex_1(),
                                     )
-                                    .child(label(
-                                        action,
-                                        if tv { 16. } else { 13. },
-                                        ACCENT,
-                                    ));
+                                    .child(label(action, if tv { 16. } else { 13. }, ACCENT));
                             }
                             view()
                                 .flex_1()

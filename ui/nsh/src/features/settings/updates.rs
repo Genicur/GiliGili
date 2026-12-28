@@ -41,7 +41,16 @@ fn link_button(
     variant: ButtonVariant,
     press: impl Fn() + 'static,
 ) -> View {
-    let base = button(ctx, leading, caption, variant, || false, || false, || true, press);
+    let base = button(
+        ctx,
+        leading,
+        caption,
+        variant,
+        || false,
+        || false,
+        || true,
+        press,
+    );
     base.test_id(id)
         .child(icon(EXTERNAL, 13., || tokens::MUTED.rgba()))
 }
@@ -55,10 +64,7 @@ impl Editor {
         });
     }
 
-    pub(super) fn app_update_row(
-        self,
-        focused: impl Fn() -> bool + Copy + 'static,
-    ) -> View {
+    pub(super) fn app_update_row(self, focused: impl Fn() -> bool + Copy + 'static) -> View {
         let ctx = self.shell.ui_ctx;
         let shell = self.shell;
         let install_supported = shell.app_update;
@@ -248,10 +254,7 @@ impl Editor {
             }))
     }
 
-    pub(super) fn support_links_row(
-        self,
-        focused: impl Fn() -> bool + Copy + 'static,
-    ) -> View {
+    pub(super) fn support_links_row(self, focused: impl Fn() -> bool + Copy + 'static) -> View {
         let ctx = self.shell.ui_ctx;
         let shell = self.shell;
         let focus_visible = move || shows_focus(ctx.get(), focused());

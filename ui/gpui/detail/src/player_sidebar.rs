@@ -902,11 +902,7 @@ impl DetailView {
                         .px_0()
                         .accessibility_label(label)
                         .tooltip(label)
-                        .child(ui::icons::rotating_chevron(
-                            "lower-toggle-chevron",
-                            collapsed,
-                            px(16.),
-                        ))
+                        .child(ui::icons::rotating_chevron("lower-toggle-chevron", collapsed, px(16.)))
                         .on_click(cx.listener(toggle)),
                 )
                 .child(ui::page::icon_button("lower-close", IconName::X, "关闭下区").on_click(

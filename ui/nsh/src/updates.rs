@@ -283,7 +283,11 @@ pub(crate) fn snapshot_for_state(
         } => {
             let status = match notice {
                 Some(note) if !note.is_empty() => {
-                    format!("v{} 已就绪 · {}", release.version, note.trim_end_matches('。'))
+                    format!(
+                        "v{} 已就绪 · {}",
+                        release.version,
+                        note.trim_end_matches('。')
+                    )
                 }
                 _ => format!("v{} 已就绪", release.version),
             };
@@ -340,7 +344,10 @@ pub(crate) fn update_target(
         } else if !install_supported {
             (UpdatePlatform::Ios, Some(PackageKind::IosArm64App))
         } else if device.is_tv() {
-            (UpdatePlatform::Android, Some(PackageKind::AndroidTvArm64Apk))
+            (
+                UpdatePlatform::Android,
+                Some(PackageKind::AndroidTvArm64Apk),
+            )
         } else {
             (UpdatePlatform::Android, Some(PackageKind::AndroidArm64Apk))
         }
@@ -546,11 +553,10 @@ impl Shell {
             return;
         };
         let Some(package) = release.package().cloned() else {
-            self.updates
-                .set_state(State::Checked {
-                    result: CheckOutcome::Available(release),
-                    at: Local::now(),
-                });
+            self.updates.set_state(State::Checked {
+                result: CheckOutcome::Available(release),
+                at: Local::now(),
+            });
             return;
         };
         let total = package.size;
@@ -702,9 +708,7 @@ impl Shell {
     }
 
     pub(crate) fn run_update_primary_action(self) {
-        let snapshot = self
-            .updates
-            .snapshot_untracked(self.app_update, !self.tv);
+        let snapshot = self.updates.snapshot_untracked(self.app_update, !self.tv);
         match snapshot.action {
             Some(PrimaryAction::Check) => self.start_update_check(),
             Some(PrimaryAction::Download) => self.start_update_download(),
@@ -766,7 +770,11 @@ mod tests {
         };
         let android_missing = snapshot_for_state(&missing_package, true, true);
         assert_eq!(android_missing.action, Some(PrimaryAction::Check));
-        assert!(android_missing.status.contains("该版本尚未提供适用的安装包"));
+        assert!(
+            android_missing
+                .status
+                .contains("该版本尚未提供适用的安装包")
+        );
     }
 
     #[test]

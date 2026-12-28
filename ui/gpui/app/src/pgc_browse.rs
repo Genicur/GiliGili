@@ -15,8 +15,8 @@ use app_core::{
     links::LinkTarget,
     pgc::{FollowStatus, SeasonLink},
     pgc_browse::{
-        CardPage, FilmCategory, FollowedSeason, IndexCategory, IndexField, IndexFilters,
-        IndexGroup, IndexPageSnapshot, PgcCard,
+        CardPage, FilmCategory, FollowedSeason, IndexCategory, IndexField, IndexFilters, IndexGroup,
+        IndexPageSnapshot, PgcCard,
     },
     snapshots::{self, SnapshotLookup, SnapshotStore},
     streams::PreviewProgress,
@@ -1201,53 +1201,29 @@ impl MainView {
                     BrowseKind::Film => "我的追剧",
                 };
                 let film_category = state.index.film_category;
-                BrowseSections::new()
-                    .render()
-                    .children(continue_rail)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .child(
-                                        div()
-                                            .text_sm()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .child("精选推荐"),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap_2()
-                                            .when(!has_rail, |actions| {
-                                                actions.child(
-                                                    section_more_link(
-                                                        "featured-follows-all",
-                                                        follows_label,
-                                                        palette,
-                                                        cx,
-                                                    )
-                                                    .on_click(Self::select_browse_tab(
-                                                        page,
-                                                        Self::pgc_subpage(
-                                                            kind,
-                                                            CardList::Follows,
-                                                            film_category,
-                                                        ),
-                                                        cx,
-                                                    )),
-                                                )
-                                            })
-                                            .child(
+                BrowseSections::new().render().children(continue_rail).child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div().text_sm().font_weight(FontWeight::SEMIBOLD).child("精选推荐"),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .when(!has_rail, |actions| {
+                                            actions.child(
                                                 section_more_link(
-                                                    "featured-recommendations-all",
-                                                    "查看全部",
+                                                    "featured-follows-all",
+                                                    follows_label,
                                                     palette,
                                                     cx,
                                                 )
@@ -1255,22 +1231,36 @@ impl MainView {
                                                     page,
                                                     Self::pgc_subpage(
                                                         kind,
-                                                        CardList::Index,
+                                                        CardList::Follows,
                                                         film_category,
                                                     ),
                                                     cx,
                                                 )),
+                                            )
+                                        })
+                                        .child(
+                                            section_more_link(
+                                                "featured-recommendations-all",
+                                                "查看全部",
+                                                palette,
+                                                cx,
+                                            )
+                                            .on_click(
+                                                Self::select_browse_tab(
+                                                    page,
+                                                    Self::pgc_subpage(
+                                                        kind,
+                                                        CardList::Index,
+                                                        film_category,
+                                                    ),
+                                                    cx,
+                                                ),
                                             ),
-                                    ),
-                            )
-                            .child(self.pgc_card_list(
-                                kind,
-                                CardList::Recommendations,
-                                cards,
-                                palette,
-                                cx,
-                            )),
-                    )
+                                        ),
+                                ),
+                        )
+                        .child(self.pgc_card_list(kind, CardList::Recommendations, cards, palette, cx)),
+                )
             }
         }
     }
@@ -1317,9 +1307,7 @@ impl MainView {
             (BrowseKind::Anime, list) => BrowseSubpage::Anime(Mode::Cards(list)),
             (BrowseKind::Film, CardList::Recommendations) => BrowseSubpage::Film(FilmTab::Featured),
             (BrowseKind::Film, CardList::Follows) => BrowseSubpage::Film(FilmTab::Following),
-            (BrowseKind::Film, CardList::Index) => {
-                BrowseSubpage::Film(FilmTab::Category(film_category))
-            }
+            (BrowseKind::Film, CardList::Index) => BrowseSubpage::Film(FilmTab::Category(film_category)),
         }
     }
 

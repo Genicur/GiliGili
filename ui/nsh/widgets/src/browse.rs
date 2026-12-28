@@ -249,68 +249,73 @@ pub fn quick_entries<const N: usize>(
         .flex_row()
         .gap(px(6.))
         .pb(px(6.))
-        .children(items.into_iter().enumerate().map(move |(i, (id, title, glyph))| {
-            let focused = move || focused(i);
+        .children(
+            items
+                .into_iter()
+                .enumerate()
+                .map(move |(i, (id, title, glyph))| {
+                    let focused = move || focused(i);
 
-            let surface = view()
-                .w_full()
-                .h(px(36.))
-                .rounded(px(tokens::radius::SM))
-                .flex_row()
-                .items_center()
-                .justify_center()
-                .gap(px(4.))
-                .child(icon(glyph, 16., || tokens::INK.rgba()))
-                .child(
-                    text(title)
-                        .number_of_lines(1)
-                        .text_color(tokens::INK)
-                        .text_size(move || {
-                            px(if ctx.get().controls().safe_width < 350. {
-                                12.
-                            } else {
-                                13.
-                            })
-                        }),
-                );
-            view()
-                .test_id(id)
-                .flex_1()
-                .min_w_0()
-                .h(px(44.))
-                .justify_center()
-                .role(AccessibilityRole::Button)
-                .label(title)
-                .accessibility_state(move || selection(shows_focus(ctx.get(), focused())))
-                .on_press(move || {
-                    press(i);
-                })
-                .child(
-                    focus_chrome(surface, ctx, focused, || false, tokens::radius::SM)
-                        .border(move || {
-                            px(if shows_focus(ctx.get(), focused()) {
-                                crate::focus::focus_border_width(ctx.get())
-                            } else {
-                                1. / pixel_ratio().max(1.)
-                            })
+                    let surface = view()
+                        .w_full()
+                        .h(px(36.))
+                        .rounded(px(tokens::radius::SM))
+                        .flex_row()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(4.))
+                        .child(icon(glyph, 16., || tokens::INK.rgba()))
+                        .child(
+                            text(title)
+                                .number_of_lines(1)
+                                .text_color(tokens::INK)
+                                .text_size(move || {
+                                    px(if ctx.get().controls().safe_width < 350. {
+                                        12.
+                                    } else {
+                                        13.
+                                    })
+                                }),
+                        );
+                    view()
+                        .test_id(id)
+                        .flex_1()
+                        .min_w_0()
+                        .h(px(44.))
+                        .justify_center()
+                        .role(AccessibilityRole::Button)
+                        .label(title)
+                        .accessibility_state(move || selection(shows_focus(ctx.get(), focused())))
+                        .on_press(move || {
+                            press(i);
                         })
-                        .border_color(move || {
-                            if shows_focus(ctx.get(), focused()) {
-                                tokens::FOCUS_RING.rgba()
-                            } else {
-                                tokens::BORDER.rgba()
-                            }
-                        })
-                        .bg(move || {
-                            if shows_focus(ctx.get(), focused()) {
-                                tokens::FOCUS_SURFACE.rgba()
-                            } else {
-                                tokens::SURFACE.rgba()
-                            }
-                        })
-                        .pointer_events(PointerEvents::None),
-                )
-        }))
+                        .child(
+                            focus_chrome(surface, ctx, focused, || false, tokens::radius::SM)
+                                .border(move || {
+                                    px(if shows_focus(ctx.get(), focused()) {
+                                        crate::focus::focus_border_width(ctx.get())
+                                    } else {
+                                        1. / pixel_ratio().max(1.)
+                                    })
+                                })
+                                .border_color(move || {
+                                    if shows_focus(ctx.get(), focused()) {
+                                        tokens::FOCUS_RING.rgba()
+                                    } else {
+                                        tokens::BORDER.rgba()
+                                    }
+                                })
+                                .bg(move || {
+                                    if shows_focus(ctx.get(), focused()) {
+                                        tokens::FOCUS_SURFACE.rgba()
+                                    } else {
+                                        tokens::SURFACE.rgba()
+                                    }
+                                })
+                                .pointer_events(PointerEvents::None),
+                        )
+                }),
+        )
 }
 
 pub fn popular(

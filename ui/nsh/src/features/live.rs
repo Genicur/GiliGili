@@ -2949,7 +2949,10 @@ impl Room {
         };
         if let Ok(json) = mobile_client::overlay::live_frame(id, &comments, &prefs, true) {
             let next = Value::String(json);
-            if self.danmaku_overlay.with_untracked(|current| *current != next) {
+            if self
+                .danmaku_overlay
+                .with_untracked(|current| *current != next)
+            {
                 self.danmaku_overlay.set(next);
             }
         }
@@ -3951,7 +3954,10 @@ mod tests {
             origin: RouteOrigin::Automatic,
             status: LiveStatus::initial(1, true),
         };
-        assert_eq!(automatic_hls.auto_fallback_transport(true), Some(Transport::Flv));
+        assert_eq!(
+            automatic_hls.auto_fallback_transport(true),
+            Some(Transport::Flv)
+        );
         assert_eq!(automatic_hls.auto_fallback_transport(false), None);
 
         let automatic_flv = LiveStreamState::Active {
@@ -3962,7 +3968,10 @@ mod tests {
             origin: RouteOrigin::Automatic,
             status: LiveStatus::initial(4, true),
         };
-        assert_eq!(automatic_flv.auto_fallback_transport(true), Some(Transport::Hls));
+        assert_eq!(
+            automatic_flv.auto_fallback_transport(true),
+            Some(Transport::Hls)
+        );
 
         let manual = LiveStreamState::Active {
             session_id: 2,
@@ -4880,7 +4889,10 @@ mod tests {
         };
 
         let (enabled, overlay) = read_player(&ui)?;
-        assert!(!enabled, "portrait docked mode must not enable video danmaku");
+        assert!(
+            !enabled,
+            "portrait docked mode must not enable video danmaku"
+        );
         assert!(overlay.is_none());
         ui.send_host_event("giligili.testChat", json!("old"))?;
 

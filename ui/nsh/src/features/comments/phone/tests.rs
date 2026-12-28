@@ -284,19 +284,25 @@ fn phone_comments_keep_guest_actions_local_and_reset_draft_on_account_change() -
     let expand = ui.screen().layout("id:comment-expand-1")?.unwrap().bounds;
     assert!(expand.size.height.0 <= 24.);
     assert_eq!(
-        ui.screen().accessibility_state("id:comment-expand-1")?.expanded,
+        ui.screen()
+            .accessibility_state("id:comment-expand-1")?
+            .expanded,
         Some(false)
     );
     ui.press("id:comment-expand-1")?;
     assert!(ui.shows("收起"));
     assert_eq!(
-        ui.screen().accessibility_state("id:comment-expand-1")?.expanded,
+        ui.screen()
+            .accessibility_state("id:comment-expand-1")?
+            .expanded,
         Some(true)
     );
     ui.press("id:comment-expand-1")?;
     assert!(ui.shows("展开全文"));
     assert_eq!(
-        ui.screen().accessibility_state("id:comment-expand-1")?.expanded,
+        ui.screen()
+            .accessibility_state("id:comment-expand-1")?
+            .expanded,
         Some(false)
     );
     ui.type_text("id:comment-input", "草稿")?;

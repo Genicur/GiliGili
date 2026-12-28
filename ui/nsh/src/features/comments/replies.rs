@@ -202,8 +202,7 @@ impl Panel {
             scroll: stored(ScrollEvent::default()),
             epoch: shell.identity_epoch.get_untracked(),
         };
-        let supports_tree =
-            shell.policy_untracked().is_tablet() || shell.tv;
+        let supports_tree = shell.policy_untracked().is_tablet() || shell.tv;
         let _ = supports_tree;
         effect(move || {
             if !this.supports_tree() && this.order.get_untracked() == Order::Tree {

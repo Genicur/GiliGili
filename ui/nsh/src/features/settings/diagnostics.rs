@@ -245,7 +245,9 @@ impl Editor {
                             });
                             let (glyph, caption, active) = match status {
                                 Some(CopyStatus::Copied) => (tokens::icons::DONE, "已复制", true),
-                                Some(CopyStatus::Failed) => (tokens::icons::COPY, "复制失败", false),
+                                Some(CopyStatus::Failed) => {
+                                    (tokens::icons::COPY, "复制失败", false)
+                                }
                                 None => (tokens::icons::COPY, "复制日志", false),
                             };
                             button(

@@ -7,8 +7,8 @@ use mobile_client::timeline::{Timeline, decode_sheet};
 use mobile_client::watched::{self, Tracker as WatchedTracker};
 use nsh_core::{ResizeMode, element::ImageSrc};
 
-use crate::features::output::{self, PinchGesture, in_edge_guard};
 use super::*;
+use crate::features::output::{self, PinchGesture, in_edge_guard};
 
 #[derive(Clone, Copy)]
 pub(super) struct Watched {

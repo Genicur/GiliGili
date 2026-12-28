@@ -76,7 +76,11 @@ impl Following {
                 return Vec::new();
             }
             std::iter::once(Focus::LiveFollowing(Entry::All))
-                .chain(items.iter().map(|(id, _)| Focus::LiveFollowing(Entry::Room(*id))))
+                .chain(
+                    items
+                        .iter()
+                        .map(|(id, _)| Focus::LiveFollowing(Entry::Room(*id))),
+                )
                 .collect()
         })
     }

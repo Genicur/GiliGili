@@ -24,7 +24,11 @@ fn phone_exposes_error_log_and_clear_all_data_controls() -> Result<(), String> {
     ui.wait_for("id:settings-error-log")?;
     ui.wait_for("id:settings-clear-error-log")?;
     ui.wait_for("id:settings-copy-info-icon")?;
-    assert!(ui.screen().id("id:settings-copy-info >> text:复制").is_err());
+    assert!(
+        ui.screen()
+            .id("id:settings-copy-info >> text:复制")
+            .is_err()
+    );
     ui.press("id:settings-copy-info")?;
     ui.wait_for("id:settings-copy-info >> text:已复制")?;
 

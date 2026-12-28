@@ -11,8 +11,20 @@ fn follows_stay_account_bound_under_the_active_catalog() -> Result<(), String> {
         height: px(820.),
     })?;
     for (home, follows_id, index_id, label, index) in [
-        ("id:rail-anime", "id:anime-follows", "id:anime-index", "我的追番", "全部番剧"),
-        ("id:rail-film", "id:film-follows", "id:film-index", "我的追剧", "全部影视"),
+        (
+            "id:rail-anime",
+            "id:anime-follows",
+            "id:anime-index",
+            "我的追番",
+            "全部番剧",
+        ),
+        (
+            "id:rail-film",
+            "id:film-follows",
+            "id:film-index",
+            "我的追剧",
+            "全部影视",
+        ),
     ] {
         ui.wait_for(home)?;
         ui.press(home)?;

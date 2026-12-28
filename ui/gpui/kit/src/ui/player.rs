@@ -977,18 +977,10 @@ impl gpui_kit::RenderOnce for Waiting {
                     |_, _, _| (),
                     move |bounds, _, window, _| {
                         let center = bounds.center();
-                        let at = |angle: f32| {
-                            center + point(radius * angle.cos(), radius * angle.sin())
-                        };
+                        let at = |angle: f32| center + point(radius * angle.cos(), radius * angle.sin());
                         let mut arc = PathBuilder::stroke(stroke);
                         arc.move_to(at(angle));
-                        arc.arc_to(
-                            point(radius, radius),
-                            px(0.),
-                            true,
-                            true,
-                            at(angle + 0.75 * TAU),
-                        );
+                        arc.arc_to(point(radius, radius), px(0.), true, true, at(angle + 0.75 * TAU));
                         if let Ok(arc) = arc.build() {
                             window.paint_path(arc, white());
                         }
