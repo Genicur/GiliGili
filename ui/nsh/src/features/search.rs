@@ -693,10 +693,6 @@ impl Search {
         let global = self.is_global();
         let field = if global {
             crate::kit::search::search_input(ctx, placeholder, limit)
-                .h_full()
-                .px(px(0.))
-                .rounded(px(0.))
-                .bg(tokens::transparent())
         } else {
             search_field(ctx, placeholder, limit, move || self.active(Item::Field))
         }

@@ -150,10 +150,7 @@ impl Search {
                     .child(
                         crate::kit::search::search_input(ctx, "搜索关键词、BV 号或链接", 2048)
                             .placeholder(move || self.placeholder("搜索关键词、BV 号或链接"))
-                            .h_full()
                             .px(px(6.))
-                            .rounded(px(0.))
-                            .bg(tokens::transparent())
                             .element_ref(&self.input)
                             .test_id("search-input")
                             .auto_focus(self.auto_focus())

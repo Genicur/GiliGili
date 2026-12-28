@@ -38,7 +38,7 @@ pub fn search_field(
     limit: u32,
     focused: impl Fn() -> bool + Copy + 'static,
 ) -> nsh_core::element::Input {
-    search_input(ctx, placeholder, limit)
+    ui_nsh_widgets::search::input(ctx, placeholder, limit)
         .border(move || {
             px(if shows_focus(ctx.get(), focused()) {
                 crate::kit::focus::focus_border_width(ctx.get())
@@ -60,7 +60,7 @@ pub(crate) fn search_input(
     placeholder: &'static str,
     limit: u32,
 ) -> nsh_core::element::Input {
-    ui_nsh_widgets::search::input(ctx, placeholder, limit)
+    ui_nsh_widgets::search::inline_input(ctx, placeholder, limit)
 }
 
 pub(crate) fn field_action(

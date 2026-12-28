@@ -13,7 +13,7 @@ pub fn field_height(style: ControlStyle) -> f32 {
     }
 }
 
-pub fn input(
+fn base_input(
     ctx: Memo<impl ControlContext>,
     placeholder: &'static str,
     limit: u32,
@@ -21,10 +21,6 @@ pub fn input(
     nsh_core::element::input()
         .min_w_0()
         .flex_1()
-        .h(move || px(field_height(ctx.get().controls())))
-        .px(px(tokens::space::MD))
-        .rounded(px(tokens::radius::MD))
-        .bg(tokens::SEGMENT_TROUGH)
         .select_text_on_focus(true)
         .max_length(limit)
         .text_color(tokens::INK)
@@ -32,6 +28,26 @@ pub fn input(
         .placeholder(placeholder)
         .placeholder_color(move || Hsla::from(tokens::MUTED.rgba()))
         .return_key_type(ReturnKeyType::Search)
+}
+
+pub fn inline_input(
+    ctx: Memo<impl ControlContext>,
+    placeholder: &'static str,
+    limit: u32,
+) -> nsh_core::element::Input {
+    base_input(ctx, placeholder, limit).h_full()
+}
+
+pub fn input(
+    ctx: Memo<impl ControlContext>,
+    placeholder: &'static str,
+    limit: u32,
+) -> nsh_core::element::Input {
+    base_input(ctx, placeholder, limit)
+        .h(move || px(field_height(ctx.get().controls())))
+        .px(px(tokens::space::MD))
+        .rounded(px(tokens::radius::MD))
+        .bg(tokens::SEGMENT_TROUGH)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

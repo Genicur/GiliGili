@@ -190,38 +190,46 @@ pub fn destinations<T: Copy + 'static>(
                         });
                         let visual = match profile {
                             Some(profile) => {
-                                dynamic(move || match profile.get().and_then(|p| p.avatar) {
-                                    Some(url) => view()
-                                        .test_id("bottom-nav-avatar")
-                                        .relative()
-                                        .size(px(24.))
-                                        .rounded_full()
-                                        .items_center()
-                                        .justify_center()
-                                        .child(crate::UserCard::avatar(Some(url), 22.))
-                                        .child(
-                                            view()
-                                                .absolute()
-                                                .inset_0()
-                                                .rounded_full()
-                                                .pointer_events(PointerEvents::None)
-                                                .border(px(1.5))
-                                                .border_color(move || {
-                                                    if active() {
-                                                        tokens::ACCENT.rgba()
-                                                    } else {
-                                                        tokens::transparent()
-                                                    }
-                                                }),
-                                        )
-                                        .into_element(),
-                                    None => {
+                                let avatar = computed(move || profile.get().and_then(|p| p.avatar));
+                                when(
+                                    move || avatar.with(Option::is_some),
+                                    move || {
+                                        view()
+                                            .test_id("bottom-nav-avatar")
+                                            .relative()
+                                            .size(px(24.))
+                                            .rounded_full()
+                                            .items_center()
+                                            .justify_center()
+                                            .child(crate::UserCard::reactive_avatar(
+                                                move || avatar.get(),
+                                                || 22.,
+                                            ))
+                                            .child(
+                                                view()
+                                                    .absolute()
+                                                    .inset_0()
+                                                    .rounded_full()
+                                                    .pointer_events(PointerEvents::None)
+                                                    .border(px(1.5))
+                                                    .border_color(move || {
+                                                        if active() {
+                                                            tokens::ACCENT.rgba()
+                                                        } else {
+                                                            tokens::transparent()
+                                                        }
+                                                    }),
+                                            )
+                                    },
+                                )
+                                .otherwise(move || {
+                                    dynamic(move || {
                                         if active() {
                                             crate::icons::icon_bold(glyph, 23., tint).into_element()
                                         } else {
                                             icon(glyph, 23., tint).into_element()
                                         }
-                                    }
+                                    })
                                 })
                                 .into_element()
                             }
@@ -375,11 +383,15 @@ pub fn destinations<T: Copy + 'static>(
                 }
             })
             .into_element(),
-            Some(profile) => dynamic(move || match profile.get().and_then(|p| p.avatar) {
-                Some(url) => crate::UserCard::avatar(Some(url), size).into_element(),
-                None => glyph(),
-            })
-            .into_element(),
+            Some(profile) => {
+                let avatar = computed(move || profile.get().and_then(|p| p.avatar));
+                when(
+                    move || avatar.with(Option::is_some),
+                    move || crate::UserCard::reactive_avatar(move || avatar.get(), move || size),
+                )
+                .otherwise(glyph)
+                .into_element()
+            }
             None => glyph(),
         };
         let base = view()

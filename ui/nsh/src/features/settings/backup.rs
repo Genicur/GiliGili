@@ -8,7 +8,6 @@ pub(super) enum Confirm {
     Cache,
     OfflineFiles,
     SearchHistory,
-    Block(mobile_client::blocks::Scope, std::num::NonZeroU64),
     Reset,
     ClearAllData,
     Wallpaper,
@@ -130,20 +129,6 @@ impl Editor {
 
     pub(super) fn confirm_dialog(self, confirm: Confirm) -> View {
         let (id, title, message, action) = match confirm {
-            Confirm::Block(scope, uid) => {
-                let group = blocks::kind(scope);
-                return confirmation_dialog(
-                    self.shell,
-                    format!("{}？", group.info(true).1),
-                    Some(format!("UID {uid}\n{}", group.description()).into()),
-                    "确认添加",
-                    true,
-                    self.yes,
-                    move || !self.busy.get(),
-                    move |yes| self.confirm_action(yes),
-                )
-                .test_id("settings-confirm-block");
-            }
             Confirm::SearchHistory => (
                 "settings-confirm-search",
                 "清空本机搜索记录？",
@@ -237,7 +222,6 @@ impl Editor {
             return;
         }
         match action {
-            Confirm::Block(scope, uid) => self.confirm_block(scope, uid),
             Confirm::Cache => self.clear_cache(),
             Confirm::OfflineFiles => self.clear_residual_offline(),
             Confirm::SearchHistory => self.clear_search_history(),

@@ -280,12 +280,6 @@ impl Editor {
                 Some(Overlay::Text(Setting::AddBlock(blocks::Kind::Platform))) => {
                     self.close_overlay();
                 }
-                Some(Overlay::Confirm(Confirm::Block(
-                    mobile_client::blocks::Scope::Platform(_),
-                    _,
-                ))) => {
-                    self.close_overlay();
-                }
                 Some(
                     Overlay::Picker(_)
                     | Overlay::Navigation

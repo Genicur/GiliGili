@@ -26,6 +26,17 @@ fn phone_search_avoids_ime_keeps_categories_below_query_and_removes_recent_terms
     assert!(ui.screen().accessibility_state("id:rail-search")?.selected);
     let input = rect(&ui, "id:search-input");
     assert!(input.origin.y.0 >= 24. && input.origin.y.0 < 48.);
+    assert!(
+        ui.screen()
+            .view_style("id:search-input")?
+            .is_none_or(|style| style.background_color.is_none()),
+        "embedded search input must not paint its own background"
+    );
+    assert!(
+        input.size.height < px(36.),
+        "embedded search input should fit inside the bordered search bar, got {:?}",
+        input.size.height
+    );
     let list = rect(&ui, "id:search-directory");
     assert_eq!(list.origin.y + list.size.height, nav.origin.y);
     ui.set_environment("show keyboard", |env| env.keyboard_height = px(300.))?;
