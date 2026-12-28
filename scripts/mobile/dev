@@ -350,7 +350,7 @@ build_apk() {
             app_flags+=(--features "$variant")
             variant=debug
             ;;
-        release) flags+=(--release); export CARGO_PROFILE_RELEASE_OPT_LEVEL=s;;
+        release) flags+=(--release);;
         *) fail 'Variant must be debug, release or screenshots';;
     esac
     case "$arch" in
