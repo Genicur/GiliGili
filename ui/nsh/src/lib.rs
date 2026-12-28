@@ -5,6 +5,7 @@ mod layouts;
 pub mod policy;
 mod sidebar;
 pub mod theme;
+mod updates;
 
 use features::{library, sleep_timer};
 use kit::{picker, status::Notice, style};
@@ -91,6 +92,10 @@ struct Platform {
     #[serde(default)]
     screenshot: bool,
     #[serde(default)]
+    app_update: bool,
+    #[serde(default)]
+    auto_update_check: bool,
+    #[serde(default)]
     fullscreen_input: bool,
 }
 
@@ -151,6 +156,8 @@ struct Shell {
     qr_scan: bool,
     voice_search: bool,
     screenshot: bool,
+    app_update: bool,
+    auto_update_check: bool,
     fullscreen_input: bool,
     watched_epoch: Signal<u64>,
     in_pip: Signal<bool>,
@@ -166,6 +173,7 @@ struct Shell {
     secure_storage: bool,
     identity_epoch: Signal<u64>,
     cloud: cloud::Cloud,
+    updates: updates::Updates,
     creator_change: Signal<Option<library::CreatorChange>>,
     platform_blocks: Stored<std::collections::HashSet<std::num::NonZeroU64>>,
     block_load: Task,
@@ -758,6 +766,8 @@ fn with_shell(page: fn(Shell) -> View) -> impl IntoElement {
                     qr_scan,
                     voice_search,
                     screenshot,
+                    app_update,
+                    auto_update_check,
                     fullscreen_input,
                 } = platform;
                 let tv = device_kind.is_tv();
@@ -860,6 +870,8 @@ fn with_shell(page: fn(Shell) -> View) -> impl IntoElement {
                     qr_scan: qr_scan && !tv,
                     voice_search: voice_search && tv,
                     screenshot: screenshot && !tv,
+                    app_update,
+                    auto_update_check,
                     fullscreen_input,
                     watched_epoch: signal(0u64),
                     in_pip,
@@ -874,6 +886,7 @@ fn with_shell(page: fn(Shell) -> View) -> impl IntoElement {
                     secure_storage,
                     identity_epoch: signal(0),
                     cloud: cloud::Cloud::new(),
+                    updates: updates::Updates::new(),
                     creator_change: signal_with(None, SignalEquals::Never),
                     platform_blocks: stored(Default::default()),
                     block_load: Task::new(),
@@ -892,6 +905,7 @@ fn with_shell(page: fn(Shell) -> View) -> impl IntoElement {
                     }
                 });
                 shell.observe_cloud();
+                shell.observe_updates();
                 page(shell).into_element()
             }),
             Some(Err(reason)) => startup_error(startup(), reason, start).into_element(),

@@ -41,6 +41,10 @@ impl Panel {
         self.residual_offline.get().is_some()
     }
 
+    pub(super) fn residual_offline_bytes(self) -> Option<u64> {
+        self.residual_offline.get()
+    }
+
     pub(super) fn residual_offline_summary(self) -> String {
         self.residual_offline.get().map_or_else(
             || "清理".into(),

@@ -30,6 +30,7 @@ pub mod social;
 pub mod sponsor;
 pub mod subjects;
 pub mod timeline;
+pub mod updates;
 pub mod watch;
 pub mod watched;
 
@@ -129,6 +130,7 @@ impl QueueControl {
 
 #[derive(Clone)]
 pub struct Client {
+    app: Application,
     preferences: Arc<Mutex<Preferences>>,
     foreground: Sender<Job>,
     playback: Sender<Job>,
@@ -290,6 +292,7 @@ impl Client {
             None
         };
         let client = Self {
+            app: app.clone(),
             watch: watch::Sync::new(&app, &preferences)?,
             sponsor: sponsor::Service::new(&preferences.sponsor),
             preferences: Arc::new(Mutex::new(preferences)),
@@ -526,6 +529,13 @@ impl Client {
         })
         .await
         .map_err(|error| error.to_string())
+    }
+
+    pub fn download_update(
+        &self,
+        package: app_core::updates::Package,
+    ) -> Result<updates::DownloadTransfer, String> {
+        updates::start_download(self.app.clone(), package)
     }
 
     pub async fn read<T: Send + 'static>(

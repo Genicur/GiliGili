@@ -35,10 +35,16 @@ fn sponsor_private_user_id_supports_generate_copy_edit_and_regenerate() -> Resul
     let masked = first.sponsor.masked_user_id();
     assert!(masked.contains('…'));
     ui.wait_for(&format!("id:settings-sponsor-user-id >> text:{masked}"))?;
-    ui.wait_for("id:settings-sponsor-copy-user-id >> text:复制")?;
+    ui.wait_for("id:settings-sponsor-copy-user-id-icon")?;
+    assert!(
+        ui.screen()
+            .id("id:settings-sponsor-copy-user-id >> text:复制")
+            .is_err()
+    );
     ui.wait_for("id:settings-sponsor-regenerate-user-id >> text:重新生成")?;
 
     ui.press("id:settings-sponsor-copy-user-id")?;
+    ui.wait_for("id:settings-sponsor-copy-user-id >> text:已复制")?;
     ui.wait_until("clipboard copy", std::time::Duration::from_secs(4), |s| {
         s.id("text:私人用户 ID 已复制").is_ok() || s.id("text:已请求复制私人用户 ID").is_ok()
     })?;

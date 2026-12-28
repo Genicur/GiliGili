@@ -290,6 +290,7 @@ pub struct Preferences {
     pub end_behavior: Option<EndBehavior>,
     pub watch_later_auto_remove: bool,
     pub wifi_only_download: bool,
+    pub auto_check_updates: bool,
     pub update_channel: UpdateChannel,
 }
 
@@ -353,6 +354,7 @@ impl Default for Preferences {
             end_behavior: player.end_behavior,
             watch_later_auto_remove: false,
             wifi_only_download: false,
+            auto_check_updates: true,
             update_channel: UpdateChannel::installed(),
         }
     }
@@ -643,6 +645,7 @@ impl Preferences {
                 default.watch_later_auto_remove,
             ),
             wifi_only_download: field(&map, "wifi_only_download", default.wifi_only_download),
+            auto_check_updates: field(&map, "auto_check_updates", default.auto_check_updates),
             update_channel: field(&map, "update_channel", default.update_channel),
         }
         .normalized())
@@ -1238,6 +1241,35 @@ mod tests {
         let encoded = enabled.encode(Value::Null)?;
         assert_eq!(encoded["watch_later_auto_remove"], true);
         assert!(Preferences::decode(encoded)?.watch_later_auto_remove);
+        Ok(())
+    }
+
+    #[test]
+    fn update_preferences_default_and_round_trip() -> Result<(), RequestError> {
+        let default = Preferences::default();
+        assert!(default.auto_check_updates);
+        assert_eq!(default.update_channel, UpdateChannel::installed());
+
+        let legacy = Preferences::decode(json!({"muted": true}))?;
+        assert!(legacy.auto_check_updates);
+        assert_eq!(legacy.update_channel, UpdateChannel::installed());
+
+        let malformed = Preferences::decode(json!({
+            "auto_check_updates": "no",
+            "update_channel": "nightly"
+        }))?;
+        assert!(malformed.auto_check_updates);
+        assert_eq!(malformed.update_channel, UpdateChannel::installed());
+
+        let custom = Preferences {
+            auto_check_updates: false,
+            update_channel: UpdateChannel::Preview,
+            ..Preferences::default()
+        };
+        let encoded = custom.encode(Value::Null)?;
+        let decoded = Preferences::decode(encoded)?;
+        assert!(!decoded.auto_check_updates);
+        assert_eq!(decoded.update_channel, UpdateChannel::Preview);
         Ok(())
     }
 

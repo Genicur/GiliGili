@@ -54,7 +54,10 @@ pub(super) enum Setting {
     CopyInfo,
     ErrorLog,
     ClearErrorLog,
-    Feedback,
+    AppUpdate,
+    UpdateChannel,
+    AutoCheckUpdates,
+    SupportLinks,
     Export,
     Import,
     Reset,
@@ -278,7 +281,10 @@ impl Setting {
             Self::CopyInfo => ("settings-copy-info", "复制诊断信息"),
             Self::ErrorLog => ("settings-error-log", "查看运行日志"),
             Self::ClearErrorLog => ("settings-clear-error-log", "清理运行日志"),
-            Self::Feedback => ("settings-feedback", "问题反馈"),
+            Self::AppUpdate => ("settings-app-update", "检查更新"),
+            Self::UpdateChannel => ("settings-update-channel", "更新通道"),
+            Self::AutoCheckUpdates => ("settings-auto-check-updates", "自动检查更新"),
+            Self::SupportLinks => ("settings-support", "问题反馈与支持"),
             Self::Export => ("settings-export", "导出设置"),
             Self::Import => ("settings-import", "从文件恢复"),
             Self::Reset => ("settings-reset", "恢复默认设置"),
@@ -428,6 +434,8 @@ impl Setting {
             Self::CopyInfo => "仅复制上方环境信息，不含账号、播放记录或网络地址。",
             Self::ErrorLog => "仅记录本机运行警告、错误与异常位置，不含账号凭据或签名链接。",
             Self::ClearErrorLog => "清除本机保存的运行日志，不影响账号、观看记录或设置。",
+            Self::UpdateChannel => "正式版更稳定；预览版可提前体验新功能，可能存在尚未解决的问题。",
+            Self::AutoCheckUpdates => "每次启动时检查新版本，不会自动下载或安装。",
             Self::Export => {
                 "包含外观、导航、播放、空降助手、过滤和代理设置。文件为明文，不含账号和历史。"
             }
@@ -733,22 +741,8 @@ impl Setting {
             Self::SponsorServer => Link(sponsor::address(p).into()),
             Self::SponsorCheck => Action("测试", Outlined),
             Self::SponsorUserId => Link(sponsor::user_id_summary(p)),
-            Self::SponsorCopyUserId => Link(
-                if p.sponsor.has_valid_user_id() {
-                    "复制"
-                } else {
-                    "未生成"
-                }
-                .into(),
-            ),
-            Self::SponsorRegenerateUserId => Link(
-                if p.sponsor.has_valid_user_id() {
-                    "重新生成"
-                } else {
-                    "立即生成"
-                }
-                .into(),
-            ),
+            Self::SponsorCopyUserId => Copy,
+            Self::SponsorRegenerateUserId => Action("重新生成", Outlined),
             Self::Community(kind) => choices(
                 kind.visible_policy(kind.policy(&p.sponsor.categories)),
                 kind.policies()
@@ -837,10 +831,10 @@ impl Setting {
             | Self::WebPassword
             | Self::ErrorLog
             | Self::CdnVideo
-            | Self::CdnStart
             | Self::OfflineMedia
-            | Self::ClearOfflineFiles
             | Self::CacheUsage => Link(String::new()),
+            Self::CdnStart => Action("开始", Outlined),
+            Self::ClearOfflineFiles => Action("清理", Destructive),
             Self::LocalHistory => Link("管理".into()),
             Self::Export => Action("导出", Outlined),
             Self::Import => Action("选择文件", Outlined),
@@ -851,8 +845,25 @@ impl Setting {
             Self::ClearSearch => Action("清空", Destructive),
             Self::ClearCache | Self::ClearErrorLog => Action("清理", Destructive),
             Self::ClearAllData => Action("清除", Destructive),
-            Self::CopyInfo => Action("复制", Outlined),
-            Self::Feedback => Link("GitHub".into()),
+            Self::CopyInfo => Copy,
+            Self::AppUpdate | Self::SupportLinks => Link(String::new()),
+            Self::UpdateChannel => choices(
+                p.update_channel,
+                [
+                    (
+                        app_core::updates::UpdateChannel::Stable,
+                        crate::updates::channel_label(app_core::updates::UpdateChannel::Stable),
+                    ),
+                    (
+                        app_core::updates::UpdateChannel::Preview,
+                        crate::updates::channel_label(app_core::updates::UpdateChannel::Preview),
+                    ),
+                ],
+                |p, v| p.update_channel = v,
+            ),
+            Self::AutoCheckUpdates => toggle(p.auto_check_updates, |p, b| {
+                p.auto_check_updates = b
+            }),
             Self::Remember => toggle(p.history_mode == HistoryMode::Remember, |p, remember| {
                 p.history_mode = HistoryMode::from(remember);
             }),
@@ -1048,6 +1059,7 @@ pub(super) enum Field {
     },
     Link(String),
     Action(&'static str, ButtonVariant),
+    Copy,
 }
 
 impl Field {
@@ -1055,14 +1067,14 @@ impl Field {
         match self {
             Self::Switch(b, _) => usize::from(*b),
             Self::Menu { selected, .. } => *selected,
-            Self::Link(_) | Self::Action(..) => 0,
+            Self::Link(_) | Self::Action(..) | Self::Copy => 0,
         }
     }
     pub(super) fn count(&self) -> usize {
         match self {
             Self::Switch(..) => 2,
             Self::Menu { labels, .. } => labels.len(),
-            Self::Link(_) | Self::Action(..) => 0,
+            Self::Link(_) | Self::Action(..) | Self::Copy => 0,
         }
     }
     pub(super) fn value(self) -> String {
@@ -1074,6 +1086,7 @@ impl Field {
             } => labels.into_iter().nth(selected).unwrap_or_default(),
             Self::Link(value) => value,
             Self::Action(label, _) => label.into(),
+            Self::Copy => String::new(),
         }
     }
 }

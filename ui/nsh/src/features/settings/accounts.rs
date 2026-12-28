@@ -512,11 +512,10 @@ impl Editor {
         }
         if self.shell.clipboard {
             actions.push(AccountAction::CopyUid);
-            choices.push(Choice::new(
-                "复制 UID",
-                format!("UID {}", account.mid),
-                false,
-            ));
+            choices.push(
+                Choice::new("复制 UID", format!("UID {}", account.mid), false)
+                    .icon(tokens::icons::COPY),
+            );
         }
         actions.push(AccountAction::CheckSession);
         choices.push(Choice::new(
@@ -570,14 +569,13 @@ impl Editor {
                 self.rail.open_space(account.mid, SpaceSection::Security);
             }
             AccountAction::CopyUid => {
-                let uid = account.mid.to_string();
-                spawn_in(self.save.owner, async move {
-                    let ok = host_call("giligili.copy", Value::String(uid)).await.is_ok();
+                let answer = set_clipboard_text(account.mid.to_string());
+                self.copy_task.start(async move {
                     self.message.set(
-                        if ok {
-                            "已复制 UID"
-                        } else {
-                            "复制 UID 失败"
+                        match answer.await {
+                            ClipboardWrite::Written => "已复制 UID",
+                            ClipboardWrite::Requested => "已请求复制 UID",
+                            ClipboardWrite::Failed => "复制 UID 失败",
                         }
                         .into(),
                     );

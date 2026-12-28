@@ -53,7 +53,10 @@ impl Hit {
                 "运行日志 错误日志 诊断 排查 查看 复制 清理"
             }
             Setting::ClearAllData => "清除全部数据 重置全部 清空 账号 历史 偏好 壁纸 字体 离线下载",
-            Setting::Feedback => "GitHub 问题反馈",
+            Setting::AppUpdate => "关于 更新 检查更新 当前版本 新版本 下载更新 安装更新",
+            Setting::UpdateChannel => "关于 更新 通道 渠道 正式版 预览版 preview stable",
+            Setting::AutoCheckUpdates => "关于 更新 自动检查 启动检查 新版本",
+            Setting::SupportLinks => "关于 GitHub Star 问题反馈 支持",
             Setting::Proxy => "SOCKS5 SOCKS5H HTTP 直连",
             Setting::CdnStart => "播放线路 CDN 网络 速度 节点 延迟 速率",
             Setting::CacheUsage => "缓存用量 占用 大小 空间",

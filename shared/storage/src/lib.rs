@@ -5,6 +5,7 @@ pub mod error_log;
 pub mod history;
 pub mod offline;
 mod paths;
+pub use paths::cache_dir;
 pub use paths::set_roots;
 pub mod reset;
 pub mod settings;

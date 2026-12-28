@@ -33,11 +33,12 @@ public final class MainActivity extends Activity {
     private static final int TABLET_MIN_WIDTH_DP = 600;
     private static native void prepareStorage(String files, String cache);
     private static native void suspendBackgroundDownloads();
-    private record Retained(NshView app, SettingsDocument documents, QrScanBridge qrScan, VoiceSearchBridge voiceSearch, boolean keyboardNavigation) {}
+    private record Retained(NshView app, SettingsDocument documents, QrScanBridge qrScan, VoiceSearchBridge voiceSearch, AppUpdateInstaller updateInstaller, boolean keyboardNavigation) {}
     private NshView app;
     private SettingsDocument documents;
     private QrScanBridge qrScan;
     private VoiceSearchBridge voiceSearch;
+    private AppUpdateInstaller updateInstaller;
     private boolean keyboardNavigation;
     private boolean fullscreen;
     private WindowRotation rotation;
@@ -70,6 +71,8 @@ public final class MainActivity extends Activity {
             documents = previous.documents();
             qrScan = previous.qrScan();
             voiceSearch = previous.voiceSearch();
+            updateInstaller = previous.updateInstaller();
+            updateInstaller.attach(this);
             keyboardNavigation = previous.keyboardNavigation();
             retainedView = true;
             if (state != null && state.getBoolean("secure")) {
@@ -87,6 +90,8 @@ public final class MainActivity extends Activity {
         documents = new SettingsDocument();
         qrScan = new QrScanBridge();
         voiceSearch = new VoiceSearchBridge();
+        updateInstaller = new AppUpdateInstaller();
+        updateInstaller.attach(this);
         app = new NshView(new MutableContextWrapper(this));
         app.useStandaloneLimits();
         app.ownSystemBars();
@@ -197,6 +202,8 @@ public final class MainActivity extends Activity {
         launch.put("qr_scan", !tv);
         launch.put("voice_search", tv && VoiceSearchBridge.isAvailable(this));
         launch.put("screenshot", !tv);
+        launch.put("app_update", true);
+        launch.put("auto_update_check", screenshot == null);
         launch.put("device_kind", tv ? "android_tv" : "handheld");
         int smallestWidth = config.smallestScreenWidthDp;
         if (!tv && (isInMultiWindowMode() || isInPictureInPictureMode() || smallestWidth <= 0)) {
@@ -239,6 +246,7 @@ public final class MainActivity extends Activity {
             if (launchTiming != null && app != null) launchTiming.visible(this, app, value);
         });
         app.handle("giligili.exportSettings", (value, reply) -> documents.create(this, value, reply));
+        app.handle("giligili.installUpdate", (value, reply) -> updateInstaller.install(this, value, reply));
         app.handle("giligili.scanQr", (ignored, reply) -> qrScan.start(this, reply));
         app.handle("giligili.voiceSearch", (value, reply) -> voiceSearch.start(this, value, reply));
         app.handle("giligili.saveMedia", (value, reply) -> MediaExport.save(getApplication(), value, reply::resolve));
@@ -512,17 +520,28 @@ public final class MainActivity extends Activity {
             voiceSearch.finish(result, data);
             return;
         }
+        if (request == AppUpdateInstaller.REQUEST_UNKNOWN_SOURCES) {
+            updateInstaller.finishPermission(this);
+            return;
+        }
         super.onActivityResult(request, result, data);
     }
 
     @Override public Object onRetainNonConfigurationInstance() {
         return app != null && app.canMove()
-                ? new Retained(app, documents, qrScan, voiceSearch, keyboardNavigation)
+                ? new Retained(app, documents, qrScan, voiceSearch, updateInstaller, keyboardNavigation)
                 : null;
     }
 
     @Override protected void onDestroy() {
         if (pip != null) pip.dispose();
+        if (updateInstaller != null) {
+            if (isChangingConfigurations()) {
+                updateInstaller.detach(this);
+            } else {
+                updateInstaller.dispose();
+            }
+        }
         if (app != null) {
             if (isChangingConfigurations() && app.canMove()) {
                 app.leaveActivity();

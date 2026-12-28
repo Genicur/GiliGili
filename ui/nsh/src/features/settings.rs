@@ -19,6 +19,7 @@ mod rules;
 mod search;
 mod sponsor;
 mod switches;
+mod updates;
 
 use backup::Confirm;
 use details::{Detail, TextEdit};
@@ -48,9 +49,10 @@ use crate::{
         sheet::Popover,
     },
     policy::{Experience, InputMode, UiFamily},
-    tokens::{self, TypeScale},
+    tokens::{self, ControlScale, TypeScale},
 };
 use media_core::playback::{HoldRate, SubtitlePolicy};
+use nsh_core::element::ClipboardWrite;
 use ui_model::playlist::END_BEHAVIORS;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -239,8 +241,15 @@ impl Category {
                 ),
                 ("备份与恢复", &[More(Detail::Backup), More(Detail::WebDav)]),
                 (
-                    "关于 GiliGili",
-                    &[Shortcuts, More(Detail::Diagnostics), Feedback],
+                    "关于与更新",
+                    &[
+                        AppUpdate,
+                        UpdateChannel,
+                        AutoCheckUpdates,
+                        SupportLinks,
+                        Shortcuts,
+                        More(Detail::Diagnostics),
+                    ],
                 ),
                 ("重置", &[Reset, ClearAllData]),
             ],
@@ -379,6 +388,12 @@ fn route_surface(overlay: Option<Overlay>, busy: bool) -> SurfaceAction {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CopyStatus {
+    Copied,
+    Failed,
+}
+
 #[derive(Clone, Copy)]
 struct Editor {
     rail: PageRail,
@@ -416,6 +431,8 @@ struct Editor {
     choice: Signal<usize>,
     busy: Signal<bool>,
     message: Signal<String>,
+    copied: Signal<Option<(Setting, CopyStatus)>>,
+    copy_task: Task,
     list: ElementRef,
     choices: ElementRef,
     save: Task,
@@ -460,6 +477,8 @@ fn editor(shell: Shell, browser: Option<Browser>) -> Editor {
         choice: signal(0),
         busy,
         message: signal(String::new()),
+        copied: signal(None),
+        copy_task: Task::new(),
         list: element_ref(),
         choices: element_ref(),
         save: Task::new(),
@@ -892,7 +911,7 @@ impl Editor {
             | Setting::ManageAccounts => self.shell.secure_storage,
             Setting::WatchLaterAutoRemove => self.shell.tv && self.shell.secure_storage,
             Setting::Remember => page == Category::Accounts || !self.shell.secure_storage,
-            Setting::Feedback => !self.shell.tv,
+            Setting::SupportLinks => !self.shell.tv,
             Setting::CopyInfo => self.shell.clipboard,
             Setting::SponsorCopyUserId => !self.shell.tv && self.shell.clipboard,
             Setting::CardWidth(_)
@@ -1064,7 +1083,11 @@ impl Editor {
             .shell
             .preferences
             .with_untracked(|p| setting.field_for(p, self.shell.tv));
-        let row = if matches!(field, Field::Switch(..)) {
+        let row = if setting == Setting::AppUpdate {
+            self.app_update_row(focused)
+        } else if setting == Setting::SupportLinks {
+            self.support_links_row(focused)
+        } else if matches!(field, Field::Switch(..)) {
             switch_row(
                 ctx,
                 None,
@@ -1108,6 +1131,12 @@ impl Editor {
                     }
                     Setting::CdnVideo => self.cdn.title(self.shell),
                     Setting::CdnStart => self.cdn.label().into(),
+                    Setting::SponsorRegenerateUserId => if prefs.sponsor.has_valid_user_id() {
+                        "重新生成"
+                    } else {
+                        "立即生成"
+                    }
+                    .into(),
                     Setting::More(Detail::WebDav) if self.shell.tv => "只读同步".into(),
                     Setting::More(Detail::Interaction)
                         if self.shell.policy_untracked().is_tablet() =>
@@ -1133,6 +1162,14 @@ impl Editor {
                     }
                     Setting::FavoriteFolder => self.accounts.folder(prefs),
                     Setting::Order(group) => group.summary(prefs, self.shell),
+                    Setting::SponsorCopyUserId if !prefs.sponsor.has_valid_user_id() => {
+                        "未生成".into()
+                    }
+                    Setting::CopyInfo | Setting::SponsorCopyUserId => match self.copied.get() {
+                        Some((item, CopyStatus::Copied)) if item == setting => "已复制".into(),
+                        Some((item, CopyStatus::Failed)) if item == setting => "复制失败".into(),
+                        _ => String::new(),
+                    },
                     _ => setting.value_for(prefs, self.shell.tv),
                 })
             };
@@ -1160,36 +1197,82 @@ impl Editor {
             } else {
                 false
             };
-            let mut trailing = if let Field::Action(caption, variant) = field {
-                kit::controls::button(
-                    ctx,
-                    None,
-                    caption,
-                    variant,
-                    || false,
-                    || false,
-                    move || !self.busy.get(),
-                    press,
-                )
+            let mut trailing = if matches!(field, Field::Copy) {
+                self.copy_indicator(setting)
+            } else if setting == Setting::CacheUsage {
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(tokens::space::XS))
+                    .child(
+                        text(value)
+                            .text_size(move || px(TypeScale::for_distance(ctx.get().distance).label))
+                            .text_color(tokens::MUTED)
+                            .number_of_lines(1),
+                    )
+                    .child(dynamic(move || {
+                        let size = ControlScale::for_distance(ctx.get().distance).icon * 0.78;
+                        crate::style::icon(tokens::icons::REFRESH, size, || tokens::META.rgba())
+                    }))
+            } else if let Field::Action(caption, variant) = field {
+                let button_view = if matches!(
+                    setting,
+                    Setting::CdnStart | Setting::SponsorRegenerateUserId
+                ) {
+                    kit::controls::button(
+                        ctx,
+                        None,
+                        value,
+                        variant,
+                        || false,
+                        || false,
+                        move || !self.busy.get(),
+                        press,
+                    )
+                } else {
+                    kit::controls::button(
+                        ctx,
+                        None,
+                        caption,
+                        variant,
+                        || false,
+                        || false,
+                        move || !self.busy.get(),
+                        press,
+                    )
+                }
                 .label(title)
-                .test_id(&format!("{}-action", setting.id()))
+                .test_id(&format!("{}-action", setting.id()));
+                if setting == Setting::ClearOfflineFiles {
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(tokens::space::SM))
+                        .child(dynamic(move || {
+                            self.network.residual_offline_bytes().map(|bytes| {
+                                text(ui_model::format::format_bytes(bytes))
+                                    .text_size(move || {
+                                        px(TypeScale::for_distance(ctx.get().distance).label)
+                                    })
+                                    .text_color(tokens::MUTED)
+                                    .number_of_lines(1)
+                            })
+                        }))
+                        .child(button_view)
+                } else {
+                    button_view
+                }
             } else if setting == Setting::Typography {
                 view()
                     .flex_row()
                     .items_center()
                     .gap(px(tokens::space::XS))
                     .child(text(value).text_size(px(13.)).text_color(tokens::ACCENT))
-                    .child(dynamic(move || {
-                        crate::style::icon(
-                            if self.typography.get() {
-                                tokens::icons::CHEVRON_UP
-                            } else {
-                                tokens::icons::CHEVRON_DOWN
-                            },
-                            16.,
-                            || tokens::ACCENT.rgba(),
-                        )
-                    }))
+                    .child(tokens::icons::rotating_chevron(
+                        move || self.typography.get(),
+                        16.,
+                        || tokens::ACCENT.rgba(),
+                    ))
             } else if slider {
                 self.range(setting, field, stacked, compact_slider)
             } else if stepper {
@@ -1297,12 +1380,24 @@ impl Editor {
                     )
                     .child(trailing);
             }
+            let disabled = move || {
+                self.busy.get()
+                    || (setting == Setting::UpdateChannel && self.shell.updates.channel_locked())
+            };
             kit::controls::control_row(ctx, None, title, note, trailing, focused, stacked)
                 .role(AccessibilityRole::Button)
                 .accessibility_state(move || crate::style::selection(focused()))
                 .on_press(press)
-                .label(move || format!("{}，{}", title, value()))
-                .disabled(move || self.busy.get())
+                .label(move || {
+                    let current = value();
+                    if current.is_empty() {
+                        title.into()
+                    } else {
+                        format!("{title}，{current}")
+                    }
+                })
+                .disabled(disabled)
+                .opacity(move || if disabled() { 0.5_f32 } else { 1. })
         };
         settings::row(
             ctx,
@@ -1506,7 +1601,11 @@ impl Editor {
             Setting::CopyInfo => return self.copy_info(),
             Setting::ErrorLog => return self.open_error_log(),
             Setting::ClearErrorLog => return self.clear_error_log(),
-            Setting::Feedback => return self.open_feedback(),
+            Setting::AppUpdate => return self.shell.run_update_primary_action(),
+            Setting::UpdateChannel if self.shell.updates.channel_locked() => return,
+            Setting::SupportLinks => {
+                return self.open_external(app_core::REPOSITORY_URL.to_owned());
+            }
             Setting::SponsorCheck => return self.check_sponsor(),
             Setting::SponsorCopyUserId => return self.copy_sponsor_user_id(),
             Setting::SponsorRegenerateUserId => return self.regenerate_sponsor_user_id(),
@@ -1612,11 +1711,107 @@ impl Editor {
                 self.choice.set(selected);
                 self.open_overlay(Overlay::Picker(setting));
             }
-            Field::Link(_) | Field::Action(..) => {}
+            Field::Link(_) | Field::Action(..) | Field::Copy => {}
         }
     }
 
+    pub(super) fn copy_setting(
+        self,
+        setting: Setting,
+        data: String,
+        written: &'static str,
+        requested: &'static str,
+        failed: &'static str,
+    ) {
+        if !self.shell.clipboard {
+            return;
+        }
+        let answer = set_clipboard_text(data);
+        self.copy_task.start(async move {
+            let (status, message) = match answer.await {
+                ClipboardWrite::Written => (CopyStatus::Copied, written),
+                ClipboardWrite::Requested => (CopyStatus::Copied, requested),
+                ClipboardWrite::Failed => (CopyStatus::Failed, failed),
+            };
+            self.copied.set(Some((setting, status)));
+            self.message.set(message.into());
+            timer(std::time::Duration::from_secs(2)).await;
+            if self.copied.get_untracked() == Some((setting, status)) {
+                self.copied.set(None);
+            }
+        });
+    }
+
+    fn copy_indicator(self, setting: Setting) -> View {
+        let ctx = self.shell.ui_ctx;
+        let state = move || {
+            self.copied
+                .get()
+                .and_then(|(item, status)| (item == setting).then_some(status))
+        };
+        let icon_id = format!("{}-icon", setting.id());
+        view()
+            .flex_row()
+            .items_center()
+            .gap(px(tokens::space::XS))
+            .child(dynamic(move || {
+                let text_size = move || px(TypeScale::for_distance(ctx.get().distance).label);
+                if setting == Setting::SponsorCopyUserId
+                    && !self
+                        .shell
+                        .preferences
+                        .with(|p| p.sponsor.has_valid_user_id())
+                {
+                    return text("未生成")
+                        .text_size(text_size)
+                        .text_color(tokens::MUTED)
+                        .number_of_lines(1)
+                        .into_element();
+                }
+                let size = ControlScale::for_distance(ctx.get().distance).icon * 0.85;
+                match state() {
+                    Some(CopyStatus::Copied) => view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(tokens::space::XS))
+                        .child(
+                            text("已复制")
+                                .text_size(text_size)
+                                .text_color(tokens::ACCENT)
+                                .number_of_lines(1),
+                        )
+                        .child(crate::style::icon(tokens::icons::DONE, size, || {
+                            tokens::ACCENT.rgba()
+                        }))
+                        .into_element(),
+                    Some(CopyStatus::Failed) => view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(tokens::space::XS))
+                        .child(
+                            text("复制失败")
+                                .text_size(text_size)
+                                .text_color(tokens::status::DANGER)
+                                .number_of_lines(1),
+                        )
+                        .child(crate::style::icon(tokens::icons::COPY, size, || {
+                            tokens::status::DANGER.rgba()
+                        }))
+                        .into_element(),
+                    None => view()
+                        .test_id(&icon_id)
+                        .child(crate::style::icon(tokens::icons::COPY, size, || {
+                            tokens::MUTED.rgba()
+                        }))
+                        .into_element(),
+                }
+            }))
+    }
+
     fn adjust(self, setting: Setting) {
+        if setting == Setting::UpdateChannel && self.shell.updates.channel_locked() {
+            return;
+        }
         let prefs = self.shell.preferences.get_untracked();
         let field = setting.field_for(&prefs, self.shell.tv);
         if !matches!(field, Field::Menu { .. }) {

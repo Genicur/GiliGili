@@ -30,6 +30,7 @@ fn diagnostics_shows_redacted_error_log_copies_and_clears() -> Result<(), String
     ui.wait_for("id:settings-error-log-content")?;
 
     ui.press("id:settings-copy-error-log")?;
+    ui.wait_for("id:settings-copy-error-log >> text:已复制")?;
     ui.wait_until("error log clipboard", Duration::from_secs(3), |screen| {
         screen
             .clipboard()

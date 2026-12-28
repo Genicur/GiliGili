@@ -76,6 +76,8 @@ impl Editor {
         self.cdn.clear();
         self.network.enter(self.shell, cat);
         self.diagnostics.enter(self.shell, cat);
+        self.copy_task.cancel();
+        self.copied.set(None);
         self.message.set(String::new());
         if let Some(first) = cat
             .items(self.shell.policy_untracked().experience)
