@@ -19,7 +19,21 @@ impl Browser {
                         Tab::Live => "home-tab-live".into(),
                         Tab::Feed(home) => format!("home-tab-{}", home as usize),
                     };
-                    SegmentedItem::new(tab.label()).with_test_id(id)
+                    let item = SegmentedItem::new(tab.label()).with_test_id(id);
+                    let hint = match tab {
+                        Tab::Live => "长按打开直播分区",
+                        Tab::Feed(Home::Anime) => "长按打开番剧索引",
+                        Tab::Feed(Home::Film) => "长按打开影视索引",
+                        _ => return item,
+                    };
+                    item.with_long_press(hint, move || {
+                        self.shell.note_touch_input();
+                        crate::kit::trigger_haptic(
+                            self.shell.policy_untracked(),
+                            Haptic::Impact(HapticImpact::Light),
+                        );
+                        channels::open_index(self, tab);
+                    })
                 })
                 .collect()
         };

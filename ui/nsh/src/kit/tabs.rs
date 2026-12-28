@@ -1,5 +1,5 @@
 use crate::{
-    kit::focus::shows_focus,
+    kit::focus::{compact_target, tab_indicator},
     style::selection,
     tokens::{self, TypeScale},
 };
@@ -65,12 +65,34 @@ pub(crate) fn swipe_from(
     if input.ui_ctx.get_untracked().is_tv() {
         return view();
     }
-    let start = stored(None);
-    view()
-        .pan_activation(PanActivation::horizontal(
+    swipe_surface(
+        view().pan_activation(PanActivation::horizontal(
             px(SWIPE_ACTIVATION_X_DP),
             px(SWIPE_ACTIVATION_Y_DP),
-        ))
+        )),
+        input,
+        on_swipe,
+    )
+}
+
+pub(crate) fn swipe_over_scroll(
+    input: impl Into<super::InputContext>,
+    on_swipe: impl Fn(Swipe, f32) + 'static,
+) -> View {
+    swipe_surface(
+        view().pan_values(Some(&animated_value(0.)), None),
+        input.into(),
+        on_swipe,
+    )
+}
+
+fn swipe_surface(
+    surface: View,
+    input: super::InputContext,
+    on_swipe: impl Fn(Swipe, f32) + 'static,
+) -> View {
+    let start = stored(None);
+    surface
         .on_touch(move |event: &TouchEvent| {
             if event.phase == TouchPhase::Cancel || event.points.len() != 1 {
                 start.replace(None);
@@ -91,50 +113,49 @@ pub(crate) fn swipe_from(
 
 pub fn fixed_tab(
     input: impl Into<super::InputContext>,
-    title: &'static str,
+    title: impl IntoReactive<SharedString>,
     selected: impl Fn() -> bool + Copy + 'static,
     focused: impl Fn() -> bool + Copy + 'static,
     press: impl Fn() + 'static,
 ) -> View {
     let input = input.into();
     let ctx = input.ui_ctx;
+    let title = title.into_reactive();
     let base = view()
         .map(crate::kit::transition::changes(ctx, selected, |_, _| 0.))
         .flex_1()
         .min_w_0()
         .h_full()
-        .items_center()
-        .justify_center()
         .role(AccessibilityRole::Tab)
-        .label(title)
-        .accessibility_state(move || selection(selected() || shows_focus(ctx.get(), focused())))
+        .label(title.clone())
+        .accessibility_state(move || selection(selected()))
         .on_press(move || {
             input.note_touch();
             press();
-        })
-        .child(
-            text(title)
-                .text_size(move || {
-                    px(if ctx.get().is_tv() {
-                        TypeScale::for_distance(ctx.get().distance).label
-                    } else if ctx.get().safe_width() < 350. {
-                        14.
-                    } else {
-                        16.
-                    })
+        });
+    let content = view().py(px(5.)).px(px(4.)).child(
+        text(title)
+            .text_size(move || {
+                px(if ctx.get().is_tv() {
+                    TypeScale::for_distance(ctx.get().distance).label
+                } else if ctx.get().safe_width() < 350. {
+                    14.
+                } else {
+                    16.
                 })
-                .font_weight(FontWeight::MEDIUM)
-                .number_of_lines(1)
-                .text_color(move || {
-                    (if selected() {
-                        tokens::ACCENT
-                    } else {
-                        tokens::INK
-                    })
-                    .rgba()
-                }),
-        );
-    super::focus::focus_chrome(base, ctx, focused, selected, tokens::radius::SM)
+            })
+            .font_weight(FontWeight::MEDIUM)
+            .number_of_lines(1)
+            .text_color(move || {
+                (if selected() {
+                    tokens::ACCENT
+                } else {
+                    tokens::INK
+                })
+                .rgba()
+            }),
+    );
+    compact_target(base, content, ctx, focused).child(when(selected, tab_indicator))
 }
 
 pub fn section_tab(
@@ -146,6 +167,9 @@ pub fn section_tab(
 ) -> View {
     let input = input.into();
     let ctx = input.ui_ctx;
+    if !ctx.get_untracked().is_tv() {
+        return fixed_tab(input, title, selected, focused, press).max_w(px(120.));
+    }
     super::controls::pill_button(ctx, None, title, focused, selected, move || {
         input.note_touch();
         press();
@@ -154,7 +178,7 @@ pub fn section_tab(
     .flex_1()
     .min_w_0()
     .px(px(0.))
-    .max_w(move || px(if ctx.get().is_tv() { 140. } else { 120. }))
+    .max_w(px(140.))
 }
 
 #[cfg(test)]

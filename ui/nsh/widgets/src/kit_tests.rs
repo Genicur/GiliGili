@@ -860,7 +860,10 @@ fn Tier0FoundationWidgetFixture() -> impl IntoElement {
         ..ControlStyle::default()
     });
     let rail_ctx = computed(move || crate::nav_shell::RailLayout {
-        style: style.get(),
+        style: ControlStyle {
+            focus_visible: true,
+            ..style.get()
+        },
         scale: 1.,
         width: 56.,
         collapsed: 56.,
@@ -999,7 +1002,7 @@ fn Tier0FoundationWidgetFixture() -> impl IntoElement {
                 },
             ],
             |v| v == 1,
-            |_| false,
+            |v| v == 0,
             |_| {},
         ))
         .child(crate::sheet::sheet_backdrop(
@@ -1064,14 +1067,29 @@ fn tier0_widgets_align_settings_compact_nav_indicator_avatar_speed_grid_and_shee
     assert_eq!(frame_of(&batch, avatar)?.size.height, px(24.));
 
     let mine_tab = find_by_test_id(&batch, "tab-mine")?;
-    assert!(style_of(&batch, mine_tab).is_ok());
+    assert!(
+        style_of(&batch, mine_tab)
+            .ok()
+            .is_none_or(|style| style.background_color.is_transparent())
+    );
     let home_tab = find_by_test_id(&batch, "tab-home")?;
     let tab_size = frame_of(&batch, mine_tab)?.size;
     assert_eq!(tab_size, frame_of(&batch, home_tab)?.size);
     assert!(tab_size.height >= px(48.));
     let marker = find_by_test_id(&batch, "bottom-nav-indicator")?;
-    assert_eq!(frame_of(&batch, marker)?.size.width, px(28.));
-    assert_eq!(frame_of(&batch, marker)?.size.height, px(2.));
+    let highlight = children_of(&batch, home_tab)
+        .into_iter()
+        .find(|id| {
+            style_of(&batch, *id).is_ok_and(|style| !style.background_color.is_transparent())
+        })
+        .ok_or("missing focus highlight")?;
+    let bounds = frame_of(&batch, highlight)?;
+    assert!(bounds.size.width < tab_size.width && bounds.size.height < tab_size.height);
+    assert!(!style_of(&batch, highlight)?.borders.is_visible());
+    assert!(!props_of(&batch, home_tab)?.accessibility.state.selected);
+    let line = frame_of(&batch, marker)?;
+    assert_eq!(line.size, Size::new(px(28.), px(2.)));
+    assert!((line.origin.x.0 * 2. + line.size.width.0 - tab_size.width.0).abs() <= 1.);
 
     let sheet_panel = find_by_test_id(&batch, "sheet-panel")?;
     let panel_absorbs_press = batch.items.iter().any(|item| {

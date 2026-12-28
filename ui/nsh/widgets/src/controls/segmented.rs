@@ -3,17 +3,31 @@ use super::*;
 #[derive(Clone)]
 pub struct SegmentedItem {
     pub label: Reactive<SharedString>,
+    pub count: Option<Memo<Option<String>>>,
     pub accessible_label: Option<SharedString>,
     pub test_id: Option<SharedString>,
+    long_press: Option<(&'static str, Rc<dyn Fn()>)>,
 }
 
 impl SegmentedItem {
     pub fn new(label: impl IntoReactive<SharedString>) -> Self {
         Self {
             label: label.into_reactive(),
+            count: None,
             accessible_label: None,
             test_id: None,
+            long_press: None,
         }
+    }
+
+    pub fn with_long_press(mut self, hint: &'static str, action: impl Fn() + 'static) -> Self {
+        self.long_press = Some((hint, Rc::new(action)));
+        self
+    }
+
+    pub fn with_count(mut self, count: impl Fn() -> Option<String> + 'static) -> Self {
+        self.count = Some(computed(count));
+        self
     }
 
     pub fn with_test_id(mut self, id: impl Into<SharedString>) -> Self {
@@ -337,10 +351,68 @@ impl SegmentedControl {
                                 .rgba()
                             })
                     })));
+                if let Some((hint, action)) = item.long_press {
+                    option = hold_feedback(option.hint(hint), &state, action);
+                }
+                if let Some(count) = item.count {
+                    option = option.child(dynamic(state.bind(move |s| {
+                        let color = if s.active() {
+                            tokens::ACCENT
+                        } else {
+                            tokens::MUTED
+                        };
+                        count
+                            .get()
+                            .map(|n| crate::tabs::tab_count(n).text_color(color))
+                    })));
+                }
                 if let Some(id) = item.test_id {
                     option = option.test_id(&id);
                 }
                 option
             }))
     }
+}
+
+fn hold_feedback(option: View, state: &Control, action: Rc<dyn Fn()>) -> View {
+    let hold = animated_value(0.);
+    let nudge = animated_value(0.);
+    let release = move || {
+        if reduce_motion() {
+            hold.set(0.);
+        } else {
+            let _ = hold.timing(0., 110., Easing::EaseOut);
+        }
+    };
+    option
+        .bind_scale(&hold.interpolate(&[0., 1.], &[1., 0.93]))
+        .bind_translate_x(&nudge)
+        .child(
+            view()
+                .absolute()
+                .bottom(px(2.))
+                .w(px(24.))
+                .h(px(2.))
+                .rounded(px(1.))
+                .bg(tokens::ACCENT)
+                .pointer_events(PointerEvents::None)
+                .bind_opacity(&hold.interpolate(&[0.3, 1.], &[0., 1.]))
+                .bind_scale(&hold),
+        )
+        .on_press_down(state.press(move || {
+            if !reduce_motion() {
+                let _ = hold.timing(1., 330., Easing::Linear);
+            }
+        }))
+        .on_press_up(release)
+        .on_long_press(state.press(move || {
+            release();
+            if !reduce_motion() {
+                let _ = nudge.keyframes(
+                    [0., -1.5, 1., -0.5, 0.].map(Keyframe::new),
+                    KeyframeTiming::new(145.).easing(Easing::EaseInOut),
+                );
+            }
+            action();
+        }))
 }

@@ -248,14 +248,14 @@ pub fn destinations<T: Copy + 'static>(
                             .test_id(id)
                             .flex_1()
                             .h(move || px(ctx.get().bottom_height - 8.))
-                            .flex_col()
-                            .items_center()
-                            .justify_center()
-                            .gap(px(2.))
                             .role(AccessibilityRole::Button)
                             .label(label)
                             .accessibility_state(move || selection(active()))
-                            .on_press(move || press(value))
+                            .on_press(move || press(value));
+                        let content = view()
+                            .min_w(px(tokens::MIN_TOUCH_TARGET))
+                            .p(px(2.))
+                            .gap(px(2.))
                             .child(icon_slot)
                             .child(
                                 text(label)
@@ -263,25 +263,11 @@ pub fn destinations<T: Copy + 'static>(
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(tint)
                                     .number_of_lines(1),
-                            )
+                            );
+                        focus::compact_target(button, content, ctx, focused)
                             .child(when(active, || {
-                                view()
-                                    .absolute()
-                                    .bottom(px(0.))
-                                    .left_0()
-                                    .right_0()
-                                    .items_center()
-                                    .pointer_events(PointerEvents::None)
-                                    .child(
-                                        view()
-                                            .test_id("bottom-nav-indicator")
-                                            .w(px(28.))
-                                            .h(px(2.))
-                                            .rounded(px(1.))
-                                            .bg(tokens::ACCENT),
-                                    )
-                            }));
-                        focus_chrome(button, ctx, focused, active, tokens::radius::SM)
+                                focus::tab_indicator().test_id("bottom-nav-indicator")
+                            }))
                     })),
             );
     }

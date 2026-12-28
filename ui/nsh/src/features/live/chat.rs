@@ -23,6 +23,7 @@ use ui_nsh_widgets::{
 
 #[derive(Clone, Copy)]
 pub(super) struct Chat {
+    owner: Owner,
     pub enabled: Signal<bool>,
     pub room: Signal<Option<NonZeroU64>>,
     pub interactions: interactions::Interactions,
@@ -63,6 +64,7 @@ pub(super) struct Chat {
 impl Chat {
     pub fn new(shell: Shell, overlay: Signal<LiveOverlay>) -> Self {
         let chat = Self {
+            owner: Owner::current(),
             enabled: signal(!shell.tv),
             room: signal(None),
             interactions: interactions::Interactions::new(),
@@ -432,6 +434,10 @@ impl Chat {
         self.generation.get()
     }
 
+    pub(super) fn spawn_write(self, job: impl Future<Output = ()> + 'static) {
+        spawn_in(self.owner, job);
+    }
+
     pub(super) fn anchor_uid(self) -> Option<NonZeroU64> {
         self.anchor_id.get_untracked()
     }
@@ -501,6 +507,12 @@ impl Chat {
         );
     }
 
+    #[cfg(test)]
+    pub(super) fn seed_follow(self, state: Follow) {
+        self.anchor_id.set(Some(state.owner));
+        self.follow.set(Some(state));
+    }
+
     fn toggle_follow(self, r: Room) {
         if self.changing.get_untracked() {
             return;
@@ -512,7 +524,7 @@ impl Chat {
         let generation = self.generation.get();
         self.changing.set(true);
         let client = r.shell.client.get();
-        spawn(async move {
+        self.spawn_write(async move {
             let result = client
                 .write(move |app| engagement::toggle_follow(app, state))
                 .await;
@@ -522,6 +534,9 @@ impl Chat {
             self.changing.set(false);
             match result {
                 Ok(next) => self.follow.set(Some(next)),
+                Err(RequestError::PermissionDenied) => {
+                    r.notify("无法更改关注状态，请检查主账号".into())
+                }
                 Err(e) => r.notify(describe(&e)),
             }
         });
@@ -582,7 +597,7 @@ impl Chat {
         self.sending.set(true);
         let client = r.shell.client.get();
         let generation = self.generation.get();
-        spawn(async move {
+        self.spawn_write(async move {
             let result = client
                 .write(move |app| match post {
                     Action::Send(text) => {

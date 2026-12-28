@@ -116,7 +116,7 @@ impl AccountPage {
                     .set(AccountMode::Login(LoginState::Native(NativeStep::Input)));
                 true
             }
-            NativeStep::Input | NativeStep::Submitting { .. } => false,
+            NativeStep::Input | NativeStep::Sending { .. } | NativeStep::Submitting { .. } => false,
         }
     }
 
@@ -190,14 +190,24 @@ impl AccountPage {
         }
         let phone_confirm = current.phone_confirm();
         self.stop_qr();
-        f.blur();
-        self.mode.set(AccountMode::Login(LoginState::Native(
+        let step = if matches!(
+            action,
+            LoginAction::Start(Attempt::Sms(_) | Attempt::Confirm(_), _)
+        ) {
+            f.secret.set(String::new());
+            self.message.set(String::new());
+            NativeStep::Sending {
+                phone_confirm: phone_confirm.clone(),
+            }
+        } else {
+            f.blur();
+            self.message.set("正在验证…".into());
             NativeStep::Submitting {
                 phone_confirm: phone_confirm.clone(),
-            },
-        )));
+            }
+        };
+        self.mode.set(AccountMode::Login(LoginState::Native(step)));
         f.reveal.set(false);
-        self.message.set("正在验证…".into());
         let client = self.shell.client.get();
         f.work.start(async move {
             let result = client
@@ -220,6 +230,7 @@ impl AccountPage {
                             .set("此设备无法显示安全验证，请改用扫码登录。".into());
                         return;
                     }
+                    f.blur();
                     f.challenge.replace(Some(Challenge { captcha, attempt }));
                     self.message.set(String::new());
                     self.mode.set(AccountMode::Login(LoginState::Native(
@@ -239,13 +250,14 @@ impl AccountPage {
                 }
                 Ok(Step::Sent(ticket)) => {
                     f.ticket.replace(Some(ticket));
-                    f.secret.set(String::new());
                     f.countdown();
-                    f.item.set(Item::Secret);
                     self.mode
                         .set(AccountMode::Login(LoginState::Native(restore_step())));
                     self.message.set("短信已发送，请输入验证码。".into());
-                    if lifecycle() == Lifecycle::Active {
+                    if !self.shell.ui_ctx.get_untracked().is_phone()
+                        && lifecycle() == Lifecycle::Active
+                    {
+                        f.item.set(Item::Secret);
                         f.secret_input.focus();
                     }
                 }
@@ -424,7 +436,7 @@ impl AccountPage {
             ctx: computed(move || self.shell.ui_ctx.get().controls()),
             form: self.form.fields,
             phone_confirm: computed(move || self.mode.with(AccountMode::phone_confirm)),
-            busy: computed(move || self.mode.with(AccountMode::is_busy)),
+            progress: computed(move || self.mode.with(AccountMode::progress)),
             message: self.message,
             keys: self.shell.keys,
             event: move |event| match event {
@@ -433,6 +445,11 @@ impl AccountPage {
                 FieldEvent::Touch => self.shell.note_touch_input(),
                 FieldEvent::InvalidateTicket => {
                     self.form.ticket.replace(None);
+                    if self.mode.with_untracked(AccountMode::progress) == Progress::Sending {
+                        self.form.work.cancel();
+                        self.mode
+                            .set(AccountMode::Login(LoginState::Native(NativeStep::Input)));
+                    }
                 }
             },
         }

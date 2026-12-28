@@ -93,6 +93,7 @@ impl Directory {
                 .collect::<Vec<_>>()
         });
         let menu = Menu {
+            owner: Owner::current(),
             b,
             directory: self,
             picker: Picker::for_shell(b.shell),
@@ -134,6 +135,7 @@ enum Action {
 
 #[derive(Clone, Copy)]
 struct Menu {
+    owner: Owner,
     b: Browser,
     directory: Directory,
     picker: Picker,
@@ -265,7 +267,6 @@ impl Menu {
         let b = self.b;
         let epoch = b.shell.identity_epoch.get_untracked();
         let client = b.shell.client.get();
-        let owner = Owner::current();
         let uid = self.uid;
         let source = self.source;
         let resources = self.resources.get();
@@ -283,7 +284,7 @@ impl Menu {
                 if b.shell.identity_epoch.try_get() != Some(epoch) {
                     return;
                 }
-                if owner.is_live() {
+                if self.owner.is_live() {
                     b.sheet.set(None);
                 }
                 if let Err(error) = result {

@@ -39,6 +39,42 @@ fn sample() -> PostPreview {
     }
 }
 
+#[component]
+fn PostActions() -> impl IntoElement {
+    crate::with_shell(|shell| {
+        let b = browser(shell);
+        let mut post = sample();
+        post.owned = true;
+        let mut page = super::super::tests::sample_page(1);
+        page.items[0].target = Target::Reading(post.source);
+        page.items[0].post = Some(std::sync::Arc::new(post));
+        b.display(page.into(), Load::Open);
+        b.sheet.set(Some(Sheet::Post(0)));
+        view()
+            .size_full()
+            .child(text(move || b.banner.get().unwrap_or_default()))
+            .child(when(
+                move || b.social.is_card_busy(DynamicId(NonZeroU64::MIN)),
+                || text("处理中"),
+            ))
+            .child(when(
+                move || b.sheet.get().is_some(),
+                move || social::post_menu(b, 0),
+            ))
+    })
+}
+
+#[test]
+fn phone_pin_finishes_after_post_menu_closes() -> Result<(), String> {
+    let (_private, mut ui) = space_dm_test::start_harness::<PostActions>(390., 780., 390)?;
+    ui.wait_for("text:置顶")?;
+    ui.press("text:置顶")?;
+    ui.wait_for("text:登录主账号后可操作动态。")?;
+    assert!(!ui.shows("处理中"));
+    assert!(!ui.shows("置顶"));
+    Ok(())
+}
+
 #[test]
 fn social_actions_use_distinct_icons_from_playback_controls() {
     for desktop in [false, true] {
@@ -133,7 +169,7 @@ fn Fixture() -> impl IntoElement {
                             item,
                             ctx.get_untracked().content_width().min(748.),
                             false,
-                            false,
+                            || false,
                             activate,
                             move |id, video| {
                                 assert_eq!(video, &VideoId::Av(NonZeroU64::MIN));
@@ -367,7 +403,7 @@ fn InteractiveDynamicCardFixture() -> impl IntoElement {
             &post,
             ctx.get_untracked().content_width().min(748.),
             false,
-            false,
+            move || selected.get() == "reservation",
             activate,
             |_, _| None,
         ))
@@ -390,9 +426,11 @@ fn social_card_exposes_pinned_badge_vote_reservation_and_more_actions() -> Resul
     assert!(ui.shows("vote"));
     ui.press("id:dynamic-reservation-toggle-0")?;
     assert!(ui.shows("reservation"));
+    assert!(ui.shows("处理中…"));
     assert!(!ui.shows("更多"));
     ui.long_press("id:social-author-0")?;
     assert!(ui.shows("menu"));
+    assert!(ui.shows("预约"));
     Ok(())
 }
 
@@ -449,7 +487,7 @@ fn TabletDesktopParityFixture() -> impl IntoElement {
             &post,
             748.,
             false,
-            false,
+            || false,
             activate,
             |_, _| None,
         ))
@@ -561,7 +599,7 @@ fn TwoColumnDesktopParityFixture() -> impl IntoElement {
                 post,
                 593.,
                 true,
-                false,
+                || false,
                 activate,
                 |_, _| None,
             ))
@@ -755,7 +793,7 @@ fn StretchedVideoAndReservationFixture() -> impl IntoElement {
                 post,
                 593.,
                 true,
-                false,
+                || false,
                 activate,
                 |_, _| None,
             ))

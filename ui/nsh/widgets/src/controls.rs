@@ -694,6 +694,7 @@ pub fn speed_chip_grid(
                     let is_focused = move || enabled() && shows_focus(ctx.get(), focused(index));
                     view()
                         .test_id(&format!("{id_prefix}-{index}"))
+                        .element_ref(&crate::focus::reveal_focused(ctx, move || focused(index)))
                         .flex_1()
                         .min_w_0()
                         .h(move || {

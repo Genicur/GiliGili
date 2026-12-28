@@ -12,6 +12,7 @@ use nsh_core::{ResizeMode, element::ImageSrc, prelude::*};
 use std::rc::Rc;
 
 const DOWN: &str = include_str!("../../../../assets/icons/iconoir/thumbs-down.svg");
+const DISLIKED: &str = include_str!("../../../../assets/icons/iconoir/thumbs-down-solid.svg");
 
 fn label(s: impl IntoReactive<SharedString>, size: f32, color: Tone) -> Text {
     text(s).text_size(px(size)).text_color(color)
@@ -113,11 +114,17 @@ pub fn sort_button(
         }))
 }
 
+pub enum Toolbar {
+    Full(Reactive<SharedString>),
+    Inline,
+    SortOnly,
+}
+
 pub fn toolbar(
     ctx: Memo<impl ControlContext>,
     selected: impl Fn() -> Tool + Copy + 'static,
     mine: impl Fn() -> bool + Copy + 'static,
-    count: Option<impl IntoReactive<SharedString>>,
+    toolbar: Toolbar,
     focus: impl Fn() -> Option<Tool> + Copy + 'static,
     busy: impl Fn() -> bool + Copy + 'static,
     tap: impl Fn(Tool) + Copy + 'static,
@@ -126,7 +133,7 @@ pub fn toolbar(
     let desktop = style.layout == ControlLayout::Desktop;
     let compact = style.layout != ControlLayout::Tv;
     let scale = style.typography.body / 14.;
-    let inline = count.is_none() && compact;
+    let inline = !matches!(toolbar, Toolbar::Full(_)) && compact;
     let sort_control = dynamic(move || {
         let mut items = vec![
             (
@@ -228,7 +235,11 @@ pub fn toolbar(
             )
             .into_element()
     });
-    let count = count.map(IntoReactive::into_reactive);
+    let count = match toolbar {
+        Toolbar::Full(count) => Some(count),
+        Toolbar::Inline => None,
+        Toolbar::SortOnly => return view().flex_none().child(sort_control),
+    };
     view()
         .flex_none()
         .flex_row()
@@ -297,8 +308,10 @@ pub enum Action {
 impl Action {
     fn button(self, selected: bool) -> (&'static str, &'static str, &'static str) {
         match self {
-            Self::Like => ("like", THUMB, if selected { "取消点赞" } else { "点赞" }),
-            Self::Dislike => ("dislike", DOWN, if selected { "取消点踩" } else { "点踩" }),
+            Self::Like if selected => ("like", LIKED, "取消点赞"),
+            Self::Like => ("like", THUMB, "点赞"),
+            Self::Dislike if selected => ("dislike", DISLIKED, "取消点踩"),
+            Self::Dislike => ("dislike", DOWN, "点踩"),
             Self::Reply => ("reply", UNDO, "回复"),
             Self::More => ("more", MORE_HORIZ, "更多操作"),
             Self::Thread => ("thread", COMMENT, "查看回复"),
@@ -505,7 +518,7 @@ impl Card {
                             button,
                             ctx,
                             move || action_focus(kind),
-                            move || selected,
+                            || false,
                             radius::SM,
                         )
                     }))
@@ -672,7 +685,7 @@ impl Card {
                             button,
                             ctx,
                             move || action_focus(kind),
-                            move || selected,
+                            || false,
                             radius::SM,
                         )
                     })),

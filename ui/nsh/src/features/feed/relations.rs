@@ -439,6 +439,7 @@ impl Follows {
 
         type GroupWrite =
             Box<dyn FnOnce(&app_core::Application) -> Result<(), RequestError> + Send>;
+        let owner = Owner::current();
         let run_group_write =
             move |task_fn: GroupWrite, deleted: Option<GroupId>| {
                 if busy.get_untracked() {
@@ -448,7 +449,6 @@ impl Follows {
                 error.set(String::new());
                 let client = b.shell.client.get();
                 let epoch = b.shell.identity_epoch.get_untracked();
-                let owner = Owner::current();
                 Owner::detached().run(|| {
                     spawn(async move {
                         let result = client.write(task_fn).await;
@@ -2055,6 +2055,13 @@ mod tests {
 
         ui.press("id:relation-manage-groups")?;
         ui.wait_for("id:follow-groups-sheet")?;
+        ui.press("id:follow-group-down-0")?;
+        ui.wait_for("text:此内容需要登录后查看")?;
+        assert!(
+            !ui.screen()
+                .accessibility_state("id:follow-group-down-0")?
+                .disabled
+        );
         ui.type_text("id:follow-group-create-input", "游戏")?;
         assert!(
             !ui.screen()

@@ -75,7 +75,6 @@ pub(crate) fn tool_row<A: Clone + 'static>(
                 .px(px(7.))
                 .min_h(px(32.))
                 .rounded(px(6.))
-                .when(tool.active, |v| v.bg(SELECTION))
                 .role(AccessibilityRole::Button)
                 .label(label)
                 .accessibility_state(move || selection(tool.active))
@@ -85,7 +84,14 @@ pub(crate) fn tool_row<A: Clone + 'static>(
                         .hover(|v| v.bg(HOVER))
                         .active(|v| v.bg(PRESSED))
                 })
-                .child(tool.glyph.map(|g| icon(g, 15., move || color.rgba())))
+                .child(tool.glyph.map(|glyph| {
+                    let glyph = match glyph {
+                        THUMB if tool.active => LIKED,
+                        STAR if tool.active => STAR_SOLID,
+                        _ => glyph,
+                    };
+                    icon(glyph, 15., move || color.rgba())
+                }))
                 .child(
                     text(tool.label)
                         .text_size(px(13.))

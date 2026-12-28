@@ -23,6 +23,7 @@ enum PhoneContentKind {
     SpaceAccount(std::num::NonZeroU64, mobile_client::creator::Section),
     Directory,
     Posts,
+    Live,
     Feed,
 }
 
@@ -47,6 +48,8 @@ impl Browser {
         let content_kind = computed(move || {
             if let Some((uid, section)) = route.with(mine::space::account) {
                 PhoneContentKind::SpaceAccount(uid, section)
+            } else if route.with(|route| matches!(route, Browse::Live(..))) {
+                PhoneContentKind::Live
             } else if route.with(social::directory) {
                 PhoneContentKind::Directory
             } else if route.with(social::posts) {
@@ -208,31 +211,9 @@ impl Browser {
                                                     move || b.mine(),
                                                 )
                                                 .otherwise(move || {
-                                                    swipe_from(shell, move |swipe, x| {
-                                                        b.swipe(swipe, x)
+                                                    dynamic(move || {
+                                                        b.phone_content(content_kind.get())
                                                     })
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .min_h_0()
-                                                    .child(dynamic(move || {
-                                                        match content_kind.get() {
-                                                            PhoneContentKind::SpaceAccount(
-                                                                uid,
-                                                                section,
-                                                            ) => untracked(|| {
-                                                                b.space.account(b, uid, section)
-                                                            }),
-                                                            PhoneContentKind::Directory => {
-                                                                b.grid(true, false)
-                                                            }
-                                                            PhoneContentKind::Posts => {
-                                                                b.grid(false, true)
-                                                            }
-                                                            PhoneContentKind::Feed => {
-                                                                b.grid(false, false)
-                                                            }
-                                                        }
-                                                    }))
                                                 }),
                                             ),
                                     )
@@ -260,9 +241,27 @@ impl Browser {
                 move || dynamic(move || b.rail(true, search_open_id)),
             ))
     }
+
+    fn phone_content(self, kind: PhoneContentKind) -> View {
+        let swipe = move |direction, x| self.swipe(direction, x);
+        let surface = if kind == PhoneContentKind::Live {
+            crate::kit::tabs::swipe_over_scroll(self.shell, swipe)
+        } else {
+            swipe_from(self.shell, swipe)
+        };
+        surface.flex_1().min_w_0().min_h_0().child(match kind {
+            PhoneContentKind::SpaceAccount(uid, section) => {
+                untracked(|| self.space.account(self, uid, section))
+            }
+            PhoneContentKind::Directory => self.grid(true, false),
+            PhoneContentKind::Posts => self.grid(false, true),
+            PhoneContentKind::Live => self.grid_with_header(false, false, GridHeader::Live),
+            PhoneContentKind::Feed => self.grid(false, false),
+        })
+    }
+
     fn phone_header(self, social: bool) -> View {
         let ctx = self.shell.ui_ctx;
-        let live = move || matches!(self.route.get(), Browse::Live(..));
         let private = move || !self.shell.preferences.with(|prefs| prefs.remember());
         view()
             .w_full()
@@ -287,140 +286,16 @@ impl Browser {
                     )),
             )
             .child(when(
-                move || !social && (live() || private()),
+                move || !social && private(),
                 move || {
                     view()
-                        .w_full()
-                        .h(move || {
-                            px(if !live() {
-                                28.
-                            } else if ctx.get().window == crate::policy::WindowClass::ShortWide {
-                                40.
-                            } else {
-                                44.
-                            })
-                        })
+                        .h(px(28.))
+                        .justify_center()
+                        .px(px(tokens::space::SM))
                         .child(
-                            scroll()
-                                .horizontal()
-                                .scrollbar(false)
-                                .w_full()
-                                .h_full()
-                                .child(
-                                    view()
-                                        .h_full()
-                                        .flex_row()
-                                        .items_center()
-                                        .gap(px(tokens::space::SM))
-                                        .px(px(tokens::space::SM))
-                                        .child(when(live, move || {
-                                            let is_area = move || {
-                                                matches!(
-                                                    self.route.get(),
-                                                    Browse::Live(
-                                                        mobile_client::live::Browse::Area { .. }
-                                                            | mobile_client::live::Browse::All,
-                                                        _
-                                                    )
-                                                )
-                                            };
-                                            let area_focused =
-                                                move || self.focused(Focus::Filter(2));
-                                            view()
-                                                .flex_row()
-                                                .flex_none()
-                                                .items_center()
-                                                .gap(px(tokens::space::SM))
-                                                .child(
-                                                    crate::kit::SegmentedControl::new()
-                                                        .compact(true)
-                                                        .view(
-                                                            ctx,
-                                                            vec![
-                                                                crate::kit::SegmentedItem::new(
-                                                                    "关注",
-                                                                )
-                                                                .with_test_id("live-tab-following"),
-                                                                crate::kit::SegmentedItem::new(
-                                                                    "热门",
-                                                                )
-                                                                .with_test_id("live-tab-hot"),
-                                                            ],
-                                                            move || match self.route.get() {
-                                                                Browse::Live(
-                                                                    mobile_client::live::Browse::Following,
-                                                                    _,
-                                                                ) => Some(0),
-                                                                Browse::Live(
-                                                                    mobile_client::live::Browse::Hot,
-                                                                    _,
-                                                                ) => Some(1),
-                                                                _ => None,
-                                                            },
-                                                            move |index| {
-                                                                self.focused(Focus::Filter(index))
-                                                            },
-                                                            || true,
-                                                            move |index| {
-                                                                self.shell.note_touch_input();
-                                                                channels::select_tab(self, index);
-                                                            },
-                                                        )
-                                                        .h(move || px(32.))
-                                                        .test_id("live-tab-segment"),
-                                                )
-                                                .child(
-                                                    crate::kit::controls::button(
-                                                        ctx,
-                                                        Some(FILTER),
-                                                        move || match self.route.get() {
-                                                            Browse::Live(
-                                                                mobile_client::live::Browse::Area {
-                                                                    ..
-                                                                },
-                                                                name,
-                                                            ) => name
-                                                                .chars()
-                                                                .take(10)
-                                                                .collect::<String>(),
-                                                            _ => "直播分区".to_owned(),
-                                                        },
-                                                        crate::kit::controls::ButtonVariant::Quiet,
-                                                        area_focused,
-                                                        is_area,
-                                                        || true,
-                                                        move || {
-                                                            self.shell.note_touch_input();
-                                                            channels::select_tab(self, 2);
-                                                        },
-                                                    )
-                                                    .px(px(tokens::space::SM))
-                                                    .gap(px(tokens::space::XS))
-                                                    .child(icon(CHEVRON_DOWN, 13., move || {
-                                                        if is_area()
-                                                            || crate::kit::focus::shows_focus(
-                                                                ctx.get(),
-                                                                area_focused(),
-                                                            )
-                                                        {
-                                                            tokens::ACCENT.rgba()
-                                                        } else {
-                                                            tokens::MUTED.rgba()
-                                                        }
-                                                    }))
-                                                    .test_id("areas-open"),
-                                                )
-                                        }))
-                                        .child(when(private, move || {
-                                            text(move || {
-                                                self.shell
-                                                    .preferences
-                                                    .with(|p| p.history_mode.label())
-                                            })
-                                            .text_color(tokens::status::WARNING)
-                                            .text_size(px(13.))
-                                        })),
-                                ),
+                            text(move || self.shell.preferences.with(|p| p.history_mode.label()))
+                                .text_color(tokens::status::WARNING)
+                                .text_size(px(13.)),
                         )
                 },
             ))

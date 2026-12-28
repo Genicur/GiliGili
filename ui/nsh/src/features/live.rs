@@ -3595,6 +3595,13 @@ mod tests {
                 audio_delay_save: Task::new(),
                 audio_delay_dirty: stored(None),
             };
+            r.chat
+                .seed_follow(mobile_client::catalog::engagement::Follow {
+                    actor: NonZeroU64::MIN,
+                    owner: NonZeroU64::new(2).unwrap(),
+                    following: false,
+                    blocked: false,
+                });
             on_host_event("giligili.testLock", move |_| {
                 r.set_locked(true);
                 r.lock.hide_hint();
@@ -3655,6 +3662,18 @@ mod tests {
             .native_component("id:live-player")?
             .and_then(|player| player.props.get("volume")?.as_f64())
             .ok_or_else(|| "missing live volume".to_owned())
+    }
+
+    #[test]
+    fn phone_live_follow_recovers_when_account_changed() -> Result<(), String> {
+        let (_private, mut ui) = open_live_fixture(412)?;
+        ui.press("id:live-fullscreen")?;
+        ui.wait_for("id:live-follow")?;
+        ui.press("id:live-follow")?;
+        ui.wait_for("text:无法更改关注状态，请检查主账号")?;
+        assert!(ui.shows("＋ 关注"));
+        assert!(!ui.shows("处理中"));
+        Ok(())
     }
 
     #[test]

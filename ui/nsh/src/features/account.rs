@@ -12,7 +12,7 @@ use std::{
 
 use app_core::accounts::{Identity, LoginRequest, Purpose};
 use mobile_client::account::{self, AccountSnapshot, QrForeground, QrLogin, QrStatus};
-use ui_nsh_widgets::login::{Matrix, Method};
+use ui_nsh_widgets::login::{Matrix, Method, Progress};
 
 use super::feed::{Browser, PageRail};
 use super::*;
@@ -37,6 +37,7 @@ enum QrStage {
 enum NativeStep {
     Input,
     PhoneConfirm(String),
+    Sending { phone_confirm: Option<String> },
     Submitting { phone_confirm: Option<String> },
     Captcha { phone_confirm: Option<String> },
 }
@@ -46,14 +47,10 @@ impl NativeStep {
         match self {
             Self::Input => None,
             Self::PhoneConfirm(masked) => Some(masked.as_str()),
-            Self::Submitting { phone_confirm } | Self::Captcha { phone_confirm } => {
-                phone_confirm.as_deref()
-            }
+            Self::Sending { phone_confirm }
+            | Self::Submitting { phone_confirm }
+            | Self::Captcha { phone_confirm } => phone_confirm.as_deref(),
         }
-    }
-
-    fn is_submitting(&self) -> bool {
-        matches!(self, Self::Submitting { .. })
     }
 
     fn is_captcha(&self) -> bool {
@@ -89,10 +86,17 @@ impl AccountMode {
     }
 
     fn is_busy(&self) -> bool {
+        self.progress() != Progress::Ready
+    }
+
+    fn progress(&self) -> Progress {
         match self {
-            Self::Saving => true,
-            Self::Login(LoginState::Native(step)) => step.is_submitting() || step.is_captcha(),
-            Self::Directory { .. } | Self::Login(LoginState::Qr(_)) | Self::Authorize => false,
+            Self::Login(LoginState::Native(NativeStep::Sending { .. })) => Progress::Sending,
+            Self::Saving
+            | Self::Login(LoginState::Native(
+                NativeStep::Submitting { .. } | NativeStep::Captcha { .. },
+            )) => Progress::Submitting,
+            _ => Progress::Ready,
         }
     }
 

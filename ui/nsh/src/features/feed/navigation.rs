@@ -726,11 +726,7 @@ impl Browser {
     }
 
     pub(in crate::features) fn detail_forward(self) -> bool {
-        if !self.detail_can_forward() {
-            return false;
-        }
-        let departed = self.detail.depart();
-        self.travel_with(true, departed)
+        self.travel(true)
     }
 
     pub(in crate::features) fn detail_nav_key(self, key: &str) -> bool {
@@ -788,6 +784,10 @@ impl Browser {
 
     fn leave_for(self, item: Primary) {
         let place = self.current_destination();
+        if place == item && self.shell.policy_untracked().is_tablet() {
+            self.detail.return_to_grid();
+            return;
+        }
         let path = self.detail.depart();
         if place != item {
             self.departed.replace(path);
