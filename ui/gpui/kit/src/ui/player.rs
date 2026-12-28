@@ -1078,6 +1078,11 @@ mod tests {
                             .debug_selector(|| "play".into())
                             .child(vod::icon_control("play", "play", "播放", cx)),
                     )
+                    .child(div().flex().debug_selector(|| "mirror".into()).child(crate::ui::switch(
+                        "mirror-picture",
+                        "水平镜像",
+                        false,
+                    )))
             }
         }
 
@@ -1100,6 +1105,9 @@ mod tests {
                 assert!((play.size.width - px(28. * scale)).abs() <= px(1.));
                 assert_eq!(play.size.height, speed.size.height);
                 assert!(play.left() >= speed.right());
+                let mirror = cx.debug_bounds("mirror").unwrap();
+                assert!((mirror.size.width - px(28. * scale)).abs() <= px(1.));
+                assert!((mirror.size.height - px(16. * scale)).abs() <= px(1.));
             }
         }
     }

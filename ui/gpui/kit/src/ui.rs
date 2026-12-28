@@ -23,6 +23,7 @@ use gpui_kit::{
         dialog::{Dialog, DialogEntrance, DialogFooter},
         scroll::{Scrollbar, ScrollbarHandle},
         spinner::Spinner,
+        switch::Switch,
     },
     div, img,
     prelude::*,
@@ -832,6 +833,14 @@ pub fn button(id: impl Into<ElementId>, label: &str, primary: bool) -> Button {
         .flex_none()
         .text_size(rem(13.))
         .line_height(rem(18.))
+}
+
+pub fn switch(id: impl Into<ElementId>, label: impl Into<SharedString>, checked: bool) -> Switch {
+    Switch::new(id)
+        .small()
+        .track_height(rem(16.))
+        .accessibility_label(label)
+        .checked(checked)
 }
 
 pub fn chip(

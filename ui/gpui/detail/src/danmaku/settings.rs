@@ -8,7 +8,6 @@ use gpui_kit::{
         Disableable, Icon, Sizable,
         button::{Button, ButtonVariants},
         slider::Slider,
-        switch::Switch,
         tooltip::{ManagedTooltipExt as _, Tooltip},
     },
     div,
@@ -389,11 +388,8 @@ impl DetailView {
             .h(ui::rem(28.))
             .child(label)
             .child(
-                Switch::new(label)
-                    .small()
-                    .checked(enabled)
+                ui::switch(label, label, enabled)
                     .color(rgb(self.palette.player().accent))
-                    .accessibility_label(label)
                     .on_change(cx.listener(move |view, next: &bool, _, cx| {
                         let previous_merge = view.danmaku.merge();
                         let previous_avoidance = view.danmaku.avoid_subjects();
