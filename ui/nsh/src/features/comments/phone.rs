@@ -114,9 +114,9 @@ impl Discussion {
         };
         let open: CommentAction = (
             if root.is_none() && self.has_thread(row) {
-                "查看回复"
+                Choice::new("查看回复", "", false).icon(icons::COMMENT)
             } else {
-                "查看全文"
+                Choice::new("查看全文", "", false).icon(icons::KEYWORD)
             },
             Rc::new(press),
         );

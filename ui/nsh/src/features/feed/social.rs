@@ -1137,7 +1137,24 @@ pub(super) fn post_menu(b: Browser, index: usize) -> View {
     let mut choices = Vec::new();
     let mut entries = Vec::new();
     let mut push = |entry: Entry, label: &str| {
-        choices.push(Choice::new(label, "", false));
+        use crate::theme::icons::*;
+        let icon = match entry {
+            Entry::Open => SOCIAL,
+            Entry::Reactions => THUMB,
+            Entry::Repost => REPOST,
+            Entry::ExportImage => MEDIA_IMAGE,
+            Entry::Edit => EDIT,
+            Entry::Pin(true) => MOVE_UP,
+            Entry::Pin(false) => MOVE_DOWN,
+            Entry::Access(app_core::dynamics::Access::Public) => EYE,
+            Entry::Access(app_core::dynamics::Access::Private) => HIDDEN,
+            Entry::Delete => ERASE,
+            Entry::Report => FLAG,
+            Entry::BlockAuthor => BLOCK,
+            Entry::Author => PROFILE,
+            Entry::Copy => LINK,
+        };
+        choices.push(Choice::new(label, "", false).icon(icon));
         entries.push(entry);
     };
     let dynamic_id = post.source.dynamic_id();

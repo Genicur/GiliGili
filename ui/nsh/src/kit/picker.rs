@@ -25,6 +25,7 @@ pub(crate) struct Choice {
     pub selected: bool,
     pub submenu: bool,
     pub enabled: bool,
+    icon: Option<&'static str>,
     checked: Option<bool>,
 }
 
@@ -36,8 +37,14 @@ impl Choice {
             selected,
             submenu: false,
             enabled: true,
+            icon: None,
             checked: None,
         }
+    }
+
+    pub fn icon(mut self, icon: &'static str) -> Self {
+        self.icon = Some(icon);
+        self
     }
 
     pub fn submenu(mut self, submenu: bool) -> Self {
@@ -195,13 +202,18 @@ impl Picker {
                 },
             )
             .otherwise(move || {
-                let submenu = move || row().is_some_and(|item| item.submenu);
+                let layout = computed(move || {
+                    row()
+                        .map(|item| (item.icon, item.submenu))
+                        .unwrap_or_default()
+                });
                 let enabled = move || row().is_none_or(|item| item.enabled);
                 let press = press.clone();
-                let build = move |has_submenu: bool| {
+                dynamic(move || {
+                    let (icon, has_submenu) = layout.get();
                     option_row(
                         ctx,
-                        None,
+                        icon,
                         move || row().map_or_else(String::new, |item| item.label),
                         move || row().map_or_else(String::new, |item| item.detail),
                         focused,
@@ -211,9 +223,7 @@ impl Picker {
                         press.clone(),
                     )
                     .h(move || px(ctx.get().sheet_row_height()))
-                };
-                let submenu_row = build.clone();
-                when(submenu, move || submenu_row(true)).otherwise(move || build(false))
+                })
             })
         })
         .element_ref(&self.list)

@@ -1,6 +1,8 @@
 use nsh_core::{element::ImageSrc, prelude::*};
 
 pub const PAUSE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>"#;
+pub const COMMENT: &str = include_str!("../../../../assets/icons/lucide/message-circle.svg");
+pub const REPOST: &str = include_str!("../../../../assets/icons/lucide/repeat-2.svg");
 pub const SOCIAL: &str = include_str!("../../../../assets/icons/custom/social.svg");
 pub const ASPECT: &str = include_str!("../../../../assets/icons/custom/aspect.svg");
 pub const RESTART: &str = include_str!("../../../../assets/icons/custom/restart.svg");
@@ -14,7 +16,7 @@ macro_rules! icons {
 }
 
 icons!(
-    INFO: "info-circle", THUMB: "thumbs-up", COINS: "coins", STAR: "star", SHARE: "share-android",
+    INFO: "info-circle", THUMB: "thumbs-up", LIKED: "thumbs-up-solid", COINS: "coins", STAR: "star", SHARE: "share-android",
     PLUS: "plus", CHEVRON_UP: "nav-arrow-up", CHEVRON_DOWN: "nav-arrow-down",
     TROPHY: "trophy", CALENDAR: "calendar", FLAME: "fire-flame",
     MEDIA_IMAGE: "media-image",
@@ -34,6 +36,10 @@ icons!(
     REPEAT: "repeat", FRAME: "frame", CAMERA: "camera", MICROPHONE: "microphone", EMOJI: "emoji-satisfied",
     PANEL_RIGHT: "layout-right", MAXIMIZE: "maximize", VIEW_GRID: "view-grid", MENU: "menu",
     MEDIA_VIDEO: "media-video",
+    LINK: "link", PLAYLIST: "playlist-play", DISLIKE: "thumbs-down", FUNNEL: "filter",
+    BLOCK: "prohibition", FOLDER: "folder", FLAG: "white-flag", KEYWORD: "text",
+    UNDO: "undo-action", REVERSE: "sort-up", WIFI: "wifi", SHUFFLE: "shuffle", CHECKBOX: "check-square",
+    SEND: "send-diagonal", EXTERNAL: "open-new-window", REMOVE: "minus",
 );
 
 /// Closed padlock glyph for control-lock active state.

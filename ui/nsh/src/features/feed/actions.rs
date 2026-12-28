@@ -1,4 +1,5 @@
 use super::*;
+use crate::theme::icons;
 use crate::{
     kit::picker::{Prompt, filter_dialog},
     picker::{Choice, Picker},
@@ -319,14 +320,23 @@ impl Menu {
             } else {
                 "加入稍后再看"
             };
-            (action, Choice::new(title, detail, false))
+            (action, Choice::new(title, detail, false).icon(icons::CLOCK))
         });
         let favorite_entry = self.later.get().and_then(|action| match action {
-            Action::Later(uid) | Action::RemoveLater(uid) => {
-                Some((Action::Favorite(uid), Choice::new("收藏", "", false)))
-            }
-            Action::Login => Some((Action::Login, Choice::new("收藏", "请先登录主账号", false))),
-            Action::Retry => Some((Action::Retry, Choice::new("收藏", "重试读取账号", false))),
+            Action::Later(uid) | Action::RemoveLater(uid) => Some((
+                Action::Favorite(uid),
+                Choice::new("收藏", "", false)
+                    .icon(icons::SAVE)
+                    .submenu(true),
+            )),
+            Action::Login => Some((
+                Action::Login,
+                Choice::new("收藏", "请先登录主账号", false).icon(icons::SAVE),
+            )),
+            Action::Retry => Some((
+                Action::Retry,
+                Choice::new("收藏", "重试读取账号", false).icon(icons::SAVE),
+            )),
             _ => None,
         });
         if watch_later && let Some(entry) = later_entry.clone() {
@@ -337,22 +347,31 @@ impl Menu {
         {
             rows.push((
                 Action::DeleteCloudHistory,
-                Choice::new("删除此条云端历史", "", false),
+                Choice::new("删除此条云端历史", "", false).icon(icons::ERASE),
             ));
         }
         if tv && card.owner_id.is_some() {
             rows.push((
                 Action::Author,
-                Choice::new("进入 UP 主空间", card.owner, false),
+                Choice::new("进入 UP 主空间", card.owner, false).icon(icons::PROFILE),
             ));
         }
         if shell.online_audio {
-            rows.push((Action::Listen, Choice::new("听视频", "", false)));
+            rows.push((
+                Action::Listen,
+                Choice::new("听视频", "", false).icon(icons::SOUND),
+            ));
         }
         if tv && !in_mine {
-            rows.push((Action::Queue, Choice::new("播放列表", "", false)));
+            rows.push((
+                Action::Queue,
+                Choice::new("播放列表", "", false).icon(icons::PLAYLIST),
+            ));
         } else if !tv && !in_mine && !in_recommended {
-            rows.push((Action::PlayFromHere, Choice::new("从这里连播", "", false)));
+            rows.push((
+                Action::PlayFromHere,
+                Choice::new("从这里连播", "", false).icon(icons::PLAYLIST),
+            ));
         }
         if !watch_later && let Some(entry) = later_entry {
             rows.push(entry);
@@ -361,27 +380,34 @@ impl Menu {
             rows.push(entry);
         }
         if !tv && in_recommended && !in_mine {
-            let detail = if feed_api::card_feedback(&self.source.get())
+            let has_reasons = feed_api::card_feedback(&self.source.get())
                 .app
-                .is_some_and(|menu| !menu.reasons.is_empty())
-            {
+                .is_some_and(|menu| !menu.reasons.is_empty());
+            let detail = if has_reasons {
                 "选择减少推荐原因"
             } else {
                 "减少此类推荐"
             };
             rows.push((
                 Action::NotInterested,
-                Choice::new("不感兴趣", detail, false),
+                Choice::new("不感兴趣", detail, false)
+                    .icon(icons::DISLIKE)
+                    .submenu(has_reasons),
             ));
         }
         if self.browser.route.with_untracked(Browse::filters_creators) {
             rows.push((
                 Action::FilterMenu,
-                Choice::new("屏蔽与过滤", "仅本机", false),
+                Choice::new("屏蔽与过滤", "仅本机", false)
+                    .icon(icons::FUNNEL)
+                    .submenu(true),
             ));
         }
         if shell.clipboard && !tv {
-            rows.push((Action::CopyLink, Choice::new("复制链接", "", false)));
+            rows.push((
+                Action::CopyLink,
+                Choice::new("复制链接", "", false).icon(icons::LINK),
+            ));
         }
         self.set(card.title, rows, focus);
     }
@@ -461,10 +487,13 @@ impl Menu {
                 self.set(
                     format!("在本机屏蔽 {}？", card.owner),
                     vec![
-                        (Action::Cancel, Choice::new("取消", "", false)),
+                        (
+                            Action::Cancel,
+                            Choice::new("取消", "", false).icon(icons::CLOSE),
+                        ),
                         (
                             Action::Confirm,
-                            Choice::new("屏蔽", "首页、搜索及相关视频", false),
+                            Choice::new("屏蔽", "首页、搜索及相关视频", false).icon(icons::BLOCK),
                         ),
                     ],
                     0,
@@ -631,7 +660,8 @@ impl Menu {
                                 };
                                 (
                                     Action::ToggleFolder(uid, idx),
-                                    Choice::new(folder.name.clone(), detail, folder.selected),
+                                    Choice::new(folder.name.clone(), detail, folder.selected)
+                                        .icon(icons::FOLDER),
                                 )
                             })
                             .collect();
@@ -646,7 +676,8 @@ impl Menu {
                             "收藏夹",
                             vec![(
                                 Action::RetryFolders(uid),
-                                Choice::new("收藏夹加载失败", "点此重试", false),
+                                Choice::new("收藏夹加载失败", "点此重试", false)
+                                    .icon(icons::REFRESH),
                             )],
                             0,
                         );
@@ -718,12 +749,12 @@ impl Menu {
         if card.owner_id.is_some() {
             rows.push((
                 Action::Hide,
-                Choice::new("屏蔽这位 UP 主", card.owner, false),
+                Choice::new("屏蔽这位 UP 主", card.owner, false).icon(icons::BLOCK),
             ));
         }
         rows.push((
             Action::FilterTitle,
-            Choice::new("按标题关键词过滤", "添加本机屏蔽词", false),
+            Choice::new("按标题关键词过滤", "添加本机屏蔽词", false).icon(icons::KEYWORD),
         ));
         for (idx, name) in categories.iter().enumerate() {
             let already = contains_keyword(&saved_categories, name);
@@ -737,7 +768,8 @@ impl Menu {
                         "本机隐藏该分区"
                     },
                     already,
-                ),
+                )
+                .icon(icons::VIEW_GRID),
             ));
         }
         self.categories.replace(categories);
@@ -892,7 +924,7 @@ impl Menu {
                 .map(|(idx, (label, _))| {
                     (
                         Action::FeedbackReason(idx),
-                        Choice::new(label.clone(), "", false),
+                        Choice::new(label.clone(), "", false).icon(icons::DISLIKE),
                     )
                 })
                 .collect();
@@ -1045,6 +1077,25 @@ mod tests {
         Ok(ui)
     }
 
+    fn assert_leading_icon(ui: &Headless, selector: &str) -> Result<(), String> {
+        let screen = ui.screen();
+        let id = screen.id(selector)?;
+        let nodes = screen.layout_nodes();
+        let label = nodes
+            .iter()
+            .find(|node| node.id == id)
+            .ok_or("menu label")?;
+        assert!(
+            nodes.iter().any(|node| node.parent == label.parent
+                && node.kind == nsh_core::ViewKind::Canvas
+                && !node.hidden
+                && node.bounds.size.width.0 > 0.
+                && node.bounds.origin.x < label.bounds.origin.x),
+            "{selector}"
+        );
+        Ok(())
+    }
+
     #[test]
     fn copy_link_works_on_phone_and_tablet_without_bvid_or_redundant_items() -> Result<(), String> {
         let mut ui = open_cards(false, 800, true, true)?;
@@ -1056,6 +1107,7 @@ mod tests {
             width: px(390.),
             height: px(780.),
         })?;
+        assert_leading_icon(&ui, "text:复制链接")?;
         ui.press("text:复制链接")?;
         assert_eq!(ui.screen().clipboard(), Some(LINK));
         assert!(ui.screen().id("id:card-actions").is_err());
@@ -1431,9 +1483,11 @@ mod tests {
 
         ui.long_press("id:video-card-0")?;
         ui.wait_for("text:屏蔽与过滤")?;
+        assert_leading_icon(&ui, "text:屏蔽与过滤")?;
         ui.press("text:屏蔽与过滤")?;
         ui.wait_for("text:按标题关键词过滤")?;
-        assert!(ui.shows("屏蔽这位 UP 主"));
+        assert_leading_icon(&ui, "text:屏蔽这位 UP 主")?;
+        assert_leading_icon(&ui, "text:按标题关键词过滤")?;
         assert!(ui.shows("过滤「音乐」分区"));
         ui.press("text:按标题关键词过滤")?;
         ui.wait_for("id:card-filter-input")?;

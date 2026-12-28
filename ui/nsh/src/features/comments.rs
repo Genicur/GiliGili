@@ -10,6 +10,7 @@ pub(super) use toolbar::Tool;
 
 use super::rich::{CommentAction, Links};
 use crate::kit::paging::{EpochGate, TailState};
+use crate::{picker::Choice, theme::icons};
 use app_core::{
     accounts::Identity,
     comments::{Comment, Sort, Vote},
@@ -286,7 +287,7 @@ impl Discussion {
             if !row.folded && !row.message.trim().is_empty() {
                 let text = row.message.clone();
                 actions.push((
-                    "复制整条评论",
+                    Choice::new("复制整条评论", "", false).icon(icons::COPY),
                     Rc::new(move || copy(text.clone(), "评论已复制")),
                 ));
             }
@@ -304,7 +305,7 @@ impl Discussion {
             };
             let address = anchor.url(&base).to_string();
             actions.push((
-                "复制评论链接",
+                Choice::new("复制评论链接", "", false).icon(icons::LINK),
                 Rc::new(move || copy(address.clone(), "链接已复制")),
             ));
             actions
@@ -335,12 +336,13 @@ impl Discussion {
 
         if writable && is_top_level && is_owner {
             let pinned = row.pin == Some(app_core::comments::Pin::Owner);
+            let (label, icon) = if pinned {
+                ("取消置顶", icons::MOVE_DOWN)
+            } else {
+                ("置顶评论", icons::MOVE_UP)
+            };
             actions.push((
-                if pinned {
-                    "取消置顶"
-                } else {
-                    "置顶评论"
-                },
+                Choice::new(label, "", false).icon(icon),
                 Rc::new(move || {
                     self.write(
                         mobile_client::replies::Edit::Pin {
@@ -360,7 +362,7 @@ impl Discussion {
                 root: root.or(row.root),
             };
             actions.push((
-                "检查可见性",
+                Choice::new("检查可见性", "", false).icon(icons::EYE),
                 Rc::new(move || self.check_visibility_manual(anchor)),
             ));
         }
@@ -369,7 +371,7 @@ impl Discussion {
             let delete_root = root.filter(|&r| r != id);
             let message = row.message.clone();
             actions.push((
-                "删除评论",
+                Choice::new("删除评论", "", false).icon(icons::ERASE),
                 Rc::new(move || self.open_delete_modal(id, delete_root, &message, login)),
             ));
         }
@@ -377,7 +379,7 @@ impl Discussion {
         if writable && !is_author {
             let author_name = row.author.name.clone();
             actions.push((
-                "举报评论",
+                Choice::new("举报评论", "", false).icon(icons::FLAG),
                 Rc::new(move || self.open_report_modal(id, author_name.clone(), login)),
             ));
         }
@@ -388,7 +390,7 @@ impl Discussion {
         {
             let author_name = row.author.name.clone();
             actions.push((
-                "屏蔽该作者",
+                Choice::new("屏蔽该作者", "", false).icon(icons::BLOCK),
                 Rc::new(move || self.block_author(uid, author_name.clone())),
             ));
         }
