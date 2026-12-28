@@ -380,11 +380,10 @@ impl CommentsView {
     }
 
     fn section(&self, can_toggle_replies: bool, window: &Window, cx: &Context<Self>) -> Stateful<Div> {
-        let show_main = !matches!(self.panel, Panel::Blocked);
         let in_sidebar = self.scroll.presentation == super::CommentsPresentation::PlayerSidebar;
-        let count = self.total_count().filter(|_| show_main);
+        let count = self.total_count();
         let busy = self.work.is_some();
-        let controls = if show_main {
+        let controls = {
             let sort_control = if in_sidebar {
                 let mut tabs = div().flex().items_center().gap_1();
                 let sort_chip = |id: &'static str, label: &'static str, selected: bool| {
@@ -481,63 +480,15 @@ impl CommentsView {
                             view.refresh(cx);
                         })),
                 )
-                .when(!in_sidebar && !self.blocked.is_empty(), |bar| {
-                    bar.child(
-                        Button::new("blocked-authors")
-                            .ghost()
-                            .label("已屏蔽作者")
-                            .disabled(busy)
-                            .on_click(cx.listener(|view, _, window, cx| {
-                                view.thread_request.take();
-                                view.panel = Panel::Blocked;
-                                view.notice = None;
-                                view.scroll_to_top(window, cx);
-                            })),
-                    )
-                })
-        } else {
-            flow().child(
-                Button::new("all-comments")
-                    .ghost()
-                    .label("返回全部评论")
-                    .track_focus(&self.thread_buttons.back)
-                    .disabled(busy)
-                    .on_click(cx.listener(|view, _, window, cx| view.close_panel(window, cx))),
-            )
         };
-        let rows = match &self.panel {
-            Panel::Comments | Panel::Thread(_) => self.main_rows(window, cx),
-            Panel::Blocked => div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .when(self.blocked.is_empty(), |body| {
-                    body.child(ui::notice(self.palette, "没有已屏蔽的作者", None))
-                })
-                .children(self.blocked.iter().map(|blocked| {
-                    let uid = blocked.uid;
-                    flow().justify_between().child(div().child(blocked.label())).child(
-                        Button::new(("unblock-author", uid.get() as usize))
-                            .secondary()
-                            .label("解除屏蔽")
-                            .on_click(cx.listener(move |view, _, _, cx| {
-                                view.change_block(uid, None, cx);
-                            })),
-                    )
-                }))
-                .into_any_element(),
-        };
+        let rows = self.main_rows(window, cx);
         let heading = (!in_sidebar).then(|| {
             self.section_heading
                 .as_ref()
                 .and_then(|heading| heading(self.total_count(), window, cx))
                 .unwrap_or_else(|| {
                     flow()
-                        .child(div().font_weight(FontWeight::SEMIBOLD).child(if show_main {
-                            "评论"
-                        } else {
-                            "已屏蔽作者"
-                        }))
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child("评论"))
                         .children(count.map(|count| {
                             div()
                                 .text_xs()
@@ -599,9 +550,7 @@ impl CommentsView {
             .flex_col()
             .gap_3()
             .child(header)
-            .when(show_main, |body| {
-                body.child(self.editor(Destination::Main, self.content_width(window), window, cx))
-            })
+            .child(self.editor(Destination::Main, self.content_width(window), window, cx))
             .children(self.notice.as_ref().map(|notice| {
                 div()
                     .text_sm()
@@ -1570,14 +1519,13 @@ impl CommentsView {
                 if let Some(uid) = author {
                     let handle = view.clone();
                     let name = author_name.clone();
-                    menu =
-                        menu.item(PopupMenuItem::new("屏蔽评论作者").on_click(move |_, window, cx| {
-                            let _ = handle.update(cx, |view, cx| {
-                                if view.change_block(uid, Some(&name), cx) {
-                                    window.push_notification(format!("已在本地屏蔽 {name} 的评论"), cx);
-                                }
-                            });
-                        }));
+                    menu = menu.item(PopupMenuItem::new("屏蔽该用户").on_click(move |_, window, cx| {
+                        let _ = handle.update(cx, |view, cx| {
+                            if view.block_user(uid, &name, cx) {
+                                window.push_notification(format!("已在本地屏蔽 {name} 的评论"), cx);
+                            }
+                        });
+                    }));
                 }
             }
             menu
@@ -2089,7 +2037,7 @@ impl CommentsView {
                             .label("本地屏蔽")
                             .disabled(self.work.is_some())
                             .on_click(cx.listener(move |view, _, window, cx| {
-                                if view.change_block(uid, Some(&name), cx) {
+                                if view.block_user(uid, &name, cx) {
                                     view.composers.report = None;
                                     window.push_notification(format!("已在本地屏蔽 {name} 的评论"), cx);
                                 }
