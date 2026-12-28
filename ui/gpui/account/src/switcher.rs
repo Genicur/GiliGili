@@ -197,8 +197,7 @@ fn build_menu(
                     .min_w(px(188. * scale))
                     .max_w(px(288. * scale))
                     .max_h(window.viewport_size().height * 0.5)
-                    .scrollable(true)
-                    .label("切换全部用途");
+                    .scrollable(true);
                 for (identity, name, selected) in &choices {
                     let identity = *identity;
                     let accounts = owner.clone();
