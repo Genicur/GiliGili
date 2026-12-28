@@ -275,11 +275,7 @@ impl Card {
         Self {
             target: Target::Live(room.room),
             title: room.title,
-            owner: [room.streamer, room.area]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
-                .join(" · "),
+            owner: room.streamer.unwrap_or_default(),
             cover: room.cover.or(room.first_frame),
             duration: None,
             views: room.online,
@@ -1500,6 +1496,37 @@ mod tests {
                 .share_address(NonZeroU32::MIN, Some(Duration::from_secs(10)))
                 .is_none()
         );
+        Ok(())
+    }
+
+    #[test]
+    fn live_grid_card_omits_area_from_owner() -> Result<(), &'static str> {
+        let room = NonZeroU64::new(42).ok_or("room")?;
+        let card = Card::live(live::LiveRoomCard {
+            room,
+            title: "搞机聊天".into(),
+            streamer_id: None,
+            streamer: Some("林长枫".into()),
+            area: Some("AI应用".into()),
+            cover: None,
+            first_frame: None,
+            live: true,
+            online: Some(619),
+        });
+        assert_eq!(card.owner, "林长枫");
+
+        let nameless = Card::live(live::LiveRoomCard {
+            room,
+            title: "搞机聊天".into(),
+            streamer_id: None,
+            streamer: None,
+            area: Some("AI应用".into()),
+            cover: None,
+            first_frame: None,
+            live: true,
+            online: None,
+        });
+        assert_eq!(nameless.owner, "");
         Ok(())
     }
 }
