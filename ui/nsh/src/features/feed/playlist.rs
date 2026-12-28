@@ -81,7 +81,7 @@ pub(super) fn page(b: Browser, anchor: Option<usize>) -> View {
         Choice::new("随机连播", "当前条目之后打乱", false),
     ));
     if b.shell.online_audio {
-        options.push((Start::Audio, Choice::new("仅听音频", "从第一条开始", false)));
+        options.push((Start::Audio, Choice::new("听视频", "从第一条开始", false)));
     }
     let title = format!(
         "{}  ·  {} 条投稿",

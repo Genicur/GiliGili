@@ -37,6 +37,7 @@ use kit::{
 };
 use navigation::{Bookmark, GridLink};
 pub(super) use navigation::{DetailRoute, LaunchMode, Navigation, ReturnPath};
+pub(super) use strip::AudioPreview;
 use player::{FullscreenDrawerTab, Player};
 use tokens::{ControlScale, TypeScale};
 
@@ -271,8 +272,12 @@ pub(super) fn page(
                 }
             },
             move |result| {
-                if result.is_err() && nav.audio.get_untracked().is_some() {
-                    nav.audio.set(Some(strip::Strip::Failed));
+                if result.is_err()
+                    && let Some(strip) = nav.audio.get_untracked()
+                {
+                    nav.audio.set(Some(strip::Strip::Failed {
+                        preview: strip.preview().cloned(),
+                    }));
                 }
                 loading.set(Some(result.map(Arc::new).map_err(|e| describe(&e))));
             },
@@ -899,8 +904,12 @@ impl Details {
         }
         this.bind_departure();
         if nav.audio.get_untracked().is_some() {
-            nav.audio
-                .set(Some(strip::Strip::Ready(std::rc::Rc::new(this))));
+            if this.player.can_browse_audio() {
+                nav.audio
+                    .set(Some(strip::Strip::Ready(std::rc::Rc::new(this))));
+            } else {
+                nav.audio.set(None);
+            }
         }
         effect(move || {
             if this.focus.get() == Focus::Player {

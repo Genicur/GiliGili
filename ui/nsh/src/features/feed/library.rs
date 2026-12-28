@@ -144,6 +144,31 @@ impl Browser {
         self.remove_cards(|card| card.owner_id == Some(change.uid));
     }
 
+    pub(super) fn feed_filter_added(self, titles: Vec<String>, categories: Vec<String>) {
+        self.invalidate_creators(Browse::filters_creators);
+        if !self.route.with_untracked(Browse::filters_creators) {
+            return;
+        }
+        if self.load.with_untracked(FeedLoad::is_loading) {
+            self.reset_grid();
+            self.fetch(Load::Open);
+            return;
+        }
+        self.request.cancel();
+        self.load.set(FeedLoad::Idle);
+        self.remove_cards(|card| {
+            (!titles.is_empty()
+                && app_core::feed::preferences::contains_keyword(&titles, &card.title))
+                || (!categories.is_empty()
+                    && mobile_client::catalog::feed::card_feedback(card)
+                        .categories
+                        .iter()
+                        .any(|name| {
+                            app_core::feed::preferences::contains_keyword(&categories, name)
+                        }))
+        });
+    }
+
     pub(super) fn remove_favorite_cards(
         self,
         keys: &HashSet<String>,

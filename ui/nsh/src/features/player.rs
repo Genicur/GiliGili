@@ -803,7 +803,7 @@ impl PlaybackError {
         match self {
             Self::Retry(message) => (message, "重新加载"),
             Self::AudioOutput(message) => (message, "重试"),
-            Self::NeedsVideo => ("本集无法仅听音频，可播放视频或跳过本集".into(), "播放视频"),
+            Self::NeedsVideo => ("本集没有独立音轨，可播放视频或跳过本集".into(), "播放视频"),
         }
     }
 }
