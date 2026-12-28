@@ -182,8 +182,12 @@ jobs:
           save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       - *linux-deps
 
+      - name: Install virtual display and audio dependencies
+        if: runner.environment == 'github-hosted'
+        run: sudo apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils xauth xvfb
+
       - name: Test workspace
-        run: cargo test --profile ci --locked --workspace
+        run: xvfb-run -a bash scripts/desktop/linux/test-playback check
 
   windows-arm64:
     needs: scope
