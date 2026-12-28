@@ -38,26 +38,26 @@ pub struct Header {
     pub status: String,
     pub area: String,
     pub follow: Follow,
+    pub audio_only: Option<bool>,
     pub share: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Default)]
 pub struct RoomInfo {
-    pub title: String,
     pub room: Option<NonZeroU64>,
     pub description: String,
-    pub tags: Vec<String>,
     pub notice: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Action {
     Follow,
+    AudioOnly,
+    Share,
     Space(NonZeroU64),
     CopyLink,
     CopyRoom,
     Browser,
-    Refresh,
     Related(bool),
     Open(NonZeroU64),
     CopyRelated(NonZeroU64, bool),
@@ -128,58 +128,92 @@ pub fn anchor_bar(style: Style, h: Header, send: impl Fn(Action) + Copy + 'stati
             h.name,
             Some(caption(h.area)),
             None,
-            Some(UserCard::badge(h.status, ACCENT)),
+            (!h.status.is_empty()).then(|| UserCard::badge(h.status, ACCENT)),
         )
         .flex_1()
         .when_some(h.space, |v, id| v.on_press(move || send(Action::Space(id))));
     let mut identity = line().child(byline).child(follow);
+    if let Some(active) = h.audio_only {
+        identity = identity.child(
+            controls::sized_icon_button(
+                style,
+                icons::HEADSET,
+                if active { "恢复画面" } else { "仅听直播" },
+                34.,
+                || false,
+                move || active,
+                move || send(Action::AudioOnly),
+            )
+            .test_id("live-listen"),
+        );
+    }
     if h.share {
-        identity = identity.child(button(style, "分享", Action::CopyLink, send));
+        identity = identity.child(
+            controls::sized_icon_button(
+                style,
+                icons::SHARE,
+                "分享",
+                34.,
+                || false,
+                || false,
+                move || send(Action::Share),
+            )
+            .test_id("live-share"),
+        );
     }
     view()
         .w_full()
         .flex_none()
         .gap(px(5.))
-        .p(px(8.))
+        .px(px(10.))
+        .pt(px(8.))
+        .pb(px(4.))
         .child(identity)
         .child(title)
 }
 
 fn room_info(style: Style, info: RoomInfo, send: impl Fn(Action) + Copy + 'static) -> View {
-    let panel = view()
-        .gap(px(6.))
-        .p(px(8.))
-        .bg(CHROME)
-        .rounded(px(6.))
-        .child(
-            text(info.title)
-                .text_color(INK)
-                .text_size(px(15.))
-                .font_weight(TITLE_WEIGHT),
+    let notice = info.notice.filter(|s| !s.trim().is_empty()).map(|s| {
+        view()
+            .gap(px(3.))
+            .child(caption("直播公告"))
+            .child(text(s).text_color(INK).text_size(px(13.)).line_height(px(19.)))
+    });
+    let bio = (!info.description.trim().is_empty()).then(|| {
+        view()
+            .gap(px(3.))
+            .child(caption("主播简介"))
+            .child(
+                text(info.description)
+                    .text_color(INK)
+                    .text_size(px(13.))
+                    .line_height(px(19.)),
+            )
+    });
+    let room = info.room.map(|id| {
+        controls::button(
+            style,
+            Some(icons::COPY),
+            format!("房间 {id}"),
+            ButtonVariant::Subtle,
+            || false,
+            || false,
+            || true,
+            move || send(Action::CopyRoom),
         )
-        .child(
-            info.notice
-                .map(|s| text(s).text_color(INK).text_size(px(14.))),
-        )
-        .child((!info.description.trim().is_empty()).then(|| {
-            text(format!("主播简介\n{}", info.description))
-                .text_color(MUTED)
-                .text_size(px(13.))
-        }))
-        .child(
-            line()
-                .flex_wrap()
-                .children(info.tags.into_iter().map(|s| UserCard::badge(s, MUTED))),
-        );
-    let actions = line()
-        .flex_wrap()
-        .child(
-            info.room
-                .map(|id| button(style, format!("房间 {id}"), Action::CopyRoom, send)),
-        )
-        .child(button(style, "重新连接", Action::Refresh, send))
-        .child(button(style, "在浏览器中打开", Action::Browser, send));
-    panel.child(actions)
+        .h(|| px(30.))
+        .px(|| px(6.))
+        .gap(px(4.))
+    });
+    view()
+        .w_full()
+        .flex_none()
+        .gap(px(8.))
+        .px(px(10.))
+        .py(px(8.))
+        .child(notice)
+        .child(bio)
+        .child(room.map(|btn| line().child(btn)))
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -216,11 +250,14 @@ fn related_strip(style: Style, model: Related, send: impl Fn(Action) + Copy + 's
         .child(line().child(tabs));
     if let Some(status) = model.status {
         body = body.child(
-            line().child(Notice::Empty.inline(style, status)).child(
-                model
-                    .retry
-                    .then(|| button(style, "重试", Action::Related(following), send)),
-            ),
+            line()
+                .px(px(10.))
+                .child(Notice::Empty.inline(style, status))
+                .child(
+                    model
+                        .retry
+                        .then(|| button(style, "重试", Action::Related(following), send)),
+                ),
         );
     }
     if !model.cards.is_empty() {
@@ -228,6 +265,9 @@ fn related_strip(style: Style, model: Related, send: impl Fn(Action) + Copy + 's
             line()
                 .items_start()
                 .flex_none()
+                .gap(px(8.))
+                .px(px(10.))
+                .pb(px(12.))
                 .children(model.cards.into_iter().map(|card| {
                     let cover = stored(card.cover);
                     let id = card.id;

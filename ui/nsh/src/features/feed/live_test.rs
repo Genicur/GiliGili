@@ -74,7 +74,11 @@ fn index_fixture() -> app_core::pgc_browse::IndexFilters {
         .unwrap()
     };
     IndexFilters(vec![
-        group("排序", IndexField::Order, &["综合排序", "最近更新"]),
+        group(
+            "排序",
+            IndexField::Order,
+            &["综合排序", "最多追番", "最多播放", "最近更新", "最高评分"],
+        ),
         group(
             "风格",
             IndexField::Style,
@@ -421,13 +425,8 @@ fn phone_live_grid_covers_pagination_rotation_room_return_errors_and_cancellatio
 #[test]
 fn tv_following_live_restores_focus_by_content_and_navigates_areas() -> Result<(), String> {
     let (_private, mut ui) = start_harness(true, 960., 540., 540)?;
-    ui.wait_for("id:channel-option-2")?;
-    assert!(
-        ui.screen()
-            .accessibility_state("id:channel-option-2")?
-            .selected
-    );
     ui.wait_for("id:video-card-0")?;
+    assert!(ui.screen().id("id:channel-option-2").is_err());
     ui.send_host_event("giligili.key", json!("right"))?;
     assert!(ui.screen().accessibility_state("id:video-card-1")?.selected);
     ui.send_host_event("giligili.key", json!("ok"))?;
@@ -501,6 +500,12 @@ fn phone_live_gallery_scrolls_independently_and_opens_followed_rooms() -> Result
     ui.wait_for("text:关注主播 12")?;
     assert!(!ui.shows("关注主播 9"));
     assert!(ui.shows("关注直播间 101"));
+    ui.press("id:live-following-all")?;
+    ui.wait_for("id:chart-title")?;
+    assert!(ui.shows("关注直播"));
+    assert!(ui.screen().id("id:home-tab-live").is_err());
+    ui.press("id:chart-back")?;
+    ui.wait_for("id:live-following-1")?;
     ui.send_host_event("test.live", json!("gallery_empty"))?;
     ui.wait_for("id:video-card-0")?;
     assert!(ui.screen().id("id:live-following").is_err());
@@ -564,6 +569,39 @@ fn phone_index_keeps_choices_visible_when_collapsed_and_resets_only_filters() ->
     ui.wait_for("id:home-tab-5")?;
     ui.long_press("id:home-tab-5")?;
     ui.wait_for("id:index-apply")?;
+    let y0 = ui
+        .screen()
+        .layout("id:index-option-0-0")?
+        .unwrap()
+        .bounds
+        .origin
+        .y
+        .0;
+    let y1 = ui
+        .screen()
+        .layout("id:index-option-0-1")?
+        .unwrap()
+        .bounds
+        .origin
+        .y
+        .0;
+    let y2 = ui
+        .screen()
+        .layout("id:index-option-0-2")?
+        .unwrap()
+        .bounds
+        .origin
+        .y
+        .0;
+    let y3 = ui
+        .screen()
+        .layout("id:index-option-0-3")?
+        .unwrap()
+        .bounds
+        .origin
+        .y
+        .0;
+    assert!((y0 - y1).abs() < 1. && (y0 - y2).abs() < 1. && y3 > y0 + 20.);
     assert!(ui.screen().id("id:index-option-1-9").is_err());
     ui.press("id:index-option-0-1")?;
     ui.press("id:index-option-1-1")?;
@@ -597,8 +635,12 @@ fn phone_index_keeps_choices_visible_when_collapsed_and_resets_only_filters() ->
             .selected
     );
     ui.press("id:index-apply")?;
-    ui.wait_for("id:channel-bar")?;
-    assert!(ui.screen().accessibility_state("id:home-tab-5")?.selected);
+    ui.wait_for("id:chart-title")?;
+    assert!(ui.shows("番剧索引"));
+    assert!(ui.screen().id("id:channel-bar").is_err());
+    assert!(ui.screen().id("id:home-tab-5").is_err());
+    ui.press("id:chart-back")?;
+    ui.wait_for("id:home-tab-live")?;
     Ok(())
 }
 
@@ -623,17 +665,10 @@ fn phone_index_combines_options_and_restores_year_endpoints_on_reopen() -> Resul
     ui.press("id:index-option-2-3")?;
     ui.wait_for("text:2021–2024")?;
     ui.press("id:index-apply")?;
-    ui.wait_for("id:channel-bar")?;
-    assert!(ui.screen().id("id:channel-option-3").is_err());
-    for i in 0..3 {
-        assert!(
-            !ui.screen()
-                .accessibility_state(&format!("id:channel-option-{i}"))?
-                .selected
-        );
-    }
+    ui.wait_for("id:index-filter")?;
+    assert!(ui.screen().id("id:channel-bar").is_err());
     assert!(!ui.shows("漫画改、游戏改 · 2021–2024"));
-    ui.long_press("id:home-tab-5")?;
+    ui.press("id:index-filter")?;
     ui.wait_for("text:2021–2024")?;
     for choice in ["1-2", "1-4", "2-3", "2-4", "2-5", "2-6"] {
         assert!(
@@ -658,7 +693,7 @@ fn phone_index_combines_options_and_restores_year_endpoints_on_reopen() -> Resul
 }
 
 #[test]
-fn phone_index_film_reopens_by_long_press_without_a_secondary_index_tab() -> Result<(), String> {
+fn phone_index_film_reopens_without_a_secondary_index_tab() -> Result<(), String> {
     let (_private, mut ui) = start_harness(false, 320., 660., 320)?;
     ui.wait_for("id:home-tab-6")?;
     ui.long_press("id:home-tab-6")?;
@@ -666,17 +701,12 @@ fn phone_index_film_reopens_by_long_press_without_a_secondary_index_tab() -> Res
     ui.press("text:电影")?;
     ui.press("id:index-option-1-2")?;
     ui.press("id:index-apply")?;
-    ui.wait_for("id:channel-option-1")?;
-    assert!(ui.screen().id("id:channel-option-2").is_err());
+    ui.wait_for("id:index-filter")?;
+    assert!(ui.shows("影视索引 · 电影"));
+    assert!(ui.screen().id("id:channel-bar").is_err());
+    assert!(ui.screen().id("id:channel-option-1").is_err());
     assert!(!ui.shows("漫画改"));
-    for i in 0..2 {
-        assert!(
-            !ui.screen()
-                .accessibility_state(&format!("id:channel-option-{i}"))?
-                .selected
-        );
-    }
-    ui.long_press("id:home-tab-6")?;
+    ui.press("id:index-filter")?;
     ui.wait_for("id:index-option-1-2")?;
     assert!(
         ui.screen()

@@ -928,11 +928,7 @@ impl Playback {
         };
         if urls.is_empty() {
             return Err(RequestError::Unavailable(
-                match transport {
-                    Transport::Hls => "当前画质没有可识别的 HTTPS HLS 来源，可尝试其他画质。",
-                    Transport::Flv => "当前画质没有可识别的 HTTPS FLV 来源，可尝试其他画质。",
-                }
-                .into(),
+                "当前画质暂无可用直播线路，可尝试其他画质。".into(),
             ));
         }
         Ok(Source {

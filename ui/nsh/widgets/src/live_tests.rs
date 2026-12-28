@@ -347,8 +347,58 @@ fn short_chat_rests_above_the_composer() -> Result<(), &'static str> {
     }
     let gap = (input.page.y - message.page.y - message.frame.size.height).0;
     assert!((0.0..40.).contains(&gap), "gap {gap}");
-    node(&batch, "在线").ok_or("在线")?;
-    node(&batch, "公告").ok_or("公告")?;
+    node(&batch, "榜单").ok_or("榜单")?;
+    node(&batch, "简介").ok_or("简介")?;
+    assert!(node(&batch, "在线").is_none());
+    assert!(node(&batch, "公告").is_none());
+    Ok(())
+}
+
+#[test]
+fn rank_tab_combines_online_and_period_segments_and_omits_empty_scores() -> Result<(), &'static str>
+{
+    #[component]
+    fn RankFixture() -> impl IntoElement {
+        let draft = crate::composer::Draft::new();
+        let state = signal(Chat {
+            tab: Tab::Rank,
+            ranking: Ranking {
+                period: 1,
+                entries: Data::Ready(vec![
+                    ("榜一".into(), "1.2万".into()),
+                    ("榜二".into(), String::new()),
+                ]),
+            },
+            ..Default::default()
+        });
+        view().size_full().child(chat_panel(
+            computed(ControlStyle::default),
+            computed(move || state.get()),
+            draft,
+            move |event| {
+                if let Action::Rank(period) = event {
+                    state.update(|s| s.ranking.period = period);
+                }
+            },
+        ))
+    }
+
+    let mut core = Core::new(
+        ApproxTextEngine,
+        Size {
+            width: px(340.),
+            height: px(620.),
+        },
+    );
+    core.mount_root(&Root::of::<RankFixture>());
+    let batch = core.commit().ok_or("rank")?;
+    for label in ["在线", "日榜", "周榜", "月榜"] {
+        node(&batch, label).ok_or(label)?;
+    }
+    for label in ["榜一", "1.2万", "榜二"] {
+        assert!(has_text(&batch, label), "missing {label}");
+    }
+    assert!(!has_text(&batch, "0"));
     Ok(())
 }
 

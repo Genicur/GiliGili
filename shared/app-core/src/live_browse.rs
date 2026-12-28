@@ -21,6 +21,7 @@ pub struct LiveRoomPage {
     pub has_next: bool,
 }
 
+#[derive(Clone)]
 pub struct LiveRoomCard {
     pub room: NonZeroU64,
     pub title: String,

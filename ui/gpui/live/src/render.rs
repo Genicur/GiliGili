@@ -422,14 +422,13 @@ impl LiveView {
         let cover = self.info.as_ref().and_then(|info| info.cover.as_ref());
         let stage = player::stage(available[1], !expanded);
         let waiting = match &self.state {
-            State::Idle | State::Loading { retry: 0, .. } => Some("正在获取直播地址…"),
-            State::Loading { .. } => Some("正在重新连接…"),
-            State::Active(active) => match active.status.phase {
-                Phase::Loading => Some("正在加载直播…"),
-                Phase::Buffering => Some("正在缓冲…"),
-                _ => None,
-            },
-            _ => None,
+            State::Idle | State::Loading { .. } => player::Waiting::loading(),
+            State::Active(active)
+                if matches!(active.status.phase, Phase::Loading | Phase::Buffering) =>
+            {
+                player::Waiting::loading()
+            }
+            _ => player::Waiting::none(),
         };
         let status = match &self.state {
             State::Offline => Some(ui::status(
@@ -471,7 +470,7 @@ impl LiveView {
                 }),
             ))
             .children(self.overlay.brightness.shade())
-            .child(player::Waiting::from_label(waiting))
+            .child(waiting)
             .children(status.map(|status| {
                 div()
                     .absolute()

@@ -141,6 +141,9 @@ impl LiveView {
         let mut super_chats_changed = false;
         for (received_at, event) in batch {
             match event {
+                Ok(LiveEvent::Connected) => {
+                    self.messages.error = None;
+                }
                 Ok(LiveEvent::Danmaku(message)) => {
                     self.messages.error = None;
                     let show_row = self

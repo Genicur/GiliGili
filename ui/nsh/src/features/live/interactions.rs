@@ -1,8 +1,8 @@
-use std::{num::NonZeroU64, sync::Arc, time::Duration};
+use std::{num::NonZeroU64, sync::Arc};
 
 use app_core::live_interaction::{MedalDisplayOption, ReportReason, ShieldEdit, ShieldUser};
 use mobile_client::{
-    live::{self, LikeBatcher, MedalListState},
+    live::{self, MedalListState},
     live_chat::{self, Row, ShieldRules},
 };
 use nsh_core::{SubmitBehavior, element::input};
@@ -14,16 +14,8 @@ use crate::kit::{
 };
 use crate::tokens::TypeScale;
 
-const LIKE_DEBOUNCE_MS: u64 = 800;
-const LIKE_CONFIRMED_MS: u64 = 1200;
-
 #[derive(Clone, Copy)]
 pub(super) struct Interactions {
-    pub likes: Stored<LikeBatcher>,
-    pub like_total: Signal<u32>,
-    pub like_confirmed: Signal<Option<u32>>,
-    like_debounce: Task,
-    like_clear: Task,
     pub shields: Signal<ShieldRules>,
     pub shields_version: Signal<u64>,
     pub shields_loading: Signal<bool>,
@@ -54,11 +46,6 @@ pub(super) struct Interactions {
 impl Interactions {
     pub fn new() -> Self {
         Self {
-            likes: stored(LikeBatcher::default()),
-            like_total: signal(0),
-            like_confirmed: signal(None),
-            like_debounce: Task::new(),
-            like_clear: Task::new(),
             shields: signal(ShieldRules::default()),
             shields_version: signal(0),
             shields_loading: signal(false),
@@ -89,8 +76,6 @@ impl Interactions {
 
     pub fn reset(self) {
         for task in [
-            self.like_debounce,
-            self.like_clear,
             self.shield_read,
             self.medal_read,
             self.medal_display_read,
@@ -98,9 +83,6 @@ impl Interactions {
         ] {
             task.cancel();
         }
-        self.likes.with(LikeBatcher::reset);
-        self.like_total.set(0);
-        self.like_confirmed.set(None);
         self.shields.set(ShieldRules::default());
         self.shields_version.update(|v| *v = v.wrapping_add(1));
         self.shields_loading.set(false);
@@ -121,76 +103,6 @@ impl Interactions {
         self.medals_error.set(None);
         self.medals_writing.set(false);
         self.auto_wear_attempted.replace(false);
-    }
-
-    pub fn tap_like(self, r: Room) {
-        let Some(room) = r.chat.room.get_untracked() else {
-            r.notify("直播间尚未就绪".into());
-            return;
-        };
-        if r.chat.actor.get_untracked().is_none() {
-            r.notify("登录主账号后可点赞".into());
-            return;
-        }
-        let start_timer = self.likes.with(LikeBatcher::tap);
-        self.like_total.set(self.likes.with(|b| b.total()));
-        if start_timer {
-            self.schedule_like_flush(r, room);
-        }
-    }
-
-    fn schedule_like_flush(self, r: Room, room: NonZeroU64) {
-        let generation = r.chat.generation_id();
-        self.like_debounce.start(async move {
-            timer(Duration::from_millis(LIKE_DEBOUNCE_MS)).await;
-            if r.chat.generation_id() != generation {
-                return;
-            }
-            self.flush_likes(r, room);
-        });
-    }
-
-    fn flush_likes(self, r: Room, room: NonZeroU64) {
-        let Some(actor) = r.chat.actor.get_untracked() else {
-            self.likes.with(LikeBatcher::reset);
-            self.like_total.set(0);
-            return;
-        };
-        let Some(count) = self.likes.with(LikeBatcher::take_ready) else {
-            return;
-        };
-        let anchor = r.chat.anchor_uid();
-        let generation = r.chat.generation_id();
-        let client = r.shell.client.get();
-        r.chat.spawn_write(async move {
-            let result = client
-                .write(move |app| live::like(app, room, anchor, actor, count))
-                .await;
-            if r.chat.generation_id() != generation {
-                return;
-            }
-            let succeeded = match result {
-                Ok(()) => true,
-                Err(e) => {
-                    r.notify(describe(&e));
-                    false
-                }
-            };
-            let outcome = self.likes.with(|b| b.finish(succeeded));
-            self.like_total.set(self.likes.with(|b| b.total()));
-            if let Some(confirmed) = outcome.confirmed {
-                self.like_confirmed.set(Some(confirmed));
-                self.like_clear.start(async move {
-                    timer(Duration::from_millis(LIKE_CONFIRMED_MS)).await;
-                    if r.chat.generation_id() == generation {
-                        self.like_confirmed.set(None);
-                    }
-                });
-            }
-            if outcome.restart_debounce {
-                self.schedule_like_flush(r, room);
-            }
-        });
     }
 
     pub fn sync_shields(self, shell: Shell, room: NonZeroU64, on_updated: impl Fn() + 'static) {

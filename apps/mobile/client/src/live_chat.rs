@@ -381,6 +381,10 @@ impl Subscription {
     fn apply(&mut self, event: Events, now: SystemTime) {
         self.highlights.retain(|item| item.expires_at > now);
         match event {
+            Ok(LiveEvent::Connected) => {
+                self.status = Status::Receiving;
+                self.diagnostic = None;
+            }
             Ok(LiveEvent::Danmaku(message)) => {
                 self.status = Status::Receiving;
                 self.diagnostic = None;

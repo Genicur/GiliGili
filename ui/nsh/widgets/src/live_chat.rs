@@ -471,9 +471,8 @@ fn composer(
 pub enum Tab {
     #[default]
     Chat,
-    Online,
     Rank,
-    Notice,
+    Info,
 }
 #[derive(Clone, PartialEq, Eq, Default)]
 pub struct Ranking {
@@ -481,10 +480,19 @@ pub struct Ranking {
     pub entries: Data<Vec<(String, String)>>,
 }
 
+#[derive(Clone, PartialEq, Eq, Default)]
+pub enum ChatStatus {
+    #[default]
+    Ready,
+    Connecting,
+    Retrying,
+    Notice(String),
+}
+
 #[derive(Clone, PartialEq, Default)]
 pub struct Chat {
     pub tab: Tab,
-    pub status: String,
+    pub status: ChatStatus,
     pub rows: Rows,
     pub highlights: Vec<Highlight>,
     pub composer: Composer,
@@ -513,15 +521,11 @@ pub fn chat_panel(
     });
     let tabs = ScrollableTabs::new().view(
         style,
-        || {
-            ["聊天", "在线", "贡献榜", "公告"]
-                .map(TabItem::new)
-                .to_vec()
-        },
+        || ["聊天", "榜单", "简介"].map(TabItem::new).to_vec(),
         move || tab.get() as usize,
         || None,
         move |i| {
-            if let Some(t) = [Tab::Chat, Tab::Online, Tab::Rank, Tab::Notice].get(i) {
+            if let Some(t) = [Tab::Chat, Tab::Rank, Tab::Info].get(i) {
                 send(Action::Tab(*t))
             }
         },
@@ -535,56 +539,75 @@ pub fn chat_panel(
                 .flex_1()
                 .min_h_0()
                 .child(ticker(style, highlights))
-                .child(when(
-                    move || !status.with(String::is_empty) && !rows.with(Vec::is_empty),
-                    move || caption(move || status.get()).px(px(8.)),
-                ))
+                .child(dynamic(move || {
+                    if rows.with(Vec::is_empty) {
+                        return None;
+                    }
+                    match status.get() {
+                        ChatStatus::Retrying => Some(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .px(px(10.))
+                                .py(px(4.))
+                                .label("正在重连直播消息")
+                                .child(controls::loading_spinner(13., || MUTED.rgba()))
+                                .into_element(),
+                        ),
+                        ChatStatus::Notice(message) if !message.is_empty() => {
+                            Some(caption(message).px(px(8.)).into_element())
+                        }
+                        ChatStatus::Ready | ChatStatus::Connecting | ChatStatus::Notice(_) => None,
+                    }
+                }))
                 .child(
                     when(
                         move || rows.with(Vec::is_empty),
                         move || {
-                            Notice::Empty.panel(
-                                style,
-                                move || {
-                                    if status.with(String::is_empty) {
+                            dynamic(move || match status.get() {
+                                ChatStatus::Connecting | ChatStatus::Retrying => {
+                                    Notice::spinner("正在连接直播消息")
+                                }
+                                ChatStatus::Ready => {
+                                    Notice::Empty.panel(style, "等待直播间弹幕…", None)
+                                }
+                                ChatStatus::Notice(message) => Notice::Empty.panel(
+                                    style,
+                                    if message.is_empty() {
                                         "等待直播间弹幕…".to_owned()
                                     } else {
-                                        status.get()
-                                    }
-                                },
-                                None,
-                            )
+                                        message
+                                    },
+                                    None,
+                                ),
+                            })
                         },
                     )
                     .otherwise(move || feed(style, rows, tail, send)),
                 )
                 .child(composer(style, compose, draft, send)),
-            Tab::Online | Tab::Rank => view().flex_1().min_h_0().child(dynamic(move || {
+            Tab::Rank => view().flex_1().min_h_0().child(dynamic(move || {
                 let rank = ranking.get();
-                let mut body = view().flex_1().min_h_0();
-                if tab.get() == Tab::Rank {
-                    body = body.child(
-                        view().flex_none().px(px(8.)).py(px(6.)).child(
-                            controls::SegmentedControl::new()
-                                .equal_width(true)
-                                .full_width(true)
-                                .view(
-                                    style,
-                                    vec![
-                                        controls::SegmentedItem::new("日榜"),
-                                        controls::SegmentedItem::new("周榜"),
-                                        controls::SegmentedItem::new("月榜"),
-                                    ],
-                                    move || rank.period.checked_sub(1),
-                                    |_| false,
-                                    || true,
-                                    move |index| send(Action::Rank(index + 1)),
-                                ),
+                let header = view().flex_none().px(px(10.)).py(px(6.)).child(
+                    controls::SegmentedControl::new()
+                        .equal_width(true)
+                        .full_width(true)
+                        .view(
+                            style,
+                            vec![
+                                controls::SegmentedItem::new("在线"),
+                                controls::SegmentedItem::new("日榜"),
+                                controls::SegmentedItem::new("周榜"),
+                                controls::SegmentedItem::new("月榜"),
+                            ],
+                            move || Some(rank.period),
+                            |_| false,
+                            || true,
+                            move |index| send(Action::Rank(index)),
                         ),
-                    );
-                }
+                );
                 let content = match rank.entries {
-                    Data::Loading => Notice::Loading.panel(style, "正在加载榜单…", None),
+                    Data::Loading => Notice::spinner("正在加载榜单"),
                     Data::Failed(e) => Notice::Error.action(
                         style,
                         e,
@@ -607,14 +630,14 @@ pub fn chat_panel(
                                     Some(
                                         line()
                                             .h(px(34.))
-                                            .child(caption((i + 1).to_string()))
+                                            .child(caption((i + 1).to_string()).w(px(28.)))
                                             .child(
                                                 text(name)
                                                     .text_color(INK)
                                                     .flex_1()
                                                     .number_of_lines(1),
                                             )
-                                            .child(caption(score)),
+                                            .child((!score.is_empty()).then(|| caption(score))),
                                     )
                                 })
                             })
@@ -624,14 +647,21 @@ pub fn chat_panel(
                         )
                     }
                 };
-                body.child(content)
+                view().flex_1().min_h_0().child(header).child(content)
             })),
-            Tab::Notice => view().flex_1().min_h_0().child(dynamic(move || {
+            Tab::Info => view().flex_1().min_h_0().child(dynamic(move || {
                 let (info, related) = details.get();
                 scroll()
                     .flex_1()
                     .child(room_info(style, info, send))
-                    .child(related.map(|m| related_strip(style, m, send)))
+                    .child(related.map(|m| {
+                        view()
+                            .w_full()
+                            .flex_none()
+                            .gap(px(6.))
+                            .child(controls::divider())
+                            .child(related_strip(style, m, send))
+                    }))
             })),
         }))
 }

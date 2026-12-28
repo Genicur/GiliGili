@@ -91,7 +91,13 @@ impl LiveEvents for Api {
                 runtime.block_on(async {
                     tokio::select! {
                         _ = stream.sender.closed() => {}
-                        _ = async { tokio::join!(stream.load_super_chats(), stream.reconnect()) } => {}
+                        _ = async {
+                            tokio::join!(
+                                stream.load_history(),
+                                stream.load_super_chats(),
+                                stream.reconnect()
+                            )
+                        } => {}
                     }
                 });
                 runtime.shutdown_background();
@@ -113,6 +119,39 @@ struct EventStream {
 }
 
 impl EventStream {
+    async fn load_history(&self) {
+        let api = self.api.clone();
+        let room = self.room.to_string();
+        let cookie = self.cookie.clone();
+        let context = self.reads.context(Priority::Interactive);
+        let history = tokio::task::spawn_blocking(move || {
+            context.run(|| {
+                api.authenticated_get::<HistoryResponse>(
+                    LIVE_API,
+                    "/xlive/web-room/v1/dM/gethistory",
+                    &format!("{LIVE_SITE}/{room}"),
+                    &[("roomid", &room), ("room_type", "0")],
+                    cookie.as_ref(),
+                )
+            })
+        })
+        .await;
+        let Ok(Ok(history)) = history else { return };
+        for raw in history.room.into_iter().flatten() {
+            let Some(message) = history_danmaku(&raw) else {
+                continue;
+            };
+            if self
+                .sender
+                .send(Ok(LiveEvent::Danmaku(Box::new(message))))
+                .await
+                .is_err()
+            {
+                break;
+            }
+        }
+    }
+
     async fn load_super_chats(&self) {
         let api = self.api.clone();
         let room = self.room.to_string();
@@ -232,6 +271,7 @@ impl EventStream {
                     if serde_json::from_slice::<AuthReply>(reply.body).ok()?.code != 0 {
                         return None;
                     }
+                    let _ = self.sender.try_send(Ok(LiveEvent::Connected));
                     self.receive(&payload).await;
                     return Some(socket);
                 }
@@ -272,7 +312,7 @@ impl EventStream {
         let mut heartbeat = false;
         for signal in signals(bytes) {
             match signal {
-                Signal::Heartbeat => heartbeat = true,
+                Signal::Heartbeat | Signal::Notification(LiveEvent::Connected) => heartbeat = true,
                 Signal::Notification(event @ LiveEvent::Danmaku(_)) => {
                     let _ = self.sender.try_send(Ok(event));
                 }
@@ -337,6 +377,74 @@ struct AuthReply {
 #[derive(Deserialize)]
 struct SuperChatList {
     list: Option<Vec<Box<RawValue>>>,
+}
+
+#[derive(Deserialize)]
+struct HistoryResponse {
+    room: Option<Vec<Value>>,
+}
+
+fn history_danmaku(item: &Value) -> Option<LiveDanmaku> {
+    let text = item.get("text")?.as_str()?.to_owned();
+    let uid = positive(&item["uid"]);
+    let sender = uid.map(|uid| DanmakuSender {
+        uid,
+        name: nonempty(&item["nickname"]).unwrap_or_default().into(),
+    });
+    let medal = match &item["medal"] {
+        Value::Array(parts) => Some(DanmakuMedal {
+            name: nonempty(parts.get(1)?)?.into(),
+            level: number(parts.first()?)?,
+            lit: parts
+                .get(11)
+                .is_some_and(|v| number(v) == Some(1) || v.as_bool() == Some(true)),
+        }),
+        Value::Object(_) => Some(DanmakuMedal {
+            name: nonempty(&item["medal"]["name"])?.into(),
+            level: number(&item["medal"]["level"])?,
+            lit: number(&item["medal"]["is_light"]) == Some(1)
+                || item["medal"]["is_light"].as_bool() == Some(true),
+        }),
+        _ => None,
+    };
+    let id = nonempty(&item["id_str"]).map(str::to_owned);
+    let check = &item["check_info"];
+    let report = (|| {
+        sender.as_ref()?;
+        Some(DanmakuReport {
+            id: id.clone()?,
+            signature: nonempty(&check["ct"])?.into(),
+            timestamp: positive(&check["ts"])?.get(),
+            kind: number(&item["dm_type"]).unwrap_or(0),
+        })
+    })();
+    let reply_to = positive(&item["reply_mid"]).map(|uid| DanmakuSender {
+        uid,
+        name: nonempty(&item["reply_uname"]).unwrap_or_default().into(),
+    });
+    let image = nonempty(&item["emoticon"]["url"]).and_then(picture_url);
+    let emotes = item["emots"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(label, value)| {
+            (!label.is_empty()).then_some(())?;
+            Some((label.clone(), picture_url(nonempty(&value["url"])?)?))
+        })
+        .collect::<Vec<_>>();
+    if text.trim().is_empty() && image.is_none() {
+        return None;
+    }
+    Some(LiveDanmaku {
+        text,
+        sender,
+        medal,
+        image,
+        emotes,
+        id,
+        reply_to,
+        report,
+    })
 }
 
 #[derive(Deserialize)]
@@ -627,6 +735,41 @@ mod tests {
                 expires_at: UNIX_EPOCH + Duration::from_secs(1_700_000_000)
             }
         ));
+    }
+
+    #[test]
+    fn decodes_history_danmaku_entries_with_medal_and_emotes() {
+        let entry = serde_json::json!({
+            "text": "刚刚[赞]",
+            "uid": 99,
+            "nickname": "观众",
+            "medal": [12, "星光", "主播", 0, 0, "", 0, 0, 0, 0, 0, 1],
+            "id_str": "hist-1",
+            "dm_type": 0,
+            "check_info": {"ts": 1700000001, "ct": "sig"},
+            "emots": {"[赞]": {"url": "//i0.hdslb.com/zan.png"}}
+        });
+        let msg = history_danmaku(&entry).unwrap();
+        assert_eq!(msg.text, "刚刚[赞]");
+        assert_eq!(
+            msg.sender,
+            Some(DanmakuSender {
+                uid: NonZeroU64::new(99).unwrap(),
+                name: "观众".into(),
+            })
+        );
+        assert_eq!(
+            msg.medal,
+            Some(DanmakuMedal {
+                name: "星光".into(),
+                level: 12,
+                lit: true,
+            })
+        );
+        assert_eq!(msg.id.as_deref(), Some("hist-1"));
+        assert_eq!(msg.emotes.len(), 1);
+        assert_eq!(msg.emotes[0].0, "[赞]");
+        assert_eq!(msg.emotes[0].1.as_str(), "https://i0.hdslb.com/zan.png");
     }
 
     #[test]

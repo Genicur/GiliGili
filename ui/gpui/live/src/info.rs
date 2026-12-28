@@ -57,7 +57,7 @@ impl LiveView {
                         "展开详情"
                     })
                     .aria_expanded(self.details_open)
-                    .child(details_chevron(self.details_open))
+                    .child(details_chevron("live-details-chevron", self.details_open))
                     .track_focus(&self.details_focus)
                     .on_click(cx.listener(|view, _, window, cx| {
                         if !view.close_room_details(window, cx) {

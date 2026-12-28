@@ -3,9 +3,8 @@ use std::{sync::Arc, time::SystemTime};
 use mobile_client::live_chat::{self, Highlight, Row, Status as Connection};
 
 use super::*;
-use crate::kit::controls::{ButtonVariant, button, sized_icon_button};
 use crate::kit::focus::{focus_border_width, shows_focus};
-use crate::kit::sheet::{SheetConfig, adaptive_sheet};
+use crate::kit::sheet::{SheetConfig, adaptive_sheet, sheet_row};
 use crate::policy::UiContext;
 use crate::tokens::TypeScale;
 use app_core::{
@@ -28,7 +27,7 @@ pub(super) struct Chat {
     pub room: Signal<Option<NonZeroU64>>,
     pub interactions: interactions::Interactions,
     overlay: Signal<LiveOverlay>,
-    status: Signal<String>,
+    status: Signal<widgets::ChatStatus>,
     rows: Signal<Vec<Arc<Row>>>,
     highlights: Signal<Vec<Arc<Highlight>>>,
     read: Task,
@@ -54,6 +53,7 @@ pub(super) struct Chat {
     cooldown: Signal<bool>,
     clock: Signal<SystemTime>,
     generation: Stored<u64>,
+    connect_epoch: Stored<u32>,
     sending: Signal<bool>,
     changing: Signal<bool>,
     lookup: Task,
@@ -69,7 +69,7 @@ impl Chat {
             room: signal(None),
             interactions: interactions::Interactions::new(),
             overlay,
-            status: signal(String::new()),
+            status: signal(widgets::ChatStatus::Connecting),
             rows: signal(Vec::new()),
             highlights: signal(Vec::new()),
             read: Task::new(),
@@ -95,6 +95,7 @@ impl Chat {
             cooldown: signal(false),
             clock: signal(SystemTime::now()),
             generation: stored(0),
+            connect_epoch: stored(1),
             sending: signal(false),
             changing: signal(false),
             lookup: Task::new(),
@@ -121,11 +122,12 @@ impl Chat {
         if self.overlay.get_untracked() == LiveOverlay::ChatTranscript {
             self.overlay.set(LiveOverlay::None);
         }
+        self.connect_epoch
+            .replace(self.connect_epoch.get().wrapping_add(1).max(1));
         self.rows.set(vec![]);
         self.highlights.set(vec![]);
-        self.status.set("等待直播消息…".into());
+        self.status.set(widgets::ChatStatus::Connecting);
         let Some(room) = room else { return };
-        self.status.set(Connection::Connecting.label().into());
         self.read.start(async move {
             let client = shell.client.get();
             let result = client
@@ -136,7 +138,7 @@ impl Chat {
             let mut stream = match result {
                 Ok(subscription) => subscription,
                 Err(e) => {
-                    self.status.set(describe(&e));
+                    self.status.set(widgets::ChatStatus::Notice(describe(&e)));
                     return;
                 }
             };
@@ -171,13 +173,18 @@ impl Chat {
                     first = false;
                 }
                 let status = match snapshot.status {
-                    Connection::Receiving => String::new(),
+                    Connection::Receiving => widgets::ChatStatus::Ready,
+                    Connection::Connecting => widgets::ChatStatus::Connecting,
+                    Connection::Retrying => widgets::ChatStatus::Retrying,
                     Connection::Closed | Connection::Unavailable
                         if snapshot.diagnostic.is_some() =>
                     {
-                        format!("消息暂不可用 · {}", snapshot.diagnostic.unwrap_or_default())
+                        widgets::ChatStatus::Notice(format!(
+                            "消息暂不可用 · {}",
+                            snapshot.diagnostic.unwrap_or_default()
+                        ))
                     }
-                    status => status.label().to_owned(),
+                    status => widgets::ChatStatus::Notice(status.label().to_owned()),
                 };
                 if self.status.with_untracked(|current| *current != status) {
                     self.status.set(status);
@@ -258,72 +265,102 @@ impl Chat {
             .scroll_to_index(next as u32, Percentage(0.5), px(0.), false);
     }
 
-    pub fn preview(
+    fn danmaku_seq(epoch: u32, key: u64) -> u64 {
+        ((u64::from(epoch)) << 24) | (key & 0x00ff_ffff)
+    }
+
+    pub fn latest_danmaku_seq(self) -> u64 {
+        let epoch = self.connect_epoch.get();
+        self.rows.with(|rows| {
+            rows.last()
+                .map_or_else(|| u64::from(epoch) << 24, |row| Self::danmaku_seq(epoch, row.key))
+        })
+    }
+
+    pub fn live_danmaku_since(
+        self,
+        floor: u64,
+        actor: Option<NonZeroU64>,
+        limit: usize,
+    ) -> Vec<mobile_client::overlay::LiveComment> {
+        let epoch = self.connect_epoch.get();
+        self.rows.with(|rows| {
+            let mut out: Vec<_> = rows
+                .iter()
+                .rev()
+                .filter_map(|row| {
+                    let seq = Self::danmaku_seq(epoch, row.key);
+                    (seq > floor && !row.text.trim().is_empty()).then(|| {
+                        mobile_client::overlay::LiveComment {
+                            seq,
+                            text: row.text.clone(),
+                            mode: "scroll",
+                            color: 0xffffff,
+                            own: actor.is_some() && row.sender == actor,
+                        }
+                    })
+                })
+                .take(limit)
+                .collect();
+            out.reverse();
+            out
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn push_test_row(self, key: u64, text: &str, sender: Option<NonZeroU64>) {
+        self.rows.update(|rows| {
+            rows.push(Arc::new(Row {
+                key,
+                medal: None,
+                parts: vec![app_core::danmaku::Part::Text(text.to_owned())],
+                author: "观众".into(),
+                text: text.to_owned(),
+                sender,
+                report: None,
+            }));
+        });
+    }
+
+    pub fn has_fullscreen_notice(self) -> bool {
+        !self.highlights.with(Vec::is_empty)
+            || match self.status.get() {
+                widgets::ChatStatus::Ready | widgets::ChatStatus::Connecting => false,
+                widgets::ChatStatus::Retrying => true,
+                widgets::ChatStatus::Notice(message) => !message.is_empty(),
+            }
+    }
+
+    pub fn fullscreen_notice(
         self,
         ctx: Memo<UiContext>,
         controls: Signal<bool>,
         on_open: impl Fn() + Copy + 'static,
     ) -> View {
-        let line = move |offset| {
-            let row = move || {
-                self.rows
-                    .with(|rows| rows.iter().rev().nth(offset).cloned())
-            };
-            when(
-                move || {
-                    row().is_some()
-                        && (offset == 0 || ctx.get().window != policy::WindowClass::ShortWide)
-                },
-                move || {
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(tokens::space::SM - 2.))
-                        .child(
-                            text(move || row().map_or_else(String::new, |r| r.author.clone()))
-                                .text_size(move || {
-                                    px(TypeScale::for_distance(ctx.get().distance).meta)
-                                })
-                                .text_color(rgb(0xa8b6cb))
-                                .number_of_lines(1)
-                                .max_w(move || px(if ctx.get().is_tv() { 116. } else { 88. })),
-                        )
-                        .child(
-                            text(move || row().map_or_else(String::new, |r| r.text.clone()))
-                                .text_size(move || {
-                                    px(TypeScale::for_distance(ctx.get().distance).label)
-                                })
-                                .text_color(rgb(tokens::player::INK))
-                                .number_of_lines(1)
-                                .flex_1(),
-                        )
-                },
-            )
-        };
         view()
             .absolute()
-            .test_id("live-chat")
+            .test_id("live-chat-notice")
             .role(AccessibilityRole::Button)
             .label("查看最近直播消息")
-            .left(move || px(ctx.get().fullscreen_hud_insets().left))
+            .right(move || px(ctx.get().fullscreen_hud_insets().right))
             .w(move || {
                 let policy = ctx.get();
                 let factor = if policy.is_phone() && !policy.is_landscape() {
-                    0.84
+                    0.72
                 } else {
-                    0.45
+                    0.36
                 };
-                px((policy.safe_width() * factor).min(if policy.is_tv() { 512. } else { 412. }))
+                px((policy.safe_width() * factor).min(if policy.is_tv() { 420. } else { 320. }))
             })
-            .bottom(move || {
+            .top(move || {
                 let policy = ctx.get();
-                px(policy.fullscreen_hud_insets().bottom
+                px(policy.fullscreen_hud_insets().top
                     + if !controls.get() {
-                        tokens::space::LG
+                        tokens::space::MD
                     } else if policy.is_tv() {
-                        116.
+                        84.
                     } else {
-                        96.
+                        58.
                     })
             })
             .bg(rgb(tokens::player::SCRIM).opacity(tokens::player::HUD_BAR_ALPHA))
@@ -333,15 +370,27 @@ impl Chat {
             .gap(px(tokens::space::XS + 1.))
             .rounded(px(tokens::radius::MD))
             .on_press(on_open)
-            .child(when(
-                move || !self.status.get().is_empty(),
-                move || {
-                    text(move || self.status.get())
+            .child(dynamic(move || match self.status.get() {
+                widgets::ChatStatus::Ready | widgets::ChatStatus::Connecting => None,
+                widgets::ChatStatus::Retrying => Some(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .label("正在重连直播消息")
+                        .child(ui_nsh_widgets::controls::loading_spinner(13., || {
+                            rgb(tokens::player::MUTED)
+                        }))
+                        .into_element(),
+                ),
+                widgets::ChatStatus::Notice(message) if !message.is_empty() => Some(
+                    text(message)
                         .text_size(move || px(TypeScale::for_distance(ctx.get().distance).meta))
                         .text_color(rgb(tokens::player::MUTED))
                         .number_of_lines(1)
-                },
-            ))
+                        .into_element(),
+                ),
+                widgets::ChatStatus::Notice(_) => None,
+            }))
             .child(when(
                 move || !self.highlights.with(Vec::is_empty),
                 move || {
@@ -357,9 +406,6 @@ impl Chat {
                     .number_of_lines(2)
                 },
             ))
-            .child(line(2))
-            .child(line(1))
-            .child(line(0))
     }
 
     pub fn transcript(self, r: Room, close: impl Fn() + Copy + 'static) -> View {
@@ -455,25 +501,17 @@ impl Chat {
     pub(super) fn apply_room_info(self, info: &app_core::streams::LiveRoomInfo) {
         self.details.update(|d| {
             d.room = Some(info.id);
-            if !info.title.is_empty() {
-                d.title = info.title.clone();
-            }
-            if let Some(area) = &info.area_name {
-                d.tags = vec![area.clone()];
-            }
         });
     }
 
-    pub(super) fn anchor(self, r: Room, info: &app_core::streams::LiveRoomInfo) {
+    pub(super) fn prefetch_account(self, r: Room) {
+        if self.actor.get_untracked().is_some() {
+            return;
+        }
         let shell = r.shell;
-        let room_id = info.id;
-        let uid = info.anchor;
-        self.anchor_id.set(uid);
-        self.interactions
-            .sync_shields(shell, room_id, move || self.filter_retained());
         shell.load(
             self.account,
-            Priority::Background,
+            Priority::Interactive,
             live_chat::actor,
             move |result| {
                 self.actor.set(result.ok().flatten());
@@ -482,24 +520,43 @@ impl Chat {
                 }
             },
         );
+    }
+
+    pub(super) fn anchor(self, r: Room, info: &app_core::streams::LiveRoomInfo) {
+        let shell = r.shell;
+        let room_id = info.id;
+        let uid = info.anchor;
+        let previous_uid = self.anchor_id.get_untracked();
+        if !shell.tv {
+            if let Some(area) = info.area
+                && let (Ok(parent), Ok(child)) = (area.parent_id.try_into(), area.id.try_into())
+            {
+                self.nearby.replace(live::Browse::Area {
+                    parent,
+                    child: Some(child),
+                });
+            }
+            self.apply_room_info(info);
+        }
+        if uid.is_some() && previous_uid == uid {
+            return;
+        }
+        if uid.is_some() {
+            self.anchor_id.set(uid);
+        }
+        self.interactions
+            .sync_shields(shell, room_id, move || self.filter_retained());
+        self.prefetch_account(r);
+        if !shell.tv && self.actor.get_untracked().is_some() && uid.is_some() {
+            self.interactions.maybe_auto_wear(r);
+        }
         if shell.tv {
             return;
         }
-        self.nearby.replace(
-            info.area
-                .and_then(|area| {
-                    Some(live::Browse::Area {
-                        parent: area.parent_id.try_into().ok()?,
-                        child: Some(area.id.try_into().ok()?),
-                    })
-                })
-                .unwrap_or(live::Browse::Hot),
-        );
-        self.apply_room_info(info);
         let Some(uid) = uid else { return };
         shell.load(
             self.lookup,
-            Priority::Background,
+            Priority::Interactive,
             move |app| mobile_client::creator::profile(app, uid),
             move |result| {
                 if let Ok(p) = result {
@@ -510,7 +567,7 @@ impl Chat {
         );
         shell.load(
             self.relation,
-            Priority::Background,
+            Priority::Interactive,
             move |app| engagement::follow_status(app, uid),
             move |result| self.follow.set(result.ok()),
         );
@@ -707,7 +764,11 @@ impl Chat {
                                             .name
                                             .or_else(|| entry.uid.map(|id| format!("UID {id}")))
                                             .unwrap_or_else(|| "用户".into()),
-                                        entry.score.map(number).unwrap_or_default(),
+                                        entry
+                                            .score
+                                            .filter(|&score| score > 0)
+                                            .map(number)
+                                            .unwrap_or_default(),
                                     )
                                 })
                                 .collect(),
@@ -777,6 +838,8 @@ impl Chat {
     fn dispatch(self, r: Room, action: Action) {
         match action {
             Action::Follow => self.toggle_follow(r),
+            Action::AudioOnly => r.run_more_action(MoreAction::AudioOnly),
+            Action::Share => r.set_overlay(LiveOverlay::Share),
             Action::Send(_) | Action::SendEmote(_) => self.send(r, action),
             Action::Message(key) => {
                 if let Some(row) = self
@@ -791,9 +854,11 @@ impl Chat {
                 self.close_popup();
                 self.tab.set(tab);
                 match tab {
-                    Tab::Online => self.ranking(r, 0),
-                    Tab::Rank => self.ranking(r, 1),
-                    Tab::Notice if self.related.with_untracked(Option::is_none) => {
+                    Tab::Rank => {
+                        let period = self.rank.with_untracked(|rank| rank.period);
+                        self.ranking(r, period);
+                    }
+                    Tab::Info if self.related.with_untracked(Option::is_none) => {
                         self.related(r, false)
                     }
                     _ => {}
@@ -811,7 +876,6 @@ impl Chat {
             Action::Close => {
                 self.close_popup();
             }
-            Action::Refresh => r.load(true),
             Action::CopyRoom | Action::CopyLink | Action::CopyRelated(_, _) => {
                 let id = match action {
                     Action::CopyRelated(id, _) => id,
@@ -823,7 +887,7 @@ impl Chat {
                     format!("https://live.bilibili.com/{id}")
                 };
                 let answer = crate::kit::status::copy_text(content, "已复制");
-                spawn(async move { r.notify(answer.await.into()) });
+                spawn_in(r.shell.owner, async move { r.notify(answer.await.into()) });
             }
             Action::Space(_) | Action::Browser => {
                 let url = if let Action::Space(id) = action {
@@ -831,7 +895,7 @@ impl Chat {
                 } else {
                     format!("https://live.bilibili.com/{}", r.room.get_untracked())
                 };
-                spawn(async move {
+                spawn_in(r.shell.owner, async move {
                     if !open_url(url).await {
                         r.notify("无法打开链接".into())
                     }
@@ -864,7 +928,7 @@ impl Chat {
             avatar,
             space: self.anchor_id.get(),
             status: if r.is_loading() {
-                "连接中"
+                ""
             } else if self.room.get().is_some() {
                 "直播中"
             } else if self.details.with(|m| m.room.is_some()) {
@@ -875,7 +939,8 @@ impl Chat {
             .into(),
             area: r.info.get(),
             follow,
-            share: r.shell.clipboard,
+            audio_only: (!r.shell.tv).then(|| r.audio_only.get()),
+            share: true,
         }
     }
 
@@ -933,10 +998,15 @@ impl Chat {
                 related: self.related.get(),
                 info: self.details.get(),
                 status: if !self.enabled.get() {
-                    "直播消息已关闭".into()
+                    widgets::ChatStatus::Notice("直播消息已关闭".into())
                 } else if self.room.get().is_none() {
-                    r.error_message()
-                        .unwrap_or_else(|| "正在连接直播间…".into())
+                    if let Some(error) = r.error_message() {
+                        widgets::ChatStatus::Notice(error)
+                    } else if r.is_loading() {
+                        widgets::ChatStatus::Connecting
+                    } else {
+                        widgets::ChatStatus::Ready
+                    }
                 } else {
                     self.status.get()
                 },
@@ -981,10 +1051,6 @@ impl Chat {
             .child(dynamic(move || {
                 widgets::anchor_bar(style, self.header(r), send)
             }))
-            .child(when(
-                move || keyboard_height().0 <= ctx.get().safe_area.bottom,
-                move || self.interaction_strip(r),
-            ))
             .child(widgets::chat_panel(style, model, self.draft, send).map(
                 crate::kit::transition::changes(
                     ctx,
@@ -1003,120 +1069,88 @@ impl Chat {
         }
     }
 
-    fn interaction_strip(self, r: Room) -> View {
+    pub(super) fn share_sheet(self, r: Room) -> View {
         let ctx = r.shell.ui_ctx;
-        let like_label = move || {
-            if let Some(confirmed) = self.interactions.like_confirmed.get() {
-                format!("已赞 +{confirmed}")
-            } else {
-                let total = self.interactions.like_total.get();
-                if total > 0 {
-                    format!("点赞 · {total}")
-                } else {
-                    "点赞".to_owned()
-                }
-            }
-        };
-        view()
-            .test_id("live-interaction-bar")
-            .w_full()
-            .flex_none()
-            .flex_row()
-            .items_center()
-            .gap(px(tokens::space::XS))
-            .px(px(tokens::space::SM))
-            .pb(px(tokens::space::XS))
-            .child(
-                button(
+        let room = r.room.get_untracked();
+        let config = SheetConfig::new("live-share-sheet", "分享").translucent();
+        let mut body = view().flex_1().gap(px(tokens::space::XS));
+        if !r.shell.tv && r.shell.secure_storage {
+            body = body.child(
+                sheet_row(
                     ctx,
-                    Some(THUMB),
-                    like_label,
-                    ButtonVariant::Subtle,
-                    || false,
-                    move || self.interactions.like_confirmed.get().is_some(),
-                    || true,
-                    move || {
-                        r.shell.note_touch_input();
-                        r.run_more_action(MoreAction::Like);
-                    },
-                )
-                .h(|| px(36.))
-                .px(|| px(4.))
-                .gap(px(4.))
-                .flex_1()
-                .min_w_0()
-                .test_id("live-like"),
-            )
-            .child(
-                sized_icon_button(
-                    ctx,
-                    MEDAL,
-                    "粉丝勋章",
-                    36.,
-                    || false,
-                    move || self.interactions.medals.with(|s| s.wearing().is_some()),
-                    move || {
-                        r.shell.note_touch_input();
-                        r.run_more_action(MoreAction::Medals);
-                    },
-                )
-                .test_id("live-medals-open"),
-            )
-            .child(
-                sized_icon_button(
-                    ctx,
-                    SHIELD,
-                    "屏蔽直播消息",
-                    36.,
-                    || false,
-                    move || !self.interactions.shields.with(|s| s.is_empty()),
-                    move || {
-                        r.shell.note_touch_input();
-                        r.run_more_action(MoreAction::Shields);
-                    },
-                )
-                .test_id("live-shields-open"),
-            )
-            .children((!r.shell.tv && r.shell.secure_storage).then(|| {
-                sized_icon_button(
-                    ctx,
-                    SHARE,
-                    "私信分享",
-                    36.,
+                    Some(SEND),
+                    "通过私信分享",
+                    None,
                     || false,
                     || false,
+                    false,
+                    true,
                     move || {
                         r.shell.note_touch_input();
                         r.set_overlay(LiveOverlay::ShareDm);
                     },
                 )
-                .test_id("live-share-dm")
-            }))
-            .child(
-                button(
-                    ctx,
-                    Some(SOUND),
-                    move || {
-                        if r.audio_only.get() {
-                            "恢复画面"
-                        } else {
-                            "仅听"
-                        }
-                    },
-                    ButtonVariant::Subtle,
-                    || false,
-                    move || r.audio_only.get(),
-                    || true,
-                    move || {
-                        r.shell.note_touch_input();
-                        r.run_more_action(MoreAction::AudioOnly);
-                    },
+                .test_id("live-share-dm"),
+            );
+        }
+        if r.shell.clipboard {
+            body = body
+                .child(
+                    sheet_row(
+                        ctx,
+                        Some(LINK),
+                        "复制直播间链接",
+                        None,
+                        || false,
+                        || false,
+                        false,
+                        true,
+                        move || {
+                            r.shell.note_touch_input();
+                            r.set_overlay(LiveOverlay::None);
+                            self.dispatch(r, Action::CopyLink);
+                        },
+                    )
+                    .test_id("live-share-copy-link"),
                 )
-                .h(|| px(36.))
-                .px(|| px(4.))
-                .gap(px(4.))
-                .test_id("live-listen"),
+                .child(
+                    sheet_row(
+                        ctx,
+                        Some(COPY),
+                        "复制房间号",
+                        Some(SharedString::from(room.to_string())),
+                        || false,
+                        || false,
+                        false,
+                        true,
+                        move || {
+                            r.shell.note_touch_input();
+                            r.set_overlay(LiveOverlay::None);
+                            self.dispatch(r, Action::CopyRoom);
+                        },
+                    )
+                    .test_id("live-share-copy-room"),
+                );
+        }
+        body = body.child(
+            sheet_row(
+                ctx,
+                Some(EXTERNAL),
+                "在浏览器中打开",
+                None,
+                || false,
+                || false,
+                false,
+                true,
+                move || {
+                    r.shell.note_touch_input();
+                    r.set_overlay(LiveOverlay::None);
+                    self.dispatch(r, Action::Browser);
+                },
             )
+            .test_id("live-share-browser"),
+        );
+        adaptive_sheet(ctx, config, move || r.back(), body)
     }
 }
 

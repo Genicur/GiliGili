@@ -22,14 +22,14 @@ fn tablet_live_audio_only_shields_medals_and_like_controls_work() -> Result<(), 
         .map_err(|_| "accept live link")?;
     expect(&mut ui, "id:live-room")?;
 
-    expect(&mut ui, "id:live-interaction-bar")?;
-    expect(&mut ui, "id:live-like")?;
-    expect(&mut ui, "id:live-medals-open")?;
-    expect(&mut ui, "id:live-shields-open")?;
+    assert!(ui.screen().id("id:live-interaction-bar").is_err());
+    assert!(ui.screen().id("id:live-like").is_err());
+    expect(&mut ui, "id:live-listen")?;
+    expect(&mut ui, "id:live-share")?;
 
     ui.press("id:live-more").map_err(|_| "more")?;
     expect(&mut ui, "id:live-more-audio-only")?;
-    expect(&mut ui, "id:live-more-like")?;
+    assert!(ui.screen().id("id:live-more-like").is_err());
     expect(&mut ui, "id:live-more-medals")?;
     expect(&mut ui, "id:live-more-shields")?;
 
@@ -45,7 +45,8 @@ fn tablet_live_audio_only_shields_medals_and_like_controls_work() -> Result<(), 
     })
     .map_err(|_| "audio only did not close")?;
 
-    ui.press("id:live-shields-open")
+    ui.press("id:live-more").map_err(|_| "more for shields")?;
+    ui.press("id:live-more-shields")
         .map_err(|_| "open shields")?;
     expect(&mut ui, "id:live-shields")?;
     expect(&mut ui, "id:live-shield-input")?;
@@ -78,7 +79,8 @@ fn tablet_live_audio_only_shields_medals_and_like_controls_work() -> Result<(), 
     key(&mut ui, "back")?;
 
     let initial_auto = mobile_client::live::auto_wear_enabled();
-    ui.press("id:live-medals-open").map_err(|_| "open medals")?;
+    ui.press("id:live-more").map_err(|_| "more for medals")?;
+    ui.press("id:live-more-medals").map_err(|_| "open medals")?;
     expect(&mut ui, "id:live-medals")?;
     expect(&mut ui, "id:live-medal-auto-wear")?;
     ui.press("id:live-medal-auto-wear")
@@ -87,6 +89,5 @@ fn tablet_live_audio_only_shields_medals_and_like_controls_work() -> Result<(), 
     mobile_client::live::set_auto_wear_enabled(initial_auto);
     key(&mut ui, "back")?;
 
-    ui.press("id:live-like").map_err(|_| "tap like")?;
     Ok(())
 }

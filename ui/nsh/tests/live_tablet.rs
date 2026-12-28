@@ -45,7 +45,7 @@ fn tablet_preserves_stream_across_chat_and_fullscreen() -> Result<(), &'static s
 }
 
 #[test]
-fn tablet_live_toolbar_following_and_room_input_stay_intact() -> Result<(), String> {
+fn tablet_live_toolbar_and_room_input_stay_intact() -> Result<(), String> {
     let (_private, mut ui) = guest_with_device(false, false, true, true, Some(800))?;
     ui.set_viewport(nsh_core::prelude::Size {
         width: px(1280.),
@@ -54,6 +54,7 @@ fn tablet_live_toolbar_following_and_room_input_stay_intact() -> Result<(), Stri
     expect(&mut ui, "id:rail-live")?;
     ui.press("id:rail-live")?;
     expect(&mut ui, "id:live-open")?;
+    assert!(ui.screen().id("id:channel-option-2").is_err());
     assert!(
         ui.screen()
             .accessibility_state("id:channel-option-0")?
@@ -65,26 +66,16 @@ fn tablet_live_toolbar_following_and_room_input_stay_intact() -> Result<(), Stri
             .accessibility_state("id:channel-option-1")?
             .selected
     );
-    ui.press("id:channel-option-2")?;
-    expect(&mut ui, "id:library-sign-in")?;
-    assert!(ui.shows("登录后查看关注的直播"));
-    assert!(ui.shows("登录主账号"));
-    assert!(
-        ui.screen()
-            .accessibility_state("id:channel-option-2")?
-            .selected
-    );
     ui.press("id:workspace-back")?;
     assert!(
         ui.screen()
-            .accessibility_state("id:channel-option-1")?
+            .accessibility_state("id:channel-option-0")?
             .selected
     );
     ui.press("id:workspace-forward")?;
-    expect(&mut ui, "id:library-sign-in")?;
     assert!(
         ui.screen()
-            .accessibility_state("id:channel-option-2")?
+            .accessibility_state("id:channel-option-1")?
             .selected
     );
     Ok(())
