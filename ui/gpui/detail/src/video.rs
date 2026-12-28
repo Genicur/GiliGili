@@ -113,7 +113,7 @@ struct OnlineViewers {
 pub(super) struct VideoTools {
     pub(super) load_secondary_content: bool,
     online_viewers: Option<OnlineViewers>,
-    tags: Read<Vec<Tag>>,
+    tags: Read<Rc<[Tag]>>,
     tags_expanded: bool,
     panel: Option<OpenPanel>,
     panel_focus: OnceCell<FocusHandle>,
@@ -662,7 +662,7 @@ impl DetailView {
                                 .on_click(cx.listener(|view, _, _, cx| view.load_video_tags(cx))),
                         ),
                 ),
-                Read::Ready(tags) => Some(self.video_tags(tags, compact, palette, cx)),
+                Read::Ready(tags) => Some(self.video_tags(tags.clone(), compact, palette, cx)),
             })
             .child(
                 button_row()
@@ -681,17 +681,28 @@ impl DetailView {
             )
     }
 
-    fn video_tags(&self, tags: &[Tag], compact: bool, palette: ui::Palette, cx: &Context<Self>) -> Div {
-        let pills = tags.iter().map(|tag| {
+    fn video_tags(
+        &self,
+        tags: Rc<[Tag]>,
+        compact: bool,
+        palette: ui::Palette,
+        cx: &Context<Self>,
+    ) -> Div {
+        if tags.is_empty() {
+            return div();
+        }
+        let height = ui::rem(if compact { 22. } else { 26. });
+        let gap = gpui_kit::rems(if compact { 0.375 } else { 0.5 });
+        let search = cx.weak_entity();
+        let pill = move |tag: &Tag| {
+            let search = search.clone();
             let name = tag.name.clone();
             ui::soft_pill(("video-tag", tag.id.get() as usize), format!("# {name}"), palette)
-                .when(compact, |pill| pill.h(ui::rem(22.)).px_2())
-                .on_click(cx.listener(move |_, _, _, cx| cx.emit(SearchText(name.clone()))))
-        });
-        if !self.is_anime() || tags.is_empty() {
-            return button_row().when(compact, |row| row.gap_1p5()).children(pills);
-        }
-
+                .h(height)
+                .on_click(move |_, _, cx| {
+                    let _ = search.update(cx, |_, cx| cx.emit(SearchText(name.clone())));
+                })
+        };
         let view = cx.weak_entity();
         let toggle = move |hidden: usize| {
             let expanded = hidden == 0;
@@ -701,9 +712,9 @@ impl DetailView {
                 format!("+{hidden}")
             };
             let view = view.clone();
-            ui::chip("anime-tags-toggle", label, true, palette)
+            ui::chip("video-tags-toggle", label, true, palette)
                 .rounded_full()
-                .h(px(26.))
+                .h(height)
                 .aria_expanded(expanded)
                 .accessibility_label(if expanded {
                     "收起标签".into()
@@ -719,19 +730,19 @@ impl DetailView {
                 })
         };
         if self.tools.tags_expanded {
-            return button_row().children(pills).child(toggle(0));
+            return button_row().gap(gap).children(tags.iter().map(pill)).child(toggle(0));
         }
 
         let total = tags.len();
-        let pills = pills.take(10).map(IntoElement::into_any_element).collect::<Vec<_>>();
         div().w_full().overflow_hidden().child(
             canvas(
                 move |bounds, window, cx| {
                     let available = size(AvailableSpace::MaxContent, AvailableSpace::MaxContent);
-                    let gap = window.rem_size() * 0.5;
+                    let gap = gap.to_pixels(window.rem_size());
                     let mut row = Vec::new();
                     let mut origin = bounds.origin;
-                    for mut pill in pills {
+                    for tag in tags.iter() {
+                        let mut pill = pill(tag).into_any_element();
                         let width = pill.layout_as_root(available, window, cx).width;
                         if origin.x + width > bounds.right() {
                             break;
@@ -763,7 +774,7 @@ impl DetailView {
                 },
             )
             .w_full()
-            .h(px(26.)),
+            .h(height),
         )
     }
 
@@ -880,7 +891,7 @@ impl DetailView {
                 })
                 .await;
             let _ = view.update(cx, |view, cx| {
-                view.tools.tags = tags.into();
+                view.tools.tags = tags.map(Rc::from).into();
                 cx.notify();
             });
         });
