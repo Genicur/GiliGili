@@ -604,7 +604,9 @@ impl Details {
         };
         let phone = workspace.phone();
         let links = rich::Links::new(shell, data.get().is_upload(), move || {
-            player.key("pause");
+            if try_os() != Some(nsh_core::platform::Os::Android) {
+                player.key("pause");
+            }
         });
         let comments_enabled = phone.is_some()
             || shell
