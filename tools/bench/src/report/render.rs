@@ -502,9 +502,9 @@ fn find_chrome() -> Result<PathBuf> {
     }
     #[cfg(target_os = "macos")]
     {
-        return Ok(TargetName::Chrome
+        Ok(TargetName::Chrome
             .resolve(&crate::platform::macos::Macos, None)?
-            .executable);
+            .executable)
     }
     #[cfg(not(target_os = "macos"))]
     {

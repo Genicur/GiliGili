@@ -1,4 +1,4 @@
-use super::{DisplayMode, Options, default_profile_for_host};
+use super::{Options, default_profile_for_host};
 #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 use super::host_environment_preview;
 use crate::{
@@ -183,6 +183,7 @@ pub(super) fn run_local(store: &PerfStore, options: Options) -> Result<()> {
 
     #[cfg(target_os = "linux")]
     let (mut weston, env, window_label) = {
+        use super::DisplayMode;
         use crate::platform::linux::{WestonSession, detect_native_display, snapshot_with_runtime};
         let native = detect_native_display();
         let use_weston = match display_mode {
