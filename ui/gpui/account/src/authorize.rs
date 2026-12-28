@@ -150,10 +150,7 @@ fn show(dialog_view: gpui_kit::Entity<AuthorizeDevice>, window: &mut Window, cx:
         let on_close = dialog_view.downgrade();
         let stage = &dialog_view.read(cx).stage;
         let submitting = matches!(stage, Stage::Submitting(_));
-        let title = stage
-            .scene()
-            .map(device_login::title)
-            .unwrap_or_else(|| device_login::TITLE.into());
+        let title = stage.scene().map_or(device_login::TITLE, device_login::title);
         ui::dialog(dialog, window, DialogSize::Small)
             .p(px(16.))
             .when(stage.scene().is_none(), |dialog| {
@@ -563,7 +560,7 @@ impl AuthorizeDevice {
         let busy = self.stage.is_busy();
         let verify = scene.requires_phone_verification;
         let mut root = div().flex().flex_col().gap_3();
-        if let Some(location) = device_login::location(scene) {
+        if let Some(details) = device_login::details(scene) {
             root = root.child(
                 div()
                     .text_size(ui::rem(13.))
@@ -572,7 +569,7 @@ impl AuthorizeDevice {
                     } else {
                         palette.muted
                     }))
-                    .child(location),
+                    .child(details),
             );
         }
         if !verify && !scene.environments.is_empty() {
@@ -628,7 +625,7 @@ impl AuthorizeDevice {
             .when(!verify, |actions| {
                 actions.child(
                     Button::new("authorize-confirm")
-                        .label(device_login::confirm_label(scene.location_diff, self.transient, busy))
+                        .label(device_login::confirm_label(scene.location_diff, busy))
                         .when(!scene.location_diff, Button::primary)
                         .disabled(busy || scene.confirmation(self.environment, self.transient).is_none())
                         .on_click(cx.listener(|this, _, window, cx| this.confirm(window, cx))),

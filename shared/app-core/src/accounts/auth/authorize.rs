@@ -79,18 +79,6 @@ impl DeviceLoginTarget {
     pub fn is_web(&self) -> bool {
         matches!(self.kind, DeviceLoginKind::Web { .. })
     }
-
-    pub fn device_label(&self) -> &'static str {
-        match &self.kind {
-            DeviceLoginKind::Web { .. } => "网页 / 桌面端",
-            DeviceLoginKind::TvApp { mobi_app, .. } => match mobi_app.as_deref() {
-                Some("android_hd") => "GiliGili / 平板端",
-                Some("android_tv_bst") => "百视通小电视",
-                Some("android_tv_yst") => "云视听小电视",
-                _ => "TV / 客户端",
-            },
-        }
-    }
 }
 
 fn unwrap_url(raw: &str) -> Option<Url> {

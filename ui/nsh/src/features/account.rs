@@ -279,6 +279,9 @@ fn open_page(
     if login || entry != Entry::Directory {
         let pending = stored(true);
         effect(move || {
+            if entry == Entry::Authorize && lifecycle() != Lifecycle::Active {
+                return;
+            }
             if lifecycle() != Lifecycle::Active
                 || page
                     .mode
@@ -292,7 +295,7 @@ fn open_page(
             }
             match entry {
                 Entry::Authorize => {
-                    if pending.replace(false) && page.can_authorize_device() {
+                    if pending.replace(false) {
                         page.from_prompt.replace(true);
                         untracked(|| page.begin_authorize());
                     }
@@ -391,16 +394,31 @@ fn open_page(
         page.leave();
         true
     });
+    let in_authorize = move || page.mode.with(AccountMode::is_authorize);
+    view()
+        .absolute()
+        .inset_0()
+        .child(
+            (entry != Entry::Authorize)
+                .then(|| page_content(page).accessibility_elements_hidden(in_authorize)),
+        )
+        .child(when(in_authorize, move || page.authorize_view()))
+        .child(when(
+            move || page.authorize.picking.get(),
+            move || page.authorize_picker(),
+        ))
+}
+
+fn page_content(page: AccountPage) -> View {
+    let shell = page.shell;
     let ctx = shell.ui_ctx;
     let in_login = move || page.mode.with(AccountMode::is_login);
-    let in_authorize = move || page.mode.with(AccountMode::is_authorize);
-    let in_subpage = move || in_login() || in_authorize();
 
     crate::kit::transition::page(ctx)
         .absolute()
         .inset_0()
         .bg(tokens::BG)
-        .child(when(in_subpage, move || {
+        .child(when(in_login, move || {
             view()
                 .w_full()
                 .flex_none()
@@ -423,7 +441,7 @@ fn open_page(
                 )
         }))
         .child(when(
-            move || !in_subpage(),
+            move || !in_login(),
             move || {
                 toolbar(
                     ctx,
@@ -469,14 +487,14 @@ fn open_page(
                 view()
                     .map(crate::kit::transition::changes(
                         ctx,
-                        in_subpage,
+                        in_login,
                         crate::kit::transition::ordered,
                     ))
                     .flex_1()
                     .min_h_0()
                     .child(when(
                         move || {
-                            !in_subpage() && (page.reading.get() || !page.message.get().is_empty())
+                            !in_login() && (page.reading.get() || !page.message.get().is_empty())
                         },
                         move || {
                             view()
@@ -501,9 +519,8 @@ fn open_page(
                         },
                     ))
                     .child(when(in_login, move || page.login_view()))
-                    .child(when(in_authorize, move || page.authorize_view()))
                     .child(when(
-                        move || !in_subpage(),
+                        move || !in_login(),
                         move || {
                             view()
                                 .flex_1()
@@ -538,10 +555,6 @@ fn open_page(
                 || false,
             ),
         )
-        .child(when(
-            move || page.authorize.picking.get(),
-            move || page.authorize_picker(),
-        ))
 }
 
 fn account_error(error: account::AccountError) -> RequestError {

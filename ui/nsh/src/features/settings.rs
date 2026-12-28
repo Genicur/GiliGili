@@ -662,11 +662,10 @@ pub(super) fn page_for(
                 .flex_col()
                 .map(crate::kit::transition::reveal(
                     ctx,
-                    move || {
-                        matches!(
-                            editor.overlay.get(),
-                            Some(Overlay::Rules | Overlay::Account(_))
-                        )
+                    move || match editor.overlay.get() {
+                        Some(Overlay::Account(entry)) => entry != account::Entry::Authorize,
+                        Some(Overlay::Rules) => true,
+                        _ => false,
                     },
                     move || editor.overlay.get().is_some(),
                 ))

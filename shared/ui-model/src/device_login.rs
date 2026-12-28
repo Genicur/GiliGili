@@ -6,6 +6,7 @@ use app_core::accounts::{
 };
 
 pub const TITLE: &str = "扫码授权";
+const CONFIRM: &str = "确认登录";
 pub const VERIFY: &str = "请用哔哩哔哩 App 扫码验证";
 pub const INVALID: &str = "未识别到哔哩哔哩登录二维码";
 pub const SHORT_LOGIN: &str = "仅登录 24 小时";
@@ -18,33 +19,33 @@ pub fn default_account(accounts: &[Account], main: Identity) -> Option<NonZeroU6
         .map(|account| account.mid)
 }
 
-pub fn title(scene: &DeviceLoginScene) -> String {
+pub fn title(scene: &DeviceLoginScene) -> &'static str {
     if scene.requires_phone_verification {
-        return VERIFY.into();
+        VERIFY
+    } else {
+        CONFIRM
     }
-    let target = scene
-        .app_title
-        .as_deref()
-        .unwrap_or_else(|| scene.target.device_label());
-    format!("允许登录{target}吗？")
 }
 
-pub fn location(scene: &DeviceLoginScene) -> Option<String> {
-    if scene.location_diff {
-        return Some(match &scene.location {
-            Some(place) => format!("异地登录 · {place}。非本人操作请取消。"),
-            None => "异地登录，非本人操作请取消。".into(),
-        });
+pub fn details(scene: &DeviceLoginScene) -> Option<String> {
+    let location = match (scene.location_diff, &scene.location) {
+        (true, Some(place)) => Some(format!("异地登录 · {place}。非本人操作请取消。")),
+        (true, None) => Some("异地登录，非本人操作请取消。".into()),
+        (false, Some(place)) => Some(format!("登录地点 · {place}")),
+        (false, None) => None,
+    };
+    match (&scene.app_title, location) {
+        (Some(app), Some(place)) => Some(format!("登录应用 · {app}\n{place}")),
+        (Some(app), None) => Some(format!("登录应用 · {app}")),
+        (None, place) => place,
     }
-    scene.location.as_ref().map(|place| format!("登录地点 · {place}"))
 }
 
-pub fn confirm_label(remote: bool, short: bool, submitting: bool) -> &'static str {
-    match (submitting, remote, short) {
-        (true, _, _) => "正在授权…",
-        (_, true, _) => "仍允许登录",
-        (_, _, true) => "允许登录 24 小时",
-        _ => "允许登录",
+pub fn confirm_label(remote: bool, submitting: bool) -> &'static str {
+    match (submitting, remote) {
+        (true, _) => "正在授权…",
+        (_, true) => "仍允许登录",
+        _ => CONFIRM,
     }
 }
 
@@ -77,16 +78,33 @@ mod tests {
     }
 
     #[test]
-    fn missing_location_does_not_hide_a_remote_login_warning() -> Result<(), &'static str> {
+    fn confirmation_does_not_infer_a_device_from_the_login_protocol() -> Result<(), &'static str> {
         let mut scene = DeviceLoginScene {
-            target: DeviceLoginTarget::parse("https://passport.bilibili.com/h5-app/passport/login/scan-pad?auth_code=test&mobi_app=android_tv_yst").ok_or("target")?,
-            app_title: None, location: None, location_diff: false, checked: false,
-            requires_phone_verification: false, supports_transient: false, environments: vec![],
+            target: DeviceLoginTarget::parse(concat!(
+                "https://passport.bilibili.com/h5-app/passport/login/scan-pad?",
+                "auth_code=test&mobi_app=android_hd"
+            ))
+            .ok_or("target")?,
+            app_title: None,
+            location: None,
+            location_diff: false,
+            checked: false,
+            requires_phone_verification: false,
+            supports_transient: false,
+            environments: vec![],
         };
-        assert_eq!(title(&scene), "允许登录云视听小电视吗？");
-        assert_eq!(location(&scene), None);
+        assert_eq!(title(&scene), "确认登录");
+        assert_eq!(confirm_label(false, false), "确认登录");
+        assert_eq!(details(&scene), None);
+        scene.location = Some("上海".into());
+        assert_eq!(details(&scene).as_deref(), Some("登录地点 · 上海"));
+        scene.app_title = Some("哔哩哔哩".into());
+        assert_eq!(title(&scene), "确认登录");
+        assert_eq!(details(&scene).as_deref(), Some("登录应用 · 哔哩哔哩\n登录地点 · 上海"));
+        scene.location = None;
         scene.location_diff = true;
-        assert!(location(&scene).is_some_and(|text| text.contains("异地登录")));
+        assert!(details(&scene).is_some_and(|text| text.contains("异地登录")));
+        assert_eq!(confirm_label(true, false), "仍允许登录");
         scene.requires_phone_verification = true;
         assert_eq!(title(&scene), VERIFY);
         Ok(())
