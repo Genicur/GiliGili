@@ -770,15 +770,9 @@ impl SearchPrompt {
         for (word, history) in words {
             let index = self.choices.len();
             let color = rgb(self.palette.accent).into();
-            let highlights = word
-                .to_ascii_lowercase()
-                .match_indices(&term.to_ascii_lowercase())
-                .map(|(start, text)| {
-                    (
-                        start..start + text.len(),
-                        HighlightStyle { color: Some(color), ..Default::default() },
-                    )
-                })
+            let highlights = ui_core::format::search_matches(&word, term)
+                .into_iter()
+                .map(|range| (range, HighlightStyle { color: Some(color), ..Default::default() }))
                 .collect();
             let title = ui::inline_text(word.clone(), highlights, Vec::new());
             let glyph = if history { "clock-rotate-right" } else { "search" };

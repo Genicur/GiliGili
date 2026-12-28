@@ -4,6 +4,16 @@ use app_core::list::Progress;
 use app_core::pgc_browse::{BrowseKind, FollowedSeason};
 use chrono::{DateTime, Datelike, Local};
 
+pub fn search_matches(word: &str, query: &str) -> Vec<std::ops::Range<usize>> {
+    if query.is_empty() {
+        return Vec::new();
+    }
+    word.to_ascii_lowercase()
+        .match_indices(&query.to_ascii_lowercase())
+        .map(|(start, matched)| start..start + matched.len())
+        .collect()
+}
+
 pub fn episode_unit(kind: BrowseKind) -> &'static str {
     match kind {
         BrowseKind::Anime => "话",
@@ -213,6 +223,17 @@ pub fn grouped_count(count: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_highlights_repeated_matches_at_utf8_boundaries() {
+        let word = "听绿光Live和绿光LIVE";
+        let hits = search_matches(word, "绿光live");
+        assert_eq!(
+            hits.into_iter().map(|range| &word[range]).collect::<Vec<_>>(),
+            ["绿光Live", "绿光LIVE"]
+        );
+        assert!(search_matches(word, "").is_empty());
+    }
 
     #[test]
     fn parses_seconds_and_clock_values_to_the_same_time() {

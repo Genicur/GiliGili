@@ -556,7 +556,19 @@ impl Search {
             {
                 self.refresh_directory()
             }
-            Item::Submit => self.submit(&self.term.get_untracked()),
+            Item::Complete(i) => {
+                if !self.pending.get_untracked()
+                    && let Some(term) = self
+                        .rows(Tab::Suggestions)
+                        .with_untracked(|rows| rows.get(i).cloned())
+                {
+                    let end = term.encode_utf16().count() as u32;
+                    self.edit(&term);
+                    self.input.focus();
+                    self.input.set_selection(end, end);
+                }
+            }
+            Item::Query | Item::Submit => self.submit(&self.term.get_untracked()),
             Item::Paste => self.paste_query(),
             Item::Refresh => self.refresh_directory(),
             Item::Recording => {
@@ -787,7 +799,30 @@ impl Search {
                         )
                         .test_id("search-voice")
                     }))
-                    .child(
+                    .child(if global && !self.shell.tv {
+                        let focused = move || self.active(Item::Submit);
+                        let action = view()
+                            .test_id("search-submit")
+                            .role(AccessibilityRole::Button)
+                            .label("搜索")
+                            .disabled(move || self.pending.get())
+                            .w(px(44.))
+                            .h_full()
+                            .items_center()
+                            .justify_center()
+                            .on_press(move || {
+                                self.shell.note_touch_input();
+                                self.activate(Item::Submit);
+                            })
+                            .child(label("搜索", 15., tokens::ACCENT));
+                        crate::kit::focus::focus_chrome(
+                            action,
+                            ctx,
+                            focused,
+                            || false,
+                            tokens::radius::SM,
+                        )
+                    } else {
                         icon_button(
                             ctx,
                             if matches!(self.scope, Scope::Within(Area::Live, _)) {
@@ -807,8 +842,8 @@ impl Search {
                                 self.activate(Item::Submit);
                             },
                         )
-                        .test_id("search-submit"),
-                    )
+                        .test_id("search-submit")
+                    })
                     .child((global && ctx.get_untracked().is_tablet()).then(|| {
                         dynamic(move || {
                             let hidden = !self.shell.preferences.with(|p| p.remember());

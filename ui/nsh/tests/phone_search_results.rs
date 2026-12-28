@@ -37,6 +37,10 @@ fn phone_search_avoids_ime_keeps_categories_below_query_and_removes_recent_terms
     ui.press("id:search-paste")?;
     ui.wait_for("id:search-clear")?;
     assert_eq!(ui.screen().input_text("id:search-input")?, Some("C++"));
+    assert!(ui.screen().id("id:search-hot").is_err());
+    assert!(ui.screen().id("id:search-discovery").is_err());
+    assert!(!ui.shows("在线联想"));
+    assert!(rect(&ui, "id:search-query").size.height.0 >= 48.);
     assert!(ui.screen().id("id:search-categories").is_err());
     ui.set_environment("landscape keyboard", |env| {
         env.keyboard_height = px(190.);
@@ -94,6 +98,9 @@ fn phone_search_avoids_ime_keeps_categories_below_query_and_removes_recent_terms
         assert!(ui.shows("直播"));
     }
     ui.press("id:search-open")?;
+    ui.wait_for("id:search-query")?;
+    assert!(ui.screen().id("id:search-recent").is_err());
+    ui.press("id:search-clear")?;
     ui.wait_for("id:search-remove-0")?;
     ui.wait_for("id:search-hot")?;
     ui.wait_for("id:search-discovery")?;

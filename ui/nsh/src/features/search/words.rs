@@ -57,11 +57,12 @@ impl Search {
         self.error.set(String::new());
         self.term.set(value.to_owned());
         if self.is_global() {
-            if !self.shell.tv && self.visible(Tab::Suggestions) {
+            if !self.shell.tv {
                 self.focused.set(Item::Field);
-                if hints::suggestible(value) {
+                if self.visible(Tab::Suggestions) && hints::suggestible(value) {
                     self.request_words(Tab::Suggestions);
                 } else {
+                    self.words.tab.set(Tab::History);
                     self.words.request.cancel();
                     self.words.loading.set(false);
                     self.words.prompt.set(String::new());
@@ -124,6 +125,7 @@ impl Search {
         if tab != Tab::Suggestions {
             return;
         }
+        words.tab.set(Tab::Suggestions);
         let rows = words.suggestions;
         rows.set(vec![]);
         let term = self.term.get_untracked();
@@ -160,12 +162,16 @@ impl Search {
                 return;
             }
             match result {
+                Ok(mut items) if !shell.tv => {
+                    self.term.with_untracked(|term| {
+                        items.retain(|item| !item.eq_ignore_ascii_case(term.trim()));
+                    });
+                    rows.set(items);
+                }
                 Ok(items) if !items.is_empty() => rows.set(items),
-                Ok(_) => words.prompt.set(if shell.tv {
-                    format!("暂时没有{}词，选择栏目可重试。", tab.title())
-                } else {
-                    "暂无联想词".into()
-                }),
+                Ok(_) => words
+                    .prompt
+                    .set(format!("暂时没有{}词，选择栏目可重试。", tab.title())),
                 Err(error) => words.prompt.set(describe(&error)),
             }
         });
@@ -184,7 +190,9 @@ impl Search {
         }
         if self.words.loading.get_untracked() {
             self.words.loading.set(false);
-            self.words.prompt.set("选择上方栏目重新加载。".into());
+            if self.shell.tv {
+                self.words.prompt.set("选择上方栏目重新加载。".into());
+            }
         }
     }
 
