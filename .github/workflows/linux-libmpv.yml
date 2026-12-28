@@ -32,6 +32,7 @@ jobs:
             -o Acquire::Languages=none \
             -o Acquire::GzipIndexes=true \
             -o Acquire::CompressionTypes::Order::=gz
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends zstd
           packages=(
             liblcms2-dev libzimg-dev libfribidi-dev libharfbuzz-dev libfreetype-dev
             libfontconfig-dev libgnutls28-dev libva-dev libvdpau-dev libasound2-dev libpulse-dev
@@ -62,7 +63,7 @@ jobs:
           DEBIAN_FRONTEND: noninteractive
         run: |
           apt-get install -y --no-install-recommends \
-            build-essential ca-certificates cmake curl git hwdata bison ninja-build pkg-config python3 zstd \
+            build-essential ca-certificates cmake curl git hwdata bison ninja-build pkg-config python3 \
             libfontconfig-dev libgbm-dev libglib2.0-dev libssl-dev libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev \
             libxpresent-dev libxrandr-dev libxss-dev \
             libasound2-dev libfribidi-dev libharfbuzz-dev libdrm-dev libgnutls28-dev liblcms2-dev libzimg-dev nasm patchelf xz-utils zlib1g-dev \
