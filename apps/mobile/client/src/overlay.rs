@@ -379,11 +379,27 @@ impl Window {
                     .max(position.saturating_add(1)),
             );
         }
-        let danmaku = if self.covers(position) {
-            self.display_comments(&settings, cloud.as_deref(), advanced)
+        let mut danmaku = if self.covers(position) {
+            self.display_comments_since(
+                &settings,
+                cloud.as_deref(),
+                advanced,
+                start_ms.max(self.start_ms),
+            )
         } else {
             Vec::new()
         };
+        if advanced
+            && self.covers(position)
+            && danmaku.iter().filter(|c| c.advanced.is_some()).count() == MAX_ADVANCED
+            && danmaku.iter().any(|c| {
+                c.advanced
+                    .as_ref()
+                    .is_some_and(|adv| c.time_ms.saturating_add(adv.duration_ms) <= position)
+            })
+        {
+            danmaku = self.display_comments_since(&settings, cloud.as_deref(), advanced, position);
+        }
         let mut timeline = Timeline {
             id,
             start_ms: start_ms.min(self.start_ms),
@@ -590,11 +606,22 @@ fn extend_window(window: &mut Window, items: &Arc<[Danmaku]>) {
 }
 
 impl Window {
+    #[cfg_attr(not(test), allow(dead_code))]
     fn display_comments(
         &self,
         settings: &Comments,
         cloud: Option<&crate::comments::cloud::CloudRules>,
         allow_advanced: bool,
+    ) -> Vec<Comment> {
+        self.display_comments_since(settings, cloud, allow_advanced, self.start_ms)
+    }
+
+    fn display_comments_since(
+        &self,
+        settings: &Comments,
+        cloud: Option<&crate::comments::cloud::CloudRules>,
+        allow_advanced: bool,
+        min_advanced_end_ms: u64,
     ) -> Vec<Comment> {
         let prefs = settings.prefs();
         let rows = self
@@ -624,14 +651,14 @@ impl Window {
                     }
                     let motion = row.advanced.as_deref()?;
                     let payload = AdvancedPayload::from_row(row, motion)?;
-                    if time_ms.saturating_add(payload.duration_ms) <= self.start_ms {
+                    if time_ms.saturating_add(payload.duration_ms) <= min_advanced_end_ms {
                         return None;
                     }
-                    advanced_total += 1;
                     let text: String = row.display_text().chars().take(240).collect();
                     if text.is_empty() {
                         return None;
                     }
+                    advanced_total += 1;
                     return Some(Comment {
                         id: row.id,
                         time_ms,
@@ -969,6 +996,152 @@ mod tests {
         let blocked = window.display_comments(&settings, None, true);
         assert_eq!(blocked.len(), 1);
         assert_eq!(blocked[0].mode, "scroll");
+    }
+
+    #[test]
+    fn expired_history_advanced_danmaku_do_not_starve_current_position() {
+        use app_core::danmaku::Layer;
+        let mut items = Vec::new();
+        for i in 0..(MAX_ADVANCED + 32) {
+            let mut item = row((i + 1) as u64, 5_000 + (i as u64 / 32) * 1_000, "old");
+            item.mode = Mode::Advanced;
+            item.advanced = Some(Arc::new(Advanced {
+                layer: Layer {
+                    segment: 1,
+                    order: i,
+                },
+                text: "旧高级弹幕".into(),
+                family: None,
+                trajectory: Trajectory::Line {
+                    from: [Coordinate::Relative(0.5); 2],
+                    to: [Coordinate::Relative(0.5); 2],
+                },
+                alpha: (1., 1.),
+                duration: 2.0,
+                travel: 0.,
+                delay: 0.,
+                ease_in: false,
+                outline: true,
+                rotation: 0.,
+                horizontal_scale: 1.,
+            }));
+            items.push(item);
+        }
+        let mut current = row(999, 40_000, "now");
+        current.mode = Mode::Advanced;
+        current.advanced = Some(Arc::new(Advanced {
+            layer: Layer {
+                segment: 1,
+                order: 999,
+            },
+            text: "当前高级弹幕".into(),
+            family: None,
+            trajectory: Trajectory::Line {
+                from: [Coordinate::Relative(0.5); 2],
+                to: [Coordinate::Relative(0.5); 2],
+            },
+            alpha: (1., 1.),
+            duration: 3.0,
+            travel: 0.,
+            delay: 0.,
+            ease_in: false,
+            outline: true,
+            rotation: 0.,
+            horizontal_scale: 1.,
+        }));
+        items.push(current);
+
+        let mut window = Window::at(40_000);
+        extend_window(&mut window, &rows(items, 1));
+        let frame = window
+            .frame(
+                1,
+                40_000,
+                None,
+                Display {
+                    settings: Comments::default(),
+                    cloud: None,
+                    fullscreen: false,
+                    advanced: true,
+                    offset_ms: 0,
+                    caption_scale: 100,
+                    caption_style: Default::default(),
+                },
+            )
+            .unwrap();
+        assert_eq!(frame.comments.len(), 1);
+        assert_eq!(frame.comments[0].text, "当前高级弹幕");
+
+        let mut dense_lookbehind = Vec::new();
+        for i in 0..(MAX_ADVANCED + 32) {
+            let mut item = row((i + 1) as u64, 31_000 + (i as u64 / 64) * 1_000, "recent");
+            item.mode = Mode::Advanced;
+            item.advanced = Some(Arc::new(Advanced {
+                layer: Layer {
+                    segment: 1,
+                    order: i,
+                },
+                text: "近十秒过期高级弹幕".into(),
+                family: None,
+                trajectory: Trajectory::Line {
+                    from: [Coordinate::Relative(0.5); 2],
+                    to: [Coordinate::Relative(0.5); 2],
+                },
+                alpha: (1., 1.),
+                duration: 2.0,
+                travel: 0.,
+                delay: 0.,
+                ease_in: false,
+                outline: true,
+                rotation: 0.,
+                horizontal_scale: 1.,
+            }));
+            dense_lookbehind.push(item);
+        }
+        let mut live_now = row(999, 40_000, "now");
+        live_now.mode = Mode::Advanced;
+        live_now.advanced = Some(Arc::new(Advanced {
+            layer: Layer {
+                segment: 1,
+                order: 999,
+            },
+            text: "当前高级弹幕".into(),
+            family: None,
+            trajectory: Trajectory::Line {
+                from: [Coordinate::Relative(0.5); 2],
+                to: [Coordinate::Relative(0.5); 2],
+            },
+            alpha: (1., 1.),
+            duration: 3.0,
+            travel: 0.,
+            delay: 0.,
+            ease_in: false,
+            outline: true,
+            rotation: 0.,
+            horizontal_scale: 1.,
+        }));
+        dense_lookbehind.push(live_now);
+
+        let mut dense_window = Window::at(40_000);
+        extend_window(&mut dense_window, &rows(dense_lookbehind, 1));
+        let dense_frame = dense_window
+            .frame(
+                1,
+                40_000,
+                None,
+                Display {
+                    settings: Comments::default(),
+                    cloud: None,
+                    fullscreen: false,
+                    advanced: true,
+                    offset_ms: 0,
+                    caption_scale: 100,
+                    caption_style: Default::default(),
+                },
+            )
+            .unwrap();
+        assert_eq!(dense_frame.comments.len(), 1);
+        assert_eq!(dense_frame.comments[0].text, "当前高级弹幕");
     }
 
     #[test]

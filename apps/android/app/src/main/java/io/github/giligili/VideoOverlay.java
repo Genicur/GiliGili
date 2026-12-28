@@ -329,9 +329,15 @@ public final class VideoOverlay extends ViewGroup {
     private record Comment(long start, long end, String text, int color,
                            float width, float baseline, float left, float velocity) {}
     private record AdvancedComment(long start, long end, String[] lines, float[] widths,
-                                   int color, float fontSize, float lineHeight, float ascent, float descent,
-                                   Typeface typeface, boolean outline, float rotateZ, float horizontalScale,
-                                   boolean canAnimate) {}
+                                   int color, float rawFontSize, float fontSize, float lineHeight,
+                                   float ascent, float descent, Typeface typeface, boolean outline,
+                                   float rotateZ, float horizontalScale, boolean fades,
+                                   long moveStart, long moveEnd) {
+        boolean animatesAt(long now) {
+            if (Math.abs(horizontalScale) < 1e-6f) return false;
+            return (fades && start <= now && now < end) || (moveStart <= now && now < moveEnd);
+        }
+    }
     private record Cue(long start, long end, String[] lines, float[] widths) {}
     private record CaptionStyle(Typeface typeface, float outline, int background,
                                 float lineWidth, float margin) {
@@ -985,7 +991,9 @@ public final class VideoOverlay extends ViewGroup {
             JSONObject adv = value.optJSONObject("advanced");
             if (adv == null) continue;
             long start = Math.max(0, value.optLong("timeMs"));
-            long duration = Math.max(1, Math.min(60_000, adv.optLong("durationMs", 0)));
+            long rawDuration = adv.optLong("durationMs", 0);
+            if (rawDuration <= 0) continue;
+            long duration = Math.min(60_000, rawDuration);
             long delay = Math.max(0, Math.min(60_000, adv.optLong("delayMs", 0)));
             long travel = Math.max(0, Math.min(60_000, adv.optLong("travelMs", 0)));
             float alphaStart = clamp01((float) adv.optDouble("alphaStart", 1.0));
@@ -998,6 +1006,7 @@ public final class VideoOverlay extends ViewGroup {
             float advFontSize = rawFontSize * density;
             String family = adv.isNull("family") ? null : adv.optString("family", null);
             String rawText = limited(value.optString("text", ""), 240).replace("\r\n", "\n").replace('\r', '\n');
+            if (rawText.endsWith("\n")) rawText = rawText.substring(0, rawText.length() - 1);
             if (rawText.isEmpty()) continue;
             String[] split = rawText.split("\n", -1);
             int lineCount = Math.min(split.length, 32);
@@ -1035,12 +1044,20 @@ public final class VideoOverlay extends ViewGroup {
                 if (pts == null || pts.length() == 0) continue;
                 int offset = pathCoords.size();
                 int count = 0;
+                double firstX = 0, firstY = 0;
+                boolean moved = false;
                 for (int k = 0; k < pts.length() && pathCoords.size() / 2 < MAX_PATH_POINTS; k++) {
                     JSONArray pair = pts.optJSONArray(k);
                     if (pair == null || pair.length() < 2) continue;
                     double px = pair.optDouble(0, Double.NaN);
                     double py = pair.optDouble(1, Double.NaN);
                     if (!Double.isFinite(px) || !Double.isFinite(py)) continue;
+                    if (count == 0) {
+                        firstX = px;
+                        firstY = py;
+                    } else if (px != firstX || py != firstY) {
+                        moved = true;
+                    }
                     pathCoords.add(px);
                     pathCoords.add(py);
                     count++;
@@ -1049,7 +1066,7 @@ public final class VideoOverlay extends ViewGroup {
                 row[11] = 1;
                 row[12] = offset;
                 row[13] = count;
-                hasMovement = count > 1;
+                hasMovement = moved;
             } else {
                 double fx = finiteOr(traj.optDouble("fromX", 0), 0);
                 double fy = finiteOr(traj.optDouble("fromY", 0), 0);
@@ -1070,11 +1087,15 @@ public final class VideoOverlay extends ViewGroup {
                 row[19] = tyRel ? 1 : 0;
                 hasMovement = fx != tx || fxRel != txRel || fy != ty || fyRel != tyRel;
             }
-            boolean canAnimate = alphaStart != alphaEnd || (hasMovement && delay < duration);
+            boolean fades = alphaStart != alphaEnd;
+            long moveStart = start + delay;
+            long moveEnd = (hasMovement && delay < duration && travel > 0 && (alphaStart > 0f || alphaEnd > 0f))
+                    ? Math.min(start + duration, moveStart + travel)
+                    : moveStart;
             int color = 0xff000000 | value.optInt("color", 0xffffff);
             advancedList.add(new AdvancedComment(start, start + duration, advLines, advWidths, color,
-                    advFontSize, advLineHeight, am.ascent, am.descent, advFace, outlineFlag,
-                    rotateZ, horizontalScale, canAnimate));
+                    rawFontSize, advFontSize, advLineHeight, am.ascent, am.descent, advFace, outlineFlag,
+                    rotateZ, horizontalScale, fades, moveStart, moveEnd));
             advancedRows.add(row);
         }
         double[] advancedBatch = null;
@@ -1113,18 +1134,26 @@ public final class VideoOverlay extends ViewGroup {
     }
 
     private static Typeface advancedTypeface(String family) {
-        if (family == null || family.isEmpty()) {
+        String trimmed = family == null ? null : family.trim();
+        if (trimmed == null || trimmed.isEmpty()) {
             return Typeface.create(Typeface.DEFAULT, Typeface.BOLD);
         }
-        return switch (family.toLowerCase(java.util.Locale.ROOT)) {
+        return switch (trimmed.toLowerCase(java.util.Locale.ROOT)) {
             case "simsun", "nsimsun", "宋体", "fangsong", "仿宋", "kaiti", "楷体" ->
                     Typeface.create(Typeface.SERIF, Typeface.BOLD);
             case "simhei", "黑体", "microsoft yahei", "microsoft yahei ui", "微软雅黑" ->
                     Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD);
             case "monospace", "courier", "courier new", "consolas" ->
                     Typeface.create(Typeface.MONOSPACE, Typeface.BOLD);
-            default -> Typeface.create(family, Typeface.BOLD);
+            default -> Typeface.create(trimmed, Typeface.BOLD);
         };
+    }
+
+    private static boolean isDarkInk(int argb) {
+        int r = (argb >> 16) & 0xff;
+        int g = (argb >> 8) & 0xff;
+        int b = argb & 0xff;
+        return 299 * r + 587 * g + 114 * b < 50_000;
     }
 
     private static int bounded(JSONObject style, String key, int fallback, int low, int high) {
@@ -1183,7 +1212,7 @@ public final class VideoOverlay extends ViewGroup {
     }
 
     private boolean sameComments(Plan plan, long now) {
-        if (plan.cues.length != 0 || (plan.advanced != null && plan.advanced.length != 0)) return false;
+        if (plan.cues.length != 0) return false;
         if (cursor > 0 && plan.comments[cursor - 1].start > now) return false;
         int active = 0;
         for (int i = lowerBound(plan.comments, Math.max(0, now - plan.maxDuration)); i < cursor; i++) {
@@ -1330,7 +1359,7 @@ public final class VideoOverlay extends ViewGroup {
             boolean needProject = false;
             if (playing && projected < 0) {
                 for (AdvancedComment adv : plan.advanced) {
-                    if (adv.canAnimate && adv.start <= now && now < adv.end) {
+                    if (adv.animatesAt(now)) {
                         needProject = true;
                         break;
                     }
@@ -1563,7 +1592,12 @@ public final class VideoOverlay extends ViewGroup {
             widths = item.widths;
             paint.setTypeface(item.typeface);
             paint.setTextSize(item.fontSize);
-            stroke = item.outline ? Math.max(2 * plan.density, item.fontSize * .1f) * plan.outline : 0f;
+            boolean halo = isDarkInk(item.color);
+            float strokeDp = item.outline
+                    ? (halo ? Math.max(1.2f, Math.min(1.6f, item.rawFontSize * 0.05f))
+                            : Math.max(1.5f, Math.min(3.0f, item.rawFontSize * 0.08f)))
+                    : 0f;
+            stroke = strokeDp * plan.density;
             float verticalExtra = Math.max(0f, (item.descent - item.ascent - item.lineHeight) / 2f);
             padding = Math.max(padding(item.fontSize, plan.density), stroke / 2 + plan.density) + verticalExtra;
             padY = padding;
@@ -1574,7 +1608,7 @@ public final class VideoOverlay extends ViewGroup {
             boxWidth = Math.max(1, (int) Math.ceil(width + padding * 2));
             boxHeight = Math.max(1, (int) Math.ceil(item.lineHeight * lines.length + padding * 2));
             fill = item.color;
-            outline = Color.luminance(item.color) < .12f ? Color.WHITE : Color.BLACK;
+            outline = halo ? 0xc0ffffff : 0xe6000000;
             setPivotX(padding);
             setPivotY(padding);
             setRotation(item.rotateZ);

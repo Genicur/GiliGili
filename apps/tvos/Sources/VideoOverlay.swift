@@ -963,7 +963,13 @@ final class GiliGiliVideoOverlay: UIView {
                 nextChange = min(nextChange, change)
             }
             guard advancedBatch[offset + 20] != 0 else { continue }
-            let cost = Double(item.glyph.width * item.glyph.height * preparedScale * preparedScale * 4)
+            let w = max(1, item.glyph.width)
+            let h = max(1, item.glyph.height)
+            let rawW = w * preparedScale
+            let rawH = h * preparedScale
+            let scaleRatio = min(1, min(4096 / max(rawW, rawH), sqrt(1_048_576 / (rawW * rawH))))
+            let layerScale = max(0.25, preparedScale * scaleRatio)
+            let cost = Double(w * h * layerScale * layerScale * 4)
             guard keep.count < 64, bytes + cost <= 16 * 1024 * 1024 else { continue }
             bytes += cost
             keep.insert(index)
@@ -971,7 +977,7 @@ final class GiliGiliVideoOverlay: UIView {
             if let existing = advancedVisible[index] {
                 layer = existing
             } else {
-                layer = GiliGiliOverlayGlyphLayer(item.glyph, subtitle: false, scale: preparedScale)
+                layer = GiliGiliOverlayGlyphLayer(item.glyph, subtitle: false, scale: layerScale)
                 layer.anchorPoint = CGPoint(x: item.glyph.insetX / max(1, item.glyph.width),
                                             y: item.glyph.insetY / max(1, item.glyph.height))
                 layer.zPosition = CGFloat(index + 1)
@@ -1058,7 +1064,8 @@ final class GiliGiliVideoOverlay: UIView {
             }
             cancelSchedule()
             let revision = boundaryRevision
-            let time = CMTime(seconds: nextChange / 1000, preferredTimescale: 60000)
+            let ticks = Int64(ceil((nextChange / 1000.0) * 60_000.0))
+            let time = CMTime(value: max(0, ticks), timescale: 60_000)
             let observer = player.addBoundaryTimeObserver(forTimes: [NSValue(time: time)], queue: .main) { [weak self] in
                 Task { @MainActor in
                     guard let self,
@@ -1247,6 +1254,29 @@ private actor GiliGiliOverlayPreparation {
         let layerSegment: Int64
         let layerOrder: Int
         let trajectory: TrajectoryPayload
+        enum CodingKeys: CodingKey {
+            case durationMs, travelMs, delayMs, alphaStart, alphaEnd, easeIn, outline, rotateZ
+            case horizontalScale, fontSize, family, layerSegment, layerOrder, trajectory
+        }
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            durationMs = try values.decodeIfPresent(Int64.self, forKey: .durationMs) ?? 0
+            travelMs = try values.decodeIfPresent(Int64.self, forKey: .travelMs) ?? 0
+            delayMs = try values.decodeIfPresent(Int64.self, forKey: .delayMs) ?? 0
+            alphaStart = try values.decodeIfPresent(Double.self, forKey: .alphaStart) ?? 1
+            alphaEnd = try values.decodeIfPresent(Double.self, forKey: .alphaEnd) ?? alphaStart
+            easeIn = try values.decodeIfPresent(Bool.self, forKey: .easeIn) ?? false
+            outline = try values.decodeIfPresent(Bool.self, forKey: .outline) ?? true
+            rotateZ = try values.decodeIfPresent(Double.self, forKey: .rotateZ) ?? 0
+            horizontalScale = try values.decodeIfPresent(Double.self, forKey: .horizontalScale) ?? 1
+            fontSize = try values.decodeIfPresent(Int.self, forKey: .fontSize) ?? 36
+            family = try values.decodeIfPresent(String.self, forKey: .family)
+            layerSegment = try values.decodeIfPresent(Int64.self, forKey: .layerSegment) ?? 0
+            layerOrder = try values.decodeIfPresent(Int.self, forKey: .layerOrder) ?? 0
+            trajectory = try values.decodeIfPresent(TrajectoryPayload.self, forKey: .trajectory)
+                ?? TrajectoryPayload(kind: "line", fromX: 0, fromXRel: false, fromY: 0, fromYRel: false,
+                                     toX: 0, toXRel: false, toY: 0, toYRel: false, points: nil)
+        }
     }
     private struct Comment: Decodable {
         let timeMs: Int64
@@ -1443,7 +1473,6 @@ private actor GiliGiliOverlayPreparation {
             return lhs.0 < rhs.0
         }.prefix(256)
         if candidates.isEmpty { return ([], []) }
-        let outlineFactor = Double(max(0, min(50, timeline.style?.outline ?? 15))) / 15
         var items: [GiliGiliOverlayAdvancedComment] = []
         var rows: [[Double]] = []
         var pathCoords: [Double] = []
@@ -1451,8 +1480,7 @@ private actor GiliGiliOverlayPreparation {
             try Task.checkCancellation()
             let fontSize = CGFloat(max(1, min(256, adv.fontSize)))
             let font = advancedFont(family: adv.family, size: fontSize)
-            let stroke = adv.outline ? 7.0 * outlineFactor : 0.0
-            let glyph = makeAdvancedGlyph(comment.text, font: font, color: comment.color, stroke: stroke)
+            let glyph = makeAdvancedGlyph(comment.text, font: font, color: comment.color, outline: adv.outline)
             guard !glyph.lines.isEmpty else { continue }
             var row = [Double](repeating: 0, count: 26)
             row[0] = Double(comment.timeMs)
@@ -1524,15 +1552,15 @@ private actor GiliGiliOverlayPreparation {
         let candidates: [String]
         switch raw.lowercased() {
         case "simsun", "nsimsun", "宋体":
-            candidates = ["Songti SC", "STSong", raw]
+            candidates = [raw, "Songti SC", "STSong"]
         case "fangsong", "仿宋":
-            candidates = ["STFangsong", "Songti SC", raw]
+            candidates = [raw, "STFangsong", "Songti SC"]
         case "kaiti", "楷体":
-            candidates = ["Kaiti SC", "STKaiti", raw]
+            candidates = [raw, "Kaiti SC", "STKaiti"]
         case "simhei", "黑体", "microsoft yahei", "microsoft yahei ui", "微软雅黑":
-            candidates = ["PingFang SC", "Heiti SC", raw]
+            candidates = [raw, "PingFang SC", "Heiti SC"]
         case "monospace", "courier", "courier new", "consolas":
-            candidates = ["Menlo", "Courier New", raw]
+            candidates = [raw, "Menlo", "Courier New"]
         default:
             candidates = [raw]
         }
@@ -1550,36 +1578,44 @@ private actor GiliGiliOverlayPreparation {
         return fallback
     }
 
-    private func makeAdvancedGlyph(_ text: String, font: CTFont, color: UInt32, stroke: Double) -> GiliGiliOverlayGlyph {
+    private func makeAdvancedGlyph(_ text: String, font: CTFont, color: UInt32, outline: Bool) -> GiliGiliOverlayGlyph {
         let ink = CGColor(red: CGFloat((color >> 16) & 255) / 255, green: CGFloat((color >> 8) & 255) / 255,
                           blue: CGFloat(color & 255) / 255, alpha: 1)
         let attributes: [NSAttributedString.Key: Any] = [
             NSAttributedString.Key(kCTFontAttributeName as String): font,
             NSAttributedString.Key(kCTForegroundColorAttributeName as String): ink,
         ]
-        let luminance = 299 * ((color >> 16) & 255) + 587 * ((color >> 8) & 255) + 114 * (color & 255)
-        var contour = attributes
-        contour[NSAttributedString.Key(kCTStrokeColorAttributeName as String)] = CGColor(gray: luminance < 72_000 ? 1 : 0, alpha: 0.96)
-        contour[NSAttributedString.Key(kCTStrokeWidthAttributeName as String)] = stroke
         let fontSize = CTFontGetSize(font)
+        let luminance = 299 * ((color >> 16) & 255) + 587 * ((color >> 8) & 255) + 114 * (color & 255)
+        let halo = luminance < 50_000
+        let strokePoints: CGFloat = outline
+            ? (halo ? max(1.2, min(1.6, fontSize * 0.05)) : max(1.5, min(3.0, fontSize * 0.08)))
+            : 0
+        let strokePercent = strokePoints > 0 ? Double(strokePoints / max(1, fontSize) * 100.0) : 0
+        var contour = attributes
+        contour[NSAttributedString.Key(kCTStrokeColorAttributeName as String)] = CGColor(gray: halo ? 1 : 0, alpha: halo ? 0.75 : 0.90)
+        contour[NSAttributedString.Key(kCTStrokeWidthAttributeName as String)] = strokePercent
         let lineHeight = fontSize
+        let normalized = text.hasSuffix("\n") ? String(text.dropLast()) : text
         var result: [GiliGiliOverlayTextLine] = []
-        for rawLine in text.split(separator: "\n", omittingEmptySubsequences: false).prefix(32) {
+        var verticalExtra: CGFloat = 0
+        for rawLine in normalized.split(separator: "\n", omittingEmptySubsequences: false).prefix(32) {
             let piece = String(rawLine)
             let line = CTLineCreateWithAttributedString(NSAttributedString(string: piece, attributes: attributes) as CFAttributedString)
             let outlineLine = CTLineCreateWithAttributedString(NSAttributedString(string: piece, attributes: contour) as CFAttributedString)
             var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
             let measured = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
+            verticalExtra = max(verticalExtra, max(0, (ascent + descent - lineHeight) / 2))
             let centeredAscent = (lineHeight + ascent - descent) / 2
             result.append(GiliGiliOverlayTextLine(line: line, outline: outlineLine, width: max(0, measured), ascent: centeredAscent))
         }
-        let textWidth = max(1, result.map(\.width).max() ?? 1)
+        let textWidth = result.map(\.width).max() ?? 0
         let textHeight = lineHeight * CGFloat(max(1, result.count))
-        let pad = ceil(fontSize * 0.25) + 4
-        return GiliGiliOverlayGlyph(lines: result, width: ceil(textWidth + pad * 2),
-                                    height: ceil(textHeight + pad * 2), lineHeight: lineHeight,
+        let pad = ceil(max(fontSize * 0.25, strokePoints / 2 + 2) + verticalExtra) + 2
+        return GiliGiliOverlayGlyph(lines: result, width: max(1, ceil(textWidth + pad * 2)),
+                                    height: max(1, ceil(textHeight + pad * 2)), lineHeight: lineHeight,
                                     insetX: pad, insetY: pad, textWidth: textWidth, textHeight: textHeight,
-                                    backgroundOpacity: 0, hasOutline: stroke > 0)
+                                    backgroundOpacity: 0, hasOutline: strokePoints > 0)
     }
 
     private func makeGlyph(_ text: String, font: CTFont, color: UInt32, width: CGFloat,
