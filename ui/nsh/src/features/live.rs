@@ -1015,6 +1015,7 @@ enum StageOverlay {
     None,
     Loading,
     Buffering,
+    Paused,
     Retry(String),
     Notice(String),
 }
@@ -2153,6 +2154,7 @@ impl Room {
             LiveOverlay::None => {
                 if self.chat.close_popup() {
                     self.reveal();
+                } else if self.chat.close_details() {
                 } else if self.full.get_untracked() {
                     self.set_full(false);
                 } else {
@@ -2419,9 +2421,7 @@ impl Room {
         self.stream.with(|state| match state {
             LiveStreamState::Loading { .. } | LiveStreamState::Failed { .. } => StageOverlay::None,
             LiveStreamState::Active { status, .. } => match status.phase {
-                LiveNativePhase::Paused => {
-                    StageOverlay::Notice("已暂停，继续播放将回到直播".into())
-                }
+                LiveNativePhase::Paused => StageOverlay::Paused,
                 LiveNativePhase::Ended => StageOverlay::Notice("直播已结束".into()),
                 LiveNativePhase::Buffering => StageOverlay::Buffering,
                 LiveNativePhase::Loading
@@ -3670,6 +3670,30 @@ impl Room {
                                     "缓冲中",
                                 )
                                 .into_element(),
+                            ),
+                            StageOverlay::Paused => Some(
+                                view()
+                                    .test_id("live-paused-icon")
+                                    .role(AccessibilityRole::Button)
+                                    .label("继续直播")
+                                    .size(move || px(if ctx.get().is_tv() { 64. } else { 52. }))
+                                    .rounded(px(tokens::radius::PILL))
+                                    .bg(tokens::player::floating_btn_bg())
+                                    .border_1()
+                                    .border_color(tokens::hairline_strong)
+                                    .items_center()
+                                    .justify_center()
+                                    .active(|s| s.opacity(0.76))
+                                    .on_press(move || {
+                                        self.shell.note_touch_input();
+                                        self.activate(Tool::Play);
+                                    })
+                                    .child(ui_nsh_widgets::icons::icon(
+                                        PLAY_SOLID,
+                                        if ctx.get().is_tv() { 26. } else { 22. },
+                                        || rgb(tokens::player::INK),
+                                    ))
+                                    .into_element(),
                             ),
                             StageOverlay::Retry(message) => Some(
                                 view()

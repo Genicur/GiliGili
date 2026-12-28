@@ -231,7 +231,6 @@ fn ChatFixture() -> impl IntoElement {
                     state.update(|s| s.composer.gate = Gate::Cooldown)
                 }
                 Action::Message(key) => selected_message.set(format!("selected:{key}")),
-                Action::Tab(tab) => state.update(|s| s.tab = tab),
                 _ => {}
             },
         ))
@@ -248,7 +247,7 @@ fn mounted_chat_expands_highlight_and_sends_emote_draft() -> Result<(), &'static
     );
     core.mount_root(&Root::of::<ChatFixture>());
     let batch = core.commit().ok_or("initial render")?;
-    assert!(has_text(&batch, "星 7"));
+    assert!(!has_text(&batch, "星 7"));
     node(&batch, "[花]").ok_or("[花]")?;
     core.component_event(
         node(&batch, "live-super-chat").ok_or("live-super-chat")?,
@@ -347,58 +346,67 @@ fn short_chat_rests_above_the_composer() -> Result<(), &'static str> {
     }
     let gap = (input.page.y - message.page.y - message.frame.size.height).0;
     assert!((0.0..40.).contains(&gap), "gap {gap}");
-    node(&batch, "榜单").ok_or("榜单")?;
-    node(&batch, "简介").ok_or("简介")?;
+    assert!(node(&batch, "榜单").is_none());
+    assert!(node(&batch, "简介").is_none());
     assert!(node(&batch, "在线").is_none());
     assert!(node(&batch, "公告").is_none());
     Ok(())
 }
 
 #[test]
-fn rank_tab_combines_online_and_period_segments_and_omits_empty_scores() -> Result<(), &'static str>
-{
+fn anchor_bar_toggles_collapsible_details() -> Result<(), &'static str> {
     #[component]
-    fn RankFixture() -> impl IntoElement {
-        let draft = crate::composer::Draft::new();
-        let state = signal(Chat {
-            tab: Tab::Rank,
-            ranking: Ranking {
-                period: 1,
-                entries: Data::Ready(vec![
-                    ("榜一".into(), "1.2万".into()),
-                    ("榜二".into(), String::new()),
-                ]),
-            },
-            ..Default::default()
-        });
-        view().size_full().child(chat_panel(
-            computed(ControlStyle::default),
-            computed(move || state.get()),
-            draft,
-            move |event| {
-                if let Action::Rank(period) = event {
-                    state.update(|s| s.ranking.period = period);
-                }
-            },
-        ))
+    fn DetailsFixture() -> impl IntoElement {
+        let style = computed(ControlStyle::default);
+        let open = signal(false);
+        view()
+            .size_full()
+            .child(dynamic(move || {
+                anchor_bar(
+                    style,
+                    Header {
+                        title: "直播标题".into(),
+                        name: "主播甲".into(),
+                        details_open: open.get(),
+                        ..Default::default()
+                    },
+                    move |a| {
+                        if a == Action::ToggleDetails {
+                            open.update(|v| *v = !*v);
+                        }
+                    },
+                )
+            }))
+            .child(when(open, move || {
+                details_drawer(
+                    style,
+                    RoomInfo {
+                        room: std::num::NonZeroU64::new(545068),
+                        description: "房间简介内容".into(),
+                        notice: None,
+                    },
+                    None,
+                    |_| {},
+                )
+            }))
     }
 
     let mut core = Core::new(
         ApproxTextEngine,
         Size {
-            width: px(340.),
+            width: px(360.),
             height: px(620.),
         },
     );
-    core.mount_root(&Root::of::<RankFixture>());
-    let batch = core.commit().ok_or("rank")?;
-    for label in ["在线", "日榜", "周榜", "月榜"] {
-        node(&batch, label).ok_or(label)?;
-    }
-    for label in ["榜一", "1.2万", "榜二"] {
-        assert!(has_text(&batch, label), "missing {label}");
-    }
-    assert!(!has_text(&batch, "0"));
+    core.mount_root(&Root::of::<DetailsFixture>());
+    let initial = core.commit().ok_or("initial")?;
+    assert!(node(&initial, "live-details-drawer").is_none());
+    assert!(has_text(&initial, "详情"));
+
+    let expanded = crate::test_support::press(&mut core, &initial, "live-details-toggle")?;
+    node(&expanded, "live-details-drawer").ok_or("live-details-drawer")?;
+    assert!(has_text(&expanded, "收起"));
+    assert!(has_text(&expanded, "房间简介内容"));
     Ok(())
 }
 

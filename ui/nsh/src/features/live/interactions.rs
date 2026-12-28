@@ -602,13 +602,6 @@ impl Interactions {
         let ctx = r.shell.ui_ctx;
         let is_tv = r.shell.tv;
         let row = self.selected_row.get_untracked();
-        let preview = row.as_ref().map(|item| {
-            if item.author.is_empty() {
-                item.text.clone()
-            } else {
-                format!("{}：{}", item.author, item.text)
-            }
-        });
         let actions = self.message_action_entries(is_tv);
         let config = SheetConfig::new("live-message-actions", "弹幕操作")
             .with_back()
@@ -617,13 +610,47 @@ impl Interactions {
             .flex_1()
             .p(px(tokens::space::SM))
             .gap(px(tokens::space::XS))
-            .child(preview.map(|line| {
+            .child(row.as_ref().map(|item| {
+                let author = item.author.clone();
+                let medal = item.medal.clone();
+                let body_text = item.text.clone();
+                let has_sender = !author.is_empty() || medal.is_some();
                 view()
                     .p(px(tokens::space::SM))
+                    .gap(px(tokens::space::XS))
                     .rounded(px(tokens::radius::SM))
                     .bg(tokens::CHROME)
+                    .child(has_sender.then(move || {
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .flex_wrap()
+                            .gap(px(6.))
+                            .child((!author.is_empty()).then(|| {
+                                text(author)
+                                    .text_size(move || {
+                                        px(TypeScale::for_distance(ctx.get().distance).meta)
+                                    })
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(tokens::INK)
+                            }))
+                            .child(medal.map(|label| {
+                                view()
+                                    .test_id("live-msg-medal")
+                                    .rounded(px(4.))
+                                    .px(px(5.))
+                                    .py(px(1.))
+                                    .bg(move || tokens::ACCENT.rgba().opacity(0.12))
+                                    .child(
+                                        text(label)
+                                            .text_size(px(11.))
+                                            .text_color(tokens::ACCENT)
+                                            .number_of_lines(1),
+                                    )
+                            }))
+                    }))
                     .child(
-                        text(line)
+                        text(body_text)
                             .text_size(move || px(TypeScale::for_distance(ctx.get().distance).meta))
                             .text_color(tokens::MUTED)
                             .number_of_lines(3),

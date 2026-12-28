@@ -40,6 +40,7 @@ pub struct Header {
     pub follow: Follow,
     pub audio_only: Option<bool>,
     pub share: bool,
+    pub details_open: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Default)]
@@ -54,6 +55,7 @@ pub enum Action {
     Follow,
     AudioOnly,
     Share,
+    ToggleDetails,
     Space(NonZeroU64),
     CopyLink,
     CopyRoom,
@@ -61,8 +63,6 @@ pub enum Action {
     Related(bool),
     Open(NonZeroU64),
     CopyRelated(NonZeroU64, bool),
-    Tab(Tab),
-    Rank(usize),
     ToggleEmotes,
     Close,
     Retry,
@@ -117,11 +117,42 @@ pub fn anchor_bar(style: Style, h: Header, send: impl Fn(Action) + Copy + 'stati
             .test_id("live-follow"),
         ),
     };
-    let title = text(h.title)
-        .text_size(px(14.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(INK)
-        .number_of_lines(1);
+    let open = h.details_open;
+    let title = view()
+        .flex_row()
+        .items_center()
+        .gap(px(6.))
+        .min_w_0()
+        .role(AccessibilityRole::Button)
+        .label(if open { "收起详情" } else { "展开详情" })
+        .test_id("live-details-toggle")
+        .on_press(move || send(Action::ToggleDetails))
+        .child(
+            text(h.title)
+                .flex_1()
+                .min_w_0()
+                .text_size(px(14.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(INK)
+                .when(!open, |t| t.number_of_lines(1)),
+        )
+        .child(
+            view()
+                .flex_none()
+                .flex_row()
+                .items_center()
+                .gap(px(2.))
+                .child(caption(if open { "收起" } else { "详情" }))
+                .child(icons::icon(
+                    if open {
+                        icons::CHEVRON_UP
+                    } else {
+                        icons::CHEVRON_DOWN
+                    },
+                    13.,
+                    || MUTED.rgba(),
+                )),
+        );
     let byline = UserCard::new(34., 14., 12.)
         .identity(
             UserCard::avatar(h.avatar, 34.),
@@ -171,9 +202,32 @@ pub fn anchor_bar(style: Style, h: Header, send: impl Fn(Action) + Copy + 'stati
         .gap(px(5.))
         .px(px(10.))
         .pt(px(8.))
-        .pb(px(4.))
+        .pb(px(6.))
         .child(identity)
         .child(title)
+}
+
+pub fn details_drawer(
+    style: Style,
+    info: RoomInfo,
+    related: Option<Related>,
+    send: impl Fn(Action) + Copy + 'static,
+) -> View {
+    view()
+        .test_id("live-details-drawer")
+        .w_full()
+        .flex_none()
+        .child(
+            scroll().w_full().max_h(px(300.)).child(
+                view()
+                    .w_full()
+                    .flex_none()
+                    .gap(px(10.))
+                    .pb(px(10.))
+                    .child(room_info(style, info, send))
+                    .child(related.map(|m| related_strip(style, m, send))),
+            ),
+        )
 }
 
 fn room_info(style: Style, info: RoomInfo, send: impl Fn(Action) + Copy + 'static) -> View {
@@ -204,19 +258,23 @@ fn room_info(style: Style, info: RoomInfo, send: impl Fn(Action) + Copy + 'stati
             || true,
             move || send(Action::CopyRoom),
         )
-        .h(|| px(30.))
+        .h(|| px(28.))
         .px(|| px(6.))
         .gap(px(4.))
     });
-    view()
-        .w_full()
-        .flex_none()
-        .gap(px(8.))
-        .px(px(10.))
-        .py(px(8.))
-        .child(notice)
-        .child(bio)
-        .child(room.map(|btn| line().child(btn)))
+    view().w_full().flex_none().px(px(10.)).child(
+        view()
+            .w_full()
+            .rounded(px(radius::MD))
+            .border_1()
+            .border_color(hairline)
+            .bg(BG)
+            .p(px(10.))
+            .gap(px(8.))
+            .child(notice)
+            .child(bio)
+            .child(room.map(|btn| line().child(btn))),
+    )
 }
 
 #[derive(Clone, PartialEq, Eq)]

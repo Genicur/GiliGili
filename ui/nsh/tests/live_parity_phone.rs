@@ -23,19 +23,20 @@ fn phone_live_exposes_interaction_bar_and_audio_only_toggle() -> Result<(), Stri
     assert!(ui.screen().id("id:live-like").is_err());
     expect(&mut ui, "id:live-listen")?;
     expect(&mut ui, "id:live-share")?;
-    assert!(ui.shows("聊天") && ui.shows("榜单") && ui.shows("简介"));
-    assert!(!ui.shows("贡献榜") && !ui.shows("公告"));
+    expect(&mut ui, "id:live-details-toggle")?;
+    assert!(ui.screen().id("id:live-details-drawer").is_err());
+    assert!(!ui.shows("榜单") && !ui.shows("贡献榜") && !ui.shows("公告"));
 
-    ui.press("text:榜单")?;
-    ui.wait_for("text:在线")?;
-    assert!(ui.shows("日榜") && ui.shows("周榜") && ui.shows("月榜"));
-
-    ui.press("text:简介")?;
+    ui.press("id:live-details-toggle")?;
+    expect(&mut ui, "id:live-details-drawer")?;
     ui.wait_for("text:关注在播")?;
     assert!(!ui.shows("重新连接"));
     assert!(!ui.shows("在浏览器中打开"));
 
-    ui.press("text:聊天")?;
+    ui.back()?;
+    ui.wait_until("details drawer closed", Duration::from_secs(3), |s| {
+        s.id("id:live-details-drawer").is_err()
+    })?;
     expect(&mut ui, "id:live-input")?;
 
     ui.press("id:live-share")?;

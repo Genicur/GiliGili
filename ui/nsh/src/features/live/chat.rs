@@ -9,13 +9,13 @@ use crate::policy::UiContext;
 use crate::tokens::TypeScale;
 use app_core::{
     accounts::Purpose,
-    live_interaction::{EmoteAction, OutgoingDanmaku, RankPeriod},
+    live_interaction::{EmoteAction, OutgoingDanmaku},
 };
 use mobile_client::catalog::engagement::{self, Follow};
 use ui_nsh_widgets::{
     composer::Draft,
     live as widgets,
-    live::{Action, Data, Tab},
+    live::{Action, Data},
     rich_text::Run,
     tokens::ControlContext,
 };
@@ -42,12 +42,10 @@ pub(super) struct Chat {
     draft: Draft,
     anchor_id: Signal<Option<NonZeroU64>>,
     details: Signal<widgets::RoomInfo>,
+    details_open: Signal<bool>,
     nearby: Stored<live::Browse>,
-    tab: Signal<Tab>,
-    rank: Signal<widgets::Ranking>,
     emotes: Signal<Option<Data<Vec<widgets::Emote>>>>,
     related: Signal<Option<widgets::Related>>,
-    rank_read: Task,
     emote_read: Task,
     related_read: Task,
     cooldown: Signal<bool>,
@@ -84,12 +82,10 @@ impl Chat {
             draft: Draft::new(),
             anchor_id: signal(None),
             details: signal(Default::default()),
+            details_open: signal(false),
             nearby: stored(live::Browse::Hot),
-            tab: signal(Tab::Chat),
-            rank: signal(Default::default()),
             emotes: signal(None),
             related: signal(None),
-            rank_read: Task::new(),
             emote_read: Task::new(),
             related_read: Task::new(),
             cooldown: signal(false),
@@ -620,7 +616,6 @@ impl Chat {
             self.relation,
             self.account,
             self.emote_read,
-            self.rank_read,
             self.related_read,
             self.expiry,
             self.read,
@@ -633,11 +628,10 @@ impl Chat {
         self.actor.set(None);
         self.anchor_id.set(None);
         self.details.set(Default::default());
-        self.tab.set(Tab::Chat);
+        self.details_open.set(false);
         self.emotes.set(None);
         self.related.set(None);
         self.nearby.replace(live::Browse::Hot);
-        self.rank.set(Default::default());
         self.changing.set(false);
         self.sending.set(false);
         self.cooldown.set(false);
@@ -650,6 +644,15 @@ impl Chat {
         if self.emotes.with_untracked(Option::is_some) {
             self.emote_read.cancel();
             self.emotes.set(None);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn close_details(self) -> bool {
+        if self.details_open.get_untracked() {
+            self.details_open.set(false);
             true
         } else {
             false
@@ -737,53 +740,6 @@ impl Chat {
         );
     }
 
-    fn ranking(self, r: Room, period: usize) {
-        let Some(&range) = RankPeriod::ALL.get(period) else {
-            return;
-        };
-        self.rank.set(widgets::Ranking {
-            period,
-            entries: Data::Loading,
-        });
-        let (Some(room), Some(anchor)) =
-            (self.room.get_untracked(), self.anchor_id.get_untracked())
-        else {
-            self.rank
-                .update(|m| m.entries = Data::Failed("直播间尚未就绪".into()));
-            return;
-        };
-        r.shell.load(
-            self.rank_read,
-            Priority::Background,
-            move |app| app.live_client(Purpose::Main)?.ranking(room, anchor, range),
-            move |result| {
-                self.rank.update(|m| {
-                    m.entries = match result {
-                        Ok(items) => Data::Ready(
-                            items
-                                .into_iter()
-                                .map(|entry| {
-                                    (
-                                        entry
-                                            .name
-                                            .or_else(|| entry.uid.map(|id| format!("UID {id}")))
-                                            .unwrap_or_else(|| "用户".into()),
-                                        entry
-                                            .score
-                                            .filter(|&score| score > 0)
-                                            .map(number)
-                                            .unwrap_or_default(),
-                                    )
-                                })
-                                .collect(),
-                        ),
-                        Err(e) => Data::Failed(describe(&e)),
-                    }
-                });
-            },
-        );
-    }
-
     fn related(self, r: Room, following: bool) {
         let room = self
             .details
@@ -844,6 +800,14 @@ impl Chat {
             Action::Follow => self.toggle_follow(r),
             Action::AudioOnly => r.run_more_action(MoreAction::AudioOnly),
             Action::Share => r.set_overlay(LiveOverlay::Share),
+            Action::ToggleDetails => {
+                self.close_popup();
+                let next = !self.details_open.get_untracked();
+                self.details_open.set(next);
+                if next && self.related.with_untracked(Option::is_none) {
+                    self.related(r, false);
+                }
+            }
             Action::Send(_) | Action::SendEmote(_) => self.send(r, action),
             Action::Message(key) => {
                 if let Some(row) = self
@@ -854,21 +818,6 @@ impl Chat {
                 }
             }
             Action::Feedback(s) => r.notify(s),
-            Action::Tab(tab) => {
-                self.close_popup();
-                self.tab.set(tab);
-                match tab {
-                    Tab::Rank => {
-                        let period = self.rank.with_untracked(|rank| rank.period);
-                        self.ranking(r, period);
-                    }
-                    Tab::Info if self.related.with_untracked(Option::is_none) => {
-                        self.related(r, false)
-                    }
-                    _ => {}
-                }
-            }
-            Action::Rank(i) => self.ranking(r, i),
             Action::Related(following) => self.related(r, following),
             Action::Open(room) => r.switch_room(room),
             Action::ToggleEmotes => {
@@ -945,6 +894,7 @@ impl Chat {
             follow,
             audio_only: (!r.shell.tv).then(|| r.audio_only.get()),
             share: true,
+            details_open: self.details_open.get(),
         }
     }
 
@@ -997,10 +947,6 @@ impl Chat {
                         })
                         .collect()
                 }),
-                tab: self.tab.get(),
-                ranking: self.rank.get(),
-                related: self.related.get(),
-                info: self.details.get(),
                 status: if !self.enabled.get() {
                     widgets::ChatStatus::Notice("直播消息已关闭".into())
                 } else if self.room.get().is_none() {
@@ -1068,13 +1014,17 @@ impl Chat {
             .child(dynamic(move || {
                 (!compact()).then(|| widgets::anchor_bar(style, self.header(r), send))
             }))
-            .child(widgets::chat_panel(style, model, self.draft, send).map(
-                crate::kit::transition::changes(
-                    ctx,
-                    move || self.tab.get() as usize,
-                    crate::kit::transition::ordered,
-                ),
-            ));
+            .child(when(
+                move || {
+                    self.details_open.get() && keyboard_height().0 <= ctx.get().safe_area.bottom
+                },
+                move || {
+                    dynamic(move || {
+                        widgets::details_drawer(style, self.details.get(), self.related.get(), send)
+                    })
+                },
+            ))
+            .child(widgets::chat_panel(style, model, self.draft, send));
         if drawer {
             view()
                 .absolute()
