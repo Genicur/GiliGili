@@ -581,18 +581,29 @@ impl Gallery {
                                 .when(added, |button| {
                                     button.custom(ui::page::soft_accent_colors(palette, cx))
                                 })
-                                .icon(if added {
-                                    IconName::Check
-                                } else {
-                                    IconName::SquarePlay
-                                })
-                                .label(if pending {
-                                    "处理中…"
-                                } else if added {
-                                    "已加入"
-                                } else {
-                                    "稍后再看"
-                                })
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .child(ui::icons::confirm_pop(
+                                            "cover-watch-later-icon",
+                                            added,
+                                            gpui_kit::component::Icon::new(if added {
+                                                IconName::Check
+                                            } else {
+                                                IconName::SquarePlay
+                                            })
+                                            .size(ui::rem(14.)),
+                                        ))
+                                        .child(if pending {
+                                            "处理中…"
+                                        } else if added {
+                                            "已加入"
+                                        } else {
+                                            "稍后再看"
+                                        }),
+                                )
                                 .tooltip(if added {
                                     "移出稍后再看 (W)"
                                 } else {

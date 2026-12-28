@@ -2,7 +2,7 @@
 //! and automatic scroll-into-view on active or keyboard/remote focus changes.
 
 use crate::{
-    controls::selection,
+    controls::{Control, hold_feedback, selection},
     focus::{focus_border_width, navigation_button},
     tokens::{self, ControlContext, ControlLayout, ControlStyle},
 };
@@ -45,6 +45,7 @@ pub struct TabItem {
     pub test_id: Option<SharedString>,
     pub label: SharedString,
     pub badge: Option<SharedString>,
+    pub tooltip: Option<SharedString>,
 }
 
 impl TabItem {
@@ -53,6 +54,7 @@ impl TabItem {
             test_id: None,
             label: label.into(),
             badge: None,
+            tooltip: None,
         }
     }
 
@@ -65,21 +67,11 @@ impl TabItem {
         self.badge = Some(badge.into());
         self
     }
-}
 
-const COUNT_FONT: f32 = 10.;
-const COUNT_GAP: f32 = 2.;
-
-pub fn tab_count_width(value: &str) -> f32 {
-    COUNT_GAP + measure_text(&format!("400 {COUNT_FONT}px sans-serif"), value).0
-}
-
-pub fn tab_count(value: impl IntoReactive<SharedString>) -> Text {
-    text(value)
-        .text_size(px(COUNT_FONT))
-        .ml(px(COUNT_GAP))
-        .mb(px(7.))
-        .number_of_lines(1)
+    pub fn with_tooltip(mut self, tooltip: impl Into<SharedString>) -> Self {
+        self.tooltip = Some(tooltip.into());
+        self
+    }
 }
 
 struct TabSelection {
@@ -232,9 +224,6 @@ impl ScrollableTabs {
                                 .iter()
                                 .filter_map(|t| t.badge.as_deref())
                                 .map(|badge| {
-                                    if self.tinted {
-                                        return tab_count_width(badge);
-                                    }
                                     let size = ctx.get_untracked().controls().typography.badge;
                                     tokens::space::XS
                                         + measure_text(&format!("400 {size}px sans-serif"), badge).0
@@ -465,15 +454,6 @@ impl ScrollableTabs {
                     }))
                     .children(badge_text.map(|badge| {
                         when(show_badges, move || {
-                            if self.tinted {
-                                return tab_count(badge.clone()).text_color(move || {
-                                    if is_selected() {
-                                        tokens::ACCENT.rgba()
-                                    } else {
-                                        tokens::MUTED.rgba()
-                                    }
-                                });
-                            }
                             text(badge.clone())
                                 .text_size(move || px(ctx.get().controls().typography.badge))
                                 .text_color(move || {
@@ -509,9 +489,184 @@ impl ScrollableTabs {
                 },
             ));
 
+        if let Some(tip) = item.tooltip {
+            tab = tab.tooltip(crate::controls::icon_hint(tip));
+        }
         if let Some(id) = item.test_id {
             tab = tab.test_id(&id);
         }
         tab
+    }
+}
+
+#[derive(Clone)]
+pub struct TopTabItem {
+    pub label: Reactive<SharedString>,
+    pub test_id: Option<SharedString>,
+    long_press: Option<(&'static str, Rc<dyn Fn()>)>,
+}
+
+impl TopTabItem {
+    pub fn new(label: impl IntoReactive<SharedString>) -> Self {
+        Self {
+            label: label.into_reactive(),
+            test_id: None,
+            long_press: None,
+        }
+    }
+
+    pub fn with_test_id(mut self, id: impl Into<SharedString>) -> Self {
+        self.test_id = Some(id.into());
+        self
+    }
+
+    pub fn with_long_press(mut self, hint: &'static str, action: impl Fn() + 'static) -> Self {
+        self.long_press = Some((hint, Rc::new(action)));
+        self
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TopTabs;
+
+impl TopTabs {
+    pub fn new() -> Self {
+        Self
+    }
+
+    pub fn view<S: Into<Option<usize>>>(
+        self,
+        ctx: Memo<impl ControlContext>,
+        items: Vec<TopTabItem>,
+        selected: impl Fn() -> S + Copy + 'static,
+        focused: impl Fn(usize) -> bool + Copy + 'static,
+        on_select: impl Fn(usize) + Copy + 'static,
+    ) -> View {
+        let selected: Reactive<Option<usize>> = (move || selected().into()).into_reactive();
+        let count = items.len();
+        let stride = signal(0.);
+        let offset = animated_value(0.);
+        let previous = stored(None);
+        let active_index = selected.clone();
+        effect(move || {
+            let width = stride.get();
+            let index = active_index.get();
+            let last = previous.replace(index.map(|i| (i, width)));
+            let Some(index) = index else { return };
+            let x = width * index as f32;
+            if !reduce_motion() && last.is_some_and(|(i, w)| i != index && w == width) {
+                let _ = offset.timing(x, 125., Easing::EaseOut);
+            } else {
+                offset.set(x);
+            }
+        });
+
+        let indicator = (count > 0).then(|| {
+            let selected_indicator = selected.clone();
+            view()
+                .absolute()
+                .inset_0()
+                .pointer_events(PointerEvents::None)
+                .on_layout(move |bounds: &Bounds<Points>| {
+                    stride.set(bounds.size.width.0 / count as f32)
+                })
+                .child(
+                    view()
+                        .h_full()
+                        .w(relative(1. / count as f32))
+                        .items_center()
+                        .justify_end()
+                        .bind_translate_x(&offset)
+                        .opacity(move || {
+                            if selected_indicator.get().is_some() && stride.get() > 0. {
+                                1_f32
+                            } else {
+                                0_f32
+                            }
+                        })
+                        .child(
+                            view()
+                                .w(px(22.))
+                                .h(px(2.5))
+                                .mb(px(4.))
+                                .rounded_full()
+                                .bg(tokens::ACCENT),
+                        ),
+                )
+        });
+
+        view()
+            .relative()
+            .flex_row()
+            .items_center()
+            .w_full()
+            .h_full()
+            .child(indicator)
+            .children(items.into_iter().enumerate().map(move |(index, item)| {
+                let selected_item = selected.clone();
+                let state = Control::new(
+                    ctx,
+                    move || focused(index),
+                    move || selected_item.get() == Some(index),
+                    || true,
+                );
+                let press = state.press(move || on_select(index));
+                let mut tab = view()
+                    .relative()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex_row()
+                    .items_center()
+                    .justify_center()
+                    .px(px(4.))
+                    .rounded(move || px(ctx.get().controls().radii.small))
+                    .border(state.bind(move |s| {
+                        px(if s.ring() {
+                            focus_border_width(s.style())
+                        } else {
+                            0.
+                        })
+                    }))
+                    .border_color(state.bind(|s| {
+                        if s.ring() {
+                            tokens::FOCUS_RING.rgba()
+                        } else {
+                            tokens::transparent()
+                        }
+                    }))
+                    .active(|s| s.opacity(0.72))
+                    .role(AccessibilityRole::Tab)
+                    .label(item.label.clone())
+                    .accessibility_state(state.bind(|s| selection(s.active() || s.ring())))
+                    .on_press(press)
+                    .child(dynamic(state.bind(move |s| {
+                        let active = s.active();
+                        let ring = s.ring();
+                        text(item.label.clone())
+                            .text_size(px(15.))
+                            .font_weight(if active {
+                                FontWeight::SEMIBOLD
+                            } else {
+                                FontWeight::NORMAL
+                            })
+                            .number_of_lines(1)
+                            .text_color(move || {
+                                (if active || ring {
+                                    tokens::INK
+                                } else {
+                                    tokens::MUTED
+                                })
+                                .rgba()
+                            })
+                    })));
+                if let Some((hint, action)) = item.long_press {
+                    tab = hold_feedback(tab.hint(hint), &state, action);
+                }
+                if let Some(id) = item.test_id {
+                    tab = tab.test_id(&id);
+                }
+                tab
+            }))
     }
 }

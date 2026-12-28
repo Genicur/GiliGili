@@ -19,6 +19,7 @@ pub use button::{
     icon_hint, pill_button, render_icon_button, sized_icon_button,
 };
 pub use filter_strip::{FilterItem, FilterStrip};
+pub(crate) use segmented::hold_feedback;
 pub use segmented::{SegmentedControl, SegmentedItem, segment_thumb_layer};
 
 pub(crate) trait ControlState {
@@ -289,45 +290,37 @@ pub fn switch_colors(
 }
 
 pub fn loading_spinner(size: f32, color: impl Fn() -> Rgba + Copy + 'static) -> View {
-    let angle = signal(-std::f32::consts::FRAC_PI_2);
-    let owner = Owner::current();
-    let running: Stored<Option<Spawned<()>>> = stored(None);
-    let cancel = move || {
-        if let Some(task) = running.replace(None) {
-            task.cancel();
-        }
-    };
-    cleanup(cancel);
+    let turn = animated_value(0.0);
+    let spin = Animation::timing(
+        &turn,
+        360.0,
+        Timing::new(SPINNER_PERIOD_MS, Easing::Linear),
+    )
+    .looped(None);
+    let running = spin.clone();
     effect(move || {
-        cancel();
         if reduce_motion() {
-            angle.set(-std::f32::consts::FRAC_PI_2);
-            return;
+            running.stop();
+            turn.set(0.0);
+        } else {
+            turn.set(0.0);
+            let _ = running.start();
         }
-        let task = owner.run(|| {
-            spawn(async move {
-                let start = next_frame().await;
-                loop {
-                    let now = next_frame().await;
-                    let elapsed = now.saturating_duration_since(start).as_secs_f32();
-                    let turns = (elapsed * 1000. / SPINNER_PERIOD_MS).fract();
-                    angle.set(turns * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2);
-                }
-            })
-        });
-        running.replace(Some(task));
     });
+    cleanup(move || spin.stop());
+
     let center = size * 0.5;
     let stroke = 1.75_f32;
     let radius = (center - stroke).max(1.);
+    let start = -std::f32::consts::FRAC_PI_2;
+    let end = start + 0.75 * std::f32::consts::TAU;
     view()
         .test_id("loading-spinner")
         .size(px(size))
         .flex_none()
+        .bind_rotate(&turn)
         .child(
             canvas(move || {
-                let start = angle.get();
-                let end = start + 0.75 * std::f32::consts::TAU;
                 Painter::new()
                     .stroke_color(color())
                     .line_width(px(stroke))

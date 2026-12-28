@@ -46,6 +46,20 @@ pub mod focus {
     pub const POINTER_BORDER: f32 = 2.;
 }
 
+pub mod motion {
+    pub const CHEVRON_TURN_MS: f32 = 150.;
+    pub const CONFIRM_POP_UP_MS: f32 = 65.;
+    pub const CONFIRM_POP_SETTLE_MS: f32 = 85.;
+    pub const CONFIRM_POP_START_SCALE: f32 = 0.86;
+    pub const CONFIRM_POP_PEAK_SCALE: f32 = 1.18;
+    pub const TOGGLE_PULSE_START_SCALE: f32 = 0.86;
+    pub const TOGGLE_PULSE_PEAK_SCALE: f32 = 1.05;
+    pub const TOGGLE_PULSE_UP_MS: f32 = 75.;
+    pub const TOGGLE_PULSE_SETTLE_MS: f32 = 65.;
+    pub const REJECT_SHAKE_STEP_MS: f32 = 45.;
+    pub const REJECT_SHAKE_PX: f32 = 2.5;
+}
+
 /// Semantic status colors (matching desktop `StatusColors::DARK`).
 pub mod status {
     pub use super::Tone::{

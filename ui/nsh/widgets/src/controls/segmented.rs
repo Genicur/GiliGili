@@ -3,7 +3,6 @@ use super::*;
 #[derive(Clone)]
 pub struct SegmentedItem {
     pub label: Reactive<SharedString>,
-    pub count: Option<Memo<Option<String>>>,
     pub accessible_label: Option<SharedString>,
     pub test_id: Option<SharedString>,
     long_press: Option<(&'static str, Rc<dyn Fn()>)>,
@@ -13,7 +12,6 @@ impl SegmentedItem {
     pub fn new(label: impl IntoReactive<SharedString>) -> Self {
         Self {
             label: label.into_reactive(),
-            count: None,
             accessible_label: None,
             test_id: None,
             long_press: None,
@@ -22,11 +20,6 @@ impl SegmentedItem {
 
     pub fn with_long_press(mut self, hint: &'static str, action: impl Fn() + 'static) -> Self {
         self.long_press = Some((hint, Rc::new(action)));
-        self
-    }
-
-    pub fn with_count(mut self, count: impl Fn() -> Option<String> + 'static) -> Self {
-        self.count = Some(computed(count));
         self
     }
 
@@ -354,18 +347,6 @@ impl SegmentedControl {
                 if let Some((hint, action)) = item.long_press {
                     option = hold_feedback(option.hint(hint), &state, action);
                 }
-                if let Some(count) = item.count {
-                    option = option.child(dynamic(state.bind(move |s| {
-                        let color = if s.active() {
-                            tokens::ACCENT
-                        } else {
-                            tokens::MUTED
-                        };
-                        count
-                            .get()
-                            .map(|n| crate::tabs::tab_count(n).text_color(color))
-                    })));
-                }
                 if let Some(id) = item.test_id {
                     option = option.test_id(&id);
                 }
@@ -374,7 +355,7 @@ impl SegmentedControl {
     }
 }
 
-fn hold_feedback(option: View, state: &Control, action: Rc<dyn Fn()>) -> View {
+pub(crate) fn hold_feedback(option: View, state: &Control, action: Rc<dyn Fn()>) -> View {
     let hold = animated_value(0.);
     let nudge = animated_value(0.);
     let release = move || {

@@ -90,3 +90,139 @@ fn icon_inner(source: &'static str, size: f32, tint: Reactive<AdaptiveColor>) ->
         .flex_none()
         .text_color(tint)
 }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ToggleMotion {
+    #[default]
+    None,
+    Pulse,
+    RejectShake,
+}
+
+pub fn rotating_chevron(
+    expanded: impl Fn() -> bool + Copy + 'static,
+    size: f32,
+    tint: impl Fn() -> Rgba + 'static,
+) -> impl IntoElement {
+    let initial = expanded();
+    let angle = animated_value(if initial { 180. } else { 0. });
+    let previous = stored(initial);
+    effect(move || {
+        let now = expanded();
+        if now == previous.replace(now) {
+            return;
+        }
+        let target = if now { 180. } else { 0. };
+        if reduce_motion() {
+            angle.set(target);
+        } else {
+            let _ = Animation::timing(
+                &angle,
+                target,
+                Timing::new(crate::tokens::motion::CHEVRON_TURN_MS, Easing::EaseOut),
+            )
+            .start();
+        }
+    });
+    view()
+        .size(px(size))
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .bind_rotate(&angle)
+        .child(icon(CHEVRON_DOWN, size, tint))
+}
+
+pub fn pop_icon(
+    glyph: impl Fn() -> &'static str + Copy + 'static,
+    active: impl Fn() -> bool + Copy + 'static,
+    size: f32,
+    tint: impl Fn() -> Rgba + Copy + 'static,
+) -> impl IntoElement {
+    let scale = animated_value(1.);
+    let previous = stored(active());
+    let pop = Animation::sequence([
+        Animation::timing(
+            &scale,
+            crate::tokens::motion::CONFIRM_POP_PEAK_SCALE,
+            Timing::new(crate::tokens::motion::CONFIRM_POP_UP_MS, Easing::EaseOut),
+        ),
+        Animation::timing(
+            &scale,
+            1.0,
+            Timing::new(crate::tokens::motion::CONFIRM_POP_SETTLE_MS, Easing::EaseInOut),
+        ),
+    ]);
+    effect(move || {
+        let now = active();
+        let was = previous.replace(now);
+        if now && !was && !reduce_motion() {
+            scale.set(crate::tokens::motion::CONFIRM_POP_START_SCALE);
+            let _ = pop.start();
+        }
+    });
+    view()
+        .size(px(size))
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .bind_scale(&scale)
+        .child(dynamic(move || icon(glyph(), size, tint)))
+}
+
+pub fn toggle_icon(
+    glyph: impl Fn() -> &'static str + Copy + 'static,
+    motion: impl Fn() -> ToggleMotion + Copy + 'static,
+    size: f32,
+    tint: impl Fn() -> Rgba + Copy + 'static,
+) -> impl IntoElement {
+    let scale = animated_value(1.);
+    let shift = animated_value(0.);
+    let previous = stored(glyph());
+    let pulse = Animation::sequence([
+        Animation::timing(
+            &scale,
+            crate::tokens::motion::TOGGLE_PULSE_PEAK_SCALE,
+            Timing::new(crate::tokens::motion::TOGGLE_PULSE_UP_MS, Easing::EaseOut),
+        ),
+        Animation::timing(
+            &scale,
+            1.0,
+            Timing::new(crate::tokens::motion::TOGGLE_PULSE_SETTLE_MS, Easing::EaseInOut),
+        ),
+    ]);
+    let step = crate::tokens::motion::REJECT_SHAKE_STEP_MS;
+    let dx = crate::tokens::motion::REJECT_SHAKE_PX;
+    let shake = Animation::sequence([
+        Animation::timing(&shift, -dx, Timing::new(step, Easing::EaseOut)),
+        Animation::timing(&shift, dx, Timing::new(step, Easing::EaseInOut)),
+        Animation::timing(&shift, -dx * 0.48, Timing::new(step, Easing::EaseInOut)),
+        Animation::timing(&shift, 0., Timing::new(step, Easing::EaseOut)),
+    ]);
+    effect(move || {
+        let now = glyph();
+        let was = previous.replace(now);
+        if now == was || reduce_motion() {
+            return;
+        }
+        match motion() {
+            ToggleMotion::None => {}
+            ToggleMotion::Pulse => {
+                scale.set(crate::tokens::motion::TOGGLE_PULSE_START_SCALE);
+                let _ = pulse.start();
+            }
+            ToggleMotion::RejectShake => {
+                shift.set(0.);
+                let _ = shake.start();
+            }
+        }
+    });
+    view()
+        .size(px(size))
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .bind_scale(&scale)
+        .bind_translate_x(&shift)
+        .child(dynamic(move || icon(glyph(), size, tint)))
+}
