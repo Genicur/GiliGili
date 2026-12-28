@@ -289,7 +289,7 @@ impl SettingsView {
                     row(
                         Card::Privacy,
                         privacy::RECORDING,
-                        "暂停后，该账号在各设备上的新观看记录都将停止保存到 B 站。",
+                        "关闭后，B 站将不再保存该账号在所有设备上的新观看记录。",
                         self.recording_control(cx).into_any_element(),
                     )
                 })

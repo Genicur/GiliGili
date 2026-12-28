@@ -1277,7 +1277,7 @@ impl Editor {
             control_row(
                 ctx,
                 None,
-                "同步观看记录到 B 站",
+                "同步本机观看记录",
                 None,
                 watch_sync_trailing,
                 move || self.focused(FocusArea::Item(Setting::WatchSync)),
@@ -1310,10 +1310,10 @@ impl Editor {
             control_row(
                 ctx,
                 None,
-                "暂停 B 站观看记录",
+                "关闭 B 站历史记录",
                 RowNote::Help(
                     "settings-cloud-history-pause",
-                    "暂停后，该账号在各设备上的新观看记录都将停止保存到 B 站。",
+                    "关闭后，B 站将不再保存该账号在所有设备上的新观看记录。",
                 ),
                 view().child(dynamic(move || {
                     let meta_size = TypeScale::for_distance(ctx.get().distance).meta;
@@ -1375,7 +1375,7 @@ impl Editor {
                             row.child(
                                 view()
                                     .role(AccessibilityRole::Switch)
-                                    .label("暂停 B 站观看记录")
+                                    .label("关闭 B 站历史记录")
                                     .accessibility_state(move || {
                                         switch_state(paused, false, !busy())
                                     })

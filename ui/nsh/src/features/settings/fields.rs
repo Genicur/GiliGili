@@ -299,7 +299,7 @@ impl Setting {
             Self::WebUpload => ("settings-webdav-upload", "上传设置"),
             Self::WebRestore => ("settings-webdav-restore", "从 WebDAV 恢复"),
             Self::Remember => ("settings-remember", "本机观看和搜索记录"),
-            Self::WatchSync => ("settings-watch-sync", "同步观看记录到 B 站"),
+            Self::WatchSync => ("settings-watch-sync", "同步本机观看记录"),
             Self::EndBehavior => ("settings-end-behavior", "播完后"),
             Self::WatchLaterAutoRemove => {
                 ("settings-watch-later-auto-remove", "稍后再看播完自动移出")

@@ -60,7 +60,7 @@ impl Hit {
             Setting::LocalHistory => "管理 清空观看记录 历史 续播进度",
             Setting::ClearSearch => "清空搜索历史 删除记录",
             Setting::Remember => "启动 开启 无痕模式 隐私 暂停 不记 本次不记 始终不记",
-            Setting::WatchSync => "历史 跨端 云端 续播 记录 暂停 B 站观看记录",
+            Setting::WatchSync => "历史 跨端 云端 续播 记录 关闭 B 站历史记录",
             Setting::WatchLaterAutoRemove => "稍后再看 待看 自动移出 播完 列表",
             Setting::More(Detail::Badges) | Setting::Badge(_) => {
                 "消息 未读 红点 标记 计数 私信 回复 @我 点赞 通知"
