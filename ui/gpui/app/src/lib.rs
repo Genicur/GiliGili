@@ -30,8 +30,8 @@ use std::{
 
 use gpui_kit::{
     AnyWindowHandle, Context, DispatchPhase, Entity, ExternalPaths, FocusHandle, ModifiersChangedEvent,
-    MouseButton, MouseDownEvent, NavigationDirection, PinchEvent, QuitMode, ScrollEvent, ScrollHandle,
-    Subscription, Task, Window, WindowVisibility,
+    MouseButton, MouseDownEvent, NavigationDirection, PinchEvent, QuitMode, ScrollHandle, Subscription,
+    Task, Window, WindowVisibility,
     base::input::{Escape as InputEscape, InputEvent, InputState},
     canvas,
     component::WindowExt,
@@ -2419,17 +2419,19 @@ impl Render for MainView {
         };
         let view = cx.weak_entity();
         let pointer_navigation = canvas(
-            |_, _, _| {},
-            move |_, (), window, _| {
+            |bounds, window, _| window.insert_hitbox(bounds, gpui_kit::HitboxBehavior::Normal),
+            move |_, hitbox, window, _| {
                 let scroll_view = view.clone();
-                window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
-                    if phase == DispatchPhase::Capture
-                        && scroll_view
-                            .update(cx, |view, cx| view.capture_history_swipe(event, window, cx))
-                            .unwrap_or(false)
-                    {
-                        cx.stop_propagation();
-                    }
+                navigation::swipe::on_page_scroll(window, hitbox.id, move |event, window, cx| {
+                    let _ = scroll_view.update(cx, |view, cx| {
+                        let Some(event) = event else {
+                            view.cancel_history_swipe(cx);
+                            return;
+                        };
+                        if view.capture_history_swipe(event, window, cx) {
+                            cx.stop_propagation();
+                        }
+                    });
                 });
                 let pinch_view = view.clone();
                 window.on_mouse_event(move |_: &PinchEvent, phase, _, cx| {
