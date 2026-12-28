@@ -1367,6 +1367,27 @@ impl Player {
         self.set_full(!self.is_fullscreen_untracked());
     }
 
+    #[cfg(test)]
+    pub(in crate::features) fn set_active_for_test(self) {
+        self.request.cancel();
+        self.resume_check.cancel();
+        let clip = self.active_clip();
+        let mut native = NativeStatus::initial(1, 0, true);
+        native.state = NativeState::Playing;
+        native.foreground = true;
+        native.first_frame = true;
+        native.duration_ms = 300_000;
+        native.width = 1920;
+        native.height = 1080;
+        self.session.set(SessionState::Active {
+            session_id: 1,
+            clip,
+            catalog: None,
+            native,
+            pending_seek: None,
+        });
+    }
+
     pub(in crate::features) fn set_full(self, yes: bool) {
         self.on_start.with(|start| start.cancel());
         self.cancel_hold();

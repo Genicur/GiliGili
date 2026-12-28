@@ -743,16 +743,7 @@ impl Details {
             );
         if let Some(count) = count {
             let tip = format!("评论 · {} 条", ui_model::format::grouped_count(count));
-            chip = chip
-                .flex_row()
-                .child(
-                    ui_nsh_widgets::tabs::tab_count(number(count)).text_color(if selected {
-                        palette.accent()
-                    } else {
-                        palette.muted()
-                    }),
-                )
-                .tooltip(kit::controls::icon_hint(tip));
+            chip = chip.tooltip(kit::controls::icon_hint(tip));
         }
         chip
     }

@@ -593,10 +593,19 @@ impl DetailView {
                 Icon::empty().path("iconoir/heart-solid.svg")
             } else {
                 Icon::new(IconName::Heart)
-            };
-            ui::player::season_chip(label, following, palette)
+            }
+            .size(px(14.));
+            ui::player::season_chip("", following, palette)
                 .w(ui::rem(120.))
-                .icon(icon)
+                .accessibility_label(label.clone())
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .child(ui::icons::confirm_pop("season-follow-heart", following, icon))
+                        .child(label),
+                )
         };
         match &season.follow.status {
             None => button(follow.to_owned(), false)

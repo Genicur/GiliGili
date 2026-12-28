@@ -537,16 +537,24 @@ impl Player {
                     }
                     self.show_menu(Menu::Comments(None));
                 })
-                .child(dynamic(move || {
-                    let on = enabled();
-                    icon(if on { DANMAKU_ON } else { DANMAKU_OFF }, 16., move || {
-                        if on {
+                .child(tokens::icons::toggle_icon(
+                    move || if enabled() { DANMAKU_ON } else { DANMAKU_OFF },
+                    move || {
+                        if enabled() {
+                            tokens::icons::ToggleMotion::Pulse
+                        } else {
+                            tokens::icons::ToggleMotion::RejectShake
+                        }
+                    },
+                    16.,
+                    move || {
+                        if enabled() {
                             tokens::PLAYER_ACCENT.rgba()
                         } else {
                             rgb(tokens::player::INK).opacity(0.65)
                         }
-                    })
-                })),
+                    },
+                )),
             Tool::Danmaku,
             Menu::Comments(None),
         );
@@ -676,9 +684,7 @@ impl Player {
                 self.menu_trigger(
                     hud_switch(
                         ctx,
-                        move || {
-                            HudAction::new(if enabled() { DANMAKU_ON } else { DANMAKU_OFF }, "弹幕")
-                        },
+                        move || HudAction::danmaku(enabled()),
                         move || self.hud_focused(Tool::Danmaku),
                         enabled,
                         move || self.hud_press(Tool::Danmaku),

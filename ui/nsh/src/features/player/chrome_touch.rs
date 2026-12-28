@@ -114,7 +114,8 @@ impl Player {
                     })
                     .on_touch(move |e: &TouchEvent| {
                         self.scrub_input(e, None, height.get_untracked())
-                    }),
+                    })
+                    .on_pinch_end(move |e: &GestureEvent| self.pinch_end_fallback(e.value)),
             )
             .child(self.buffering_message())
             .child(self.partial_ending())

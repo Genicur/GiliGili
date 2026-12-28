@@ -443,7 +443,7 @@ fn seed_screenshots(app: &app_core::Application) -> std::result::Result<(), Stri
         .collect();
     let page = Page { cards, next: None };
     use app_core::pgc_browse::{
-        AirDay, FilmCategory, IndexCategory, IndexField, IndexFilters, IndexGroup, IndexOption,
+        FilmCategory, IndexCategory, IndexField, IndexFilters, IndexGroup, IndexOption,
         IndexPageSnapshot,
     };
     use app_core::live_browse::LiveArea;
@@ -497,18 +497,6 @@ fn seed_screenshots(app: &app_core::Application) -> std::result::Result<(), Stri
             .collect();
         let page = CardPage { cards, has_next: false };
         writes.push(snapshots::featured(kind).write(store, &page));
-        if kind == BrowseKind::Anime {
-            let days = (1..=7)
-                .map(|day| AirDay {
-                    timestamp: 1640995200 + 86400 * day,
-                    date: format!("01-{:02}", day + 1),
-                    weekday: ((day + 4) % 7 + 1) as u8,
-                    today: day == 3,
-                    cards: page.cards.iter().skip(day as usize).take(5).cloned().collect(),
-                })
-                .collect();
-            writes.push(snapshots::SCHEDULE.write(store, &days));
-        }
         let category = match kind {
             BrowseKind::Anime => IndexCategory::Anime,
             BrowseKind::Film => IndexCategory::Film(FilmCategory::Movie),

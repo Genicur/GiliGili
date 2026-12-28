@@ -965,12 +965,7 @@ impl DetailView {
             .child(
                 self.shortcut_hints.icon(
                     ui_core::shortcuts::Shortcut::VideoDetails,
-                    Icon::new(if details_open {
-                        IconName::ChevronUp
-                    } else {
-                        IconName::ChevronDown
-                    })
-                    .size(px(12.)),
+                    ui::icons::rotating_chevron("sidebar-details-chevron", details_open, px(12.)),
                     12.,
                     cx,
                 ),

@@ -1,7 +1,6 @@
 use gpui_kit::{
     App, Context, Div, Pixels, Window,
-    assets::IconName,
-    component::{ActiveTheme, Icon},
+    component::ActiveTheme,
     div,
     prelude::*,
     px, relative, rgb,
@@ -291,13 +290,11 @@ pub fn details_drawer(palette: Palette) -> Div {
         .bg(palette.surface_fill())
 }
 
-pub fn details_chevron(open: bool) -> Icon {
-    Icon::new(if open {
-        IconName::ChevronUp
-    } else {
-        IconName::ChevronDown
-    })
-    .size(px(14.))
+pub fn details_chevron(
+    id: impl Into<gpui_kit::ElementId>,
+    open: bool,
+) -> crate::ui::icons::RotatingChevron {
+    crate::ui::icons::rotating_chevron(id, open, px(14.))
 }
 
 #[cfg(test)]

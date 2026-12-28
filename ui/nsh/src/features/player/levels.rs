@@ -1,99 +1,23 @@
 //! Vertical gestures, volume controls and caption policy of a video.
 use super::*;
-use crate::features::output::{self, Channel, Levels};
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum DragDirection {
-    Up,
-    Down,
-}
+use crate::features::output::{self, Channel, LevelDrag, Levels, level_zone};
 
 #[derive(Clone, Copy)]
-pub(super) struct Drag {
-    channel: Channel,
-    initial: u16,
-    previous_light: Option<u8>,
-    height: f32,
-    started: bool,
-    anchor_dy: f32,
-    anchor_level: f32,
-    last_dy: f32,
-    dir: Option<DragDirection>,
-    current: u16,
-    at_bound: bool,
-}
+pub(super) struct Drag(LevelDrag);
 
 impl Drag {
     fn new(channel: Channel, initial: u16, previous_light: Option<u8>, height: f32) -> Self {
-        Self {
-            channel,
-            initial,
-            previous_light,
-            height,
-            started: false,
-            anchor_dy: 0.,
-            anchor_level: f32::from(initial),
-            last_dy: 0.,
-            dir: None,
-            current: initial,
-            at_bound: false,
-        }
-    }
-
-    fn floor(self) -> f32 {
-        if self.channel == Channel::Brightness {
-            5.
-        } else {
-            0.
-        }
+        Self(LevelDrag::new(channel, initial, previous_light, height))
     }
 
     fn step(&mut self, dy: f32) -> (u16, bool) {
-        if !self.started {
-            if dy.abs() <= 14. {
-                return (self.initial, false);
-            }
-            self.started = true;
-            self.anchor_dy = 14. * dy.signum();
-            self.anchor_level = f32::from(self.initial);
-            self.last_dy = dy;
-            self.dir = Some(if dy < 0. {
-                DragDirection::Up
-            } else {
-                DragDirection::Down
-            });
-        } else {
-            let next_dir = if dy < self.last_dy {
-                Some(DragDirection::Up)
-            } else if dy > self.last_dy {
-                Some(DragDirection::Down)
-            } else {
-                None
-            };
-            if let Some(d) = next_dir
-                && self.dir != Some(d)
-            {
-                self.anchor_dy = self.last_dy;
-                self.anchor_level = f32::from(self.current);
-                self.dir = Some(d);
-            }
-            self.last_dy = dy;
-        }
-        let span = (self.height * 0.68).clamp(135., 260.);
-        let floor = self.floor();
-        let raw = self.anchor_level - 100. * (dy - self.anchor_dy) / span;
-        let clamped = raw.round().clamp(floor, 100.) as u16;
-        let at_bound = (clamped == floor as u16 && raw <= floor) || (clamped == 100 && raw >= 100.);
-        let hit_edge = at_bound && !self.at_bound;
-        self.at_bound = at_bound;
-        self.current = clamped;
-        (clamped, hit_edge)
+        self.0.step(dy)
     }
 
     pub fn cancel(self, player: Player) {
-        match self.channel {
-            Channel::Volume => player.set_level(self.initial),
-            Channel::Brightness => player.levels.light.set(self.previous_light),
+        match self.0.channel() {
+            Channel::Volume => player.set_level(self.0.initial()),
+            Channel::Brightness => player.levels.light.set(self.0.previous_light()),
         }
         player.levels.clear();
     }
@@ -101,7 +25,7 @@ impl Drag {
     pub fn update(&mut self, player: Player, dy: f32) {
         let levels = player.levels;
         let (next, hit_edge) = self.step(dy);
-        if !levels.dragging(self.channel) {
+        if !levels.dragging(self.0.channel()) {
             player.shell.keys.set(false);
             player.tool.set(None);
             player.clear_hint.cancel();
@@ -110,31 +34,21 @@ impl Drag {
         if hit_edge {
             crate::kit::trigger_haptic(player.shell.policy_untracked(), Haptic::Selection);
         }
-        match self.channel {
+        match self.0.channel() {
             Channel::Volume => player.set_level(next),
             Channel::Brightness => {
-                levels.light.set(if next == self.initial {
-                    self.previous_light
+                levels.light.set(if next == self.0.initial() {
+                    self.0.previous_light()
                 } else {
                     Some(next as u8)
                 });
             }
         }
-        if self.channel == Channel::Brightness && levels.light.get_untracked().is_none() {
+        if self.0.channel() == Channel::Brightness && levels.light.get_untracked().is_none() {
             levels.clear();
         } else {
-            levels.preview(self.channel);
+            levels.preview(self.0.channel());
         }
-    }
-}
-
-fn level_zone(fraction: f32) -> Option<Channel> {
-    if fraction > 2. / 3. {
-        Some(Channel::Volume)
-    } else if fraction < 1. / 3. {
-        Some(Channel::Brightness)
-    } else {
-        None
     }
 }
 

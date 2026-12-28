@@ -3684,7 +3684,11 @@ impl DetailView {
                     (!holding && (cover.is_some() || self.history_poster.is_some()))
                         .then(|| self.player_poster(cover, fullscreen)),
                 )
-                .child(player::Waiting::from_label(Some(self.loading_label("加载中"))))
+                .child(if self.media.recovery.deadline().is_some() {
+                    player::Waiting::from_label(Some("正在重新连接…"))
+                } else {
+                    player::Waiting::loading()
+                })
                 .into_any_element(),
             PlaybackSession::Active { active, .. }
                 if active.status.phase == Phase::Ended

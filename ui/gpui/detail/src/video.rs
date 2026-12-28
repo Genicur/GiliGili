@@ -355,7 +355,7 @@ impl DetailView {
             .aria_expanded(details_open)
             .child(self.shortcut_hints.icon(
                 Shortcut::VideoDetails,
-                details_chevron(details_open),
+                details_chevron("video-details-chevron", details_open),
                 14.,
                 cx,
             ))
@@ -732,7 +732,7 @@ impl DetailView {
                 } else {
                     format!("展开其余 {hidden} 个标签")
                 })
-                .child(details_chevron(expanded))
+                .child(details_chevron("video-tags-chevron", expanded))
                 .on_click(move |_, _, cx| {
                     let _ = view.update(cx, |view, cx| {
                         view.tools.tags_expanded = !expanded;

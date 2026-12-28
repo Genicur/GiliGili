@@ -233,6 +233,9 @@ fn render_fixture(shell: Shell, with_owner: bool) -> View {
             d.player.set_full(full);
         }
     });
+    on_host_event("test.active", move |_| {
+        d.player.set_active_for_test();
+    });
     d.render()
 }
 
@@ -257,7 +260,7 @@ where
     let private = tempfile::tempdir().map_err(|e| e.to_string())?;
     let dir = private.path();
     let root = windowed_root::<F>().capabilities_json(
-        r#"{"clipboard":true,"picker":true,"host":["giligili.environment","giligili.getEnvironment","giligili.key","giligili.keyUp","giligili.shortcut","giligili.codecs","giligili.fullscreen","giligili.rotate","giligili.canRotate","giligili.secure","test.status","test.danmaku","test.danmaku_liked","test.notes","test.full"]}"#,
+        r#"{"clipboard":true,"picker":true,"host":["giligili.environment","giligili.getEnvironment","giligili.key","giligili.keyUp","giligili.shortcut","giligili.codecs","giligili.fullscreen","giligili.rotate","giligili.canRotate","giligili.secure","test.status","test.danmaku","test.danmaku_liked","test.notes","test.full","test.active"]}"#,
     );
     let mut cfg = EngineConfig::new(root);
     cfg.environment.os = Os::Android;
@@ -408,7 +411,7 @@ fn tablet_comment_sort_shares_the_active_pane_header() -> Result<(), String> {
     assert!(ui.screen().id("id:detail-split").is_err());
     assert!(ui.screen().id("id:comment-refresh").is_err());
     ui.send_host_event("test.status", json!("comment-total"))?;
-    ui.wait_for("id:detail-tab-1 >> text:504")?;
+    assert!(!ui.shows("504"));
     ui.press("id:comment-sort-new")?;
     assert!(
         ui.screen()
@@ -482,7 +485,7 @@ fn phone_comment_tabs_and_sort_fit_one_row() -> Result<(), String> {
     let (_dir, mut ui) = start_fixture::<PhoneWithOwner>(320., 680., 320)?;
     ui.wait_for("id:detail-tab-1")?;
     assert!(ui.shows("简介") && ui.shows("评论"));
-    assert!(ui.screen().matches("id:detail-tab-1 >> text:45")?);
+    assert!(!ui.shows("45"));
     assert!(ui.screen().id("id:comment-sort-hot").is_err());
     ui.press("id:detail-tab-1")?;
     ui.wait_for("id:comment-sort-hot")?;
@@ -490,13 +493,13 @@ fn phone_comment_tabs_and_sort_fit_one_row() -> Result<(), String> {
     check_inline_sort(&ui, "id:detail-tab-1")?;
     assert!(ui.screen().id("id:comment-refresh").is_err());
     ui.send_host_event("test.status", json!("many-comments"))?;
-    ui.wait_for("id:detail-tab-1 >> text:1234.6万")?;
+    assert!(!ui.shows("1234.6万"));
     check_inline_sort(&ui, "id:detail-tab-1")?;
     ui.set_viewport(Size::new(px(224.), px(680.)))?;
     assert!(!ui.shows("1234.6万"));
     check_inline_sort(&ui, "id:detail-tab-1")?;
     ui.set_viewport(Size::new(px(390.), px(844.)))?;
-    ui.wait_for("id:detail-tab-1 >> text:1234.6万")?;
+    assert!(!ui.shows("1234.6万"));
     ui.send_host_event("test.status", json!("unknown-comments"))?;
     assert!(!ui.shows("1234.6万"));
     ui.press("id:detail-tab-0")?;
@@ -1777,6 +1780,88 @@ fn bottom_fullscreen_button_fits_and_restores_inline_playback() -> Result<(), St
             ui.screen().layout("id:player-stage")?.unwrap().bounds,
             stage
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn player_stage_pinch_controls_fullscreen_and_crop_on_phone_and_tablet() -> Result<(), String> {
+    use media_core::playback::PictureFit;
+    use nsh_core::geometry::point;
+    use nsh_testing::{TouchAction, TouchPointer};
+
+    fn picture_fit(ui: &Headless) -> Result<u64, String> {
+        ui.screen()
+            .native_component("id:native-player")?
+            .and_then(|player| player.props.get("pictureFit")?.as_u64())
+            .ok_or_else(|| "missing pictureFit".to_owned())
+    }
+
+    fn pinch(ui: &mut Headless, spread: bool) -> Result<(), String> {
+        let stage = "id:player-stage";
+        let bounds = ui
+            .screen()
+            .layout(stage)?
+            .ok_or("missing player-stage")?
+            .bounds;
+        let cx = bounds.size.width.0 * 0.5;
+        let cy = bounds.size.height.0 * 0.5;
+        let (start, end) = if spread { (40., 120.) } else { (120., 40.) };
+        ui.touch(&[
+            TouchPointer::new(
+                1,
+                vec![
+                    TouchAction::Down {
+                        target: stage.into(),
+                        position: Some(point(px(cx - start), px(cy))),
+                    },
+                    TouchAction::Move {
+                        position: point(px(cx - end), px(cy)),
+                    },
+                    TouchAction::Up,
+                ],
+            ),
+            TouchPointer::new(
+                2,
+                vec![
+                    TouchAction::Down {
+                        target: stage.into(),
+                        position: Some(point(px(cx + start), px(cy))),
+                    },
+                    TouchAction::Move {
+                        position: point(px(cx + end), px(cy)),
+                    },
+                    TouchAction::Up,
+                ],
+            ),
+        ])
+    }
+
+    let auto_fit = crate::features::output::fit_index(PictureFit::Auto) as u64;
+    let crop_fit = crate::features::output::fit_index(PictureFit::Crop) as u64;
+
+    for (w, h, device) in [(390., 844., 390), (1280., 800., 800)] {
+        let (_dir, mut ui) = start_fixture::<PhoneWithOwner>(w, h, device)?;
+        ui.wait_for("id:player-stage")?;
+        ui.send_host_event("test.active", json!(true))?;
+        assert!(ui.screen().id("id:player-exit-fullscreen").is_err());
+        assert_eq!(picture_fit(&ui)?, auto_fit);
+
+        pinch(&mut ui, true)?;
+        ui.wait_for("id:player-exit-fullscreen")?;
+        assert_eq!(picture_fit(&ui)?, auto_fit);
+
+        pinch(&mut ui, true)?;
+        assert_eq!(picture_fit(&ui)?, crop_fit);
+        assert!(ui.screen().id("id:player-exit-fullscreen").is_ok());
+
+        pinch(&mut ui, false)?;
+        assert_eq!(picture_fit(&ui)?, auto_fit);
+        assert!(ui.screen().id("id:player-exit-fullscreen").is_ok());
+
+        pinch(&mut ui, false)?;
+        assert!(ui.screen().id("id:player-exit-fullscreen").is_err());
+        assert_eq!(picture_fit(&ui)?, auto_fit);
     }
     Ok(())
 }

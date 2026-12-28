@@ -437,8 +437,16 @@ pub fn reaction(
     let scale = animated_value(1.);
     let prev = stored(untracked(selected));
     let pop = Animation::sequence([
-        Animation::timing(&scale, 1.16, Timing::new(65., Easing::EaseOut)),
-        Animation::timing(&scale, 1.0, Timing::new(85., Easing::EaseInOut)),
+        Animation::timing(
+            &scale,
+            tokens::motion::CONFIRM_POP_PEAK_SCALE,
+            Timing::new(tokens::motion::CONFIRM_POP_UP_MS, Easing::EaseOut),
+        ),
+        Animation::timing(
+            &scale,
+            1.0,
+            Timing::new(tokens::motion::CONFIRM_POP_SETTLE_MS, Easing::EaseInOut),
+        ),
     ]);
     let pop_run = pop.clone();
     effect(move || {
@@ -783,16 +791,39 @@ pub fn tags(names: Vec<String>, s: f32, open: impl Fn(usize) + Copy + 'static) -
         )
 }
 
-pub fn identifier(value: String, font: f32, can_copy: bool, copied: bool) -> View {
-    let tone = if copied {
-        tokens::ACCENT
-    } else {
-        tokens::MUTED
+pub fn identifier(
+    value: String,
+    font: f32,
+    can_copy: bool,
+    copied: impl Fn() -> bool + Copy + 'static,
+) -> View {
+    let tone = move || {
+        if copied() {
+            tokens::ACCENT.rgba()
+        } else {
+            tokens::MUTED.rgba()
+        }
     };
     view()
         .flex_row()
         .gap(px(4.))
         .items_center()
-        .child(label(value, font, tone))
-        .child((can_copy && !copied).then(|| icon(COPY, font, move || tone.rgba())))
+        .child(
+            text(move || -> SharedString {
+                if copied() {
+                    "已复制".into()
+                } else {
+                    value.clone().into()
+                }
+            })
+            .text_size(px(font))
+            .text_color(tone)
+            .number_of_lines(1),
+        )
+        .children(can_copy.then(|| {
+            dynamic(move || {
+                let glyph = if copied() { DONE } else { COPY };
+                icon(glyph, font, tone)
+            })
+        }))
 }

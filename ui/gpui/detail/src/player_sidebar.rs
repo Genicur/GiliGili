@@ -4,7 +4,10 @@ use gpui_kit::{
     assets::IconName,
     base::motion::{transition, Transition},
     black,
-    component::{Selectable, button::Button},
+    component::{
+        Selectable, Sizable,
+        button::{Button, ButtonVariants},
+    },
     div, point,
     prelude::*,
     px, rgb,
@@ -892,16 +895,19 @@ impl DetailView {
                     |header| header.child(self.sidebar_tabs_row(true, pane, count, cx)),
                 )
                 .child(
-                    ui::page::icon_button(
-                        "lower-toggle",
-                        if collapsed {
-                            IconName::ChevronUp
-                        } else {
-                            IconName::ChevronDown
-                        },
-                        label,
-                    )
-                    .on_click(cx.listener(toggle)),
+                    Button::new("lower-toggle")
+                        .ghost()
+                        .small()
+                        .w(ui::rem(28.))
+                        .px_0()
+                        .accessibility_label(label)
+                        .tooltip(label)
+                        .child(ui::icons::rotating_chevron(
+                            "lower-toggle-chevron",
+                            collapsed,
+                            px(16.),
+                        ))
+                        .on_click(cx.listener(toggle)),
                 )
                 .child(ui::page::icon_button("lower-close", IconName::X, "关闭下区").on_click(
                     cx.listener(|view, _, window, cx| {

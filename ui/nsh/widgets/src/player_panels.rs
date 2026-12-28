@@ -308,43 +308,37 @@ pub fn buffering_label(buffering: bool) -> &'static str {
     if buffering { "缓冲中" } else { "加载中" }
 }
 
+pub fn waiting_spinner(tv: bool, label: impl IntoReactive<SharedString>) -> View {
+    let spinner_size = if tv { 26. } else { 22. };
+    let padding = if tv { 14. } else { 11. };
+    view()
+        .test_id("player-wait-pill")
+        .label(label)
+        .pointer_events(PointerEvents::None)
+        .items_center()
+        .justify_center()
+        .p(px(padding))
+        .rounded(px(tokens::radius::PILL))
+        .bg(rgb(tokens::player::SCRIM).opacity(0.68))
+        .border_1()
+        .border_color(rgb(0xffffff).opacity(0.12))
+        .child(crate::controls::loading_spinner(spinner_size, || {
+            rgb(0xffffff)
+        }))
+}
+
 pub fn buffering_message(
     buffering: Memo<bool>,
     _audio: impl Fn() -> bool + 'static,
     tv: bool,
 ) -> View {
-    let spinner_size = if tv { 18. } else { 15. };
     view()
         .absolute()
         .inset_0()
         .items_center()
         .justify_center()
         .pointer_events(PointerEvents::None)
-        .child(
-            view()
-                .test_id("player-wait-pill")
-                .flex_row()
-                .items_center()
-                .gap(px(if tv { 10. } else { 8. }))
-                .px(px(if tv { 16. } else { 12. }))
-                .py(px(if tv { 10. } else { 8. }))
-                .rounded(px(tokens::radius::MD))
-                .bg(rgb(tokens::player::SCRIM).opacity(0.72))
-                .border_1()
-                .border_color(rgb(0xffffff).opacity(0.12))
-                .child(crate::controls::loading_spinner(spinner_size, || {
-                    rgb(0xffffff)
-                }))
-                .child(
-                    text(move || buffering_label(buffering.get()))
-                        .text_size(px(if tv {
-                            tokens::TypeScale::TEN_FOOT.label
-                        } else {
-                            13.5
-                        }))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(0xffffff))
-                        .number_of_lines(1),
-                ),
-        )
+        .child(waiting_spinner(tv, move || {
+            buffering_label(buffering.get())
+        }))
 }

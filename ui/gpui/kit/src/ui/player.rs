@@ -153,12 +153,41 @@ pub mod vod {
         hint: Option<SharedString>,
         cx: &App,
     ) -> Button {
-        control(id, CONTROL_SIZE, cx)
+        let id = id.into();
+        control(id.clone(), CONTROL_SIZE, cx)
             .w(rem(CONTROL_SIZE))
             .px_0()
             .map(|button| match hint {
                 Some(key) => button.child(crate::ui::keycaps::hint_cap(key, 1., cx)),
-                None => button.child(control_glyph(icon)),
+                None => {
+                    let glyph = control_glyph(icon);
+                    match icon {
+                        "play" | "pause" => button.child(crate::ui::icons::pulse_on_change(
+                            id.clone(),
+                            u64::from(icon == "pause"),
+                            glyph,
+                        )),
+                        "danmaku-on" | "danmaku-off" => button.child(crate::ui::icons::toggle_motion(
+                            id.clone(),
+                            icon == "danmaku-off",
+                            true,
+                            glyph,
+                        )),
+                        "sound-high" | "sound-off" => button.child(crate::ui::icons::toggle_motion(
+                            id.clone(),
+                            icon == "sound-off",
+                            true,
+                            glyph,
+                        )),
+                        "lock" | "unlock" => button.child(crate::ui::icons::toggle_motion(
+                            id.clone(),
+                            icon == "lock",
+                            true,
+                            glyph,
+                        )),
+                        _ => button.child(glyph),
+                    }
+                }
             })
             .accessibility_label(label)
     }
@@ -858,16 +887,26 @@ impl Hint {
 const WAIT_DELAY: Duration = Duration::from_millis(200);
 const WAIT_SPINNER_PERIOD: Duration = Duration::from_millis(900);
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum WaitKind {
+    Spinner,
+    Labeled(SharedString),
+}
+
 #[derive(IntoElement)]
-pub struct Waiting(Option<SharedString>);
+pub struct Waiting(Option<WaitKind>);
 
 impl Waiting {
+    pub fn none() -> Self {
+        Self(None)
+    }
+
     pub fn loading() -> Self {
-        Self::from_label(Some("加载中"))
+        Self(Some(WaitKind::Spinner))
     }
 
     pub fn from_label(label: Option<&'static str>) -> Self {
-        Self(label.map(SharedString::from))
+        Self(label.map(|label| WaitKind::Labeled(SharedString::from(label))))
     }
 
     pub fn video(
@@ -878,10 +917,10 @@ impl Waiting {
         match phase {
             Phase::Ended | Phase::Failed(_) => Self(None),
             _ if waiting_for_first_paint => match quality_switch {
-                Some(quality) => Self(Some(format!("切换 {quality}").into())),
+                Some(quality) => Self(Some(WaitKind::Labeled(format!("切换 {quality}").into()))),
                 None => Self::loading(),
             },
-            Phase::Buffering => Self::from_label(Some("缓冲中")),
+            Phase::Buffering => Self::loading(),
             _ => Self(None),
         }
     }
@@ -923,51 +962,65 @@ impl gpui_kit::RenderOnce for Waiting {
             .when(scrim.should_render(), |waiting| {
                 waiting.bg(black().opacity(0.25 * scrim.progress))
             })
-            .children(visible.map(|(label, elapsed)| {
+            .children(visible.map(|(kind, elapsed)| {
                 let angle = if !window.is_window_active() || !window.is_visible() || cx.reduce_motion() {
                     -TAU / 4.
                 } else {
                     window.request_animation_frame();
                     TAU * (elapsed.as_secs_f32() / WAIT_SPINNER_PERIOD.as_secs_f32()).fract() - TAU / 4.
                 };
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_3()
-                    .py_2()
-                    .rounded(px(6.))
-                    .border_1()
-                    .border_color(white().opacity(0.12))
-                    .bg(rgba(color::OVERLAY))
-                    .text_color(white())
-                    .child(
-                        canvas(
-                            |_, _, _| (),
-                            move |bounds, _, window, _| {
-                                let center = bounds.center();
-                                let radius = px(5.75);
-                                let at = |angle: f32| {
-                                    center + point(radius * angle.cos(), radius * angle.sin())
-                                };
-                                let mut arc = PathBuilder::stroke(px(1.5));
-                                arc.move_to(at(angle));
-                                arc.arc_to(
-                                    point(radius, radius),
-                                    px(0.),
-                                    true,
-                                    true,
-                                    at(angle + 0.75 * TAU),
-                                );
-                                if let Ok(arc) = arc.build() {
-                                    window.paint_path(arc, white());
-                                }
-                            },
-                        )
-                        .size(px(14.))
-                        .flex_none(),
-                    )
-                    .child(label)
+                let (box_size, radius, stroke) = match &kind {
+                    WaitKind::Spinner => (20., px(8.25), px(1.8)),
+                    WaitKind::Labeled(_) => (14., px(5.75), px(1.5)),
+                };
+                let spinner = canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, _| {
+                        let center = bounds.center();
+                        let at = |angle: f32| {
+                            center + point(radius * angle.cos(), radius * angle.sin())
+                        };
+                        let mut arc = PathBuilder::stroke(stroke);
+                        arc.move_to(at(angle));
+                        arc.arc_to(
+                            point(radius, radius),
+                            px(0.),
+                            true,
+                            true,
+                            at(angle + 0.75 * TAU),
+                        );
+                        if let Ok(arc) = arc.build() {
+                            window.paint_path(arc, white());
+                        }
+                    },
+                )
+                .size(px(box_size))
+                .flex_none();
+                match kind {
+                    WaitKind::Spinner => div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .p(px(10.))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(white().opacity(0.12))
+                        .bg(rgba(color::OVERLAY))
+                        .child(spinner),
+                    WaitKind::Labeled(label) => div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .px_3()
+                        .py_2()
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(white().opacity(0.12))
+                        .bg(rgba(color::OVERLAY))
+                        .text_color(white())
+                        .child(spinner)
+                        .child(label),
+                }
             }))
     }
 }
@@ -1137,9 +1190,9 @@ mod tests {
     }
 
     #[test]
-    fn start_and_rebuffering_use_distinct_labels() {
-        assert_eq!(Waiting::video(&Phase::Buffering, true, None).0.as_deref(), Some("加载中"));
-        assert_eq!(Waiting::video(&Phase::Buffering, false, None).0.as_deref(), Some("缓冲中"));
+    fn start_and_rebuffering_use_spinner_without_copy() {
+        assert_eq!(Waiting::video(&Phase::Buffering, true, None).0, Some(WaitKind::Spinner));
+        assert_eq!(Waiting::video(&Phase::Buffering, false, None).0, Some(WaitKind::Spinner));
         assert!(Waiting::video(&Phase::Playing, false, None).0.is_none());
     }
 
@@ -1147,12 +1200,12 @@ mod tests {
     fn a_quality_switch_uses_its_target_until_the_first_frame() {
         let target = SharedString::from("4K");
         assert_eq!(
-            Waiting::video(&Phase::Buffering, true, Some(&target)).0.as_deref(),
-            Some("切换 4K")
+            Waiting::video(&Phase::Buffering, true, Some(&target)).0,
+            Some(WaitKind::Labeled(SharedString::from("切换 4K")))
         );
         assert_eq!(
-            Waiting::video(&Phase::Buffering, false, Some(&target)).0.as_deref(),
-            Some("缓冲中")
+            Waiting::video(&Phase::Buffering, false, Some(&target)).0,
+            Some(WaitKind::Spinner)
         );
         assert!(Waiting::video(&Phase::Ended, true, Some(&target)).0.is_none());
     }

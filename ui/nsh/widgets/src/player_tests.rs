@@ -217,7 +217,7 @@ fn BufferingPillFixture() -> impl IntoElement {
 }
 
 #[test]
-fn buffering_pill_shows_spinner_concise_copy_and_unmounts_cleanly() -> Result {
+fn buffering_pill_shows_spinner_without_copy_and_unmounts_cleanly() -> Result {
     assert_eq!(buffering_label(false), "加载中");
     assert_eq!(buffering_label(true), "缓冲中");
 
@@ -234,11 +234,13 @@ fn buffering_pill_shows_spinner_concise_copy_and_unmounts_cleanly() -> Result {
     });
     core.mount_root(&Root::of::<BufferingPillFixture>());
     let batch = core.commit().ok_or("missing wait pill")?;
-    assert!(contains(&batch, "加载中"));
+    assert!(!contains(&batch, "加载中"));
     assert!(!contains(&batch, "正在加载视频…"));
     assert!(batch.items.iter().any(|item| matches!(
         item,
-        MountItem::ViewProps { props, .. } if props.test_id.as_deref() == Some("player-wait-pill")
+        MountItem::ViewProps { props, .. }
+            if props.test_id.as_deref() == Some("player-wait-pill")
+                && props.accessibility.label.as_deref() == Some("加载中")
     )));
     assert!(batch.items.iter().any(|item| matches!(
         item,
@@ -253,7 +255,11 @@ fn buffering_pill_shows_spinner_concise_copy_and_unmounts_cleanly() -> Result {
     )));
 
     let updated = press(&mut core, &batch, "to-buffering")?;
-    assert!(contains(&updated, "缓冲中"));
+    assert!(!contains(&updated, "缓冲中"));
+    assert!(updated.items.iter().any(|item| matches!(
+        item,
+        MountItem::AccessibilityLabel { label, .. } if label.as_deref() == Some("缓冲中")
+    )));
 
     let hidden = press(&mut core, &batch, "hide")?;
     assert!(

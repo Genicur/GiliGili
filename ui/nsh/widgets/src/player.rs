@@ -172,6 +172,7 @@ pub fn hud_icon_button(
 pub struct HudAction {
     glyph: &'static str,
     name: SharedString,
+    motion: icons::ToggleMotion,
 }
 
 impl HudAction {
@@ -179,22 +180,36 @@ impl HudAction {
         Self {
             glyph,
             name: name.into(),
+            motion: icons::ToggleMotion::None,
         }
+    }
+
+    pub fn with_motion(mut self, motion: icons::ToggleMotion) -> Self {
+        self.motion = motion;
+        self
     }
 
     pub fn playback(playing: bool) -> Self {
         if playing {
-            Self::new(icons::PAUSE, "暂停")
+            Self::new(icons::PAUSE, "暂停").with_motion(icons::ToggleMotion::Pulse)
         } else {
-            Self::new(icons::PLAY_SOLID, "播放")
+            Self::new(icons::PLAY_SOLID, "播放").with_motion(icons::ToggleMotion::Pulse)
         }
     }
 
     pub fn audio(muted: bool) -> Self {
         if muted {
-            Self::new(icons::MUTE, "取消静音")
+            Self::new(icons::MUTE, "取消静音").with_motion(icons::ToggleMotion::RejectShake)
         } else {
-            Self::new(icons::SOUND, "静音")
+            Self::new(icons::SOUND, "静音").with_motion(icons::ToggleMotion::Pulse)
+        }
+    }
+
+    pub fn danmaku(enabled: bool) -> Self {
+        if enabled {
+            Self::new(icons::DANMAKU_ON, "弹幕").with_motion(icons::ToggleMotion::Pulse)
+        } else {
+            Self::new(icons::DANMAKU_OFF, "弹幕").with_motion(icons::ToggleMotion::RejectShake)
         }
     }
 }
@@ -223,14 +238,19 @@ pub fn hud_action(
                         tokens::transparent()
                     }
                 })
-                .child(icon(action().glyph, size, move || {
-                    (if active() {
-                        tokens::PLAYER_ACCENT
-                    } else {
-                        tokens::Tone::Fixed(INK)
-                    })
-                    .rgba()
-                }))
+                .child(icons::toggle_icon(
+                    move || action().glyph,
+                    move || action().motion,
+                    size,
+                    move || {
+                        (if active() {
+                            tokens::PLAYER_ACCENT
+                        } else {
+                            tokens::Tone::Fixed(INK)
+                        })
+                        .rgba()
+                    },
+                ))
         }))
 }
 

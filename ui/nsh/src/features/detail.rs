@@ -125,6 +125,8 @@ struct Details {
     online_viewers: Signal<Option<String>>,
     get_online: Task,
     course_comments_opened: Signal<bool>,
+    bvid_copied: Signal<bool>,
+    bvid_copy: Task,
     discussion: Discussion,
     workspace: Workspace,
     links: rich::Links,
@@ -1004,6 +1006,8 @@ impl Details {
             online_viewers: signal(None),
             get_online: Task::new(),
             course_comments_opened: signal(false),
+            bvid_copied: signal(false),
+            bvid_copy: Task::new(),
             workspace,
             discussion,
             links,
@@ -2366,7 +2370,10 @@ impl Details {
                             && tab == Tab::Comments
                             && let Some(total) = self.discussion.total.get()
                         {
-                            item = item.with_badge(number(total));
+                            item = item.with_tooltip(format!(
+                                "评论 · {} 条",
+                                ui_model::format::grouped_count(total)
+                            ));
                         }
                         item.with_test_id(if self.lower {
                             format!("detail-bottom-tab-{i}")
@@ -3385,14 +3392,41 @@ impl Details {
     }
 
     fn bvid(self, value: String, font: f32) -> View {
-        widgets::identifier(value.clone(), font, self.shell.clipboard, false).when(
-            self.shell.clipboard,
-            |row| {
-                row.role(AccessibilityRole::Button)
-                    .label("复制 BV 号")
-                    .on_press(move || self.player.copy_text(value.clone(), false, "BV 号已复制"))
-            },
-        )
+        widgets::identifier(value.clone(), font, self.shell.clipboard, move || {
+            self.bvid_copied.get()
+        })
+        .when(self.shell.clipboard, |row| {
+            row.role(AccessibilityRole::Button)
+                .label(move || {
+                    if self.bvid_copied.get() {
+                        "已复制 BV 号"
+                    } else {
+                        "复制 BV 号"
+                    }
+                })
+                .on_press(move || {
+                    let answer = set_clipboard_text(value.clone());
+                    self.bvid_copy.start(async move {
+                        match answer.await {
+                            ClipboardWrite::Written => {
+                                self.bvid_copied.set(true);
+                                self.player.message("BV 号已复制");
+                                timer(std::time::Duration::from_millis(1200)).await;
+                                self.bvid_copied.set(false);
+                            }
+                            ClipboardWrite::Requested => {
+                                self.bvid_copied.set(true);
+                                self.player.message("已请求复制");
+                                timer(std::time::Duration::from_millis(1200)).await;
+                                self.bvid_copied.set(false);
+                            }
+                            ClipboardWrite::Failed => {
+                                self.player.message("复制失败");
+                            }
+                        }
+                    });
+                })
+        })
     }
 
     fn about_detail(self) -> impl IntoElement {

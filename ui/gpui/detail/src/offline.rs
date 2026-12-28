@@ -782,7 +782,7 @@ impl DetailView {
         ui::chip(id, label, open, palette)
             .aria_expanded(open)
             .track_focus(info.trigger(panel))
-            .child(details_chevron(open))
+            .child(details_chevron("offline-details-chevron", open))
             .on_click(cx.listener(move |view, _, window, cx| {
                 if let Some(info) = view.mode.local_info_mut() {
                     info.panel = (info.panel != Some(panel)).then_some(panel);

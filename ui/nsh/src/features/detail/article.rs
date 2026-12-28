@@ -310,10 +310,20 @@ impl Reader {
             this.comments.set(true);
             this.discussion.show();
         }
-        links.bind(move |action| {
-            if let mobile_client::rich::Action::Open(target) = action {
-                this.follow(target)
+        links.bind(move |action| match action {
+            mobile_client::rich::Action::Open(target) => this.follow(target),
+            mobile_client::rich::Action::Search(term) => {
+                this.nav
+                    .search_article(this.location(), term, this.grid_link);
             }
+            mobile_client::rich::Action::Web(url) => {
+                if !this.shell.tv {
+                    spawn(async move {
+                        let _ = open_url(url).await;
+                    });
+                }
+            }
+            mobile_client::rich::Action::Jump(_) => {}
         });
         on_back_press(move || {
             this.key("back");

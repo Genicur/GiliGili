@@ -485,6 +485,24 @@ impl Navigation {
         self.follow_target(target, grid_link);
     }
 
+    pub(super) fn search_article(
+        self,
+        location: article::Location,
+        term: String,
+        grid_link: GridLink,
+    ) {
+        let mut path = self.path.replace(ReturnPath::default());
+        path.push(Previous::Article(location));
+        self.set_route(DetailRoute::Closed);
+        grid_link.get()(
+            catalog::Browse::Search(mobile_client::search::Query {
+                term,
+                ..Default::default()
+            }),
+            path,
+        );
+    }
+
     fn follow_target(self, target: Target, grid_link: GridLink) {
         if let Some(route) = target.grid() {
             let path = self.path.replace(ReturnPath::default());
@@ -662,6 +680,16 @@ impl Details {
                     .path
                     .with(|path| path.push(Previous::Video(Box::new(previous))));
                 self.nav.follow_target(target, self.grid_link);
+            }
+            mobile_client::rich::Action::Search(term) => {
+                self.search_tag(term);
+            }
+            mobile_client::rich::Action::Web(url) => {
+                if !self.shell.tv {
+                    spawn(async move {
+                        let _ = open_url(url).await;
+                    });
+                }
             }
         }
     }

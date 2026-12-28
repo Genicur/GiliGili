@@ -7,6 +7,7 @@ use mobile_client::timeline::{Timeline, decode_sheet};
 use mobile_client::watched::{self, Tracker as WatchedTracker};
 use nsh_core::{ResizeMode, element::ImageSrc};
 
+use crate::features::output::{self, PinchGesture, in_edge_guard};
 use super::*;
 
 #[derive(Clone, Copy)]
@@ -83,6 +84,7 @@ pub(super) struct Guide {
     clear: Task,
     discard: Task,
     gesture: Stored<ActiveGesture>,
+    pinch_by_touch: Stored<bool>,
     scrub_chapter: Stored<Option<usize>>,
 }
 
@@ -104,6 +106,7 @@ impl Guide {
             gesture: stored(ActiveGesture::Idle {
                 suppress_click: false,
             }),
+            pinch_by_touch: stored(false),
             scrub_chapter: stored(None),
         }
     }
@@ -122,6 +125,7 @@ impl Guide {
         self.gesture.replace(ActiveGesture::Idle {
             suppress_click: false,
         });
+        self.pinch_by_touch.replace(false);
         self.scrub_chapter.replace(None);
         self.drop_sheet();
     }
@@ -145,6 +149,7 @@ impl Guide {
                 });
                 true
             }
+            ActiveGesture::Pinch(_) | ActiveGesture::PinchCooldown => true,
             ActiveGesture::Idle {
                 suppress_click: false,
             }
@@ -387,7 +392,9 @@ impl Player {
             ActiveGesture::Bar { .. }
             | ActiveGesture::Pending { .. }
             | ActiveGesture::Relative { .. }
-            | ActiveGesture::Vertical { .. } => false,
+            | ActiveGesture::Vertical { .. }
+            | ActiveGesture::Pinch(_)
+            | ActiveGesture::PinchCooldown => false,
         };
         if let ActiveGesture::Vertical { vertical, .. } = self
             .guide
@@ -414,13 +421,73 @@ impl Player {
         self.reveal();
     }
 
-    // A bar gesture sets absolute time. On the video the movement is relative
-    // to the position at touch down. Neither seeks the player on Move.
+    pub(super) fn pinch_end_fallback(self, scale: f32) {
+        if self.guide.pinch_by_touch.replace(false) {
+            return;
+        }
+        if let Some(action) = output::pinch_action_from_scale(scale) {
+            self.handle_pinch(action);
+        }
+    }
+
     pub(super) fn scrub_input(self, event: &TouchEvent, bar: Option<f32>, height: f32) {
         let guide = self.guide;
         if self.hold.touching() {
             if event.phase != TouchPhase::Move || event.points.len() != 1 {
                 self.release_touch();
+                if bar.is_some() || event.points.len() < 2 {
+                    return;
+                }
+            } else {
+                return;
+            }
+        }
+        if bar.is_none() && event.points.len() >= 2 {
+            guide.pinch_by_touch.replace(true);
+            if event.phase == TouchPhase::Cancel {
+                self.end_sample();
+                guide.gesture.replace(ActiveGesture::Idle {
+                    suppress_click: true,
+                });
+                return;
+            }
+            if event.phase == TouchPhase::End {
+                let remaining = event.points.iter().filter(|p| !p.changed).count();
+                if remaining == 0 {
+                    self.end_sample();
+                    guide.gesture.replace(ActiveGesture::Idle {
+                        suppress_click: true,
+                    });
+                } else if remaining == 1 {
+                    self.end_sample();
+                    guide.gesture.replace(ActiveGesture::PinchCooldown);
+                }
+                return;
+            }
+            if !self.can_stage_pinch() {
+                self.end_sample();
+                guide.gesture.replace(ActiveGesture::PinchCooldown);
+                return;
+            }
+            match guide.gesture.get() {
+                ActiveGesture::Pinch(mut pinch) => {
+                    if event.phase == TouchPhase::Move {
+                        let action = pinch.update(&event.points);
+                        guide.gesture.replace(ActiveGesture::Pinch(pinch));
+                        if let Some(action) = action {
+                            self.handle_pinch(action);
+                            guide.gesture.replace(ActiveGesture::PinchCooldown);
+                        }
+                    }
+                }
+                ActiveGesture::PinchCooldown => {}
+                _ => {
+                    self.cancel_hold();
+                    self.end_sample();
+                    self.levels.clear();
+                    let pinch = PinchGesture::start(&event.points[0], &event.points[1]);
+                    guide.gesture.replace(ActiveGesture::Pinch(pinch));
+                }
             }
             return;
         }
@@ -431,6 +498,18 @@ impl Player {
             });
             return;
         };
+        if matches!(
+            guide.gesture.get(),
+            ActiveGesture::Pinch(_) | ActiveGesture::PinchCooldown
+        ) && event.phase != TouchPhase::Start
+        {
+            if matches!(event.phase, TouchPhase::End | TouchPhase::Cancel) {
+                guide.gesture.replace(ActiveGesture::Idle {
+                    suppress_click: true,
+                });
+            }
+            return;
+        }
         if event.phase == TouchPhase::Cancel {
             self.end_sample();
             guide.gesture.replace(ActiveGesture::Idle {
@@ -440,8 +519,9 @@ impl Player {
         }
         if event.phase == TouchPhase::Start {
             self.cancel_hold();
+            guide.pinch_by_touch.replace(false);
             let duration = self.duration_ms_untracked();
-            if duration == 0
+            if (bar.is_some() && duration == 0)
                 || (bar.is_none()
                     && self.shell.policy_untracked().is_touch()
                     && in_edge_guard(
@@ -465,13 +545,11 @@ impl Player {
                     duration,
                 }
             } else {
-                let vertical =
-                    if let Some(drag) = self.start_caption_drag(point.location, width, height) {
-                        Some(Vertical::Caption(drag))
-                    } else {
-                        self.start_level(point.location.x.0 / width, height)
-                            .map(Vertical::Level)
-                    };
+                let fraction = point.location.x.0 / width;
+                let vertical = self
+                    .start_caption_drag(point.location, width, height)
+                    .map(Vertical::Caption)
+                    .or_else(|| self.start_level(fraction, height).map(Vertical::Level));
                 ActiveGesture::Pending {
                     id: point.id,
                     x: point.page.x.0,
@@ -844,12 +922,14 @@ enum ActiveGesture {
         y: f32,
         vertical: Option<Vertical>,
     },
+    Pinch(PinchGesture),
+    PinchCooldown,
 }
 
 impl ActiveGesture {
     fn pointer_id(self) -> Option<u32> {
         match self {
-            Self::Idle { .. } => None,
+            Self::Idle { .. } | Self::Pinch(_) | Self::PinchCooldown => None,
             Self::Bar { id, .. }
             | Self::Pending { id, .. }
             | Self::Relative { id, .. }
@@ -872,12 +952,20 @@ impl ActiveGesture {
             let dy = y - oy;
             if dx.abs().max(dy.abs()) >= 14. {
                 *self = if dx.abs() > dy.abs() * 1.2 {
-                    Self::Relative {
-                        id,
-                        x: ox,
-                        width,
-                        position,
-                        duration,
+                    if duration > 0 {
+                        Self::Relative {
+                            id,
+                            x: ox,
+                            width,
+                            position,
+                            duration,
+                        }
+                    } else {
+                        Self::Vertical {
+                            id,
+                            y: oy,
+                            vertical: None,
+                        }
                     }
                 } else {
                     Self::Vertical {
@@ -904,16 +992,13 @@ impl ActiveGesture {
                 let delta = (dx / width * span as f32) as i64;
                 Some(position.saturating_add_signed(delta).min(duration))
             }
-            Self::Idle { .. } | Self::Pending { .. } | Self::Vertical { .. } => None,
+            Self::Idle { .. }
+            | Self::Pending { .. }
+            | Self::Vertical { .. }
+            | Self::Pinch(_)
+            | Self::PinchCooldown => None,
         }
     }
-}
-
-const EDGE_GUARD_DP: f32 = 30.;
-
-fn in_edge_guard(page_x: f32, viewport_width: f32) -> bool {
-    viewport_width > EDGE_GUARD_DP * 4.
-        && (page_x <= EDGE_GUARD_DP || page_x >= viewport_width - EDGE_GUARD_DP)
 }
 
 fn graph(heat: &Heatmap, duration_ms: u64) -> Option<String> {

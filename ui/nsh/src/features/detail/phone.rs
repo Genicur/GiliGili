@@ -48,21 +48,11 @@ impl Details {
     pub(super) fn phone_tabs(self) -> View {
         const TABS_WIDTH: f32 = 104.;
         let ctx = self.shell.ui_ctx;
-        let available = signal(0.);
         let items = TABS
             .into_iter()
             .enumerate()
             .map(|(i, tab)| {
-                let item =
-                    kit::SegmentedItem::new(tab.label()).with_test_id(format!("detail-tab-{i}"));
-                if tab != Tab::Comments {
-                    return item;
-                }
-                item.with_count(move || {
-                    let count = number(self.discussion.total.get()?);
-                    (available.get() >= TABS_WIDTH + ui_nsh_widgets::tabs::tab_count_width(&count))
-                        .then_some(count)
-                })
+                kit::SegmentedItem::new(tab.label()).with_test_id(format!("detail-tab-{i}"))
             })
             .collect();
         view()
@@ -82,7 +72,6 @@ impl Details {
                     .flex_1()
                     .min_w(px(TABS_WIDTH))
                     .items_start()
-                    .on_layout(move |bounds: &Bounds<Points>| available.set(bounds.size.width.0))
                     .child(
                         kit::SegmentedControl::new()
                             .role(AccessibilityRole::Tab)
