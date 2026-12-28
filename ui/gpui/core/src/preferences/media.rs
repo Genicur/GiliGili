@@ -13,7 +13,8 @@ use media_core::playlist::EndBehavior;
 
 pub use media_core::playback::{EnhancementPreset, EnhancementTier};
 use media_core::playback::{
-    Buffer, HdrOutput, Interpolation, HardwareDecode, OutputOptions, SuperResolution, Volume,
+    Buffer, HardwareFrames, HdrOutput, Interpolation, HardwareDecode, OutputOptions, RenderPrecision,
+    SuperResolution, Volume,
 };
 pub use ui_model::export::{ScreenshotFormat, ScreenshotPrefs};
 pub use ui_model::layout::{PlaybackLayout, PlaybackLayouts};
@@ -248,6 +249,9 @@ pub struct MediaPrefs {
     #[serde(flatten)]
     pub stream: StreamPrefs,
     pub hardware: HardwareDecode,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hardware_frames: Option<HardwareFrames>,
+    pub render_precision: RenderPrecision,
     #[serde(alias = "bangumi_super_resolution", deserialize_with = "enhancement_prefs")]
     pub enhancement: EnhancementPrefs,
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
@@ -435,6 +439,8 @@ impl Default for MediaPrefs {
             layouts: PlaybackLayouts::default(),
             stream: StreamPrefs::default(),
             hardware: HardwareDecode::Auto,
+            hardware_frames: None,
+            render_precision: RenderPrecision::default(),
             enhancement: EnhancementPrefs::default(),
             anime_repair: BTreeSet::new(),
             hdr: HdrOutput::default(),
@@ -490,8 +496,15 @@ impl MediaPrefs {
     }
 
     pub fn output(&self, live: bool, super_resolution: SuperResolution) -> OutputOptions {
+        let (hardware_frames, render_precision) = if cfg!(any(windows, target_os = "linux")) {
+            (self.hardware_frames, self.render_precision)
+        } else {
+            (None, RenderPrecision::Auto)
+        };
         OutputOptions {
             hardware: self.hardware,
+            hardware_frames,
+            render_precision,
             super_resolution,
             hdr: self.hdr,
             interpolation: if live {
@@ -594,6 +607,33 @@ mod tests {
         MediaChange, MediaPrefs, MiniPlayerWidth, PlaybackLayout, PlaybackLayouts, PlayerSidebarTab,
         PlayerSidebarWidth,
     };
+
+    #[test]
+    fn gpu_buffer_preferences_preserve_auto_zero_and_platform_overrides() {
+        use super::RenderPrecision;
+        let defaults: MediaPrefs = serde_json::from_str("{}").unwrap();
+        assert_eq!(defaults.hardware_frames, None);
+        assert_eq!(defaults.render_precision, RenderPrecision::Auto);
+        for (saved, expected) in [(0, 0), (8, 8), (17, 16)] {
+            let prefs: MediaPrefs = serde_json::from_value(serde_json::json!({
+                "hardware_frames": saved, "render_precision": "ten_bit"
+            }))
+            .unwrap();
+            let json = serde_json::to_value(&prefs).unwrap();
+            assert_eq!(json["hardware_frames"], expected);
+            assert_eq!(json["render_precision"], "ten_bit");
+            for live in [false, true] {
+                let output = prefs.output(live, Default::default());
+                if cfg!(any(windows, target_os = "linux")) {
+                    assert_eq!(output.hardware_frames.map(u16::from), Some(expected));
+                    assert_eq!(output.render_precision, RenderPrecision::TenBit);
+                } else {
+                    assert_eq!(output.hardware_frames, None);
+                    assert_eq!(output.render_precision, RenderPrecision::Auto);
+                }
+            }
+        }
+    }
 
     #[test]
     fn vod_defaults_migrate_without_resetting_custom_limits() {

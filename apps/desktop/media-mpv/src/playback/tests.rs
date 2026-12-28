@@ -767,6 +767,8 @@ pub(super) fn video_options(paused: bool) -> Options {
         video: Default::default(),
         output: OutputOptions {
             hardware: HardwareDecode::Off,
+            hardware_frames: Default::default(),
+            render_precision: Default::default(),
             super_resolution: Default::default(),
             hdr: Default::default(),
             interpolation: Default::default(),
@@ -851,6 +853,61 @@ fn first_picture(player: &dyn Player, updates: &mut Updates) -> (u8, Status) {
         }
     };
     (image.into_bgra().get_pixel(8, 8)[0], update.status.unwrap())
+}
+
+#[test]
+fn gpu_buffer_options_preserve_defaults_and_apply_explicit_overrides() {
+    use media_core::playback::RenderPrecision;
+    let ten_bit = if cfg!(target_os = "linux") {
+        "rgb10a2"
+    } else {
+        "rgb10_a2"
+    };
+    for (frames, precision, expected_frames, expected_format) in [
+        (None, RenderPrecision::Auto, "7", "auto"),
+        (Some(0), RenderPrecision::TenBit, "0", ten_bit),
+        (Some(16), RenderPrecision::EightBit, "16", "rgba8"),
+    ] {
+        let mut output = video_options(true).output;
+        output.hardware_frames = frames.map(Into::into);
+        output.render_precision = precision;
+        let (mpv, configured) = initialize_mpv(|init| {
+            init.set_option("hwdec-extra-frames", "7")?;
+            media_mpv::configure(&init, &output, "GiliGili test", false, false, 0.)
+        })
+        .unwrap();
+        configured.unwrap();
+        assert_eq!(
+            mpv.get_property::<String>("options/hwdec-extra-frames").unwrap(),
+            expected_frames
+        );
+        assert_eq!(mpv.get_property::<String>("options/fbo-format").unwrap(), expected_format);
+    }
+}
+
+#[test]
+fn changed_gpu_buffers_replace_the_playback_worker() {
+    use media_core::playback::RenderPrecision;
+    let backend = MpvBackend::default();
+    let video = video();
+    let play = |frames: Option<u16>, precision| {
+        let mut options = video_options(true);
+        options.output.hardware_frames = frames.map(Into::into);
+        options.output.render_precision = precision;
+        let (player, mut updates) = backend
+            .start(online(video.path()), String::new(), options, "GiliGili test")
+            .unwrap();
+        first_picture(player.as_ref(), &mut updates);
+        backend.sessions.get(0).worker_id().unwrap()
+    };
+    let initial = play(None, RenderPrecision::Auto);
+    let frames = play(Some(0), RenderPrecision::Auto);
+    let precision = play(Some(0), RenderPrecision::TenBit);
+    let reused = play(Some(0), RenderPrecision::TenBit);
+    backend.wait_for_stopped_players();
+    assert_ne!(initial, frames);
+    assert_ne!(frames, precision);
+    assert_eq!(precision, reused);
 }
 
 #[test]

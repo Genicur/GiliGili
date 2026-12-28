@@ -1,5 +1,5 @@
 use libmpv2::{Error as MpvError, MpvInitializer, mpv_error};
-use media_core::playback::{OutputOptions, stream};
+use media_core::playback::{OutputOptions, RenderPrecision, stream};
 
 pub const BACKWARD_CACHE_MIB: u16 = 8;
 pub(crate) const GAIN_FILTER_LABEL: &str = "@gili-gain";
@@ -84,6 +84,23 @@ pub fn configure(
     init.set_option("demuxer-max-back-bytes", if live { "0" } else { backwards.as_str() })?;
     init.set_option("demuxer-donate-buffer", "no")?;
     init.set_option("cache-secs", f64::from(output.buffer.seconds))?;
+    if let Some(frames) = output.hardware_frames {
+        match init.set_option("hwdec-extra-frames", u16::from(frames).to_string().as_str()) {
+            Ok(()) | Err(MpvError::Raw(mpv_error::OptionNotFound)) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    if let Some(format) = match output.render_precision {
+        RenderPrecision::Auto => None,
+        RenderPrecision::TenBit if cfg!(target_os = "linux") => Some("rgb10a2"),
+        RenderPrecision::TenBit => Some("rgb10_a2"),
+        RenderPrecision::EightBit => Some("rgba8"),
+    } {
+        match init.set_option("fbo-format", format) {
+            Ok(()) | Err(MpvError::Raw(mpv_error::OptionNotFound)) => {}
+            Err(error) => return Err(error),
+        }
+    }
     if online {
         init.set_option("cache", "yes")?;
         if !live && output.buffer.seconds >= 8 {
