@@ -19,7 +19,10 @@ use gpui_kit::{
     prelude::*, px, rgb,
 };
 
-use ui_core::preferences::media::{LiveDisplay, MediaChange, SuperChatDisplay};
+use ui_core::{
+    network::{Priority, ReadExecutor},
+    preferences::media::{LiveDisplay, MediaChange, SuperChatDisplay},
+};
 use ui_kit::ui::{
     export,
     player::danmaku::{Cue, Overlay, Style, Timeline, VideoOverlay},
@@ -88,6 +91,32 @@ impl LiveView {
         self.messages.cleared_at = Some(Instant::now());
     }
 
+    pub(super) fn start_messages_eager(
+        &mut self,
+        room: NonZeroU64,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.messages.set_room(room);
+        if self.messages.listener.is_some() {
+            return;
+        }
+        self.messages.overlay = Some(cx.new(|_| Overlay::default()));
+        self.messages.error = None;
+        let api = ui_core::services::application(cx);
+        self.messages.listener = Some(cx.spawn_in(window, async move |view, cx| {
+            let account_api = api.clone();
+            let (uid, cookie) = cx
+                .background_executor()
+                .spawn_read(Priority::Interactive, async move { account_api.playback_account() })
+                .await
+                .ok()
+                .map_or((None, None), |account| (account.uid, account.cookie));
+            let events = api.live_events().live_events(room, uid, cookie);
+            run_message_loop(view, room, events, cx).await;
+        }));
+    }
+
     pub(super) fn start_messages(
         &mut self,
         room: NonZeroU64,
@@ -107,29 +136,7 @@ impl LiveView {
             account.cookie,
         );
         self.messages.listener = Some(cx.spawn_in(window, async move |view, cx| {
-            while let Ok(first) = events.recv().await {
-                let batch = collect_message_batch(
-                    &events,
-                    first,
-                    cx.background_executor().timer(CHAT_BATCH_INTERVAL),
-                )
-                .await;
-                let result = view.update_in(cx, |view, _, cx| {
-                    if view.messages.room != Some(room) {
-                        return false;
-                    }
-                    view.apply_message_batch(batch, cx);
-                    true
-                });
-                if !matches!(result, Ok(true)) {
-                    return;
-                }
-            }
-            let _ = view.update(cx, |view, _| {
-                if view.messages.room == Some(room) {
-                    view.messages.listener.take();
-                }
-            });
+            run_message_loop(view, room, events, cx).await;
         }));
     }
 
@@ -529,6 +536,57 @@ impl Messages {
     }
 }
 
+async fn run_message_loop(
+    view: gpui_kit::WeakEntity<LiveView>,
+    room: NonZeroU64,
+    events: async_channel::Receiver<Events>,
+    cx: &mut gpui_kit::AsyncWindowContext,
+) {
+    let mut received_content = false;
+    while let Ok(first) = events.recv().await {
+        let batch = if !received_content {
+            drain_immediate_batch(&events, first)
+        } else {
+            collect_message_batch(&events, first, cx.background_executor().timer(CHAT_BATCH_INTERVAL))
+                .await
+        };
+        if !received_content
+            && batch
+                .iter()
+                .any(|(_, event)| matches!(event, Ok(LiveEvent::Danmaku(_) | LiveEvent::SuperChat(_))))
+        {
+            received_content = true;
+        }
+        let result = view.update_in(cx, |view, _, cx| {
+            if view.messages.room != Some(room) {
+                return false;
+            }
+            view.apply_message_batch(batch, cx);
+            true
+        });
+        if !matches!(result, Ok(true)) {
+            return;
+        }
+    }
+    let _ = view.update(cx, |view, _| {
+        if view.messages.room == Some(room) {
+            view.messages.listener.take();
+        }
+    });
+}
+
+fn drain_immediate_batch(
+    events: &async_channel::Receiver<Events>,
+    first: Events,
+) -> Vec<(Instant, Events)> {
+    let mut batch = vec![(Instant::now(), first)];
+    while batch.len() < CHAT_ROWS {
+        let Ok(event) = events.try_recv() else { break };
+        batch.push((Instant::now(), event));
+    }
+    batch
+}
+
 async fn collect_message_batch(
     events: &async_channel::Receiver<Events>,
     first: Events,
@@ -776,6 +834,21 @@ mod tests {
         };
         assert_eq!(batch.len(), 1);
         assert_eq!(events.len(), 1);
+    }
+
+    #[test]
+    fn immediate_batch_drains_queued_history_without_waiting() {
+        let (sender, events) = async_channel::unbounded();
+        sender
+            .try_send(Ok(LiveEvent::Danmaku(Box::new(danmaku("two".into())))))
+            .unwrap();
+        sender
+            .try_send(Ok(LiveEvent::Danmaku(Box::new(danmaku("three".into())))))
+            .unwrap();
+        let batch =
+            drain_immediate_batch(&events, Ok(LiveEvent::Danmaku(Box::new(danmaku("one".into())))));
+        assert_eq!(batch.len(), 3);
+        assert!(events.is_empty());
     }
 
     #[test]

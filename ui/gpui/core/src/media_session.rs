@@ -503,6 +503,23 @@ impl Track {
         }
     }
 
+    pub fn update_title_and_cover(&self, title: Arc<str>, cover_url: Option<Arc<str>>) {
+        let mut tracks = self.shared.lock_tracks();
+        if let Some(active) = tracks.by_focus.iter_mut().find(|active| active.id == self.id) {
+            active.metadata.title = title.clone();
+            if let Some(cover_url) = cover_url.clone() {
+                active.metadata.cover_url = Some(cover_url);
+            }
+            if let Some(snapshot) = &mut active.snapshot {
+                snapshot.metadata.title = title;
+                if let Some(cover_url) = cover_url {
+                    snapshot.metadata.cover_url = Some(cover_url);
+                }
+            }
+            let _ = self.shared.changed.try_send(());
+        }
+    }
+
     pub fn new<T: 'static>(
         metadata: Metadata,
         on_playback_page: bool,
