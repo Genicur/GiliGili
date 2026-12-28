@@ -515,14 +515,29 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
-            build-essential bison ca-certificates curl desktop-file-utils file git jq ninja-build pkg-config python3-pip zstd \
+            build-essential ca-certificates curl desktop-file-utils file git jq pkg-config zstd \
             libfontconfig-dev libgbm-dev libglib2.0-dev libssl-dev libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev \
             libxpresent-dev libxrandr-dev libxss-dev \
             libasound2 libpulse0 libva-drm2 libva-x11-2 libvdpau1 libzimg2 liblcms2-2 \
             libegl1 libgl1 libvulkan1 libfribidi0 libharfbuzz0b libgnutls30
-          python3 -m pip install --timeout 90 --no-deps meson==1.11.0
 
       - *checkout
+
+      - name: Cache AppImage libxkbcommon
+        id: xkbcommon
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: ~/.cache/GiliGili/xkbcommon
+          key: appimage-xkbcommon-${{ env.BUILD_SYSTEM }}-${{ env.RUST_TARGET }}-${{ hashFiles('tools/xtask/src/bundle/linux.rs') }}
+
+      - name: Install libxkbcommon build tools
+        if: steps.xkbcommon.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get install -y --no-install-recommends bison ninja-build python3-pip
+          python3 -m pip install --timeout 90 --no-deps meson==1.11.0
 
       - uses: ./.github/actions/install-rustup
 
@@ -989,11 +1004,12 @@ jobs:
       - name: Install Arch package dependencies
         shell: bash
         run: |
-          install -d -o packager "$BUILDDIR" "$CARGO_HOME" target dist
+          install -d -o packager "$BUILDDIR" "$CARGO_HOME" /home/packager/.cache/GiliGili/libmpv target dist
           runuser -u packager -- cargo build --locked -p xtask --target-dir "$BUILDDIR/xtask"
           runuser -u packager -- "$BUILDDIR/xtask/debug/xtask" aur deps "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$PWD/dist"
-          arch_build_env=$({ pacman -Q; sha256sum /etc/makepkg.conf /etc/makepkg.conf.d/*.conf scripts/desktop/aur/PKGBUILD; } | sha256sum)
-          printf 'ARCH_BUILD_ENV=%s\nCARGO_TARGET_DIR=%s/target\n' "${arch_build_env%% *}" "$PWD" >> "$GITHUB_ENV"
+          arch_build_env=$({ pacman -Q glibc gcc rust; sha256sum /etc/makepkg.conf /etc/makepkg.conf.d/*.conf scripts/desktop/aur/PKGBUILD; } | sha256sum)
+          arch_mpv_deps=$(pkg-config --modversion lcms2 zimg fribidi harfbuzz freetype2 fontconfig gnutls libva vdpau alsa libpulse | tr -d '\r' | paste -sd- -)
+          printf 'ARCH_BUILD_ENV=%s\nARCH_MPV_DEPS=%s\nCARGO_TARGET_DIR=%s/target\n' "${arch_build_env%% *}" "$arch_mpv_deps" "$PWD" >> "$GITHUB_ENV"
 
       - name: Cache Arch Rust dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
@@ -1002,10 +1018,16 @@ jobs:
           cache-bin: 'false'
           save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
 
+      - name: Cache Arch playback library
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: /home/packager/.cache/GiliGili/libmpv
+          key: libmpv-arch-x86_64-${{ env.ARCH_MPV_DEPS }}-${{ hashFiles('scripts/libmpv-sources', 'scripts/desktop/build-libmpv', 'scripts/desktop/fetch-source', 'tools/xtask/src/mpv.rs', 'scripts/desktop/linux/libmpv-*') }}
+
       - name: Build Arch package and AUR recipes
         shell: bash
         run: |
-          chown -R packager:packager "$CARGO_HOME" "$CARGO_TARGET_DIR"
+          chown -R packager:packager "$CARGO_HOME" "$CARGO_TARGET_DIR" /home/packager/.cache
           runuser -u packager -- "$BUILDDIR/xtask/debug/xtask" aur build "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$PWD/dist"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
