@@ -49,6 +49,18 @@ pub fn configure(
     if online {
         init.set_option("stream-lavf-o", "http_proxy=")?;
         init.set_option("demuxer-lavf-o", "http_proxy=")?;
+        if live {
+            for (name, value) in [
+                ("demuxer-lavf-probesize", "262144"),
+                ("demuxer-lavf-analyzeduration", "0.5"),
+                ("cache-pause-wait", "0.2"),
+            ] {
+                match init.set_option(name, value) {
+                    Ok(()) | Err(MpvError::Raw(mpv_error::OptionNotFound)) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+        }
         match init.set_option("curl-enabled", "no") {
             Ok(()) | Err(MpvError::Raw(mpv_error::OptionNotFound)) => {}
             Err(error) => return Err(error),
@@ -57,7 +69,7 @@ pub fn configure(
     init.set_property(
         "network-timeout",
         if live {
-            8.0
+            4.0
         } else {
             stream::VOD_TIMEOUT.as_secs_f64()
         },

@@ -129,7 +129,7 @@ impl Chat {
         self.read.start(async move {
             let client = shell.client.get();
             let result = client
-                .read(Priority::Background, move |app| {
+                .read(Priority::Interactive, move |app| {
                     live_chat::subscribe(app, room)
                 })
                 .await;
@@ -151,11 +151,13 @@ impl Chat {
                     applied_shields = current_shields;
                 }
                 if available {
-                    timer(Duration::from_millis(250)).await;
-                    let latest_shields = self.interactions.shields_version.get_untracked();
-                    if latest_shields != applied_shields {
-                        stream.set_shields(self.interactions.shields.get_untracked().to_shields());
-                        applied_shields = latest_shields;
+                    if !first {
+                        timer(Duration::from_millis(250)).await;
+                        let latest_shields = self.interactions.shields_version.get_untracked();
+                        if latest_shields != applied_shields {
+                            stream.set_shields(self.interactions.shields.get_untracked().to_shields());
+                            applied_shields = latest_shields;
+                        }
                     }
                     stream.drain();
                 }
@@ -450,6 +452,18 @@ impl Chat {
             .update(|items| items.retain(|item| !rules.blocks_highlight(item)));
     }
 
+    pub(super) fn apply_room_info(self, info: &app_core::streams::LiveRoomInfo) {
+        self.details.update(|d| {
+            d.room = Some(info.id);
+            if !info.title.is_empty() {
+                d.title = info.title.clone();
+            }
+            if let Some(area) = &info.area_name {
+                d.tags = vec![area.clone()];
+            }
+        });
+    }
+
     pub(super) fn anchor(self, r: Room, info: &app_core::streams::LiveRoomInfo) {
         let shell = r.shell;
         let room_id = info.id;
@@ -481,12 +495,7 @@ impl Chat {
                 })
                 .unwrap_or(live::Browse::Hot),
         );
-        self.details.set(widgets::RoomInfo {
-            room: Some(info.id),
-            title: info.title.clone(),
-            tags: info.area_name.clone().into_iter().collect(),
-            ..Default::default()
-        });
+        self.apply_room_info(info);
         let Some(uid) = uid else { return };
         shell.load(
             self.lookup,

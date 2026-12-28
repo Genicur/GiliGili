@@ -213,6 +213,32 @@ impl StreamsPort for Api {
         audio_only: bool,
         cookie: Option<&HeaderValue>,
     ) -> Result<LiveRoom, RequestError> {
+        let mut played = self.live_room_play(room, quality, audio_only, cookie)?;
+        if played.info.title.is_empty()
+            && let Ok(info) = self.live_room_info(played.info.id, cookie)
+        {
+            played.info = LiveRoomInfo {
+                id: played.info.id,
+                title: info.title,
+                anchor: info.anchor.or(played.info.anchor),
+                area: info.area.or(played.info.area),
+                area_name: info.area_name.or(played.info.area_name),
+                popularity: info.popularity.or(played.info.popularity),
+                cover: info.cover.or(played.info.cover),
+            };
+        } else if played.info.title.is_empty() {
+            played.info.title = format!("直播间 {}", played.info.id);
+        }
+        Ok(played)
+    }
+
+    fn live_room_play(
+        &self,
+        room: NonZeroU64,
+        quality: Option<u32>,
+        audio_only: bool,
+        cookie: Option<&HeaderValue>,
+    ) -> Result<LiveRoom, RequestError> {
         #[cfg(feature = "memory-soak")]
         if matches!(self.transport.replay, Some(super::soak::Replay::Screenshots)) {
             let path = std::env::var("GILIGILI_SCREENSHOT_VIDEO")
@@ -273,34 +299,61 @@ impl StreamsPort for Api {
         let anchor = data.uid.and_then(NonZeroU64::new);
         let area = live_area(data.parent_area_id, data.area_id);
         let stream = if data.live_status == 1 {
-            Some(data.stream(quality, referer.clone())?)
+            Some(data.stream(quality, referer)?)
         } else {
             None
         };
-        let info = self
-            .authenticated_get::<WireRoomInfo>(
-                LIVE_API,
-                "/room/v1/Room/get_info",
-                &referer,
-                &[("room_id", &room.to_string())],
-                cookie,
-            )
-            .unwrap_or_default();
+        Ok(LiveRoom {
+            info: LiveRoomInfo {
+                id: room,
+                title: String::new(),
+                anchor,
+                area,
+                area_name: None,
+                popularity: None,
+                cover: None,
+            },
+            stream,
+        })
+    }
+
+    fn live_room_info(
+        &self,
+        room: NonZeroU64,
+        cookie: Option<&HeaderValue>,
+    ) -> Result<LiveRoomInfo, RequestError> {
+        #[cfg(feature = "memory-soak")]
+        if matches!(self.transport.replay, Some(super::soak::Replay::Screenshots)) {
+            return Ok(LiveRoomInfo {
+                id: room,
+                title: "海岸观测站 · 镜头调试".into(),
+                anchor: None,
+                area: None,
+                area_name: Some("自然".into()),
+                popularity: Some(1234),
+                cover: Some("https://i0.hdslb.com/bfs/archive/1.jpg".into()),
+            });
+        }
+        let referer = format!("{LIVE_SITE}/{room}");
+        let info: WireRoomInfo = self.authenticated_get(
+            LIVE_API,
+            "/room/v1/Room/get_info",
+            &referer,
+            &[("room_id", &room.to_string())],
+            cookie,
+        )?;
         let title = info
             .title
             .filter(|title| !title.trim().is_empty())
             .unwrap_or_else(|| format!("直播间 {room}"));
-        Ok(LiveRoom {
-            info: LiveRoomInfo {
-                id: room,
-                title,
-                anchor: info.uid.and_then(NonZeroU64::new).or(anchor),
-                area: live_area(info.parent_area_id, info.area_id).or(area),
-                area_name: info.area_name.filter(|name| !name.trim().is_empty()),
-                popularity: info.online,
-                cover: info.user_cover.as_deref().and_then(image_url).map(Into::into),
-            },
-            stream,
+        Ok(LiveRoomInfo {
+            id: room,
+            title,
+            anchor: info.uid.and_then(NonZeroU64::new),
+            area: live_area(info.parent_area_id, info.area_id),
+            area_name: info.area_name.filter(|name| !name.trim().is_empty()),
+            popularity: info.online,
+            cover: info.user_cover.as_deref().and_then(image_url).map(Into::into),
         })
     }
 }

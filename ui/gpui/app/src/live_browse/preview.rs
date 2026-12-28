@@ -278,7 +278,7 @@ fn preview_source(
         .ok()?;
     let stream = api
         .streams()
-        .live_room(room, Some(LiveQuality::Fluent.code()), false, account.cookie.as_ref())
+        .live_room_play(room, Some(LiveQuality::Fluent.code()), false, account.cookie.as_ref())
         .map_err(|_| eprintln!("无法解析直播间 {room} 的悬停预览流"))
         .ok()?
         .stream?;

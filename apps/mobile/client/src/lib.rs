@@ -303,7 +303,7 @@ impl Client {
                 FOREGROUND_QUEUE_CAPACITY,
             )?,
             playback: workers(&app, "giligili-playback", 1, PLAYBACK_QUEUE_CAPACITY)?,
-            background: workers(&app, "giligili-prefetch", 1, 6)?,
+            background: workers(&app, "giligili-prefetch", 2, 16)?,
             writes: workers(&app, "giligili-save", 1, 32)?,
             user_agent: app.catalog().user_agent(),
         };

@@ -120,6 +120,7 @@ struct Details {
     related: Signal<Vec<Card>>,
     related_state: Signal<RelatedState>,
     get_related: Task,
+    collection_history: Signal<app_core::list::EpisodeHistory>,
     queue_history: Signal<app_core::list::EpisodeHistory>,
     online_viewers: Signal<Option<String>>,
     get_online: Task,
@@ -998,6 +999,7 @@ impl Details {
             related,
             related_state: signal(RelatedState::Idle),
             get_related: Task::new(),
+            collection_history: signal(data.get().collection_history.clone()),
             queue_history: signal(Default::default()),
             online_viewers: signal(None),
             get_online: Task::new(),
@@ -1071,6 +1073,7 @@ impl Details {
                 this.load_queue_history();
             }
         }
+        this.load_collection_history();
         this.bind_departure();
         if nav.audio.get_untracked().is_some() {
             if this.player.can_browse_audio() {
@@ -2885,7 +2888,8 @@ impl Details {
             }
             Tab::Collection => {
                 if i == 0 {
-                    data.get().collection_history.continuation().label()
+                    self.collection_history
+                        .with(|history| history.continuation().label())
                 } else {
                     data.get()
                         .video

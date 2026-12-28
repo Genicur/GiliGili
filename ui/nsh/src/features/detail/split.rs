@@ -516,7 +516,8 @@ impl Details {
                 (
                     entry.title.clone(),
                     entry.duration,
-                    collections::watch_label(&data.collection_history, index),
+                    self.collection_history
+                        .with(|history| collections::watch_label(history, index)),
                 )
             }
             Tab::Seasons => {

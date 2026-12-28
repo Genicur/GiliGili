@@ -751,7 +751,6 @@ impl Detail {
         video: VideoDetail,
         requested: VideoLink,
         remember: bool,
-        sync: bool,
     ) -> Result<Self, RequestError> {
         let (history, resume) = records::prepare(app, &video, remember)?;
         let part_history = history
@@ -767,7 +766,7 @@ impl Detail {
         let collection_history =
             if let (Some(session), Some(collection)) = (history, &video.collection) {
                 let rows = app
-                    .episode_history(&collection.episodes, session.identity, sync)
+                    .episode_history(&collection.episodes, session.identity, false)
                     .unwrap_or_default();
                 session.recording.check()?;
                 rows
@@ -868,7 +867,7 @@ pub fn detail_with_sync(
             None,
         );
     }
-    Detail::online(app, Content::Upload, video, link, remember, sync)
+    Detail::online(app, Content::Upload, video, link, remember)
 }
 
 pub fn season(
@@ -930,7 +929,7 @@ fn season_detail(
         selected,
         order,
     }));
-    Detail::online(app, content, video, requested, remember, false)
+    Detail::online(app, content, video, requested, remember)
 }
 
 pub fn online_total(

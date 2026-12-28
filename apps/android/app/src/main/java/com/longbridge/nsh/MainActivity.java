@@ -101,6 +101,7 @@ public final class MainActivity extends Activity {
             receive(getIntent());
         }
         app.runRustApp("nsh");
+        VideoSurface.warmUp(getApplication());
         if (launchTiming != null) launchTiming.started();
     }
 

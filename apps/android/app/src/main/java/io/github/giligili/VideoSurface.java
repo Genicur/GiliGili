@@ -217,8 +217,8 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
     private long generation;
     private long mediaIdentity;
     private long externalSeekRevision;
-    private static final long LIVE_ATTEMPT_MS = 10_000;
-    private static final long LIVE_TRANSPORT_MS = 20_000;
+    private static final long LIVE_ATTEMPT_MS = 4_000;
+    private static final long LIVE_TRANSPORT_MS = 9_000;
     private int pictureFit;
     private static native long pictureSize(int fit, int width, int height, int sourceWidth, int sourceHeight);
     private float volume = 1;
@@ -231,9 +231,12 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
     private long lightQuery;
     private final Runnable applyLight = this::updateLight;
     private boolean attached;
+    private boolean prepareSurface;
     private Runnable pipGeometryListener;
 
     public static void install(Application application) { PlaybackLifecycle.install(application); }
+
+    public static void warmUp(Application application) { MpvPlayer.warmUp(application); }
 
     public static void onMultiWindowChanged(Activity activity, boolean multiWindow) {
         if (activity == null || multiWindow || activity.isInPictureInPictureMode()) return;
@@ -318,6 +321,14 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
                             params.get("bottom") instanceof Number bottom ? bottom.floatValue() : 0,
                             params.get("custom") instanceof Number fraction ? fraction.floatValue() : Float.NaN,
                             Boolean.TRUE.equals(params.get("draggable")));
+                }
+                return;
+            }
+            case "prepareSurface" -> {
+                boolean next = Boolean.TRUE.equals(value);
+                if (prepareSurface != next) {
+                    prepareSurface = next;
+                    updateOutput();
                 }
                 return;
             }
@@ -1405,7 +1416,7 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
     }
 
     private void updateOutput() {
-        boolean video = media != null && !media.source.audioOnly();
+        boolean video = (media != null && !media.source.audioOnly()) || (media == null && prepareSurface);
         Activity host = activity();
         boolean active = host == null || lifecycle.resumed(host) || lifecycle.keepMultiWindow(host);
         boolean inPip = host != null && host.isInPictureInPictureMode();

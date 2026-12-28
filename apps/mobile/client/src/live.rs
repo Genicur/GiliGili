@@ -175,6 +175,11 @@ pub fn room(
     room_with_mode(app, id, policy, codecs, flv, false)
 }
 
+pub fn room_info(app: &Application, id: NonZeroU64) -> Result<LiveRoomInfo, RequestError> {
+    let account = app.playback_account()?;
+    app.streams().live_room_info(id, account.cookie.as_ref())
+}
+
 pub fn room_with_mode(
     app: &Application,
     id: NonZeroU64,
@@ -188,7 +193,7 @@ pub fn room_with_mode(
         let requested = (!audio_only).then(|| policy.requested()).flatten();
         let room = app
             .streams()
-            .live_room(id, requested, audio_only, account.cookie.as_ref())?;
+            .live_room_play(id, requested, audio_only, account.cookie.as_ref())?;
         let playback = room
             .stream
             .map(|stream| Playback::from_stream(stream, codecs));
@@ -910,9 +915,10 @@ impl Playback {
     }
 
     pub fn preferred(&self, flv: bool) -> Option<Transport> {
-        self.transports()
-            .into_iter()
-            .find(|format| *format == Transport::Hls || flv)
+        if flv && !self.flv.is_empty() {
+            return Some(Transport::Flv);
+        }
+        (!self.hls.is_empty()).then_some(Transport::Hls)
     }
 
     pub fn source(&self, transport: Transport) -> Result<Source, RequestError> {
@@ -1289,6 +1295,8 @@ mod tests {
             "https://cdn.invalid/live.m3u8?sign=x%2By",
         ]);
         assert_eq!(playback.transports(), [Transport::Hls, Transport::Flv]);
+        assert_eq!(playback.preferred(true), Some(Transport::Flv));
+        assert_eq!(playback.preferred(false), Some(Transport::Hls));
         assert_eq!(playback.quality(), 10000);
         assert_eq!(playback.qualities().len(), 2);
         let hls = playback.source(Transport::Hls).unwrap();

@@ -1518,6 +1518,7 @@ impl Player {
             .child(
                 native("giligili.video")
                     .test_id("native-player")
+                    .prop("prepareSurface", move || json!(!self.audio_only()))
                     .element_ref(&self.video)
                     .absolute()
                     .inset_0()

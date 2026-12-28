@@ -164,7 +164,7 @@ impl LiveStatus {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RouteOrigin {
     Automatic,
-    AutoFlvFallback,
+    AutoFallback,
     Manual,
 }
 
@@ -335,15 +335,25 @@ impl LiveStreamState {
         }
     }
 
-    fn can_auto_fallback_flv(&self, flv_supported: bool) -> bool {
+    fn auto_fallback_transport(&self, flv_supported: bool) -> Option<Transport> {
         match self {
+            Self::Active {
+                playback,
+                transport: Transport::Flv,
+                origin: RouteOrigin::Automatic,
+                ..
+            } => playback
+                .transports()
+                .contains(&Transport::Hls)
+                .then_some(Transport::Hls),
             Self::Active {
                 playback,
                 transport: Transport::Hls,
                 origin: RouteOrigin::Automatic,
                 ..
-            } => flv_supported && playback.transports().contains(&Transport::Flv),
-            Self::Active { .. } | Self::Loading { .. } | Self::Failed { .. } => false,
+            } => (flv_supported && playback.transports().contains(&Transport::Flv))
+                .then_some(Transport::Flv),
+            Self::Active { .. } | Self::Loading { .. } | Self::Failed { .. } => None,
         }
     }
 }
@@ -665,6 +675,7 @@ struct Room {
     room: Signal<NonZeroU64>,
     original: NonZeroU64,
     request: Task,
+    info_request: Task,
     stall: Task,
     policy: Stored<QualityState>,
     stream: Signal<LiveStreamState>,
@@ -724,6 +735,7 @@ pub(super) fn page(
         room: signal(room),
         original: room,
         request: Task::new(),
+        info_request: Task::new(),
         stall: Task::new(),
         policy: stored(QualityState::new(
             saved
@@ -1137,6 +1149,24 @@ impl Room {
         self.load_with_transport(play, self.stream.with_untracked(LiveStreamState::transport));
     }
 
+    fn apply_room_metadata(self, info: &app_core::streams::LiveRoomInfo) {
+        if !info.title.is_empty() {
+            self.title.set(info.title.clone());
+        }
+        let summary = [
+            info.area_name.clone(),
+            info.popularity.map(|v| format!("{} 人气", number(v))),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("   ·   ");
+        if !summary.is_empty() {
+            self.info.set(summary);
+        }
+        self.chat.apply_room_info(info);
+    }
+
     fn load_with_transport(self, play: bool, preferred_transport: Option<Transport>) {
         match self.overlay.get_untracked() {
             LiveOverlay::Statistics | LiveOverlay::MoreTools => {
@@ -1172,6 +1202,16 @@ impl Room {
             .with_untracked(|p| p.codecs(&shell.codecs.get()));
         let flv = shell.flv;
         shell.load(
+            self.info_request,
+            Priority::Interactive,
+            move |app| live::room_info(app, room),
+            move |result| {
+                if let Ok(info) = result {
+                    self.apply_room_metadata(&info);
+                }
+            },
+        );
+        shell.load(
             self.request,
             Priority::Playback,
             move |app| live::room_with_mode(app, room, policy, &codecs, flv, audio_only),
@@ -1185,21 +1225,7 @@ impl Room {
                     let info = data.info;
                     let trace_target = live::TraceTarget::from_info(&info);
                     self.chat.anchor(self, &info);
-                    self.title.set(if info.title.is_empty() {
-                        "直播间".into()
-                    } else {
-                        info.title
-                    });
-                    self.info.set(
-                        [
-                            info.area_name,
-                            info.popularity.map(|v| format!("{} 人气", number(v))),
-                        ]
-                        .into_iter()
-                        .flatten()
-                        .collect::<Vec<_>>()
-                        .join("   ·   "),
-                    );
+                    self.apply_room_metadata(&info);
                     let Some(catalog) = data.playback else {
                         self.chat.room.set(None);
                         self.trace_target.set(None);
@@ -1479,15 +1505,15 @@ impl Room {
                 LiveErrorKind::Other => {}
             }
             if !self.shell.in_pip.get_untracked()
-                && self
+                && let Some(fallback) = self
                     .stream
-                    .with_untracked(|state| state.can_auto_fallback_flv(self.shell.flv))
+                    .with_untracked(|state| state.auto_fallback_transport(self.shell.flv))
             {
                 self.start(
                     playback,
-                    Transport::Flv,
+                    fallback,
                     0,
-                    RouteOrigin::AutoFlvFallback,
+                    RouteOrigin::AutoFallback,
                     old.requested,
                 );
                 return;
@@ -2018,6 +2044,7 @@ impl Room {
     fn leave(self) {
         self.flush_audio_delay();
         self.request.cancel();
+        self.info_request.cancel();
         self.trace_task.cancel();
         self.trace_target.set(None);
         self.policy.with(QualityState::cancel_downgrade);
@@ -2707,6 +2734,7 @@ impl Room {
     }
 
     fn switch_room(self, id: NonZeroU64) {
+        self.info_request.cancel();
         self.trace_task.cancel();
         self.trace_target.set(None);
         self.audio_only.set(false);
@@ -2895,6 +2923,7 @@ impl Room {
                     .child(
                         native("giligili.video")
                             .test_id("live-player")
+                            .prop("prepareSurface", move || json!(!self.audio_only.get()))
                             .prop("volume", move || json!(self.levels.volume.get().fraction()))
                             .prop("audioDelayMs", move || {
                                 json!(self.shell.preferences.with(|p| p.audio_delay_ms))
@@ -3308,7 +3337,7 @@ mod tests {
             &[Codec::Avc],
         ));
 
-        let automatic = LiveStreamState::Active {
+        let automatic_hls = LiveStreamState::Active {
             session_id: 1,
             playback: playback.clone(),
             transport: Transport::Hls,
@@ -3316,8 +3345,18 @@ mod tests {
             origin: RouteOrigin::Automatic,
             status: LiveStatus::initial(1, true),
         };
-        assert!(automatic.can_auto_fallback_flv(true));
-        assert!(!automatic.can_auto_fallback_flv(false));
+        assert_eq!(automatic_hls.auto_fallback_transport(true), Some(Transport::Flv));
+        assert_eq!(automatic_hls.auto_fallback_transport(false), None);
+
+        let automatic_flv = LiveStreamState::Active {
+            session_id: 4,
+            playback: playback.clone(),
+            transport: Transport::Flv,
+            line: 0,
+            origin: RouteOrigin::Automatic,
+            status: LiveStatus::initial(4, true),
+        };
+        assert_eq!(automatic_flv.auto_fallback_transport(true), Some(Transport::Hls));
 
         let manual = LiveStreamState::Active {
             session_id: 2,
@@ -3327,17 +3366,17 @@ mod tests {
             origin: RouteOrigin::Manual,
             status: LiveStatus::initial(2, true),
         };
-        assert!(!manual.can_auto_fallback_flv(true));
+        assert_eq!(manual.auto_fallback_transport(true), None);
 
         let already_fallback = LiveStreamState::Active {
             session_id: 3,
             playback,
             transport: Transport::Flv,
             line: 0,
-            origin: RouteOrigin::AutoFlvFallback,
+            origin: RouteOrigin::AutoFallback,
             status: LiveStatus::initial(3, true),
         };
-        assert!(!already_fallback.can_auto_fallback_flv(true));
+        assert_eq!(already_fallback.auto_fallback_transport(true), None);
     }
 
     #[test]
@@ -3531,7 +3570,7 @@ mod tests {
             message: "network".into(),
         };
         assert!(failed.should_play_on_switch());
-        assert!(!failed.can_auto_fallback_flv(true));
+        assert_eq!(failed.auto_fallback_transport(true), None);
     }
 
     #[component]
@@ -3553,6 +3592,7 @@ mod tests {
                 room: signal(room_id),
                 original: room_id,
                 request: Task::new(),
+                info_request: Task::new(),
                 stall: Task::new(),
                 policy: stored(QualityState::new(live::Quality::default())),
                 stream: signal(LiveStreamState::Active {
@@ -3730,6 +3770,7 @@ mod tests {
                 room: signal(room_id),
                 original: room_id,
                 request: Task::new(),
+                info_request: Task::new(),
                 stall: Task::new(),
                 policy: stored(QualityState::new(live::Quality::default())),
                 stream: signal(LiveStreamState::Active {

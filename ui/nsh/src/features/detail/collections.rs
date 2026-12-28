@@ -34,15 +34,56 @@ pub(super) fn watch_label(
 }
 
 impl Details {
+    pub(super) fn load_collection_history(self) {
+        let Some(session) = self.data.get().history else {
+            return;
+        };
+        let Some(entries) = self
+            .data
+            .get()
+            .video
+            .collection
+            .as_ref()
+            .map(|c| c.episodes.clone())
+        else {
+            return;
+        };
+        if !self.shell.preferences.with_untracked(|p| p.watch_sync) {
+            return;
+        }
+        let epoch = self.shell.identity_epoch.get_untracked();
+        let task = Task::new();
+        effect(move || {
+            if self.shell.identity_epoch.get() != epoch {
+                task.cancel();
+                self.collection_history.set(Default::default());
+            }
+        });
+        self.shell.load(
+            task,
+            Priority::Background,
+            move |app| app.episode_history(&entries, session.identity, true),
+            move |result| {
+                if session.recording.is_current()
+                    && epoch == self.shell.identity_epoch.get_untracked()
+                    && let Ok(history) = result
+                {
+                    self.collection_history.set(history);
+                }
+            },
+        );
+    }
+
     pub(super) fn collection_row(self, index: usize) {
         let data = self.data.get();
         let Some(collection) = &data.video.collection else {
             return;
         };
         if index == 0 {
-            if let Some(queue) =
-                Queue::collection(collection, data.collection_history.continuation())
-            {
+            let continuation = self
+                .collection_history
+                .with_untracked(|history| history.continuation());
+            if let Some(queue) = Queue::collection(collection, continuation) {
                 self.play_collection(queue);
             }
             return;
@@ -53,8 +94,9 @@ impl Details {
                 self.player.key("play");
             } else {
                 let mut link = episode.playback_link(false);
-                if let Some(app_core::list::Progress::Elapsed(time)) =
-                    data.collection_history.status(index - 1)
+                if let Some(app_core::list::Progress::Elapsed(time)) = self
+                    .collection_history
+                    .with_untracked(|history| history.status(index - 1))
                 {
                     link.start.get_or_insert(time);
                 }
@@ -122,26 +164,31 @@ impl Details {
         let collection = data.video.collection.as_ref();
         let title = collection.map_or_else(String::new, |c| c.title.clone());
         let count = collection.map_or(0, |c| c.episodes.len());
-        let action = if data.collection_history.latest().is_some() {
-            data.collection_history.continuation().label()
-        } else if count > LIMIT {
-            format!("连播前 {LIMIT} 个视频")
-        } else if large {
-            "连播".to_owned()
-        } else {
-            format!("顺序连播  ·  {count} 个视频")
+        let action = move || {
+            self.collection_history.with(|history| {
+                if history.latest().is_some() {
+                    history.continuation().label()
+                } else if count > LIMIT {
+                    format!("连播前 {LIMIT} 个视频")
+                } else if large {
+                    "连播".to_owned()
+                } else {
+                    format!("顺序连播  ·  {count} 个视频")
+                }
+            })
         };
         list(count + 1, move |at| {
             let episode = move || {
                 let index = at.index().checked_sub(1)?;
                 let data = self.data.get();
                 let mut item = data.video.collection.as_ref()?.episodes.get(index)?.clone();
-                item.title = watch_title(&data.collection_history, index, item.title);
+                item.title = self
+                    .collection_history
+                    .with(|history| watch_title(history, index, item.title));
                 Some(item)
             };
             let active = move || at.index() > 0 && selected.get() == at.index().checked_sub(1);
             let title = title.clone();
-            let action = action.clone();
             self.row(at)
                 .role(AccessibilityRole::Button)
                 .accessibility_state(move || selection(active()))
@@ -178,7 +225,7 @@ impl Details {
                                             .flex_1(),
                                     )
                                     .child(label(
-                                        action.clone(),
+                                        action,
                                         if tv { 16. } else { 13. },
                                         ACCENT,
                                     ));
@@ -195,7 +242,7 @@ impl Details {
                                         .flex_1()
                                         .gap(px(5.))
                                         .child(label(title.clone(), 15., PRIMARY))
-                                        .child(label(action.clone(), 14., ACCENT)),
+                                        .child(label(action, 14., ACCENT)),
                                 )
                         },
                     )

@@ -710,6 +710,24 @@ pub trait StreamsPort {
         audio_only: bool,
         cookie: Option<&HeaderValue>,
     ) -> Result<LiveRoom, RequestError>;
+
+    fn live_room_play(
+        &self,
+        room: NonZeroU64,
+        quality: Option<u32>,
+        audio_only: bool,
+        cookie: Option<&HeaderValue>,
+    ) -> Result<LiveRoom, RequestError> {
+        self.live_room(room, quality, audio_only, cookie)
+    }
+
+    fn live_room_info(
+        &self,
+        room: NonZeroU64,
+        cookie: Option<&HeaderValue>,
+    ) -> Result<LiveRoomInfo, RequestError> {
+        Ok(self.live_room(room, None, false, cookie)?.info)
+    }
 }
 
 #[cfg(test)]
