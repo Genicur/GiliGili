@@ -1210,11 +1210,33 @@ fn phone_short_wide_player_surface_bleeds_across_left_safe_area_keeping_hud_inse
     Ok(())
 }
 
+fn render_parts_fixture(shell: Shell, video: VideoDetail) -> View {
+    let nav = Navigation::new();
+    let detail = Arc::new(Detail::upload_fixture(video));
+    nav.start(Target::Online(detail.requested.clone()));
+    let grid_link: GridLink = stored(Rc::new(|_, _| {}));
+    let details = Details::new(
+        shell,
+        detail,
+        nav,
+        grid_link,
+        None,
+        None,
+        LaunchMode::Fresh {
+            start_audio: false,
+            follow: None,
+            watch_later: false,
+        },
+    );
+    details.get_online.cancel();
+    details.online_viewers.set(Some("915".into()));
+    details.render()
+}
+
 #[component]
 fn PhoneWithSectionsAndWarning() -> impl IntoElement {
     crate::with_shell(|shell| {
         reset_layout(shell);
-        let nav = Navigation::new();
         let bvid = match Bvid::parse("BV1et411b73Z") {
             Some(v) => v,
             None => unreachable!(),
@@ -1292,23 +1314,7 @@ fn PhoneWithSectionsAndWarning() -> impl IntoElement {
             ],
             playback: Ok(()),
         };
-        let detail = Arc::new(Detail::upload_fixture(video));
-        nav.start(Target::Online(detail.requested.clone()));
-        let grid_link: GridLink = stored(Rc::new(|_, _| {}));
-        Details::new(
-            shell,
-            detail,
-            nav,
-            grid_link,
-            None,
-            None,
-            LaunchMode::Fresh {
-                start_audio: false,
-                follow: None,
-                watch_later: false,
-            },
-        )
-        .render()
+        render_parts_fixture(shell, video)
     })
 }
 
@@ -1642,7 +1648,6 @@ fn tablet_sidebar_shows_current_parts_and_expands_the_description() -> Result<()
 fn TabletLongParts() -> impl IntoElement {
     crate::with_shell(|shell| {
         reset_layout(shell);
-        let nav = Navigation::new();
         let mut video = sample_upload(true).video.clone();
         video.parts = (1..=30)
             .map(|i| VideoPart {
@@ -1652,23 +1657,7 @@ fn TabletLongParts() -> impl IntoElement {
                 duration: Some(Duration::from_secs(300 + u64::from(i))),
             })
             .collect();
-        let detail = Arc::new(Detail::upload_fixture(video));
-        nav.start(Target::Online(detail.requested.clone()));
-        let grid_link: GridLink = stored(Rc::new(|_, _| {}));
-        Details::new(
-            shell,
-            detail,
-            nav,
-            grid_link,
-            None,
-            None,
-            LaunchMode::Fresh {
-                start_audio: false,
-                follow: None,
-                watch_later: false,
-            },
-        )
-        .render()
+        render_parts_fixture(shell, video)
     })
 }
 
