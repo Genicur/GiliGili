@@ -30,6 +30,8 @@ enum Entry {
     Subarea(usize),
     Rank(RankCategory),
     Follow(FollowQuery),
+    FollowUpdates,
+    FollowSort,
     Film(FilmCategory),
     Select(usize),
     Reset,
@@ -220,10 +222,15 @@ impl Sections {
                 }
                 entries
             }),
-            Browse::Channel(Channel::Following(query)) => std::iter::once(None)
-                .chain(FollowStatus::FOLLOWING.into_iter().map(Some))
-                .map(|status| Entry::Follow(FollowQuery { status, ..*query }))
-                .collect(),
+            Browse::Channel(Channel::Following(query)) => {
+                let mut entries: Vec<_> = std::iter::once(None)
+                    .chain(FollowStatus::FOLLOWING.into_iter().map(Some))
+                    .map(|status| Entry::Follow(FollowQuery { status, ..*query }))
+                    .collect();
+                entries.push(Entry::FollowUpdates);
+                entries.push(Entry::FollowSort);
+                entries
+            }
             Browse::Channel(Channel::Index(category, _)) => {
                 let mut entries = Vec::new();
                 if matches!(category, IndexCategory::Film(_)) {
@@ -266,6 +273,12 @@ impl Sections {
             (Entry::Rank(rank), Browse::Channel(Channel::Rank(current))) => rank == *current,
             (Entry::Follow(query), Browse::Channel(Channel::Following(current))) => {
                 query == *current
+            }
+            (Entry::FollowUpdates, Browse::Channel(Channel::Following(current))) => {
+                current.updates_only
+            }
+            (Entry::FollowSort, Browse::Channel(Channel::Following(current))) => {
+                current.sort != app_core::pgc_browse::FollowSort::default()
             }
             (Entry::Film(kind), Browse::Channel(Channel::Index(category, _))) => {
                 *category == IndexCategory::Film(kind)
@@ -317,6 +330,18 @@ impl Sections {
                 },
             ),
             Entry::Follow(query) => self.go(b, Browse::Channel(Channel::Following(query))),
+            Entry::FollowUpdates => {
+                if let Browse::Channel(Channel::Following(query)) = route {
+                    self.go(
+                        b,
+                        Browse::Channel(Channel::Following(FollowQuery {
+                            updates_only: !query.updates_only,
+                            ..query
+                        })),
+                    );
+                }
+            }
+            Entry::FollowSort => b.sheet.set(Some(Sheet::FollowSort)),
             Entry::Film(kind) => {
                 if !self.active(entry, &route) {
                     let category = IndexCategory::Film(kind);
@@ -376,38 +401,90 @@ impl Sections {
             let week = self.week(b);
             let mut row = bar.line();
             if !ctx.get().is_phone()
-                && entries
-                    .iter()
-                    .all(|entry| matches!(entry, Entry::Follow(_)))
+                && let Browse::Channel(Channel::Following(query)) = route
             {
-                let active_index = entries.iter().position(|entry| self.active(*entry, &route));
-                let items = entries
+                let status_entries: Vec<_> = entries
+                    .iter()
+                    .copied()
+                    .filter(|entry| matches!(entry, Entry::Follow(_)))
+                    .collect();
+                let active_index = status_entries
+                    .iter()
+                    .position(|entry| self.active(*entry, &route));
+                let items = status_entries
                     .into_iter()
                     .enumerate()
                     .map(|(i, entry)| {
-                        let Entry::Follow(query) = entry else {
+                        let Entry::Follow(q) = entry else {
                             unreachable!();
                         };
-                        SegmentedItem::new(query.status.map_or("全部", FollowStatus::label))
+                        SegmentedItem::new(q.status.map_or("全部", FollowStatus::label))
                             .with_test_id(format!("follow-{i}"))
                     })
                     .collect();
-                row = row.child(
-                    SegmentedControl::new()
-                        .compact(ctx.get().is_phone())
-                        .role(AccessibilityRole::Tab)
-                        .view(
+                let updates_idx = 4;
+                row = row
+                    .child(
+                        SegmentedControl::new()
+                            .compact(ctx.get().is_phone())
+                            .role(AccessibilityRole::Tab)
+                            .view(
+                                ctx,
+                                items,
+                                move || active_index,
+                                move |i| b.focused(Focus::Section(i)),
+                                || true,
+                                move |i| {
+                                    b.shell.note_touch_input();
+                                    self.activate(b, i);
+                                },
+                            ),
+                    )
+                    .child(view().flex_1())
+                    .child(FilterStrip::chip(
+                        ctx,
+                        FilterItem::new("仅看更新").with_test_id("follow-updates"),
+                        AccessibilityRole::Button,
+                        move || query.updates_only,
+                        move || b.focused(Focus::Section(updates_idx)),
+                        move || {
+                            b.shell.note_touch_input();
+                            self.activate(b, updates_idx);
+                        },
+                    ))
+                    .child(
+                        pill_button(
                             ctx,
-                            items,
-                            move || active_index,
-                            move |i| b.focused(Focus::Section(i)),
-                            || true,
-                            move |i| {
+                            None,
+                            query.sort.label(query.kind),
+                            move || b.focused(Focus::Section(5)),
+                            move || query.sort != app_core::pgc_browse::FollowSort::default(),
+                            move || {
                                 b.shell.note_touch_input();
-                                self.activate(b, i);
+                                b.sheet.set(Some(Sheet::FollowSort));
                             },
-                        ),
-                );
+                        )
+                        .child(icon(CHEVRON_DOWN, 13., || tokens::MUTED.rgba()))
+                        .test_id("follow-sort"),
+                    );
+                if !ctx.get().is_tv() {
+                    let list = b.anime.list_mode.get();
+                    row = row.child(
+                        crate::kit::controls::sized_icon_button(
+                            ctx,
+                            if list { MEDIA_IMAGE } else { LIST },
+                            if list { "网格视图" } else { "列表视图" },
+                            34.,
+                            || false,
+                            || false,
+                            move || {
+                                b.shell.note_touch_input();
+                                b.anime.list_mode.update(|v| *v = !*v);
+                            },
+                        )
+                        .test_id("follow-layout"),
+                    );
+                }
             } else {
                 let mut filter_index = 0;
                 for (i, entry) in entries.into_iter().enumerate() {
@@ -451,6 +528,18 @@ impl Sections {
                             query.status.map_or("全部", FollowStatus::label).into(),
                             format!("follow-{i}"),
                         ),
+                        Entry::FollowUpdates => {
+                            row = row.child(view().flex_1());
+                            FilterStrip::chip(
+                                ctx,
+                                FilterItem::new("仅看更新").with_test_id("follow-updates"),
+                                AccessibilityRole::Button,
+                                move || active,
+                                focused,
+                                press,
+                            )
+                        }
+                        Entry::FollowSort => continue,
                         Entry::Film(kind) => chip(kind.label().into(), format!("film-{i}")),
                         Entry::Queue => {
                             row = row.child(view().flex_1());

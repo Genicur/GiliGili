@@ -48,6 +48,13 @@ impl ContinueWatching {
         self.items.set(Rc::default());
     }
 
+    pub(super) fn invalidate(self, b: Browser) {
+        self.remote_loaded.replace(None);
+        if b.route.get_untracked() == Browse::Home(Home::Recommended) {
+            self.load(b, true);
+        }
+    }
+
     pub(super) fn len(self) -> usize {
         self.items.with_untracked(|items| items.len())
     }
@@ -383,7 +390,7 @@ mod tests {
                         account: NonZeroU64::MIN,
                         watch: None,
                         position: Some(FollowPosition {
-                            episode: NonZeroU32::new(5).unwrap(),
+                            episode: Some(NonZeroU32::new(5).unwrap()),
                             elapsed: Some(Duration::from_secs(300)),
                         }),
                     },
@@ -406,7 +413,7 @@ mod tests {
                         account: NonZeroU64::MIN,
                         watch: None,
                         position: Some(FollowPosition {
-                            episode: NonZeroU32::new(3).unwrap(),
+                            episode: Some(NonZeroU32::new(3).unwrap()),
                             elapsed: None,
                         }),
                     },

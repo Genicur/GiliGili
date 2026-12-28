@@ -159,7 +159,10 @@ impl Browser {
         });
         let has_menu = move || {
             !self.route.with(|r| matches!(r, Browse::History(_)))
-                && read().is_some_and(|c| matches!(c.target, Target::Online(_)))
+                && read().is_some_and(|c| {
+                    matches!(c.target, Target::Online(_))
+                        || self.rows.with(|r| r.follows.contains_key(&c.target.key()))
+                })
         };
         let single = computed(move || {
             self.revision.get();
@@ -187,9 +190,15 @@ impl Browser {
         let tile = VideoTile { cover, metrics };
         let list_mode = move || {
             self.route.with(|r| {
-                (library::favorites::active(ctx.get(), r) && self.favorites.list_mode.get())
+                (!ctx.get().is_tv()
+                    && matches!(r, Browse::Channel(Channel::Following(_)))
+                    && self.anime.list_mode.get())
+                    || (library::favorites::active(ctx.get(), r) && self.favorites.list_mode.get())
                     || (library::uses_rows(ctx.get(), r) && self.history.list_mode.get())
             })
+        };
+        let is_follow_card = move || {
+            read().is_some_and(|c| self.rows.with(|r| r.follows.contains_key(&c.target.key())))
         };
         let is_dismissed = move || {
             read().is_some_and(|c| {
@@ -252,30 +261,35 @@ impl Browser {
             })
             .otherwise(move || {
                 when(list_mode, move || {
-                    crate::kit::media::VideoRow {
-                        cover,
-                        width: computed(move || {
-                            if ctx.get().content_width() < 510. {
-                                112.
-                            } else {
-                                164.
-                            }
-                        }),
-                    }
-                    .render(
-                        false,
-                        focused,
-                        || false,
-                        move || {
-                            self.shell.note_touch_input();
-                            self.show(index())
-                        },
-                    )
-                    .bind_test_id(move || format!("video-card-{}", index()))
-                    .map(move |card| {
-                        crate::kit::controls::with_card_menu(card, move || {
-                            self.shell.note_touch_input();
-                            self.options(index());
+                    when(is_follow_card, move || {
+                        self.anime.row_card(self, index, read, focused)
+                    })
+                    .otherwise(move || {
+                        crate::kit::media::VideoRow {
+                            cover,
+                            width: computed(move || {
+                                if ctx.get().content_width() < 510. {
+                                    112.
+                                } else {
+                                    164.
+                                }
+                            }),
+                        }
+                        .render(
+                            false,
+                            focused,
+                            || false,
+                            move || {
+                                self.shell.note_touch_input();
+                                self.show(index())
+                            },
+                        )
+                        .bind_test_id(move || format!("video-card-{}", index()))
+                        .map(move |card| {
+                            crate::kit::controls::with_card_menu(card, move || {
+                                self.shell.note_touch_input();
+                                self.options(index());
+                            })
                         })
                     })
                 })

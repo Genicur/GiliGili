@@ -104,6 +104,8 @@ enum Sheet {
     Section(usize),
     Playlist(Option<usize>),
     Card(usize),
+    Follow(usize),
+    FollowSort,
     MineCard(mine::Rail, usize),
     Shortcuts,
     Filters(Option<usize>),
@@ -143,6 +145,8 @@ struct Rows {
     bios: mobile_client::search::Bios,
     favorite_ids: mobile_client::library::ResourceIds,
     watch_later_aids: mobile_client::library::WatchLaterIds,
+    follows: mobile_client::series::FollowMap,
+    follow_total: Option<usize>,
     favorite_overlap_until: Option<std::num::NonZeroU32>,
     issue: Option<app_core::feed::WeeklyIssue>,
     order: Option<mobile_client::social::Order>,
@@ -633,6 +637,7 @@ fn browser(shell: Shell) -> Browser {
     let grid_width = grid_width::GridResize::new(shell, route);
     let favorites = library::favorites::Directory::new();
     let history = history::Manager::new();
+    let anime = anime::Featured::new(shell.family == UiFamily::Phone);
     let count = signal(0);
     let previous_grid = stored(None);
     let geometry = computed(move || {
@@ -678,9 +683,12 @@ fn browser(shell: Shell) -> Browser {
             geometry.feature_first(ctx, count.get());
         }
         let history_rows = route.with(|r| library::uses_rows(ctx, r)) && history.list_mode.get();
-        if history_rows || (favorite && favorites.list_mode.get()) {
+        let follow_rows = !ctx.is_tv()
+            && route.with(|r| matches!(r, Browse::Channel(Channel::Following(_))))
+            && anime.list_mode.get();
+        if history_rows || follow_rows || (favorite && favorites.list_mode.get()) {
             geometry.columns = 1;
-            geometry.estimated = 104.;
+            geometry.estimated = if follow_rows { 112. } else { 104. };
             let space = ctx.content_width()
                 - if geometry.bottom {
                     0.
@@ -774,7 +782,7 @@ fn browser(shell: Shell) -> Browser {
         follows: relations::Follows::new(),
         following: following::Following::new(),
         live_following: live_following::Following::new(),
-        anime: anime::Featured::new(),
+        anime,
         continue_watching: continue_watching::ContinueWatching::new(),
         offset: stored(0.),
         away: signal(false),
@@ -1208,6 +1216,8 @@ pub(crate) fn page(shell: Shell) -> View {
                         Sheet::Channels(directory) => channels::page(b, directory).into_element(),
                         Sheet::MineCard(rail, index) => b.mine_actions(rail, index).into_element(),
                         Sheet::Card(index) => actions::page(b, index).into_element(),
+                        Sheet::Follow(index) => b.anime.follow_sheet(b, index).into_element(),
+                        Sheet::FollowSort => b.anime.sort_sheet(b).into_element(),
                         Sheet::Playlist(index) => playlist::page(b, index).into_element(),
                         Sheet::Filters(group) => filters::page(b, group).into_element(),
                         Sheet::Downloads if shell.offline => {
@@ -1287,6 +1297,7 @@ pub(crate) fn page(shell: Shell) -> View {
                 }))
             }
         }))
+        .child(b.anime.undo_toast(b))
         .child(b.detail.audio_queue(shell))
         .child(b.gallery.view())
 }
@@ -1564,7 +1575,7 @@ impl Browser {
                         };
                         catalog::load_history(&client, route, cursor, previous).await
                     } else {
-                        catalog::load(&client, route, cursor, prefs).await
+                        catalog::load(&client, route, cursor, prefs, mode == Load::Refresh).await
                     };
                     result.and_then(|loaded| {
                         let identity = loaded.identity;
@@ -1753,6 +1764,7 @@ impl Browser {
             if !append {
                 *rows = Rows::default();
                 rows.issue = loaded.issue;
+                rows.follow_total = loaded.follow_total;
             }
             rows.history = loaded.history;
             if let Some(order) = loaded.order {
@@ -1764,6 +1776,11 @@ impl Browser {
             }
             rows.append(loaded.page);
             rows.bios.extend(loaded.bios);
+            for (key, meta) in loaded.follows {
+                if rows.keys.contains(&key) {
+                    rows.follows.insert(key, meta);
+                }
+            }
             for (key,id) in loaded.favorite_ids {
                 if rows.keys.contains(&key) {
                     rows.favorite_ids.entry(key).or_insert(id);
@@ -2259,6 +2276,14 @@ impl Browser {
                         return;
                     }
                 }
+                if let Some(meta) = self
+                    .rows
+                    .with(|rows| rows.follows.get(&target.key()).cloned())
+                    && let Some(resume) = meta.resume
+                {
+                    self.detail.resume_season(meta.season, resume);
+                    return;
+                }
                 self.open(target);
             }
         } else if self.count.get_untracked() == 0 && !self.load.with_untracked(FeedLoad::is_loading)
@@ -2294,6 +2319,34 @@ impl Browser {
             self.search_space("");
         } else if library::keyword(&route).is_some_and(|s| !s.is_empty()) {
             self.go(library::with_keyword(route, ""));
+        } else if let Browse::Channel(Channel::Following(query)) = &route
+            && (query.status.is_some() || query.updates_only)
+            && self.rows.with(|rows| rows.follow_total.unwrap_or(0) > 0)
+        {
+            self.go(Browse::Channel(Channel::Following(
+                mobile_client::catalog::channels::FollowQuery {
+                    status: None,
+                    updates_only: false,
+                    ..*query
+                },
+            )));
+        } else if let Browse::Library(
+            mobile_client::library::Query::Category(app_core::favorites::FavoriteCategory::Pgc(
+                kind,
+                _,
+            )),
+            _,
+        ) = &route
+            && self.rows.with(|rows| rows.follow_total.unwrap_or(0) > 0)
+        {
+            let target = Browse::Channel(Channel::Following(
+                mobile_client::catalog::channels::FollowQuery::new(*kind, None),
+            ));
+            if self.shell.family == UiFamily::Phone {
+                self.open_grid(target, None);
+            } else {
+                self.go(target);
+            }
         } else if matches!(route, Browse::History(_)) {
             self.home(self.tabs.with(|tabs| tabs.active));
         } else {
@@ -3104,6 +3157,14 @@ impl Browser {
             }
             Some(Selection::Content(Destination::Open(target))) => {
                 self.search.set(false);
+                if let Some(meta) = self
+                    .rows
+                    .with(|rows| rows.follows.get(&target.key()).cloned())
+                    && let Some(resume) = meta.resume
+                {
+                    self.detail.resume_season(meta.season, resume);
+                    return;
+                }
                 self.open(target);
             }
             Some(Selection::Content(Destination::Results(query))) => {
@@ -3805,11 +3866,15 @@ impl Browser {
                                         app_core::pgc_browse::BrowseKind::Anime => "追番",
                                         app_core::pgc_browse::BrowseKind::Film => "追剧",
                                     };
-                                    match query.status {
-                                        Some(status) => {
-                                            format!("「{}」中暂无{kind}", status.label())
+                                    if query.updates_only {
+                                        format!("当前筛选下暂无有更新的{kind}")
+                                    } else {
+                                        match query.status {
+                                            Some(status) => {
+                                                format!("「{}」中暂无{kind}", status.label())
+                                            }
+                                            None => format!("暂无{kind}"),
                                         }
-                                        None => format!("暂无{kind}"),
                                     }
                                 }
                                 Browse::Home(_) | Browse::Channel(_)
@@ -3822,19 +3887,50 @@ impl Browser {
                             })
                         });
                         let caption = if has_error {
-                            Some("重试")
+                            Some("重试".to_owned())
                         } else {
                             self.route.with(|r| match r {
                                 _ if library::keyword(r).is_some_and(|s| !s.is_empty()) => {
-                                    Some("查看全部")
+                                    Some("查看全部".into())
                                 }
-                                Browse::Creator(q) if !q.keyword.is_empty() => Some("查看全部"),
-                                r if social::filtered(r) => Some("查看全部话题"),
-                                Browse::History(_) => Some("回到首页"),
+                                Browse::Creator(q) if !q.keyword.is_empty() => {
+                                    Some("查看全部".into())
+                                }
+                                r if social::filtered(r) => Some("查看全部话题".into()),
+                                Browse::Channel(Channel::Following(query))
+                                    if query.status.is_some() || query.updates_only =>
+                                {
+                                    let total =
+                                        self.rows.with(|rows| rows.follow_total).unwrap_or(0);
+                                    (total > 0).then(|| {
+                                        let kind = match query.kind {
+                                            app_core::pgc_browse::BrowseKind::Anime => "追番",
+                                            app_core::pgc_browse::BrowseKind::Film => "追剧",
+                                        };
+                                        format!("查看全部 {total} 部{kind}")
+                                    })
+                                }
+                                Browse::Library(
+                                    mobile_client::library::Query::Category(
+                                        app_core::favorites::FavoriteCategory::Pgc(kind, _),
+                                    ),
+                                    _,
+                                ) => {
+                                    let total =
+                                        self.rows.with(|rows| rows.follow_total).unwrap_or(0);
+                                    (total > 0).then(|| {
+                                        let label = match kind {
+                                            app_core::pgc_browse::BrowseKind::Anime => "追番",
+                                            app_core::pgc_browse::BrowseKind::Film => "追剧",
+                                        };
+                                        format!("查看全部 {total} 部{label}")
+                                    })
+                                }
+                                Browse::History(_) => Some("回到首页".into()),
                                 r if posts && social::timeline(r) && self.following.empty() => {
-                                    Some("搜索 UP 主")
+                                    Some("搜索 UP 主".into())
                                 }
-                                _ if ctx.get_untracked().is_tv() => Some("重新加载"),
+                                _ if ctx.get_untracked().is_tv() => Some("重新加载".into()),
                                 _ => None,
                             })
                         };
@@ -4011,10 +4107,10 @@ mod tests {
         let mut tabs = Tabs::default();
         let home = Browse::Home(Home::Popular);
         let anime = Browse::Channel(Channel::Following(
-            mobile_client::catalog::channels::FollowQuery {
-                kind: app_core::pgc_browse::BrowseKind::Anime,
-                status: None,
-            },
+            mobile_client::catalog::channels::FollowQuery::new(
+                app_core::pgc_browse::BrowseKind::Anime,
+                None,
+            ),
         ));
         let film = Browse::Home(Home::Film);
         for (i, route) in [home.clone(), anime.clone(), film.clone()]

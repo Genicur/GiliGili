@@ -19,7 +19,7 @@ fn tv_bangumi_and_film_follows_show_status_filters_and_account_prompts() -> Resu
         tv.wait_for("id:channel-bar")?;
         tv.wait_for("id:library-sign-in")?;
         assert!(tv.shows(sign_in_prompt) && tv.shows("登录主账号"));
-        assert!(tv.shows("全部") && tv.shows("想看") && tv.shows("在看") && tv.shows("已看"));
+        assert!(tv.shows("全部") && tv.shows("想看") && tv.shows("在看") && tv.shows("看过"));
         tv.press("id:follow-2")?;
         assert!(tv.screen().accessibility_state("id:follow-2")?.selected);
         tv.press("id:follow-1")?;

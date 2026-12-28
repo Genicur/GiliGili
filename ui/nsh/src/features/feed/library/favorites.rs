@@ -790,16 +790,11 @@ impl Directory {
                 controls.push(Control::Layout);
             }
             Browse::Library(Query::Category(Category::Pgc(kind, _)), _) => {
-                controls.extend(FollowStatus::FOLLOWING.map(|status| {
-                    Control::Category(
-                        Category::Pgc(*kind, status),
-                        if status == FollowStatus::Finished {
-                            "看过"
-                        } else {
-                            status.label()
-                        },
-                    )
-                }));
+                controls.extend(
+                    FollowStatus::FOLLOWING.map(|status| {
+                        Control::Category(Category::Pgc(*kind, status), status.label())
+                    }),
+                );
                 controls.push(Control::Layout);
             }
             Browse::Library(Query::Category(Category::Notes(_)), _) => {
@@ -863,16 +858,11 @@ impl Directory {
                 }
             }
             Browse::Library(Query::Category(Category::Pgc(kind, _)), _) => {
-                controls.extend(FollowStatus::FOLLOWING.map(|status| {
-                    Control::Category(
-                        Category::Pgc(*kind, status),
-                        if status == FollowStatus::Finished {
-                            "看过"
-                        } else {
-                            status.label()
-                        },
-                    )
-                }));
+                controls.extend(
+                    FollowStatus::FOLLOWING.map(|status| {
+                        Control::Category(Category::Pgc(*kind, status), status.label())
+                    }),
+                );
             }
             Browse::Library(Query::Category(Category::Notes(_)), _) => {
                 controls.extend([
@@ -1225,271 +1215,265 @@ impl Directory {
         when(
             move || b.route.with(|r| !self.phone_controls(b, r).is_empty()),
             move || {
-                view()
-                    .flex_none()
-                    .bg(tokens::CHROME)
-                    .pl(move || px(b.left_inset()))
-                    .child(
-                        bar.with_actions(
-                            || 8.,
-                            dynamic(move || {
-                                let route = b.route.get();
-                                let Browse::Library(ref query, _) = route else {
-                                    return None;
-                                };
-                                let controls = self.phone_controls(b, &route);
-                                if controls.is_empty() {
-                                    return None;
-                                }
-                                let (order, all, season) = match query {
-                                    Query::Collection(c) => {
-                                        let all = c.search_all.is_some();
-                                        let season = c.season();
-                                        let order = if season && !all {
-                                            if c.reverse {
-                                                "倒序".into()
-                                            } else {
-                                                "正序".into()
-                                            }
-                                        } else if c.reversed() {
-                                            format!("{} · 倒序", c.order.label())
+                view().flex_none().pl(move || px(b.left_inset())).child(
+                    bar.with_actions(
+                        || 8.,
+                        dynamic(move || {
+                            let route = b.route.get();
+                            let Browse::Library(ref query, _) = route else {
+                                return None;
+                            };
+                            let controls = self.phone_controls(b, &route);
+                            if controls.is_empty() {
+                                return None;
+                            }
+                            let (order, all, season) = match query {
+                                Query::Collection(c) => {
+                                    let all = c.search_all.is_some();
+                                    let season = c.season();
+                                    let order = if season && !all {
+                                        if c.reverse {
+                                            "倒序".into()
                                         } else {
-                                            c.order.label().into()
-                                        };
-                                        (order, all, season)
-                                    }
-                                    _ => (String::new(), false, false),
-                                };
-                                let mut line = bar.line().gap(px(4.));
-                                for (index, action) in controls.into_iter().enumerate() {
-                                    if matches!(action, Control::Layout) {
-                                        continue;
-                                    }
-                                    let focused = move || b.focused(Focus::Filter(index));
-                                    let press = move || {
-                                        b.shell.note_touch_input();
-                                        self.activate(b, index);
+                                            "正序".into()
+                                        }
+                                    } else if c.reversed() {
+                                        format!("{} · 倒序", c.order.label())
+                                    } else {
+                                        c.order.label().into()
                                     };
-                                    let pill = |title: String, active: bool, id: &'static str| {
-                                        crate::kit::controls::pill_button(
+                                    (order, all, season)
+                                }
+                                _ => (String::new(), false, false),
+                            };
+                            let mut line = bar.line().gap(px(4.));
+                            for (index, action) in controls.into_iter().enumerate() {
+                                if matches!(action, Control::Layout) {
+                                    continue;
+                                }
+                                let focused = move || b.focused(Focus::Filter(index));
+                                let press = move || {
+                                    b.shell.note_touch_input();
+                                    self.activate(b, index);
+                                };
+                                let pill = |title: String, active: bool, id: &'static str| {
+                                    crate::kit::controls::pill_button(
+                                        ctx,
+                                        None,
+                                        title,
+                                        focused,
+                                        move || active,
+                                        press,
+                                    )
+                                    .test_id(id)
+                                    .px(px(8.))
+                                };
+                                line = match action {
+                                    Control::Clear => {
+                                        let keyword = query.keyword().to_owned();
+                                        let chip = view()
+                                            .h(px(30.))
+                                            .px(px(8.))
+                                            .rounded(px(tokens::radius::SM))
+                                            .bg(tokens::active_fill_rgba())
+                                            .border(move || px(1. / pixel_ratio().max(1.)))
+                                            .border_color(move || {
+                                                tokens::ACCENT.rgba().opacity(0.28)
+                                            })
+                                            .flex_row()
+                                            .items_center()
+                                            .gap(px(4.))
+                                            .child(
+                                                text(keyword.clone())
+                                                    .text_size(move || {
+                                                        px(TypeScale::for_distance(
+                                                            ctx.get().distance,
+                                                        )
+                                                        .label)
+                                                    })
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(tokens::ACCENT)
+                                                    .number_of_lines(1),
+                                            )
+                                            .child(icon(CLOSE, 13., || tokens::ACCENT.rgba()))
+                                            .pointer_events(PointerEvents::None);
+                                        line.child(crate::kit::focus::focus_ring_only(
+                                            view()
+                                                .test_id("favorites-clear")
+                                                .h(px(44.))
+                                                .justify_center()
+                                                .role(AccessibilityRole::Button)
+                                                .label(keyword)
+                                                .accessibility_state(|| selection(true))
+                                                .active(|s| s.opacity(0.76))
+                                                .on_press(press)
+                                                .child(chip),
+                                            ctx,
+                                            focused,
+                                            tokens::radius::SM,
+                                        ))
+                                    }
+                                    Control::Scope => line.child(
+                                        crate::kit::controls::button(
                                             ctx,
                                             None,
-                                            title,
+                                            if all {
+                                                "全部收藏夹"
+                                            } else if season {
+                                                "此合集"
+                                            } else {
+                                                "此收藏夹"
+                                            },
+                                            crate::kit::controls::ButtonVariant::Quiet,
                                             focused,
-                                            move || active,
+                                            move || all,
+                                            || true,
                                             press,
                                         )
-                                        .test_id(id)
-                                        .px(px(8.))
-                                    };
-                                    line = match action {
-                                        Control::Clear => {
-                                            let keyword = query.keyword().to_owned();
-                                            let chip = view()
-                                                .h(px(30.))
-                                                .px(px(8.))
-                                                .rounded(px(tokens::radius::SM))
-                                                .bg(tokens::active_fill_rgba())
-                                                .border(move || px(1. / pixel_ratio().max(1.)))
-                                                .border_color(move || {
-                                                    tokens::ACCENT.rgba().opacity(0.28)
-                                                })
-                                                .flex_row()
-                                                .items_center()
-                                                .gap(px(4.))
-                                                .child(
-                                                    text(keyword.clone())
-                                                        .text_size(move || {
-                                                            px(TypeScale::for_distance(
-                                                                ctx.get().distance,
-                                                            )
-                                                            .label)
-                                                        })
-                                                        .font_weight(FontWeight::MEDIUM)
-                                                        .text_color(tokens::ACCENT)
-                                                        .number_of_lines(1),
-                                                )
-                                                .child(icon(CLOSE, 13., || tokens::ACCENT.rgba()))
-                                                .pointer_events(PointerEvents::None);
-                                            line.child(crate::kit::focus::focus_ring_only(
-                                                view()
-                                                    .test_id("favorites-clear")
-                                                    .h(px(44.))
-                                                    .justify_center()
-                                                    .role(AccessibilityRole::Button)
-                                                    .label(keyword)
-                                                    .accessibility_state(|| selection(true))
-                                                    .active(|s| s.opacity(0.76))
-                                                    .on_press(press)
-                                                    .child(chip),
-                                                ctx,
-                                                focused,
-                                                tokens::radius::SM,
-                                            ))
-                                        }
-                                        Control::Scope => {
-                                            line.child(
-                                                crate::kit::controls::button(
-                                                    ctx,
-                                                    None,
-                                                    if all {
-                                                        "全部收藏夹"
-                                                    } else if season {
-                                                        "此合集"
-                                                    } else {
-                                                        "此收藏夹"
-                                                    },
-                                                    crate::kit::controls::ButtonVariant::Quiet,
-                                                    focused,
-                                                    move || all,
-                                                    || true,
-                                                    press,
-                                                )
-                                                .test_id("favorites-scope")
-                                                .px(px(10.))
-                                                .gap(px(4.))
-                                                .child(icon(CHEVRON_DOWN, 13., move || {
-                                                    if all {
-                                                        tokens::ACCENT.rgba()
-                                                    } else {
-                                                        tokens::MUTED.rgba()
-                                                    }
-                                                }))
-                                                .tooltip(crate::kit::controls::icon_hint(
-                                                    "切换当前范围与全部收藏夹",
-                                                )),
-                                            )
-                                        }
-                                        Control::Order => line.child(
+                                        .test_id("favorites-scope")
+                                        .px(px(10.))
+                                        .gap(px(4.))
+                                        .child(icon(CHEVRON_DOWN, 13., move || {
+                                            if all {
+                                                tokens::ACCENT.rgba()
+                                            } else {
+                                                tokens::MUTED.rgba()
+                                            }
+                                        }))
+                                        .tooltip(
+                                            crate::kit::controls::icon_hint(
+                                                "切换当前范围与全部收藏夹",
+                                            ),
+                                        ),
+                                    ),
+                                    Control::Order => {
+                                        line.child(
                                             pill(order.clone(), false, "favorite-order").child(
                                                 icon(CHEVRON_DOWN, 13., || tokens::MUTED.rgba()),
                                             ),
-                                        ),
-                                        Control::Play => line.child(playlist::button(b, index)),
-                                        Control::Edit(_) => line.child(
-                                            crate::kit::controls::pill_button(
-                                                ctx,
-                                                Some(EDIT),
-                                                "编辑",
-                                                focused,
-                                                || false,
-                                                press,
-                                            )
-                                            .test_id("edit-folder")
-                                            .px(px(8.)),
-                                        ),
-                                        Control::Subscribe(id) => line.child(pill(
-                                            if self.is_subscribed(id) {
-                                                "已订阅"
-                                            } else {
-                                                "订阅"
-                                            }
-                                            .into(),
-                                            self.is_subscribed(id),
-                                            "favorite-subscribe",
-                                        )),
-                                        Control::FolderActions(_) => line.child(
-                                            crate::kit::controls::sized_icon_button(
-                                                ctx,
-                                                MORE,
-                                                "收藏夹操作",
-                                                36.,
-                                                focused,
-                                                || false,
-                                                press,
-                                            )
-                                            .test_id("favorite-folder-actions"),
-                                        ),
-                                        Control::Reorder(_) => line.child(pill(
-                                            "手动排序".into(),
-                                            false,
-                                            "favorite-reorder",
-                                        )),
-                                        Control::Manage => line.child(pill(
-                                            "批量管理".into(),
-                                            false,
-                                            "favorite-manage",
-                                        )),
-                                        Control::All => line.child(pill(
-                                            if self.all_selected(b) {
-                                                "取消全选"
-                                            } else {
-                                                "全选已加载"
-                                            }
-                                            .into(),
-                                            false,
-                                            "favorite-select-all",
-                                        )),
-                                        Control::Batch => line.child(
-                                            pill(
-                                                ui_nsh_widgets::library_list::batch_caption(
-                                                    self.selected.with(HashSet::len),
-                                                    "管理",
-                                                ),
-                                                false,
-                                                "favorite-batch",
-                                            )
-                                            .disabled(move || self.selected.with(|s| s.is_empty()))
-                                            .opacity(
-                                                move || {
-                                                    if self.selected.with(|s| s.is_empty()) {
-                                                        0.45_f32
-                                                    } else {
-                                                        1.
-                                                    }
-                                                },
-                                            ),
-                                        ),
-                                        Control::Done => {
-                                            line.child(pill("完成".into(), false, "favorite-done"))
-                                        }
-                                        Control::Category(value, label) => {
-                                            let active = *query == Query::Category(value);
-                                            line.child(crate::kit::controls::FilterStrip::chip(
-                                                ctx,
-                                                crate::kit::controls::FilterItem::new(label)
-                                                    .with_test_id(format!(
-                                                        "favorites-filter-{index}"
-                                                    )),
-                                                AccessibilityRole::Tab,
-                                                move || active,
-                                                focused,
-                                                press,
-                                            ))
-                                        }
-                                        Control::Directory | Control::Search | Control::Layout => {
-                                            line
-                                        }
+                                        )
                                     }
+                                    Control::Play => line.child(playlist::button(b, index)),
+                                    Control::Edit(_) => line.child(
+                                        crate::kit::controls::pill_button(
+                                            ctx,
+                                            Some(EDIT),
+                                            "编辑",
+                                            focused,
+                                            || false,
+                                            press,
+                                        )
+                                        .test_id("edit-folder")
+                                        .px(px(8.)),
+                                    ),
+                                    Control::Subscribe(id) => line.child(pill(
+                                        if self.is_subscribed(id) {
+                                            "已订阅"
+                                        } else {
+                                            "订阅"
+                                        }
+                                        .into(),
+                                        self.is_subscribed(id),
+                                        "favorite-subscribe",
+                                    )),
+                                    Control::FolderActions(_) => line.child(
+                                        crate::kit::controls::sized_icon_button(
+                                            ctx,
+                                            MORE,
+                                            "收藏夹操作",
+                                            36.,
+                                            focused,
+                                            || false,
+                                            press,
+                                        )
+                                        .test_id("favorite-folder-actions"),
+                                    ),
+                                    Control::Reorder(_) => line.child(pill(
+                                        "手动排序".into(),
+                                        false,
+                                        "favorite-reorder",
+                                    )),
+                                    Control::Manage => line.child(pill(
+                                        "批量管理".into(),
+                                        false,
+                                        "favorite-manage",
+                                    )),
+                                    Control::All => line.child(pill(
+                                        if self.all_selected(b) {
+                                            "取消全选"
+                                        } else {
+                                            "全选已加载"
+                                        }
+                                        .into(),
+                                        false,
+                                        "favorite-select-all",
+                                    )),
+                                    Control::Batch => line.child(
+                                        pill(
+                                            ui_nsh_widgets::library_list::batch_caption(
+                                                self.selected.with(HashSet::len),
+                                                "管理",
+                                            ),
+                                            false,
+                                            "favorite-batch",
+                                        )
+                                        .disabled(move || self.selected.with(|s| s.is_empty()))
+                                        .opacity(
+                                            move || {
+                                                if self.selected.with(|s| s.is_empty()) {
+                                                    0.45_f32
+                                                } else {
+                                                    1.
+                                                }
+                                            },
+                                        ),
+                                    ),
+                                    Control::Done => {
+                                        line.child(pill("完成".into(), false, "favorite-done"))
+                                    }
+                                    Control::Category(value, label) => {
+                                        let active = *query == Query::Category(value);
+                                        line.child(crate::kit::controls::FilterStrip::chip(
+                                            ctx,
+                                            crate::kit::controls::FilterItem::new(label)
+                                                .with_test_id(format!("favorites-filter-{index}")),
+                                            AccessibilityRole::Tab,
+                                            move || active,
+                                            focused,
+                                            press,
+                                        ))
+                                    }
+                                    Control::Directory | Control::Search | Control::Layout => line,
                                 }
-                                Some(line)
-                            }),
-                            Some(view().child(dynamic(move || {
-                                let route = b.route.get();
-                                let controls = self.phone_controls(b, &route);
-                                let index =
-                                    controls.iter().position(|c| matches!(c, Control::Layout))?;
-                                let list = self.list_mode.get();
-                                let focused = move || b.focused(Focus::Filter(index));
-                                Some(
-                                    crate::kit::controls::sized_icon_button(
-                                        ctx,
-                                        if list { MEDIA_IMAGE } else { LIST },
-                                        if list { "网格视图" } else { "列表视图" },
-                                        34.,
-                                        focused,
-                                        || false,
-                                        move || {
-                                            b.shell.note_touch_input();
-                                            self.activate(b, index);
-                                        },
-                                    )
-                                    .test_id("favorites-layout"),
+                            }
+                            Some(line)
+                        }),
+                        Some(view().child(dynamic(move || {
+                            let route = b.route.get();
+                            let controls = self.phone_controls(b, &route);
+                            let index =
+                                controls.iter().position(|c| matches!(c, Control::Layout))?;
+                            let list = self.list_mode.get();
+                            let focused = move || b.focused(Focus::Filter(index));
+                            Some(
+                                crate::kit::controls::sized_icon_button(
+                                    ctx,
+                                    if list { MEDIA_IMAGE } else { LIST },
+                                    if list { "网格视图" } else { "列表视图" },
+                                    34.,
+                                    focused,
+                                    || false,
+                                    move || {
+                                        b.shell.note_touch_input();
+                                        self.activate(b, index);
+                                    },
                                 )
-                            }))),
-                        )
-                        .test_id("favorites-toolbar"),
+                                .test_id("favorites-layout"),
+                            )
+                        }))),
                     )
+                    .test_id("favorites-toolbar"),
+                )
             },
         )
     }

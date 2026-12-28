@@ -38,7 +38,7 @@ pub(super) struct Header {
     request: Task,
 }
 
-const SHELVES: [Shelf; 8] = [
+const SHELVES: [Shelf; 9] = [
     Shelf::Videos,
     Shelf::Collections,
     Shelf::Articles,
@@ -47,14 +47,16 @@ const SHELVES: [Shelf; 8] = [
     Shelf::Favorites,
     Shelf::Subscriptions,
     Shelf::Series,
+    Shelf::Cinema,
 ];
 
-const TV_SHELVES: [Shelf; 5] = [
+const TV_SHELVES: [Shelf; 6] = [
     Shelf::Videos,
     Shelf::Collections,
     Shelf::Favorites,
     Shelf::Subscriptions,
     Shelf::Series,
+    Shelf::Cinema,
 ];
 
 fn default_shelves(tv: bool) -> &'static [Shelf] {
@@ -101,7 +103,7 @@ fn sections(tabs: &[SpaceSection], tv: bool) -> Vec<Section> {
                         _ => None,
                     })
                     .collect(),
-                SpaceTab::Bangumi => vec![Shelf::Series],
+                SpaceTab::Bangumi => vec![Shelf::Series, Shelf::Cinema],
                 SpaceTab::Courses => vec![Shelf::Courses],
             };
             if tv {
@@ -1124,6 +1126,7 @@ pub(super) fn more(b: Browser) -> View {
                         Shelf::Favorites => "公开的收藏夹",
                         Shelf::Subscriptions => "收藏的公开合集和列表",
                         Shelf::Series => "公开的追番记录",
+                        Shelf::Cinema => "公开的追剧记录",
                         _ => "",
                     },
                     s == current,

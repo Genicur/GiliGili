@@ -59,11 +59,14 @@ fn phone_portrait_and_shortwide_browse_bangumi_and_film_follows_by_status() -> R
         assert!(ui.shows(follow_label));
         assert!(ui.screen().id("id:channel-bar").is_err());
         assert!(ui.screen().id(tab).is_err());
-        for (i, label) in ["全部", "想看", "在看", "已看"].into_iter().enumerate() {
+        for (i, label) in ["全部", "想看", "在看", "看过"].into_iter().enumerate() {
             let id = format!("id:follow-{i}");
             ui.wait_for(&id)?;
             assert!(ui.shows(label));
         }
+        ui.wait_for("id:follow-updates")?;
+        ui.wait_for("id:follow-sort")?;
+        ui.wait_for("id:follow-layout")?;
         assert!(ui.screen().accessibility_state("id:follow-0")?.selected);
         ui.wait_for("id:library-sign-in")?;
         assert!(ui.shows(sign_in_prompt) && ui.shows("登录主账号"));

@@ -97,10 +97,28 @@ impl Browser {
         }
     }
 
+    fn follow_affected(route: &Browse) -> bool {
+        matches!(
+            route,
+            Browse::Channel(Channel::Following(_))
+                | Browse::Library(
+                    mobile_client::library::Query::Category(
+                        app_core::favorites::FavoriteCategory::Pgc(..),
+                    ),
+                    _,
+                )
+        )
+    }
+
+    pub(in crate::features) fn follows_changed_quiet(self) {
+        self.invalidate_creators(Self::follow_affected);
+        self.anime.invalidate(self);
+        self.continue_watching.invalidate(self);
+    }
+
     pub(in crate::features) fn follows_changed(self) {
-        let affected = |route: &Browse| matches!(route, Browse::Channel(Channel::Following(_)));
-        self.invalidate_creators(affected);
-        if self.route.with_untracked(affected) {
+        self.follows_changed_quiet();
+        if self.route.with_untracked(Self::follow_affected) {
             self.reset_grid();
             self.fetch(Load::Open);
         }
@@ -728,7 +746,6 @@ fn sections_bar(b: Browser) -> View {
         .justify_center()
         .flex_none()
         .h(px(46.))
-        .bg(tokens::CHROME)
         .border_b_1()
         .border_color(tokens::hairline)
         .pl(move || px(b.left_inset() + if compact() { 4. } else { 14. }))
@@ -1509,14 +1526,12 @@ mod tests {
     fn FollowsInvalidationFixture() -> impl IntoElement {
         crate::with_shell(|shell| {
             let b = browser(shell);
-            let follow_anime = Browse::Channel(Channel::Following(FollowQuery {
-                kind: BrowseKind::Anime,
-                status: Some(app_core::pgc::FollowStatus::Watching),
-            }));
-            let follow_film = Browse::Channel(Channel::Following(FollowQuery {
-                kind: BrowseKind::Film,
-                status: None,
-            }));
+            let follow_anime = Browse::Channel(Channel::Following(FollowQuery::new(
+                BrowseKind::Anime,
+                Some(app_core::pgc::FollowStatus::Watching),
+            )));
+            let follow_film =
+                Browse::Channel(Channel::Following(FollowQuery::new(BrowseKind::Film, None)));
             let home_anime = Browse::Home(Home::Anime);
             let make_rows = |id: &str| {
                 let mut rows = Rows::default();

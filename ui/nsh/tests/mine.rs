@@ -135,6 +135,12 @@ fn mine_fits_a_narrow_window_and_uses_touch_navigation() -> Result<(), String> {
     let account = rect(&ui, "id:mine-account")?;
     let settings = rect(&ui, "id:mine-settings")?;
     let page = rect(&ui, "id:mine-page")?;
+    assert_eq!(
+        ui.screen()
+            .view_style("id:mine-header")?
+            .and_then(|s| s.background_color),
+        None
+    );
     assert_eq!(header.origin.x, px(0.));
     assert_eq!(header.origin.y, px(0.));
     assert_eq!(header.size.width, px(390.));

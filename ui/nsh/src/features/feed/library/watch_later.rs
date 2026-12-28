@@ -150,7 +150,6 @@ impl WatchLaterBatch {
             .gap(px(tokens::space::XS))
             .px(px(tokens::space::SM))
             .py(px(6.))
-            .bg(tokens::CHROME)
             .border_b_1()
             .border_color(tokens::hairline)
             .child(

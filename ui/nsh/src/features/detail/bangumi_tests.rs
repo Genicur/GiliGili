@@ -476,13 +476,13 @@ fn phone_pgc_detail_guards_owner_supports_one_tap_subscribe_episode_reactions_an
     ui.press("id:detail-subscribe")?;
     ui.wait_for("id:detail-actions-menu")?;
     assert!(ui.shows("追更状态"));
-    assert!(ui.shows("想看") && ui.shows("在看") && ui.shows("已看") && ui.shows("取消追番"));
+    assert!(ui.shows("想看") && ui.shows("在看") && ui.shows("看过") && ui.shows("取消追番"));
     ui.back()?;
 
     ui.send_host_event("test.cmd", json!("sub-plan"))?;
     ui.wait_for("text:已追番 · 想看")?;
     ui.send_host_event("test.cmd", json!("sub-finished"))?;
-    ui.wait_for("text:已追番 · 已看")?;
+    ui.wait_for("text:已追番 · 看过")?;
     ui.send_host_event("test.cmd", json!("sub-cancel"))?;
     ui.wait_for("text:追番")?;
 

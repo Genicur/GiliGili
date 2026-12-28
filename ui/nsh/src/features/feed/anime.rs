@@ -1,15 +1,35 @@
 use super::*;
-use crate::kit::{
-    controls::divider,
-    focus::reveal_focused,
-    media::{TileState, Video, VideoCover, VideoTile},
+use crate::{
+    kit::{
+        controls::{divider, sized_icon_button, with_card_menu},
+        focus::{focus_chrome, reveal_focused},
+        media::{TileState, Video, VideoCover, VideoTile},
+    },
+    picker::{Choice, Picker},
 };
-use app_core::pgc_browse::BrowseKind;
+use app_core::{
+    pgc::{FollowStatus, SeasonLink},
+    pgc_browse::{BrowseKind, FollowSort},
+};
 use mobile_client::{
-    catalog::channels::FollowQuery,
-    series::{self, RecentAnime},
+    catalog::{Card, channels::FollowQuery},
+    series::{self, FollowMeta, RecentAnime},
 };
-use std::{num::NonZeroU64, time::Instant};
+use std::{
+    num::NonZeroU64,
+    time::{Duration, Instant},
+};
+
+#[derive(Clone)]
+struct UndoFollow {
+    kind: BrowseKind,
+    season: NonZeroU64,
+    previous: FollowStatus,
+    card: Rc<Card>,
+    meta: FollowMeta,
+    index: usize,
+    route: Browse,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Entry {
@@ -23,6 +43,11 @@ pub(super) struct Featured {
     items: [Signal<Rc<Vec<RecentAnime>>>; 2],
     loaded: [Stored<Option<Instant>>; 2],
     request: [Task; 2],
+    pub(super) list_mode: Signal<bool>,
+    undo: Stored<Option<UndoFollow>>,
+    undo_banner: Signal<Option<(BrowseKind, String)>>,
+    undo_timer: Task,
+    write: Task,
 }
 
 fn slot(kind: BrowseKind) -> usize {
@@ -30,11 +55,16 @@ fn slot(kind: BrowseKind) -> usize {
 }
 
 impl Featured {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(default_list: bool) -> Self {
         Self {
             items: [signal(Rc::default()), signal(Rc::default())],
             loaded: [stored(None), stored(None)],
             request: [Task::new(), Task::new()],
+            list_mode: signal(default_list),
+            undo: stored(None),
+            undo_banner: signal(None),
+            undo_timer: Task::new(),
+            write: Task::new(),
         }
     }
 
@@ -49,6 +79,20 @@ impl Featured {
             self.request[i].cancel();
             self.loaded[i].replace(None);
             self.items[i].set(Rc::default());
+        }
+        self.undo_timer.cancel();
+        self.undo.replace(None);
+        self.undo_banner.set(None);
+    }
+
+    pub(super) fn invalidate(self, b: Browser) {
+        for i in 0..2 {
+            self.loaded[i].replace(None);
+        }
+        match b.route.get_untracked() {
+            Browse::Home(Home::Anime) => self.load(b, BrowseKind::Anime, true),
+            Browse::Home(Home::Film) => self.load(b, BrowseKind::Film, true),
+            _ => {}
         }
     }
 
@@ -92,7 +136,7 @@ impl Featured {
         shell.load(
             self.request[i],
             Priority::Background,
-            move |app| series::recent_follows(app, kind),
+            move |app| series::recent_follows(app, kind, refresh),
             move |result| {
                 if epoch != shell.identity_epoch.get_untracked() {
                     return;
@@ -160,7 +204,7 @@ impl Featured {
         };
         match entry {
             Entry::All => {
-                let route = Browse::Channel(Channel::Following(FollowQuery { kind, status: None }));
+                let route = Browse::Channel(Channel::Following(FollowQuery::new(kind, None)));
                 if b.shell.family == UiFamily::Phone {
                     b.open_grid(route, None);
                 } else {
@@ -369,7 +413,7 @@ impl Featured {
         let open_follows = move || {
             b.shell.note_touch_input();
             b.open_grid(
-                Browse::Channel(Channel::Following(FollowQuery { kind, status: None })),
+                Browse::Channel(Channel::Following(FollowQuery::new(kind, None))),
                 None,
             );
         };
@@ -407,6 +451,495 @@ impl Featured {
             }))
             .pb(px(tokens::space::XS))
     }
+
+    pub(super) fn commit_pending(self, b: Browser) {
+        self.undo_timer.cancel();
+        let Some(pending) = self.undo.replace(None) else {
+            return;
+        };
+        self.undo_banner.set(None);
+        let client = b.shell.client.get();
+        let owner = b.shell.owner;
+        let epoch = b.shell.identity_epoch.get_untracked();
+        let kind = pending.kind;
+        let season = pending.season;
+        let previous = pending.previous;
+        self.write.start(async move {
+            let result = client
+                .write(move |app| {
+                    series::set_follow_status(app, kind, season, previous, FollowStatus::Unfollowed)
+                })
+                .await;
+            if !owner.is_live() || epoch != b.shell.identity_epoch.get_untracked() {
+                return;
+            }
+            match result {
+                Ok(()) => b.follows_changed_quiet(),
+                Err(error) => b.notify(error.to_string()),
+            }
+        });
+    }
+
+    pub(super) fn cancel_undo(self, b: Browser) {
+        self.undo_timer.cancel();
+        let Some(pending) = self.undo.replace(None) else {
+            return;
+        };
+        self.undo_banner.set(None);
+        if b.route.get_untracked() == pending.route {
+            let key = pending.card.target.key();
+            let count = b.rows.with(|rows| {
+                let at = pending.index.min(rows.items.len());
+                rows.keys.insert(key.clone());
+                rows.follows.insert(key, pending.meta);
+                rows.items.insert(at, pending.card);
+                if let Some(total) = rows.follow_total.as_mut() {
+                    *total = total.saturating_add(1);
+                }
+                rows.items.len()
+            });
+            b.revision.update(|n| *n += 1);
+            b.count.set(count);
+        }
+        b.notify("已撤销");
+    }
+
+    pub(super) fn set_status(self, b: Browser, index: usize, next: FollowStatus) {
+        let Some((card, meta)) = b.rows.with(|rows| {
+            let card = rows.items.get(index)?.clone();
+            let meta = rows.follows.get(&card.target.key())?.clone();
+            Some((card, meta))
+        }) else {
+            return;
+        };
+        if meta.status == next {
+            return;
+        }
+        self.commit_pending(b);
+        let route = b.route.get_untracked();
+        let key = card.target.key();
+        if next == FollowStatus::Unfollowed {
+            let remaining = b.rows.with(|rows| {
+                if index < rows.items.len() && rows.items[index].target.key() == key {
+                    rows.items.remove(index);
+                }
+                rows.keys.remove(&key);
+                rows.follows.remove(&key);
+                if let Some(total) = rows.follow_total.as_mut() {
+                    *total = total.saturating_sub(1);
+                }
+                rows.items.len()
+            });
+            b.revision.update(|n| *n += 1);
+            b.count.set(remaining);
+            if matches!(b.focus.get_untracked(), Focus::Card(_)) {
+                b.focus
+                    .set(Focus::Card(index.min(remaining.saturating_sub(1))));
+            }
+            let title = card.title.clone();
+            let kind = meta.kind;
+            self.undo.replace(Some(UndoFollow {
+                kind,
+                season: meta.season,
+                previous: meta.status,
+                card,
+                meta,
+                index,
+                route,
+            }));
+            self.undo_banner.set(Some((kind, title)));
+            self.undo_timer.start(async move {
+                timer(Duration::from_secs(5)).await;
+                self.commit_pending(b);
+            });
+            return;
+        }
+        let client = b.shell.client.get();
+        let owner = b.shell.owner;
+        let epoch = b.shell.identity_epoch.get_untracked();
+        let kind = meta.kind;
+        let season = meta.season;
+        let previous = meta.status;
+        self.write.start(async move {
+            let result = client
+                .write(move |app| series::set_follow_status(app, kind, season, previous, next))
+                .await;
+            if !owner.is_live() || epoch != b.shell.identity_epoch.get_untracked() {
+                return;
+            }
+            match result {
+                Ok(()) => {
+                    let filtered_out = match b.route.get_untracked() {
+                        Browse::Channel(Channel::Following(q)) => {
+                            q.status.is_some_and(|s| s != next)
+                        }
+                        Browse::Library(
+                            mobile_client::library::Query::Category(
+                                app_core::favorites::FavoriteCategory::Pgc(_, s),
+                            ),
+                            _,
+                        ) => s != next,
+                        _ => false,
+                    };
+                    if filtered_out {
+                        let remaining = b.rows.with(|rows| {
+                            if let Some(pos) = rows.items.iter().position(|c| c.target.key() == key)
+                            {
+                                rows.items.remove(pos);
+                            }
+                            rows.keys.remove(&key);
+                            rows.follows.remove(&key);
+                            rows.items.len()
+                        });
+                        b.revision.update(|n| *n += 1);
+                        b.count.set(remaining);
+                        if matches!(b.focus.get_untracked(), Focus::Card(_)) {
+                            b.focus
+                                .set(Focus::Card(index.min(remaining.saturating_sub(1))));
+                        }
+                    } else {
+                        b.rows.with(|rows| {
+                            if let Some(entry) = rows.follows.get_mut(&key) {
+                                entry.status = next;
+                            }
+                        });
+                        b.revision.update(|n| *n += 1);
+                    }
+                    b.follows_changed_quiet();
+                    b.notify(format!("已标记为「{}」", next.label()));
+                }
+                Err(error) => b.notify(error.to_string()),
+            }
+        });
+    }
+
+    pub(super) fn follow_sheet(self, b: Browser, index: usize) -> View {
+        let Some((title, meta)) = b.rows.with(|rows| {
+            let card = rows.items.get(index)?;
+            let meta = rows.follows.get(&card.target.key())?.clone();
+            Some((card.title.clone(), meta))
+        }) else {
+            return view();
+        };
+        let picker = Picker::for_shell(b.shell);
+        let unfollow_label = match meta.kind {
+            BrowseKind::Anime => "取消追番",
+            BrowseKind::Film => "取消追剧",
+        };
+        let rows = vec![
+            Choice::new(
+                FollowStatus::Plan.label(),
+                "",
+                meta.status == FollowStatus::Plan,
+            ),
+            Choice::new(
+                FollowStatus::Watching.label(),
+                "",
+                meta.status == FollowStatus::Watching,
+            ),
+            Choice::new(
+                FollowStatus::Finished.label(),
+                "",
+                meta.status == FollowStatus::Finished,
+            ),
+            Choice::new(unfollow_label, "移出列表（5 秒内可撤销）", false),
+            Choice::new("查看详情", "查看简介与选集", false),
+        ];
+        picker.set(title, rows, None);
+        let close = move || b.sheet.set(None);
+        let season = meta.season;
+        let choose = move |choice: usize| {
+            close();
+            match choice {
+                0 => self.set_status(b, index, FollowStatus::Plan),
+                1 => self.set_status(b, index, FollowStatus::Watching),
+                2 => self.set_status(b, index, FollowStatus::Finished),
+                3 => self.set_status(b, index, FollowStatus::Unfollowed),
+                4 => b.detail.start(Target::Series(SeasonLink::Season(season))),
+                _ => {}
+            }
+        };
+        on_back_press(move || {
+            close();
+            true
+        });
+        b.shell.on_key(move |key| picker.key(key, close, choose));
+        picker.view(close, choose)
+    }
+
+    pub(super) fn sort_sheet(self, b: Browser) -> View {
+        let Browse::Channel(Channel::Following(query)) = b.route.get_untracked() else {
+            return view();
+        };
+        let picker = Picker::for_shell(b.shell);
+        let rows: Vec<_> = FollowSort::ALL
+            .into_iter()
+            .map(|sort| Choice::new(sort.label(query.kind), "", sort == query.sort))
+            .collect();
+        picker.set("排序方式", rows, None);
+        let close = move || b.sheet.set(None);
+        let choose = move |choice: usize| {
+            close();
+            if let Some(&sort) = FollowSort::ALL.get(choice)
+                && sort != query.sort
+            {
+                b.go(Browse::Channel(Channel::Following(FollowQuery {
+                    sort,
+                    ..query
+                })));
+            }
+        };
+        on_back_press(move || {
+            close();
+            true
+        });
+        b.shell.on_key(move |key| picker.key(key, close, choose));
+        picker.view(close, choose)
+    }
+
+    pub(super) fn undo_toast(self, b: Browser) -> View {
+        let ctx = b.shell.ui_ctx;
+        view().child(dynamic(move || {
+            let (kind, title) = self.undo_banner.get()?;
+            let action = match kind {
+                BrowseKind::Anime => "取消追番",
+                BrowseKind::Film => "取消追剧",
+            };
+            let message = format!("已{action}「{title}」");
+            let bottom = if b.geometry.get().bottom {
+                ctx.get().bottom_nav_height() + 14.
+            } else {
+                20.
+            };
+            Some(
+                view()
+                    .test_id("follow-undo-toast")
+                    .absolute()
+                    .left(px(16.))
+                    .right(px(16.))
+                    .bottom(px(bottom))
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(12.))
+                    .px(px(14.))
+                    .py(px(10.))
+                    .rounded(px(tokens::radius::MD))
+                    .bg(tokens::INK)
+                    .child(
+                        text(message)
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(13.))
+                            .text_color(tokens::BG)
+                            .number_of_lines(1),
+                    )
+                    .child(
+                        view()
+                            .test_id("follow-undo-button")
+                            .px(px(10.))
+                            .py(px(4.))
+                            .rounded(px(tokens::radius::SM))
+                            .role(AccessibilityRole::Button)
+                            .label("撤销")
+                            .on_press(move || {
+                                b.shell.note_touch_input();
+                                self.cancel_undo(b);
+                            })
+                            .child(
+                                text("撤销")
+                                    .text_size(px(13.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(tokens::ACCENT),
+                            ),
+                    ),
+            )
+        }))
+    }
+
+    pub(super) fn row_card(
+        self,
+        b: Browser,
+        index: impl Fn() -> usize + Copy + 'static,
+        read: impl Fn() -> Option<Rc<Card>> + Copy + 'static,
+        focused: impl Fn() -> bool + Copy + 'static,
+    ) -> View {
+        let ctx = b.shell.ui_ctx;
+        let row = focus_chrome(
+            view()
+                .w_full()
+                .flex_row()
+                .items_center()
+                .gap(px(12.))
+                .px(px(10.))
+                .py(px(8.))
+                .role(AccessibilityRole::Button)
+                .bind_test_id(move || format!("video-card-{}", index()))
+                .label(move || {
+                    let Some(card) = read() else {
+                        return SharedString::default();
+                    };
+                    let key = card.target.key();
+                    b.rows
+                        .with(|rows| {
+                            if let Some(meta) = rows.follows.get(&key) {
+                                format!(
+                                    "{}，{}，{}",
+                                    card.title,
+                                    meta.meta.as_deref().unwrap_or(""),
+                                    meta.progress
+                                )
+                            } else {
+                                format!("{}，{}", card.title, card.owner)
+                            }
+                        })
+                        .into()
+                })
+                .on_press(move || {
+                    b.shell.note_touch_input();
+                    b.show(index());
+                })
+                .child(dynamic(move || {
+                    let card = read()?;
+                    let key = card.target.key();
+                    let meta = b.rows.with(|rows| rows.follows.get(&key).cloned())?;
+                    let cover = catalog::cover_url(card.cover.as_deref(), 352, true);
+                    let badge = card.badge.clone();
+                    let has_update = meta.has_update;
+                    let scale = TypeScale::for_distance(ctx.get().distance);
+                    let show_status = match b.route.get_untracked() {
+                        Browse::Channel(Channel::Following(q)) => q.status.is_none(),
+                        _ => false,
+                    };
+                    Some(
+                        view()
+                            .flex_1()
+                            .min_w_0()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(12.))
+                            .child(
+                                view()
+                                    .w(px(64.))
+                                    .h(px(92.))
+                                    .flex_none()
+                                    .rounded(px(tokens::radius::SM))
+                                    .overflow_hidden()
+                                    .bg(tokens::CHROME)
+                                    .relative()
+                                    .child(cover.map(|url| {
+                                        image(ImageSrc::from(url))
+                                            .size_full()
+                                            .object_fit(ResizeMode::Cover)
+                                    }))
+                                    .child(has_update.then(|| {
+                                        view()
+                                            .absolute()
+                                            .top(px(4.))
+                                            .left(px(4.))
+                                            .px(px(5.))
+                                            .py(px(1.5))
+                                            .rounded(px(4.))
+                                            .bg(tokens::ACCENT)
+                                            .child(
+                                                text("有更新")
+                                                    .text_size(px(10.))
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(rgb(tokens::player::INK)),
+                                            )
+                                    }))
+                                    .child((!has_update).then_some(badge).flatten().map(|label| {
+                                        view()
+                                            .absolute()
+                                            .bottom(px(4.))
+                                            .right(px(4.))
+                                            .px(px(5.))
+                                            .py(px(1.5))
+                                            .rounded(px(4.))
+                                            .bg(rgb(tokens::player::SCRIM).opacity(0.72))
+                                            .child(
+                                                text(label)
+                                                    .text_size(px(10.))
+                                                    .text_color(rgb(tokens::player::INK)),
+                                            )
+                                    })),
+                            )
+                            .child(
+                                view()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .gap(px(4.))
+                                    .child(
+                                        text(card.title.clone())
+                                            .text_size(px(scale.body))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(tokens::INK)
+                                            .number_of_lines(2),
+                                    )
+                                    .child(meta.meta.map(|info| {
+                                        text(info)
+                                            .text_size(px(scale.meta))
+                                            .text_color(tokens::MUTED)
+                                            .number_of_lines(1)
+                                    }))
+                                    .child(
+                                        view()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap(px(6.))
+                                            .child(
+                                                text(meta.progress)
+                                                    .flex_shrink(1.)
+                                                    .min_w_0()
+                                                    .text_size(px(scale.meta))
+                                                    .text_color(if meta.has_update {
+                                                        tokens::ACCENT
+                                                    } else {
+                                                        tokens::MUTED
+                                                    })
+                                                    .number_of_lines(1),
+                                            )
+                                            .child(show_status.then(|| {
+                                                view()
+                                                    .px(px(6.))
+                                                    .py(px(1.5))
+                                                    .rounded(px(4.))
+                                                    .bg(tokens::CHROME)
+                                                    .child(
+                                                        text(meta.status.label())
+                                                            .text_size(px(11.))
+                                                            .text_color(tokens::MUTED),
+                                                    )
+                                            })),
+                                    ),
+                            ),
+                    )
+                }))
+                .child(
+                    sized_icon_button(
+                        ctx,
+                        MORE_VERT,
+                        "管理追剧状态",
+                        34.,
+                        || false,
+                        || false,
+                        move || {
+                            b.shell.note_touch_input();
+                            b.options(index());
+                        },
+                    )
+                    .bind_test_id(move || format!("follow-more-{}", index())),
+                ),
+            ctx,
+            focused,
+            || false,
+            tokens::radius::SM,
+        );
+        with_card_menu(row, move || {
+            b.shell.note_touch_input();
+            b.options(index());
+        })
+    }
 }
 
 #[cfg(test)]
@@ -435,7 +968,7 @@ mod tests {
                         resume: FollowResume {
                             account: NonZeroU64::MIN,
                             position: Some(FollowPosition {
-                                episode: 3.try_into().unwrap(),
+                                episode: Some(3.try_into().unwrap()),
                                 elapsed: None,
                             }),
                             watch: None,
@@ -522,6 +1055,116 @@ mod tests {
         ui.wait_for("id:channel-bar")?;
         assert!(ui.shows("我的追番"));
         assert!(!ui.shows("继续追番"));
+        Ok(())
+    }
+
+    #[component]
+    fn PhoneFilmFollowListPage() -> impl IntoElement {
+        crate::with_shell(|shell| {
+            let b = browser(shell);
+            b.route
+                .set(Browse::Channel(Channel::Following(FollowQuery::new(
+                    BrowseKind::Film,
+                    None,
+                ))));
+            let sid = NonZeroU64::new(99).unwrap();
+            let target = Target::Series(SeasonLink::Season(sid));
+            let key = target.key();
+            let mut follows = mobile_client::series::FollowMap::new();
+            follows.insert(
+                key.clone(),
+                FollowMeta {
+                    kind: BrowseKind::Film,
+                    season: sid,
+                    status: FollowStatus::Finished,
+                    meta: Some("电影 · 日本".into()),
+                    progress: "看到 0:01".into(),
+                    has_update: false,
+                    resume: None,
+                },
+            );
+            let card = Card {
+                target,
+                title: "刀剑神域进击篇：无星之夜".into(),
+                owner: "看到 0:01".into(),
+                badge: Some("独家".into()),
+                cover: None,
+                duration: None,
+                views: None,
+                document: None,
+                post: None,
+                published: None,
+                owner_id: None,
+                danmaku: None,
+                viewed_at: None,
+                history_key: None,
+                progress: None,
+            };
+            b.display(
+                mobile_client::catalog::Loaded {
+                    follows,
+                    follow_total: Some(1),
+                    ..mobile_client::catalog::Page {
+                        items: vec![card],
+                        next: None,
+                    }
+                    .into()
+                },
+                Load::Open,
+            );
+            view()
+                .size_full()
+                .child(b.phone_workspace())
+                .child(dynamic(move || match b.sheet.get()? {
+                    Sheet::Follow(i) => Some(b.anime.follow_sheet(b, i)),
+                    Sheet::FollowSort => Some(b.anime.sort_sheet(b)),
+                    _ => None,
+                }))
+                .child(b.anime.undo_toast(b))
+        })
+    }
+
+    #[test]
+    fn phone_film_follows_show_list_metadata_and_undo_unfollow() -> Result<(), String> {
+        let private = tempfile::tempdir().unwrap();
+        let dir = private.path();
+        let root = windowed_root::<PhoneFilmFollowListPage>()
+            .app_id("io.github.giligili.film")
+            .capabilities_json(
+                r#"{"host":["giligili.environment","giligili.getEnvironment","giligili.key","giligili.codecs"]}"#,
+            );
+        let mut cfg = EngineConfig::new(root);
+        cfg.environment.os = Os::Android;
+        cfg.viewport = Size {
+            width: px(390.),
+            height: px(844.),
+        };
+        cfg.support_dir = Some(dir.join("runtime"));
+        cfg.data_dir = Some(dir.join("state"));
+        let launch = json!({
+            "tv": false, "smallest_width_dp": 390, "secure_storage": true,
+            "files": crate::fixture_storage().join("files"), "cache": crate::fixture_storage().join("cache")
+        });
+        cfg.host.send("giligili.environment", launch).unwrap();
+        cfg.host
+            .handle("giligili.codecs", |call| call.resolve(json!(["video/avc"])));
+        let mut ui = Headless::start(cfg).unwrap();
+        ui.first_render()?;
+        ui.wait_for("id:follow-more-0")?;
+        assert!(ui.shows("刀剑神域进击篇：无星之夜"));
+        assert!(ui.shows("电影 · 日本"));
+        assert!(ui.shows("看到 0:01"));
+        assert!(ui.shows("看过"));
+
+        ui.press("id:follow-more-0")?;
+        ui.wait_for("text:取消追剧")?;
+        ui.press("text:取消追剧")?;
+        ui.wait_for("id:follow-undo-button")?;
+        assert!(!ui.shows("刀剑神域进击篇：无星之夜"));
+
+        ui.press("id:follow-undo-button")?;
+        ui.wait_for("id:follow-more-0")?;
+        assert!(ui.shows("刀剑神域进击篇：无星之夜"));
         Ok(())
     }
 }

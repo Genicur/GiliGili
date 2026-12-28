@@ -171,11 +171,10 @@ pub fn header(
             button(
                 Space,
                 view()
-                    .min_w(px(44.))
-                    .h(px(44.))
+                    .size(px(44.))
                     .items_center()
                     .justify_center()
-                    .child(label("空间", 13., MUTED)),
+                    .child(icon(PROFILE, 20., || PRIMARY.rgba())),
                 "个人空间",
             )
         }))

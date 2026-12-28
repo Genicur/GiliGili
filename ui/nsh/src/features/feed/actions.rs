@@ -94,6 +94,13 @@ impl Browser {
         {
             self.ask_remove(i);
         } else if self.rows.with(|r| {
+            r.items
+                .get(i)
+                .is_some_and(|c| r.follows.contains_key(&c.target.key()))
+        }) {
+            self.focus.set(Focus::Card(i));
+            self.sheet.set(Some(Sheet::Follow(i)));
+        } else if self.rows.with(|r| {
             r.items.get(i).is_some_and(|c| {
                 matches!(c.target, Target::Online(_))
                     && !self

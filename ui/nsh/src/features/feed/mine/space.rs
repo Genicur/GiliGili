@@ -89,7 +89,7 @@ fn group(s: Shelf) -> Shelf {
         Shelf::Following
     } else if s.is_fans() {
         Shelf::Fans
-    } else if s.directory() || matches!(s, Shelf::Account(_)) {
+    } else if s.directory() || matches!(s, Shelf::Account(_) | Shelf::Series | Shelf::Cinema) {
         s
     } else {
         Shelf::Uploads
@@ -100,12 +100,14 @@ fn is_secondary(s: Shelf) -> bool {
     s.directory()
         || matches!(
             s,
-            Shelf::Account(
-                AccountSection::Privacy
-                    | AccountSection::Security
-                    | AccountSection::Coins
-                    | AccountSection::Experience
-            )
+            Shelf::Series
+                | Shelf::Cinema
+                | Shelf::Account(
+                    AccountSection::Privacy
+                        | AccountSection::Security
+                        | AccountSection::Coins
+                        | AccountSection::Experience
+                )
         )
 }
 
@@ -467,6 +469,8 @@ impl Space {
         };
         let picker = Picker::for_shell(b.shell);
         let mut sections = vec![
+            Shelf::Series,
+            Shelf::Cinema,
             Shelf::Account(AccountSection::Privacy),
             Shelf::Account(AccountSection::Security),
             Shelf::Account(AccountSection::Coins),

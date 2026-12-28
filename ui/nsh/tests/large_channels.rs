@@ -46,7 +46,10 @@ fn follows_stay_account_bound_under_the_active_catalog() -> Result<(), String> {
         assert!(ui.screen().accessibility_state(home)?.selected);
         ui.wait_for("id:channel-bar")?;
         ui.wait_for("text:在看")?;
-        assert!(ui.shows("想看") && ui.shows("已看"));
+        assert!(ui.shows("想看") && ui.shows("看过"));
+        ui.wait_for("id:follow-updates")?;
+        ui.wait_for("id:follow-sort")?;
+        ui.wait_for("id:follow-layout")?;
         ui.press("text:在看")?;
         assert!(ui.screen().id("id:choices").is_err());
         ui.wait_for("id:library-sign-in")?;

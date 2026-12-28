@@ -164,7 +164,6 @@ impl Browser {
             .test_id("mine-header")
             .w_full()
             .flex_none()
-            .bg(tokens::CHROME)
             .border_b_1()
             .border_color(tokens::hairline)
             .pt(move || px(ctx.get().overscan_padding().top))
