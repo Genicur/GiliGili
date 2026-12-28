@@ -242,7 +242,7 @@ jobs:
 
   linux_host:
     needs: [plan, route]
-    if: needs.route.outputs.linux != '' && (needs.plan.outputs.linux == 'true' || needs.plan.outputs.android == 'true')
+    if: needs.route.outputs.linux != '' && (needs.plan.outputs.android == 'true' || (inputs.runner == 'local' && needs.plan.outputs.linux == 'true'))
     runs-on: ${{ needs.route.outputs.linux }}
     timeout-minutes: 3
     outputs:
@@ -443,7 +443,7 @@ jobs:
     needs: [plan, route, apple_host]
     name: ${{ matrix.platform }} / arm64 (unsigned)
     if: "!cancelled() && (needs.plan.outputs.ios == 'true' || needs.plan.outputs.tvos == 'true')"
-    runs-on: ${{ needs.apple_host.outputs[matrix.platform] == 'true' && needs.route.outputs.macos || 'macos-26' }}
+    runs-on: ${{ (inputs.runner == 'local' || (needs.plan.outputs.macos != 'true' && (matrix.platform == 'ios' || needs.plan.outputs.ios != 'true'))) && needs.apple_host.outputs[matrix.platform] == 'true' && needs.route.outputs.macos || 'macos-26' }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
@@ -456,9 +456,12 @@ jobs:
       GILIGILI_APPLE_BUILD_NUMBER: ${{ matrix.platform == 'ios' && needs.plan.outputs.ios_build || needs.plan.outputs.tvos_build }}
     steps:
       - *checkout
-      - name: Use temporary Apple build directory
+      - name: Use persistent Apple build directory
         if: runner.environment == 'self-hosted'
-        run: echo "GILIGILI_APPLE_ROOT=$RUNNER_TEMP/apple" >> "$GITHUB_ENV"
+        run: |
+          cache_root="$(dirname "$RUNNER_TEMP")/giligili-ci-cache/apple"
+          mkdir -p "$cache_root"
+          echo "GILIGILI_APPLE_ROOT=$cache_root" >> "$GITHUB_ENV"
       - name: Prepare Apple toolchain and NSH
         run: scripts/mobile/tvos setup
       - name: Build device app
@@ -498,7 +501,7 @@ jobs:
     name: x86_64-unknown-linux-gnu
     needs: [plan, route, linux_host, libmpv_x64]
     if: "!cancelled() && needs.libmpv_x64.result == 'success'"
-    runs-on: ${{ needs.linux_host.outputs.appimage == 'true' && needs.route.outputs.linux || 'ubuntu-24.04' }}
+    runs-on: ${{ inputs.runner == 'local' && needs.linux_host.outputs.appimage == 'true' && needs.route.outputs.linux || 'ubuntu-24.04' }}
     container: ubuntu:22.04
     timeout-minutes: 90
     env:
@@ -555,7 +558,7 @@ jobs:
 
       - &cache-rust
         name: Cache Rust dependencies
-        if: runner.environment == 'github-hosted' || runner.os == 'Linux'
+        if: runner.environment == 'github-hosted'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           key: ${{ env.BUILD_SYSTEM }}-${{ env.RUST_TARGET }}-${{ env.RELEASE_PROFILE }}
@@ -820,7 +823,10 @@ jobs:
       - *checkout
       - name: Isolate the Intel target from the native runner cache
         if: runner.environment == 'self-hosted' && matrix.cpu == 'x64'
-        run: echo "CARGO_TARGET_DIR=$RUNNER_TEMP/intel-target" >> "$GITHUB_ENV"
+        run: |
+          cache_root="$(dirname "$RUNNER_TEMP")/giligili-ci-cache/macos-x64-target"
+          mkdir -p "$cache_root"
+          echo "CARGO_TARGET_DIR=$cache_root" >> "$GITHUB_ENV"
 
       - name: Cache dylibbundler
         if: runner.environment == 'github-hosted'
@@ -1139,6 +1145,6 @@ jobs:
       linux: ${{ needs.libmpv_x64.result == 'success' }}
       macos: ${{ needs.plan.outputs.macos == 'true' }}
       mobile: ${{ needs.plan.outputs.android == 'true' || needs.plan.outputs.ios == 'true' || needs.plan.outputs.tvos == 'true' }}
-      runner: ${{ inputs.runner || 'auto' }}
+      runner: ${{ inputs.runner == 'local' && 'local' || 'hosted' }}
     secrets:
       CI_RUNNERS_READ_TOKEN: ${{ secrets.CI_RUNNERS_READ_TOKEN }}
