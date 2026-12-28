@@ -16,8 +16,6 @@ use std::{
 };
 
 use libmpv2::{Mpv, MpvInitializer};
-#[cfg(target_os = "macos")]
-use libmpv2::{Error as MpvError, mpv_error};
 use media_core::{
     playback::{Mode, OutputOptions, StartupStage, StartupTrace, SubtitleFile, VideoCommand},
     source::{RelayFactory, Source},
