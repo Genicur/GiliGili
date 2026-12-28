@@ -1157,9 +1157,10 @@ jobs:
           retention-days: 7
 
   verify_full:
-    needs: [plan, libmpv_x64]
+    needs: [plan, route, libmpv_x64]
     if: >-
       !cancelled() && needs.plan.result == 'success' &&
+      (needs.route.result == 'success' || needs.route.result == 'skipped') &&
       needs.plan.outputs.skip_full_tests != 'true' &&
       (needs.plan.outputs.linux != 'true' || needs.libmpv_x64.result == 'success') &&
       (needs.libmpv_x64.result == 'success' ||
@@ -1174,5 +1175,6 @@ jobs:
       macos: ${{ needs.plan.outputs.macos == 'true' }}
       mobile: ${{ needs.plan.outputs.android == 'true' || needs.plan.outputs.ios == 'true' || needs.plan.outputs.tvos == 'true' }}
       runner: ${{ inputs.runner == 'local' && 'local' || 'hosted' }}
+      macos_runner: ${{ inputs.runner != 'hosted' && needs.route.outputs.macos || '' }}
     secrets:
       CI_RUNNERS_READ_TOKEN: ${{ secrets.CI_RUNNERS_READ_TOKEN }}

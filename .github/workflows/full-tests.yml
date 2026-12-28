@@ -32,6 +32,9 @@ on:
       runner:
         type: string
         default: auto
+      macos_runner:
+        type: string
+        default: ''
     secrets:
       CI_RUNNERS_READ_TOKEN:
         required: false
@@ -52,7 +55,7 @@ jobs:
       linux: ${{ steps.select.outputs.linux }}
       macos: ${{ steps.select.outputs.macos }}
       mobile: ${{ steps.select.outputs.mobile }}
-      macos_runner: ${{ steps.route.outputs.macos || 'macos-26' }}
+      macos_runner: ${{ inputs.macos_runner || steps.route.outputs.macos || 'macos-26' }}
       linux_runner: ${{ steps.route.outputs.linux || 'ubuntu-24.04' }}
       mobile_runner: ${{ (inputs.runner == 'local' || steps.select.outputs.linux != 'true') && steps.route.outputs.linux || 'ubuntu-24.04' }}
     steps:
