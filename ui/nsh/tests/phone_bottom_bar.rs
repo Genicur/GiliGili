@@ -147,8 +147,10 @@ fn phone_bottom_bar_customization_pinned_tabs_and_search_restore() -> Result<(),
     ui.press("id:settings-navigation")?;
     ui.press("id:settings-phone-bar")?;
     ui.press("id:nav-reset")?;
-    ui.wait_for("text:恢复默认底部栏入口？")?;
-    ui.press("text:恢复默认")?;
+    ui.wait_until("social restored", Duration::from_secs(2), |s| {
+        s.accessibility_state("id:nav-link-6")
+            .is_ok_and(|state| state.checked == Some(nsh_core::Checked::True))
+    })?;
     ui.wait_for("id:navigation-order")?;
     ui.back()?;
     ui.wait_for("id:settings-phone-bar")?;

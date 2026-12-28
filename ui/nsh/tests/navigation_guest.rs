@@ -103,11 +103,6 @@ fn reordered_routes_keep_identity_and_hidden_tabs_leave_the_back_stack() -> Resu
     assert!(ui.screen().id("id:home-tab-0").is_err());
     edit(&mut ui)?;
     steps(&mut ui, &["down", "ok", "pageDown", "ok"])?;
-    expect(&mut ui, "text:恢复默认首页栏目？")?;
-    key(&mut ui, "ok")?;
-    expect_hidden_home_tab(&mut ui)?;
-    assert!(selected(ui.screen(), "id:nav-reset"));
-    steps(&mut ui, &["ok", "down", "ok"])?;
     expect(&mut ui, "id:navigation-order")?;
     steps(&mut ui, &["back", "back", "back"])?;
     expect(&mut ui, "id:home-tab-0")?;

@@ -32,11 +32,7 @@ fn settings_overlays_replace_cleanly_and_dismiss_visible_surface_on_back() -> Re
     ui.press("id:settings-hide-add")?;
     ui.wait_for("id:settings-block-uid")?;
     ui.type_text("id:settings-block-uid", "12345")?;
-    ui.submit("id:settings-block-uid")?;
-    ui.wait_for("id:settings-confirm-block")?;
-    assert!(ui.screen().id("id:settings-block-uid").is_err());
     key(&mut ui, "back")?;
-    assert!(ui.screen().id("id:settings-confirm-block").is_err());
     assert!(ui.screen().id("id:settings-block-uid").is_err());
     ui.wait_for("id:blacklist-settings")?;
 

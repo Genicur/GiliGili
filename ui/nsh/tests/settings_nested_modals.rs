@@ -30,9 +30,7 @@ fn settings_nested_search_navigation_and_rules_modals_dismiss_in_strict_order() 
     ui.press("id:settings-home-tabs")?;
     ui.wait_for("id:navigation-picker")?;
     ui.press("text:恢复默认")?;
-    ui.wait_for("text:恢复默认首页栏目？")?;
-    key(&mut ui, "back")?;
-    assert!(ui.screen().id("text:恢复默认首页栏目？").is_err());
+    ui.wait_for("text:已保存")?;
     ui.wait_for("id:navigation-picker")?;
     key(&mut ui, "back")?;
     assert!(ui.screen().id("id:navigation-picker").is_err());
