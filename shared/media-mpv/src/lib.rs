@@ -1154,7 +1154,8 @@ fn play_url<V: VideoOutput>(
                         wake.request_events();
                         let visible = !stream.ready() || playback.gate.video_visible();
                         if visible {
-                            mpv.set_property("vid", "auto").map_err(stream_error)?;
+                            set_video_track(mpv, true, &playback.pause, &status, stream)
+                                .map_err(stream_error)?;
                             *playback.output = OutputMode::Video(VideoVisibility::Visible {
                                 restoring_until: (!playback.pause.is_suspended())
                                     .then(|| Instant::now() + VIDEO_RESTORE_TIMEOUT),
@@ -1164,7 +1165,8 @@ fn play_url<V: VideoOutput>(
                             let _ = wake.take_render();
                             *playback.output = OutputMode::Video(VideoVisibility::HiddenDisabled);
                         } else {
-                            mpv.set_property("vid", "auto").map_err(stream_error)?;
+                            set_video_track(mpv, true, &playback.pause, &status, stream)
+                                .map_err(stream_error)?;
                             playback.video.visible(false);
                             *playback.output = OutputMode::Video(VideoVisibility::HiddenSkipped);
                         }
