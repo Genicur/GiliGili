@@ -586,6 +586,7 @@ pub struct SettingsChoice<I: SearchableListItem + PartialEq + 'static> {
     current: I::Value,
     placeholder: SharedString,
     presentation: ChoicePresentation,
+    dropdown_height: Rems,
     disabled: bool,
     muted: bool,
     change: Box<OnSelect<I::Value>>,
@@ -631,6 +632,7 @@ where
             current: current.0,
             placeholder: current.1.into(),
             presentation: ChoicePresentation::Adaptive,
+            dropdown_height: CONTROL_HEIGHT,
             disabled: false,
             muted: false,
             change: Box::new(move |value, window, cx| {
@@ -646,6 +648,11 @@ where
 
     pub fn dropdown(mut self, width: impl Into<gpui_kit::Length>) -> Self {
         self.presentation = ChoicePresentation::Dropdown(width.into());
+        self
+    }
+
+    pub fn dropdown_height(mut self, height: Rems) -> Self {
+        self.dropdown_height = height;
         self
     }
 
@@ -736,7 +743,7 @@ where
                     })
                     .when(self.muted, |select| select.text_color(cx.theme().muted_foreground))
                     .bg(input_surface(cx))
-                    .h(CONTROL_HEIGHT)
+                    .h(self.dropdown_height)
                     .rounded(CONTROL_RADIUS)
                     .disabled(self.disabled || self.items.len() <= 1)
                     .w_full(),

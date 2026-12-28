@@ -279,7 +279,7 @@ impl SettingsView {
                     row(
                         Card::Privacy,
                         privacy::WATCH_SYNC,
-                        "将本机播放进度上报至观看记录账号。",
+                        "",
                         self.watch_sync_control(cx).into_any_element(),
                     )
                 })

@@ -16,6 +16,7 @@ gpui_kit::assets::icon_assets!(
     [
         ArrowUpDown,
         Circle,
+        Clipboard,
         Hash,
         ImageDown,
         Link2,
@@ -27,7 +28,8 @@ gpui_kit::assets::icon_assets!(
         Pin,
         PinOff,
         Repeat2,
-        RotateCcw
+        RotateCcw,
+        ScanLine
     ]
 );
 
@@ -299,6 +301,10 @@ mod tests {
     #[test]
     fn resolve_every_embedded_icon() {
         assert!(ICONS.windows(2).all(|pair| pair[0].0 < pair[1].0));
+        for icon in [IconName::ScanLine, IconName::Clipboard, IconName::Image] {
+            let path = icon.path();
+            assert!(Icons.load(&path).unwrap().is_some(), "{path}");
+        }
         for &(name, bytes) in ICONS {
             let path = format!("iconoir/{name}.svg");
             assert_eq!(Icons.load(&path).unwrap().as_deref(), Some(bytes), "{path}");

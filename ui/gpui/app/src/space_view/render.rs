@@ -477,8 +477,8 @@ impl SpaceView {
                 .when(!compact, |button| button.custom(banner_button_colors(cx)))
                 .px_1()
                 .max_w_full()
-                .accessibility_label(format!("切换账号 · {}", profile.name))
-                .tooltip("切换账号")
+                .accessibility_label(format!("账号管理 · {}", profile.name))
+                .tooltip("账号管理")
                 .child(name)
                 .child(Icon::new(IconName::ChevronDown).size(px(14. * scale)).flex_none());
             div().min_w_0().max_w_full().child(ui_account::switcher(
@@ -564,9 +564,9 @@ impl SpaceView {
                                     .level
                                     .map(|level| badge(format!("LV{level}"), palette.warning.ink)),
                             )
-                            .children(ui_account::membership_label(summary).map(|_| {
+                            .children(ui_account::membership_label(summary).map(|label| {
                                 badge(
-                                    "大会员".to_owned(),
+                                    label.to_owned(),
                                     if palette.is_dark() { 0xff91b6 } else { 0xb62860 },
                                 )
                             }))
