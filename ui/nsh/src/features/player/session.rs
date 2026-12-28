@@ -723,6 +723,14 @@ impl Player {
             "muted": self.levels.muted.get_untracked(),
             "limitMs": source.access.preview_limit().map_or(0, |d| d.as_millis() as u64)
         });
+        if !audio_only {
+            if let Some(height) = source.source_height {
+                props["sourceHeight"] = json!(height);
+            }
+            if let Some(fps) = source.source_fps {
+                props["sourceFps"] = json!(fps);
+            }
+        }
         self.shell
             .media_options(&mut props, detail.records_progress(), || {
                 self.playback_title()

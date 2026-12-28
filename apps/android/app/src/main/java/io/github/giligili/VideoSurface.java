@@ -1525,7 +1525,8 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
     }
 
     record PlaybackOutput(int mib, int seconds, boolean customBuffer, double gainDb,
-            String hardwareDecode, String superResolution, boolean hdr, boolean hdrContent) {
+            String hardwareDecode, String superResolution, boolean hdr, boolean hdrContent,
+            int sourceHeight, double sourceFps) {
         static PlaybackOutput parse(Map<?, ?> source, boolean live) {
             Map<?, ?> buffer = source.get("buffer") instanceof Map<?, ?> value ? value : Map.of();
             int mib = bounded(buffer.get("mib"), 8, 128, 32);
@@ -1550,9 +1551,13 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
                     : rawHdr instanceof String mode && ("auto".equalsIgnoreCase(mode)
                             || "on".equalsIgnoreCase(mode) || "expand".equalsIgnoreCase(mode));
             boolean hdrContent = Boolean.TRUE.equals(source.get("hdrContent"));
+            int sourceHeight = bounded(source.get("sourceHeight"), 1, 16384, 0);
+            double sourceFps = source.get("sourceFps") instanceof Number n
+                    && Double.isFinite(n.doubleValue()) && n.doubleValue() > 0 && n.doubleValue() <= 240
+                    ? n.doubleValue() : 0;
             return new PlaybackOutput(mib, seconds, !buffer.isEmpty(),
                     Double.isFinite(gain) ? Math.min(12, Math.max(-96, gain)) : 0,
-                    hardware, superResolution, hdr, hdrContent);
+                    hardware, superResolution, hdr, hdrContent, sourceHeight, sourceFps);
         }
 
         private static int bounded(Object raw, int min, int max, int fallback) {

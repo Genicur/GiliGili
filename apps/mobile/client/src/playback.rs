@@ -62,6 +62,8 @@ pub struct Source {
     pub access: PlaybackAccess,
     pub position: Duration,
     pub hdr: bool,
+    pub source_height: Option<u32>,
+    pub source_fps: Option<f64>,
 }
 
 impl Source {
@@ -122,6 +124,8 @@ impl Source {
             access: PlaybackAccess::Full,
             position,
             hdr: false,
+            source_height: None,
+            source_fps: None,
         })
     }
 }
@@ -495,17 +499,50 @@ impl Playback {
                 video_label(track.quality, &track.label).to_owned(),
             )
         };
+        let track = &self.catalog.video[plan.tracks.video];
+        let video_quality = app_core::streams::VideoQuality::from_code(track.quality);
         let hdr = !plan.audio_only
             && matches!(
-                app_core::streams::VideoQuality::from_code(
-                    self.catalog.video[plan.tracks.video].quality
-                ),
+                video_quality,
                 Some(
                     app_core::streams::VideoQuality::Hdr
                         | app_core::streams::VideoQuality::DolbyVision
                         | app_core::streams::VideoQuality::HdrVivid
                 )
             );
+        let source_height = (!plan.audio_only)
+            .then_some(video_quality)
+            .flatten()
+            .and_then(|quality| match quality {
+                app_core::streams::VideoQuality::P8k => Some(4320),
+                app_core::streams::VideoQuality::P4k => Some(2160),
+                app_core::streams::VideoQuality::P1080p60
+                | app_core::streams::VideoQuality::P1080High
+                | app_core::streams::VideoQuality::P1080
+                | app_core::streams::VideoQuality::SuperResolution => Some(1080),
+                app_core::streams::VideoQuality::P720p60
+                | app_core::streams::VideoQuality::P720 => Some(720),
+                app_core::streams::VideoQuality::P480 => Some(480),
+                app_core::streams::VideoQuality::P360 => Some(360),
+                app_core::streams::VideoQuality::P240 => Some(240),
+                app_core::streams::VideoQuality::Hdr
+                | app_core::streams::VideoQuality::DolbyVision
+                | app_core::streams::VideoQuality::HdrVivid => None,
+            });
+        let source_fps = (!plan.audio_only)
+            .then(|| {
+                track.manifest_for(&first.url).frame_rate.or_else(|| {
+                    matches!(
+                        video_quality,
+                        Some(
+                            app_core::streams::VideoQuality::P1080p60
+                                | app_core::streams::VideoQuality::P720p60
+                        )
+                    )
+                    .then_some(60.)
+                })
+            })
+            .flatten();
         let source = Source {
             segments: vec![],
             video,
@@ -520,6 +557,8 @@ impl Playback {
                 .start_position(Some(position))
                 .unwrap_or_default(),
             hdr,
+            source_height,
+            source_fps,
         };
         self.routes = Routes::from_source(&source, &self.catalog.video[plan.tracks.video]);
         self.plan = plan;

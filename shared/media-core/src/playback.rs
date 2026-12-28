@@ -19,7 +19,9 @@ use serde::{Deserialize, Serialize};
 
 pub use enhancement::{
     fit_video, AnimeRestore, Enhancement, EnhancementPipeline, EnhancementPreset, EnhancementState,
-    EnhancementTier, FrameBackend, HdrOutput, PerformanceMonitor, SuperResolution, VideoCapabilities,
+    EnhancementTier, FrameBackend, HdrOutput, MobileDecodePath, MobileEnhancementProfile,
+    MobilePerformanceGuard, MobilePlatform, MobileVideoContext, OverloadSeverity, PerformanceMonitor,
+    SuperResolution, VideoCapabilities,
 };
 pub use interpolation::Interpolation;
 pub use picture::{ASPECT_RATIO, FITS, Picture, PictureFit};

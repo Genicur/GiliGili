@@ -144,6 +144,9 @@ struct GiliGiliVideoSource: Equatable, Sendable {
     let hardware: String?
     let superResolution: String?
     let hdr: GiliGiliHdrPreference
+    let hdrContent: Bool
+    let sourceHeight: Int?
+    let sourceFps: Double?
     let videoRange: String?
     let codecs: String?
 
@@ -287,6 +290,17 @@ struct GiliGiliVideoSource: Equatable, Sendable {
         } else {
             hdr = .unspecified
         }
+        hdrContent = map["hdrContent"] as? Bool ?? false
+        if let height = Self.number(map["sourceHeight"]), height >= 1, height <= 16384, height.rounded() == height {
+            sourceHeight = Int(height)
+        } else {
+            sourceHeight = nil
+        }
+        if let fps = Self.number(map["sourceFps"]), fps > 0, fps <= 240 {
+            sourceFps = fps
+        } else {
+            sourceFps = nil
+        }
         videoRange = optionString(["videoRange", "hdrRange", "dynamicRange"])
         codecs = optionString(["codecs", "videoCodecs"])
         guard !hls || audio.isEmpty else { throw GiliGiliMediaFailure.format }
@@ -303,6 +317,8 @@ struct GiliGiliVideoSource: Equatable, Sendable {
             && expectedDuration == other.expectedDuration && buffer == other.buffer
             && volumeGainDb == other.volumeGainDb && hardware == other.hardware
             && superResolution == other.superResolution && hdr == other.hdr
+            && hdrContent == other.hdrContent && sourceHeight == other.sourceHeight
+            && sourceFps == other.sourceFps
     }
 
     func adjustedVolume(_ volume: Float) -> Float {

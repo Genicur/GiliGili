@@ -469,7 +469,10 @@ final class GiliGiliVideoSurface: UIView {
             metal.contentsScale = scale
             let drawable = CGSize(width: max(1, (metal.bounds.width * scale).rounded()),
                                   height: max(1, (metal.bounds.height * scale).rounded()))
-            if metal.drawableSize != drawable { metal.drawableSize = drawable }
+            if metal.drawableSize != drawable {
+                metal.drawableSize = drawable
+                session.mpv.resize(width: Int(drawable.width), height: Int(drawable.height))
+            }
         }
         let visible = bounds.intersection(rect)
         if visible.isEmpty || visible.isNull {
