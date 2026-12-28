@@ -598,7 +598,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist
-          cargo run --locked -p xtask -- bundle linux "$RELEASE_BINARY" "dist/$ARTIFACT_NAME" "$RELEASE_RESOURCES"
+          cargo run --profile ci --locked -p xtask -- bundle linux "$RELEASE_BINARY" "dist/$ARTIFACT_NAME" "$RELEASE_RESOURCES"
 
       - name: Test playback with packaged libmpv
         shell: bash
@@ -781,7 +781,7 @@ jobs:
           }
           $msix = @()
           if ($env:WINDOWS_MSIX_NAME) { $msix += "dist/$env:WINDOWS_MSIX_NAME" }
-          cargo run --locked -p xtask -- bundle windows "$env:RELEASE_BINARY" "dist/$env:ARTIFACT_NAME" "$env:RELEASE_RESOURCES" "$env:MPV_DIR" "$env:MINGW_BIN" @msix
+          cargo run --profile ci --locked -p xtask -- bundle windows "$env:RELEASE_BINARY" "dist/$env:ARTIFACT_NAME" "$env:RELEASE_RESOURCES" "$env:MPV_DIR" "$env:MINGW_BIN" @msix
 
       - *upload-installer
 
@@ -862,7 +862,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist
-          cargo run --locked -p xtask --target "$RUST_TARGET" -- bundle macos "$RELEASE_BINARY" "dist/$ARTIFACT_NAME" "$RELEASE_RESOURCES"
+          cargo run --profile ci --locked -p xtask --target "$RUST_TARGET" -- bundle macos "$RELEASE_BINARY" "dist/$ARTIFACT_NAME" "$RELEASE_RESOURCES"
 
       - name: Verify macOS DMG and bundled playback library
         run: |
@@ -1081,8 +1081,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         if: runner.environment == 'github-hosted'
         with:
-          key: ubuntu-24.04-arm-${{ matrix.suite }}
+          shared-key: verify-linux-arm64
           cache-bin: 'false'
+          save-if: ${{ matrix.suite == 'desktop' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
 
       - name: Install system dependencies
         if: runner.environment == 'github-hosted'
