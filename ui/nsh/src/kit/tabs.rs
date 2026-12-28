@@ -199,6 +199,9 @@ mod tests {
         assert_eq!(drag(80., -12., 0., false), Some(Swipe::Previous));
         assert_eq!(drag(-34., 18., 0., false), Some(Swipe::Next));
         assert_eq!(drag(24., 0., 0., false), None);
+        assert_eq!(drag(-17., 0., -420., false), None);
+        assert_eq!(drag(-18., 0., -319., false), None);
+        assert_eq!(drag(-18., 0., -320., false), Some(Swipe::Next));
         assert_eq!(drag(-20., 6., -420., false), Some(Swipe::Next));
         assert_eq!(drag(20., -6., 420., false), Some(Swipe::Previous));
         assert_eq!(drag(20., 0., -420., false), None);
