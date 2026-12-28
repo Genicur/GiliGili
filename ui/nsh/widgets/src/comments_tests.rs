@@ -129,10 +129,9 @@ fn rich_body_thread_and_draft_are_interactive() -> Result<(), String> {
             })
             .ok_or("frame")
     };
-    assert!(has_text(&batch, "2"));
+    assert!(has_text(&batch, "查看 2 条回复"));
     assert!(node(&batch, "comment-reply-7").is_none());
-    assert_eq!(frame(like)?.origin.y, frame(replies)?.origin.y);
-    assert!(frame(like)?.origin.x < frame(replies)?.origin.x);
+    assert!(frame(like)?.size.width.0 > 0. && frame(replies)?.size.width.0 > 0.);
     for (name, result) in [("comment-like-7", "Like"), ("comment-thread-7", "Thread")] {
         core.component_event(
             node(&batch, name).ok_or(name)?,

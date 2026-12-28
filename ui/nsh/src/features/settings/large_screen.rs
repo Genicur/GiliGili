@@ -115,12 +115,6 @@ impl Editor {
             .filter(move |section| *section != Section::Accounts || self.shell.secure_storage)
     }
 
-    pub(super) fn has_rail(self) -> bool {
-        let ctx = self.shell.ui_ctx.get();
-        self.shell.policy_untracked().is_tablet()
-            && self.rail.content_width(ctx) >= settings::WIDTH + 180.
-    }
-
     pub(super) fn categories(self, rail: bool) -> View {
         let index = move |section| self.sections().position(|s| s == section);
         settings::categories(
@@ -235,20 +229,6 @@ impl Editor {
                 }
             }
         }
-        let key = if matches!(focus, FocusArea::Category(_)) && self.has_rail() {
-            match key {
-                "up" => "left",
-                "down" => "right",
-                "right" => "down",
-                "left" => {
-                    self.focus.set(FocusArea::Back);
-                    return true;
-                }
-                _ => key,
-            }
-        } else {
-            key
-        };
         match (focus, key) {
             (FocusArea::Item(Setting::Visual(Visual::Wallpaper)), "right")
                 if self.visuals.get_untracked().wallpaper().is_some() =>

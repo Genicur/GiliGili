@@ -19,6 +19,7 @@ pub fn following_strip(
     ctx: Memo<impl ControlContext>,
     large: bool,
     authors: &[Author],
+    has_more: bool,
     selected: Option<NonZeroU64>,
     focus: impl Fn(usize) -> bool + Copy + 'static,
     press: impl Fn(usize) + Copy + 'static,
@@ -126,23 +127,24 @@ pub fn following_strip(
         );
     }
     let scale = ctx.get().controls().typography;
-    let chip = move |i: usize, name: String, person: Option<&Author>, active: bool| {
+    let tv = ctx.get_untracked().controls().layout == tokens::ControlLayout::Tv;
+    let pill = move |i: usize, name: String, person: Option<&Author>, active: bool| {
         let focused = move || focus(i);
+        let radius = if tv {
+            tokens::radius::SM
+        } else {
+            tokens::radius::PILL
+        };
+        let avatar_size = if tv { scale.body * 1.55 } else { 22. };
         let base = view()
             .test_id(&format!("following-{i}"))
-            .h(px(
-                if ctx.get_untracked().controls().layout == tokens::ControlLayout::Tv {
-                    40.
-                } else {
-                    36.
-                },
-            ))
+            .h(px(if tv { 40. } else { 32. }))
             .flex_none()
             .flex_row()
             .items_center()
             .justify_center()
             .gap(px(6.))
-            .px(px(10.))
+            .px(px(if tv { 10. } else { 11. }))
             .element_ref(&reveal_focused(ctx, focused))
             .role(AccessibilityRole::Button)
             .label(name.clone())
@@ -152,43 +154,78 @@ pub fn following_strip(
             })
             .child(person.map(|person| {
                 view()
-                    .child(UserCard::avatar(person.avatar.clone(), scale.body * 1.55))
+                    .child(UserCard::avatar(person.avatar.clone(), avatar_size))
                     .child(person.has_update.then(|| {
                         view()
                             .absolute()
                             .top_0()
                             .right_0()
-                            .size(px(7.))
+                            .size(px(if tv { 7. } else { 6. }))
                             .rounded_full()
-                            .bg(rgb(0xe65360))
+                            .bg(tokens::ACCENT)
                     }))
             }))
             .child(
                 text(name)
-                    .max_w(px(132.))
+                    .max_w(px(if tv { 132. } else { 120. }))
+                    .number_of_lines(1)
+                    .text_color(move || {
+                        (if active && !tv {
+                            tokens::ACCENT
+                        } else {
+                            tokens::INK
+                        })
+                        .rgba()
+                    })
+                    .text_size(px(if tv { scale.label } else { 13. })),
+            );
+        let styled = if tv {
+            base.when(active, |v| v.bg(tokens::RAISED))
+        } else if active {
+            base.bg(tokens::SELECTION)
+        } else {
+            base.bg(move || tokens::SURFACE.rgba().opacity(0.85))
+        };
+        focus_chrome(styled, ctx, focused, || false, radius)
+    };
+    let ghost = move |i: usize, name: String, chevron: bool| {
+        let focused = move || focus(i);
+        let base = view()
+            .test_id(&format!("following-{i}"))
+            .h(px(if tv { 40. } else { 32. }))
+            .flex_none()
+            .flex_row()
+            .items_center()
+            .justify_center()
+            .gap(px(3.))
+            .px(px(10.))
+            .element_ref(&reveal_focused(ctx, focused))
+            .role(AccessibilityRole::Button)
+            .label(name.clone())
+            .accessibility_state(move || selection(focused()))
+            .on_press(move || {
+                press(i);
+            })
+            .child(
+                text(name)
                     .number_of_lines(1)
                     .text_color(tokens::INK)
-                    .text_size(px(scale.label)),
-            );
-        focus_chrome(
-            base.when(active, |v| v.bg(tokens::RAISED)),
-            ctx,
-            focused,
-            || false,
-            tokens::radius::SM,
-        )
+                    .text_size(px(if tv { scale.label } else { 13. })),
+            )
+            .child(chevron.then(|| icon(CHEVRON_RIGHT, 13., || tokens::MUTED.rgba())));
+        focus_chrome(base, ctx, focused, || false, tokens::radius::SM)
     };
-    let tv = ctx.get_untracked().controls().layout == tokens::ControlLayout::Tv;
+    let show_more = tv || has_more;
     view()
         .test_id("following-strip")
-        .px(px(12.))
-        .h(px(52.))
+        .px(px(if tv { 16. } else { 0. }))
+        .h(px(if tv { 52. } else { 44. }))
         .flex_row()
         .items_center()
-        .gap(px(4.))
-        .child(chip(
+        .gap(px(8.))
+        .child(pill(
             0,
-            if tv { "全部视频" } else { "全部动态" }.into(),
+            if tv { "全部视频" } else { "全部" }.into(),
             None,
             selected.is_none(),
         ))
@@ -197,16 +234,15 @@ pub fn following_strip(
                 .flex_1()
                 .min_w_0()
                 .overflow_hidden()
-                .mr(px(10.))
                 .child(
                     scroll()
                         .horizontal()
                         .w_full()
                         .min_w_0()
                         .scrollbar(false)
-                        .child(view().flex_row().gap(px(6.)).children(
+                        .child(view().flex_row().items_center().gap(px(6.)).children(
                             authors.iter().enumerate().map(|(i, author)| {
-                                chip(
+                                pill(
                                     i + 1,
                                     author.name.clone(),
                                     Some(author),
@@ -221,26 +257,29 @@ pub fn following_strip(
                         .right_0()
                         .top_0()
                         .bottom_0()
-                        .w(px(32.))
+                        .w(px(28.))
                         .pointer_events(PointerEvents::None)
                         .bg_linear_to_r()
                         .gradient_from(move || tokens::BG.rgba().opacity(0.))
                         .gradient_to(move || tokens::BG.rgba()),
                 ),
         )
-        .child(chip(authors.len() + 1, "更多".into(), None, false))
-        .when(!tv, |v| {
-            v.child(view().w(px(1.)).h(px(16.)).bg(tokens::hairline))
-                .child(chip(authors.len() + 2, "我的动态".into(), None, false))
-        })
-        .children((!tv).then(|| {
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(4.))
-                .child(view().w(px(1.)).h(px(16.)).bg(tokens::hairline))
-                .child(chip(authors.len() + 3, "关注管理".into(), None, false))
+        .children(show_more.then(|| {
+            if tv {
+                pill(authors.len() + 1, "更多".into(), None, false)
+            } else {
+                ghost(authors.len() + 1, "更多".into(), true)
+            }
         }))
+        .when(!tv, |v| {
+            let mine_index = if show_more {
+                authors.len() + 2
+            } else {
+                authors.len() + 1
+            };
+            v.child(view().w(px(1.)).h(px(16.)).bg(tokens::BORDER))
+                .child(ghost(mine_index, "我的动态".into(), false))
+        })
 }
 
 #[derive(Clone, Copy, PartialEq)]

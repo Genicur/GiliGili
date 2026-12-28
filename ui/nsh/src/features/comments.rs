@@ -128,9 +128,16 @@ impl DiscussionLoad {
     }
 }
 
+enum ShareTarget {
+    Video {
+        page: app_core::links::VideoLink,
+        part: Option<Signal<NonZeroU32>>,
+    },
+    Article(mobile_client::article::Source),
+}
+
 struct Sharing {
-    page: app_core::links::VideoLink,
-    part: Option<Signal<NonZeroU32>>,
+    target: ShareTarget,
     focus: Box<dyn Fn(usize)>,
     message: Signal<Option<&'static str>>,
     feedback: Task,
@@ -232,8 +239,26 @@ impl Discussion {
     ) -> Self {
         if self.shell.clipboard && self.shell.policy_untracked().is_tablet() {
             self.sharing = Some(stored(Sharing {
-                page: video.share_link(None, None),
-                part: (video.parts.len() > 1).then_some(part),
+                target: ShareTarget::Video {
+                    page: video.share_link(None, None),
+                    part: (video.parts.len() > 1).then_some(part),
+                },
+                focus: Box::new(focus),
+                message: signal(None),
+                feedback: Task::new(),
+            }));
+        }
+        self
+    }
+
+    pub(super) fn with_article_sharing(
+        mut self,
+        source: mobile_client::article::Source,
+        focus: impl Fn(usize) + 'static,
+    ) -> Self {
+        if self.shell.clipboard {
+            self.sharing = Some(stored(Sharing {
+                target: ShareTarget::Article(source),
                 focus: Box::new(focus),
                 message: signal(None),
                 feedback: Task::new(),
@@ -265,13 +290,19 @@ impl Discussion {
                     Rc::new(move || copy(text.clone(), "评论已复制")),
                 ));
             }
-            let mut page = sharing.page.clone();
-            page.part = sharing.part.map(|part| part.get_untracked());
+            let base = match &sharing.target {
+                ShareTarget::Video { page, part } => {
+                    let mut page = page.clone();
+                    page.part = part.map(|part| part.get_untracked());
+                    page.to_url()
+                }
+                ShareTarget::Article(source) => source.url(),
+            };
             let anchor = CommentAnchor {
                 id: row.id,
                 root: root.or(row.root),
             };
-            let address = anchor.url(&page.to_url()).to_string();
+            let address = anchor.url(&base).to_string();
             actions.push((
                 "复制评论链接",
                 Rc::new(move || copy(address.clone(), "链接已复制")),
@@ -320,6 +351,17 @@ impl Discussion {
                         login,
                     )
                 }),
+            ));
+        }
+
+        if writable && is_author {
+            let anchor = CommentAnchor {
+                id,
+                root: root.or(row.root),
+            };
+            actions.push((
+                "检查可见性",
+                Rc::new(move || self.check_visibility_manual(anchor)),
             ));
         }
 
@@ -411,6 +453,8 @@ impl Discussion {
             .avatar
             .as_deref()
             .and_then(|url| prose::thumbnail(url, 96));
+        let desktop = self.shell.policy_untracked().is_tablet();
+        card.author_liked = desktop && row.author_liked;
         card.badges = [
             (row.author.id.is_some() && row.author.id == self.topic.and_then(Topic::owner))
                 .then_some("UP"),
@@ -420,7 +464,7 @@ impl Discussion {
                 "指定评论"
             }),
             row.pin.is_some().then_some("置顶"),
-            row.author_liked.then_some("UP 主觉得很赞"),
+            (!desktop && row.author_liked).then_some("UP 主觉得很赞"),
             row.commercial.then_some("推广"),
         ]
         .into_iter()
@@ -428,7 +472,11 @@ impl Discussion {
         .map(str::to_owned)
         .collect();
         if let Some(level) = row.author.level {
-            card.badges.push(format!("Lv{level}"));
+            card.badges.push(if desktop {
+                format!("LV{level}")
+            } else {
+                format!("Lv{level}")
+            });
         }
         if row.author.vip {
             card.badges.push("大会员".to_owned());
@@ -448,7 +496,7 @@ impl Discussion {
                 .is_some_and(|a| a.root == Some(row.id) && a.id != row.id)
     }
 
-    fn actions(card: Card, row: &Comment, top_level: bool) -> Card {
+    fn actions(card: Card, row: &Comment, top_level: bool, desktop: bool) -> Card {
         let count = |value| {
             if value > 0 {
                 number(value)
@@ -457,6 +505,15 @@ impl Discussion {
             }
         };
         let card = card.action(CardAction::Like, count(row.likes), row.vote == Vote::Like);
+        if desktop {
+            let mut card = card
+                .action(CardAction::Dislike, "", row.vote == Vote::Dislike)
+                .action(CardAction::Reply, "", false);
+            if top_level && row.reply_count > 0 {
+                card = card.action(CardAction::Thread, count(row.reply_count), false);
+            }
+            return card.action(CardAction::More, "", false);
+        }
         let card = if top_level && row.reply_count > 0 {
             card.action(CardAction::Thread, count(row.reply_count), false)
         } else {

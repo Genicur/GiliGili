@@ -671,7 +671,12 @@ fn browser(shell: Shell) -> Browser {
                 };
             geometry.estimated = match shell.family {
                 UiFamily::LargeScreen => {
-                    social::large_geometry(&mut geometry, ctx, route.with(social::timeline));
+                    social::large_geometry(
+                        &mut geometry,
+                        ctx,
+                        route.with(social::timeline),
+                        grid_width.manual_dynamics(shell),
+                    );
                     360.
                 }
                 UiFamily::Phone => geometry.width * 0.56 + 146.,
@@ -1218,15 +1223,16 @@ impl Browser {
         if layout.featured && index == 0 {
             self.list.scroll_to_offset(px(0.), false);
         } else {
-            self.list.scroll_to_index(
+            let list_pos = if self.route.with_untracked(social::posts) {
+                index / layout.columns.max(1)
+            } else {
                 self.history_sections.with_untracked(|s| {
                     s.as_ref()
                         .map_or_else(|| layout.list_index(index), |g| g.position(index))
-                }) as u32,
-                Percentage(position),
-                px(offset),
-                false,
-            );
+                })
+            };
+            self.list
+                .scroll_to_index(list_pos as u32, Percentage(position), px(offset), false);
         }
     }
 
@@ -3101,10 +3107,10 @@ impl Browser {
         let layout = move || {
             let g = geo.get();
             ui_nsh_widgets::browse::Grid {
-                columns: g.columns as u32,
+                columns: if posts { 1 } else { g.columns as u32 },
                 estimated_height: g.estimated,
                 margin: g.margin,
-                gap: g.spacing,
+                gap: if posts { 0. } else { g.spacing },
                 row_gap: if self.shell.family == UiFamily::LargeScreen && !posts && !tv_home.get() {
                     g.metrics.row_gap()
                 } else {
@@ -3144,27 +3150,52 @@ impl Browser {
                 18.
             })
         };
+        #[derive(Hash)]
+        enum GridKey {
+            Cell(Result<String, usize>),
+            Row(usize, Vec<String>),
+        }
         let items = ui_nsh_widgets::browse::grid(
             self.list,
             layout,
             move || {
-                self.history_sections.with(|s| {
-                    s.as_ref()
-                        .map_or_else(|| geo.get().list_index(self.count.get()), |g| g.len())
-                })
+                if posts {
+                    self.count.get().div_ceil(geo.get().columns.max(1))
+                } else {
+                    self.history_sections.with(|s| {
+                        s.as_ref()
+                            .map_or_else(|| geo.get().list_index(self.count.get()), |g| g.len())
+                    })
+                }
             },
             move |i| {
+                if posts {
+                    let cols = geo.get().columns.max(1);
+                    let start = i * cols;
+                    let keys = self.rows.with(|r| {
+                        (start..start + cols)
+                            .filter_map(|idx| r.items.get(idx).map(|c| c.target.key()))
+                            .collect::<Vec<_>>()
+                    });
+                    return if keys.is_empty() {
+                        GridKey::Cell(Err(i))
+                    } else {
+                        GridKey::Row(cols, keys)
+                    };
+                }
                 let index = self.history_sections.with(|s| {
                     s.as_ref()
                         .map_or_else(|| Some(geo.get().card_index(i)), |g| g.item(i))
                 });
-                self.rows
-                    .with(|r| r.items.get(index?).map(|c| c.target.key()))
-                    .ok_or(i)
+                GridKey::Cell(
+                    self.rows
+                        .with(|r| r.items.get(index?).map(|c| c.target.key()))
+                        .ok_or(i),
+                )
             },
             move |at| {
                 if posts {
-                    self.social_card(at)
+                    self.social_row(at)
                 } else {
                     self.card(at, directory)
                 }
@@ -3180,6 +3211,15 @@ impl Browser {
             let visible = v
                 .viewable
                 .map(|(first, last)| {
+                    if posts {
+                        let cols = layout.columns.max(1);
+                        let total = self.count.get_untracked();
+                        let first_card = first * cols;
+                        let last_card = ((last + 1) * cols)
+                            .saturating_sub(1)
+                            .min(total.saturating_sub(1));
+                        return (first_card, last_card);
+                    }
                     if let Some(groups) = self.history_sections.get_untracked() {
                         return (groups.nearest(first), groups.nearest(last));
                     }
@@ -3451,7 +3491,21 @@ impl Browser {
                                 Browse::Social(q) if q.stream.directory() => {
                                     "没有找到相关条目".into()
                                 }
-                                Browse::Social(_) => "暂无可查看的动态".into(),
+                                Browse::Social(q) => match q.stream {
+                                    mobile_client::social::Stream::Timeline(
+                                        mobile_client::social::Filter::Video,
+                                    ) => "暂无视频动态".into(),
+                                    mobile_client::social::Stream::Timeline(
+                                        mobile_client::social::Filter::Pictures,
+                                    ) => "暂无图文动态".into(),
+                                    mobile_client::social::Stream::Timeline(
+                                        mobile_client::social::Filter::Forward,
+                                    ) => "暂无转发动态".into(),
+                                    mobile_client::social::Stream::Timeline(
+                                        mobile_client::social::Filter::Series,
+                                    ) => "暂无追番或追剧更新".into(),
+                                    _ => "暂无动态".into(),
+                                },
                                 Browse::Creator(q) if !q.keyword.is_empty() => {
                                     "此栏目没有匹配结果".into()
                                 }

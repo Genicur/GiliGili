@@ -22,7 +22,7 @@ icons!(
     BACK: "nav-arrow-left", CLOSE: "xmark", PLAY: "play", BIG: "expand",
     SMALL: "collapse", CHAT: "chat-lines", CHAT_OFF: "chat-lines-off", SUBTITLE: "closed-captions-tag", EYE: "eye",
     BELL: "bell", SETTINGS: "settings", DOWNLOAD: "download", PROFILE: "user-circle",
-    COPY: "copy", EDIT: "edit-pencil", ERASE: "trash", DONE: "check",
+    COPY: "copy", EDIT: "edit-pencil", COMPOSE: "page-edit", LOG_IN: "log-in", ERASE: "trash", DONE: "check",
     SAVE: "bookmark", LIST: "list", SHIELD: "shield",
     SOUND: "sound-high", MUTE: "sound-off",
     ACTIVITY: "activity", BROADCAST: "antenna-signal", ANIME: "tv", FILM: "cinema-old",

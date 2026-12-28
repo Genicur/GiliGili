@@ -225,6 +225,17 @@ impl Sidebars {
         });
     }
 
+    pub(crate) fn dynamics_width(self, shell: Shell) -> GridWidth {
+        self.current(shell).grid_widths.dynamics()
+    }
+
+    pub(crate) fn commit_dynamics_width(self, shell: Shell, value: Option<(f32, bool)>) {
+        self.save(shell, |w| {
+            let next = w.grid_widths.dynamics().resized(GridKind::Home, value);
+            w.grid_widths.set_dynamics(next);
+        });
+    }
+
     pub(crate) fn playback_layouts(self, shell: Shell) -> PlaybackLayouts {
         self.pending
             .get_untracked()

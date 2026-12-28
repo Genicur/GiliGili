@@ -6,6 +6,7 @@ use ui_nsh_widgets::relations::Author as FollowedAuthor;
 #[derive(Clone, Copy)]
 pub(super) struct Following {
     authors: Signal<Option<Rc<Vec<FollowedAuthor>>>>,
+    has_more: Signal<bool>,
     request: Task,
     pending: Stored<bool>,
     mine: Task,
@@ -15,6 +16,7 @@ impl Following {
     pub(super) fn new() -> Self {
         Self {
             authors: signal(None),
+            has_more: signal(false),
             request: Task::new(),
             pending: stored(false),
             mine: Task::new(),
@@ -26,6 +28,7 @@ impl Following {
         self.request.cancel();
         self.pending.replace(false);
         self.authors.set(None);
+        self.has_more.set(false);
     }
 
     pub(super) fn load(self, shell: Shell, refresh: bool) {
@@ -44,19 +47,26 @@ impl Following {
                     return;
                 }
                 match result {
-                    Ok(authors) => self.authors.set(Some(Rc::new(
-                        authors
-                            .into_iter()
-                            .map(|a| FollowedAuthor {
-                                id: a.id,
-                                name: a.name,
-                                avatar: a.avatar,
-                                room: a.room,
-                                has_update: a.has_update,
-                            })
-                            .collect(),
-                    ))),
-                    Err(e) if e.needs_sign_in() => self.authors.set(None),
+                    Ok(strip) => {
+                        self.has_more.set(strip.has_more);
+                        self.authors.set(Some(Rc::new(
+                            strip
+                                .authors
+                                .into_iter()
+                                .map(|a| FollowedAuthor {
+                                    id: a.id,
+                                    name: a.name,
+                                    avatar: a.avatar,
+                                    room: a.room,
+                                    has_update: a.has_update,
+                                })
+                                .collect(),
+                        )));
+                    }
+                    Err(e) if e.needs_sign_in() => {
+                        self.has_more.set(false);
+                        self.authors.set(None);
+                    }
                     Err(e) => log::warn!("followed authors: {}", e.diagnostic()),
                 }
             },
@@ -69,9 +79,10 @@ impl Following {
     }
 
     pub(super) fn last(self, experience: crate::policy::Experience) -> Option<usize> {
+        let has_more = self.has_more.get_untracked();
         self.authors.with(|a| {
             a.as_ref().and_then(|a| match experience {
-                crate::policy::Experience::Tablet => Some(a.len() + 3),
+                crate::policy::Experience::Tablet => Some(a.len() + if has_more { 2 } else { 1 }),
                 crate::policy::Experience::Tv => Some(a.len() + 1),
                 crate::policy::Experience::Phone => (!a.is_empty()).then_some(a.len() + 1),
             })
@@ -98,15 +109,18 @@ impl Following {
             return;
         }
         if b.shell.family == crate::policy::UiFamily::LargeScreen {
+            let has_more = self.has_more.get_untracked();
+            let mine_index = if has_more {
+                authors.len() + 2
+            } else {
+                authors.len() + 1
+            };
             match index {
                 0 => b.go(super::social::start(true, social::Filter::All)),
-                i if i == authors.len() + 1 => b.go(Browse::Social(Stream::Authors.into())),
-                i if i == authors.len() + 2 => {
-                    self.own_space(b, mobile_client::creator::Shelf::Posts)
+                i if has_more && i == authors.len() + 1 => {
+                    b.go(Browse::Social(Stream::Authors.into()))
                 }
-                i if i == authors.len() + 3 && b.shell.policy_untracked().is_tablet() => {
-                    self.own_space(b, mobile_client::creator::Shelf::Following)
-                }
+                i if i == mine_index => self.own_space(b, mobile_client::creator::Shelf::Posts),
                 i => {
                     if let Some(author) = authors.get(i - 1) {
                         b.go(Browse::Social(
@@ -192,6 +206,7 @@ impl Following {
                 ctx,
                 large,
                 authors.as_slice(),
+                self.has_more.get(),
                 selected,
                 move |i| b.focused(Focus::Author(i)),
                 move |i| {

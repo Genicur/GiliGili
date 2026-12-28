@@ -126,6 +126,10 @@ impl AccountPage {
         }
         self.authorize.reset();
         self.mode.set(AccountMode::Directory { remove: None });
+        if self.from_prompt.replace(false) {
+            (self.close.get())();
+            return;
+        }
         self.focus.set(2);
     }
 

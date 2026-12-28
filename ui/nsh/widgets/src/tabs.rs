@@ -218,33 +218,24 @@ impl ScrollableTabs {
                                             self.items.with(|refs| refs.get(index).copied())
                                         })
                                     };
-                                    row.p(px(3.))
-                                        .rounded(move || px(ctx.get().controls().radii.medium))
-                                        .bg(tokens::SEGMENT_TROUGH)
-                                        .child(dynamic(move || {
-                                            let shadow = tokens::segment_thumb_shadow();
-                                            view()
-                                                .absolute()
-                                                .pointer_events(PointerEvents::None)
-                                                .follow(target)
-                                                .follow_transition(move || {
-                                                    (!reduce_motion()).then(|| {
-                                                        nsh_core::LayoutTransition::new(
-                                                            nsh_core::LayoutCurve::EaseOut,
-                                                            160.,
-                                                        )
-                                                    })
+                                    row.py(px(3.)).child(
+                                        view()
+                                            .absolute()
+                                            .pointer_events(PointerEvents::None)
+                                            .follow(target)
+                                            .follow_transition(move || {
+                                                (!reduce_motion()).then(|| {
+                                                    nsh_core::LayoutTransition::new(
+                                                        nsh_core::LayoutCurve::EaseOut,
+                                                        160.,
+                                                    )
                                                 })
-                                                .top(px(3.))
-                                                .bottom(px(3.))
-                                                .rounded(move || {
-                                                    px(ctx.get().controls().radii.small)
-                                                })
-                                                .bg(tokens::SEGMENT_THUMB)
-                                                .border(move || px(1. / pixel_ratio().max(1.)))
-                                                .border_color(tokens::SEGMENT_THUMB_BORDER)
-                                                .shadow([shadow])
-                                        }))
+                                            })
+                                            .top(px(3.))
+                                            .bottom(px(3.))
+                                            .rounded(move || px(ctx.get().controls().radii.small))
+                                            .bg(tokens::SELECTION),
+                                    )
                                 })
                                 .children(tabs.into_iter().enumerate().map(move |(index, item)| {
                                     self.render_tab(ctx, index, item, selection, on_select.clone())

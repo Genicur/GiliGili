@@ -74,7 +74,7 @@ pub(super) enum Setting {
     WatchLaterAutoRemove,
     Skip,
     Credits(PgcKind),
-    Badge(app_core::messages::NoticeKind),
+    Badge(ui_model::messages::badge::BadgeSource),
     Message(messages::Item),
     CloudSync,
     CloudRefresh,
@@ -299,21 +299,23 @@ impl Setting {
             Self::WebUpload => ("settings-webdav-upload", "上传设置"),
             Self::WebRestore => ("settings-webdav-restore", "从 WebDAV 恢复"),
             Self::Remember => ("settings-remember", "本机观看和搜索记录"),
-            Self::WatchSync => ("settings-watch-sync", "同步观看进度到哔哩哔哩"),
+            Self::WatchSync => ("settings-watch-sync", "同步观看记录到 B 站"),
             Self::EndBehavior => ("settings-end-behavior", "播完后"),
             Self::WatchLaterAutoRemove => {
                 ("settings-watch-later-auto-remove", "稍后再看播完自动移出")
             }
             Self::Skip => ("settings-skip", "快进与快退步长"),
-            Self::Badge(kind) => {
+            Self::Badge(source) => {
                 use app_core::messages::NoticeKind;
-                let id = match kind {
-                    NoticeKind::Reply => "settings-badge-reply",
-                    NoticeKind::Mention => "settings-badge-mention",
-                    NoticeKind::Like => "settings-badge-like",
-                    NoticeKind::System => "settings-badge-system",
+                use ui_model::messages::badge::BadgeSource;
+                let id = match source {
+                    BadgeSource::Private => "settings-badge-private",
+                    BadgeSource::Notice(NoticeKind::Reply) => "settings-badge-reply",
+                    BadgeSource::Notice(NoticeKind::Mention) => "settings-badge-mention",
+                    BadgeSource::Notice(NoticeKind::Like) => "settings-badge-like",
+                    BadgeSource::Notice(NoticeKind::System) => "settings-badge-system",
                 };
-                (id, kind.label())
+                (id, source.label())
             }
             Self::Message(item) => item.info(),
             Self::CloudSync => ("settings-cloud-enabled", "同步主账号的屏蔽规则"),
@@ -709,12 +711,9 @@ impl Setting {
             Self::SponsorEnabled => toggle(p.sponsor.enabled(), |p, enabled| {
                 p.sponsor.set_enabled(enabled)
             }),
-            Self::Badge(kind) => {
-                let badge = ui_model::messages::badge::BadgeSource::Notice(kind);
-                toggle(badge.enabled(p.badges), move |p, enabled| {
-                    *badge.flag(&mut p.badges) = enabled
-                })
-            }
+            Self::Badge(badge) => toggle(badge.enabled(p.badges), move |p, enabled| {
+                *badge.flag(&mut p.badges) = enabled
+            }),
             Self::Message(
                 messages::Item::Toggle(_)
                 | messages::Item::SystemNotifications

@@ -510,6 +510,32 @@ impl Discussion {
         });
     }
 
+    pub(in crate::features::comments) fn check_visibility_manual(self, anchor: CommentAnchor) {
+        let Some(topic) = self.bound.get_untracked() else {
+            return;
+        };
+        let Some(reader) = topic.expected() else {
+            return;
+        };
+        let epoch = self.epoch.current();
+        let client = self.shell.client.get();
+        self.phone.message.set("正在检查游客可见性…".into());
+        self.phone.visibility.start(async move {
+            let result = client
+                .read(Priority::Interactive, move |app| {
+                    topic.guest_visible(app, reader, anchor)
+                })
+                .await;
+            if self.shell.identity_epoch.get_untracked() == epoch {
+                self.phone.message.set(match result {
+                    Ok(true) => "游客可见".into(),
+                    Ok(false) => "游客暂时看不到这条评论".into(),
+                    Err(_) => "暂时无法确认游客可见性".into(),
+                });
+            }
+        });
+    }
+
     fn check_visibility(self, topic: Topic, reader: Identity, anchor: CommentAnchor) {
         let epoch = self.epoch.current();
         let client = self.shell.client.get();

@@ -133,12 +133,21 @@ impl AccountMode {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Entry {
+    Directory,
+    AddLogin,
+    RefreshLogin(NonZeroU64),
+    Authorize,
+}
+
 #[derive(Clone, Copy)]
 struct AccountPage {
     rail: PageRail,
     shell: Shell,
     close: Stored<Rc<dyn Fn()>>,
     from_prompt: Stored<bool>,
+    refresh_target: Option<NonZeroU64>,
     owner: Owner,
     snapshot: Stored<Option<AccountSnapshot>>,
     rows: Signal<Vec<Row<Purpose>>>,
@@ -171,6 +180,15 @@ pub(super) fn page(
     scoped_page(shell, browser, login, None, close)
 }
 
+pub(super) fn entry_page(
+    shell: Shell,
+    browser: Option<Browser>,
+    entry: Entry,
+    close: impl Fn() + Copy + 'static,
+) -> impl IntoElement {
+    open_page(shell, browser, false, None, entry, stored(Rc::new(close)))
+}
+
 pub(super) fn scoped_page(
     shell: Shell,
     browser: Option<Browser>,
@@ -178,17 +196,29 @@ pub(super) fn scoped_page(
     purpose: Option<Purpose>,
     close: impl Fn() + Copy + 'static,
 ) -> impl IntoElement {
-    scoped_page_inner(shell, browser, login, purpose, stored(Rc::new(close)))
+    open_page(
+        shell,
+        browser,
+        login,
+        purpose,
+        Entry::Directory,
+        stored(Rc::new(close)),
+    )
 }
 
-fn scoped_page_inner(
+fn open_page(
     shell: Shell,
     browser: Option<Browser>,
     login: bool,
     purpose: Option<Purpose>,
+    entry: Entry,
     close: Stored<Rc<dyn Fn()>>,
 ) -> impl IntoElement {
     let purpose = if shell.tv { None } else { purpose };
+    let refresh_target = match entry {
+        Entry::RefreshLogin(mid) => Some(mid),
+        _ => None,
+    };
     let mode = signal(AccountMode::Directory { remove: None });
     let form = Form::new();
     let authorize = Authorize::new();
@@ -201,6 +231,7 @@ fn scoped_page_inner(
         shell,
         close,
         from_prompt: stored(false),
+        refresh_target,
         owner: Owner::current(),
         snapshot: stored(None),
         rows: signal_with(Vec::new(), SignalEquals::Never),
@@ -223,7 +254,7 @@ fn scoped_page_inner(
     };
     page.rebuild();
     page.reload();
-    if login {
+    if login || entry != Entry::Directory {
         let pending = stored(true);
         effect(move || {
             if lifecycle() != Lifecycle::Active
@@ -232,15 +263,35 @@ fn scoped_page_inner(
                     .with(|m| !matches!(m, AccountMode::Directory { .. }))
             {
                 pending.replace(false);
-            } else if !page.reading.get()
-                && page.display_ready.get()
-                && pending.replace(false)
-                && page
-                    .snapshot
-                    .with(|s| s.as_ref().is_some_and(|s| s.accounts.is_empty()))
-            {
-                page.from_prompt.replace(true);
-                untracked(|| page.begin());
+                return;
+            }
+            if page.reading.get() {
+                return;
+            }
+            match entry {
+                Entry::Authorize => {
+                    if pending.replace(false) && page.can_authorize_device() {
+                        page.from_prompt.replace(true);
+                        untracked(|| page.begin_authorize());
+                    }
+                }
+                Entry::AddLogin | Entry::RefreshLogin(_) => {
+                    if page.display_ready.get() && pending.replace(false) {
+                        page.from_prompt.replace(true);
+                        untracked(|| page.begin());
+                    }
+                }
+                Entry::Directory => {
+                    if page.display_ready.get()
+                        && pending.replace(false)
+                        && page
+                            .snapshot
+                            .with(|s| s.as_ref().is_some_and(|s| s.accounts.is_empty()))
+                    {
+                        page.from_prompt.replace(true);
+                        untracked(|| page.begin());
+                    }
+                }
             }
         });
     }
@@ -529,6 +580,9 @@ impl AccountPage {
     }
 
     fn login_request(self) -> LoginRequest {
+        if let Some(mid) = self.refresh_target {
+            return LoginRequest::Refresh(mid);
+        }
         let Some(purpose) = self
             .initial_scope
             .filter(|p| self.scope.get_untracked() == Some(*p))
