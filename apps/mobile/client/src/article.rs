@@ -13,7 +13,7 @@ use app_core::{
     accounts::{Identity, Purpose},
     article::{ArticleBlock, ArticleSource, ArticleSpan, TextKind},
     dynamics::{AlbumId, DetailTarget, DynamicId, Person},
-    links::{CommentAnchor, LinkTarget},
+    links::{CommentAnchor, LinkTarget, PageLink},
 };
 
 use crate::{
@@ -213,9 +213,15 @@ pub struct Run {
 
 pub use crate::rich::Picture as Image;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Link {
+    Target(Target),
+    Search(String),
+}
+
 pub struct Reference {
     pub label: String,
-    pub target: Target,
+    pub target: Link,
 }
 
 impl Document {
@@ -305,12 +311,18 @@ fn unavailable() -> RequestError {
     RequestError::InvalidResponse("无法显示这篇图文。".into())
 }
 
-fn target(span: &mut ArticleSpan) -> Option<Target> {
+fn link(span: &mut ArticleSpan) -> Option<Link> {
     let url = span.link.take()?;
     if url.as_str().len() > 4096 {
         return None;
     }
-    Target::from_link(LinkTarget::parse(url.as_str())?)
+    if let Some(target) = LinkTarget::parse(url.as_str()).and_then(Target::from_link) {
+        return Some(Link::Target(target));
+    }
+    if let Some(PageLink::Search(term)) = PageLink::from_url(&url) {
+        return Some(Link::Search(term));
+    }
+    None
 }
 
 impl Body {
@@ -389,7 +401,7 @@ impl Body {
                     count = 0;
                 }
             }
-            let reference = target(&mut span).and_then(|target| {
+            let reference = link(&mut span).and_then(|target| {
                 if let Some(at) = self.references.iter().position(|r| r.target == target) {
                     return Some(at);
                 }
@@ -464,7 +476,10 @@ mod tests {
         assert_eq!(body.blocks.len(), 4);
         assert_eq!(body.headings.len(), 1);
         assert_eq!(body.references.len(), 1);
-        assert_eq!(body.references[0].target.key(), "cv1234");
+        assert!(matches!(
+            &body.references[0].target,
+            Link::Target(target) if target.key() == "cv1234"
+        ));
         let mut rebuilt = String::new();
         for block in body.blocks {
             let Block::Paragraph(_, runs) = block else {
@@ -486,7 +501,13 @@ mod tests {
             link: Some("https://example.org/p".parse().unwrap()),
             ..ArticleSpan::default()
         };
-        assert!(target(&mut span).is_none() && span.link.is_none());
+        assert!(link(&mut span).is_none() && span.link.is_none());
+        let mut search = ArticleSpan {
+            text: "#鸣潮#".into(),
+            link: Some(PageLink::search_url("鸣潮")),
+            ..ArticleSpan::default()
+        };
+        assert_eq!(link(&mut search), Some(Link::Search("鸣潮".into())));
         assert!(image_source("https://i0.hdslb.com/a.jpg").is_some());
         for value in [
             "file:///private",

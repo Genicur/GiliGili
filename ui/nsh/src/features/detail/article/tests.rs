@@ -59,7 +59,7 @@ fn Fixture() -> impl IntoElement {
             headings: vec![(60, "第六十一段".into())],
             references: vec![service::Reference {
                 label: "关联项目".into(),
-                target: Target::Creator(NonZeroU64::new(2).unwrap().into()),
+                target: service::Link::Target(Target::Creator(NonZeroU64::new(2).unwrap().into())),
             }],
         };
         let doc = Arc::new(Document {

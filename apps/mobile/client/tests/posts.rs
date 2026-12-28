@@ -65,7 +65,7 @@ fn guest_post_and_embedded_targets() -> Result<(), &'static str> {
         if body
             .references
             .iter()
-            .any(|r| matches!(r.target, Target::Online(_)))
+            .any(|r| matches!(r.target, article::Link::Target(Target::Online(_))))
         {
             break;
         }

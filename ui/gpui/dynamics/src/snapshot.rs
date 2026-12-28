@@ -17,7 +17,8 @@ use gpui_kit::SharedString;
 use regex::Regex;
 use url::Url;
 
-use ui_core::content_links;
+use ui_core::dynamics::PlainAction;
+pub use ui_core::dynamics::topic_ranges;
 
 pub(super) enum FeedRow {
     Post(PostSnapshot),
@@ -193,6 +194,16 @@ pub(super) enum TextAction {
     Link(Url),
 }
 
+impl From<PlainAction> for TextAction {
+    fn from(action: PlainAction) -> Self {
+        match action {
+            PlainAction::Topic(topic) => Self::Topic(topic),
+            PlainAction::Search(query) => Self::Search(query),
+            PlainAction::Link(url) => Self::Link(url),
+        }
+    }
+}
+
 #[expect(
     clippy::expect_used,
     reason = "the emote pattern is a fixed regular expression"
@@ -260,10 +271,12 @@ impl BodyPlan {
             text.push_str(&segment_text(segment));
             let kind = match segment {
                 Segment::Text(plain) => {
-                    spans.extend(plain_actions(plain, topic).into_iter().map(|(range, action)| Span {
-                        range: start + range.start..start + range.end,
-                        kind: SpanKind::Accent(Some(action)),
-                    }));
+                    spans.extend(ui_core::dynamics::plain_actions(plain, topic).into_iter().map(
+                        |(range, action)| Span {
+                            range: start + range.start..start + range.end,
+                            kind: SpanKind::Accent(Some(action.into())),
+                        },
+                    ));
                     continue;
                 }
                 Segment::Mention(person) => SpanKind::Accent(Some(TextAction::User(person.id))),
@@ -282,49 +295,6 @@ impl BodyPlan {
             long: chars > 230 || lines > 4,
         }
     }
-}
-
-#[expect(
-    clippy::expect_used,
-    reason = "the topic pattern is a fixed regular expression"
-)]
-static TOPICS: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"#[\p{L}\p{N}_·]+(?:\.[\p{L}\p{N}_·]+)*#?").expect("dynamic topic"));
-
-pub fn topic_ranges(text: &str) -> impl Iterator<Item = Range<usize>> {
-    plain_actions(text, None)
-        .into_iter()
-        .filter_map(move |(range, action)| {
-            (matches!(action, TextAction::Search(_)) && text[range.clone()].ends_with('#'))
-                .then_some(range)
-        })
-}
-
-fn plain_actions(plain: &str, topic: Option<&Topic>) -> Vec<(Range<usize>, TextAction)> {
-    let topics = |range: Range<usize>| {
-        let start = range.start;
-        TOPICS.find_iter(&plain[range]).filter_map(move |tag| {
-            let range = start + tag.start()..start + tag.end();
-            if plain[..range.start].ends_with(|ch: char| ch.is_ascii_alphanumeric() || ch == '/') {
-                return None;
-            }
-            let name = tag.as_str().trim_matches('#');
-            let action = topic.filter(|topic| topic.name == name).map_or_else(
-                || TextAction::Search(name.into()),
-                |topic| TextAction::Topic(topic.clone()),
-            );
-            Some((range, action))
-        })
-    };
-    let mut actions = Vec::new();
-    let mut start = 0;
-    for (range, url) in content_links::in_prose(plain) {
-        actions.extend(topics(start..range.start));
-        start = range.end;
-        actions.push((range, TextAction::Link(url)));
-    }
-    actions.extend(topics(start..plain.len()));
-    actions
 }
 
 #[cfg(test)]
@@ -429,9 +399,10 @@ mod tests {
 
     #[test]
     fn topic_tags_allow_internal_periods() {
-        let tags: Vec<_> = TOPICS
-            .find_iter("更新 #鸣潮4.0版本#、#鸣潮4.0版本. 和 #句末。")
-            .map(|matched| matched.as_str())
+        let text = "更新 #鸣潮4.0版本#、#鸣潮4.0版本. 和 #句末。";
+        let tags: Vec<_> = ui_core::dynamics::plain_actions(text, None)
+            .into_iter()
+            .map(|(range, _)| &text[range])
             .collect();
         assert_eq!(tags, ["#鸣潮4.0版本#", "#鸣潮4.0版本", "#句末"]);
     }
@@ -440,9 +411,9 @@ mod tests {
     fn dynamic_plain_text_links_keep_fragments_and_surrounding_topics() {
         let address = "https://example.com/survey?a=1&b=2#survey";
         let text = format!("#问卷#\n链接见{address}，备用 http://example.net/。");
-        let actions = plain_actions(&text, None)
+        let actions = ui_core::dynamics::plain_actions(&text, None)
             .into_iter()
-            .map(|(range, action)| (&text[range], action))
+            .map(|(range, action)| (&text[range], TextAction::from(action)))
             .collect::<Vec<_>>();
         assert_eq!(
             actions,

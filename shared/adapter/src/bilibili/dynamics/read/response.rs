@@ -271,6 +271,11 @@ pub(super) fn apply_opus(post: &mut Post, item: &Value) -> Result<(), RequestErr
         if let Some(title) = text(&module["module_title"]["text"]) {
             post.title = title.into();
         }
+        if post.topic.is_none()
+            && let Some(parsed) = topic(&module["module_topic"])
+        {
+            post.topic = Some(parsed);
+        }
         for paragraph in array(&module["module_content"]["paragraphs"]) {
             for node in array(&paragraph["text"]["nodes"]) {
                 let rich = &node["rich"];

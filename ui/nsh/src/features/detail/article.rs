@@ -45,15 +45,12 @@ enum Focus {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Menu {
-    Unfollow,
     Scale,
     Contents,
 }
 
 #[derive(Clone, Copy)]
 enum Entry {
-    Cancel,
-    Unfollow,
     Scale(usize),
     Author,
     Copy,
@@ -376,11 +373,6 @@ impl Reader {
             entries.push(entry);
         };
         let title = match menu {
-            Menu::Unfollow => {
-                add(Entry::Cancel, "取消".into(), "", false);
-                add(Entry::Unfollow, "取消关注".into(), "", false);
-                "取消关注这位 UP 主？"
-            }
             Menu::Scale => {
                 for (i, scale) in ZOOM.iter().enumerate() {
                     add(
@@ -451,7 +443,11 @@ impl Reader {
                     } else {
                         reference.label.clone()
                     };
-                    add(Entry::Link(i), label, "站内链接", false);
+                    let kind = match &reference.target {
+                        service::Link::Target(_) => "站内链接",
+                        service::Link::Search(_) => "搜索",
+                    };
+                    add(Entry::Link(i), label, kind, false);
                 }
                 "目录与链接"
             }
@@ -467,14 +463,6 @@ impl Reader {
             return;
         };
         match entry {
-            Entry::Cancel => {}
-            Entry::Unfollow => {
-                if let Relation::Ready(status) = self.following.get_untracked()
-                    && status.following
-                {
-                    self.change_follow(status)
-                }
-            }
             Entry::Section(row) => self.go_to(row),
             Entry::Post => self.follow(Target::Reading(self.document.get().source.as_post())),
             Entry::Reactions => self.open_reactions(),
@@ -520,7 +508,13 @@ impl Reader {
 
     fn link(self, i: usize) {
         if let Some(link) = self.document.get().body.references.get(i) {
-            self.follow(link.target.clone());
+            match &link.target {
+                service::Link::Target(target) => self.follow(target.clone()),
+                service::Link::Search(term) => {
+                    self.nav
+                        .search_article(self.location(), term.clone(), self.grid_link);
+                }
+            }
         }
     }
 
@@ -1200,7 +1194,6 @@ impl Reader {
                     move || {
                         self.shell.note_touch_input();
                         match self.following.get_untracked() {
-                            Relation::Ready(s) if s.following => self.open_menu(Menu::Unfollow),
                             Relation::Ready(s) => self.change_follow(s),
                             Relation::Guest => self.feedback.set("登录主账号后可关注".into()),
                             Relation::Failed => self.load_follow(),

@@ -2,16 +2,62 @@
 //! of the outer post's discussion while showing the original text and media.
 use app_core::{
     article::ArticleImage,
-    dynamics::{Media, MediaKind, Post, Segment},
+    dynamics::{Media, MediaKind, Post, Segment, Topic as DynamicTopic},
 };
+use ui_model::dynamics::{PlainAction, plain_actions};
 
 use super::*;
 use crate::social::{PostMedia, PostPreview};
 
-fn span(segment: Segment) -> ArticleSpan {
+const MAX_PREVIEW_SPANS: usize = 192;
+
+fn push_plain_spans(plain: &str, topic: Option<&DynamicTopic>, spans: &mut Vec<ArticleSpan>) {
+    let actions = plain_actions(plain, topic);
+    if actions.is_empty() {
+        if !plain.is_empty() {
+            spans.push(ArticleSpan {
+                text: plain.to_owned(),
+                ..Default::default()
+            });
+        }
+        return;
+    }
+    let mut start = 0;
+    for (range, action) in actions {
+        if range.start > start {
+            spans.push(ArticleSpan {
+                text: plain[start..range.start].to_owned(),
+                ..Default::default()
+            });
+        }
+        let link = match action {
+            PlainAction::Topic(topic) => Some(topic.url()),
+            PlainAction::Search(term) => Some(PageLink::search_url(&term)),
+            PlainAction::Link(url) => Some(url),
+        };
+        spans.push(ArticleSpan {
+            text: plain[range.clone()].to_owned(),
+            link,
+            ..Default::default()
+        });
+        start = range.end;
+    }
+    if start < plain.len() {
+        spans.push(ArticleSpan {
+            text: plain[start..].to_owned(),
+            ..Default::default()
+        });
+    }
+}
+
+fn push_segment(segment: Segment, topic: Option<&DynamicTopic>, spans: &mut Vec<ArticleSpan>) {
+    if let Segment::Text(s) = segment {
+        push_plain_spans(&s, topic, spans);
+        return;
+    }
     let mut span = ArticleSpan::default();
     match segment {
-        Segment::Text(s) => span.text = s,
+        Segment::Text(_) => unreachable!(),
         Segment::Emoji { token, url } => {
             span.text = token;
             span.emoji = url;
@@ -29,11 +75,11 @@ fn span(segment: Segment) -> ArticleSpan {
             span.link = Some(url);
         }
         Segment::Lottery { label, url } => {
-            span.text = label;
+            span.text = format!("🎁 {label}");
             span.link = url;
         }
     }
-    span
+    spans.push(span);
 }
 
 fn text(kind: TextKind, value: String, link: Option<Url>) -> ArticleBlock {
@@ -81,10 +127,19 @@ impl Parts {
             if post.body.len() > MAX_RUNS {
                 return Err(unavailable());
             }
-            self.blocks.push(ArticleBlock::Text {
-                kind: TextKind::Paragraph,
-                spans: post.body.into_iter().map(span).collect(),
-            });
+            let mut spans = Vec::with_capacity(post.body.len());
+            for segment in post.body {
+                push_segment(segment, post.topic.as_ref(), &mut spans);
+                if spans.len() > MAX_RUNS {
+                    return Err(unavailable());
+                }
+            }
+            if !spans.is_empty() {
+                self.blocks.push(ArticleBlock::Text {
+                    kind: TextKind::Paragraph,
+                    spans,
+                });
+            }
         }
         if post.full_text_in_opus {
             self.blocks.push(text(
@@ -94,7 +149,14 @@ impl Parts {
             ));
         }
         if let Some(caption) = post.caption.filter(|s| !s.is_empty()) {
-            self.blocks.push(text(TextKind::Quote, caption, None));
+            let mut spans = Vec::new();
+            push_plain_spans(&caption, post.topic.as_ref(), &mut spans);
+            if !spans.is_empty() {
+                self.blocks.push(ArticleBlock::Text {
+                    kind: TextKind::Quote,
+                    spans,
+                });
+            }
         }
         if let Some(vote) = post.vote_title.filter(|s| !s.is_empty()) {
             self.blocks
@@ -135,7 +197,7 @@ impl Parts {
             Body::from_blocks(self.blocks, true)?
         };
         for link in &mut body.references {
-            if let Target::Reading(source) = &mut link.target
+            if let Link::Target(Target::Reading(source)) = &mut link.target
                 && let Kind::Article(ArticleSource::Opus(id)) = source.kind
                 && self.originals.contains(&DynamicId(id))
             {
@@ -174,7 +236,10 @@ impl Parts {
                 .and_then(image_source)
                 .and_then(|url| crate::catalog::cover_url(Some(&url), 480, false));
             let reference = body.references.len();
-            body.references.push(Reference { label, target });
+            body.references.push(Reference {
+                label,
+                target: Link::Target(target),
+            });
             body.blocks.insert(at, Block::Media { reference, cover });
         }
         while let Some(at) = body.blocks.iter().rposition(|b| matches!(b, Block::Rule)) {
@@ -408,36 +473,52 @@ fn preview_media(media: &Media) -> PostMedia {
     }
 }
 
-fn preview_spans(post: &Post) -> Vec<ArticleSpan> {
-    let mut remaining = CHARS_PER_BLOCK;
-    let mut spans = Vec::new();
-    for part in post.body.iter().take(192) {
-        if remaining == 0 {
+fn append_preview_spans(
+    source: Vec<ArticleSpan>,
+    remaining: &mut usize,
+    spans: &mut Vec<ArticleSpan>,
+) {
+    for mut item in source {
+        if *remaining == 0 || spans.len() >= MAX_PREVIEW_SPANS {
             break;
         }
-        let mut item = span(part.clone());
-        item.text = item.text.chars().take(remaining).collect();
-        remaining -= item.text.chars().count();
+        item.text = item.text.chars().take(*remaining).collect();
+        if item.text.is_empty() {
+            continue;
+        }
+        *remaining -= item.text.chars().count();
         item.emoji = item.emoji.as_deref().and_then(image_source);
         item.link = item.link.filter(|url| url.as_str().len() <= 4096);
         spans.push(item);
     }
+}
+
+fn preview_spans(post: &Post) -> Vec<ArticleSpan> {
+    let mut remaining = CHARS_PER_BLOCK;
+    let mut spans = Vec::new();
+    for part in post.body.iter().take(MAX_PREVIEW_SPANS) {
+        if remaining == 0 || spans.len() >= MAX_PREVIEW_SPANS {
+            break;
+        }
+        let mut expanded = Vec::new();
+        push_segment(part.clone(), post.topic.as_ref(), &mut expanded);
+        append_preview_spans(expanded, &mut remaining, &mut spans);
+    }
     if remaining > 0
+        && spans.len() < MAX_PREVIEW_SPANS
         && let Some(caption) = post.caption.as_deref().filter(|s| {
             !s.is_empty() && *s != spans.iter().map(|s| s.text.as_str()).collect::<String>()
         })
     {
-        spans.push(ArticleSpan {
-            text: if spans.is_empty() {
-                caption.chars().take(remaining).collect()
-            } else {
-                format!(
-                    "\n{}",
-                    caption.chars().take(remaining - 1).collect::<String>()
-                )
-            },
-            ..Default::default()
-        });
+        let mut expanded = Vec::new();
+        if !spans.is_empty() {
+            expanded.push(ArticleSpan {
+                text: "\n".into(),
+                ..Default::default()
+            });
+        }
+        push_plain_spans(caption, post.topic.as_ref(), &mut expanded);
+        append_preview_spans(expanded, &mut remaining, &mut spans);
     }
     spans
 }
@@ -872,26 +953,33 @@ mod tests {
             cover: Some("https://example.com/no.png".into()),
             kind: MediaKind::Other,
         };
+        let mut spans = Vec::new();
+        push_segment(
+            Segment::Mention(Person {
+                id: NonZeroU64::MIN,
+                name: "作者".into(),
+                avatar: None,
+            }),
+            None,
+            &mut spans,
+        );
+        push_segment(Segment::Text("测试".into()), None, &mut spans);
         let parts = Parts {
             media: vec![(0, media)],
             originals: vec![],
             blocks: vec![ArticleBlock::Text {
                 kind: TextKind::Paragraph,
-                spans: vec![
-                    span(Segment::Mention(Person {
-                        id: NonZeroU64::MIN,
-                        name: "作者".into(),
-                        avatar: None,
-                    })),
-                    span(Segment::Text("测试".into())),
-                ],
+                spans,
             }],
         };
         let body = parts.finish().unwrap();
         assert_eq!(body.references.len(), 2);
-        assert!(matches!(body.references[0].target, Target::Creator(_)));
+        assert!(matches!(
+            body.references[0].target,
+            Link::Target(Target::Creator(_))
+        ));
         assert!(
-            matches!(&body.references[1].target,Target::Online(link) if link.start.is_some_and(|duration|duration.as_secs()==42))
+            matches!(&body.references[1].target, Link::Target(Target::Online(link)) if link.start.is_some_and(|duration| duration.as_secs() == 42))
         );
         assert!(matches!(
             body.blocks[1],
@@ -900,5 +988,43 @@ mod tests {
                 reference: 1
             }
         ));
+    }
+
+    #[test]
+    fn post_preview_and_document_turn_inline_tags_into_topic_and_search_links() {
+        let topic = DynamicTopic {
+            id: NonZeroU64::new(7).unwrap(),
+            name: "鸣潮".into(),
+        };
+        let mut entry = post(9);
+        entry.topic = Some(topic.clone());
+        entry.body = vec![Segment::Text(
+            "#鸣潮# 更新 #崩坏：星穹铁道# 详情见 https://example.com/a".into(),
+        )];
+        let card = social_card(entry, Identity::Guest);
+        let preview = card.post.as_ref().unwrap();
+        assert_eq!(preview.spans.len(), 5);
+        assert_eq!(preview.spans[0].text, "#鸣潮#");
+        assert_eq!(preview.spans[0].link, Some(topic.url()));
+        assert_eq!(preview.spans[2].text, "#崩坏：星穹铁道#");
+        assert_eq!(
+            preview.spans[2].link,
+            Some(PageLink::search_url("崩坏：星穹铁道"))
+        );
+        assert_eq!(preview.spans[4].text, "https://example.com/a");
+        assert_eq!(
+            preview.spans[4].link.as_ref().map(Url::as_str),
+            Some("https://example.com/a")
+        );
+        let doc = card.document.as_ref().unwrap();
+        assert_eq!(doc.body.references.len(), 3);
+        assert_eq!(
+            doc.body.references[0].target,
+            Link::Target(Target::Social(crate::social::Link::Topic(topic.id)))
+        );
+        assert_eq!(
+            doc.body.references[1].target,
+            Link::Search("崩坏：星穹铁道".into())
+        );
     }
 }

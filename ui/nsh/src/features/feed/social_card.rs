@@ -16,6 +16,7 @@ enum Action {
     Read,
     Open(Target),
     Topic(app_core::dynamics::Topic),
+    Search(String),
     Pictures(std::rc::Rc<Vec<Picture>>, usize),
     Like,
     Repost,
@@ -67,9 +68,21 @@ impl Browser {
                 Action::Read => self.show(index),
                 Action::Open(target) => self.open(target),
                 Action::Topic(topic) => {
-                    self.go(Browse::Social(
-                        mobile_client::social::Link::Topic(topic.id).query(topic.name),
-                    ));
+                    self.open_grid(
+                        Browse::Social(
+                            mobile_client::social::Link::Topic(topic.id).query(topic.name),
+                        ),
+                        None,
+                    );
+                }
+                Action::Search(term) => {
+                    self.open_grid(
+                        Browse::Search(mobile_client::search::Query {
+                            term,
+                            ..Default::default()
+                        }),
+                        None,
+                    );
                 }
                 Action::Pictures(pictures, start) => {
                     self.gallery.show(pictures.as_ref().clone(), start)
@@ -260,7 +273,7 @@ fn post_view(
     let width = (column_width - if grid { 34. } else { 32. }).max(1.);
     let show_more = desktop || c.card_shows_overflow_button();
     let extras = inline_attachments(id, post, busy, desktop, activate);
-    model(post, desktop, show_more).render_with_extras(
+    model(post, desktop, show_more, true).render_with_extras(
         id,
         d::Layout {
             width,
@@ -287,7 +300,7 @@ fn large_post(
     activate: impl Fn(Action) + Copy + 'static,
 ) -> View {
     let scale = TypeScale::for_distance(ctx.get_untracked().distance);
-    model(post, false, true).render(
+    model(post, false, true, false).render(
         id,
         d::Layout {
             width,
@@ -302,7 +315,73 @@ fn large_post(
 
 use ui_nsh_widgets::{dynamics as d, rich_text::Run};
 
-fn model(post: &PostPreview, desktop: bool, show_more: bool) -> d::Card<Action> {
+fn span_action(label: &str, raw: &str, search: Option<String>, web: bool) -> Option<Action> {
+    if let Some(target) = app_core::links::LinkTarget::parse(raw).and_then(Target::from_link) {
+        return Some(match target {
+            Target::Social(mobile_client::social::Link::Topic(id)) => {
+                let name = label.trim().trim_matches('#');
+                if name.is_empty() {
+                    Action::Open(Target::Social(mobile_client::social::Link::Topic(id)))
+                } else {
+                    Action::Topic(app_core::dynamics::Topic {
+                        id,
+                        name: name.into(),
+                    })
+                }
+            }
+            other => Action::Open(other),
+        });
+    }
+    if let Some(term) = search {
+        return Some(Action::Search(term));
+    }
+    web.then(|| Action::OpenUrl(raw.to_owned()))
+}
+
+fn plain_runs(
+    plain: &str,
+    topic: Option<&app_core::dynamics::Topic>,
+    allow_web: bool,
+) -> Vec<Run<Action>> {
+    let actions = ui_model::dynamics::plain_actions(plain, topic);
+    if actions.is_empty() {
+        return vec![Run::Plain(plain.to_owned())];
+    }
+    let mut runs = Vec::with_capacity(actions.len() * 2 + 1);
+    let mut start = 0;
+    for (range, action) in actions {
+        if range.start > start {
+            runs.push(Run::Plain(plain[start..range.start].to_owned()));
+        }
+        let slice = &plain[range.clone()];
+        let run = match action {
+            ui_model::dynamics::PlainAction::Topic(topic) => Run::link(slice, Action::Topic(topic)),
+            ui_model::dynamics::PlainAction::Search(term) => Run::link(slice, Action::Search(term)),
+            ui_model::dynamics::PlainAction::Link(url) => {
+                let search = match app_core::links::PageLink::from_url(&url) {
+                    Some(app_core::links::PageLink::Search(term)) => Some(term),
+                    _ => None,
+                };
+                let web = allow_web
+                    && matches!(url.scheme(), "http" | "https")
+                    && url.host_str().is_some();
+                if let Some(action) = span_action(slice, url.as_str(), search, web) {
+                    Run::link(slice, action)
+                } else {
+                    Run::Plain(slice.to_owned())
+                }
+            }
+        };
+        runs.push(run);
+        start = range.end;
+    }
+    if start < plain.len() {
+        runs.push(Run::Plain(plain[start..].to_owned()));
+    }
+    runs
+}
+
+fn model(post: &PostPreview, desktop: bool, show_more: bool, allow_web: bool) -> d::Card<Action> {
     let byline = [
         Some(post.published.as_str()),
         post.action.as_deref(),
@@ -415,7 +494,7 @@ fn model(post: &PostPreview, desktop: bool, show_more: bool) -> d::Card<Action> 
     }
     if !summary && !text.is_empty() && text != caption {
         card.runs = if post.spans.is_empty() {
-            vec![Run::Plain(text.into())]
+            plain_runs(text, post.topic.as_ref(), allow_web)
         } else {
             post.spans
                 .iter()
@@ -426,13 +505,17 @@ fn model(post: &PostPreview, desktop: bool, show_more: bool) -> d::Card<Action> 
                             label: span.text.clone(),
                             large: false,
                         }
-                    } else if let Some(target) = span
-                        .link
-                        .as_ref()
-                        .and_then(|u| app_core::links::LinkTarget::parse(u.as_str()))
-                        .and_then(Target::from_link)
-                    {
-                        Run::link(span.text.clone(), Action::Open(target))
+                    } else if let Some(action) = span.link.as_ref().and_then(|u| {
+                        let search = match app_core::links::PageLink::from_url(u) {
+                            Some(app_core::links::PageLink::Search(term)) => Some(term),
+                            _ => None,
+                        };
+                        let web = allow_web
+                            && matches!(u.scheme(), "http" | "https")
+                            && u.host_str().is_some();
+                        span_action(&span.text, u.as_str(), search, web)
+                    }) {
+                        Run::link(span.text.clone(), action)
                     } else {
                         Run::Plain(span.text.clone())
                     }
@@ -453,7 +536,7 @@ fn model(post: &PostPreview, desktop: bool, show_more: bool) -> d::Card<Action> 
         })
         .collect();
     card.original = post.original.as_ref().map(|p| {
-        let mut original = model(p, desktop, false);
+        let mut original = model(p, desktop, false, allow_web);
         original.open = Some(Action::Open(Target::Reading(p.source)));
         original.more = None;
         original.detail = None;

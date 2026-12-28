@@ -3,8 +3,9 @@
 pub mod comments;
 pub mod content_links;
 pub mod design;
-pub mod device_login;
 pub mod detail;
+pub mod device_login;
+pub mod dynamics;
 pub mod export;
 pub mod format;
 pub mod gallery;

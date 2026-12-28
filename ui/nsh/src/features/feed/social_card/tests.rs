@@ -78,7 +78,7 @@ fn phone_pin_finishes_after_post_menu_closes() -> Result<(), String> {
 #[test]
 fn social_actions_use_distinct_icons_from_playback_controls() {
     for desktop in [false, true] {
-        let card = model(&sample(), desktop, true);
+        let card = model(&sample(), desktop, true, true);
         let glyphs: Vec<_> = card.actions.iter().filter_map(|tool| tool.glyph).collect();
         assert_eq!(glyphs, [THUMB, REPOST, COMMENT]);
         assert_ne!(REPOST, REPEAT);
@@ -856,4 +856,70 @@ fn reservation_sits_above_actions_short_post_does_not_expand_and_sibling_video_g
         video_cover
     );
     Ok(())
+}
+
+#[test]
+fn inline_tags_render_as_topic_and_search_links_in_both_spans_and_plain_fallback() {
+    let topic = app_core::dynamics::Topic {
+        id: NonZeroU64::new(7).unwrap(),
+        name: "鸣潮".into(),
+    };
+    let mut from_text = sample();
+    from_text.topic = Some(topic.clone());
+    from_text.text = "#鸣潮# 看看 #崩坏：星穹铁道# https://example.com/a".into();
+    from_text.spans.clear();
+    let phone_card = model(&from_text, false, false, true);
+    assert!(matches!(
+        &phone_card.runs[0],
+        Run::Link { label, action: Action::Topic(matched), .. }
+            if label == "#鸣潮#" && matched == &topic
+    ));
+    assert!(matches!(
+        &phone_card.runs[2],
+        Run::Link { label, action: Action::Search(term), .. }
+            if label == "#崩坏：星穹铁道#" && term == "崩坏：星穹铁道"
+    ));
+    assert!(matches!(
+        &phone_card.runs[4],
+        Run::Link { label, action: Action::OpenUrl(url), .. }
+            if label == "https://example.com/a" && url == "https://example.com/a"
+    ));
+    let tv_card = model(&from_text, false, true, false);
+    assert!(matches!(
+        &tv_card.runs[2],
+        Run::Link { label, action: Action::Search(term), .. }
+            if label == "#崩坏：星穹铁道#" && term == "崩坏：星穹铁道"
+    ));
+    assert!(matches!(&tv_card.runs[4], Run::Plain(text) if text == "https://example.com/a"));
+
+    let mut from_spans = sample();
+    from_spans.topic = Some(topic.clone());
+    from_spans.text = "#鸣潮# #原神#".into();
+    from_spans.spans = vec![
+        app_core::article::ArticleSpan {
+            text: "#鸣潮#".into(),
+            link: Some(topic.url()),
+            ..Default::default()
+        },
+        app_core::article::ArticleSpan {
+            text: " ".into(),
+            ..Default::default()
+        },
+        app_core::article::ArticleSpan {
+            text: "#原神#".into(),
+            link: Some(app_core::links::PageLink::search_url("原神")),
+            ..Default::default()
+        },
+    ];
+    let spans_card = model(&from_spans, false, false, true);
+    assert!(matches!(
+        &spans_card.runs[0],
+        Run::Link { label, action: Action::Topic(matched), .. }
+            if label == "#鸣潮#" && matched == &topic
+    ));
+    assert!(matches!(
+        &spans_card.runs[2],
+        Run::Link { label, action: Action::Search(term), .. }
+            if label == "#原神#" && term == "原神"
+    ));
 }
