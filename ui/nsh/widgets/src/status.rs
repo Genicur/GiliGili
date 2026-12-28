@@ -103,7 +103,7 @@ impl Notice {
         self,
         ctx: Memo<impl ControlContext>,
         title: impl IntoReactive<SharedString>,
-        caption: &'static str,
+        caption: impl IntoReactive<SharedString>,
         focused: impl Fn() -> bool + Copy + 'static,
         press: impl Fn() + 'static,
     ) -> View {

@@ -3,13 +3,13 @@ use crate::kit::focus::{focus_chrome, shows_focus};
 
 impl Browser {
     pub(super) fn phone_tabs(self, social: bool) -> View {
-        use crate::kit::controls::{SegmentedControl, SegmentedItem};
+        use crate::kit::tabs::{TopTabItem, TopTabs};
 
         let items = if social {
             ["全部", "投稿", "图文", "转发", "番剧"]
                 .into_iter()
                 .enumerate()
-                .map(|(i, title)| SegmentedItem::new(title).with_test_id(format!("social-tab-{i}")))
+                .map(|(i, title)| TopTabItem::new(title).with_test_id(format!("social-tab-{i}")))
                 .collect()
         } else {
             PHONE_TABS
@@ -19,7 +19,7 @@ impl Browser {
                         Tab::Live => "home-tab-live".into(),
                         Tab::Feed(home) => format!("home-tab-{}", home as usize),
                     };
-                    let item = SegmentedItem::new(tab.label()).with_test_id(id);
+                    let item = TopTabItem::new(tab.label()).with_test_id(id);
                     let hint = match tab {
                         Tab::Live => "长按打开直播分区",
                         Tab::Feed(Home::Anime) => "长按打开番剧索引",
@@ -47,35 +47,30 @@ impl Browser {
                 }
             })
         };
-        let control = SegmentedControl::new()
-            .full_width(true)
-            .equal_width(true)
-            .role(AccessibilityRole::Tab)
-            .view(
-                self.shell.ui_ctx,
-                items,
-                selected,
-                move |i| {
-                    self.focused(if social {
-                        Focus::Filter(i)
-                    } else {
-                        Focus::Tool(navigation::tool(PHONE_TABS[i]))
-                    })
-                },
-                || true,
-                move |i| {
-                    self.shell.note_touch_input();
-                    if social {
-                        social::activate(self, i);
-                    } else {
-                        self.select_tool(navigation::tool(PHONE_TABS[i]));
-                    }
-                },
-            )
-            .min_h(move || px((self.shell.policy().top_bar_height() - 16.).max(34.)));
+        let control = TopTabs::new().view(
+            self.shell.ui_ctx,
+            items,
+            selected,
+            move |i| {
+                self.focused(if social {
+                    Focus::Filter(i)
+                } else {
+                    Focus::Tool(navigation::tool(PHONE_TABS[i]))
+                })
+            },
+            move |i| {
+                self.shell.note_touch_input();
+                if social {
+                    social::activate(self, i);
+                } else {
+                    self.select_tool(navigation::tool(PHONE_TABS[i]));
+                }
+            },
+        );
         view()
             .flex_1()
             .min_w_0()
+            .h_full()
             .px(px(tokens::space::SM))
             .child(control)
     }
@@ -184,7 +179,6 @@ impl Browser {
         view()
             .w_full()
             .flex_none()
-            .bg(tokens::CHROME)
             .border_b_1()
             .border_color(tokens::hairline)
             .pt(move || px(ctx.get().overscan_padding().top))
@@ -203,6 +197,48 @@ impl Browser {
                         move || playlist::button(self, 1),
                     ))
                     .child(dynamic(move || {
+                        if let Browse::Channel(Channel::Following(query)) = self.route.get() {
+                            let list = self.anime.list_mode.get();
+                            return Some(
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .child(
+                                        crate::kit::controls::pill_button(
+                                            ctx,
+                                            None,
+                                            query.sort.label(query.kind),
+                                            || false,
+                                            move || {
+                                                query.sort
+                                                    != app_core::pgc_browse::FollowSort::default()
+                                            },
+                                            move || {
+                                                self.shell.note_touch_input();
+                                                self.sheet.set(Some(Sheet::FollowSort));
+                                            },
+                                        )
+                                        .child(icon(CHEVRON_DOWN, 13., || tokens::MUTED.rgba()))
+                                        .test_id("follow-sort"),
+                                    )
+                                    .child(
+                                        crate::kit::controls::icon_button(
+                                            ctx,
+                                            if list { MEDIA_IMAGE } else { LIST },
+                                            if list { "网格视图" } else { "列表视图" },
+                                            || false,
+                                            || false,
+                                            move || {
+                                                self.shell.note_touch_input();
+                                                self.anime.list_mode.update(|v| *v = !*v);
+                                            },
+                                        )
+                                        .test_id("follow-layout"),
+                                    )
+                                    .into_element(),
+                            );
+                        }
                         let tab = match self.route.get() {
                             Browse::Channel(Channel::Index(
                                 app_core::pgc_browse::IndexCategory::Anime,
@@ -226,7 +262,8 @@ impl Browser {
                                     channels::open_index(self, tab);
                                 },
                             )
-                            .test_id("index-filter"),
+                            .test_id("index-filter")
+                            .into_element(),
                         )
                     })),
             )

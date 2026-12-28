@@ -276,7 +276,6 @@ impl Browser {
         view()
             .w_full()
             .flex_none()
-            .bg(tokens::CHROME)
             .border_b_1()
             .border_color(tokens::hairline)
             .pt(move || px(ctx.get().overscan_padding().top))
@@ -315,7 +314,6 @@ impl Browser {
         let ctx = self.shell.ui_ctx;
         view()
             .flex_none()
-            .bg(tokens::CHROME)
             .pt(move || px(ctx.get().overscan_padding().top))
             .pl(move || px(self.left_inset() + 4.))
             .pr(move || px(ctx.get().overscan_padding().right + 4.))

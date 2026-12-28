@@ -4,7 +4,7 @@ use crate::{
     tokens::{self, TypeScale},
 };
 use nsh_core::{TouchEvent, TouchPhase, prelude::*};
-pub use ui_nsh_widgets::tabs::{ScrollableTabs, TabItem};
+pub use ui_nsh_widgets::tabs::{ScrollableTabs, TabItem, TopTabItem, TopTabs};
 
 const SWIPE_ACTIVATION_X_DP: f32 = 10.;
 const SWIPE_ACTIVATION_Y_DP: f32 = 12.;

@@ -8,10 +8,10 @@ use super::*;
 use crate::{
     kit::{
         controls::icon_button,
-        search::{search_field, search_surface},
+        search::{field_action, search_field, search_surface},
         sheet::{confirmation_dialog, confirmation_key},
     },
-    tokens::{self, ControlScale, TypeScale},
+    tokens::{self, ControlContext, ControlScale, TypeScale},
 };
 use mobile_client::{
     catalog,
@@ -692,7 +692,11 @@ impl Search {
         };
         let global = self.is_global();
         let field = if global {
-            crate::kit::search::search_input(ctx, placeholder, limit).px(px(7.))
+            crate::kit::search::search_input(ctx, placeholder, limit)
+                .h_full()
+                .px(px(0.))
+                .rounded(px(0.))
+                .bg(tokens::transparent())
         } else {
             search_field(ctx, placeholder, limit, move || self.active(Item::Field))
         }
@@ -711,7 +715,7 @@ impl Search {
                     .flex_row()
                     .flex_none()
                     .items_center()
-                    .gap(px(tokens::space::SM))
+                    .gap(px(tokens::space::XS))
                     .h(move || px(row_height()))
                     .child(
                         icon_button(
@@ -733,27 +737,38 @@ impl Search {
                             .items_center()
                             .flex_1()
                             .min_w_0()
-                            .h_full()
-                            .rounded(px(tokens::radius::SM))
-                            .bg(tokens::CHROME)
-                            .border(move || px(1. / pixel_ratio().max(1.)))
+                            .h(move || {
+                                px(ui_nsh_widgets::search::field_height(ctx.get().controls()))
+                            })
+                            .pl(px(10.))
+                            .pr(px(3.))
+                            .gap(px(6.))
+                            .rounded(px(tokens::radius::MD))
+                            .bg(tokens::SEGMENT_TROUGH)
+                            .border(move || {
+                                px(if self.active(Item::Field) {
+                                    crate::kit::focus::focus_border_width(ctx.get())
+                                } else {
+                                    1. / pixel_ratio().max(1.)
+                                })
+                            })
                             .border_color(move || {
                                 if self.active(Item::Field) {
                                     tokens::FOCUS_RING.rgba()
                                 } else {
-                                    tokens::BORDER.rgba()
+                                    tokens::hairline()
                                 }
                             })
+                            .child(icon(SEARCH, 16., || tokens::MUTED.rgba()))
                             .child(field)
                             .child(
                                 when(
                                     move || self.term.with(|s| !s.is_empty()),
                                     move || {
-                                        icon_button(
+                                        field_action(
                                             ctx,
                                             CLOSE,
                                             "清除输入",
-                                            || false,
                                             || false,
                                             move || {
                                                 if !self.pending.get_untracked() {
@@ -767,12 +782,11 @@ impl Search {
                                 )
                                 .otherwise(move || {
                                     self.shell.clipboard.then(|| {
-                                        icon_button(
+                                        field_action(
                                             ctx,
                                             COPY,
                                             "粘贴剪贴板文字",
                                             move || self.active(Item::Paste),
-                                            || false,
                                             move || {
                                                 self.shell.note_touch_input();
                                                 self.activate(Item::Paste);
@@ -814,7 +828,14 @@ impl Search {
                                 self.shell.note_touch_input();
                                 self.activate(Item::Submit);
                             })
-                            .child(label("搜索", 15., tokens::ACCENT));
+                            .child(
+                                text("搜索")
+                                    .text_size(move || {
+                                        px(TypeScale::for_distance(ctx.get().distance).body)
+                                    })
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(tokens::ACCENT),
+                            );
                         crate::kit::focus::focus_chrome(
                             action,
                             ctx,

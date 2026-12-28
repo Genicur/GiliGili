@@ -1,9 +1,17 @@
 use crate::{
     controls::selection,
     focus::{focus_chrome, reveal_focused},
-    tokens::{self, ControlContext, ControlLayout},
+    tokens::{self, ControlContext, ControlLayout, ControlStyle},
 };
 use nsh_core::prelude::*;
+
+pub fn field_height(style: ControlStyle) -> f32 {
+    match style.layout {
+        ControlLayout::Phone => 36.,
+        ControlLayout::Desktop => 38.,
+        ControlLayout::Tv => 44.,
+    }
+}
 
 pub fn input(
     ctx: Memo<impl ControlContext>,
@@ -13,16 +21,16 @@ pub fn input(
     nsh_core::element::input()
         .min_w_0()
         .flex_1()
-        .h(move || px(ctx.get().controls().scale.button))
+        .h(move || px(field_height(ctx.get().controls())))
         .px(px(tokens::space::MD))
-        .rounded(px(tokens::radius::SM))
-        .bg(tokens::CHROME)
+        .rounded(px(tokens::radius::MD))
+        .bg(tokens::SEGMENT_TROUGH)
         .select_text_on_focus(true)
         .max_length(limit)
         .text_color(tokens::INK)
         .text_size(move || px(ctx.get().controls().typography.body))
         .placeholder(placeholder)
-        .placeholder_color(Hsla::from(tokens::MUTED.rgba()))
+        .placeholder_color(move || Hsla::from(tokens::MUTED.rgba()))
         .return_key_type(ReturnKeyType::Search)
 }
 

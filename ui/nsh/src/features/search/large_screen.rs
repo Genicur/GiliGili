@@ -106,18 +106,27 @@ impl Search {
                 view()
                     .w_full()
                     .max_w(px(560.))
+                    .h(move || {
+                        let p = ctx.get();
+                        px(search::field_height(p.controls()).min(p.top_bar_height() - 10.))
+                    })
                     .flex_row()
                     .items_center()
-                    .rounded(px(4.))
-                    .bg(tokens::BORDER)
-                    .border_1()
-                    .border_color(move || {
-                        (if self.focused.get() == Item::Field {
-                            tokens::ACCENT
+                    .rounded(px(tokens::radius::MD))
+                    .bg(tokens::SEGMENT_TROUGH)
+                    .border(move || {
+                        px(if self.active(Item::Field) {
+                            crate::kit::focus::focus_border_width(ctx.get())
                         } else {
-                            tokens::INPUT
+                            1. / pixel_ratio().max(1.)
                         })
-                        .rgba()
+                    })
+                    .border_color(move || {
+                        if self.active(Item::Field) {
+                            tokens::FOCUS_RING.rgba()
+                        } else {
+                            tokens::hairline()
+                        }
                     })
                     .child(dynamic(move || {
                         let (glyph, name) = if self.term.with(|t| t.trim().is_empty())
@@ -139,23 +148,22 @@ impl Search {
                         .test_id("search-submit")
                     }))
                     .child(
-                        search_field(ctx, "搜索关键词、BV 号或链接", 2048, move || {
-                            self.active(Item::Field)
-                        })
-                        .placeholder(move || self.placeholder("搜索关键词、BV 号或链接"))
-                        .border(px(0.))
-                        .bg(tokens::BORDER)
-                        .h(move || px(ctx.get().top_bar_height() - 14.))
-                        .element_ref(&self.input)
-                        .test_id("search-input")
-                        .auto_focus(self.auto_focus())
-                        .disabled(move || {
-                            self.confirm.get() || self.pending.get() || self.listening.get()
-                        })
-                        .value(move || self.term.get())
-                        .on_focus(move || self.focused.set(Item::Field))
-                        .on_change(move |s: &str| self.edit(s))
-                        .on_submit(move |s: &str| self.submit(s)),
+                        crate::kit::search::search_input(ctx, "搜索关键词、BV 号或链接", 2048)
+                            .placeholder(move || self.placeholder("搜索关键词、BV 号或链接"))
+                            .h_full()
+                            .px(px(6.))
+                            .rounded(px(0.))
+                            .bg(tokens::transparent())
+                            .element_ref(&self.input)
+                            .test_id("search-input")
+                            .auto_focus(self.auto_focus())
+                            .disabled(move || {
+                                self.confirm.get() || self.pending.get() || self.listening.get()
+                            })
+                            .value(move || self.term.get())
+                            .on_focus(move || self.focused.set(Item::Field))
+                            .on_change(move |s: &str| self.edit(s))
+                            .on_submit(move |s: &str| self.submit(s)),
                     )
                     .children(self.can_voice_search().then(|| {
                         chrome::toolbar_button(

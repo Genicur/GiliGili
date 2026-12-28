@@ -588,7 +588,7 @@ impl TopTabs {
                             view()
                                 .w(px(22.))
                                 .h(px(2.5))
-                                .mb(px(4.))
+                                .mb(px(6.))
                                 .rounded_full()
                                 .bg(tokens::ACCENT),
                         ),

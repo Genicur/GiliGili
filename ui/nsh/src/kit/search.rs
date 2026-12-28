@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     policy::{UiContext, UiFamily},
-    tokens::{self, ControlScale, TypeScale},
+    tokens::{self, ControlContext, TypeScale},
 };
 use nsh_core::prelude::*;
 
@@ -39,7 +39,13 @@ pub fn search_field(
     focused: impl Fn() -> bool + Copy + 'static,
 ) -> nsh_core::element::Input {
     search_input(ctx, placeholder, limit)
-        .border(move || px(crate::kit::focus::focus_border_width(ctx.get())))
+        .border(move || {
+            px(if shows_focus(ctx.get(), focused()) {
+                crate::kit::focus::focus_border_width(ctx.get())
+            } else {
+                1. / pixel_ratio().max(1.)
+            })
+        })
         .border_color(move || {
             if shows_focus(ctx.get(), focused()) {
                 tokens::FOCUS_RING.rgba()
@@ -55,6 +61,44 @@ pub(crate) fn search_input(
     limit: u32,
 ) -> nsh_core::element::Input {
     ui_nsh_widgets::search::input(ctx, placeholder, limit)
+}
+
+pub(crate) fn field_action(
+    ctx: Memo<UiContext>,
+    glyph: &'static str,
+    name: &'static str,
+    focused: impl Fn() -> bool + Copy + 'static,
+    press: impl Fn() + 'static,
+) -> View {
+    let side = move || (ui_nsh_widgets::search::field_height(ctx.get().controls()) - 6.).max(28.);
+    let button = view()
+        .flex_none()
+        .size(move || px(side()))
+        .hit_slop(move || {
+            let extra = ((tokens::MIN_TOUCH_TARGET - side()) * 0.5).max(0.);
+            EdgeInsets {
+                top: px(extra),
+                bottom: px(extra),
+                left: px(4.),
+                right: px(4.),
+            }
+        })
+        .items_center()
+        .justify_center()
+        .role(AccessibilityRole::Button)
+        .label(name)
+        .tooltip(super::controls::icon_hint(name))
+        .accessibility_state(move || selection(shows_focus(ctx.get(), focused())))
+        .on_press(press)
+        .child(icon(glyph, 16., move || {
+            (if shows_focus(ctx.get(), focused()) {
+                tokens::ACCENT
+            } else {
+                tokens::MUTED
+            })
+            .rgba()
+        }));
+    super::focus::focus_chrome(button, ctx, focused, || false, tokens::radius::SM)
 }
 
 pub fn search_surface(
@@ -93,22 +137,21 @@ pub fn query_button(
     view()
         .test_id("search-open")
         .h(move || {
-            px(ControlScale::for_distance(ctx.get().distance)
-                .pill_height
-                .min(ctx.get().top_bar_height() - 8.))
+            let p = ctx.get();
+            px(ui_nsh_widgets::search::field_height(p.controls()).min(p.top_bar_height() - 8.))
         })
         .flex_1()
         .min_w_0()
         .flex_row()
         .items_center()
-        .gap(px(tokens::space::XS))
-        .px(px(tokens::space::MD))
-        .rounded(px(tokens::radius::SM))
+        .gap(px(6.))
+        .px(px(10.))
+        .rounded(px(tokens::radius::MD))
         .hit_slop(move || {
             if ctx.get().is_phone() {
                 EdgeInsets {
-                    top: px(6.),
-                    bottom: px(6.),
+                    top: px(4.),
+                    bottom: px(4.),
                     left: px(2.),
                     right: px(2.),
                 }
@@ -127,14 +170,14 @@ pub fn query_button(
             if shows_focus(ctx.get(), query_focused()) {
                 tokens::FOCUS_RING.rgba()
             } else {
-                tokens::BORDER.rgba()
+                tokens::hairline()
             }
         })
         .bg(move || {
             if shows_focus(ctx.get(), query_focused()) {
                 tokens::FOCUS_SURFACE.rgba()
             } else {
-                tokens::SURFACE.rgba()
+                tokens::SEGMENT_TROUGH.rgba()
             }
         })
         .hover(|s| s.bg(tokens::RAISED))
@@ -143,16 +186,13 @@ pub fn query_button(
         .label(move || format!("编辑搜索关键词 {}", term()))
         .accessibility_state(move || selection(shows_focus(ctx.get(), query_focused())))
         .on_press(press)
-        .child(dynamic(move || {
-            let size = ControlScale::for_distance(ctx.get().distance).icon * 0.8;
-            icon(SEARCH, size, move || {
-                (if shows_focus(ctx.get(), query_focused()) {
-                    tokens::ACCENT
-                } else {
-                    tokens::MUTED
-                })
-                .rgba()
+        .child(icon(SEARCH, 16., move || {
+            (if shows_focus(ctx.get(), query_focused()) {
+                tokens::ACCENT
+            } else {
+                tokens::MUTED
             })
+            .rgba()
         }))
         .child(
             text(term)
@@ -177,13 +217,19 @@ pub fn query_field(
         view()
             .w_full()
             .max_w(px(560.))
-            .h(move || px(ctx.get().top_bar_height() - 12.))
+            .h(move || {
+                let p = ctx.get();
+                px(
+                    ui_nsh_widgets::search::field_height(p.controls())
+                        .min(p.top_bar_height() - 10.),
+                )
+            })
             .test_id(id)
             .flex_row()
             .items_center()
             .gap(px(8.))
             .px(px(10.))
-            .rounded(px(tokens::radius::SM))
+            .rounded(px(tokens::radius::MD))
             .bg(tokens::SURFACE)
             .border(move || {
                 px(if shows_focus(ctx.get(), focused()) {
@@ -193,19 +239,18 @@ pub fn query_field(
                 })
             })
             .border_color(move || {
-                (if shows_focus(ctx.get(), focused()) {
-                    tokens::FOCUS_RING
+                if shows_focus(ctx.get(), focused()) {
+                    tokens::FOCUS_RING.rgba()
                 } else {
-                    tokens::BORDER
-                })
-                .rgba()
+                    tokens::hairline()
+                }
             })
             .hover(|v| v.bg(tokens::HOVER))
             .role(AccessibilityRole::Button)
             .label(format!("编辑搜索关键词 {term}"))
             .accessibility_state(move || selection(shows_focus(ctx.get(), focused())))
             .on_press(press)
-            .child(icon(SEARCH, 16., || tokens::INK.rgba()))
+            .child(icon(SEARCH, 16., || tokens::MUTED.rgba()))
             .child(
                 text(term)
                     .test_id("search-heading")

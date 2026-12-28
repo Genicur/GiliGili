@@ -672,7 +672,6 @@ impl Header {
             })
         };
         view()
-            .bg(tokens::CHROME)
             .flex_none()
             .test_id("social-header")
             .border_b_1()

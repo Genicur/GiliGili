@@ -1,5 +1,8 @@
 use super::*;
-use crate::kit::{navigation::toolbar_button, search::search_input};
+use crate::{
+    kit::search::{field_action, search_input},
+    tokens::ControlContext,
+};
 use mobile_client::live::{self, Browse as Section, LiveArea};
 
 pub(super) fn page(b: Browser) -> View {
@@ -80,18 +83,25 @@ pub(super) fn directory(
         let search = view()
             .flex_row()
             .items_center()
-            .bg(tokens::CHROME)
-            .rounded(px(tokens::radius::SM))
+            .h(move || px(ui_nsh_widgets::search::field_height(ctx.get().controls())))
+            .bg(tokens::SEGMENT_TROUGH)
+            .rounded(px(tokens::radius::MD))
+            .border(move || px(1. / pixel_ratio().max(1.)))
+            .border_color(tokens::hairline)
             .mx(px(tokens::space::LG))
             .my(px(tokens::space::MD))
-            .pl(px(tokens::space::MD))
-            .child(icon(SEARCH, 19., || tokens::MUTED.rgba()))
+            .pl(px(10.))
+            .pr(px(3.))
+            .gap(px(6.))
+            .child(icon(SEARCH, 16., || tokens::MUTED.rgba()))
             .child(
                 search_input(ctx, "搜索分区或游戏", 64)
                     .test_id("area-query")
                     .element_ref(&input)
-                    .text_size(px(16.))
-                    .h(px(46.))
+                    .h_full()
+                    .px(px(0.))
+                    .rounded(px(0.))
+                    .bg(tokens::transparent())
                     .value(query)
                     .on_change(move |s: &str| query.set(s.to_owned()))
                     .on_submit(move |_: &str| {
@@ -102,11 +112,10 @@ pub(super) fn directory(
             .child(when(
                 move || !query.get().is_empty(),
                 move || {
-                    toolbar_button(
+                    field_action(
                         ctx,
                         CLOSE,
                         "清空搜索",
-                        || false,
                         || false,
                         move || query.set(String::new()),
                     )
