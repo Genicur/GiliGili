@@ -1060,3 +1060,20 @@ jobs:
           path: playback-results/
           if-no-files-found: ignore
           retention-days: 7
+
+  verify_full:
+    needs: plan
+    if: >-
+      needs.plan.outputs.linux == 'true' ||
+      needs.plan.outputs.macos == 'true' ||
+      needs.plan.outputs.android == 'true' ||
+      needs.plan.outputs.ios == 'true' ||
+      needs.plan.outputs.tvos == 'true'
+    uses: ./.github/workflows/full-tests.yml
+    with:
+      linux: ${{ needs.plan.outputs.linux == 'true' }}
+      macos: ${{ needs.plan.outputs.macos == 'true' }}
+      mobile: ${{ needs.plan.outputs.android == 'true' || needs.plan.outputs.ios == 'true' || needs.plan.outputs.tvos == 'true' }}
+      runner: ${{ inputs.runner || 'auto' }}
+    secrets:
+      CI_RUNNERS_READ_TOKEN: ${{ secrets.CI_RUNNERS_READ_TOKEN }}

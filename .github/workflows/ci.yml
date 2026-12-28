@@ -77,7 +77,7 @@ jobs:
     needs: scope
     if: needs.scope.outputs.mobile == 'true'
     runs-on: ${{ needs.scope.outputs.mobile_runner }}
-    timeout-minutes: 45
+    timeout-minutes: 30
     env:
       CARGO_BUILD_JOBS: '4'
       CARGO_INCREMENTAL: '0'
@@ -95,14 +95,57 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libgbm-dev libssl-dev pkg-config libfontconfig-dev libglib2.0-dev \
             libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev libxpresent-dev \
-            libxrandr-dev libxss-dev
+            libxrandr-dev libxss-dev libmpv2
 
-      - name: Install libmpv for playback tests
+      - name: Configure mobile cache paths
+        shell: bash
+        run: |
+          if [[ "$RUNNER_ENVIRONMENT" == "github-hosted" ]]; then
+            echo "GILIGILI_CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}" >> "$GITHUB_ENV"
+            echo "GILIGILI_MOBILE_TARGET_DIR=$PWD/outputs/mobile/build/target" >> "$GITHUB_ENV"
+            echo "GILIGILI_NSH_SOURCE=$RUNNER_TEMP/nsh" >> "$GITHUB_ENV"
+          else
+            cache_root="$(dirname "$RUNNER_TEMP")/giligili-ci-cache/mobile"
+            mkdir -p "$cache_root"
+            echo "GILIGILI_TOOLCHAINS_DIR=${GILIGILI_TOOLCHAINS_DIR:-$cache_root/toolchains}" >> "$GITHUB_ENV"
+            echo "GILIGILI_CARGO_HOME=${GILIGILI_CARGO_HOME:-$cache_root/cargo}" >> "$GITHUB_ENV"
+            echo "GILIGILI_NSH_SOURCE=${GILIGILI_NSH_SOURCE:-$cache_root/nsh}" >> "$GITHUB_ENV"
+            echo "GILIGILI_MOBILE_TARGET_DIR=${GILIGILI_MOBILE_TARGET_DIR:-$cache_root/target}" >> "$GITHUB_ENV"
+          fi
+
+      - name: Cache mobile Rust toolchain
         if: runner.environment == 'github-hosted'
-        run: sudo apt-get install -y --no-install-recommends libmpv2
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: outputs/mobile/toolchains/rustup
+          key: mobile-rustup-${{ hashFiles('rust-toolchain.toml') }}
+
+      - name: Cache NSH source
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: ${{ env.GILIGILI_NSH_SOURCE }}
+          key: mobile-nsh-${{ hashFiles('scripts/mobile/nsh.rev') }}
 
       - name: Prepare mobile Rust toolchain and NSH
-        run: scripts/mobile/dev host-setup
+        env:
+          GILIGILI_SKIP_FETCH: '1'
+        run: |
+          scripts/mobile/dev host-setup
+          if [[ "$RUNNER_ENVIRONMENT" == "github-hosted" ]]; then
+            toolchain_bin=$(find "$PWD/outputs/mobile/toolchains/rustup/toolchains" -maxdepth 2 -type d -name bin | head -n 1)
+            if [[ -n "$toolchain_bin" ]]; then
+              echo "$toolchain_bin" >> "$GITHUB_PATH"
+            fi
+          fi
+
+      - if: runner.environment == 'github-hosted'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: mobile-${{ hashFiles('scripts/mobile/nsh.rev', 'patches/nsh/*.patch') }}
+          cache-bin: 'false'
+          save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+          workspaces: apps/mobile -> outputs/mobile/build/target
 
       - name: Run mobile tests
         run: scripts/mobile/dev host-ci
@@ -117,17 +160,11 @@ jobs:
       - name: Test tvOS media handling
         run: scripts/mobile/tvos media-test
 
-  libmpv:
+  linux:
     needs: scope
     if: needs.scope.outputs.linux == 'true'
-    uses: ./.github/workflows/linux-libmpv.yml
-    with:
-      runner: ubuntu-24.04
-
-  linux:
-    needs: [scope, libmpv]
     runs-on: ${{ needs.scope.outputs.linux_runner }}
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - *checkout
       - &install-rust
@@ -145,43 +182,8 @@ jobs:
           save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       - *linux-deps
 
-      - name: Install playback dependencies
-        if: runner.environment == 'github-hosted'
-        run: |
-          sudo apt-get install -y --no-install-recommends \
-            libegl1 libgl1-mesa-dri mesa-vulkan-drivers fonts-dejavu-core fonts-noto-cjk \
-            ffmpeg imagemagick pulseaudio pulseaudio-utils xauth xvfb weston wayland-utils
-
-      - uses: ./.github/actions/use-linux-libmpv
-        id: runtime
-
       - name: Test workspace
-        run: xvfb-run -a bash scripts/desktop/linux/test-playback check
-
-      - name: Build desktop client and playback tests
-        id: playback
-        if: "!cancelled() && steps.runtime.outcome == 'success'"
-        run: &build-playback cargo test --profile ci --locked -p giligili --features playback-test --test playback --no-run
-
-      - name: Check X11 playback
-        if: "!cancelled() && steps.playback.outcome == 'success'"
-        timeout-minutes: 4
-        run: xvfb-run -a bash scripts/desktop/linux/test-playback x11
-
-      - name: Check Wayland playback
-        if: "!cancelled() && steps.playback.outcome == 'success'"
-        timeout-minutes: 4
-        run: xvfb-run -a bash scripts/desktop/linux/test-playback wayland
-
-      - &upload-results
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: failure()
-        with:
-          name: playback-${{ github.job }}
-          overwrite: true
-          path: playback-results/
-          if-no-files-found: ignore
-          retention-days: 7
+        run: cargo test --profile ci --locked --workspace
 
   windows-arm64:
     needs: scope
@@ -196,14 +198,14 @@ jobs:
       - *install-rust
       - *cache-rust
 
-      - name: Build desktop client and packaging tools
-        run: cargo build --profile ci --locked -p giligili -p xtask
+      - name: Check desktop client and packaging tools
+        run: cargo check --profile ci --locked -p giligili -p xtask
 
   macos-arm64:
     needs: scope
     if: needs.scope.outputs.macos == 'true'
     runs-on: ${{ needs.scope.outputs.macos_runner }}
-    timeout-minutes: 90
+    timeout-minutes: 30
     steps:
       - *checkout
       - name: Test tvOS media handling
@@ -212,31 +214,11 @@ jobs:
       - *install-rust
       - *cache-rust
 
-      - name: Install macOS playback dependencies
-        if: runner.environment == 'github-hosted'
-        run: |
-          test "$(uname -m)" = arm64
-          brew install ffmpeg
-
-      - uses: ./.github/actions/build-libmpv
-        env:
-          BUILD_SYSTEM: macos-26
-          RUST_TARGET: aarch64-apple-darwin
-
-      - name: Build desktop client and playback tests
-        run: *build-playback
+      - name: Check desktop client
+        run: cargo check --profile ci --locked -p giligili
 
       - name: Test macOS packaging
         run: cargo test --profile ci --locked -p xtask
-
-      - name: Check playback network and TLS
-        run: cargo test --profile ci --locked -p media-mpv-desktop --lib playback::tests::network
-
-      - name: Check playback controls, video and audio
-        timeout-minutes: 4
-        run: bash scripts/desktop/check-playback --macos
-
-      - *upload-results
 
   bench-linux:
     needs: scope

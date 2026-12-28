@@ -1,0 +1,268 @@
+name: Full tests
+
+on:
+  schedule:
+    - cron: '17 18 * * *'
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: Full test suites to run
+        type: choice
+        options: [all, desktop, mobile]
+        default: all
+      runner:
+        description: Runner preference on main
+        type: choice
+        options: [auto, local, hosted]
+        default: auto
+  workflow_call:
+    inputs:
+      linux:
+        type: boolean
+        default: true
+      macos:
+        type: boolean
+        default: true
+      mobile:
+        type: boolean
+        default: true
+      runner:
+        type: string
+        default: auto
+    secrets:
+      CI_RUNNERS_READ_TOKEN:
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: full-tests-${{ github.ref }}-${{ github.event_name }}-${{ inputs.scope || 'all' }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      linux: ${{ steps.select.outputs.linux }}
+      macos: ${{ steps.select.outputs.macos }}
+      mobile: ${{ steps.select.outputs.mobile }}
+      macos_runner: ${{ steps.route.outputs.macos || 'macos-26' }}
+      linux_runner: ${{ steps.route.outputs.linux || 'ubuntu-24.04' }}
+      mobile_runner: ${{ (inputs.runner == 'local' || steps.select.outputs.linux != 'true') && steps.route.outputs.linux || 'ubuntu-24.04' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: select
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          SCOPE: ${{ inputs.scope || 'all' }}
+          IN_LINUX: ${{ inputs.linux }}
+          IN_MACOS: ${{ inputs.macos }}
+          IN_MOBILE: ${{ inputs.mobile }}
+        run: |
+          if [[ "$EVENT_NAME" == workflow_call ]]; then
+            linux=$IN_LINUX
+            macos=$IN_MACOS
+            mobile=$IN_MOBILE
+          else
+            case "$SCOPE" in
+              desktop) linux=true; macos=true; mobile=false ;;
+              mobile) linux=false; macos=false; mobile=true ;;
+              *) linux=true; macos=true; mobile=true ;;
+            esac
+          fi
+          {
+            echo "linux=$linux"
+            echo "macos=$macos"
+            echo "mobile=$mobile"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Select local runners
+        id: route
+        shell: bash
+        if: >-
+          github.repository == 'mengdehong/GiliGili' && github.ref == 'refs/heads/main' &&
+          (github.event_name == 'schedule' || (github.actor == github.repository_owner && github.triggering_actor == github.repository_owner)) &&
+          inputs.runner != 'hosted'
+        env:
+          MODE: ${{ inputs.runner || 'auto' }}
+          GH_TOKEN: ${{ secrets.CI_RUNNERS_READ_TOKEN }}
+        run: bash .github/select-runners
+
+  mobile-full:
+    needs: plan
+    if: needs.plan.outputs.mobile == 'true'
+    runs-on: ${{ needs.plan.outputs.mobile_runner }}
+    timeout-minutes: 45
+    env:
+      CARGO_BUILD_JOBS: '4'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_TEST_STRIP: symbols
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - &linux-deps
+        name: Install Linux dependencies
+        if: runner.environment == 'github-hosted'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            libgbm-dev libssl-dev pkg-config libfontconfig-dev libglib2.0-dev \
+            libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev libxpresent-dev \
+            libxrandr-dev libxss-dev libmpv2
+
+      - name: Configure mobile cache paths
+        shell: bash
+        run: |
+          if [[ "$RUNNER_ENVIRONMENT" == "github-hosted" ]]; then
+            echo "GILIGILI_CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}" >> "$GITHUB_ENV"
+            echo "GILIGILI_MOBILE_TARGET_DIR=$PWD/outputs/mobile/build/target" >> "$GITHUB_ENV"
+            echo "GILIGILI_NSH_SOURCE=$RUNNER_TEMP/nsh" >> "$GITHUB_ENV"
+          else
+            cache_root="$(dirname "$RUNNER_TEMP")/giligili-ci-cache/mobile"
+            mkdir -p "$cache_root"
+            echo "GILIGILI_TOOLCHAINS_DIR=${GILIGILI_TOOLCHAINS_DIR:-$cache_root/toolchains}" >> "$GITHUB_ENV"
+            echo "GILIGILI_CARGO_HOME=${GILIGILI_CARGO_HOME:-$cache_root/cargo}" >> "$GITHUB_ENV"
+            echo "GILIGILI_NSH_SOURCE=${GILIGILI_NSH_SOURCE:-$cache_root/nsh}" >> "$GITHUB_ENV"
+            echo "GILIGILI_MOBILE_TARGET_DIR=${GILIGILI_MOBILE_TARGET_DIR:-$cache_root/target}" >> "$GITHUB_ENV"
+          fi
+
+      - name: Cache mobile Rust toolchain
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: outputs/mobile/toolchains/rustup
+          key: mobile-rustup-${{ hashFiles('rust-toolchain.toml') }}
+
+      - name: Cache NSH source
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: ${{ env.GILIGILI_NSH_SOURCE }}
+          key: mobile-nsh-${{ hashFiles('scripts/mobile/nsh.rev') }}
+
+      - name: Prepare mobile Rust toolchain and NSH
+        env:
+          GILIGILI_SKIP_FETCH: '1'
+        run: |
+          scripts/mobile/dev host-setup
+          if [[ "$RUNNER_ENVIRONMENT" == "github-hosted" ]]; then
+            toolchain_bin=$(find "$PWD/outputs/mobile/toolchains/rustup/toolchains" -maxdepth 2 -type d -name bin | head -n 1)
+            if [[ -n "$toolchain_bin" ]]; then
+              echo "$toolchain_bin" >> "$GITHUB_PATH"
+            fi
+          fi
+
+      - if: runner.environment == 'github-hosted'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: mobile-full-${{ hashFiles('scripts/mobile/nsh.rev', 'patches/nsh/*.patch') }}
+          cache-bin: 'false'
+          save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+          workspaces: apps/mobile -> outputs/mobile/build/target
+
+      - name: Run full mobile tests
+        run: scripts/mobile/dev host-ci-full
+
+  libmpv:
+    needs: plan
+    if: needs.plan.outputs.linux == 'true'
+    uses: ./.github/workflows/linux-libmpv.yml
+    with:
+      runner: ubuntu-24.04
+
+  linux-playback:
+    needs: [plan, libmpv]
+    if: needs.plan.outputs.linux == 'true'
+    runs-on: ${{ needs.plan.outputs.linux_runner }}
+    timeout-minutes: 60
+    steps:
+      - *checkout
+      - &install-rust
+        name: Install Rust toolchain
+        shell: bash
+        run: |
+          rustup toolchain install --profile minimal --no-self-update
+          echo "CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-${NUMBER_OF_PROCESSORS:-$(getconf _NPROCESSORS_ONLN)}}" >> "$GITHUB_ENV"
+      - &cache-rust
+        if: runner.environment == 'github-hosted'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: ${{ github.job }}
+          cache-bin: 'false'
+          save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+      - *linux-deps
+
+      - name: Install playback dependencies
+        if: runner.environment == 'github-hosted'
+        run: |
+          sudo apt-get install -y --no-install-recommends \
+            libegl1 libgl1-mesa-dri mesa-vulkan-drivers fonts-dejavu-core fonts-noto-cjk \
+            ffmpeg imagemagick pulseaudio pulseaudio-utils xauth xvfb weston wayland-utils
+
+      - uses: ./.github/actions/use-linux-libmpv
+        id: runtime
+
+      - name: Build desktop client and playback tests
+        id: playback
+        if: "!cancelled() && steps.runtime.outcome == 'success'"
+        run: &build-playback cargo test --profile ci --locked -p giligili --features playback-test --test playback --no-run
+
+      - name: Check X11 playback
+        if: "!cancelled() && steps.playback.outcome == 'success'"
+        timeout-minutes: 4
+        run: xvfb-run -a bash scripts/desktop/linux/test-playback x11
+
+      - name: Check Wayland playback
+        if: "!cancelled() && steps.playback.outcome == 'success'"
+        timeout-minutes: 4
+        run: xvfb-run -a bash scripts/desktop/linux/test-playback wayland
+
+      - &upload-results
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: failure()
+        with:
+          name: playback-${{ github.job }}
+          overwrite: true
+          path: playback-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  macos-playback:
+    needs: plan
+    if: needs.plan.outputs.macos == 'true'
+    runs-on: ${{ needs.plan.outputs.macos_runner }}
+    timeout-minutes: 90
+    steps:
+      - *checkout
+      - *install-rust
+      - *cache-rust
+
+      - name: Install macOS playback dependencies
+        if: runner.environment == 'github-hosted'
+        run: |
+          test "$(uname -m)" = arm64
+          brew install ffmpeg
+
+      - uses: ./.github/actions/build-libmpv
+        env:
+          BUILD_SYSTEM: macos-26
+          RUST_TARGET: aarch64-apple-darwin
+
+      - name: Build desktop client and playback tests
+        run: *build-playback
+
+      - name: Check playback network and TLS
+        run: cargo test --profile ci --locked -p media-mpv-desktop --lib playback::tests::network
+
+      - name: Check playback controls, video and audio
+        timeout-minutes: 4
+        run: bash scripts/desktop/check-playback --macos
+
+      - *upload-results

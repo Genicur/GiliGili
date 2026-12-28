@@ -16,7 +16,7 @@ PACKAGE=io.github.giligili
 ACTIVITY=$PACKAGE/com.longbridge.nsh.MainActivity
 export MOBILE ROOT
 runtime_key=
-export RUSTUP_HOME="$TOOLCHAINS/rustup" CARGO_HOME="${GILIGILI_CARGO_HOME:-$TOOLCHAINS/cargo}" CARGO_TARGET_DIR="$MOBILE/build/target"
+export RUSTUP_HOME="$TOOLCHAINS/rustup" CARGO_HOME="${GILIGILI_CARGO_HOME:-$TOOLCHAINS/cargo}" CARGO_TARGET_DIR="${GILIGILI_MOBILE_TARGET_DIR:-$MOBILE/build/target}"
 export RUSTUP_TOOLCHAIN=$RUST CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-6}" TMPDIR="$MOBILE/tmp"
 export ANDROID_HOME="$TOOLCHAINS/sdk" ANDROID_USER_HOME="$MOBILE/runtime/android" GRADLE_USER_HOME="$MOBILE/build/gradle"
 export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK"
@@ -110,7 +110,9 @@ select_cache() {
         mkdir -p "$task_dir"
         printf '%s\n' "$slot" > "$task_dir/$group.slot"
     fi
-    export CARGO_TARGET_DIR="$build_dir/target"
+    if [[ -z "${GILIGILI_MOBILE_TARGET_DIR:-}" ]]; then
+        export CARGO_TARGET_DIR="$build_dir/target"
+    fi
     printf 'Build slot %s/%s: %s\n' "$group" "$slot" "$build_dir" >&2
 }
 
@@ -164,12 +166,16 @@ stage_runtime() {
             staged=$(mktemp -d "$MOBILE/tmp/nsh.XXXXXX")
             git -C "$NSH_DIR" archive "$NSH" | tar -xf - -C "$staged"
             (cd "$staged" && GIT_CEILING_DIRECTORIES="$MOBILE" git apply --no-index "${patches[@]}")
+            nsh_mtime=$(git -C "$NSH_DIR" show -s --format=%ct "$NSH")
+            find "$staged/crates" -type f -exec touch -d "@$nsh_mtime" {} +
             mv "$staged" "$dest"
         fi
         if [[ ! "$RUNTIME" -ef "$dest" ]]; then
             # Cargo uses mtimes. A previously cached tree may be older
             # than its replacement, including files restored by a revert.
-            find "$dest/crates" -type f -exec touch {} +
+            if [[ -e "$RUNTIME" || -L "$RUNTIME" ]]; then
+                find "$dest/crates" -type f -exec touch {} +
+            fi
             link=$(mktemp -d "$MOBILE/tmp/link.XXXXXX")
             ln -s "${dest##*/}" "$link/runtime"
             mv -Tf "$link/runtime" "$RUNTIME"
@@ -239,7 +245,9 @@ host_setup() {
     if [[ ! -x "$RUST_BIN/cargo" ]]; then
         rustup toolchain install "$RUST" --profile minimal --component clippy,rustfmt
     fi
-    cargo fetch --manifest-path tools/ci/Cargo.toml --locked --target x86_64-unknown-linux-gnu
+    if [[ "${GILIGILI_SKIP_FETCH:-0}" != 1 ]]; then
+        cargo fetch --manifest-path tools/ci/Cargo.toml --locked --target x86_64-unknown-linux-gnu
+    fi
     rustc --version
     printf 'NSH %s\n' "$NSH"
 }
@@ -271,7 +279,13 @@ setup() {
 host_test() {
     reserve_slot mobile
     stage_runtime
-    if [[ ${1:-} != host-ci ]]; then
+    if [[ ${1:-} == host-ci ]]; then
+        cargo test --manifest-path apps/mobile/mpv/Cargo.toml --locked --lib
+        mobile_cargo test --locked -p ui-nsh-widgets --lib
+        mobile_cargo test --workspace --locked --lib --no-fail-fast
+        return
+    fi
+    if [[ ${1:-} != host-ci-full ]]; then
         scripts/ci mobile fmt
         scripts/ci mobile clippy
     fi
@@ -551,8 +565,13 @@ reserve_cargo() {
 
 case "${1:-help}" in
     setup) setup;;
-    host-setup) host_setup; mobile_cargo fetch --locked --target x86_64-unknown-linux-gnu;;
-    host-ci|host-test) host_test "$1";;
+    host-setup)
+        host_setup
+        if [[ "${GILIGILI_SKIP_FETCH:-0}" != 1 ]]; then
+            mobile_cargo fetch --locked --target x86_64-unknown-linux-gnu
+        fi
+        ;;
+    host-ci|host-ci-full|host-test) host_test "$1";;
     perfetto)
         [[ $(uname -sm) == 'Linux x86_64' ]] || fail 'The trace processor targets Linux x86_64'
         download 'https://commondatastorage.googleapis.com/perfetto-luci-artifacts/v60.0/linux-amd64/trace_processor_shell' \
