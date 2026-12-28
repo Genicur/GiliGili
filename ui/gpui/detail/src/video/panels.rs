@@ -587,7 +587,10 @@ impl DetailView {
                     let owner = owner.clone();
                     menu = menu.item(
                         PopupMenuItem::new(label)
-                            .icon(video_icon("thumbs-down", 14.))
+                            .icon(video_icon(
+                                if disliked { "thumbs-down-solid" } else { "thumbs-down" },
+                                14.,
+                            ))
                             .disabled(view.video_busy())
                             .on_click(move |_, window, cx| {
                                 let _ = owner.update(cx, |view, cx| {
@@ -601,7 +604,7 @@ impl DetailView {
                     let report_owner = owner.clone();
                     menu = menu
                         .item(
-                            item("加入稍后再看", IconName::Clock, Self::add_to_watch_later)
+                            item("加入稍后再看", IconName::SquarePlay, Self::add_to_watch_later)
                                 .disabled(view.video_busy()),
                         )
                         .item(PopupMenuItem::new("查看笔记").icon(IconName::StickyNote).on_click(
@@ -1431,7 +1434,14 @@ impl DetailView {
                         .flex()
                         .items_center()
                         .gap_1()
-                        .child(video_icon("coins", 18.))
+                        .child(video_icon(
+                            if matches!(amount, CoinAmount::Two) {
+                                "coin-double"
+                            } else {
+                                "coin-single"
+                            },
+                            18.,
+                        ))
                         .child(format!("{count} 枚")),
                 )
                 .child(div().text_xs().text_color(rgb(palette.muted)).child(subtitle))

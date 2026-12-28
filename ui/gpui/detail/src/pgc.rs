@@ -589,9 +589,14 @@ impl DetailView {
             ("追剧", "已追剧", "取消追剧")
         };
         let button = |label: String, following: bool| {
+            let icon = if following {
+                Icon::empty().path("iconoir/heart-solid.svg")
+            } else {
+                Icon::new(IconName::Heart)
+            };
             ui::player::follow_chip("season-follow", label, following, palette)
                 .w(ui::rem(120.))
-                .icon(IconName::Heart)
+                .icon(icon)
         };
         match &season.follow.status {
             None => button(follow.to_owned(), false)

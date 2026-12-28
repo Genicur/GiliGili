@@ -569,7 +569,7 @@ mod tests {
                     )
                 };
                 let actions = RowActions::default()
-                    .child(action("later", IconName::Clock))
+                    .child(action("later", IconName::SquarePlay))
                     .child(action("remove", IconName::Trash));
                 div()
                     .w(px(300.))

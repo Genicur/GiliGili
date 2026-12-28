@@ -641,7 +641,12 @@ impl DetailView {
         let busy = self.video_busy();
         let label = if disliked { "取消点踩" } else { "点踩" };
         Some(
-            self.tool_button("video-dislike", "thumbs-down", label, disliked)
+            self.tool_button(
+                "video-dislike",
+                if disliked { "thumbs-down-solid" } else { "thumbs-down" },
+                label,
+                disliked,
+            )
                 .when(show_label, |button| button.label(label))
                 .disabled(busy)
                 .when(busy && !disliked, |button| button.text_color(cx.theme().secondary_foreground))
@@ -653,7 +658,7 @@ impl DetailView {
         )
     }
 
-    pub(super) fn collection_subscription_option(&self) -> Option<(NonZeroU64, bool, &'static str)> {
+    pub(crate) fn collection_subscription_option(&self) -> Option<(NonZeroU64, bool, &'static str)> {
         let season = self.collection_id()?;
         let subscribed = self.relation().and_then(|relation| relation.season_favored);
         let label = match subscribed {
