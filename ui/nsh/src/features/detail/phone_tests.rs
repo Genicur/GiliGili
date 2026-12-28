@@ -93,6 +93,7 @@ fn render_fixture(shell: Shell, with_owner: bool) -> View {
         };
         match val.as_str() {
             Some("guest") => panel.set_guest_for_test(),
+            Some("comment-total") => d.discussion.test_set_total(Some(504)),
             Some("ready_undisliked") => panel.set_ready_for_test(Status {
                 actor: NonZeroU64::MIN,
                 liked: false,
@@ -239,7 +240,7 @@ where
     let private = tempfile::tempdir().map_err(|e| e.to_string())?;
     let dir = private.path();
     let root = windowed_root::<F>().capabilities_json(
-        r#"{"clipboard":true,"host":["giligili.environment","giligili.getEnvironment","giligili.key","giligili.keyUp","giligili.shortcut","giligili.codecs","giligili.fullscreen","giligili.rotate","giligili.canRotate","giligili.secure","test.status","test.danmaku","test.danmaku_liked","test.notes","test.full"]}"#,
+        r#"{"clipboard":true,"picker":true,"host":["giligili.environment","giligili.getEnvironment","giligili.key","giligili.keyUp","giligili.shortcut","giligili.codecs","giligili.fullscreen","giligili.rotate","giligili.canRotate","giligili.secure","test.status","test.danmaku","test.danmaku_liked","test.notes","test.full"]}"#,
     );
     let mut cfg = EngineConfig::new(root);
     cfg.environment.os = Os::Android;
@@ -366,16 +367,8 @@ fn phone_missing_owner_fallback_and_dislike_report_menu() -> Result<(), String> 
     Ok(())
 }
 
-#[test]
-fn phone_comment_tabs_and_sort_fit_one_row() -> Result<(), String> {
-    let (_dir, mut ui) = start_fixture::<PhoneWithOwner>(320., 680., 320)?;
-    ui.wait_for("id:detail-tab-1")?;
-    assert!(ui.shows("简介") && ui.shows("评论"));
-    assert!(ui.screen().id("id:comment-sort-hot").is_err());
-    ui.press("id:detail-tab-1")?;
-    ui.wait_for("id:comment-sort-hot")?;
-    assert!(ui.shows("最热") && ui.shows("最新"));
-    let tab = ui.screen().layout("id:detail-tab-1")?.ok_or("tab")?.bounds;
+fn check_inline_sort(ui: &Headless, tab: &str) -> Result<(), String> {
+    let tab = ui.screen().layout(tab)?.ok_or("tab")?.bounds;
     for id in [
         "id:comment-sort-hot",
         "id:comment-sort-new",
@@ -387,6 +380,50 @@ fn phone_comment_tabs_and_sort_fit_one_row() -> Result<(), String> {
         assert!(control.bounds.origin.x.0 >= tab.origin.x.0 + tab.size.width.0);
         assert!((control.bounds.origin.y.0 - tab.origin.y.0).abs() <= 4.);
     }
+    Ok(())
+}
+
+#[test]
+fn tablet_comment_sort_shares_the_active_pane_header() -> Result<(), String> {
+    let (_dir, mut ui) = start_fixture::<PhoneWithOwner>(1280., 800., 800)?;
+    ui.wait_for("id:detail-tab-1")?;
+    ui.press("id:detail-tab-1")?;
+    ui.wait_for("id:comment-sort-hot")?;
+    check_inline_sort(&ui, "id:detail-tab-1")?;
+    ui.send_host_event("test.status", json!("comment-total"))?;
+    ui.wait_for("id:detail-tab-1 >> text:504")?;
+    ui.press("id:comment-sort-new")?;
+    assert!(
+        ui.screen()
+            .accessibility_state("id:comment-sort-new")?
+            .selected
+    );
+    ui.set_viewport(Size::new(px(1024.), px(640.)))?;
+    check_inline_sort(&ui, "id:detail-tab-1")?;
+    ui.set_viewport(Size::new(px(1280.), px(800.)))?;
+    ui.press("id:detail-info")?;
+    assert!(ui.screen().id("id:comment-sort-hot").is_err());
+    ui.press("id:detail-split")?;
+    ui.wait_for("id:detail-bottom-tab-1")?;
+    check_inline_sort(&ui, "id:detail-bottom-tab-1")?;
+    assert!(
+        ui.screen()
+            .accessibility_state("id:comment-sort-new")?
+            .selected
+    );
+    Ok(())
+}
+
+#[test]
+fn phone_comment_tabs_and_sort_fit_one_row() -> Result<(), String> {
+    let (_dir, mut ui) = start_fixture::<PhoneWithOwner>(320., 680., 320)?;
+    ui.wait_for("id:detail-tab-1")?;
+    assert!(ui.shows("简介") && ui.shows("评论"));
+    assert!(ui.screen().id("id:comment-sort-hot").is_err());
+    ui.press("id:detail-tab-1")?;
+    ui.wait_for("id:comment-sort-hot")?;
+    assert!(ui.shows("最热") && ui.shows("最新"));
+    check_inline_sort(&ui, "id:detail-tab-1")?;
     ui.press("id:detail-tab-0")?;
     ui.wait_for("id:detail-title")?;
     assert!(ui.screen().id("id:comment-sort-hot").is_err());
@@ -726,9 +763,8 @@ fn phone_fullscreen_centered_danmaku_input_pill_responsive_fallback() -> Result<
     for id in [
         "id:player-tracks",
         "id:player-rate",
-        "id:player-captions",
         "id:player-more",
-        "id:player-collapse",
+        "id:player-exit-fullscreen",
     ] {
         let cell = ui.screen().layout(id)?.ok_or(id)?;
         assert!(!cell.hidden && !cell.clipped, "{id}");
@@ -794,9 +830,8 @@ fn phone_fullscreen_centered_danmaku_input_pill_responsive_fallback() -> Result<
     for id in [
         "id:player-tracks",
         "id:player-rate",
-        "id:player-captions",
         "id:player-more",
-        "id:player-collapse",
+        "id:player-exit-fullscreen",
     ] {
         let cell = ui.screen().layout(id)?.ok_or(id)?;
         assert!(!cell.hidden && !cell.clipped, "560dp {id}");
@@ -867,6 +902,126 @@ fn tablet_upload_non_regression_menus_and_action_bar() -> Result<(), String> {
     assert!(ui.screen().id("id:more-super-resolution").is_ok());
     send_key(&mut ui, "back")?;
     ui.wait_for_gone("id:player-more-tools", Duration::from_secs(2))?;
+    Ok(())
+}
+
+#[test]
+fn touch_video_switches_fullscreen_from_stage_and_more() -> Result<(), String> {
+    let (_dir, mut ui) = start_fixture::<PhoneWithOwner>(390., 844., 390)?;
+    ui.wait_for("id:player-stage")?;
+    ui.press_at("id:player-stage", point(px(195.), px(74.)))?;
+    ui.press_at("id:player-stage", point(px(195.), px(74.)))?;
+    assert!(ui.screen().id("id:player-exit-fullscreen").is_ok());
+    assert!(ui.screen().id("id:player-collapse").is_err());
+    ui.press("id:player-more")?;
+    ui.press("id:more-exit-full")?;
+    assert!(ui.screen().id("id:player-exit-fullscreen").is_err());
+    assert!(ui.screen().id("id:player-fullscreen").is_err());
+    ui.press("id:player-more")?;
+    ui.press("id:more-enter-full")?;
+    ui.wait_for("id:player-exit-fullscreen")?;
+    ui.press_at("id:player-stage", point(px(195.), px(74.)))?;
+    ui.press_at("id:player-stage", point(px(195.), px(74.)))?;
+    assert!(ui.screen().id("id:player-exit-fullscreen").is_err());
+    assert!(!ui.screen().commands().iter().any(|(_, cmd)| {
+        matches!(cmd, Command::Native { name, .. } if name.as_ref() == "toggle")
+    }));
+    Ok(())
+}
+
+#[test]
+fn tablet_caption_controls_follow_tracks_and_presentation() -> Result<(), String> {
+    use nsh_core::{ImageData, picker::PickedFile};
+
+    let (_dir, mut ui) = start_fixture::<PhoneWithOwner>(1280., 800., 800)?;
+    ui.answer_picks_myself();
+    ui.wait_for("id:player-more")?;
+    assert!(ui.screen().id("id:player-captions").is_err());
+    ui.press("id:player-more")?;
+    ui.press("id:more-captions")?;
+    for name in ["primary.srt", "secondary.srt"] {
+        ui.press("text:载入本地字幕")?;
+        ui.answer_pick(vec![PickedFile::new(
+            name,
+            "application/x-subrip",
+            ImageData::new(b"1\n00:00:01,000 --> 00:00:03,000\nhello\n".to_vec()),
+        )])?;
+        ui.wait_for("id:player-captions")?;
+        if name == "primary.srt" {
+            ui.press("id:player-captions")?;
+        }
+    }
+    ui.press("id:player-more")?;
+    ui.press("id:more-captions")?;
+    assert!(ui.shows("字幕文本与搜索"));
+    assert!(!ui.shows("时间校正  ·  同步"));
+    ui.press("text:字幕设置")?;
+    ui.press("text:第二字幕")?;
+    ui.wait_for("text:关闭第二字幕")?;
+    send_key(&mut ui, "back")?;
+    ui.press("text:时间校正  ·  同步")?;
+    send_key(&mut ui, "back")?;
+    ui.wait_for("text:时间校正  ·  同步")?;
+    send_key(&mut ui, "back")?;
+    ui.wait_for("text:字幕设置")?;
+    send_key(&mut ui, "back")?;
+    ui.wait_for("id:more-captions")?;
+    send_key(&mut ui, "back")?;
+    ui.set_viewport(Size {
+        width: px(800.),
+        height: px(1280.),
+    })?;
+    ui.press("id:detail-theater")?;
+    ui.set_viewport(Size {
+        width: px(1280.),
+        height: px(800.),
+    })?;
+    ui.wait_for("id:detail-sidebar-toggle")?;
+    assert!(ui.screen().id("id:player-sidebar-toggle").is_err());
+    assert!(ui.screen().id("id:player-theater").is_err());
+    ui.press("id:player-captions")?;
+    ui.wait_for("text:字幕设置")?;
+    assert!(!ui.shows("字幕文本与搜索"));
+    send_key(&mut ui, "back")?;
+    ui.press("id:detail-sidebar-toggle")?;
+    ui.wait_for("id:theater-tab-subtitles")?;
+    ui.send_host_event("test.full", json!(true))?;
+    ui.press("id:player-captions")?;
+    ui.wait_for("text:字幕文本与搜索")?;
+    ui.press("text:清除本地字幕")?;
+    assert!(ui.screen().id("id:player-captions").is_err());
+    Ok(())
+}
+
+#[test]
+fn touch_video_only_shows_sound_button_to_restore_audio() -> Result<(), String> {
+    for (width, height, smallest) in [(320., 690., 320), (915., 412., 412), (1280., 800., 800)] {
+        let (_dir, mut ui) = start_fixture::<PhoneWithOwner>(width, height, smallest)?;
+        if width > height {
+            ui.send_host_event("test.full", json!(true))?;
+        }
+        ui.wait_for("id:player-more")?;
+        assert!(ui.screen().id("id:player-mute").is_err());
+        let time = ui.screen().layout("id:player-time")?.ok_or("time")?.bounds;
+        ui.press("id:player-more")?;
+        ui.press("id:more-sound")?;
+        ui.wait_for("id:player-volume")?;
+        ui.press("id:player-choice-0")?;
+        send_key(&mut ui, "back")?;
+        ui.wait_for("id:more-sound")?;
+        send_key(&mut ui, "back")?;
+        ui.wait_for("id:player-unmute")?;
+        let button = ui.screen().layout("id:player-unmute")?.ok_or("unmute")?;
+        assert!(!button.hidden && !button.clipped);
+        assert_eq!(
+            ui.screen().layout("id:player-time")?.ok_or("time")?.bounds,
+            time
+        );
+        ui.press("id:player-unmute")?;
+        assert!(ui.screen().id("id:player-options").is_err());
+        assert!(ui.screen().id("id:player-unmute").is_err());
+        assert!(ui.screen().id("id:player-mute").is_err());
+    }
     Ok(())
 }
 
@@ -1325,6 +1480,10 @@ fn tablet_sidebar_shows_current_parts_and_expands_the_description() -> Result<()
         ui.screen()
             .matches("id:detail-stats-line >> text:1.2万 播放 · 88 弹幕 · 第 1 P")?
     );
+    assert!(
+        ui.screen()
+            .matches("id:detail-stats-line >> id:detail-warning")?
+    );
     let first = "id:detail-preview-0";
     let second = "id:detail-preview-1";
     assert!(ui.screen().accessibility_state(first)?.selected);
@@ -1348,5 +1507,110 @@ fn tablet_sidebar_shows_current_parts_and_expands_the_description() -> Result<()
     assert!(ui.screen().accessibility_state(second)?.selected);
     ui.press("id:detail-overview-parts")?;
     assert!(ui.screen().accessibility_state("id:detail-parts")?.selected);
+    Ok(())
+}
+
+#[component]
+fn TabletLongParts() -> impl IntoElement {
+    crate::with_shell(|shell| {
+        let nav = Navigation::new();
+        let mut video = sample_upload(true).video.clone();
+        video.parts = (1..=30)
+            .map(|i| VideoPart {
+                number: NonZeroU32::new(i).unwrap_or(NonZeroU32::MIN),
+                cid: NonZeroU64::new(7000 + u64::from(i)).unwrap_or(NonZeroU64::MIN),
+                title: format!("第 {i} 集 {}", "很长的标题".repeat(10)),
+                duration: Some(Duration::from_secs(300 + u64::from(i))),
+            })
+            .collect();
+        let detail = Arc::new(Detail::upload_fixture(video));
+        nav.start(Target::Online(detail.requested.clone()));
+        let grid_link: GridLink = stored(Rc::new(|_, _| {}));
+        Details::new(
+            shell,
+            detail,
+            nav,
+            grid_link,
+            None,
+            None,
+            LaunchMode::Fresh {
+                start_audio: false,
+                follow: None,
+                watch_later: false,
+            },
+        )
+        .render()
+    })
+}
+
+#[test]
+fn tablet_compact_list_scrolls_to_and_plays_a_recycled_row() -> Result<(), String> {
+    let (_dir, mut ui) = start_fixture::<TabletLongParts>(1280., 800., 800)?;
+    let list = "id:detail-compact-episodes";
+    ui.wait_for(list)?;
+    let last = "id:detail-preview-29";
+    let height = |id| {
+        ui.screen()
+            .layout(id)
+            .ok()
+            .flatten()
+            .map(|v| v.bounds.size.height.0)
+    };
+    assert_eq!(height(list), height("id:detail-preview-0").map(|h| h * 5.));
+    ui.scroll(list, px(1500.))?;
+    ui.wait_for(last)?;
+    assert!(ui.screen().matches("id:detail-preview-29 >> text:05:30")?);
+    ui.press(last)?;
+    ui.wait_until("last part selected", Duration::from_secs(2), |s| {
+        s.accessibility_state(last).is_ok_and(|row| row.selected)
+    })?;
+    assert!(ui.shows("30/30"));
+    ui.set_viewport(Size::new(px(740.), px(1060.)))?;
+    ui.set_viewport(Size::new(px(1280.), px(800.)))?;
+    ui.wait_until(
+        "last part visible after rotation",
+        Duration::from_secs(2),
+        |s| {
+            s.layout(last)
+                .is_ok_and(|v| v.is_some_and(|row| !row.clipped && !row.hidden))
+        },
+    )?;
+    Ok(())
+}
+
+#[component]
+fn HoldTripleFixture() -> impl IntoElement {
+    let started = signal(0u32);
+    let completed = signal(0u32);
+    view()
+        .size_full()
+        .child(widgets::hold_to_triple(
+            view().test_id("like-btn").size(px(80.)),
+            || crate::tokens::ACCENT.rgba(),
+            move || {
+                started.update(|n| *n += 1);
+                true
+            },
+            move || completed.update(|n| *n += 1),
+        ))
+        .child(
+            text(move || format!("started:{} done:{}", started.get(), completed.get()))
+                .test_id("triple-count"),
+        )
+}
+
+#[test]
+fn hold_to_triple_cancels_when_released_before_full_charge() -> Result<(), String> {
+    let mut cfg = EngineConfig::new(windowed_root::<HoldTripleFixture>());
+    cfg.environment.os = Os::Android;
+    cfg.viewport = Size::new(px(320.), px(200.));
+    let mut ui = Headless::start(cfg).map_err(|e| e.to_string())?;
+    ui.first_render()?;
+
+    ui.long_press("id:like-btn")?;
+    assert!(ui.shows("started:1 done:0"));
+    assert!(ui.screen().id("id:triple-hold-progress").is_err());
+    ui.wait(Duration::from_millis(1100))?;
+    assert!(ui.shows("started:1 done:0"));
     Ok(())
 }

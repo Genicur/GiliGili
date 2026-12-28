@@ -9,17 +9,27 @@ pub(super) fn watch_title(
     index: usize,
     title: String,
 ) -> String {
-    match history.status(index) {
-        Some(app_core::list::Progress::Completed) => format!("已看完 · {title}"),
-        Some(app_core::list::Progress::Elapsed(time)) if !time.is_zero() => {
+    match watch_label(history, index) {
+        Some(label) => format!("{label} · {title}"),
+        None => title,
+    }
+}
+
+pub(super) fn watch_label(
+    history: &app_core::list::EpisodeHistory,
+    index: usize,
+) -> Option<String> {
+    match history.status(index)? {
+        app_core::list::Progress::Completed => Some("已看完".into()),
+        app_core::list::Progress::Elapsed(time) if !time.is_zero() => {
             let prefix = if history.latest() == Some(index) {
                 "上次看到"
             } else {
                 "看到"
             };
-            format!("{prefix} {} · {title}", clock(time.as_secs()))
+            Some(format!("{prefix} {}", clock(time.as_secs())))
         }
-        _ => title,
+        _ => None,
     }
 }
 

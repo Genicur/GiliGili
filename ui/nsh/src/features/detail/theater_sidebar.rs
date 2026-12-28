@@ -4,8 +4,8 @@ use super::*;
 use actions::Button;
 use nsh_core::{TouchEvent, TouchPhase};
 use ui_model::player_sidebar::{
-    COMPACT_EPISODE_ROWS, DRAG_DISTANCE, ExpandedSidebar, FULLSCREEN_SURFACE, PANE_MIN, Pane,
-    PlayerSidebar, PlayerSidebarTab, SPLIT_MIN,
+    DRAG_DISTANCE, ExpandedSidebar, FULLSCREEN_SURFACE, PANE_MIN, Pane, PlayerSidebar,
+    PlayerSidebarTab, SPLIT_MIN,
 };
 
 const INSET: f32 = 10.;
@@ -140,7 +140,6 @@ pub(super) struct TheaterSidebar {
     upper_episodes_scroll: ElementRef,
     lower_episodes_scroll: ElementRef,
     comments_panel: ElementRef,
-    compact_episodes_scroll: ElementRef,
 }
 
 impl TheaterSidebar {
@@ -157,7 +156,6 @@ impl TheaterSidebar {
             upper_episodes_scroll: element_ref(),
             lower_episodes_scroll: element_ref(),
             comments_panel: element_ref(),
-            compact_episodes_scroll: element_ref(),
         }
     }
 
@@ -323,6 +321,7 @@ impl Details {
     }
 
     fn theater_episode_context(self) -> Option<EpisodeContext> {
+        self.player.order_changed.get();
         let tab = self.theater_primary_episode_tab()?;
         let data = self.data.get();
         match tab {
@@ -333,7 +332,12 @@ impl Details {
                 }
                 Some(EpisodeContext {
                     tab,
-                    title: "播放列表".to_owned(),
+                    title: if self.watch_later {
+                        "稍后再看"
+                    } else {
+                        "播放列表"
+                    }
+                    .to_owned(),
                     current: Some(cur),
                     total,
                 })
@@ -681,7 +685,7 @@ impl Details {
         lower: bool,
         selected: bool,
         palette: Palette,
-        tooltip: Option<String>,
+        count: Option<u64>,
     ) -> View {
         let id = match (lower, pane) {
             (false, Pane::Tab(PlayerSidebarTab::Intro)) => "theater-tab-intro",
@@ -740,8 +744,18 @@ impl Details {
                     })
                     .number_of_lines(1),
             );
-        if let Some(tip) = tooltip {
-            chip = chip.tooltip(kit::controls::icon_hint(tip));
+        if let Some(count) = count {
+            let tip = format!("评论 · {} 条", ui_model::format::grouped_count(count));
+            chip = chip
+                .flex_row()
+                .gap(px(4.))
+                .child(
+                    text(number(count))
+                        .text_size(px(11.))
+                        .text_color(palette.muted())
+                        .number_of_lines(1),
+                )
+                .tooltip(kit::controls::icon_hint(tip));
         }
         chip
     }
@@ -794,19 +808,25 @@ impl Details {
             let available = self.theater_sidebar_tabs();
             state.upper_tabs(&available)
         };
-        scroll().horizontal().flex_1().min_w_0().child(
+        let comments = Pane::Tab(PlayerSidebarTab::Comments);
+        let strip = scroll().horizontal().scrollbar(false).w_full().child(
             view()
                 .flex_row()
                 .items_center()
                 .gap(px(4.))
                 .children(tabs.into_iter().map(move |pane| {
-                    let tip = (pane == Pane::Tab(PlayerSidebarTab::Comments))
-                        .then_some(count)
-                        .flatten()
-                        .map(|n| format!("评论 · {} 条", ui_model::format::grouped_count(n)));
-                    self.chip(pane, lower, state.owner(selected) == pane, palette, tip)
+                    let badge = (pane == comments).then_some(count).flatten();
+                    self.chip(pane, lower, state.owner(selected) == pane, palette, badge)
                 })),
-        )
+        );
+        Self::tab_row(view().flex_1().child(strip)).child((selected == comments).then(|| {
+            self.discussion.toolbar_without_count(
+                || None,
+                move |tool| {
+                    self.discussion.activate(tool, self.theater.comments_panel);
+                },
+            )
+        }))
     }
 
     fn episode_navigation(self, columns: usize, palette: Palette) -> View {
@@ -909,91 +929,6 @@ impl Details {
             }))
     }
 
-    fn episode_entry_data(
-        self,
-        tab: Tab,
-        index: usize,
-    ) -> Option<(String, String, Option<u64>, bool)> {
-        let data = self.data.get();
-        match tab {
-            Tab::Queue => {
-                let (cur, _) = self.nav.playlist.queue_position()?;
-                let title = self.nav.playlist.queue.with(|q| {
-                    let list = q.as_ref()?.list();
-                    let source = ui_model::playlist::playback_position(
-                        index,
-                        list.entries().len(),
-                        list.order(),
-                    );
-                    list.entries().get(source).map(|c| c.title().to_owned())
-                })?;
-                Some((format!("{:02}", index + 1), title, None, cur == index))
-            }
-            Tab::Collection => {
-                let ep = data.video.collection.as_ref()?.episodes.get(index)?;
-                let title =
-                    collections::watch_title(&data.collection_history, index, ep.title.clone());
-                let active = data.collection_index(self.player.part.get()) == Some(index);
-                Some((
-                    format!("{:02}", index + 1),
-                    title,
-                    ep.duration.map(|d| d.as_secs()),
-                    active,
-                ))
-            }
-            Tab::Parts => {
-                if let Some(series) = data.series() {
-                    let ep = series.episode(index)?;
-                    let number = ep
-                        .badge
-                        .clone()
-                        .or_else(|| ep.preview.as_ref().map(|_| "试看".into()))
-                        .unwrap_or_else(|| format!("{:02}", index + 1));
-                    let title = series
-                        .section_name(index)
-                        .map_or_else(|| ep.title.clone(), |name| format!("{name} · {}", ep.title));
-                    let title =
-                        collections::watch_title(&series.info.viewing.history, index, title);
-                    Some((
-                        number,
-                        title,
-                        (ep.duration_ms > 0).then_some(ep.duration_ms / 1000),
-                        series.active_index() == index,
-                    ))
-                } else {
-                    let part = data.video.parts.get(index)?;
-                    let title =
-                        collections::watch_title(&data.part_history, index, part.title.clone());
-                    let active = part.number == self.player.part.get();
-                    Some((
-                        format!("P{}", part.number),
-                        title,
-                        part.duration.map(|d| d.as_secs()),
-                        active,
-                    ))
-                }
-            }
-            Tab::Seasons => {
-                let series = data.series()?;
-                let season = series.info.seasons.get(index)?;
-                let title = season.progress_label().map_or_else(
-                    || season.title.clone(),
-                    |progress| format!("{} · {progress}", season.title),
-                );
-                let active = series.active_season() == Some(index);
-                Some((format!("{:02}", index + 1), title, None, active))
-            }
-            _ => None,
-        }
-    }
-
-    fn choose_theater_episode(self, tab: Tab, index: usize) {
-        match tab {
-            Tab::Collection => self.collection_row(index + 1),
-            _ => self.choose_in(tab, index),
-        }
-    }
-
     fn theater_episode_card(self, palette: Palette) -> Option<View> {
         if self.theater.state.with_untracked(|s| s.episodes_detached()) {
             return None;
@@ -1001,8 +936,6 @@ impl Details {
         let ctx = self.theater_episode_context()?;
         let tab = ctx.tab;
         let total = ctx.total;
-        let start = ctx.current.unwrap_or(0);
-        let visible_rows = total.min(COMPACT_EPISODE_ROWS);
         let header = view()
             .test_id("theater-episode-card-header")
             .flex_row()
@@ -1093,83 +1026,7 @@ impl Details {
                 false,
                 move || self.open_theater_episodes(),
             ));
-        let rows = list(total, move |at| {
-            let index = at.index();
-            let entry = move || self.episode_entry_data(tab, index);
-            let active = move || entry().is_some_and(|(_, _, _, playing)| playing);
-            view()
-                .bind_test_id(move || format!("theater-compact-episode-{index}"))
-                .w_full()
-                .h(px(36.))
-                .px(px(8.))
-                .rounded(px(tokens::radius::SM))
-                .flex_row()
-                .items_center()
-                .gap(px(8.))
-                .bg(move || {
-                    if active() {
-                        palette.selection()
-                    } else {
-                        transparent()
-                    }
-                })
-                .hover(move |s| s.bg(palette.hover()))
-                .role(AccessibilityRole::Button)
-                .label(move || {
-                    entry().map_or_else(String::new, |(num, title, _, _)| format!("{num} {title}"))
-                })
-                .accessibility_state(move || selection(active()))
-                .on_press(move || {
-                    self.shell.note_touch_input();
-                    self.choose_theater_episode(tab, index);
-                })
-                .child(
-                    text(move || entry().map_or_else(String::new, |(num, _, _, _)| num))
-                        .flex_none()
-                        .min_w(px(24.))
-                        .font_family("monospace")
-                        .text_size(px(12.))
-                        .text_color(move || {
-                            if active() {
-                                palette.accent()
-                            } else {
-                                palette.muted()
-                            }
-                        })
-                        .number_of_lines(1),
-                )
-                .child(
-                    text(move || entry().map_or_else(String::new, |(_, title, _, _)| title))
-                        .flex_1()
-                        .min_w_0()
-                        .text_size(px(13.))
-                        .text_color(move || {
-                            if active() {
-                                palette.accent()
-                            } else {
-                                palette.ink()
-                            }
-                        })
-                        .number_of_lines(1),
-                )
-                .child(dynamic(move || {
-                    let secs = entry()?.2?;
-                    Some(
-                        text(clock(secs))
-                            .flex_none()
-                            .font_family("monospace")
-                            .text_size(px(11.5))
-                            .text_color(palette.muted())
-                            .number_of_lines(1),
-                    )
-                }))
-        })
-        .element_ref(&self.theater.compact_episodes_scroll)
-        .w_full()
-        .h(px(visible_rows as f32 * 36. + 4.))
-        .estimated_item_size(px(36.))
-        .initial_scroll_index(start);
-
+        let rows = self.compact_episodes(tab, total, ctx.current, true);
         Some(
             view()
                 .test_id("theater-episode-card")
@@ -1204,11 +1061,10 @@ impl Details {
         if columns > 1 {
             return view().flex_1().min_h_0().child(
                 list(total, move |at| {
-                    let index = at.index();
-                    let entry = move || self.episode_entry_data(tab, index);
-                    let active = move || entry().is_some_and(|(_, _, _, playing)| playing);
+                    let entry = move || self.sidebar_episode(tab, at.index());
+                    let active = move || self.active_episode(tab) == Some(at.index());
                     view()
-                        .bind_test_id(move || format!("theater-episode-grid-{index}"))
+                        .bind_test_id(move || format!("theater-episode-grid-{}", at.index()))
                         .w_full()
                         .h(px(36.))
                         .rounded(px(tokens::radius::SM))
@@ -1224,33 +1080,34 @@ impl Details {
                         .hover(move |s| s.bg(palette.hover()))
                         .role(AccessibilityRole::Button)
                         .label(move || {
-                            entry().map_or_else(String::new, |(num, title, _, _)| {
-                                format!("{num} {title}")
+                            entry().map_or_else(String::new, |ep| {
+                                format!("{} {}", ep.number, ep.title)
                             })
                         })
                         .accessibility_state(move || selection(active()))
                         .on_press(move || {
                             self.shell.note_touch_input();
-                            self.choose_theater_episode(tab, index);
+                            self.choose_preview(tab, at.index());
                         })
-                        .child(
-                            text(move || entry().map_or_else(String::new, |(num, _, _, _)| num))
-                                .font_family("monospace")
-                                .text_size(px(13.))
-                                .font_weight(if active() {
-                                    FontWeight::MEDIUM
-                                } else {
-                                    FontWeight::NORMAL
-                                })
-                                .text_color(move || {
-                                    if active() {
+                        .child(dynamic(move || {
+                            let selected = active();
+                            Some(
+                                text(entry()?.number)
+                                    .font_family("monospace")
+                                    .text_size(px(13.))
+                                    .font_weight(if selected {
+                                        FontWeight::MEDIUM
+                                    } else {
+                                        FontWeight::NORMAL
+                                    })
+                                    .text_color(if selected {
                                         palette.accent()
                                     } else {
                                         palette.ink()
-                                    }
-                                })
-                                .number_of_lines(1),
-                        )
+                                    })
+                                    .number_of_lines(1),
+                            )
+                        }))
                 })
                 .element_ref(&scroll_ref)
                 .flex_1()
@@ -1264,11 +1121,10 @@ impl Details {
         }
         view().flex_1().min_h_0().child(
             list(total, move |at| {
-                let index = at.index();
-                let entry = move || self.episode_entry_data(tab, index);
-                let active = move || entry().is_some_and(|(_, _, _, playing)| playing);
+                let entry = move || self.sidebar_episode(tab, at.index());
+                let active = move || self.active_episode(tab) == Some(at.index());
                 view()
-                    .bind_test_id(move || format!("theater-episode-row-{index}"))
+                    .bind_test_id(move || format!("theater-episode-row-{}", at.index()))
                     .w_full()
                     .min_h(px(40.))
                     .px(px(8.))
@@ -1287,16 +1143,15 @@ impl Details {
                     .hover(move |s| s.bg(palette.hover()))
                     .role(AccessibilityRole::Button)
                     .label(move || {
-                        entry()
-                            .map_or_else(String::new, |(num, title, _, _)| format!("{num} {title}"))
+                        entry().map_or_else(String::new, |ep| format!("{} {}", ep.number, ep.title))
                     })
                     .accessibility_state(move || selection(active()))
                     .on_press(move || {
                         self.shell.note_touch_input();
-                        self.choose_theater_episode(tab, index);
+                        self.choose_preview(tab, at.index());
                     })
                     .child(
-                        text(move || entry().map_or_else(String::new, |(num, _, _, _)| num))
+                        text(move || entry().map_or_else(String::new, |ep| ep.number))
                             .flex_none()
                             .min_w(px(26.))
                             .font_family("monospace")
@@ -1311,7 +1166,7 @@ impl Details {
                             .number_of_lines(1),
                     )
                     .child(
-                        text(move || entry().map_or_else(String::new, |(_, title, _, _)| title))
+                        text(move || entry().map_or_else(String::new, |ep| ep.title))
                             .flex_1()
                             .min_w_0()
                             .text_size(px(13.5))
@@ -1325,9 +1180,9 @@ impl Details {
                             .number_of_lines(1),
                     )
                     .child(dynamic(move || {
-                        let secs = entry()?.2?;
+                        let caption = entry()?.duration?;
                         Some(
-                            text(clock(secs))
+                            text(caption)
                                 .flex_none()
                                 .font_family("monospace")
                                 .text_size(px(12.))
@@ -1563,44 +1418,10 @@ impl Details {
                     .children(has_owner.then(|| {
                         dynamic(move || {
                             let following = panel.following()?;
-                            Some(
-                                view()
-                                    .test_id("detail-follow")
-                                    .h(px(28.))
-                                    .px(px(10.))
-                                    .rounded(px(tokens::radius::SM))
-                                    .items_center()
-                                    .justify_center()
-                                    .bg(if following {
-                                        palette.surface()
-                                    } else {
-                                        palette.selection()
-                                    })
-                                    .border_1()
-                                    .border_color(if following {
-                                        palette.border()
-                                    } else {
-                                        palette.accent().opacity(0.35)
-                                    })
-                                    .role(AccessibilityRole::Button)
-                                    .label(if following { "已关注" } else { "关注" })
-                                    .accessibility_state(move || selection(following))
-                                    .on_press(move || {
-                                        self.shell.note_touch_input();
-                                        panel.tap(self, Button::Follow);
-                                    })
-                                    .child(
-                                        text(if following { "已关注" } else { "关注" })
-                                            .text_size(px(12.5))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(if following {
-                                                palette.muted()
-                                            } else {
-                                                palette.accent()
-                                            })
-                                            .number_of_lines(1),
-                                    ),
-                            )
+                            Some(widgets::sidebar_follow(following, move || {
+                                self.shell.note_touch_input();
+                                panel.tap(self, Button::Follow);
+                            }))
                         })
                     }))
                     .children(data.is_upload().then(more_button)),
@@ -1635,8 +1456,9 @@ impl Details {
             .children(actions_list.into_iter().map(move |button| {
                 let (id, name, _) = button.info();
                 let selected = move || panel.active(button);
-                let caption =
-                    move || panel.adjusted_count(button, self.data.get().video.stats.as_ref());
+                let caption = move || {
+                    panel.adjusted_count(button, self.data.get().video.stats.as_ref(), true)
+                };
                 let tint = move || {
                     if selected() {
                         palette.accent()
@@ -1666,7 +1488,23 @@ impl Details {
                         }
                     })
                     .when(button == Button::Like, |v| {
-                        v.on_long_press(move || panel.triple(self))
+                        let pending = stored(None);
+                        widgets::hold_to_triple(
+                            v,
+                            move || palette.accent(),
+                            move || {
+                                self.shell.note_touch_input();
+                                let next = panel.prepare_triple(self);
+                                let ok = next.is_some();
+                                pending.replace(next);
+                                ok
+                            },
+                            move || {
+                                if let Some(status) = pending.replace(None) {
+                                    panel.submit_triple(self, status);
+                                }
+                            },
+                        )
                     })
                     .when(button == Button::Favorite, |v| {
                         v.on_long_press(move || panel.manage_folders(self))
@@ -1806,23 +1644,24 @@ impl Details {
                             .items_center()
                             .gap(px(6.))
                             .child(
-                                text(move || {
-                                    let online = self
-                                        .online_viewers
-                                        .get()
-                                        .map(|count| format!("{count} 人正在看"));
-                                    match (stats_base.is_empty(), online) {
-                                        (false, Some(o)) => format!("{stats_base} · {o}"),
-                                        (true, Some(o)) => o,
-                                        _ => stats_base.clone(),
-                                    }
-                                })
-                                .test_id("detail-stats-line")
-                                .flex_1()
-                                .min_w_0()
-                                .text_size(px(12.))
-                                .text_color(palette.muted())
-                                .number_of_lines(2),
+                                widgets::sidebar_metadata(
+                                    Some(
+                                        text(move || {
+                                            let online = self
+                                                .online_viewers
+                                                .get()
+                                                .map(|count| format!("{count} 人正在看"));
+                                            match (stats_base.is_empty(), online) {
+                                                (false, Some(o)) => format!("{stats_base} · {o}"),
+                                                (true, Some(o)) => o,
+                                                _ => stats_base.clone(),
+                                            }
+                                        })
+                                        .text_color(palette.muted()),
+                                    ),
+                                    v.warning.clone(),
+                                )
+                                .test_id("detail-stats-line"),
                             )
                             .child(details_toggle),
                     ),
@@ -1945,24 +1784,12 @@ impl Details {
     }
 
     fn theater_comments_pane(self) -> View {
-        let panel_ref = self.theater.comments_panel;
-        let content = self.discussion.phone_view(
-            panel_ref,
+        self.discussion.phone_view(
+            self.theater.comments_panel,
             |_| false,
             move |i| self.discussion.open(i),
             move || self.action_login(),
-        );
-        view()
-            .flex_1()
-            .min_h_0()
-            .flex_col()
-            .child(self.discussion.toolbar(
-                || None,
-                move |tool| {
-                    self.discussion.activate(tool, panel_ref);
-                },
-            ))
-            .child(content)
+        )
     }
 
     fn theater_pane_body(self, pane: Pane, lower: bool, palette: Palette) -> View {
@@ -2688,6 +2515,10 @@ mod tests {
         ui.wait_for("id:theater-split-divider")?;
         ui.wait_for("id:theater-lower-pane")?;
         ui.wait_for("id:theater-lower-tab-comments")?;
+        let tab = bounds(&ui, "id:theater-lower-tab-comments")?;
+        let sort = bounds(&ui, "id:comment-sort-hot")?;
+        assert!(sort.origin.x.0 >= tab.origin.x.0 + tab.size.width.0);
+        assert!((sort.origin.y.0 - tab.origin.y.0).abs() <= 4.);
         assert!(ui.screen().id("id:theater-tab-comments").is_err());
 
         ui.press("id:theater-lower-toggle")?;

@@ -82,18 +82,7 @@ impl Details {
                     ),
             )
             .child(view().flex_1().min_w_0())
-            .child(when(
-                move || self.tab.get() == Tab::Comments,
-                move || {
-                    self.discussion.toolbar_without_count(
-                        move || match self.focus.get() {
-                            Focus::CommentTool(tool) => Some(tool),
-                            _ => None,
-                        },
-                        move |tool| self.comment_tool(tool, false),
-                    )
-                },
-            ))
+            .child(self.tab_comment_tools())
             .child(when(
                 move || self.player.chapter_count() > 0,
                 move || {
@@ -278,9 +267,9 @@ impl Details {
             items.push(Item::Links)
         }
         if self.split_available() {
-            if let Some((tab, range, _)) = self.preview() {
+            if let Some((tab, count)) = self.preview() {
                 items.push(Item::Section(tab));
-                items.extend(range.map(|i| Item::Episode(tab, i)));
+                items.extend((0..count).map(|i| Item::Episode(tab, i)));
             }
         } else if !self.tablet_upload() {
             items.extend(self.sections().into_iter().map(Item::Section));
@@ -457,7 +446,7 @@ impl Details {
             .flex_row()
             .items_center()
             .gap(px(if sidebar { 8. } else { 10. }))
-            .h(px(44.))
+            .h(px(if sidebar { 36. } else { 44. }))
             .when(has_owner, |v| {
                 v.role(AccessibilityRole::Button)
                     .label("UP 主空间")
@@ -548,12 +537,14 @@ impl Details {
                 .child(self.credits(&data, 14.))
         };
         let more_button = move || {
-            icon_button(
+            kit::controls::render_icon_button(
                 ctx,
                 MORE_HORIZ,
                 "更多操作",
+                sidebar.then_some(30.),
                 move || self.phone_focused(Item::Button(Button::More)),
                 || false,
+                || true,
                 move || {
                     self.shell.note_touch_input();
                     panel.tap(self, Button::More)
@@ -728,18 +719,7 @@ impl Details {
                                             panel.tap(self, Button::Follow)
                                         };
                                         let base = if sidebar {
-                                            kit::controls::button(
-                                                ctx,
-                                                None,
-                                                if following { "已关注" } else { "关注" },
-                                                kit::controls::ButtonVariant::Quiet,
-                                                || false,
-                                                move || !following,
-                                                || true,
-                                                press,
-                                            )
-                                            .w(px(66.))
-                                            .h(px(30.))
+                                            widgets::sidebar_follow(following, press)
                                         } else {
                                             ui_nsh_widgets::UserCard::follow_button(
                                                 ctx,
@@ -780,11 +760,6 @@ impl Details {
                             ))
                             .child((!has_creator_row && data.is_upload()).then(more_button)),
                     )
-                    .child(if sidebar {
-                        widgets::warning(v.warning.clone())
-                    } else {
-                        None
-                    })
                     .child(when(
                         move || !sidebar || self.about_expanded.get(),
                         move || {
@@ -925,7 +900,7 @@ impl Details {
                                                 .flex_row()
                                                 .items_center()
                                                 .gap(px(4.))
-                                                .child(icon(LIST, 13., || tokens::MUTED.rgba()))
+                                                .child(icon(PLAYLIST, 14., || tokens::MUTED.rgba()))
                                                 .child(
                                                     text(progress)
                                                         .font_family("monospace")
@@ -957,7 +932,13 @@ impl Details {
         let base = widgets::reaction(
             button,
             move || panel.active(button),
-            move || panel.adjusted_count(button, self.data.get().video.stats.as_ref()),
+            move || {
+                panel.adjusted_count(
+                    button,
+                    self.data.get().video.stats.as_ref(),
+                    self.tablet_upload(),
+                )
+            },
             self.tablet_upload(),
         )
         .on_press(move || {
@@ -965,7 +946,23 @@ impl Details {
             self.activate_phone(panel, Item::Button(button))
         })
         .when(button == Button::Like, |v| {
-            v.on_long_press(move || panel.triple(self))
+            let pending = stored(None);
+            widgets::hold_to_triple(
+                v,
+                || tokens::ACCENT.rgba(),
+                move || {
+                    self.shell.note_touch_input();
+                    let next = panel.prepare_triple(self);
+                    let ok = next.is_some();
+                    pending.replace(next);
+                    ok
+                },
+                move || {
+                    if let Some(status) = pending.replace(None) {
+                        panel.submit_triple(self, status);
+                    }
+                },
+            )
         })
         .when(button == Button::Favorite, |v| {
             v.on_long_press(move || panel.manage_folders(self))

@@ -187,16 +187,70 @@ fn surface_follows_palette_color_and_opacity_changes() -> Result {
 fn custom_and_iconoir_player_glyphs_support_tinting() {
     for source in [
         icons::PLAY,
+        icons::PLAY_SOLID,
         icons::PAUSE,
         icons::SPEED,
         icons::LOCK,
         icons::UNLOCK,
+        icons::HEADSET,
+        icons::AIRPLAY,
+        icons::HD_DISPLAY,
+        icons::TIMER,
+        icons::DANMAKU_ON,
+        icons::DANMAKU_OFF,
+        icons::DANMAKU_SETTINGS,
+        icons::DANMAKU_SCROLL,
+        icons::DANMAKU_TOP,
+        icons::DANMAKU_BOTTOM,
+        icons::WATCH_LATER,
+        icons::HISTORY,
+        icons::COINS,
+        icons::COINS_SOLID,
+        icons::COINS_DOUBLE,
+        icons::COINS_DOUBLE_SOLID,
+        icons::HEART,
+        icons::HEART_SOLID,
+        icons::DISLIKE_SOLID,
+        icons::SAVE_SOLID,
     ] {
         assert!(source.contains("currentColor"));
         assert!(source.contains("viewBox=\"0 0 24 24\""));
     }
+    for linear in [
+        icons::ASPECT,
+        icons::LOCK,
+        icons::UNLOCK,
+        icons::SPEED,
+        icons::RESTART,
+        icons::ROTATE,
+        icons::PICTURE,
+        icons::SOCIAL,
+        icons::DANMAKU_ON,
+        icons::DANMAKU_OFF,
+        icons::DANMAKU_SETTINGS,
+        icons::DANMAKU_SCROLL,
+        icons::DANMAKU_TOP,
+        icons::DANMAKU_BOTTOM,
+        icons::WATCH_LATER,
+        icons::HISTORY,
+        icons::COINS,
+        icons::COINS_DOUBLE,
+    ] {
+        assert!(linear.contains(r#"stroke-width="1.5""#));
+    }
+    assert!(icons::PLAY_SOLID.contains(r#"fill="currentColor""#));
     assert!(icons::PAUSE.contains(r#"fill="currentColor""#));
     assert_ne!(icons::LOCK, icons::UNLOCK);
+    assert_ne!(icons::LIVE, icons::ANIME);
+    for action in [
+        crate::detail::Action::Like,
+        crate::detail::Action::Coin,
+        crate::detail::Action::Favorite,
+        crate::detail::Action::Download,
+        crate::detail::Action::Subscribe,
+    ] {
+        assert_ne!(action.glyph(false), action.glyph(true));
+    }
     assert!(icons::BRAND_MARK.contains("viewBox=\"0 0 128 128\""));
 }
 

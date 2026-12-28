@@ -90,15 +90,18 @@ impl Action {
             Self::Copy(_) => LINK,
             Self::Qr => FRAME,
             Self::Compose => COMPOSE,
-            Self::DanmakuList => CHAT,
+            Self::DanmakuList => DANMAKU_ON,
             Self::Login => LOG_IN,
             Self::Unfollow(_) => REMOVE,
-            Self::Watch => CLOCK,
-            Self::Folders => SAVE,
+            Self::Watch => WATCH_LATER,
+            Self::Folders => STAR,
             Self::Dislike | Self::Edit(_, Edit::Dislike) => DISLIKE,
             Self::Notes => EDIT,
             Self::Web(_) => EXTERNAL,
-            Self::Subscribe(..) => STAR,
+            Self::Subscribe(..) => HEART,
+            Self::Edit(_, Edit::Coin(CoinAmount::Two) | Edit::CoinLike(CoinAmount::Two)) => {
+                COINS_DOUBLE
+            }
             Self::Edit(_, Edit::Coin(_) | Edit::CoinLike(_)) => COINS,
             Self::Edit(_, Edit::Folder { .. }) => FOLDER,
             Self::Author(_) => PROFILE,
@@ -293,6 +296,7 @@ impl Panel {
         self,
         button: Button,
         stats: Option<&app_core::video::VideoStats>,
+        tablet: bool,
     ) -> String {
         let Some(stats) = stats else {
             return button.info().1.into();
@@ -305,7 +309,16 @@ impl Panel {
         };
         base.map(|n| n.saturating_add_signed(self.counts.get()[index]))
             .filter(|n| *n > 0)
-            .map_or_else(|| button.info().1.into(), number)
+            .map_or_else(
+                || button.info().1.into(),
+                |n| {
+                    if tablet && n < 10_000 {
+                        ui_model::format::grouped_count(n)
+                    } else {
+                        number(n)
+                    }
+                },
+            )
     }
 
     fn record(self, new: Status) {
@@ -1185,12 +1198,57 @@ impl Panel {
         self.present("更多操作", items);
     }
 
-    pub(super) fn triple(self, d: Details) {
+    pub(super) fn prepare_triple(self, d: Details) -> Option<Status> {
         match self.status.get_untracked() {
             State::Ready(s) if s.liked && s.coins > 0 && s.favorited => {
-                d.player.message("已完成三连")
+                d.player.message("已完成三连");
+                None
             }
-            State::Ready(s) => self.present(
+            State::Ready(s) => Some(s),
+            State::Guest => {
+                self.account_needed(d);
+                None
+            }
+            _ => {
+                self.refresh(d);
+                d.player.message("正在读取互动状态");
+                None
+            }
+        }
+    }
+
+    pub(super) fn submit_triple(self, d: Details, s: Status) {
+        let data = d.data.get();
+        let Some(target) = data.video.target() else {
+            return;
+        };
+        let episode = data.series().map(|s| s.selected);
+        self.commit(
+            d,
+            move |app| engagement::triple(app, &target, episode, s),
+            move |(updated, confirmed)| {
+                self.record(updated);
+                if confirmed && updated.liked && updated.coins > 0 && updated.favorited {
+                    crate::kit::trigger_haptic(
+                        d.shell.policy_untracked(),
+                        Haptic::Notification(HapticNotification::Success),
+                    );
+                }
+                d.player.message(if !confirmed {
+                    self.read_status(d);
+                    "已提交三连，正在核对投币状态"
+                } else if updated.liked && updated.coins > 0 && updated.favorited {
+                    "三连成功"
+                } else {
+                    "三连未全部完成，请检查互动状态"
+                });
+            },
+        );
+    }
+
+    pub(super) fn triple(self, d: Details) {
+        if let Some(s) = self.prepare_triple(d) {
+            self.present(
                 "一键三连",
                 vec![
                     (Choice::new("取消", "", false), Action::Cancel),
@@ -1199,12 +1257,7 @@ impl Panel {
                         Action::Triple(s),
                     ),
                 ],
-            ),
-            State::Guest => self.account_needed(d),
-            _ => {
-                self.refresh(d);
-                d.player.message("正在读取互动状态");
-            }
+            );
         }
     }
 
@@ -1429,6 +1482,18 @@ impl Panel {
             move |app| engagement::change(app, &target, status, episode, edit),
             move |updated| {
                 self.record(updated);
+                let positive = match edit {
+                    Edit::Like => updated.liked,
+                    Edit::CoinLike(_) | Edit::Coin(_) => true,
+                    Edit::Folder { selected, .. } => !selected,
+                    Edit::Dislike => false,
+                };
+                if positive {
+                    crate::kit::trigger_haptic(
+                        d.shell.policy_untracked(),
+                        Haptic::Impact(HapticImpact::Light),
+                    );
+                }
                 d.player.message(match edit {
                     Edit::Dislike if updated.disliked => "已点踩",
                     Edit::Dislike => "已取消点踩",
@@ -1576,28 +1641,7 @@ impl Panel {
                 self.submit_subscribe(d, old, next);
             }
             Some(Action::Folders) => self.manage_folders(d),
-            Some(Action::Triple(s)) => {
-                let data = d.data.get();
-                let Some(target) = data.video.target() else {
-                    return;
-                };
-                let episode = data.series().map(|s| s.selected);
-                self.commit(
-                    d,
-                    move |app| engagement::triple(app, &target, episode, s),
-                    move |(updated, confirmed)| {
-                        self.record(updated);
-                        d.player.message(if !confirmed {
-                            self.read_status(d);
-                            "已提交三连，正在核对投币状态"
-                        } else if updated.liked && updated.coins > 0 && updated.favorited {
-                            "三连成功"
-                        } else {
-                            "三连未全部完成，请检查互动状态"
-                        });
-                    },
-                );
-            }
+            Some(Action::Triple(s)) => self.submit_triple(d, s),
             Some(Action::Watch) => self.toggle_watch_later(d, false),
             Some(Action::Dislike) => match self.status.get_untracked() {
                 State::Ready(s) => self.edit_video(d, s, Edit::Dislike),
