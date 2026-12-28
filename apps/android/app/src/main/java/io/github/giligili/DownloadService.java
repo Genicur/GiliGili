@@ -7,9 +7,7 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
-import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
-import android.content.res.Configuration;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
@@ -52,9 +50,7 @@ public final class DownloadService extends Service {
     private int lastStart;
 
     public static boolean supported(Context context) {
-        int mode = context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_TYPE_MASK;
-        return mode != Configuration.UI_MODE_TYPE_TELEVISION
-                && !context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_LEANBACK);
+        return !HostDevice.isTelevision(context);
     }
 
     public static void update(Context context, Snapshot snapshot, Runnable onPauseRequested) {

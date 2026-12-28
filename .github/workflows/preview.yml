@@ -218,12 +218,9 @@ jobs:
           IFS=',' read -ra list <<< "$PLATFORMS"
           for platform in "${list[@]}"; do
             case "$platform" in
-              desktop)
-                mapfile -t desktop_files < .github/desktop-installers
-                files+=("${desktop_files[@]/#/packages/}")
-                ;;
-              android)
-                files+=(packages/giligili-android-universal.apk)
+              desktop|android)
+                mapfile -t installers < ".github/$platform-installers"
+                files+=("${installers[@]/#/packages/}")
                 ;;
               ios)
                 files+=(packages/giligili-ios-arm64.app.zip)

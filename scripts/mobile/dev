@@ -335,12 +335,14 @@ build_mpv() {
 }
 
 build_apk() {
-    local variant=$1 arch=$2 abi triple output apk
+    local variant=$1 arch=${2:-x86_64} abi triple
     local -a flags=() app_flags=() abis
     local -x GILIGILI_SCREENSHOTS=0
     if [[ ${GILIGILI_TABLET_PREVIEW:-0} == 1 ]]; then
         [[ $variant == release && $arch == x86_64 ]] || fail 'Tablet preview requires an x86_64 release build'
         app_flags+=(--features ui-nsh/emulator-preview)
+    elif [[ $variant == release ]]; then
+        arch=${2:-arm64-v8a}
     fi
     case "$variant" in
         debug) ;;
@@ -373,9 +375,21 @@ build_apk() {
     exec 9>"$MOBILE/build/build.lock"
     flock 9
     stage_java
-    gradle --console=plain -p apps/android :app:clean ":app:assemble${variant^}"
+    if [[ $variant == release && ${GILIGILI_TABLET_PREVIEW:-0} != 1 ]]; then
+        gradle --console=plain -p apps/android :app:clean :app:assembleRelease :app:assembleTv
+        finish_apk release "$arch"
+        finish_apk tv "$arch"
+    else
+        gradle --console=plain -p apps/android :app:clean ":app:assemble${variant^}"
+        finish_apk "$variant" "$arch" "${3:-}"
+    fi
+    exec 9>&-
+}
+
+finish_apk() {
+    local variant=$1 arch=$2 output apk
     apk="apps/android/app/build/outputs/apk/$variant/app-$variant.apk"
-    if [[ $variant == release && ${GILIGILI_ANDROID_UNSIGNED:-0} == 1 ]]; then
+    if [[ $variant != debug && ${GILIGILI_ANDROID_UNSIGNED:-0} == 1 ]]; then
         apk="${apk%.apk}-unsigned.apk"
     else
         apksigner verify --verbose "$apk"
@@ -397,7 +411,6 @@ build_apk() {
         publish_apk apps/android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$MOBILE/build/instrument-test.apk"
     fi
     sha256sum "$output"
-    exec 9>&-
 }
 
 avd_name() {
@@ -554,7 +567,7 @@ case "${1:-help}" in
             *) fail 'ABI must be arm64-v8a, x86_64 or universal';;
         esac
         ;;
-    build) reserve_slot mobile; build_apk "${2:-debug}" "${3:-x86_64}";;
+    build) reserve_slot mobile; build_apk "${2:-debug}" "${3:-}";;
     instrument) shift; instrument "$@";;
     avd) avd "${2:-tablet}" "${3:-}";;
     wait) wait_boot "${2:-}" "${3:-120}";;

@@ -108,20 +108,22 @@ impl Info {
     }
 }
 
-fn resolve_apk(apk: Option<PathBuf>) -> Result<Option<PathBuf>> {
+fn resolve_apk(apk: Option<PathBuf>, device: &str) -> Result<Option<PathBuf>> {
     let available = |path: &PathBuf| path.metadata().is_ok_and(|m| m.is_file() && m.len() > 0);
     if let Some(path) = apk {
         ensure!(available(&path), "APK 不存在或为空");
         return Ok(Some(path));
     }
+    let variant = if device == "GiliGiliTV" { "tv" } else { "release" };
     Ok([
-        "release-arm64-v8a",
-        "release-universal",
-        "debug-arm64-v8a",
-        "debug-x86_64",
+        (variant, "arm64-v8a"),
+        (variant, "universal"),
+        (variant, "x86_64"),
+        ("debug", "arm64-v8a"),
+        ("debug", "x86_64"),
     ]
     .into_iter()
-    .map(|suffix| PathBuf::from(format!("dist/GiliGili-{suffix}.apk")))
+    .map(|(kind, abi)| PathBuf::from(format!("dist/GiliGili-{kind}-{abi}.apk")))
     .find(available))
 }
 
@@ -259,9 +261,9 @@ pub(super) fn run(args: Options) -> Result<()> {
         args.playback_url.as_deref().is_none_or(adb::allowed_url),
         "拒绝非许可播放地址"
     );
-    let package = resolve_apk(args.apk.clone())?;
     let d = Device::new(&args.target)?;
     let info = Info::read(&d)?;
+    let package = resolve_apk(args.apk.clone(), &info.label)?;
     let profile = info.profile(&args.engine);
     let refresh = d.refresh()["hz"].as_f64().map(|hz| (hz * 10.0).round() / 10.0);
     let conditions = json!({"target":info.label,"sdk":info.sdk,"cpu_count":info.cores,

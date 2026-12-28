@@ -1,10 +1,7 @@
 package io.github.giligili;
 
 import android.app.Activity;
-import android.content.Context;
 import android.content.pm.ActivityInfo;
-import android.content.pm.PackageManager;
-import android.content.res.Configuration;
 import android.hardware.display.DisplayManager;
 import android.os.Build;
 import android.view.Display;
@@ -46,13 +43,6 @@ final class DisplayMatch {
     private WeakReference<Surface> frameRateSurface;
     private float appliedFps;
     private int appliedStrategy = STRATEGY_OFF;
-
-    static boolean isTelevision(Context context) {
-        if (context == null) return false;
-        Configuration config = context.getResources().getConfiguration();
-        return (config.uiMode & Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
-                || context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_LEANBACK);
-    }
 
     static int exoChangeFrameRateStrategy(boolean television) {
         return television
@@ -242,7 +232,7 @@ final class DisplayMatch {
 
         ActivityHost(Activity activity) {
             this.activity = activity;
-            this.television = DisplayMatch.isTelevision(activity);
+            this.television = HostDevice.isTelevision(activity);
         }
 
         @Override public boolean isTelevision() { return television; }

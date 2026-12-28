@@ -665,6 +665,8 @@ mod tests {
             (PackageKind::AppImageX64, "giligili-linux-x64.AppImage"),
             (PackageKind::WindowsArm64, "giligili-windows-arm64.exe"),
             (PackageKind::WindowsX64, "giligili-windows-x64.exe"),
+            (PackageKind::AndroidArm64Apk, "giligili-android-arm64-v8a.apk"),
+            (PackageKind::AndroidTvArm64Apk, "giligili-android-tv-arm64-v8a.apk"),
         ];
         for (kind, expected) in packages {
             let release = ReleaseResponse {

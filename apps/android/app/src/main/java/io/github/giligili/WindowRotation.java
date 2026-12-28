@@ -37,7 +37,7 @@ public final class WindowRotation {
 
     private static Host activityHost(Activity activity) {
         PackageManager pm = activity.getPackageManager();
-        boolean rotatableDisplay = !pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+        boolean rotatableDisplay = !HostDevice.isTelevision(activity)
                 && pm.hasSystemFeature(PackageManager.FEATURE_SCREEN_PORTRAIT)
                 && pm.hasSystemFeature(PackageManager.FEATURE_SCREEN_LANDSCAPE);
         return new Host() {

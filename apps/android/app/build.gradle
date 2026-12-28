@@ -60,6 +60,10 @@ android {
             shrinkResources = true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
+        tv {
+            initWith release
+            matchingFallbacks = ['release']
+        }
     }
 }
 

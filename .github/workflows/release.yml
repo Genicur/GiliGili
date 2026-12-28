@@ -26,7 +26,7 @@ on:
         default: ''
       android_abi:
         type: string
-        default: universal
+        default: arm64-v8a
   workflow_dispatch:
     inputs:
       runner:
@@ -42,8 +42,8 @@ on:
       android_abi:
         description: Android APK architecture
         type: choice
-        options: [universal, arm64-v8a, x86_64]
-        default: universal
+        options: [arm64-v8a, x86_64, universal]
+        default: arm64-v8a
       build_number:
         description: Optional build number override (single-platform rebuilds)
         type: string
@@ -265,12 +265,12 @@ jobs:
 
   android:
     needs: [plan, route, linux_host]
-    name: Android / ${{ inputs.android_abi || 'universal' }}
+    name: Android / ${{ inputs.android_abi }}
     if: "!cancelled() && needs.plan.outputs.android == 'true'"
     runs-on: ${{ needs.linux_host.outputs.android == 'true' && needs.route.outputs.linux || 'ubuntu-24.04' }}
     timeout-minutes: 90
     env:
-      ANDROID_ABI: ${{ inputs.android_abi || 'universal' }}
+      ANDROID_ABI: ${{ inputs.android_abi }}
       GILIGILI_ANDROID_UNSIGNED: '1'
       PREVIEW_VERSION: ${{ inputs.preview_version || '' }}
       GILIGILI_ANDROID_VERSION_CODE: ${{ needs.plan.outputs.android_build }}
@@ -337,7 +337,7 @@ jobs:
           path: outputs/mobile/build/libmpv
           key: ${{ steps.android-libmpv.outputs.cache-primary-key }}
 
-      - name: Build unsigned APK
+      - name: Build unsigned Android and Android TV APKs
         run: |
           if [[ -n "$PREVIEW_VERSION" ]]; then
             RUSTUP_TOOLCHAIN=stable scripts/ci preview-version "$PREVIEW_VERSION"
@@ -350,7 +350,9 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: android-signing-input
-          path: dist/GiliGili-release-${{ env.ANDROID_ABI }}.apk
+          path: |
+            dist/GiliGili-release-${{ env.ANDROID_ABI }}.apk
+            dist/GiliGili-tv-${{ env.ANDROID_ABI }}.apk
           compression-level: 0
           retention-days: 1
           overwrite: true
@@ -367,14 +369,22 @@ jobs:
   sign_android:
     needs: android
     if: "!cancelled() && needs.android.result == 'success' && github.ref == 'refs/heads/main'"
-    name: Sign Android APK
+    name: Sign ${{ matrix.platform }} APK
+    strategy:
+      matrix:
+        include:
+          - platform: android
+            variant: release
+          - platform: android-tv
+            variant: tv
     runs-on: ubuntu-24.04
     environment: android-signing
     timeout-minutes: 10
     permissions: {}
     env:
-      ANDROID_ABI: ${{ inputs.android_abi || 'universal' }}
-      ARTIFACT_NAME: giligili-android-${{ inputs.android_abi || 'universal' }}.apk
+      ANDROID_ABI: ${{ inputs.android_abi }}
+      VARIANT: ${{ matrix.variant }}
+      ARTIFACT_NAME: giligili-${{ matrix.platform }}-${{ inputs.android_abi }}.apk
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
@@ -401,7 +411,7 @@ jobs:
           "$tools/apksigner" sign --ks "$keystore" --ks-type PKCS12 \
             --ks-key-alias "$ANDROID_KEY_ALIAS" --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
             --key-pass env:ANDROID_KEYSTORE_PASSWORD --v4-signing-enabled false \
-            --out "$apk" "input/GiliGili-release-$ANDROID_ABI.apk"
+            --out "$apk" "input/GiliGili-$VARIANT-$ANDROID_ABI.apk"
           unset ANDROID_KEYSTORE_PASSWORD
           "$tools/zipalign" -c -P 16 4 "$apk"
           "$tools/apksigner" verify --verbose --print-certs "$apk" | tee "$RUNNER_TEMP/certificates.txt"

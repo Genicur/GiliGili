@@ -872,7 +872,7 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
                 ? new MpvPlayer(application, source, session.candidate, session.positionMs, session.desiredPlaying, session.rate, session.muted ? 0 : volume, audioDelayMs)
                 : new ExoPlayer.Builder(context, renderersFactory(context, source.output().hardwareDecode()))
                 .setWakeMode(C.WAKE_MODE_NONE)
-                .setVideoChangeFrameRateStrategy(DisplayMatch.exoChangeFrameRateStrategy(DisplayMatch.isTelevision(context)))
+                .setVideoChangeFrameRateStrategy(DisplayMatch.exoChangeFrameRateStrategy(HostDevice.isTelevision(context)))
                 .setAudioAttributes(MEDIA_AUDIO, !session.muted && volume > 0)
                 .setHandleAudioBecomingNoisy(source.pauseOnDisconnect)
                 .setLoadControl(new DefaultLoadControl.Builder()
