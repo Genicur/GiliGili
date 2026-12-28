@@ -1,23 +1,41 @@
 use super::*;
-use crate::kit::controls::{pill_button, sized_icon_button};
 
 pub(super) const RECENT: usize = 5;
 
 impl Search {
     pub(super) fn search_page(self, panel: View) -> View {
         let ctx = self.shell.ui_ctx;
-        crate::kit::transition::page(ctx)
-            .absolute()
-            .inset_0()
-            .bg(tokens::BG)
+        let container = if self.embedded {
+            view().flex_1().min_w_0().min_h_0().bg(tokens::BG)
+        } else {
+            crate::kit::transition::page(ctx)
+                .absolute()
+                .inset_0()
+                .bg(tokens::BG)
+        };
+        let embedded = self.embedded;
+        container
             .child(
                 view()
                     .flex_1()
                     .min_h_0()
                     .items_center()
                     .pt(move || px(ctx.get().overscan_padding().top))
-                    .pb(move || px(ctx.get().overscan_padding().bottom.max(keyboard_height().0)))
-                    .pl(move || px(ctx.get().overscan_padding().left))
+                    .pb(move || {
+                        let kb = keyboard_height().0;
+                        if embedded && kb <= 0. && ctx.get().uses_bottom_nav() {
+                            px(0.)
+                        } else {
+                            px(ctx.get().overscan_padding().bottom.max(kb))
+                        }
+                    })
+                    .pl(move || {
+                        if embedded && !ctx.get().uses_bottom_nav() {
+                            px(0.)
+                        } else {
+                            px(ctx.get().overscan_padding().left)
+                        }
+                    })
                     .pr(move || px(ctx.get().overscan_padding().right))
                     .child(
                         panel
@@ -106,93 +124,32 @@ impl Search {
     }
 
     pub(super) fn directory(self) -> View {
-        let ctx = self.shell.ui_ctx;
-        let tools = view()
-            .flex_row()
-            .items_center()
-            .flex_wrap()
-            .gap(px(5.))
-            .child(self.visible(Tab::Suggestions).then(|| {
-                pill_button(
-                    ctx,
-                    None,
-                    "在线联想",
-                    move || self.active(Item::Switch(Tab::Suggestions)),
-                    move || self.words.tab.get() == Tab::Suggestions,
-                    move || self.change_tab(Tab::Suggestions, true),
-                )
-                .test_id(Tab::Suggestions.id())
-            }))
-            .child(
-                pill_button(
-                    ctx,
-                    None,
-                    "话题",
-                    move || self.active(Item::Topics),
-                    || false,
-                    move || self.activate(Item::Topics),
-                )
-                .test_id("search-topics"),
-            )
-            .child(view().flex_1())
-            .child(self.shell.clipboard.then(|| {
-                sized_icon_button(
-                    ctx,
-                    COPY,
-                    "粘贴剪贴板文字",
-                    36.,
-                    move || self.active(Item::Paste),
-                    || false,
-                    move || self.activate(Item::Paste),
-                )
-                .test_id("search-paste")
-            }))
-            .child(
-                (self.visible(Tab::Hot) || self.visible(Tab::Discovery)).then(|| {
-                    sized_icon_button(
-                        ctx,
-                        REFRESH,
-                        "刷新搜索推荐",
-                        36.,
-                        move || self.active(Item::Refresh),
-                        || false,
-                        move || self.activate(Item::Refresh),
-                    )
-                    .test_id("search-refresh")
-                }),
-            )
-            .child(ctx.get_untracked().is_tablet().then(|| {
-                dynamic(move || {
-                    let hidden = !self.shell.preferences.with(|p| p.remember());
-                    sized_icon_button(
-                        ctx,
-                        if hidden { HIDDEN } else { EYE },
-                        "本机观看和搜索记录",
-                        36.,
-                        move || self.active(Item::Recording),
-                        move || hidden,
-                        move || self.activate(Item::Recording),
-                    )
-                    .test_id("search-recording")
-                })
-            }));
+        let show_suggestions = move || {
+            self.visible(Tab::Suggestions)
+                && self
+                    .term
+                    .with(|term| mobile_client::search::hints::suggestible(term))
+        };
+        let standalone_topics = !self.visible(Tab::Discovery) && !self.visible(Tab::Hot);
         view().flex_1().min_h_0().child(
             scroll()
                 .test_id("search-directory")
                 .flex_1()
                 .keyboard_taps(KeyboardTaps::Handled)
-                .on_scroll_drag_start(move |_: &Point<Points>| self.shell.note_touch_input())
+                .on_scroll_drag_start(move |_: &Point<Points>| {
+                    self.shell.note_touch_input();
+                    if self.embedded {
+                        self.input.blur();
+                        dismiss_keyboard();
+                    }
+                })
                 .child(
                     view()
                         .w_full()
                         .px(px(6.))
                         .pb(px(12.))
                         .gap(px(6.))
-                        .child(tools)
-                        .child(when(
-                            move || self.words.tab.get() == Tab::Suggestions,
-                            move || self.group(Tab::Suggestions),
-                        ))
+                        .child(when(show_suggestions, move || self.group(Tab::Suggestions)))
                         .child(when(
                             move || !self.history.with(Vec::is_empty),
                             move || self.group(Tab::History),
@@ -202,9 +159,40 @@ impl Search {
                                 .into_iter()
                                 .filter(|tab| self.visible(*tab))
                                 .map(|tab| self.group(tab)),
-                        ),
+                        )
+                        .child(standalone_topics.then(|| {
+                            view()
+                                .w_full()
+                                .flex_row()
+                                .items_center()
+                                .justify_end()
+                                .pt(px(4.))
+                                .child(self.topics_link())
+                        })),
                 ),
         )
+    }
+
+    pub(super) fn topics_link(self) -> View {
+        let ctx = self.shell.ui_ctx;
+        crate::kit::controls::button(
+            ctx,
+            None,
+            "话题广场",
+            crate::kit::controls::ButtonVariant::Subtle,
+            move || self.active(Item::Topics),
+            || false,
+            || true,
+            move || {
+                self.shell.note_touch_input();
+                self.activate(Item::Topics);
+            },
+        )
+        .h(px(30.))
+        .px(px(tokens::space::SM))
+        .gap(px(2.))
+        .child(icon(CHEVRON_RIGHT, 13., || tokens::MUTED.rgba()))
+        .test_id("search-topics")
     }
 
     pub(super) fn panel_step(self, focus: Item, key: &str) -> Item {
@@ -214,24 +202,28 @@ impl Search {
             (current, Item::Field),
             (current, Item::Submit),
         ];
-        if self.visible(Tab::Suggestions) {
-            stops.push((current, Item::Switch(Tab::Suggestions)));
-        }
-        stops.push((current, Item::Topics));
-        if self.shell.clipboard {
+        if self.shell.clipboard && self.term.with_untracked(String::is_empty) {
             stops.push((current, Item::Paste));
-        }
-        if self.visible(Tab::Hot) || self.visible(Tab::Discovery) {
-            stops.push((current, Item::Refresh));
         }
         if self.shell.policy_untracked().is_tablet() {
             stops.push((current, Item::Recording));
         }
+        if self.visible(Tab::Hot) || self.visible(Tab::Discovery) {
+            stops.push((current, Item::Refresh));
+        }
+        stops.push((current, Item::Topics));
+        let suggesting = self.visible(Tab::Suggestions)
+            && self
+                .term
+                .with_untracked(|term| mobile_client::search::hints::suggestible(term));
         for tab in [Tab::Suggestions, Tab::History, Tab::Hot, Tab::Discovery] {
-            if !self.visible(tab) || (tab == Tab::Suggestions && current != tab) {
+            if !self.visible(tab) || (tab == Tab::Suggestions && !suggesting) {
                 continue;
             }
             let mut n = self.rows(tab).with_untracked(Vec::len);
+            if tab == Tab::Hot {
+                n = n.min(super::large_screen::HOT_LIMIT);
+            }
             if tab == Tab::History {
                 if n == 0 {
                     continue;

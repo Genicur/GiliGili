@@ -56,9 +56,21 @@ impl Search {
         }
         self.error.set(String::new());
         self.term.set(value.to_owned());
-        if self.is_global() && self.words.tab.get_untracked() == Tab::Suggestions {
-            self.focused.set(Item::Field);
-            self.request_words(Tab::Suggestions);
+        if self.is_global() {
+            if !self.shell.tv && self.visible(Tab::Suggestions) {
+                self.focused.set(Item::Field);
+                if hints::suggestible(value) {
+                    self.request_words(Tab::Suggestions);
+                } else {
+                    self.words.request.cancel();
+                    self.words.loading.set(false);
+                    self.words.prompt.set(String::new());
+                    self.words.suggestions.set(vec![]);
+                }
+            } else if self.words.tab.get_untracked() == Tab::Suggestions {
+                self.focused.set(Item::Field);
+                self.request_words(Tab::Suggestions);
+            }
         }
     }
 
@@ -125,11 +137,13 @@ impl Search {
         let client = shell.client.get();
         let epoch = shell.identity_epoch.get_untracked();
         words.loading.set(true);
+        let requested = term.clone();
         words.request.start(async move {
             timer(Duration::from_millis(250)).await;
             let valid = move || {
                 shell.identity_epoch.get_untracked() == epoch
-                    && words.tab.get_untracked() == tab
+                    && (!shell.tv || words.tab.get_untracked() == tab)
+                    && self.term.with_untracked(|current| current == &requested)
                     && lifecycle() != Lifecycle::Background
             };
             if !valid() {
@@ -147,9 +161,11 @@ impl Search {
             }
             match result {
                 Ok(items) if !items.is_empty() => rows.set(items),
-                Ok(_) => words
-                    .prompt
-                    .set(format!("暂时没有{}词，选择栏目可重试。", tab.title())),
+                Ok(_) => words.prompt.set(if shell.tv {
+                    format!("暂时没有{}词，选择栏目可重试。", tab.title())
+                } else {
+                    "暂无联想词".into()
+                }),
                 Err(error) => words.prompt.set(describe(&error)),
             }
         });

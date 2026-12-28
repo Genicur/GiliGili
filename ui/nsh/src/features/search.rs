@@ -25,6 +25,7 @@ struct Search {
     shell: Shell,
     scope: Scope,
     sidebar: Option<PageRail>,
+    embedded: bool,
     input: ElementRef,
     expanded: Signal<bool>,
     paste: Task,
@@ -80,6 +81,25 @@ pub(super) fn global(
         Scope::Global(stored(query), stored(Box::new(finish))),
         initial,
         sidebar,
+        false,
+        None,
+    )
+}
+
+pub(super) fn global_embedded(
+    shell: Shell,
+    query: Query,
+    focus_trigger: Signal<u64>,
+    finish: impl Fn(Option<Selection>) + 'static,
+) -> View {
+    let initial = query.term.clone();
+    page(
+        shell,
+        Scope::Global(stored(query), stored(Box::new(finish))),
+        initial,
+        None,
+        true,
+        Some(focus_trigger),
     )
 }
 
@@ -94,10 +114,19 @@ pub(super) fn within(
         Scope::Within(area, stored(Box::new(finish))),
         initial,
         None,
+        false,
+        None,
     )
 }
 
-fn page(shell: Shell, scope: Scope, initial: String, sidebar: Option<PageRail>) -> View {
+fn page(
+    shell: Shell,
+    scope: Scope,
+    initial: String,
+    sidebar: Option<PageRail>,
+    embedded: bool,
+    focus_trigger: Option<Signal<u64>>,
+) -> View {
     let options = shell.preferences.with_untracked(|p| p.search);
     let panel = Search {
         tabs: stored(
@@ -116,6 +145,7 @@ fn page(shell: Shell, scope: Scope, initial: String, sidebar: Option<PageRail>) 
         shell,
         scope,
         sidebar,
+        embedded,
         input: element_ref(),
         expanded: signal(false),
         paste: Task::new(),
@@ -154,6 +184,21 @@ fn page(shell: Shell, scope: Scope, initial: String, sidebar: Option<PageRail>) 
     }
     if panel.is_global() {
         panel.refresh_directory();
+        if !shell.tv
+            && panel.visible(Tab::Suggestions)
+            && mobile_client::search::hints::suggestible(&panel.term.get_untracked())
+        {
+            panel.request_words(Tab::Suggestions);
+        }
+    }
+    if let Some(trigger) = focus_trigger {
+        let last = stored(trigger.get_untracked());
+        effect(move || {
+            let next = trigger.get();
+            if last.replace(next) != next {
+                panel.input.focus();
+            }
+        });
     }
     effect(move || {
         if lifecycle() == Lifecycle::Background {
@@ -688,25 +733,43 @@ impl Search {
                                 }
                             })
                             .child(field)
-                            .child(when(
-                                move || self.term.with(|s| !s.is_empty()),
-                                move || {
-                                    icon_button(
-                                        ctx,
-                                        CLOSE,
-                                        "清除输入",
-                                        || false,
-                                        || false,
-                                        move || {
-                                            if !self.pending.get_untracked() {
-                                                self.edit("");
-                                                self.input.focus();
-                                            }
-                                        },
-                                    )
-                                    .test_id("search-clear")
-                                },
-                            ))
+                            .child(
+                                when(
+                                    move || self.term.with(|s| !s.is_empty()),
+                                    move || {
+                                        icon_button(
+                                            ctx,
+                                            CLOSE,
+                                            "清除输入",
+                                            || false,
+                                            || false,
+                                            move || {
+                                                if !self.pending.get_untracked() {
+                                                    self.edit("");
+                                                    self.input.focus();
+                                                }
+                                            },
+                                        )
+                                        .test_id("search-clear")
+                                    },
+                                )
+                                .otherwise(move || {
+                                    self.shell.clipboard.then(|| {
+                                        icon_button(
+                                            ctx,
+                                            COPY,
+                                            "粘贴剪贴板文字",
+                                            move || self.active(Item::Paste),
+                                            || false,
+                                            move || {
+                                                self.shell.note_touch_input();
+                                                self.activate(Item::Paste);
+                                            },
+                                        )
+                                        .test_id("search-paste")
+                                    })
+                                }),
+                            )
                     } else {
                         view().flex_row().flex_1().min_w_0().child(field)
                     })
@@ -745,7 +808,24 @@ impl Search {
                             },
                         )
                         .test_id("search-submit"),
-                    ),
+                    )
+                    .child((global && ctx.get_untracked().is_tablet()).then(|| {
+                        dynamic(move || {
+                            let hidden = !self.shell.preferences.with(|p| p.remember());
+                            icon_button(
+                                ctx,
+                                if hidden { HIDDEN } else { EYE },
+                                "本机观看和搜索记录",
+                                move || self.active(Item::Recording),
+                                move || hidden,
+                                move || {
+                                    self.shell.note_touch_input();
+                                    self.activate(Item::Recording);
+                                },
+                            )
+                            .test_id("search-recording")
+                        })
+                    })),
             )
             .child(when(
                 move || self.listening.get() || self.pending.get() || !self.error.get().is_empty(),
