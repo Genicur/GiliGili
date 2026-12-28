@@ -1034,29 +1034,20 @@ pub fn audio_delay_panel<V: 'static>(
                 .child(step_button(2, "+25", AUDIO_DELAY_STEP_MS))
                 .child(step_button(3, "+100", AUDIO_DELAY_COARSE_STEP_MS)),
         )
+        .child(super::caption(palette).px_2().text_xs().child(format!(
+            "声音偏慢调负值 (−)，偏快调正值 (+)，范围 {AUDIO_DELAY_MIN_MS} ~ +{AUDIO_DELAY_MAX_MS} ms"
+        )))
         .child(
-            super::caption(palette)
-                .px_2()
-                .text_xs()
-                .child(format!(
-                    "声音偏慢调负值 (−)，偏快调正值 (+)，范围 {AUDIO_DELAY_MIN_MS} ~ +{AUDIO_DELAY_MAX_MS} ms"
-                )),
-        )
-        .child(
-            div()
-                .pt_1()
-                .border_t_1()
-                .border_color(rgb(palette.border))
-                .child(
-                    menu_row(
-                        super::button((prefix, 4_usize), "恢复同步", false)
-                            .debug_selector(move || format!("{prefix}-reset"))
-                            .disabled(!adjusted)
-                            .on_click(cx.listener(move |view, _, _, cx| on_set(view, 0, cx))),
-                        "refresh",
-                    )
-                    .child(super::caption(palette).text_xs().child("0 ms")),
-                ),
+            div().pt_1().border_t_1().border_color(rgb(palette.border)).child(
+                menu_row(
+                    super::button((prefix, 4_usize), "恢复同步", false)
+                        .debug_selector(move || format!("{prefix}-reset"))
+                        .disabled(!adjusted)
+                        .on_click(cx.listener(move |view, _, _, cx| on_set(view, 0, cx))),
+                    "refresh",
+                )
+                .child(super::caption(palette).text_xs().child("0 ms")),
+            ),
         )
 }
 

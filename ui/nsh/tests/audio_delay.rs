@@ -64,9 +64,11 @@ fn settings_audio_delay_persists_across_tv_tablet_and_phone() -> Result<(), Stri
         }
         key(&mut tablet, "ok")?;
         tablet.wait_for("text:已保存")?;
-        tablet.wait_until("tablet audio delay persisted", Duration::from_secs(3), |_| {
-            Preferences::load().is_ok_and(|p| p.audio_delay_ms == 100)
-        })?;
+        tablet.wait_until(
+            "tablet audio delay persisted",
+            Duration::from_secs(3),
+            |_| Preferences::load().is_ok_and(|p| p.audio_delay_ms == 100),
+        )?;
         assert!(tablet.shows("+100 ms"));
     }
 

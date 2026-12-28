@@ -114,17 +114,13 @@ impl SubtitlePlayback {
                     let sec_path = local_path(secondary.path())?;
                     mpv.command("sub-add", &[sec_path, "select"])
                         .map_err(|error| error.to_string())?;
-                    let sec_id = mpv
-                        .get_property::<i64>("sid")
-                        .map_err(|error| error.to_string())?;
+                    let sec_id = mpv.get_property::<i64>("sid").map_err(|error| error.to_string())?;
                     self.secondary_sid = Some(sec_id);
                 }
                 let path = local_path(file.path())?;
                 mpv.command("sub-add", &[path, "select"])
                     .map_err(|error| error.to_string())?;
-                let pri_id = mpv
-                    .get_property::<i64>("sid")
-                    .map_err(|error| error.to_string())?;
+                let pri_id = mpv.get_property::<i64>("sid").map_err(|error| error.to_string())?;
                 self.primary_sid = Some(pri_id);
                 if let Some(sec_id) = self.secondary_sid {
                     mpv.set_property("secondary-sid", sec_id)
@@ -1590,8 +1586,7 @@ fn play_url<V: VideoOutput>(
                 current.subtitle_revision = playback.subtitle.revision;
                 current.subtitle_error = playback.subtitle.error.clone();
                 if calibrate || properties.subtitle {
-                    let ok = playback.subtitle.file.is_some()
-                        && playback.subtitle.error.is_none();
+                    let ok = playback.subtitle.file.is_some() && playback.subtitle.error.is_none();
                     current.subtitle_text = ok
                         .then(|| mpv.get_property::<String>("sub-text").ok())
                         .flatten()

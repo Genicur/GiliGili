@@ -178,8 +178,7 @@ impl Subtitles {
 
     fn resolve_secondary(&self, primary: Option<TrackId>) -> Option<TrackId> {
         let primary = primary?;
-        self.secondary
-            .filter(|&id| id != primary && self.track(id).is_some())
+        self.secondary.filter(|&id| id != primary && self.track(id).is_some())
     }
 
     fn select_primary_state(&mut self, selection: Selection) {
@@ -309,9 +308,7 @@ impl Subtitles {
                 self.secondary = None;
             }
         }
-        if self.active.is_none() {
-            self.active_secondary = None;
-        } else if self.active_secondary == self.active {
+        if self.active.is_none() || self.active_secondary == self.active {
             self.active_secondary = None;
         }
         if let Some(first) = self.tracks.first().map(|track| track.id) {
@@ -377,12 +374,7 @@ impl Subtitles {
                     .cloned()
             });
             let delay = track.map(|track| track.delay).unwrap_or_default();
-            player.send(Command::SetSubtitle {
-                file,
-                secondary,
-                delay,
-                revision: self.revision,
-            });
+            player.send(Command::SetSubtitle { file, secondary, delay, revision: self.revision });
         }
     }
 
@@ -579,9 +571,8 @@ impl DetailView {
         if let Some(pri_id) = primary
             && self.subtitles.track(pri_id).and_then(Track::file).is_some()
         {
-            let ready_secondary = secondary.filter(|&sec_id| {
-                self.subtitles.track(sec_id).and_then(Track::file).is_some()
-            });
+            let ready_secondary =
+                secondary.filter(|&sec_id| self.subtitles.track(sec_id).and_then(Track::file).is_some());
             if (Some(pri_id), ready_secondary)
                 != (self.subtitles.active, self.subtitles.active_secondary)
             {
@@ -706,7 +697,14 @@ impl DetailView {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some(if for_secondary { "载入本地副字幕" } else { "载入本地字幕" }.into()),
+            prompt: Some(
+                if for_secondary {
+                    "载入本地副字幕"
+                } else {
+                    "载入本地字幕"
+                }
+                .into(),
+            ),
         });
         let api = self.api.clone();
         let backend = ui_core::services::playback_backend(cx);
@@ -949,8 +947,10 @@ mod tests {
         );
     }
 
+    type RecordedSubtitle = (Option<PathBuf>, Option<PathBuf>, SubtitleDelay, u64);
+
     struct RecordingPlayer {
-        commands: std::sync::Mutex<Vec<(Option<PathBuf>, Option<PathBuf>, SubtitleDelay, u64)>>,
+        commands: std::sync::Mutex<Vec<RecordedSubtitle>>,
     }
 
     impl Player for RecordingPlayer {
@@ -975,14 +975,10 @@ mod tests {
     #[test]
     fn dual_subtitle_rules_prevent_same_track_clear_on_close_and_restore_both() {
         let mut state = Subtitles::default();
-        let primary = state.push_local_track(
-            "zh.vtt".into(),
-            SubtitleFile::Local(PathBuf::from("zh.vtt")),
-        );
-        let secondary = state.push_local_track(
-            "en.vtt".into(),
-            SubtitleFile::Local(PathBuf::from("en.vtt")),
-        );
+        let primary =
+            state.push_local_track("zh.vtt".into(), SubtitleFile::Local(PathBuf::from("zh.vtt")));
+        let secondary =
+            state.push_local_track("en.vtt".into(), SubtitleFile::Local(PathBuf::from("en.vtt")));
 
         assert!(!state.select_secondary_state(None, Some(secondary)));
         assert_eq!(state.secondary, None);
@@ -1004,12 +1000,7 @@ mod tests {
         state.restore(&player);
         assert_eq!(
             *player.commands.lock().unwrap(),
-            vec![(
-                Some(PathBuf::from("zh.vtt")),
-                Some(PathBuf::from("en.vtt")),
-                delay,
-                3,
-            )]
+            vec![(Some(PathBuf::from("zh.vtt")), Some(PathBuf::from("en.vtt")), delay, 3,)]
         );
 
         let detached = state.take_detached();
@@ -1035,10 +1026,8 @@ mod tests {
         state.replace_cached(&[cached("中文"), cached("英语")]);
         let zh = state.tracks[0].id;
         let en = state.tracks[1].id;
-        let local = state.push_local_track(
-            "ja.vtt".into(),
-            SubtitleFile::Local(PathBuf::from("ja.vtt")),
-        );
+        let local =
+            state.push_local_track("ja.vtt".into(), SubtitleFile::Local(PathBuf::from("ja.vtt")));
         state.select_primary_state(Selection::Track(zh));
         assert!(state.select_secondary_state(Some(zh), Some(local)));
         state.active = Some(zh);

@@ -2485,11 +2485,7 @@ impl Room {
                         "-25",
                         -AUDIO_DELAY_STEP_MS,
                     ))
-                    .child(btn(
-                        "live-audio-delay-plus-25",
-                        "+25",
-                        AUDIO_DELAY_STEP_MS,
-                    ))
+                    .child(btn("live-audio-delay-plus-25", "+25", AUDIO_DELAY_STEP_MS))
                     .child(btn(
                         "live-audio-delay-plus-100",
                         "+100",

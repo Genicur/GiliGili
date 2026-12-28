@@ -107,14 +107,17 @@ impl DetailView {
         let show_list =
             self.playback_kind().is_local_file() && self.expanded_player_mode(window).is_none();
         let primary_active = self.subtitle_target().is_some();
-        let import_secondary =
-            self.subtitles.slot == SubtitleSlot::Secondary && primary_active;
+        let import_secondary = self.subtitles.slot == SubtitleSlot::Secondary && primary_active;
         let import = Button::new("load-subtitle")
-            .label(if import_secondary { "载入本地副字幕" } else { "载入本地字幕" })
+            .label(if import_secondary {
+                "载入本地副字幕"
+            } else {
+                "载入本地字幕"
+            })
             .disabled(!self.local_subtitle_available() || self.subtitles.dialog.is_some())
-            .on_click(cx.listener(move |view, _, _, cx| {
-                view.choose_local_subtitle(import_secondary, cx)
-            }));
+            .on_click(
+                cx.listener(move |view, _, _, cx| view.choose_local_subtitle(import_secondary, cx)),
+            );
         div()
             .flex()
             .flex_col()
@@ -340,8 +343,7 @@ impl DetailView {
                 let id = track.id;
                 let ai = track.automatic();
                 if previous == Some(false) && ai {
-                    languages =
-                        languages.child(div().flex_none().h(px(1.)).bg(palette.panel_border()));
+                    languages = languages.child(div().flex_none().h(px(1.)).bg(palette.panel_border()));
                 }
                 previous = Some(ai);
                 let is_primary = primary_target == Some(id);
@@ -351,9 +353,7 @@ impl DetailView {
                     .items_center()
                     .gap_1()
                     .child(track.caption(palette).flex_1().justify_between())
-                    .when(is_primary, |row| {
-                        row.child(ui::caption(palette).text_xs().child("主字幕"))
-                    });
+                    .when(is_primary, |row| row.child(ui::caption(palette).text_xs().child("主字幕")));
                 languages = languages.child(
                     player::menu_choice(
                         ("subtitle-secondary-track", id.0 as usize),
@@ -363,12 +363,10 @@ impl DetailView {
                     )
                     .disabled(is_primary)
                     .accessibility_label(track.title())
-                    .when(matches!(track.source, TrackSource::Local), |row| {
-                        row.tooltip(track.title())
-                    })
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.select_secondary_subtitle(Some(id), cx)
-                    })),
+                    .when(matches!(track.source, TrackSource::Local), |row| row.tooltip(track.title()))
+                    .on_click(
+                        cx.listener(move |view, _, _, cx| view.select_secondary_subtitle(Some(id), cx)),
+                    ),
                 );
             }
             return div()
@@ -427,9 +425,7 @@ impl DetailView {
                 .when(!selected && primary_target == Some(id), |row| {
                     row.child(ui::caption(palette).text_xs().child("使用中"))
                 })
-                .when(is_secondary, |row| {
-                    row.child(ui::caption(palette).text_xs().child("副字幕"))
-                });
+                .when(is_secondary, |row| row.child(ui::caption(palette).text_xs().child("副字幕")));
             languages = languages.child(
                 player::menu_choice(("subtitle-track", id.0 as usize), selected, palette, title)
                     .accessibility_label(track.title())

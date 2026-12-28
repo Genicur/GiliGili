@@ -12,7 +12,9 @@ fn tv_exposes_only_sponsor_toggle_and_preserves_synced_config_until_webdav_resto
         ui.wait_for("id:rail-settings")?;
         ui.press("id:rail-settings")?;
         ui.wait_for("id:settings-sponsor-enabled")?;
-        assert!(ui.shows("开启后使用默认社区服务器与跳过策略；细项策略与自定义服务器可通过 WebDAV 同步。"));
+        assert!(ui.shows(
+            "开启后使用默认社区服务器与跳过策略；细项策略与自定义服务器可通过 WebDAV 同步。"
+        ));
         for hidden in [
             "id:settings-sponsor",
             "id:settings-sponsor-address",
@@ -52,7 +54,10 @@ fn tv_exposes_only_sponsor_toggle_and_preserves_synced_config_until_webdav_resto
         let saved = Preferences::load().map_err(|_| "load")?;
         let prefs = saved.segments();
         assert!(prefs.enabled);
-        assert_eq!(prefs.server, app_core::segments::Preferences::DEFAULT_SERVER);
+        assert_eq!(
+            prefs.server,
+            app_core::segments::Preferences::DEFAULT_SERVER
+        );
         assert_eq!(prefs.for_category(Category::Sponsor), Policy::default());
     }
 

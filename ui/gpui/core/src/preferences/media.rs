@@ -1006,8 +1006,7 @@ mod tests {
         restored.normalize();
         assert_eq!(restored.audio_delay_ms, -175);
 
-        let mut out_of_range: MediaPrefs =
-            serde_json::from_str(r#"{"audio_delay_ms": 9999}"#).unwrap();
+        let mut out_of_range: MediaPrefs = serde_json::from_str(r#"{"audio_delay_ms": 9999}"#).unwrap();
         out_of_range.normalize();
         assert_eq!(out_of_range.audio_delay_ms, AUDIO_DELAY_MAX_MS);
 

@@ -206,7 +206,13 @@ impl SettingsView {
                     cx,
                 );
                 rows.interaction_details(
-                    || [self.volume_limit_row(cx), self.balance_row(cx), self.audio_delay_row(palette, cx)],
+                    || {
+                        [
+                            self.volume_limit_row(cx),
+                            self.balance_row(cx),
+                            self.audio_delay_row(palette, cx),
+                        ]
+                    },
                     cx,
                 );
                 return;
@@ -273,7 +279,11 @@ impl SettingsView {
                     "",
                     ui::notice(palette, "无法读取播放器偏好", Some(&error)).into_any_element(),
                 )],
-                vec![self.volume_limit_row(cx), self.balance_row(cx), self.audio_delay_row(palette, cx)],
+                vec![
+                    self.volume_limit_row(cx),
+                    self.balance_row(cx),
+                    self.audio_delay_row(palette, cx),
+                ],
             ],
         };
         let group = |title, rows: Vec<Row>| {

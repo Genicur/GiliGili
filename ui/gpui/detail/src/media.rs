@@ -293,9 +293,7 @@ impl DetailView {
                     .send(Command::Video(VideoCommand::SetHdrOutput(prefs.hdr)));
             }
             if previous_audio_delay != prefs.audio_delay_ms {
-                active
-                    .player
-                    .send(Command::SetAudioDelay(prefs.audio_delay_ms));
+                active.player.send(Command::SetAudioDelay(prefs.audio_delay_ms));
             }
         }
         cx.notify();

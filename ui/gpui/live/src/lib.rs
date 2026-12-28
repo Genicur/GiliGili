@@ -364,9 +364,7 @@ impl LiveView {
                     .send(Command::Video(VideoCommand::SetHdrOutput(prefs.hdr)));
             }
             if self.prefs.audio_delay_ms != prefs.audio_delay_ms {
-                active
-                    .player
-                    .send(Command::SetAudioDelay(prefs.audio_delay_ms));
+                active.player.send(Command::SetAudioDelay(prefs.audio_delay_ms));
             }
         }
         self.prefs.enhancement = prefs.enhancement;

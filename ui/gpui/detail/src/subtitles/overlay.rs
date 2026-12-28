@@ -41,8 +41,7 @@ impl SubtitleOverlay {
 
     fn sync_from(
         &mut self,
-        text: Option<&str>,
-        secondary_text: Option<&str>,
+        (text, secondary_text): (Option<&str>, Option<&str>),
         style: SubtitleOptions,
         fullscreen: bool,
         draggable: bool,
@@ -170,7 +169,7 @@ impl Render for SubtitleOverlay {
 
 impl DetailView {
     fn sync_subtitle_overlay_inner(&self, window: &Window, notify: bool, cx: &mut Context<Self>) {
-        let (text, secondary_text) = if self.subtitles.active.is_some() && !self.media.audio_only {
+        let cues = if self.subtitles.active.is_some() && !self.media.audio_only {
             self.playback
                 .active()
                 .and_then(|active| self.subtitles.status(&active.status))
@@ -189,7 +188,7 @@ impl DetailView {
         let fullscreen = self.is_player_fullscreen(window);
         let draggable = style.draggable && !self.controls_locked(window);
         self.subtitle_overlay.update(cx, |overlay, cx| {
-            overlay.sync_from(text, secondary_text, style, fullscreen, draggable, notify, cx);
+            overlay.sync_from(cues, style, fullscreen, draggable, notify, cx);
         });
     }
 
@@ -262,8 +261,7 @@ mod tests {
         let (overlay, cx) = app.add_window_view(|_, cx| {
             let mut overlay = SubtitleOverlay::default();
             overlay.sync_from(
-                Some("字幕"),
-                Some("Subtitle"),
+                (Some("字幕"), Some("Subtitle")),
                 SubtitleOptions::default(),
                 false,
                 true,
@@ -323,7 +321,7 @@ mod tests {
             draggable: true,
             ..SubtitleOptions::default()
         };
-        for (primary, secondary) in [
+        for cues in [
             (Some("第一句"), None),
             (Some("第一句"), None),
             (Some("第一句"), Some("Line 1")),
@@ -332,7 +330,7 @@ mod tests {
         ] {
             cx.update(|_, cx| {
                 overlay.update(cx, |overlay, cx| {
-                    overlay.sync_from(primary, secondary, style, false, true, true, cx);
+                    overlay.sync_from(cues, style, false, true, true, cx);
                 });
             });
             cx.run_until_parked();
@@ -347,7 +345,7 @@ mod tests {
 
         cx.update(|_, cx| {
             overlay.update(cx, |overlay, cx| {
-                overlay.sync_from(Some("拖拽测试"), Some("Drag test"), style, true, true, true, cx);
+                overlay.sync_from((Some("拖拽测试"), Some("Drag test")), style, true, true, true, cx);
                 overlay.begin_drag(px(200.));
                 assert!(overlay.dragging());
                 assert!(overlay.drag_to(px(180.), cx));
@@ -378,8 +376,7 @@ mod tests {
                 overlay.begin_drag(px(100.));
                 assert!(overlay.dragging());
                 assert!(overlay.sync_from(
-                    Some("拖拽测试"),
-                    Some("Drag test"),
+                    (Some("拖拽测试"), Some("Drag test")),
                     style,
                     true,
                     false,

@@ -194,7 +194,12 @@ fn subtitle_delay_updates_paused_text_and_resets_with_the_track() {
     expect(1, Some("Second"));
     player.send(Command::SetSubtitleDelay(zero.step(Direction::Forward)));
     expect(1, None);
-    player.send(Command::SetSubtitle { file: Some(file), secondary: None, delay: zero, revision: 2 });
+    player.send(Command::SetSubtitle {
+        file: Some(file),
+        secondary: None,
+        delay: zero,
+        revision: 2,
+    });
     expect(2, Some("First"));
     drop(player);
     backend.wait_for_stopped_players();

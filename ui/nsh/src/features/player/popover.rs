@@ -158,7 +158,13 @@ impl Player {
     pub(super) fn option_rows(self, menu: Menu) -> usize {
         match menu {
             Menu::Sound if self.shell.tv => 2,
-            Menu::AudioDelay => if self.shell.tv { 3 } else { 4 },
+            Menu::AudioDelay => {
+                if self.shell.tv {
+                    3
+                } else {
+                    4
+                }
+            }
             Menu::Sound => 1 + usize::from(self.light_available()),
             Menu::Comments(None) if !self.shell.tv => {
                 9 + usize::from(!self.danmaku.get_untracked().enabled())
