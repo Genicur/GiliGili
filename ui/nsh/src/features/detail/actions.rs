@@ -1693,6 +1693,7 @@ impl Panel {
         old: FollowStatus,
         updated: engagement::Subscription,
     ) {
+        self.owner_read.cancel();
         self.apply_subscription(d, old, updated);
     }
 

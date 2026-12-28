@@ -1262,6 +1262,14 @@ mod tests {
             let (_dir, mut ui) = open_watch_later(false, width)?;
             assert!(ui.screen().id("id:watch-later-remove-0").is_err());
             ui.wait_for("id:watch-later-toggle-0")?;
+            ui.wait_until(
+                "watch-later-toggle-0 enabled",
+                std::time::Duration::from_secs(2),
+                |s| {
+                    s.accessibility_state("id:watch-later-toggle-0")
+                        .is_ok_and(|state| !state.disabled)
+                },
+            )?;
             ui.press("id:watch-later-toggle-0")?;
             ui.wait_for("id:account-prompt")?;
             ui.press("id:account-prompt")?;

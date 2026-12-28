@@ -31,6 +31,7 @@ impl VideoCard {
             .role(AccessibilityRole::Button)
             .label(label)
             .tooltip(crate::controls::icon_hint(label))
+            .disabled(busy)
             .accessibility_state(move || AccessibilityState {
                 disabled: busy(),
                 ..selection(saved())
