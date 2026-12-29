@@ -194,6 +194,16 @@ fn LiveHarness() -> impl IntoElement {
                 );
                 b.focus.set(Focus::Author(0));
             }
+            Some("uncached") => {
+                let mut page = live_page(101..=112, None);
+                page.items[0].cover =
+                    Some("https://i0.hdslb.com/bfs/archive/pager-grid.jpg".into());
+                b.display(page.into(), Load::Open);
+                let mut following = gallery(1..=9);
+                following.rooms[0].cover =
+                    Some("https://i0.hdslb.com/bfs/archive/pager-rail.jpg".into());
+                b.live_following.apply(following, true);
+            }
             Some("gallery_more") => b.live_following.apply(gallery(8..=12), false),
             Some("gallery_empty") => b.live_following.apply(gallery(9..=9), true),
             Some("next_room") => b.change_room(NonZeroU64::new(2).unwrap(), true),
@@ -326,12 +336,22 @@ fn start_harness(
     height: f32,
     sw: u16,
 ) -> Result<(tempfile::TempDir, Headless), String> {
+    start_observed(tv, width, height, sw, |_, _| {})
+}
+
+fn start_observed(
+    tv: bool,
+    width: f32,
+    height: f32,
+    sw: u16,
+    observe: impl FnMut(&str, &nsh_core::MountBatch) + Send + 'static,
+) -> Result<(tempfile::TempDir, Headless), String> {
     let private = tempfile::tempdir().map_err(|e| e.to_string())?;
     let dir = private.path();
     let root = windowed_root::<LiveHarness>()
         .app_id("io.github.giligili.live.test")
         .capabilities_json(
-            r#"{"host":["giligili.environment","giligili.getEnvironment","giligili.key","giligili.keyUp","giligili.codecs","test.live"]}"#,
+            r#"{"host":["giligili.environment","giligili.getEnvironment","giligili.key","giligili.keyUp","giligili.codecs","test.live"],"network":{"hosts":["i0.hdslb.com"]}}"#,
         );
     let mut cfg = EngineConfig::new(root);
     cfg.environment.os = Os::Android;
@@ -354,6 +374,7 @@ fn start_harness(
     cfg.host
         .handle("giligili.codecs", |call| call.resolve(json!(["video/avc"])));
     let mut ui = Headless::start(cfg).map_err(|e| e.to_string())?;
+    ui.observe(observe);
     ui.first_render()?;
     Ok((private, ui))
 }
@@ -869,28 +890,103 @@ fn phone_index_film_reopens_without_a_secondary_index_tab() -> Result<(), String
 }
 
 #[test]
+fn phone_home_keeps_pending_covers_visible_when_the_drag_settles() -> Result<(), String> {
+    use std::sync::{Arc, Mutex};
+    let (_root, mut ui) = start_harness(false, 390., 844., 412)?;
+    ui.wait_for("id:video-card-0")?;
+    ui.send_host_event("test.live", json!("uncached"))?;
+    for reduced in [false, true] {
+        ui.set_environment("motion", |env| env.reduce_motion = reduced)?;
+        ui.press("id:home-tab-0")?;
+        let images = Arc::new(Mutex::new(Vec::new()));
+        let drops = Arc::new(Mutex::new(std::collections::HashMap::new()));
+        let removed = drops.clone();
+        let log = images.clone();
+        let mut batch_index = 0;
+        ui.observe(move |_, batch| {
+            batch_index += 1;
+            for item in &batch.items {
+                match item {
+                    nsh_core::MountItem::Delete { id } => {
+                        removed.lock().unwrap().insert(*id, batch_index);
+                    }
+                    nsh_core::MountItem::Image {
+                        id,
+                        source: Some(src),
+                        options,
+                        ..
+                    } if src.uri.contains("pager-") => {
+                        log.lock().unwrap().push((
+                            src.uri.to_string(),
+                            *id,
+                            options.fade_ms,
+                            batch_index,
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+        });
+        ui.drag_and_hold(
+            "id:videos",
+            point(px(130.), px(1.)),
+            nsh_testing::DragOptions::default(),
+        )?;
+        ui.wait_for("id:home-preview")?;
+        let preview = images.lock().unwrap().clone();
+        ui.drop_held()?;
+        assert!(
+            ui.screen()
+                .accessibility_state("id:home-tab-live")?
+                .selected
+        );
+        assert_eq!(ui.screen().count("id:home-preview")?, 0);
+        let log = images.lock().unwrap();
+        for name in ["pager-grid", "pager-rail"] {
+            let before = preview
+                .iter()
+                .find(|(src, ..)| src.contains(name))
+                .ok_or("preview image")?;
+            let after = log
+                .iter()
+                .rev()
+                .find(|(src, ..)| src.contains(name))
+                .ok_or("active image")?;
+            assert_eq!(before.0, after.0);
+            if before.1 != after.1 {
+                assert!(drops.lock().unwrap()[&before.1] > after.3);
+            }
+            assert_eq!(before.2, after.2);
+            assert_eq!(before.2.is_some_and(|ms| ms > 0.), !reduced);
+        }
+    }
+    ui.fail_images("*pager-*")?;
+    assert!(ui.shows("查看详情") && ui.shows("关注直播间 101"));
+    Ok(())
+}
+
+#[test]
 fn phone_home_drag_shows_only_the_neighbor_until_release() -> Result<(), String> {
     use nsh_testing::DragOptions;
-    let (_root, mut ui) = start_harness(false, 390., 844., 412)?;
-    ui.wait_for("text:关注直播间 101")?;
     let preview = "id:home-preview";
     let graph = std::sync::Arc::new(std::sync::Mutex::new(
         nsh_core::animation::Animator::default(),
     ));
     let observer = graph.clone();
-    ui.observe(move |_, batch| {
+    let (_root, mut ui) = start_observed(false, 390., 844., 412, move |_, batch| {
         if let Ok(mut animator) = observer.lock() {
             for item in &batch.items {
                 animator.apply(item);
             }
         }
-    });
+    })?;
+    ui.wait_for("text:关注直播间 101")?;
     ui.press("id:home-tab-0")?;
     let drag = |ui: &mut nsh_testing::Headless, x| {
         ui.drag_and_hold("id:videos", point(px(x), px(2.)), DragOptions::default())
     };
     assert_eq!(ui.screen().count(preview)?, 0);
-    drag(&mut ui, -65.)?;
+    drag(&mut ui, -26.)?;
     assert_eq!(ui.screen().count(preview)?, 1);
     assert!(ui.screen().id("id:popular-entry-1").is_ok());
     let adjacent = ui.screen().id(preview)?;
@@ -919,12 +1015,12 @@ fn phone_home_drag_shows_only_the_neighbor_until_release() -> Result<(), String>
     assert_eq!(ui.screen().count(preview)?, 0);
 
     for (from, to, dx) in [
-        ("0", "1", -170.),
+        ("0", "1", -36.),
         ("1", "5", -170.),
         ("5", "6", -170.),
         ("6", "5", 170.),
         ("5", "1", 170.),
-        ("1", "0", 170.),
+        ("1", "0", 36.),
         ("0", "live", 170.),
     ] {
         drag(&mut ui, dx)?;
@@ -976,6 +1072,10 @@ fn phone_home_drag_shows_only_the_neighbor_until_release() -> Result<(), String>
             .accessibility_state("id:home-tab-live")?
             .selected
     );
+    drag(&mut ui, -36.)?;
+    ui.drop_held()?;
+    assert!(ui.screen().accessibility_state("id:home-tab-0")?.selected);
+    assert_eq!(ui.screen().count(preview)?, 0);
     Ok(())
 }
 

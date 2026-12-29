@@ -305,14 +305,16 @@ impl Featured {
                     .all(|item| geo.get().metrics.fits_title(&item.title))
             }
         });
-        let reveal = self.reveal[slot(kind)];
-        let visible_cols = ((ctx.get_untracked().content_width()
-            / (geo.get_untracked().width + geo.get_untracked().spacing).max(1.))
-        .ceil() as usize
-            + 1)
-        .clamp(2, 8);
-        reveal.reset_viewport();
-        reveal.begin_row(0, items.len(), visible_cols);
+        let reveal = (!b.in_home_pager()).then_some(self.reveal[slot(kind)]);
+        if let Some(reveal) = reveal {
+            let visible_cols = ((ctx.get_untracked().content_width()
+                / (geo.get_untracked().width + geo.get_untracked().spacing).max(1.))
+            .ceil() as usize
+                + 1)
+            .clamp(2, 8);
+            reveal.reset_viewport();
+            reveal.begin_row(0, items.len(), visible_cols);
+        }
         let cards: Vec<View> = items
             .iter()
             .enumerate()
@@ -320,9 +322,11 @@ impl Featured {
                 let id = item.id;
                 let entry = Entry::Season(id);
                 let focused = move || focusable && b.focused(Focus::Anime(entry));
-                let cover_url = catalog::cover_url(item.cover.as_deref(), 480, true);
-                let identity = format!("anime-{id}|{}", cover_url.as_deref().unwrap_or(""));
-                let reveal_slot = reveal.slot(0, i, identity, cover_url.is_some());
+                let reveal_slot = reveal.map(|reveal| {
+                    let cover_url = catalog::cover_url(item.cover.as_deref(), 480, true);
+                    let identity = format!("anime-{id}|{}", cover_url.as_deref().unwrap_or(""));
+                    reveal.slot(0, i, identity, cover_url.is_some())
+                });
                 let items = items.clone();
                 let cover = VideoCover::new(ctx, move || {
                     let item = &items[i];
@@ -351,7 +355,7 @@ impl Featured {
                     },
                     || {},
                     || {},
-                    Some(reveal_slot),
+                    reveal_slot,
                     None,
                 )
                 .test_id(&format!("{card_prefix}-{i}"))
@@ -360,7 +364,9 @@ impl Featured {
                 .flex_none()
             })
             .collect();
-        reveal.flush();
+        if let Some(reveal) = reveal {
+            reveal.flush();
+        }
         scroll()
             .horizontal()
             .scrollbar(false)
@@ -368,13 +374,17 @@ impl Featured {
             .w_full()
             .h(move || px(geo.get().estimated))
             .on_scroll(move |e: &ScrollEvent| {
-                if e.offset.x.0 > 1. {
+                if e.offset.x.0 > 1.
+                    && let Some(reveal) = reveal
+                {
                     reveal.on_scroll();
                 }
             })
             .on_scroll_drag_start(move |_: &Point<Points>| {
                 b.shell.note_touch_input();
-                reveal.on_scroll();
+                if let Some(reveal) = reveal {
+                    reveal.on_scroll();
+                }
             })
             .child(
                 view()

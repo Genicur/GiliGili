@@ -24,7 +24,7 @@ enum PhoneContentKind {
     Directory,
     Posts,
     LiveDetail,
-    Home(usize),
+    Home,
     Feed,
 }
 
@@ -52,10 +52,8 @@ impl Browser {
                 PhoneContentKind::SpaceAccount(uid, section)
             } else if route.with(discovery::subpage) {
                 PhoneContentKind::LiveDetail
-            } else if !in_subpage.get()
-                && let Some(index) = route.with(home_index)
-            {
-                PhoneContentKind::Home(index)
+            } else if !in_subpage.get() && route.with(home_index).is_some() {
+                PhoneContentKind::Home
             } else if route.with(social::directory) {
                 PhoneContentKind::Directory
             } else if route.with(social::posts) {
@@ -247,8 +245,8 @@ impl Browser {
 
     fn phone_content(self, kind: PhoneContentKind, pager: Stored<Option<Pager>>) -> View {
         let content = match kind {
-            PhoneContentKind::Home(index) => {
-                let page = Pager::new(index);
+            PhoneContentKind::Home => {
+                let page = Pager::new(self);
                 pager.replace(Some(page));
                 cleanup(move || {
                     pager.replace(None);
@@ -484,7 +482,7 @@ impl Tab {
 
 #[derive(Clone, Copy)]
 pub(super) struct Pager {
-    index: usize,
+    index: Memo<Option<usize>>,
     width: Stored<f32>,
     x: AnimatedValue,
     neighbor: Signal<Option<usize>>,
@@ -492,9 +490,9 @@ pub(super) struct Pager {
 }
 
 impl Pager {
-    fn new(index: usize) -> Self {
+    fn new(b: Browser) -> Self {
         Self {
-            index,
+            index: computed(move || b.route.with(home_index)),
             width: stored(0.),
             x: animated_value(0.),
             neighbor: signal(None),
@@ -508,6 +506,10 @@ impl Pager {
         self.x.set(0.);
     }
 
+    fn adjacent(self, direction: Swipe) -> Option<usize> {
+        direction.adjacent(self.index.get_untracked()?, PHONE_TABS.len())
+    }
+
     fn preview(self, dx: f32) {
         if dx != 0. {
             let direction = if dx < 0. {
@@ -515,13 +517,12 @@ impl Pager {
             } else {
                 Swipe::Previous
             };
-            self.neighbor
-                .set(direction.adjacent(self.index, PHONE_TABS.len()));
+            self.neighbor.set(self.adjacent(direction));
         }
     }
 
     pub(super) fn select(self, b: Browser, target: usize) {
-        if target == self.index {
+        if Some(target) == self.index.get_untracked() {
             self.reset();
             b.home(PHONE_TABS[target]);
         } else {
@@ -535,43 +536,48 @@ impl Pager {
             self.reset();
             return;
         }
-        if width <= 0. || untracked(reduce_motion) {
+        let Some(current) = self.index.get_untracked() else {
             self.reset();
-            if let Some(next) = target {
-                b.home(PHONE_TABS[next]);
-            }
             return;
-        }
-        let end = match target {
-            Some(next) => {
-                self.neighbor.set(target);
-                if next > self.index { -width } else { width }
-            }
-            None => 0.,
         };
-        let done = self.x.timing(
-            end,
-            if target.is_some() { 180. } else { 140. },
-            Easing::EaseOut,
-        );
+        let done = (width > 0. && !untracked(reduce_motion)).then(|| {
+            let end = match target {
+                Some(next) => {
+                    self.neighbor.set(target);
+                    if next > current { -width } else { width }
+                }
+                None => 0.,
+            };
+            self.x.timing(
+                end,
+                if target.is_some() { 150. } else { 110. },
+                Easing::EaseOut,
+            )
+        });
         self.settle.start(async move {
-            if done.await {
-                self.x.set(0.);
-                self.neighbor.set(None);
-                if let Some(next) = target
-                    && !b.covered()
-                {
-                    b.home(PHONE_TABS[next]);
+            if let Some(done) = done
+                && !done.await
+            {
+                return;
+            }
+            self.x.set(0.);
+            if let Some(next) = target
+                && self.index.get_untracked() == Some(current)
+                && !b.covered()
+            {
+                b.home(PHONE_TABS[next]);
+                if self.neighbor.get_untracked() == target {
+                    next_frame().await;
                 }
             }
+            self.neighbor.set(None);
         });
     }
 
     fn view(self, b: Browser) -> View {
-        let tab = PHONE_TABS[self.index];
         let width = animated_value(1.);
         let start = stored(None);
-        let dragging = stored(false);
+        let drag_offset = stored(None);
         let direction = animated_value(0.);
         let distance = direction.mul(&width);
         let offset = self
@@ -581,10 +587,10 @@ impl Pager {
             .interpolate(&[0., 1.], &[0., 1.])
             .mul(&distance);
         effect(move || {
-            direction.set(match self.neighbor.get() {
-                Some(next) if next > self.index => -1.,
-                Some(_) => 1.,
-                None => 0.,
+            direction.set(match (self.index.get(), self.neighbor.get()) {
+                (Some(current), Some(next)) if next > current => -1.,
+                (Some(current), Some(next)) if next < current => 1.,
+                _ => 0.,
             });
         });
         view()
@@ -608,37 +614,32 @@ impl Pager {
                 }
                 let point = &event.points[0];
                 if event.phase == TouchPhase::Start {
-                    dragging.replace(false);
+                    drag_offset.replace(None);
                     start.replace(
                         (point.pointer_type == PointerType::Touch && !b.covered())
                             .then_some(point.page.x.0),
                     );
                 } else if event.phase == TouchPhase::Move
-                    && dragging.get()
-                    && let Some(x) = start.get()
+                    && let (Some(x), Some(offset)) = (start.get(), drag_offset.get())
                 {
-                    self.preview(point.page.x.0 - x);
+                    self.preview(point.page.x.0 - x + offset);
                 }
             })
             .on_pan_start(move |event: &PanEvent| {
                 self.settle.cancel();
-                dragging.replace(true);
-                if let Some(x) = start.get() {
+                if start.get().is_some() {
                     let dx = event.value_x.unwrap_or(event.translation.x.0);
-                    start.replace(Some(x + event.translation.x.0 - dx));
+                    drag_offset.replace(Some(dx - event.translation.x.0));
                     self.preview(dx);
                 }
             })
             .on_pan_end(move |event: &PanEvent| {
-                dragging.replace(false);
                 let mut release = *event;
-                if let Some(x) = event.value_x {
-                    release.translation.x = px(x);
-                }
+                release.translation.x += px(drag_offset.replace(None).unwrap_or(0.));
                 let target = start
                     .replace(None)
-                    .and_then(|_| Swipe::from_drag(&release, self.width.get() * 0.3))
-                    .and_then(|swipe| swipe.adjacent(self.index, PHONE_TABS.len()));
+                    .and_then(|_| Swipe::from_pan(&release))
+                    .and_then(|swipe| self.adjacent(swipe));
                 if target.is_some() {
                     b.shell.note_touch_input();
                 }
@@ -651,7 +652,13 @@ impl Pager {
                     .min_h_0()
                     .overflow_hidden()
                     .bind_translate_x(&offset)
-                    .child(b.grid_with_header(false, false, tab.header())),
+                    .child(dynamic(move || {
+                        let tab = PHONE_TABS[self.index.get()?];
+                        Some(
+                            b.grid_with_header(false, false, tab.header())
+                                .key(tab.label()),
+                        )
+                    })),
             )
             .child(dynamic(move || {
                 let next = self.neighbor.get()?;
@@ -660,6 +667,7 @@ impl Pager {
                         .absolute()
                         .inset_0()
                         .test_id("home-preview")
+                        .bg(tokens::BG)
                         .overflow_hidden()
                         .pointer_events(PointerEvents::None)
                         .accessibility_elements_hidden(true)
@@ -671,6 +679,13 @@ impl Pager {
 }
 
 impl Browser {
+    pub(super) fn in_home_pager(self) -> bool {
+        self.shell.family == UiFamily::Phone
+            && self
+                .route
+                .with_untracked(|r| !phone_subpage(r) && home_index(r).is_some())
+    }
+
     fn home_preview(self, tab: Tab) -> View {
         use ui_model::grid::GridKind;
         let (route, items, discovery, saved) = self.tabs.with(|tabs| {

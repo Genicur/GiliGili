@@ -883,10 +883,15 @@ fn notice(b: Browser, source: Option<Source>) -> View {
         if status == Some(Status::Pending) || status.is_none() && b.load.with(FeedLoad::is_loading)
         {
             let geo = b.geometry.get();
-            return view().flex_row().gap(px(geo.spacing)).children(
-                (0..geo.columns)
-                    .map(|_| view().w(px(geo.width)).child(geo.metrics.skeleton(false))),
-            );
+            let paged = b.in_home_pager();
+            return view()
+                .flex_row()
+                .gap(px(geo.spacing))
+                .children((0..geo.columns).map(|_| {
+                    view()
+                        .w(px(geo.width))
+                        .child(geo.metrics.skeleton(false, paged))
+                }));
         }
         if status.is_none() && b.rows.with(|r| r.discovery.is_none()) {
             let error = b.load.with(|l| l.error().map(str::to_owned));

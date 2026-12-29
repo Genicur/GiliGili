@@ -3641,6 +3641,7 @@ impl Browser {
         let focused = move || self.focused(Focus::Card(0));
         let geo = self.geometry;
         let phone_live = header == GridHeader::Live && self.shell.family == UiFamily::Phone;
+        let paged = self.in_home_pager();
         let live_lines = computed(move || {
             if phone_live {
                 discovery::lines(self)
@@ -3805,7 +3806,7 @@ impl Browser {
                             return None;
                         }
                         featured_placeholder(geo.get(), ctx.get())
-                            .map(|metrics| view().flex_row().child(metrics.skeleton(false)))
+                            .map(|metrics| view().flex_row().child(metrics.skeleton(false, paged)))
                     })
                 }),
             )
@@ -3837,12 +3838,9 @@ impl Browser {
                 let metrics = geo.get().metrics;
                 layout()
                     .skeleton(policy.content_height(), move || {
-                        metrics.skeleton(policy.is_tablet())
+                        metrics.skeleton(policy.is_tablet(), paged)
                     })
-                    .when(
-                        preview_offset.is_none(),
-                        crate::kit::transition::skeleton_pulse(ctx),
-                    )
+                    .when(!paged, crate::kit::transition::skeleton_pulse(ctx))
             })
         });
         if let Some(offset) = preview_offset {

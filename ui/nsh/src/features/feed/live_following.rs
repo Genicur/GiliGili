@@ -294,29 +294,30 @@ impl Following {
             })
         };
         let cover = VideoCover::new(ctx, move || video.get());
-        let reveal_slot = self.reveal.dynamic_slot();
-        effect(move || {
-            let idx = at.index();
-            let info = self.rooms.with(|items| {
-                items.get(idx).map(|(id, video)| {
-                    let identity = format!("live-{id}|{}", video.cover.as_deref().unwrap_or(""));
-                    (identity, video.cover.is_some())
-                })
+        let reveal_slot = (!b.in_home_pager()).then(|| {
+            let reveal_slot = self.reveal.dynamic_slot();
+            effect(move || {
+                let idx = at.index();
+                let info = self.rooms.with(|items| {
+                    items.get(idx).map(|(id, video)| {
+                        let identity =
+                            format!("live-{id}|{}", video.cover.as_deref().unwrap_or(""));
+                        (identity, video.cover.is_some())
+                    })
+                });
+                if let Some((identity, has_cover)) = info {
+                    reveal_slot.rebind(0, idx, identity, has_cover);
+                    self.reveal.flush();
+                }
             });
-            if let Some((identity, has_cover)) = info {
-                reveal_slot.rebind(0, idx, identity, has_cover);
-                self.reveal.flush();
-            }
+            reveal_slot
         });
         let hold = live_preview::Hold::new(b, move || {
             self.rooms
                 .with(|rooms| rooms.get(at.index()).map(|(id, _)| *id))
         });
         let compact = move || ctx.get().is_phone() && ctx.get().content_height() < 480.;
-        let art = cover
-            .thumbnail_revealed(Some(reveal_slot))
-            .w_full()
-            .flex_none();
+        let art = cover.thumbnail_revealed(reveal_slot).w_full().flex_none();
         let art = match hold {
             Some(hold) => hold.cover(art),
             None => art,
@@ -344,7 +345,10 @@ impl Following {
                 .child(
                     view()
                         .style_when(compact, |v| v.flex_1().min_w_0())
-                        .bind_opacity(&reveal_slot.text)
+                        .map(|v| match reveal_slot {
+                            Some(slot) => v.bind_opacity(&slot.text),
+                            None => v,
+                        })
                         .child(
                             label(
                                 move || {

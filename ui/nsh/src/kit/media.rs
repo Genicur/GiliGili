@@ -520,7 +520,7 @@ impl TileMetrics {
         }
     }
 
-    pub(crate) fn skeleton(self, large: bool) -> View {
+    pub(crate) fn skeleton(self, large: bool, steady_cover: bool) -> View {
         let bar = |width: f32, height: f32| {
             view()
                 .w(relative(width))
@@ -538,7 +538,13 @@ impl TileMetrics {
                     .aspect_ratio(Self::aspect_ratio(self.portrait))
                     .w_full()
                     .flex_none()
-                    .bg(tokens::hairline),
+                    .bg(move || {
+                        if steady_cover {
+                            tokens::RAISED.rgba()
+                        } else {
+                            tokens::hairline()
+                        }
+                    }),
             )
             .child(
                 view()

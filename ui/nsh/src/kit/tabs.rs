@@ -20,7 +20,7 @@ pub(crate) enum Swipe {
 }
 
 impl Swipe {
-    fn from_pan(event: &PanEvent) -> Option<Self> {
+    pub(crate) fn from_pan(event: &PanEvent) -> Option<Self> {
         Self::from_drag(event, SWIPE_DISTANCE_DP)
     }
 
