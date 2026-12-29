@@ -305,13 +305,6 @@ catalog! {
         track(r#"<path d="M19 4.5 20.1 6.56l2.34.37-1.72 1.7.38 2.32L19 9.88l-2.1 1.07.38-2.32-1.72-1.7 2.34-.37Z" fill="currentColor" stroke="none"/>"#, [19., 8.], Out,
             &[at(0), at(35), at(59).shift(0., -1.7).scale(1.09, 1.09), at(85).scale(0.97, 0.97), at(100)]),
     ];
-    FOLLOW, 280, [] => [
-        track(r#"<circle cx="9" cy="7.75" r="4.25"/>"#, [12., 12.], Out,
-            &[at(0), at(32).shift(0., -1.), at(60).shift(0., 0.3), at(100)]),
-        fixed(r#"<path d="M2 20q0-5.5 7-5.5t7 5.5"/>"#),
-        track(r#"<path d="M18.7 7.6v6.8M15.3 11h6.8"/>"#, [18.7, 11.], Smooth,
-            &[at(0), at(36).turn(31.).scale(0.68, 0.68), at(74).turn(94.).scale(1.12, 1.12), at(100).turn(90.)]),
-    ];
     COMMENTS, 350, ["iconoir/chat-bubble.svg", "iconoir/chat-bubble-empty.svg"] => [
         track(r#"<path d="M21.5 11.55a9.5 9.2 0 0 1-9.5 9.2 10 10 0 0 1-4.5-1.08L3 21l.95-4.6A9.5 9.2 0 1 1 21.5 11.55Z"/>"#, [3., 21.], Out,
             &[at(0), at(25).scale(1.03, 1.03), at(60), at(100)]),

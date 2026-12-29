@@ -1,4 +1,7 @@
+mod follow;
 pub mod levels;
+
+pub use follow::{FOLLOW_LABEL, follow_label};
 
 use app_core::space::{UserLevel, content::ContentKind};
 

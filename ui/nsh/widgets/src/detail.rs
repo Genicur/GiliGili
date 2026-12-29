@@ -70,6 +70,7 @@ pub fn warning(warning: Option<String>) -> Option<View> {
 }
 
 pub fn sidebar_follow(following: bool, press: impl Fn() + 'static) -> View {
+    let label = crate::follow::follow_label(following);
     view()
         .test_id("detail-follow")
         .w(px(66.))
@@ -83,13 +84,13 @@ pub fn sidebar_follow(following: bool, press: impl Fn() + 'static) -> View {
         .items_center()
         .justify_center()
         .role(AccessibilityRole::Button)
-        .label(if following { "已关注" } else { "关注" })
+        .label(label)
         .accessibility_state(move || selection(following))
         .hover(move |s| s.bg(tokens::HOVER.rgba()))
         .active(|s| s.opacity(0.76))
         .on_press(press)
         .child(
-            text(if following { "已关注" } else { "关注" })
+            text(label)
                 .text_size(px(14.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(if following {
@@ -262,7 +263,7 @@ pub enum Action {
 impl Action {
     pub fn info(self) -> (&'static str, &'static str, &'static str) {
         match self {
-            Self::Follow => ("detail-follow", "关注", glyph::FOLLOW.svg(false)),
+            Self::Follow => ("detail-follow", "关注", PLUS),
             Self::Like => ("detail-like", "点赞", THUMB),
             Self::Coin => ("detail-coin", "投币", COINS),
             Self::Favorite => ("detail-favorite", "收藏", STAR),

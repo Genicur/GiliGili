@@ -543,8 +543,7 @@ impl DetailView {
             let label = match status {
                 Read::Loading { .. } => "查询中",
                 Read::Failed(_) => "重试",
-                Read::Ready(true) => "已关注",
-                _ => "关注",
+                _ => ui_core::space::follow_label(following),
             };
             let button = ui::player::follow_chip("follow-owner", label, following, palette)
                 .disabled(self.owner_follow_pending())

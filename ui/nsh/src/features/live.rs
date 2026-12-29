@@ -4360,7 +4360,7 @@ mod tests {
         ui.wait_for("id:live-follow")?;
         ui.press("id:live-follow")?;
         ui.wait_for("text:无法更改关注状态，请检查主账号")?;
-        assert!(ui.shows("＋ 关注"));
+        assert!(ui.shows("+ 关注"));
         assert!(!ui.shows("处理中"));
         Ok(())
     }

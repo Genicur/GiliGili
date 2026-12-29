@@ -961,10 +961,8 @@ impl Details {
                             }
                             _ => season_name.into(),
                         }
-                    } else if active() {
-                        "已关注".to_owned()
                     } else {
-                        "关注".to_owned()
+                        ui_model::space::follow_label(active()).to_owned()
                     }
                 })
                 .text_size(px(scale.meta))

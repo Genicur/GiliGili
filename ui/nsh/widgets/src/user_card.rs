@@ -190,10 +190,8 @@ impl UserCard {
             move || {
                 if busy() {
                     "处理中"
-                } else if following() {
-                    "已关注"
                 } else {
-                    "＋ 关注"
+                    crate::follow::follow_label(following())
                 }
             },
             ButtonVariant::Ghost,

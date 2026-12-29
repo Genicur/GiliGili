@@ -1346,10 +1346,8 @@ impl Follows {
         let caption = move || {
             if busy() {
                 "处理中"
-            } else if following() {
-                "已关注"
             } else {
-                "＋ 关注"
+                ui_model::space::follow_label(following())
             }
         };
         let press = move || {

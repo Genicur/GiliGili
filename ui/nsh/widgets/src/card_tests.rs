@@ -127,7 +127,7 @@ fn video_progress_clamps_and_card_layouts_update() -> Result {
     let cases = [
         ("Video Original", "progress", [0., 60., 2.]),
         ("Poster Original", "poster", [0., 240., 320.]),
-        ("＋ 关注", "avatar", [0., 44., 44.]),
+        ("+ 关注", "avatar", [0., 44., 44.]),
         ("Rail Original", "second", [104., 96., 50.]),
         ("Row Original", "thumb", [0., 96., 54.]),
     ];
@@ -163,7 +163,7 @@ fn video_progress_clamps_and_card_layouts_update() -> Result {
             if *node == progress_id && frame.size.width == px(240.))
     }));
 
-    let follow_id = find("＋ 关注")?;
+    let follow_id = find("+ 关注")?;
     let follow_bounds = frame_of(follow_id)?;
     core.component_event(follow_id, EventKind::Press, &EventPayload::None);
     let follow_batch = core.commit().ok_or("missing follow update")?;

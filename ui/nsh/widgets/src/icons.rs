@@ -80,11 +80,7 @@ pub fn triple_icon() -> &'static str {
 }
 
 pub(crate) fn artwork(source: &str) -> Option<&'static glyph::Glyph> {
-    glyph::lookup(source).or_else(|| {
-        [&glyph::TRIPLE, &glyph::FOLLOW]
-            .into_iter()
-            .find(|g| g.svg(false) == source)
-    })
+    glyph::lookup(source).or_else(|| (triple_icon() == source).then_some(&glyph::TRIPLE))
 }
 
 pub fn icon(

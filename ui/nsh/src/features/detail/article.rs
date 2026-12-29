@@ -1203,7 +1203,7 @@ impl Reader {
                         Relation::Failed => "重试",
                         Relation::Loading => "处理中",
                         Relation::Ready(s) if s.following => "已关注",
-                        _ => "＋ 关注",
+                        _ => ui_model::space::FOLLOW_LABEL,
                     },
                     ButtonVariant::Ghost,
                     || false,

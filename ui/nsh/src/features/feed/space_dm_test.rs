@@ -1358,7 +1358,7 @@ fn creator_banner_actions_use_the_image_for_contrast_and_keep_native_footer_butt
             .child(
                 ui_nsh_widgets::space::follow_button(
                     ctx,
-                    "＋ 关注",
+                    "+ 关注",
                     || false,
                     || false,
                     || true,
@@ -1812,7 +1812,7 @@ fn creator_follow_button_stays_stable_across_space_tab_and_subfilter_switches() 
                 "follow state reset after {cmd} at {width}x{height}"
             );
             assert!(
-                !ui.shows("＋ 关注"),
+                !ui.shows("+ 关注"),
                 "follow button flashed unfollowed after {cmd} at {width}x{height}"
             );
             assert_eq!(
@@ -1825,7 +1825,7 @@ fn creator_follow_button_stays_stable_across_space_tab_and_subfilter_switches() 
         ui.send_host_event("test.cmd", json!("switch-creator"))?;
         ui.wait_for("id:follow-3003")?;
         assert!(
-            ui.shows("＋ 关注") && !ui.shows("已关注"),
+            ui.shows("+ 关注") && !ui.shows("已关注"),
             "switching to another creator should reset follow state at {width}x{height}"
         );
     }

@@ -39,13 +39,13 @@ fn follow_press_updates_anchor() -> Result<(), &'static str> {
     core.mount_root(&Root::of::<Fixture>());
     let batch = core.commit().ok_or("initial render")?;
     assert!(batch.items.iter().any(|item| match item {
-        nsh_core::MountItem::Text { text, .. } if text.text == "＋ 关注" =>
+        nsh_core::MountItem::Text { text, .. } if text.text == "+ 关注" =>
             text.spans.first().is_some_and(
                 |span| span.style.color == crate::tokens::UiPalette::default().ink.to_packed()
             ),
         _ => false,
     }));
-    let id = node(&batch, "＋ 关注").ok_or("follow")?;
+    let id = node(&batch, "+ 关注").ok_or("follow")?;
     let before = core.measure(id).ok_or("follow bounds")?;
     core.component_event(id, EventKind::Press, &EventPayload::None);
     let update = core.commit().ok_or("update")?;
