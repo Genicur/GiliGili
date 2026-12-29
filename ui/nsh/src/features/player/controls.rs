@@ -2,7 +2,8 @@ use super::*;
 use crate::tokens::TypeScale;
 use ui_model::format::PartialSource;
 use ui_nsh_widgets::player::{
-    HudAction, bottom_scrim, hud_action, hud_chip, hud_icon_button, hud_switch, timeline::Rail,
+    HudAction, bottom_scrim, hud_action, hud_chip, hud_icon_button, hud_switch,
+    timeline::{Rail, annotations},
 };
 
 impl Player {
@@ -976,7 +977,7 @@ impl Player {
 
     pub(super) fn progress_bar(self) -> View {
         let inline = move || self.shell.policy().is_tablet() && !self.is_fullscreen();
-        let bar = stored(1.0_f32);
+        let bar = signal(0.0_f32);
         view()
             .w_full()
             .h_full()
@@ -984,17 +985,18 @@ impl Player {
             .justify_end()
             .pointer_events(PointerEvents::BoxOnly)
             .on_layout(move |bounds: &Bounds<Points>| {
-                bar.replace(bounds.size.width.0.max(1.));
+                bar.set(bounds.size.width.0);
             })
             .test_id("player-progress")
-            .on_touch(move |event: &TouchEvent| self.scrub_input(event, Some(bar.get()), 0.))
-            .child(self.heat_strip(3.))
+            .on_touch(move |event: &TouchEvent| {
+                self.scrub_input(event, Some(bar.get_untracked()), 0.)
+            })
             .child(
                 self.progress_track()
-                    .h(px(3.))
-                    .child(self.watched_marks())
-                    .child(self.credit_marks())
-                    .child(self.chapter_ticks())
+                    .child(annotations(
+                        self.watched_strip(bar),
+                        self.timeline_markers(),
+                    ))
                     .child(
                         view()
                             .absolute()

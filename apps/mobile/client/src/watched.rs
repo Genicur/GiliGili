@@ -346,5 +346,21 @@ mod tests {
                 .map(|(_, p)| p),
             Some(point)
         );
+
+        tracker.observe(Phase::Playing, 25., 100., 1., 0, true, false);
+        tracker.observe(Phase::Paused, 25.5, 100., 1., 0, true, false);
+        assert!(tracker.bind(key.clone(), store.watched_coverage(&key).unwrap(), now));
+        let resumed = tracker.take_pending(true, now).unwrap();
+        assert_ne!(resumed.revision, write.revision);
+        assert_eq!(
+            store
+                .merge_watched_coverage(&resumed.key, resumed.revision, &resumed.intervals)
+                .unwrap(),
+            WatchedSave::Saved
+        );
+        assert_eq!(
+            store.watched_coverage(&key).unwrap().intervals.as_slice(),
+            &[range(25., 25.5)]
+        );
     }
 }

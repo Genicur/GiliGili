@@ -1,6 +1,6 @@
 use super::{BUFFERED, INK, TRACK};
 use crate::tokens;
-use nsh_core::{ResizeMode, element::ImageSrc, prelude::*};
+use nsh_core::{ClipInset, ResizeMode, element::ImageSrc, prelude::*};
 use std::fmt::Write;
 
 pub fn fraction(position: f64, duration: f64) -> f32 {
@@ -51,6 +51,34 @@ impl Span {
     }
 }
 
+pub fn annotations(watched: impl IntoElement, markers: impl IntoElement) -> View {
+    view()
+        .absolute()
+        .left_0()
+        .bottom(relative(1.))
+        .mb(px(2.))
+        .w_full()
+        .gap(px(1.))
+        .pointer_events(PointerEvents::None)
+        .child(watched)
+        .child(markers)
+}
+
+pub fn marker_strip(
+    segments: Option<View>,
+    chapters: Option<nsh_core::element::Image>,
+) -> Option<View> {
+    (segments.is_some() || chapters.is_some()).then(|| {
+        view()
+            .test_id("player-marker-strip")
+            .w_full()
+            .h(px(3.))
+            .pointer_events(PointerEvents::None)
+            .child(segments)
+            .child(chapters)
+    })
+}
+
 pub fn chapter_ticks(
     starts: impl IntoIterator<Item = f64>,
     total: f64,
@@ -71,7 +99,7 @@ pub fn chapter_ticks(
         return None;
     }
     let markup = format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="4" viewBox="0 0 1000 4" preserveAspectRatio="none"><path d="{path}" stroke="#081018" stroke-width="3"/></svg>"##
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="4" viewBox="0 0 1000 4" preserveAspectRatio="none"><path d="{path}" stroke="#ffffff" stroke-opacity="0.8" stroke-width="3"/></svg>"##
     );
     Some(
         image(ImageSrc::svg_markup(&markup))
@@ -84,17 +112,56 @@ pub fn chapter_ticks(
     )
 }
 
-pub fn heat_strip(picture: ImageSrc, offset: f32, height: f32) -> impl IntoElement {
-    image(picture)
+pub fn watched_strip(picture: Option<ImageSrc>, height: f32, watched: Memo<Vec<Span>>) -> View {
+    let Some(picture) = picture else {
+        return view()
+            .test_id("player-watched-ranges")
+            .w_full()
+            .h(px(3.))
+            .bg(rgb(INK).opacity(0.08))
+            .pointer_events(PointerEvents::None)
+            .child(each(
+                move || watched.get(),
+                |span| span.left.to_bits(),
+                move |span, _| {
+                    view()
+                        .absolute()
+                        .h_full()
+                        .left(move || relative(span.get().left))
+                        .w(move || relative(span.get().width))
+                        .bg(move || tokens::PLAYER_ACCENT.rgba().opacity(0.18))
+                        .border_t(px(1.))
+                        .border_color(move || tokens::PLAYER_ACCENT.rgba().opacity(0.64))
+                },
+            ));
+    };
+    let wave = move || {
+        image(picture.clone())
+            .absolute()
+            .inset_0()
+            .size_full()
+            .object_fit(ResizeMode::Stretch)
+            .fade_duration(0_f32)
+            .pointer_events(PointerEvents::None)
+    };
+    view()
         .test_id("player-heat-strip")
-        .absolute()
-        .left_0()
-        .bottom(px(offset))
         .h(px(height))
         .w_full()
-        .object_fit(ResizeMode::Stretch)
-        .fade_duration(0_f32)
         .pointer_events(PointerEvents::None)
+        .child(wave().opacity(0.33))
+        .child(each(
+            move || watched.get(),
+            |span| span.left.to_bits(),
+            move |span, _| {
+                wave().tint_color(tokens::PLAYER_ACCENT).clip_path(move || {
+                    let span = span.get();
+                    ClipInset::new()
+                        .left(relative(span.left))
+                        .right(relative((1. - span.left - span.width).max(0.)))
+                })
+            },
+        ))
 }
 
 pub fn preview_card(tv: bool, picture: impl IntoElement, caption: Text) -> View {
@@ -269,9 +336,9 @@ pub fn heat_graph(values: &[f32], step: f64, seconds: f64) -> Option<String> {
     let mut start_y = String::new();
     write_coord(&mut start_y, points[0].1);
     let fill_alpha = 0.24;
-    let stroke_alpha = 0.54;
+    let stroke_alpha = 0.85;
     Some(format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="30" viewBox="0 0 1000 30" preserveAspectRatio="none"><path d="M0 30L0 {start_y}{curve}L1000 30Z" fill="#a4d9ff" fill-opacity="{fill_alpha:.2}"/><path d="M0 {start_y}{curve}" fill="none" stroke="#d9f0ff" stroke-opacity="{stroke_alpha:.2}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>"##
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="30" viewBox="0 0 1000 30" preserveAspectRatio="none"><path d="M0 30L0 {start_y}{curve}L1000 30Z" fill="#ffffff" fill-opacity="{fill_alpha:.2}"/><path d="M0 {start_y}{curve}" fill="none" stroke="#ffffff" stroke-opacity="{stroke_alpha:.2}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>"##
     ))
 }
 pub fn time_readout(

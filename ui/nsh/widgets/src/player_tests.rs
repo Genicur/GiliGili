@@ -165,18 +165,98 @@ fn scrub_and_markers_are_bounded_by_real_media_time() {
     assert_eq!(Span::new(61., 63., 60., 0.), None);
     let mut values = vec![0.; 25000];
     values[12501] = 1.;
-    assert!(heat_graph(&values, 0.1, 5000.).is_some_and(|v| {
-        v.len() < 4096
-            && v.contains('C')
-            && v.contains("fill-opacity=")
-            && v.contains("fill=\"none\" stroke=")
-            && v.contains("stroke-opacity=")
-    }));
+    let graph = heat_graph(&values, 0.1, 5000.).unwrap();
+    assert!(graph.contains(r##"fill="#ffffff""##) && graph.contains(r##"stroke="#ffffff""##));
+    assert!(
+        graph.len() < 4096
+            && graph.contains('C')
+            && graph.contains("fill-opacity=")
+            && graph.contains("fill=\"none\" stroke=")
+            && graph.contains("stroke-opacity=")
+    );
     let dense: Vec<f32> = (0..256).map(|i| ((i % 7) as f32) / 6.).collect();
     assert!(
         heat_graph(&dense, 1., 256.)
             .is_some_and(|v| { v.len() < 6144 && v.matches('C').count() >= 100 })
     );
+}
+
+#[test]
+fn heat_wave_only_colors_watched_intervals_and_extends_them_in_place() -> Result {
+    use timeline::Span;
+
+    #[component]
+    fn HeatFixture() -> impl IntoElement {
+        let end = signal(0.);
+        let watched = computed(move || {
+            if end.get() == 0. {
+                return vec![];
+            }
+            vec![
+                Span {
+                    left: 0.,
+                    width: 0.25,
+                },
+                Span {
+                    left: 0.5,
+                    width: end.get() - 0.5,
+                },
+            ]
+        });
+        let graph = timeline::heat_graph(&[0.1, 0.9, 0.3], 1., 3.).unwrap();
+        view()
+            .size_full()
+            .child(timeline::watched_strip(
+                Some(nsh_core::element::ImageSrc::svg_markup(&graph)),
+                14.,
+                watched,
+            ))
+            .child(view().label("seek").on_press(move || end.set(0.75)))
+            .child(view().label("play").on_press(move || end.set(1.)))
+            .child(view().label("clear").on_press(move || end.set(0.)))
+    }
+
+    let clips = |batch: &MountBatch| {
+        batch
+            .items
+            .iter()
+            .filter_map(|item| {
+                let MountItem::ViewStyle { id, style } = item else {
+                    return None;
+                };
+                let nsh_core::ClipPath::Inset(clip) = style.clip_path()? else {
+                    return None;
+                };
+                assert!(style.tint_color.is_some());
+                Some((*id, clip.fractions.left.0, clip.fractions.right.0))
+            })
+            .collect::<Vec<_>>()
+    };
+    let (mut core, batch) = fixture(Root::of::<HeatFixture>())?;
+    assert!(clips(&batch).is_empty());
+    let mut ranges = clips(&press(&mut core, &batch, "seek")?);
+    ranges.sort_by(|a, b| a.1.total_cmp(&b.1));
+    assert_eq!(ranges.len(), 2);
+    assert_eq!((ranges[0].1, ranges[0].2), (0., 0.75));
+    assert_eq!((ranges[1].1, ranges[1].2), (0.5, 0.25));
+    let play = press(&mut core, &batch, "play")?;
+    assert_eq!(clips(&play), [(ranges[1].0, 0.5, 0.)]);
+    assert!(
+        !play
+            .items
+            .iter()
+            .any(|item| matches!(item, MountItem::Image { .. }))
+    );
+    let clear = press(&mut core, &batch, "clear")?;
+    for (range, _, _) in ranges {
+        assert!(
+            clear
+                .items
+                .iter()
+                .any(|item| matches!(item, MountItem::Delete { id, .. } if *id == range))
+        );
+    }
+    Ok(())
 }
 
 #[component]
@@ -188,10 +268,10 @@ fn UnlockAndScrimFixture() -> impl IntoElement {
         .size_full()
         .child(top_scrim(68.).test_id("test-top-scrim"))
         .child(bottom_scrim(98.).test_id("test-bottom-scrim"))
-        .child(timeline::heat_strip(
-            nsh_core::element::ImageSrc::svg_markup(&markup),
-            9.,
+        .child(timeline::watched_strip(
+            Some(nsh_core::element::ImageSrc::svg_markup(&markup)),
             18.,
+            computed(Vec::new),
         ))
         .child(unlock_button(style, move || unlocked.set(true)))
         .child(text(

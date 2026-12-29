@@ -697,7 +697,7 @@ impl Player {
         (self.credits.prompt_dismissed.get() != Some(manual.behavior)).then_some(manual)
     }
 
-    pub(super) fn credit_marks(self) -> impl IntoElement {
+    pub(super) fn timeline_markers(self) -> impl IntoElement {
         let media = computed(move || {
             self.with_native(|s| {
                 let s = s?;
@@ -709,7 +709,7 @@ impl Player {
             let (_, duration) = media.get()?;
             self.credits.revision.get();
             let duration = duration as f64 / 1000.;
-            self.with_catalog(|session| {
+            let segments = self.with_catalog(|session| {
                 let clips = session?.segments();
                 self.credits.prefs.with(|prefs| {
                     let mut marks = clips
@@ -740,9 +740,17 @@ impl Player {
                         })
                         .peekable();
                     marks.peek()?;
-                    Some(view().absolute().inset_0().children(marks))
+                    Some(
+                        view()
+                            .absolute()
+                            .bottom_0()
+                            .w_full()
+                            .h(px(2.))
+                            .children(marks),
+                    )
                 })
-            })
+            });
+            ui_nsh_widgets::player::timeline::marker_strip(segments, self.chapter_ticks(duration))
         })
     }
 

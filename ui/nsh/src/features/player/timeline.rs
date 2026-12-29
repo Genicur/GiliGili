@@ -34,6 +34,12 @@ impl Watched {
         self.tracker.replace(WatchedTracker::default());
         self.ranges.set(Arc::from([]));
     }
+
+    fn clear(self) {
+        self.load.cancel();
+        self.tracker.with(WatchedTracker::clear);
+        self.ranges.set(Arc::from([]));
+    }
 }
 
 #[derive(Clone)]
@@ -757,22 +763,9 @@ impl Player {
         self.guide.sync_heat(duration_ms);
     }
 
-    pub(super) fn heat_strip(self, offset: f32) -> impl IntoElement {
-        dynamic(move || {
-            self.guide.heat.get().map(|picture| {
-                let height = heat_strip_height(self.shell.policy().experience);
-                timeline::heat_strip(picture, offset, height)
-            })
-        })
-    }
-
-    pub(super) fn chapter_ticks(self) -> impl IntoElement {
-        let duration = computed(move || self.duration_ms() / 1000);
-        dynamic(move || {
-            let total = duration.get() as f64;
-            let state = self.guide.chapters.get()?.ok()?;
-            timeline::chapter_ticks(state.iter().map(|chapter| chapter.start), total)
-        })
+    pub(super) fn chapter_ticks(self, duration: f64) -> Option<nsh_core::element::Image> {
+        let chapters = self.guide.chapters.get()?.ok()?;
+        timeline::chapter_ticks(chapters.iter().map(|chapter| chapter.start), duration)
     }
 
     pub(super) fn prepare_watched(self, position_secs: f64) {
@@ -787,28 +780,36 @@ impl Player {
         let same_media = watched.tracker.with(|t| t.media() == media.as_ref());
         if !same_media {
             watched.load.cancel();
-            watched.tracker.with(|t| t.select(media.clone()));
+            watched.tracker.with(|t| t.select(media));
             watched.ranges.set(Arc::from([]));
+            self.load_watched();
         }
         watched.tracker.with(|t| t.start(position_secs));
-        let Some(media) = media else {
+    }
+
+    fn load_watched(self) {
+        let watched = self.watched;
+        let epoch = self.shell.watched_epoch.get_untracked();
+        watched.epoch.replace(epoch);
+        let Some(media) = watched.tracker.with(|t| t.media().cloned()) else {
             return;
         };
-        if same_media {
-            return;
-        }
-        let Some(history) = detail.history else {
+        let Some(history) = self
+            .detail
+            .get()
+            .history
+            .filter(|h| h.recording.is_current())
+        else {
             return;
         };
         let identity = history.identity;
-        let epoch = self.shell.watched_epoch.get_untracked();
-        watched.epoch.replace(epoch);
-        self.shell.load(
+        self.shell.load_local(
             watched.load,
-            Priority::Background,
             move |app| watched::load(app, identity, media),
             move |result| {
-                if self.shell.watched_epoch.get_untracked() != epoch {
+                if self.shell.watched_epoch.get_untracked() != epoch
+                    || !history.recording.is_current()
+                {
                     return;
                 }
                 if let Ok((key, coverage)) = result {
@@ -833,9 +834,8 @@ impl Player {
         }
         let epoch = self.shell.watched_epoch.get_untracked();
         if self.watched.epoch.get() != epoch {
-            self.watched.epoch.replace(epoch);
-            self.watched.tracker.with(WatchedTracker::clear);
-            self.watched.ranges.set(Arc::from([]));
+            self.watched.clear();
+            self.load_watched();
         }
         let changed = self.watched.tracker.with(|tracker| {
             tracker.observe(
@@ -885,18 +885,19 @@ impl Player {
     pub(super) fn clear_watched(self) {
         let client = self.shell.client.get();
         let shell = self.shell;
-        self.watched.load.cancel();
-        self.watched.tracker.with(WatchedTracker::clear);
-        self.watched.ranges.set(Arc::from([]));
-        let next_epoch = shell.watched_epoch.get_untracked().wrapping_add(1);
-        shell.watched_epoch.set(next_epoch);
-        self.watched.epoch.replace(next_epoch);
+        self.watched.clear();
         let player = self.watched.load.owner;
         spawn_in(shell.owner, async move {
             let result = client.write(watched::clear_all).await;
-            if !player.is_live() || shell.watched_epoch.get_untracked() != next_epoch {
+            if result.is_ok() {
+                shell
+                    .watched_epoch
+                    .update(|epoch| *epoch = epoch.wrapping_add(1));
+            }
+            if !player.is_live() {
                 return;
             }
+            self.load_watched();
             match result {
                 Ok(()) => self.message("已清除已看区间"),
                 Err(_) => self.message("清除已看区间失败，请重试"),
@@ -904,40 +905,56 @@ impl Player {
         });
     }
 
-    pub(super) fn watched_marks(self) -> impl IntoElement {
+    pub(super) fn watched_strip(self, width: Signal<f32>) -> impl IntoElement {
         let duration = computed(move || self.duration_ms() as f64 / 1000.);
-        dynamic(move || {
-            let total = duration.get();
-            if total <= 0. {
-                return None;
-            }
-            let ranges = self.watched.ranges.get();
-            if ranges.is_empty() {
-                return None;
-            }
-            Some(
-                view()
-                    .absolute()
-                    .inset_0()
-                    .pointer_events(PointerEvents::None)
-                    .test_id("player-watched-ranges")
-                    .children(ranges.iter().filter_map(move |range| {
-                        let start = (range.start() / total).clamp(0., 1.) as f32;
-                        let end = (range.end() / total).clamp(start as f64, 1.) as f32;
-                        let span = end - start;
-                        (span > 0.001).then(|| {
-                            view()
-                                .absolute()
-                                .top_0()
-                                .bottom_0()
-                                .left(relative(start))
-                                .w(relative(span))
-                                .bg(rgb(0xf6c358).opacity(0.62))
-                        })
-                    })),
+        let spans = computed(move || {
+            watched_spans(
+                &self.watched.ranges.get(),
+                duration.get(),
+                width.get() * pixel_ratio(),
             )
+        });
+        let has_ranges = computed(move || spans.with(|ranges| !ranges.is_empty()));
+        dynamic(move || {
+            let picture = self.guide.heat.get();
+            if picture.is_none() && !has_ranges.get() {
+                return None;
+            }
+            let height = heat_strip_height(self.shell.policy().experience);
+            Some(timeline::watched_strip(picture, height, spans))
         })
     }
+}
+
+fn watched_spans(ranges: &[TimeRange], duration: f64, pixels: f32) -> Vec<timeline::Span> {
+    let mut spans: Vec<timeline::Span> = Vec::new();
+    let pixels = pixels.round();
+    if duration <= 0. || pixels < 1. {
+        return spans;
+    }
+    let snap = |time| (timeline::fraction(time, duration) * pixels).round();
+    for range in ranges.iter().take_while(|range| range.start() < duration) {
+        let left = snap(range.start());
+        let right = snap(range.end());
+        if right <= left {
+            continue;
+        }
+        if let Some(last) = spans.last_mut()
+            && left <= last.left + last.width
+        {
+            last.width = right - last.left;
+        } else {
+            spans.push(timeline::Span {
+                left,
+                width: right - left,
+            });
+        }
+    }
+    for span in &mut spans {
+        span.left /= pixels;
+        span.width /= pixels;
+    }
+    spans
 }
 
 #[derive(Clone, Copy)]
@@ -1116,6 +1133,29 @@ mod tests {
     }
 
     #[test]
+    fn watched_spans_keep_seek_gaps_and_merge_only_at_display_resolution() {
+        use timeline::Span;
+        let ranges = [(0., 24.9), (25.1, 50.), (75., 110.), (120., 130.)]
+            .map(|(start, end)| TimeRange::new(start, end).unwrap());
+        assert!(watched_spans(&ranges, 0., 400.).is_empty());
+        assert!(watched_spans(&ranges, 100., 0.).is_empty());
+        assert_eq!(
+            watched_spans(&ranges, 100., 400.),
+            [
+                Span {
+                    left: 0.,
+                    width: 0.5
+                },
+                Span {
+                    left: 0.75,
+                    width: 0.25
+                }
+            ]
+        );
+        assert_eq!(watched_spans(&ranges, 100., 1000.).len(), 3);
+    }
+
+    #[test]
     fn guide_rebuilds_heat_strip_when_duration_arrives_later() -> Result<(), String> {
         use nsh_core::platform::Os;
         use nsh_engine::EngineConfig;
@@ -1127,6 +1167,35 @@ mod tests {
             let heat = Heatmap::normalize(1., vec![1., 4., 2.]).unwrap().unwrap();
             guide.heat_data.replace(Some(heat));
             guide.sync_heat(0);
+            let spans = computed(|| {
+                vec![timeline::Span {
+                    left: 0.25,
+                    width: 0.5,
+                }]
+            });
+            let markers = signal(false);
+            let watched = dynamic(move || {
+                timeline::watched_strip(
+                    guide.heat.get(),
+                    heat_strip_height(Experience::Phone),
+                    spans,
+                )
+            });
+            let marks = dynamic(move || {
+                let segment = markers.get().then(|| {
+                    timeline::Span {
+                        left: 0.25,
+                        width: 0.25,
+                    }
+                    .view(rgb(0xd25669))
+                    .test_id("segment")
+                });
+                let ticks = markers
+                    .get()
+                    .then(|| timeline::chapter_ticks([1.], 3.))
+                    .flatten();
+                timeline::marker_strip(segment, ticks)
+            });
             view()
                 .size_full()
                 .child(
@@ -1135,11 +1204,18 @@ mod tests {
                         .test_id("set-duration")
                         .on_press(move || guide.sync_heat(3000)),
                 )
-                .child(dynamic(move || {
-                    guide.heat.get().map(|pic| {
-                        timeline::heat_strip(pic, 9., heat_strip_height(Experience::Phone))
-                    })
-                }))
+                .child(
+                    view()
+                        .size(px(44.))
+                        .test_id("add-markers")
+                        .on_press(move || markers.set(true)),
+                )
+                .child(
+                    timeline::Rail::playback(3.)
+                        .view(|| 0.5, || 0.75)
+                        .test_id("rail")
+                        .child(timeline::annotations(watched, marks)),
+                )
         }
 
         let mut config = EngineConfig::new(windowed_root::<HeatSyncFixture>());
@@ -1147,8 +1223,41 @@ mod tests {
         let mut ui = Headless::start(config).map_err(|e| e.to_string())?;
         ui.first_render()?;
         assert!(ui.screen().id("id:player-heat-strip").is_err());
+        let bounds = |ui: &Headless, id: &str| -> Result<_, String> {
+            let item = ui.screen().layout(id)?.ok_or_else(|| id.to_string())?;
+            assert!(!item.hidden && !item.clipped, "{id}");
+            Ok(item.bounds)
+        };
+        let rail = bounds(&ui, "id:rail")?;
+        let flat = bounds(&ui, "id:player-watched-ranges")?;
+        assert!(flat.origin.y + flat.size.height < rail.origin.y);
+        assert!(ui.screen().id("id:player-marker-strip").is_err());
+        ui.press("id:add-markers")?;
+        ui.wait_for("id:player-marker-strip")?;
+        let flat = bounds(&ui, "id:player-watched-ranges")?;
+        let marks = bounds(&ui, "id:player-marker-strip")?;
+        assert!(flat.origin.y + flat.size.height < marks.origin.y);
+        assert!(marks.origin.y + marks.size.height < rail.origin.y);
         ui.press("id:set-duration")?;
         ui.wait_for("id:player-heat-strip")?;
+        assert!(ui.screen().id("id:player-watched-ranges").is_err());
+        for (width, height) in [(360., 720.), (720., 360.)] {
+            ui.set_viewport(Size {
+                width: px(width),
+                height: px(height),
+            })?;
+            let rail = bounds(&ui, "id:rail")?;
+            let wave = bounds(&ui, "id:player-heat-strip")?;
+            let marks = bounds(&ui, "id:player-marker-strip")?;
+            let segment = bounds(&ui, "id:segment")?;
+            let played = bounds(&ui, "id:player-progress-played")?;
+            assert_eq!(wave.size.width, rail.size.width);
+            assert_eq!(marks.size.width, rail.size.width);
+            assert!(wave.origin.y + wave.size.height < marks.origin.y);
+            assert!(segment.origin.y + segment.size.height < rail.origin.y);
+            assert_eq!(played.origin, rail.origin);
+            assert_eq!(played.size.width, rail.size.width * 0.5);
+        }
         Ok(())
     }
 
