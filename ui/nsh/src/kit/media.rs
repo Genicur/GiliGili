@@ -500,8 +500,10 @@ pub struct TileMetrics {
     pub width: f32,
     pub portrait: bool,
     pub title: f32,
+    pub title_line: f32,
     inner_width: f32,
     pub metadata: f32,
+    metadata_height: f32,
     pub scale: f32,
     pub estimated: f32,
 }
@@ -575,9 +577,6 @@ impl TileMetrics {
             )
             .0 <= self.inner_width - 2.
     }
-    pub fn title_line(self) -> f32 {
-        self.title * design::TITLE_LINE / design::CARD_TITLE
-    }
     pub fn row_gap(self) -> f32 {
         design::ROW_GAP * self.scale - 2. * Self::INSET
     }
@@ -595,7 +594,8 @@ impl TileMetrics {
         let large = ctx.family() == UiFamily::LargeScreen;
         let inset = Self::inset(large);
         let inner = (width - 2. * inset).max(1.);
-        let (title, metadata, estimated, scale) = if large {
+        let wide_phone = ctx.is_phone() && width >= 300.;
+        let (title, metadata, scale) = if large {
             let distance = if ctx.is_tv() { 1.2 } else { 1. };
             let (metric_scale, title_scale) = design::feed_scales(inner, distance);
             let title = design::CARD_TITLE * title_scale;
@@ -604,14 +604,10 @@ impl TileMetrics {
                 ..208. => 11.,
                 _ => 12.,
             } * metric_scale;
-            let estimated = inner * ratio
-                + design::TITLE_LINE * 2. * title_scale
-                + (design::TITLE_GAP + design::METADATA_HEIGHT) * metric_scale
-                + 2. * Self::INSET;
-            (title, metadata, estimated, metric_scale)
+            (title, metadata, metric_scale)
         } else {
             let scale = TypeScale::for_distance(ctx.distance);
-            let title = if width >= 300. {
+            let title = if wide_phone {
                 scale.section
             } else {
                 scale.card_title
@@ -621,19 +617,32 @@ impl TileMetrics {
             } else {
                 scale.meta
             };
-            let estimated = inner * ratio
-                + 2. * title * design::TITLE_LINE / design::CARD_TITLE
-                + 2. * metadata
-                + 2. * inset
-                + design::TITLE_GAP;
-            (title, metadata, estimated, 1.)
+            (title, metadata, 1.)
         };
+        let title_line = title * design::TITLE_LINE / design::CARD_TITLE;
+        let title = if portrait || ctx.is_tv() || wide_phone {
+            title
+        } else {
+            title - 0.5
+        };
+        let metadata_height = if large {
+            design::METADATA_HEIGHT * scale
+        } else {
+            2. * metadata
+        };
+        let estimated = inner * ratio
+            + 2. * title_line
+            + metadata_height
+            + 2. * inset
+            + design::TITLE_GAP * scale;
         Self {
             width,
             portrait,
             title,
+            title_line,
             inner_width: inner,
             metadata,
+            metadata_height,
             estimated,
             scale,
         }

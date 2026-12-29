@@ -571,6 +571,7 @@ mod tests {
     use serde_json::json;
 
     #[component]
+                    card.views = Some(id * 100);
     fn PhoneCards() -> impl IntoElement {
         crate::with_shell(|shell| {
             let b = browser(shell);
@@ -626,6 +627,17 @@ mod tests {
         )?;
         cfg.host
             .handle("giligili.codecs", |call| call.resolve(json!(["video/avc"])));
+        let title = ui.screen().span_style("text:短标题2")?;
+        let owner = ui.screen().span_style("text:作者2")?;
+        let views = ui.screen().span_style("text:200")?;
+        assert_eq!(title.font_size, px(13.5));
+        assert_eq!(ui.screen().span_style("text:短标题1")?.font_size, px(16.));
+        assert_eq!(
+            owner.color,
+            Rgba::from(title.color)
+                .blend(Rgba::from(views.color).opacity(0.4))
+                .into()
+        );
         let mut ui = Headless::start(cfg).map_err(|e| e.to_string())?;
         ui.first_render()?;
         ui.wait_for("id:video-card-4")?;

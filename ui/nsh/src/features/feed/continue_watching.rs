@@ -321,7 +321,7 @@ impl ContinueWatching {
                             .scrollbar(false)
                             .test_id("continue-watching")
                             .w_full()
-                            .h(move || px(geo.get().estimated - geo.get().metrics.title_line()))
+                            .h(move || px(geo.get().estimated - geo.get().metrics.title_line))
                             .on_scroll_drag_start(move |_: &Point<Points>| {
                                 b.shell.note_touch_input()
                             })

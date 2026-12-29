@@ -191,9 +191,7 @@ impl VideoTile {
                         .items_center()
                         .justify_center()
                         .w(move || px(geo.get().menu_width() + TileMetrics::INSET))
-                        .h(move || {
-                            px(design::METADATA_HEIGHT * geo.get().scale + 2. * TileMetrics::INSET)
-                        })
+                        .h(move || px(geo.get().metadata_height + 2. * TileMetrics::INSET))
                         .pr(px(TileMetrics::INSET))
                         .child(icon(MORE_HORIZ, 18., || tokens::MUTED.rgba()))
                 }));
@@ -214,7 +212,7 @@ impl VideoTile {
                 .pr(px(2.))
                 .pb(move || {
                     px(
-                        ((geo.get().metadata * 2. - 16.) / 2. + tokens::focus::POINTER_BORDER)
+                        ((geo.get().metadata_height - 16.) / 2. + tokens::focus::POINTER_BORDER)
                             .max(4.),
                     )
                 })
@@ -232,8 +230,9 @@ impl VideoTile {
     ) -> View {
         let geo = self.metrics;
         let data = self.cover.data;
-        let phone = self.cover.ctx.get_untracked().is_phone();
-        let meta_height = move || geo.get().metadata_height(phone);
+        let policy = self.cover.ctx.get_untracked();
+        let phone = policy.is_phone();
+        let meta_height = move || geo.get().metadata_height;
         let owner = move || {
             dynamic(move || {
                 let portrait = geo.get().portrait;
@@ -241,7 +240,15 @@ impl VideoTile {
                     move || data.get().owner.clone(),
                     move || geo.get().owner_scale(phone),
                     portrait,
-                    move || (if portrait { tokens::MUTED } else { tokens::INK }).rgba(),
+                    move || {
+                        if portrait {
+                            tokens::MUTED.rgba()
+                        } else if policy.is_tv() {
+                            tokens::INK.rgba()
+                        } else {
+                            tokens::INK.rgba().blend(tokens::MUTED.rgba().opacity(0.4))
+                        }
+                    },
                 )
             })
             .into_element()
@@ -250,7 +257,7 @@ impl VideoTile {
             move || data.get().title.clone(),
             move || ui_nsh_widgets::TitleMetrics {
                 size: geo.get().title,
-                line_height: geo.get().title_line(),
+                line_height: geo.get().title_line,
                 single_line: state.get().single_line,
             },
             FontWeight(design::CARD_WEIGHT),
@@ -389,7 +396,7 @@ impl VideoTile {
         });
         ui_nsh_widgets::tile_metadata(
             move || px(gap()),
-            move || px(geo.get().metadata_height(phone)),
+            move || px(geo.get().metadata_height),
             move || px(menu()),
         )
         .child(owner)
@@ -419,14 +426,6 @@ impl TileMetrics {
             self.metadata / 12.
         } else {
             self.scale
-        }
-    }
-
-    fn metadata_height(self, phone: bool) -> f32 {
-        if phone {
-            self.metadata * 2.
-        } else {
-            design::METADATA_HEIGHT * self.scale
         }
     }
 }
