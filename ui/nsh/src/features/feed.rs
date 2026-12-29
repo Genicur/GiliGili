@@ -890,6 +890,16 @@ pub(crate) fn page(shell: Shell) -> View {
         },
         move |message| b.notify(message),
     );
+    let root = view().size_full();
+    #[cfg(feature = "screenshots")]
+    let root = if let Some(route) = shell.screenshot_route.get() {
+        screenshots::open(root, b, &route)
+    } else {
+        b.fetch(Load::Open);
+        root
+    };
+    #[cfg(not(feature = "screenshots"))]
+    b.fetch(Load::Open);
     b.mine_state.observe_account(shell);
     if !shell.tv {
         b.follows.observe(b);
@@ -923,16 +933,6 @@ pub(crate) fn page(shell: Shell) -> View {
     }
     b.history.listen(b);
     b.listen_for_shortcuts();
-    let root = view().size_full();
-    #[cfg(feature = "screenshots")]
-    let root = if let Some(route) = shell.screenshot_route.get() {
-        screenshots::open(root, b, &route)
-    } else {
-        b.fetch(Load::Open);
-        root
-    };
-    #[cfg(not(feature = "screenshots"))]
-    b.fetch(Load::Open);
     effect(move || {
         let ctx = shell.policy();
         let nav = b.chrome.get();
@@ -1433,9 +1433,15 @@ impl Browser {
         if start >= end {
             return;
         }
-        let layout = self.geometry.get_untracked();
+        let mut layout = self.geometry.get_untracked();
         let ctx = self.shell.policy_untracked();
         self.rows.with(|rows| {
+            if self
+                .route
+                .with_untracked(|route| matches!(route, Browse::Home(Home::Recommended)))
+            {
+                layout.feature_first(ctx, rows.items.len());
+            }
             for (index, card) in rows.items.iter().enumerate().skip(start).take(end - start) {
                 let (width, portrait) = layout.card_metrics(ctx, index).cover_size();
                 if let Some(url) = catalog::cover_url(card.cover.as_deref(), width, portrait) {
@@ -1830,6 +1836,20 @@ impl Browser {
         });
         let opening = if let Some(entry) = prepared {
             entry.value.1
+        } else if self.shell.family == UiFamily::Phone
+            && tab == Home::Recommended
+            && mode == Load::Open
+        {
+            let selection = prefs.clone();
+            match client
+                .read(Priority::Interactive, move |app| {
+                    snapshots::recommendations(app, &selection)
+                })
+                .await?
+            {
+                snapshots::Recommendations::Fetched(page) => return Ok(Some(page)),
+                snapshots::Recommendations::Cached(opening) => opening,
+            }
         } else {
             let selection = prefs.clone();
             let mode = if mode == Load::Open {
@@ -1861,6 +1881,9 @@ impl Browser {
             self.display(page, Load::Open);
             if opening.stale {
                 self.load.set(FeedLoad::Idle);
+                if tab == Home::Recommended && self.shell.family == UiFamily::Phone {
+                    next_frame().await;
+                }
             }
         }
         if !opening.refresh {
@@ -1996,6 +2019,11 @@ impl Browser {
             }
             if self.shell.family == UiFamily::LargeScreen {
                 self.prefetch_grid_range(0, (cols * visible_rows).min(count));
+            } else if self
+                .route
+                .with_untracked(|route| matches!(route, Browse::Home(Home::Recommended)))
+            {
+                self.prefetch_grid_range(0, (1 + cols * 2).min(count));
             }
         }
         self.count.set(count);
@@ -3806,6 +3834,8 @@ impl Browser {
         let popular = move || {
             self.shell.family == UiFamily::Phone && self.route.get() == Browse::Home(Home::Popular)
         };
+        let recommendations = self.shell.family == UiFamily::Phone
+            && self.route.get() == Browse::Home(Home::Recommended);
         let items = if phone_live {
             items.sticky_header_indices([0])
         } else if header == GridHeader::Live {
@@ -3815,9 +3845,7 @@ impl Browser {
                 move || self.count.get() > 0 || skeleton.get(),
                 move || self.popular_entries(),
             ))
-        } else if self.shell.family == UiFamily::Phone
-            && self.route.get() == Browse::Home(Home::Recommended)
-        {
+        } else if recommendations {
             items.header(
                 when(
                     move || geo.get().featured && self.count.get() > 0,
@@ -3877,6 +3905,15 @@ impl Browser {
         }
         let pull = animated_value(0.);
         let refreshing = move || self.load.with(FeedLoad::is_refreshing);
+        let more = move || {
+            if self.load.with_untracked(|l| l.error().is_none())
+                && !self.rows.with(|r| r.tail.is_paused())
+                && !self.detail.is_open_untracked()
+                && self.sheet.get_untracked().is_none()
+            {
+                self.fetch(Load::More);
+            }
+        };
         let items = items
             .test_id("videos")
             .on_viewable_items_change(move |v: &ViewableItems| {
@@ -3944,7 +3981,20 @@ impl Browser {
                 }
             })
             .event_throttle(100.)
-            .on_scroll(move |e: &ScrollEvent| self.scrolled(e.offset.y.0))
+            .on_scroll(move |e: &ScrollEvent| {
+                let previous = self.offset.get();
+                self.scrolled(e.offset.y.0);
+                if recommendations
+                    && recommendation_tail(
+                        previous,
+                        e.offset.y.0,
+                        e.size.height.0,
+                        e.content_size.height.0,
+                    )
+                {
+                    more();
+                }
+            })
             .on_scroll_end(move |offset: &Point<Points>| self.scrolled(offset.y.0))
             .on_scroll_drag_start(move |_: &Point<Points>| {
                 self.live_preview.stop();
@@ -3956,16 +4006,8 @@ impl Browser {
             .pull_value(&pull)
             .refresh_indicator(Some(px(ui_nsh_widgets::status::pull_refresh_height())))
             .on_refresh(move || self.fetch(Load::Refresh))
-            .load_more_threshold(0.75)
-            .on_load_more(move || {
-                if self.load.with_untracked(|l| l.error().is_none())
-                    && !self.rows.with(|r| r.tail.is_paused())
-                    && !self.detail.is_open_untracked()
-                    && self.sheet.get_untracked().is_none()
-                {
-                    self.fetch(Load::More);
-                }
-            })
+            .load_more_threshold(if recommendations { 0. } else { PAGE_LOOKAHEAD })
+            .on_load_more(more)
             .footer(dynamic(move || {
                 if self.count.get() == 0 {
                     return None;
@@ -4348,6 +4390,16 @@ fn grid_move(geo: Geometry, index: usize, count: usize, key: &str) -> usize {
     }
 }
 
+const PAGE_LOOKAHEAD: f32 = 0.75;
+
+fn recommendation_tail(previous: f32, offset: f32, viewport: f32, content: f32) -> bool {
+    offset > previous
+        && offset > 4.
+        && viewport > 0.
+        && content > viewport
+        && content - offset - viewport <= viewport * PAGE_LOOKAHEAD
+}
+
 fn next_covers(
     previous: Option<(usize, usize)>,
     visible: Option<(usize, usize)>,
@@ -4370,6 +4422,15 @@ fn next_covers(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn recommendation_tail_anticipates_only_forward_scroll_near_the_end() {
+        assert!(!recommendation_tail(0., 0., 700., 1100.));
+        assert!(!recommendation_tail(0., 20., 700., 1800.));
+        assert!(recommendation_tail(0., 600., 700., 1800.));
+        assert!(!recommendation_tail(620., 600., 700., 1800.));
+        assert!(!recommendation_tail(0., 50., 0., 0.));
+    }
+
     #[test]
     fn cover_prediction_stays_near_the_viewport_in_both_directions() {
         assert_eq!(next_covers(None, Some((0, 5)), 2, 100), None);

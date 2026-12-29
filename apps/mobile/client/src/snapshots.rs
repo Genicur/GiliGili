@@ -6,8 +6,8 @@ use std::{
 use crate::catalog::{self, Cursor, Home, Loaded, Page, Target};
 use app_core::{
     Application, RequestError,
-    accounts::{AccountReader, Identity, Purpose},
-    feed::{Source, preferences::FeedPrefs},
+    accounts::{AccountReader, Identity, Purpose, Session},
+    feed::{Listing, PageRequest, Reader, Source, preferences::FeedPrefs},
     snapshots::{
         SnapshotLoad, SnapshotLookup, SnapshotPolicy, SnapshotScope, SnapshotStore, SnapshotWrite,
     },
@@ -150,6 +150,15 @@ pub fn open(
     mode: SnapshotLoad,
     prefs: &FeedPrefs,
 ) -> Result<Opening, RequestError> {
+    lookup(app, home, mode, prefs).map(|(opening, _)| opening)
+}
+
+fn lookup(
+    app: &Application,
+    home: Home,
+    mode: SnapshotLoad,
+    prefs: &FeedPrefs,
+) -> Result<(Opening, Option<Session>), RequestError> {
     let epoch = EPOCH.load(Ordering::Acquire);
     let accounts = app.accounts().map_err(|_| changed())?;
     let identity = accounts
@@ -172,14 +181,41 @@ pub fn open(
         revision: app.snapshots().revision(),
         epoch,
     };
-    ticket.check_selection(app, accounts.as_ref())?;
     drop(accounts);
     let mut opening = read(app.snapshots(), ticket, mode);
     if let Some(page) = &mut opening.cached {
         page.page.hide_blocked(app)?;
     }
     ticket.check(app)?;
-    Ok(opening)
+    Ok((opening, session))
+}
+
+pub enum Recommendations {
+    Cached(Opening),
+    Fetched(Loaded),
+}
+
+pub fn recommendations(
+    app: &Application,
+    prefs: &FeedPrefs,
+) -> Result<Recommendations, RequestError> {
+    let (opening, session) = lookup(app, Home::Recommended, SnapshotLoad::Open, prefs)?;
+    if opening.cached.is_some() {
+        return Ok(Recommendations::Cached(opening));
+    }
+    let ticket = opening.ticket;
+    let buvid = app
+        .accounts()
+        .and_then(|accounts| accounts.buvid(ticket.identity))
+        .map_err(|_| changed())?;
+    let page = catalog::feed::list(
+        app,
+        Listing::Recommended(ticket.source),
+        &Reader { session, buvid },
+        PageRequest::Initial,
+        &prefs.filters,
+    )?;
+    finish(app, ticket, page.into()).map(Recommendations::Fetched)
 }
 
 fn read(store: &dyn SnapshotStore, ticket: Ticket, mode: SnapshotLoad) -> Opening {
@@ -238,8 +274,15 @@ pub fn fetch(
         return Err(changed());
     }
     prefs.source = Some(ticket.source);
-    let mut loaded = catalog::home_page(app, ticket.home, None, &prefs, refresh)?;
+    let loaded = catalog::home_page(app, ticket.home, None, &prefs, refresh)?;
+    finish(app, ticket, loaded)
+}
+
+fn finish(app: &Application, ticket: Ticket, mut loaded: Loaded) -> Result<Loaded, RequestError> {
     ticket.check(app)?;
+    if app_core::network::ReadContext::current().cancelled() {
+        return Err(changed());
+    }
     commit(app.snapshots(), ticket, &loaded.page, loaded.issue.clone());
     loaded.page.hide_blocked(app)?;
     ticket.check(app)?;

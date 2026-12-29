@@ -70,20 +70,24 @@ impl Badges {
                 close_all_notifications();
                 set_badge(0);
             }
-            if lifecycle() == Lifecycle::Active {
-                badges.refresh(shell);
-            }
         });
         effect(move || {
+            shell.identity_epoch.get();
             let active = lifecycle() == Lifecycle::Active;
             let enabled = !shell.tv && shell.preferences.with(|p| p.system_notifications);
             badges.poll.cancel();
             if !shell.tv && !enabled {
                 set_badge(0);
             }
-            if active && enabled {
-                badges.refresh(shell);
+            if active && !shell.tv {
                 badges.poll.start(async move {
+                    if shell.initial_page.get().is_some() {
+                        timer(std::time::Duration::from_secs(2)).await;
+                    }
+                    badges.refresh(shell);
+                    if !enabled {
+                        return;
+                    }
                     loop {
                         timer(NOTIFICATION_POLL_INTERVAL).await;
                         if lifecycle() != Lifecycle::Active

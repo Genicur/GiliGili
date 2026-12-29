@@ -220,7 +220,7 @@ fn map_feed_page(listing: Listing, page: app_core::feed::Page, filters: &Filters
     }
 }
 
-pub(super) fn list(
+pub(crate) fn list(
     app: &Application,
     listing: Listing,
     reader: &Reader,
