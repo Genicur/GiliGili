@@ -51,7 +51,12 @@ runs:
     - name: Install macOS playback build tools
       if: steps.library.outputs.cache-hit != 'true' && runner.os == 'macOS' && runner.arch == 'ARM64' && runner.environment == 'github-hosted'
       shell: bash
-      run: brew install autoconf automake libtool pkgconf ninja
+      run: |
+        pkgs=(autoconf automake libtool pkgconf ninja)
+        if [[ "$RUST_TARGET" == x86_64-* ]]; then
+          pkgs+=(nasm)
+        fi
+        brew install "${pkgs[@]}"
 
     - name: Install Intel macOS playback build tools
       if: steps.library.outputs.cache-hit != 'true' && runner.os == 'macOS' && runner.arch == 'X64' && runner.environment == 'github-hosted'
@@ -100,7 +105,7 @@ runs:
         fi
         args=()
         if [[ $RUNNER_OS == macOS ]]; then args=(--target "$RUST_TARGET"); fi
-        cargo run --locked -p xtask "${args[@]}" -- build-libmpv "${{ steps.playback-deps.outputs.root }}"
+        cargo run --profile ci --locked -p xtask "${args[@]}" -- build-libmpv "${{ steps.playback-deps.outputs.root }}"
 
     - name: Save playback library before building the app
       if: steps.library.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'

@@ -821,7 +821,7 @@ jobs:
     needs: [plan, route, apple_host]
     if: "!cancelled() && needs.plan.outputs.macos == 'true'"
     name: ${{ matrix.target }}
-    runs-on: ${{ needs.apple_host.outputs[matrix.cpu] == 'true' && needs.route.outputs.macos || matrix.runner }}
+    runs-on: ${{ (matrix.cpu == 'arm64' || inputs.runner == 'local') && needs.apple_host.outputs[matrix.cpu] == 'true' && needs.route.outputs.macos || matrix.runner }}
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -831,10 +831,10 @@ jobs:
             runner: macos-15
             target: aarch64-apple-darwin
           - cpu: x64
-            runner: macos-15-intel
+            runner: macos-15
             target: x86_64-apple-darwin
     env:
-      BUILD_SYSTEM: ${{ needs.apple_host.outputs[matrix.cpu] == 'true' && 'macos-26' || matrix.runner }}
+      BUILD_SYSTEM: ${{ (matrix.cpu == 'arm64' || inputs.runner == 'local') && needs.apple_host.outputs[matrix.cpu] == 'true' && needs.route.outputs.macos != '' && 'macos-26' || matrix.runner }}
       RUST_TARGET: ${{ matrix.target }}
       ARTIFACT_NAME: giligili-macos-${{ matrix.cpu }}.dmg
       RELEASE_PROFILE: dist
