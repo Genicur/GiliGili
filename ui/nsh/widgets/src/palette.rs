@@ -70,21 +70,27 @@ impl Default for UiPalette {
 }
 
 #[derive(Clone, Copy)]
-struct Theme(Memo<UiPalette>);
+struct Theme {
+    palette: Memo<UiPalette>,
+    dark: Memo<bool>,
+}
 
 pub fn provide_palette(palette: Memo<UiPalette>) {
-    provide_context(Theme(palette));
+    provide_context(Theme {
+        palette,
+        dark: computed(move || palette.with(|p| p.is_dark)),
+    });
 }
 
 pub(crate) fn with_palette<T>(read: impl FnOnce(&UiPalette) -> T) -> T {
     match use_context::<Theme>() {
-        Some(theme) => theme.0.with(read),
+        Some(theme) => theme.palette.with(read),
         None => read(&UiPalette::default()),
     }
 }
 
 pub fn palette_is_dark() -> bool {
-    with_palette(|p| p.is_dark)
+    use_context::<Theme>().map_or_else(|| UiPalette::default().is_dark, |theme| theme.dark.get())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -169,7 +175,7 @@ impl From<u32> for Tone {
 impl IntoReactive<AdaptiveColor> for Tone {
     fn into_reactive(self) -> Reactive<AdaptiveColor> {
         match use_context::<Theme>() {
-            Some(theme) => (move || theme.0.with(|p| self.resolve(p))).into_reactive(),
+            Some(theme) => (move || theme.palette.with(|p| self.resolve(p))).into_reactive(),
             None => Reactive::Static(self.resolve(&UiPalette::default()).into()),
         }
     }
