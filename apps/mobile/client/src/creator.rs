@@ -907,7 +907,7 @@ pub fn edit_connections(
     );
     let result = space.edit_connections(owner, edit, targets)?;
     if affects_following {
-        app_core::snapshots::mine_following(owner).remove(app.snapshots());
+        crate::social::invalidate_following(app, owner);
     }
     app.verify_reader(Purpose::Main, Identity::Saved(owner))?;
     Ok(BatchSummary::from_result(requested, result))

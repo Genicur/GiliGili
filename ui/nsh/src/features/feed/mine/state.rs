@@ -14,31 +14,6 @@ pub(super) fn reveal_row(rail: Rail) -> usize {
     }
 }
 
-fn cover_url(card: &Card) -> Option<String> {
-    if matches!(card.target, Target::Offline(_)) {
-        card.cover.clone()
-    } else {
-        catalog::thumbnail(card.cover.as_deref(), 480)
-    }
-}
-
-fn prefetch_ordered(rows: &[&[Card]], visible_cols: usize) {
-    let visible = visible_cols.max(1);
-    for row in rows {
-        for card in row.iter().take(visible) {
-            if let Some(url) = cover_url(card) {
-                drop(prefetch_image(url));
-            }
-        }
-    }
-    for row in rows {
-        for card in row.iter().skip(visible) {
-            if let Some(url) = cover_url(card) {
-                drop(prefetch_image(url));
-            }
-        }
-    }
-}
 fn preserve_parts(previous: &[Card], fresh: &mut [Card]) {
     let position = |item: &Card| {
         previous.iter().position(|old|matches!((&old.target,&item.target),(Target::Online(a),Target::Online(b)) if a.id==b.id && a.part==b.part))
@@ -392,12 +367,6 @@ impl State {
             let offline = shell.offline;
             let route = Browser::initial_history(shell);
             let unfinished_only = !shell.tv;
-            let visible_cols = if shell.family == UiFamily::LargeScreen {
-                5
-            } else {
-                3
-            };
-
             let mark_loading = |rail: Rail| {
                 let status = self.status[rail as usize];
                 if !matches!(
@@ -460,11 +429,8 @@ impl State {
                     return;
                 };
 
-                let mut prefetch_sets: Vec<Vec<Card>> = Vec::with_capacity(4);
-
                 let history_cached = opening.history.data.is_some();
                 if let Some(preview) = opening.history.data {
-                    prefetch_sets.push(preview.items.clone());
                     let warning = preview.warning;
                     self.update(b, Rail::History, Ok(preview.items));
                     if let Some(message) = warning {
@@ -474,29 +440,15 @@ impl State {
 
                 let later_cached = opening.later.data.is_some();
                 if let Some(cards) = opening.later.data {
-                    prefetch_sets.push(cards.clone());
                     self.update(b, Rail::Later, Ok(cards));
                 }
 
                 let profile_cached = opening.profile.data.is_some();
                 if let Some(summary) = opening.profile.data {
-                    let reaction_cards = if self.reaction.get_untracked() == Rail::Likes
-                        && !summary.likes.is_empty()
-                    {
-                        summary.likes.clone()
-                    } else if !summary.coins.is_empty() {
-                        summary.coins.clone()
-                    } else {
-                        summary.likes.clone()
-                    };
-                    prefetch_sets.push(reaction_cards);
                     self.apply_summary(b, summary);
                 }
 
                 if let Some(result) = opening.downloads {
-                    if let Ok(ref cards) = result {
-                        prefetch_sets.push(cards.clone());
-                    }
                     self.update(b, Rail::Downloads, result);
                 } else if offline {
                     self.status[Rail::Downloads as usize].set(RailStatus::Failed);
@@ -508,11 +460,6 @@ impl State {
                 }
                 if let Some(items) = opening.following.data {
                     self.preview.update(|preview| preview.following = items);
-                }
-
-                if !prefetch_sets.is_empty() {
-                    let refs: Vec<&[Card]> = prefetch_sets.iter().map(Vec::as_slice).collect();
-                    prefetch_ordered(&refs, visible_cols);
                 }
 
                 let extra = u8::from(opening.history.refresh)
@@ -533,12 +480,10 @@ impl State {
                             route,
                             unfinished_only,
                             SnapshotLoad::Refresh,
+                            Priority::page(history_cached),
                         )
                         .await;
                         if current() {
-                            if let Ok(ref preview) = result {
-                                prefetch_ordered(&[preview.items.as_slice()], visible_cols);
-                            }
                             let warning = result.as_ref().ok().and_then(|preview| preview.warning);
                             self.update(b, Rail::History, result.map(|preview| preview.items));
                             if let Some(message) = warning {
@@ -554,11 +499,7 @@ impl State {
                 };
 
                 if opening.later.refresh {
-                    let priority = if later_cached {
-                        Priority::Background
-                    } else {
-                        Priority::Interactive
-                    };
+                    let priority = Priority::page(later_cached);
                     shell.load(
                         later,
                         priority,
@@ -567,9 +508,6 @@ impl State {
                         },
                         move |result| {
                             if current() {
-                                if let Ok(ref cards) = result {
-                                    prefetch_ordered(&[cards.as_slice()], visible_cols);
-                                }
                                 self.update(b, Rail::Later, result);
                                 done();
                             }
@@ -578,11 +516,7 @@ impl State {
                 }
 
                 if opening.profile.refresh {
-                    let priority = if profile_cached {
-                        Priority::Background
-                    } else {
-                        Priority::Interactive
-                    };
+                    let priority = Priority::page(profile_cached);
                     shell.load(
                         profile,
                         priority,
@@ -593,16 +527,6 @@ impl State {
                             }
                             match result {
                                 Ok(data) => {
-                                    let active = if self.reaction.get_untracked() == Rail::Likes
-                                        && !data.likes.is_empty()
-                                    {
-                                        data.likes.as_slice()
-                                    } else if !data.coins.is_empty() {
-                                        data.coins.as_slice()
-                                    } else {
-                                        data.likes.as_slice()
-                                    };
-                                    prefetch_ordered(&[active], visible_cols);
                                     self.apply_summary(b, data);
                                 }
                                 Err(err) => {
@@ -653,7 +577,6 @@ impl State {
                         },
                     );
                 }
-                let _ = history_cached;
             });
         });
     }

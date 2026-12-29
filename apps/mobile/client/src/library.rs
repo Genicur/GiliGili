@@ -20,7 +20,7 @@ use crate::catalog::{Card, Target};
 
 mod history;
 pub use history::HistoryPage;
-pub(crate) use history::{history_page, history_page_with_mode};
+pub(crate) use history::{cached_history, history_page, history_page_with_mode};
 
 const MAX_PAGES: u16 = 256;
 
@@ -45,6 +45,20 @@ impl Collection {
             reverse: matches!(id, SubscriptionId::Season(_)),
             keyword: String::new(),
             search_all: None,
+        }
+    }
+
+    fn cached_folder(&self) -> Option<NonZeroU64> {
+        match self.id {
+            SubscriptionId::Folder(id)
+                if self.search_all.is_none()
+                    && self.keyword.is_empty()
+                    && self.order == Sort::Added
+                    && !self.reverse =>
+            {
+                Some(id)
+            }
+            _ => None,
         }
     }
 
@@ -464,6 +478,30 @@ pub fn directory(
         .map(|(uid, folders, _)| (uid, folders))
 }
 
+pub async fn open_directory(
+    client: &crate::Client,
+    mode: app_core::snapshots::SnapshotLoad,
+) -> Result<(NonZeroU64, Vec<app_core::favorites::Folder>, bool), RequestError> {
+    if mode == app_core::snapshots::SnapshotLoad::Open
+        && let Some(result) = client
+            .read_local(|app| {
+                let account = capture(app, Purpose::Main)?;
+                let (cached, stale) = app_core::snapshots::SnapshotLoad::Open.plan(|| {
+                    app_core::snapshots::favorite_folders(account.uid).read(app.snapshots())
+                });
+                Ok(cached.map(|folders| (account.uid, folders, stale)))
+            })
+            .await?
+    {
+        return Ok(result);
+    }
+    client
+        .read(app_core::network::Priority::Interactive, move |app| {
+            directory_with_mode(app, mode)
+        })
+        .await
+}
+
 pub fn directory_with_mode(
     app: &Application,
     mode: app_core::snapshots::SnapshotLoad,
@@ -563,7 +601,7 @@ fn resources(
     fetch: impl Fn(u64) -> Result<FavoritePage, RequestError>,
 ) -> Result<(Vec<Card>, Option<Position>), RequestError> {
     let reverse = collection.reversed();
-    let (number, mut raw) = if before.is_none() && reverse {
+    let (number, raw) = if before.is_none() && reverse {
         FavoritePage::fetch_end(
             !collection.season() && !collection.keyword.is_empty(),
             fetch,
@@ -572,6 +610,16 @@ fn resources(
         let page = u64::from(before.unwrap_or(NonZeroU32::MIN).get());
         (page, fetch(page)?)
     };
+    resource_cards(collection, ids, number, raw)
+}
+
+fn resource_cards(
+    collection: &Collection,
+    ids: &mut ResourceIds,
+    number: u64,
+    mut raw: FavoritePage,
+) -> Result<(Vec<Card>, Option<Position>), RequestError> {
+    let reverse = collection.reversed();
     let (SubscriptionId::Folder(media_id) | SubscriptionId::Season(media_id)) = collection.source();
     let next = if raw.complete || raw.items.is_empty() {
         None
@@ -663,6 +711,39 @@ pub fn page(
     cursor: Option<&Cursor>,
 ) -> Result<Page, RequestError> {
     page_with_refresh(app, query, cursor, false)
+}
+
+pub(crate) fn cached_folder(
+    app: &Application,
+    collection: &Collection,
+) -> Result<Option<Page>, RequestError> {
+    let Some(id) = collection.cached_folder() else {
+        return Ok(None);
+    };
+    let account = capture(app, Purpose::Main)?;
+    let query = Query::Collection(collection.clone());
+    validate(&query, None, account.uid)?;
+    let (cached, stale) = app_core::snapshots::SnapshotLoad::Open
+        .plan(|| app_core::snapshots::favorite_page(account.uid, id).read(app.snapshots()));
+    let Some(raw) = cached else { return Ok(None) };
+    let mut resources = ResourceIds::new();
+    let (items, position) = resource_cards(collection, &mut resources, 1, raw)?;
+    check(app, Purpose::Main, &account)?;
+    Ok(Some(Page {
+        resources,
+        watch_later_aids: Default::default(),
+        follows: Default::default(),
+        follow_total: None,
+        account: account.uid,
+        items,
+        next: position.map(|position| Cursor {
+            account: account.uid,
+            query,
+            position,
+            pages: 1,
+        }),
+        stale,
+    }))
 }
 
 pub(crate) fn page_with_refresh(
@@ -797,12 +878,7 @@ pub(crate) fn page_with_refresh(
             }
             _ => return Err(changed()),
         };
-        let folder_head = before.is_none()
-            && !collection.season()
-            && collection.search_all.is_none()
-            && collection.keyword.is_empty()
-            && collection.order == Sort::Added
-            && !collection.reverse;
+        let folder_head = before.is_none() && collection.cached_folder().is_some();
         let folder_mode = if refresh {
             app_core::snapshots::SnapshotLoad::Refresh
         } else {
@@ -888,6 +964,27 @@ mod tests {
     use super::*;
     use app_core::accounts::{Account as Profile, Buvid, Cookies, LoginMethod, Session};
     use std::cell::Cell;
+
+    #[test]
+    fn cached_folder_is_only_used_for_the_default_order_and_scope() {
+        let id = NonZeroU64::MIN;
+        let mut collection = Collection::new(id, SubscriptionId::Folder(id));
+        assert_eq!(collection.cached_folder(), Some(id));
+        collection.reverse = true;
+        assert_eq!(collection.cached_folder(), None);
+        collection.reverse = false;
+        collection.order = Sort::Views;
+        assert_eq!(collection.cached_folder(), None);
+        collection.order = Sort::Added;
+        collection.keyword = "测试".into();
+        assert_eq!(collection.cached_folder(), None);
+        collection.keyword.clear();
+        collection.search_all = Some(id);
+        assert_eq!(collection.cached_folder(), None);
+        collection.search_all = None;
+        collection.id = SubscriptionId::Season(id);
+        assert_eq!(collection.cached_folder(), None);
+    }
 
     struct Accounts {
         selected: Identity,

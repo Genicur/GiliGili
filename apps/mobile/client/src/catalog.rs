@@ -408,6 +408,25 @@ impl From<Page> for Loaded {
     }
 }
 
+impl From<library::Page> for Loaded {
+    fn from(page: library::Page) -> Self {
+        Self {
+            favorite_ids: page.resources,
+            watch_later_aids: page.watch_later_aids,
+            follows: page.follows,
+            follow_total: page.follow_total,
+            stale: page.stale,
+            ..Loaded::owned(
+                Page {
+                    items: page.items,
+                    next: page.next.map(Cursor::Library),
+                },
+                Identity::Saved(page.account),
+            )
+        }
+    }
+}
+
 impl Loaded {
     fn owned(page: Page, identity: Identity) -> Self {
         Self {
@@ -478,7 +497,19 @@ pub async fn load_with_priority(
         } else {
             app_core::snapshots::SnapshotLoad::Open
         };
-        return load_history_with_mode(client, route, cursor, None, mode).await;
+        return load_history_at(client, route, cursor, None, mode, priority).await;
+    }
+    if !refresh
+        && cursor.is_none()
+        && let Browse::Library(library::Query::Collection(collection), _) = &route
+    {
+        let collection = collection.clone();
+        if let Some(page) = client
+            .read_local(move |app| library::cached_folder(app, &collection))
+            .await?
+        {
+            return Ok(page.into());
+        }
     }
     let filters = client
         .preferences
@@ -486,6 +517,24 @@ pub async fn load_with_priority(
         .unwrap_or_else(|e| e.into_inner())
         .dynamics
         .clone();
+    if !refresh
+        && cursor.is_none()
+        && let Browse::Social(
+            query @ social::Query {
+                stream: social::Stream::Timeline(_),
+                ..
+            },
+        ) = &route
+    {
+        let query = query.clone();
+        let selection = filters.clone();
+        if let Some(page) = client
+            .read_local(move |app| social::cached_timeline(app, &query, &selection))
+            .await?
+        {
+            return Ok(page);
+        }
+    }
     client
         .read(priority, move |app| {
             browse_content(app, &route, cursor.as_ref(), &prefs, &filters, refresh)
@@ -516,6 +565,25 @@ pub async fn load_history_with_mode(
     previous: Option<Arc<library::HistoryPage>>,
     mode: app_core::snapshots::SnapshotLoad,
 ) -> Result<Loaded, RequestError> {
+    load_history_at(
+        client,
+        route,
+        cursor,
+        previous,
+        mode,
+        app_core::network::Priority::Interactive,
+    )
+    .await
+}
+
+pub(crate) async fn load_history_at(
+    client: &crate::Client,
+    route: Browse,
+    cursor: Option<Cursor>,
+    previous: Option<Arc<library::HistoryPage>>,
+    mode: app_core::snapshots::SnapshotLoad,
+    priority: app_core::network::Priority,
+) -> Result<Loaded, RequestError> {
     if let Browse::History(keyword) = route {
         return client
             .write(move |app| {
@@ -542,10 +610,19 @@ pub async fn load_history_with_mode(
     if merged {
         client.write(|_| Ok(())).await?;
     }
+    if cursor.is_none() && previous.is_none() && mode == app_core::snapshots::SnapshotLoad::Open {
+        let first = query.clone();
+        if let Some(loaded) = client
+            .read_local(move |app| library::cached_history(app, &first))
+            .await?
+        {
+            return Ok(loaded);
+        }
+    }
     let priority = if cursor.is_some() {
         app_core::network::Priority::Background
     } else {
-        app_core::network::Priority::Interactive
+        priority
     };
     client
         .read(priority, move |app| {
@@ -633,20 +710,7 @@ fn browse_content(
                 _ => return Err(RequestError::Unavailable("内容库分页位置无效。".into())),
             };
             let page = library::page_with_refresh(app, query, cursor, refresh)?;
-            return Ok(Loaded {
-                favorite_ids: page.resources,
-                watch_later_aids: page.watch_later_aids,
-                follows: page.follows,
-                follow_total: page.follow_total,
-                stale: page.stale,
-                ..Loaded::owned(
-                    Page {
-                        items: page.items,
-                        next: page.next.map(Cursor::Library),
-                    },
-                    Identity::Saved(page.account),
-                )
-            });
+            return Ok(page.into());
         }
     };
     if route.filters_creators() {

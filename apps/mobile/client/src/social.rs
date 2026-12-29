@@ -98,38 +98,68 @@ fn strip_authors(
     FollowingStrip { authors, has_more }
 }
 
-pub fn following_strip_cached(
-    app: &Application,
-) -> Result<(Option<FollowingStrip>, bool), RequestError> {
-    let account = app.playback_account_for(Purpose::Main)?;
-    let Some(uid) = account.uid else {
-        return Err(RequestError::SignIn("登录主账号后可查看关注动态。".into()));
-    };
-    let (cached, refresh) =
-        SnapshotLoad::Open.plan(|| snapshots::followed_authors(uid).read(app.snapshots()));
-    let strip = cached.map(|page| strip_authors(page, &[]));
-    Ok((strip, refresh))
+pub(crate) fn invalidate_following(app: &Application, uid: NonZeroU64) {
+    snapshots::mine_following(uid).remove(app.snapshots());
+    snapshots::followed_authors(uid).remove(app.snapshots());
 }
 
-pub fn following_strip(app: &Application) -> Result<FollowingStrip, RequestError> {
-    let account = app.playback_account_for(Purpose::Main)?;
-    let (Some(uid), Some(cookie)) = (account.uid, account.cookie.as_ref()) else {
-        return Err(RequestError::SignIn("登录主账号后可查看关注动态。".into()));
-    };
-    let revision = app.snapshots().revision();
-    let page = app.dynamic_feed().dynamic_followed(None, Some(cookie))?;
-    app.verify_reader(Purpose::Main, Identity::Saved(uid))?;
-    snapshots::followed_authors(uid).write_at(app.snapshots(), revision, &page);
-    let rooms = app_core::live_browse::followed_rooms(|number| {
-        app.live_directory()
-            .live_following(number, cookie)
-            .inspect_err(|error| {
-                log::warn!("followed live status unavailable ({})", error.diagnostic())
-            })
-            .ok()
-    });
-    app.verify_reader(Purpose::Main, Identity::Saved(uid))?;
-    Ok(strip_authors(page, &rooms))
+pub struct Authors {
+    uid: NonZeroU64,
+    page: dynamics::Page<dynamics::FollowedAuthor>,
+}
+
+impl Authors {
+    pub fn cached(app: &Application) -> Result<(Option<Self>, bool), RequestError> {
+        let uid = app
+            .playback_account_for(Purpose::Main)?
+            .uid
+            .ok_or_else(sign_in)?;
+        let (cached, refresh) =
+            SnapshotLoad::Open.plan(|| snapshots::followed_authors(uid).read(app.snapshots()));
+        Ok((cached.map(|page| Self { uid, page }), refresh))
+    }
+
+    pub fn fetch(app: &Application) -> Result<Self, RequestError> {
+        let account = app.playback_account_for(Purpose::Main)?;
+        let uid = account.uid.ok_or_else(sign_in)?;
+        let cookie = account.cookie.as_ref().ok_or_else(sign_in)?;
+        let revision = app.snapshots().revision();
+        let page = app.dynamic_feed().dynamic_followed(None, Some(cookie))?;
+        app.verify_reader(Purpose::Main, Identity::Saved(uid))?;
+        snapshots::followed_authors(uid).write_at(app.snapshots(), revision, &page);
+        Ok(Self { uid, page })
+    }
+
+    pub fn preview(&self) -> FollowingStrip {
+        strip_authors(self.page.clone(), &[])
+    }
+
+    pub fn with_live(self, app: &Application) -> Result<FollowingStrip, RequestError> {
+        let account = app.playback_account_for(Purpose::Main)?;
+        let cookie = account
+            .cookie
+            .as_ref()
+            .filter(|_| account.uid == Some(self.uid))
+            .ok_or_else(sign_in)?;
+        let context = app_core::network::ReadContext::current();
+        let rooms = app_core::live_browse::followed_rooms(|number| {
+            if context.cancelled() {
+                return None;
+            }
+            app.live_directory()
+                .live_following(number, cookie)
+                .inspect_err(|error| {
+                    log::warn!("followed live status unavailable ({})", error.diagnostic())
+                })
+                .ok()
+        });
+        app.verify_reader(Purpose::Main, Identity::Saved(self.uid))?;
+        Ok(strip_authors(self.page, &rooms))
+    }
+}
+
+fn sign_in() -> RequestError {
+    RequestError::SignIn("登录主账号后可查看关注动态。".into())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -905,23 +935,14 @@ pub fn load_with_mode(
                     if let Stream::Topic { sort, .. } = stream {
                         order.receive(&page, *sort);
                     }
-                    for entry in page.items.into_iter().take(100) {
-                        match entry {
-                            FeedItem::Post(mut post) => {
-                                if filters.allows(&post, &|id| blocked.contains_key(&id)) {
-                                    apply_cards(filters, &mut post);
-                                    if query.video_only {
-                                        if let Some(card) = video_card(*post) {
-                                            items.push(card);
-                                        }
-                                    } else {
-                                        items.push(social_card(*post, identity));
-                                    }
-                                }
-                            }
-                            FeedItem::Folded(_) => order.folded = true,
-                        }
-                    }
+                    items = post_cards(
+                        page.items,
+                        query.video_only,
+                        identity,
+                        filters,
+                        &blocked,
+                        &mut order,
+                    );
                     page.next
                 }
             };
@@ -938,6 +959,59 @@ pub fn load_with_mode(
             break;
         }
     }
+    Ok(loaded(
+        identity,
+        stream,
+        items,
+        order,
+        page_number,
+        offset,
+        stale,
+    ))
+}
+
+fn post_cards(
+    entries: Vec<FeedItem>,
+    video_only: bool,
+    identity: Identity,
+    filters: &dynamics::Filters,
+    blocked: &app_core::history::BlockedCreators,
+    order: &mut Order,
+) -> Vec<Card> {
+    let mut items = Vec::new();
+    for entry in entries.into_iter().take(100) {
+        match entry {
+            FeedItem::Post(mut post) => {
+                if filters.allows(&post, &|id| blocked.contains_key(&id)) {
+                    apply_cards(filters, &mut post);
+                    if video_only {
+                        if let Some(card) = video_card(*post) {
+                            items.push(card);
+                        }
+                    } else {
+                        items.push(social_card(*post, identity));
+                    }
+                }
+            }
+            FeedItem::Folded(_) => order.folded = true,
+        }
+    }
+    items
+}
+
+fn loaded(
+    identity: Identity,
+    stream: &Stream,
+    items: Vec<Card>,
+    order: Order,
+    page_number: u16,
+    offset: Option<String>,
+    stale: bool,
+) -> Loaded {
+    let reader = match identity {
+        Identity::Saved(uid) => Some(uid),
+        Identity::Guest => None,
+    };
     let next = offset.map(|offset| {
         Cursor::Social(Box::new(Position {
             reader,
@@ -947,20 +1021,55 @@ pub fn load_with_mode(
             offset,
         }))
     });
-    Ok(Loaded {
-        history: None,
-        bios: Default::default(),
-        favorite_ids: Default::default(),
-        watch_later_aids: Default::default(),
-        follows: Default::default(),
-        follow_total: None,
-        issue: None,
-        weekly_issues: Vec::new(),
-        page: Page { items, next },
+    Loaded {
         identity: Some(identity),
         order: matches!(stream, Stream::Topic { .. }).then_some(order),
         stale,
-    })
+        ..Page { items, next }.into()
+    }
+}
+
+pub(crate) fn cached_timeline(
+    app: &Application,
+    query: &Query,
+    filters: &dynamics::Filters,
+) -> Result<Option<Loaded>, RequestError> {
+    let Stream::Timeline(filter) = &query.stream else {
+        return Ok(None);
+    };
+    let uid = app
+        .playback_account_for(Purpose::Main)?
+        .uid
+        .ok_or_else(sign_in)?;
+    let Some(snapshot) = snapshots::dynamic_feed(uid, filter.source()) else {
+        return Ok(None);
+    };
+    let (cached, stale) = SnapshotLoad::Open.plan(|| snapshot.read(app.snapshots()));
+    let Some(page) = cached else { return Ok(None) };
+    let identity = Identity::Saved(uid);
+    let mut order = Order::default();
+    let items = post_cards(
+        page.items,
+        query.video_only,
+        identity,
+        filters,
+        &crate::creator::blocked(app)?,
+        &mut order,
+    );
+    let offset = page.next.filter(|s| !s.is_empty() && s.len() <= 8192);
+    if items.is_empty() && offset.is_some() {
+        return Ok(None);
+    }
+    app.verify_reader(Purpose::Main, identity)?;
+    Ok(Some(loaded(
+        identity,
+        &query.stream,
+        items,
+        order,
+        1,
+        offset,
+        stale,
+    )))
 }
 
 #[cfg(test)]

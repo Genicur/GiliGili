@@ -274,11 +274,7 @@ impl Directory {
             }
         };
         self.folders.start(async move {
-            let result = client
-                .read(Priority::Interactive, move |app| {
-                    library::directory_with_mode(app, mode)
-                })
-                .await;
+            let result = library::open_directory(&client, mode).await;
             if epoch != b.shell.identity_epoch.get_untracked() {
                 return;
             }

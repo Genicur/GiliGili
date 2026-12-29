@@ -8,7 +8,8 @@ use crate::{
 use app_core::{
     Application, RequestError,
     accounts::{Identity, Purpose},
-    list::{ListPage, MergedHistory, Progress},
+    list::{ListPage, Progress},
+    network::Priority,
     snapshots::{
         self, SnapshotLoad, SnapshotLookup, SnapshotStore, account_profile, favorite_folders,
         mine_following, mine_profile,
@@ -60,7 +61,14 @@ pub async fn history_preview(
     route: Browse,
     unfinished_only: bool,
 ) -> Result<HistoryPreview, RequestError> {
-    history_preview_with_mode(client, route, unfinished_only, SnapshotLoad::Open).await
+    history_preview_with_mode(
+        client,
+        route,
+        unfinished_only,
+        SnapshotLoad::Open,
+        Priority::Interactive,
+    )
+    .await
 }
 
 pub async fn history_preview_with_mode(
@@ -68,6 +76,7 @@ pub async fn history_preview_with_mode(
     route: Browse,
     unfinished_only: bool,
     mode: SnapshotLoad,
+    priority: Priority,
 ) -> Result<HistoryPreview, RequestError> {
     const MAX_EMPTY_PAGES: usize = 3;
     let mut cursor = None;
@@ -79,7 +88,7 @@ pub async fn history_preview_with_mode(
     for page in 0..MAX_EMPTY_PAGES {
         let page_mode = if page == 0 { mode } else { SnapshotLoad::Open };
         let loaded =
-            catalog::load_history_with_mode(client, route.clone(), cursor, previous, page_mode)
+            catalog::load_history_at(client, route.clone(), cursor, previous, page_mode, priority)
                 .await?;
         previous = loaded.history;
         preview.warning = preview
@@ -93,6 +102,7 @@ pub async fn history_preview_with_mode(
         }
         cursor = loaded.page.next;
         if !unfinished_only || !preview.items.is_empty() || cursor.is_none() {
+            preview.items.truncate(LIMIT);
             return Ok(preview);
         }
     }
@@ -219,12 +229,11 @@ fn summary_from_profile(mid: NonZeroU64, mut profile: Profile) -> Summary {
     }
 }
 
-fn cards_from_list(page: ListPage, unfinished_only: bool) -> Vec<Card> {
+fn cards_from_list(page: ListPage) -> Vec<Card> {
     let mut later = library::WatchLaterIds::new();
     page.items
         .into_iter()
         .filter_map(|item| library::list_card(item, &mut later))
-        .filter(|card| !unfinished_only || unfinished(card.progress, card.duration))
         .take(LIMIT)
         .collect()
 }
@@ -273,7 +282,7 @@ pub fn open_cached(
         let (following_page, following_refresh) = mode.plan(|| mine_following(mid).read(store));
         (
             CachedSection {
-                data: later_page.map(|page| cards_from_list(page, false)),
+                data: later_page.map(cards_from_list),
                 refresh: later_refresh,
             },
             CachedSection {
@@ -350,94 +359,34 @@ fn cached_history(
     if mode == SnapshotLoad::Refresh {
         return CachedSection::default();
     }
-    if let Browse::History(keyword) = route {
-        let Ok((_, page)) = catalog::history(app, keyword, None) else {
-            return CachedSection::default();
-        };
-        let mut items = page.items;
-        if unfinished_only {
-            items.retain(|card| unfinished(card.progress, card.duration));
+    let (page, warning, refresh) = match route {
+        Browse::History(keyword) => {
+            let Ok((_, page)) = catalog::history(app, keyword, None) else {
+                return CachedSection::default();
+            };
+            (page, None, false)
         }
-        if unfinished_only && items.is_empty() && page.next.is_some() {
-            return CachedSection::default();
+        Browse::Library(query, _) => {
+            let Ok(Some(loaded)) = library::cached_history(app, query) else {
+                return CachedSection::default();
+            };
+            let warning = loaded.history.as_ref().and_then(|page| page.warning);
+            (loaded.page, warning, loaded.stale)
         }
-        return CachedSection {
-            data: Some(HistoryPreview {
-                items: items.into_iter().take(LIMIT).collect(),
-                warning: None,
-            }),
-            refresh: false,
-        };
-    }
-    let Browse::Library(
-        library::Query::History {
-            merged,
-            category: library::HistoryFilter::All,
-            keyword,
-        },
-        _,
-    ) = route
-    else {
-        return CachedSection::default();
+        _ => return CachedSection::default(),
     };
-    if !keyword.is_empty() {
-        return CachedSection::default();
-    }
-    let Ok(identity) = crate::history::identity(app) else {
-        return CachedSection::default();
-    };
-    let Identity::Saved(uid) = identity else {
-        if !merged {
-            return CachedSection::default();
-        }
-        let Ok((_, page)) = catalog::history(app, "", None) else {
-            return CachedSection::default();
-        };
-        let mut items = page.items;
-        if unfinished_only {
-            items.retain(|card| unfinished(card.progress, card.duration));
-        }
-        if unfinished_only && items.is_empty() && page.next.is_some() {
-            return CachedSection::default();
-        }
-        return CachedSection {
-            data: Some(HistoryPreview {
-                items: items.into_iter().take(LIMIT).collect(),
-                warning: None,
-            }),
-            refresh: false,
-        };
-    };
-    let (cached_cloud, cloud_refresh) =
-        SnapshotLoad::Open.plan(|| snapshots::history(uid).read(app.snapshots()));
-    let Some(cloud_page) = cached_cloud else {
-        return CachedSection::default();
-    };
-    let page = if *merged {
-        let local = app
-            .history()
-            .ok()
-            .and_then(|store| store.local_history(identity, "", None).ok())
-            .unwrap_or(ListPage {
-                items: Vec::new(),
-                categories: None,
-                next: None,
-            });
-        MergedHistory::start(local, cloud_page).1
-    } else {
-        cloud_page
-    };
-    let has_next = page.next.is_some();
-    let items = cards_from_list(page, unfinished_only);
-    if unfinished_only && items.is_empty() && has_next {
+    let items: Vec<_> = page
+        .items
+        .into_iter()
+        .filter(|card| !unfinished_only || unfinished(card.progress, card.duration))
+        .take(LIMIT)
+        .collect();
+    if unfinished_only && items.is_empty() && page.next.is_some() {
         return CachedSection::default();
     }
     CachedSection {
-        data: Some(HistoryPreview {
-            items,
-            warning: None,
-        }),
-        refresh: cloud_refresh,
+        data: Some(HistoryPreview { items, warning }),
+        refresh,
     }
 }
 

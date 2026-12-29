@@ -238,7 +238,7 @@ pub fn toggle_follow(app: &Application, current: Follow) -> Result<Follow, Reque
         current.actor,
         RelationEdit::Relationship(current.owner, change),
     )?;
-    app_core::snapshots::mine_following(current.actor).remove(app.snapshots());
+    crate::social::invalidate_following(app, current.actor);
     app.verify_reader(Purpose::Main, Identity::Saved(current.actor))?;
     Ok(Follow {
         following: !current.following,

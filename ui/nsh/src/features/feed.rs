@@ -1474,6 +1474,7 @@ impl Browser {
         self.request.cancel();
         self.anime.cancel();
         self.continue_watching.cancel();
+        self.following.cancel();
         self.live_following.cancel();
         self.live_preview.stop();
         self.restore.cancel();
@@ -1718,26 +1719,15 @@ impl Browser {
                             } else if !append && mode == Load::Open && loaded.stale {
                                 self.display(loaded, Load::Open);
                                 self.load.set(FeedLoad::Idle);
-                                let refreshed = if cloud {
-                                    catalog::load_history_with_mode(
-                                        &client,
-                                        route,
-                                        None,
-                                        None,
-                                        SnapshotLoad::Refresh,
-                                    )
-                                    .await
-                                } else {
-                                    catalog::load_with_priority(
-                                        &client,
-                                        route,
-                                        None,
-                                        prefs,
-                                        true,
-                                        Priority::Background,
-                                    )
-                                    .await
-                                };
+                                let refreshed = catalog::load_with_priority(
+                                    &client,
+                                    route,
+                                    None,
+                                    prefs,
+                                    true,
+                                    Priority::Background,
+                                )
+                                .await;
                                 match refreshed {
                                     Ok(fresh) => {
                                         let engaged = self.detail.is_open_untracked()

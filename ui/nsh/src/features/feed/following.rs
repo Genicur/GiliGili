@@ -9,6 +9,7 @@ pub(super) struct Following {
     has_more: Signal<bool>,
     request: Task,
     pending: Stored<bool>,
+    updated: Stored<Option<std::time::Instant>>,
     mine: Task,
 }
 
@@ -19,14 +20,15 @@ impl Following {
             has_more: signal(false),
             request: Task::new(),
             pending: stored(false),
+            updated: stored(None),
             mine: Task::new(),
         }
     }
 
     pub(super) fn clear(self) {
         self.mine.cancel();
-        self.request.cancel();
-        self.pending.replace(false);
+        self.cancel();
+        self.updated.replace(None);
         self.authors.set(None);
         self.has_more.set(false);
     }
@@ -67,55 +69,94 @@ impl Following {
         self.authors.set(Some(Rc::new(authors)));
     }
 
+    pub(super) fn cancel(self) {
+        self.request.cancel();
+        self.pending.replace(false);
+    }
+
     pub(super) fn load(self, b: Browser, refresh: bool) {
-        let shell = b.shell;
-        if !refresh && (self.authors.get_untracked().is_some() || self.pending.get()) {
+        if !refresh
+            && (self.pending.get()
+                || self
+                    .updated
+                    .get()
+                    .is_some_and(|at| at.elapsed() < app_core::snapshots::FOLLOW_POLICY.fresh_for))
+        {
             return;
         }
         self.pending.replace(true);
-        let epoch = shell.identity_epoch.get_untracked();
-        let client = shell.client.get();
+        let epoch = b.shell.identity_epoch.get_untracked();
         self.request.start(async move {
-            if !refresh {
-                match client
-                    .read(Priority::Interactive, social::following_strip_cached)
-                    .await
-                {
-                    Ok((Some(strip), _)) => {
-                        if epoch != shell.identity_epoch.get_untracked() {
-                            self.pending.replace(false);
-                            return;
-                        }
-                        self.apply(b, strip);
-                    }
-                    Ok((None, _)) => {}
-                    Err(e) if e.needs_sign_in() => {
-                        self.pending.replace(false);
-                        if epoch == shell.identity_epoch.get_untracked() {
-                            self.has_more.set(false);
-                            self.authors.set(None);
-                        }
-                        return;
-                    }
-                    Err(e) => log::warn!("cached followed authors: {}", e.diagnostic()),
-                }
-            }
-            let result = client
-                .read(Priority::Background, social::following_strip)
-                .await;
+            let result = self.read(b, refresh, epoch).await;
             self.pending.replace(false);
-            if epoch != shell.identity_epoch.get_untracked() {
+            if epoch != b.shell.identity_epoch.get_untracked() {
                 return;
             }
             match result {
-                Ok(strip) => self.apply(b, strip),
+                Ok(strip) => {
+                    self.updated.replace(Some(std::time::Instant::now()));
+                    self.apply(b, strip);
+                }
                 Err(e) if e.needs_sign_in() => {
+                    self.updated.replace(None);
                     self.has_more.set(false);
                     self.authors.set(None);
                 }
                 Err(e) => log::warn!("followed authors: {}", e.diagnostic()),
             }
         });
+    }
+
+    async fn read(
+        self,
+        b: Browser,
+        refresh: bool,
+        epoch: u64,
+    ) -> Result<social::FollowingStrip, RequestError> {
+        let client = b.shell.client.get();
+        let apply = |preview: Option<social::FollowingStrip>| {
+            if epoch != b.shell.identity_epoch.get_untracked() {
+                return Err(RequestError::Unavailable("主账号已切换".into()));
+            }
+            if let Some(strip) = preview {
+                self.apply(b, strip);
+            }
+            Ok(())
+        };
+        let cached = if refresh {
+            None
+        } else {
+            let show = self.authors.with_untracked(Option::is_none);
+            let (cached, preview) = client
+                .read_local(move |app| {
+                    let (authors, stale) = social::Authors::cached(app)?;
+                    let preview = authors
+                        .as_ref()
+                        .filter(|_| show)
+                        .map(social::Authors::preview);
+                    Ok((authors.filter(|_| !stale), preview))
+                })
+                .await?;
+            apply(preview)?;
+            cached
+        };
+        let authors = if let Some(authors) = cached {
+            authors
+        } else {
+            let show = self.authors.with_untracked(Option::is_none);
+            let (authors, preview) = client
+                .read(Priority::page(!show), move |app| {
+                    let authors = social::Authors::fetch(app)?;
+                    let preview = show.then(|| authors.preview());
+                    Ok((authors, preview))
+                })
+                .await?;
+            apply(preview)?;
+            authors
+        };
+        client
+            .read(Priority::Background, move |app| authors.with_live(app))
+            .await
     }
 
     pub(super) fn empty(self) -> bool {
@@ -327,9 +368,8 @@ impl Following {
         use mobile_client::creator::{Location, Query, Shelf};
         let epoch = b.shell.identity_epoch.get_untracked();
         let route = b.route.get_untracked();
-        b.shell.load(
+        b.shell.load_local(
             self.mine,
-            Priority::Interactive,
             |app| {
                 mobile_client::account::snapshot(app)
                     .map(|snapshot| snapshot.selected[Purpose::Main.index()].1)
