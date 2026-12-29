@@ -34,6 +34,7 @@ fn compact_stats(followers: Option<u64>, following: Option<u64>) -> String {
 #[derive(Clone, Copy)]
 pub(super) struct Header {
     data: Signal<Profile>,
+    recent: Stored<Option<Recent<Rc<creator::Profile>>>>,
     pub(super) owner: Stored<Option<NonZeroU64>>,
     request: Task,
 }
@@ -176,6 +177,7 @@ impl Header {
     pub(super) fn new() -> Self {
         Self {
             data: signal(Profile::default()),
+            recent: stored(None),
             owner: stored(None),
             request: Task::new(),
         }
@@ -205,6 +207,51 @@ impl Header {
         self.data.with_untracked(|profile| profile.room)
     }
 
+    fn read(
+        self,
+        shell: Shell,
+        task: Task,
+        uid: NonZeroU64,
+        refresh: bool,
+        done: impl FnOnce(Result<Rc<creator::Profile>, RequestError>) + 'static,
+    ) {
+        let owner = shell.identity_epoch.get_untracked();
+        let epoch = mobile_client::snapshots::epoch();
+        if !refresh
+            && let Some(profile) = self.recent.with(|cache| {
+                cache
+                    .as_ref()?
+                    .get(owner)
+                    .filter(|profile| profile.uid == uid)
+                    .cloned()
+            })
+        {
+            task.cancel();
+            done(Ok(profile));
+            return;
+        }
+        shell.load(
+            task,
+            Priority::Interactive,
+            move |app| creator::profile(app, uid),
+            move |result| {
+                if shell.identity_epoch.get_untracked() != owner || self.owner.get() != Some(uid) {
+                    return;
+                }
+                let result = result.and_then(|profile| {
+                    if profile.uid != uid {
+                        return Err(RequestError::InvalidResponse("UP 主资料与请求不符".into()));
+                    }
+                    let profile = Rc::new(profile);
+                    self.recent
+                        .replace(Some(Recent::new(owner, epoch, profile.clone())));
+                    Ok(profile)
+                });
+                done(result);
+            },
+        );
+    }
+
     pub(super) fn load(self, shell: Shell, uid: NonZeroU64, refresh: bool) {
         if self.owner.get() == Some(uid) && !refresh {
             return;
@@ -212,10 +259,11 @@ impl Header {
         if self.owner.replace(Some(uid)) != Some(uid) {
             self.data.set(Profile::default());
         }
-        shell.load(
+        self.read(
+            shell,
             self.request,
-            Priority::Interactive,
-            move |app| creator::profile(app, uid),
+            uid,
+            refresh,
             move |result| match result {
                 Ok(profile) => self.apply(&profile, shell.tv),
                 Err(e) => self.failed(&e),
@@ -296,10 +344,11 @@ impl Header {
             mode: Load::Refresh,
             refreshing: mode == Load::Refresh && b.count.get_untracked() > 0,
         });
-        b.shell.load(
+        self.read(
+            b.shell,
             b.request,
-            Priority::Interactive,
-            move |app| creator::profile(app, uid),
+            uid,
+            mode == Load::Refresh,
             move |result| {
                 let profile = match result {
                     Ok(profile) => {
@@ -334,7 +383,7 @@ impl Header {
                 if let Some(profile) = profile
                     && shelf == Shelf::Overview
                 {
-                    b.display(creator::overview(profile).into(), mode);
+                    b.display(creator::overview(Rc::unwrap_or_clone(profile)).into(), mode);
                     b.load.set(FeedLoad::Idle);
                 } else {
                     b.fetch(Load::Open);

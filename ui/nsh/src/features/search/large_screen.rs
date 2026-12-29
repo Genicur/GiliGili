@@ -22,6 +22,7 @@ impl Search {
         let i = usize::from(tab == Tab::Discovery);
         let status = self.words.states[i];
         let owner = self.shell.identity_epoch.get_untracked();
+        let epoch = mobile_client::snapshots::epoch();
         status.set(DirectoryState::Loading);
         self.shell.load(
             self.words.directory[i],
@@ -35,6 +36,9 @@ impl Search {
                 }
                 match result {
                     Ok(rows) => {
+                        self.shell.search_cache.with(|cache| {
+                            cache.directory[i] = Some(Recent::new(owner, epoch, rows.clone()))
+                        });
                         status.set(if rows.is_empty() {
                             DirectoryState::Message("暂无内容".into())
                         } else {
@@ -48,9 +52,25 @@ impl Search {
         );
     }
 
-    pub(super) fn refresh_directory(self) {
-        for tab in [Tab::Hot, Tab::Discovery] {
-            self.load_directory(tab);
+    pub(super) fn refresh_directory(self, refresh: bool) {
+        let owner = self.shell.identity_epoch.get_untracked();
+        for (i, tab) in [Tab::Hot, Tab::Discovery].into_iter().enumerate() {
+            if !self.visible(tab) {
+                continue;
+            }
+            if !refresh
+                && let Some(rows) = self
+                    .shell
+                    .search_cache
+                    .with(|cache| cache.directory[i].as_ref()?.get(owner).cloned())
+            {
+                if rows.is_empty() {
+                    self.words.states[i].set(DirectoryState::Message("暂无内容".into()));
+                }
+                self.rows(tab).set(rows);
+            } else {
+                self.load_directory(tab);
+            }
         }
     }
 

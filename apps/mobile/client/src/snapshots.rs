@@ -55,6 +55,10 @@ pub struct Opening {
     pub stale: bool,
 }
 
+pub fn epoch() -> u64 {
+    EPOCH.load(Ordering::Acquire)
+}
+
 pub fn invalidate() {
     EPOCH.fetch_add(1, Ordering::AcqRel);
 }
@@ -197,7 +201,7 @@ fn read(store: &dyn SnapshotStore, ticket: Ticket, mode: SnapshotLoad) -> Openin
             if ticket.filters != stored.filters {
                 return None;
             }
-            let page = safe_page(ticket.home, &stored.page)?;
+            let page = safe_page(ticket.home, stored.page)?;
             Some(Loaded {
                 issue: stored.issue,
                 ..page.into()
@@ -248,10 +252,13 @@ fn commit(
     page: &Page,
     issue: Option<app_core::feed::WeeklyIssue>,
 ) -> SnapshotWrite {
-    if store.revision() != ticket.revision || ticket.epoch != EPOCH.load(Ordering::Acquire) {
+    if page.items.len() > MAX_ITEMS
+        || store.revision() != ticket.revision
+        || ticket.epoch != EPOCH.load(Ordering::Acquire)
+    {
         return SnapshotWrite::Skipped;
     }
-    let Some(page) = safe_page(ticket.home, page) else {
+    let Some(page) = safe_page(ticket.home, page.clone()) else {
         return SnapshotWrite::Skipped;
     };
     let Ok(bytes) = serde_json::to_vec(&StoredPage {
@@ -294,7 +301,7 @@ fn cover(value: Option<&str>) -> Option<String> {
     Some(url.into())
 }
 
-fn safe_page(home: Home, page: &Page) -> Option<Page> {
+fn safe_page(home: Home, mut page: Page) -> Option<Page> {
     if page.items.len() > MAX_ITEMS {
         return None;
     }
@@ -326,7 +333,6 @@ fn safe_page(home: Home, page: &Page) -> Option<Page> {
             return None;
         }
     }
-    let mut page = page.clone();
     for card in &mut page.items {
         card.cover = cover(card.cover.as_deref());
     }
@@ -571,13 +577,13 @@ mod tests {
     #[test]
     fn public_images_drop_queries_while_unknown_images_keep_placeholder_cards() {
         let mut page = page();
-        let safe = safe_page(Home::Popular, &page).unwrap();
+        let safe = safe_page(Home::Popular, page.clone()).unwrap();
         assert_eq!(
             safe.items[0].cover.as_deref(),
             Some("https://i0.hdslb.com/bfs/archive/cover.jpg")
         );
         page.items[0].cover = Some("https://private.invalid/image.jpg?secret=discarded".into());
-        let safe = safe_page(Home::Popular, &page).unwrap();
+        let safe = safe_page(Home::Popular, page.clone()).unwrap();
         assert_eq!(safe.items.len(), 1);
         assert!(safe.items[0].cover.is_none());
         page.items[0].target = Target::Offline(app_core::offline::Key {
@@ -585,10 +591,10 @@ mod tests {
             cid: NonZeroU64::MIN,
             kind: app_core::offline::Kind::Video,
         });
-        assert!(safe_page(Home::Popular, &page).is_none());
+        assert!(safe_page(Home::Popular, page.clone()).is_none());
         page.items[0].target = Target::Online(VideoLink::parse("BV1B7411m7LV").unwrap());
         page.items[0].progress = Some(app_core::list::Progress::Completed);
-        assert!(safe_page(Home::Popular, &page).is_none());
+        assert!(safe_page(Home::Popular, page.clone()).is_none());
     }
     #[test]
     fn malformed_or_oversized_snapshots_do_not_replace_a_valid_home_page() {

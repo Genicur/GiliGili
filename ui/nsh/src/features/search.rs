@@ -20,6 +20,12 @@ use mobile_client::{
 use navigation::{Item, Tab, step};
 use words::Words;
 
+#[derive(Default)]
+pub(crate) struct Cache {
+    default: Option<Recent<Option<app_core::search::SearchDefault>>>,
+    directory: [Option<Recent<Vec<String>>>; 2],
+}
+
 #[derive(Clone, Copy)]
 struct Search {
     shell: Shell,
@@ -166,25 +172,36 @@ fn page(
     };
     if panel.is_global() && options.is_some_and(|o| o.default_word) {
         let owner = shell.identity_epoch.get_untracked();
-        shell.load(
-            panel.default_request,
-            Priority::Background,
-            mobile_client::search::hints::default_word,
-            move |result| {
-                if shell.identity_epoch.get_untracked() == owner
-                    && lifecycle() != Lifecycle::Background
-                    && let Ok(Some(item)) = result
-                {
-                    panel.default_word.set(Some(item));
-                }
-            },
-        );
+        let epoch = mobile_client::snapshots::epoch();
+        let cached = shell
+            .search_cache
+            .with(|cache| cache.default.as_ref()?.get(owner).cloned());
+        if let Some(item) = cached {
+            panel.default_word.set(item);
+        } else {
+            shell.load(
+                panel.default_request,
+                Priority::Background,
+                mobile_client::search::hints::default_word,
+                move |result| {
+                    if shell.identity_epoch.get_untracked() == owner
+                        && lifecycle() != Lifecycle::Background
+                        && let Ok(item) = result
+                    {
+                        shell.search_cache.with(|cache| {
+                            cache.default = Some(Recent::new(owner, epoch, item.clone()))
+                        });
+                        panel.default_word.set(item);
+                    }
+                },
+            );
+        }
     }
     if panel.is_global() && shell.preferences.with_untracked(|p| p.remember()) {
         panel.read_history();
     }
     if panel.is_global() {
-        panel.refresh_directory();
+        panel.refresh_directory(false);
         if !shell.tv
             && panel.visible(Tab::Suggestions)
             && mobile_client::search::hints::suggestible(&panel.term.get_untracked())
@@ -359,9 +376,8 @@ impl Search {
     }
 
     fn read_history(self) {
-        self.shell.load(
+        self.shell.load_local(
             self.read,
-            Priority::Interactive,
             catalog::search_history,
             move |result| match result {
                 Ok(terms) => {
@@ -555,7 +571,7 @@ impl Search {
                     && self.default_word.get_untracked().is_none()
                     && self.term.with_untracked(|v| v.trim().is_empty()) =>
             {
-                self.refresh_directory()
+                self.refresh_directory(true)
             }
             Item::Complete(i) => {
                 if !self.pending.get_untracked()
@@ -571,7 +587,7 @@ impl Search {
             }
             Item::Query | Item::Submit => self.submit(&self.term.get_untracked()),
             Item::Paste => self.paste_query(),
-            Item::Refresh => self.refresh_directory(),
+            Item::Refresh => self.refresh_directory(true),
             Item::Recording => {
                 self.input.blur();
                 dismiss_keyboard();
