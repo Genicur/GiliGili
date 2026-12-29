@@ -258,6 +258,7 @@ impl Setting {
             Self::SystemControls => ("settings-system-media", "接入系统媒体控制"),
             Self::PrivateTitle => ("settings-private-title", "隐藏锁屏和通知中的标题"),
             Self::TrackButtons => ("settings-track-buttons", "媒体键「上一曲 / 下一曲」"),
+            Self::Comment(Control::Weight) => (comment_setting(Control::Weight).0, "智能云屏蔽"),
             Self::Comment(control) => (comment_setting(control).0, control.label()),
             Self::Rate => ("settings-rate", "播放倍速"),
             Self::Rates => ("settings-rates", "自定义倍速列表"),
@@ -1173,7 +1174,7 @@ impl Setting {
                 | Self::MentionLimit
                 | Self::CaptionWeight
                 | Self::CaptionOutline
-                | Self::Comment(Control::FontWeight | Control::Weight)
+                | Self::Comment(Control::FontWeight)
         )
     }
 
@@ -1192,6 +1193,7 @@ impl Setting {
             ) | Self::Comment(
                 Control::Opacity
                     | Control::Area
+                    | Control::Weight
                     | Control::Duration
                     | Control::FixedDuration
                     | Control::WindowSize
@@ -1204,6 +1206,14 @@ impl Setting {
                 | Self::CaptionInset
                 | Self::CaptionSide
         )
+    }
+
+    pub(super) fn slider_style(self, compact: bool) -> settings::SliderStyle {
+        match self {
+            Self::Comment(Control::Weight) => settings::SliderStyle::Levels,
+            _ if compact => settings::SliderStyle::Compact,
+            _ => settings::SliderStyle::Standard,
+        }
     }
 }
 
@@ -1260,7 +1270,7 @@ impl Editor {
             setting.title(),
             labels,
             stacked,
-            compact,
+            setting.slider_style(compact),
             move || self.shell.preferences.with(|p| setting.field(p).selected()),
             draft,
             move || self.shell.preferences.with(|p| setting.value(p)),

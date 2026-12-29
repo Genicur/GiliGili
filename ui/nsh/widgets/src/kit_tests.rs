@@ -1211,7 +1211,7 @@ fn SliderSample() -> impl IntoElement {
             "字幕大小",
             vec!["小".into(), "标准".into(), "大".into()],
             true,
-            false,
+            crate::settings::SliderStyle::Standard,
             || 1,
             draft,
             || "标准".into(),

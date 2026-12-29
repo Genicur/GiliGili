@@ -1257,7 +1257,7 @@ impl Editor {
             let compact_slider = self.detail_width() < 560.;
             let has_help = matches!(note, kit::controls::RowNote::Help(..));
             let stacked = if slider {
-                let control_w = if compact_slider { 184. } else { 322. };
+                let control_w = setting.slider_style(compact_slider).width();
                 self.row_stacked(setting, title, has_help, control_w)
             } else if stepper {
                 let control_w = 190. * font_scale().max(1.);

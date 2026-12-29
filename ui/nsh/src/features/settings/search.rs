@@ -45,6 +45,7 @@ impl Hit {
             | Setting::SponsorCopyUserId
             | Setting::SponsorRegenerateUserId => "空降助手 SponsorBlock 私人用户 ID 提交 投票",
             Setting::Rules => "正则 关键词 UID 用户 黑名单",
+            Setting::Comment(Control::Weight) => "智能云屏蔽 按权重屏蔽 弹幕过滤",
             Setting::Reset => "重置偏好 重置设置",
             Setting::FoldLines => "评论折叠 长评论 不折叠",
             Setting::FoldDepth => "评论折叠 回复折叠 不折叠",

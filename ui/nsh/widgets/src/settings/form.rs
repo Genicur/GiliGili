@@ -383,12 +383,134 @@ pub(super) fn slider_readout_min_width(compact: bool) -> f32 {
     if compact { 58. } else { 64. }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SliderStyle {
+    Compact,
+    Standard,
+    Levels,
+}
+
+impl SliderStyle {
+    pub fn width(self) -> f32 {
+        match self {
+            Self::Compact => 184.,
+            Self::Standard | Self::Levels => 322.,
+        }
+    }
+}
+
+const LEVEL_INSET: f32 = 12.;
+
+fn level_track(count: usize, index: Memo<usize>, draft: Signal<Option<usize>>) -> View {
+    const AXIS: f32 = 15.;
+    let last = count.saturating_sub(1).max(1);
+    let position = move |i: usize| relative(i as f32 / last as f32);
+    let show_minor_label = signal(false);
+    let ticks = (0..count).map(move |i| {
+        let major = i.is_multiple_of(3) || i == last;
+        let active = move || index.get() == i;
+        let half = move || match (active(), major) {
+            (true, _) => 7.,
+            (_, true) => 5.,
+            _ => 3.,
+        };
+        view()
+            .absolute()
+            .top_0()
+            .left(position(i))
+            .ml(px(-LEVEL_INSET))
+            .w(px(2. * LEVEL_INSET))
+            .h_full()
+            .items_center()
+            .child(
+                view()
+                    .test_id(&format!("settings-level-{i}"))
+                    .mt(move || px(AXIS - half()))
+                    .h(move || px(2. * half() + 1.))
+                    .w(move || px(if active() { 5. } else { 1. }))
+                    .rounded(px(2.))
+                    .bg(move || {
+                        let level = index.get();
+                        if i <= level && level != 0 {
+                            tokens::ACCENT.rgba()
+                        } else if major {
+                            tokens::MUTED.rgba()
+                        } else {
+                            tokens::MUTED.rgba().opacity(0.7)
+                        }
+                    })
+                    .scale(move || {
+                        if active() && draft.get().is_some() {
+                            1.12_f32
+                        } else {
+                            1.
+                        }
+                    }),
+            )
+            .child(
+                text(if i == 0 {
+                    "关".to_owned()
+                } else {
+                    i.to_string()
+                })
+                .absolute()
+                .top(px(AXIS + 10.))
+                .w_full()
+                .text_center()
+                .tabular_nums()
+                .text_size(px(11.))
+                .max_font_size_multiplier(1.15_f32)
+                .line_height(px(14.))
+                .number_of_lines(1)
+                .opacity(move || {
+                    if major || active() && show_minor_label.get() {
+                        1_f32
+                    } else {
+                        0.
+                    }
+                })
+                .text_color(move || {
+                    if active() && i != 0 {
+                        tokens::ACCENT
+                    } else {
+                        tokens::MUTED
+                    }
+                    .rgba()
+                }),
+            )
+    });
+    view()
+        .w_full()
+        .h_full()
+        .pointer_events(PointerEvents::None)
+        .accessibility_elements_hidden(true)
+        .on_layout(move |bounds: &Bounds<Points>| {
+            show_minor_label.set(bounds.size.width.0 >= 16. * last as f32);
+        })
+        .child(
+            view()
+                .test_id("settings-level-axis")
+                .absolute()
+                .top(px(AXIS))
+                .h(px(1.))
+                .w_full()
+                .bg(|| tokens::MUTED.rgba().opacity(0.5))
+                .child(
+                    view()
+                        .h_full()
+                        .w(move || position(index.get()))
+                        .bg(tokens::ACCENT),
+                ),
+        )
+        .children(ticks)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn slider(
     title: &'static str,
     labels: Vec<String>,
     stacked: bool,
-    compact: bool,
+    style: SliderStyle,
     selected: impl Fn() -> usize + Copy + 'static,
     draft: Signal<Option<usize>>,
     saved: impl Fn() -> String + Copy + 'static,
@@ -397,14 +519,19 @@ pub fn slider(
 ) -> View {
     let count = labels.len();
     let width = stored(0.);
+    let compact = style == SliderStyle::Compact;
+    let (height, inset) = match style {
+        SliderStyle::Levels => (tokens::MIN_TOUCH_TARGET, LEVEL_INSET),
+        _ => (34., THUMB_SIZE * 0.5),
+    };
     let available = move || count > 1 && enabled();
-    let index = move || {
+    let index = computed(move || {
         draft
             .get()
             .unwrap_or_else(selected)
             .min(count.saturating_sub(1))
-    };
-    let fraction = move || index() as f32 / count.saturating_sub(1).max(1) as f32;
+    });
+    let fraction = move || index.get() as f32 / count.saturating_sub(1).max(1) as f32;
     let readout = computed(move || {
         draft
             .get()
@@ -412,9 +539,9 @@ pub fn slider(
             .unwrap_or_else(saved)
     });
     let update = move |event: &ResponderEvent| {
-        let travel = width.get() - THUMB_SIZE;
+        let travel = width.get() - 2. * inset;
         if travel > 0. && available() {
-            let index = slider_index((event.location.x.0 - THUMB_SIZE * 0.5) / travel, count);
+            let index = slider_index((event.location.x.0 - inset) / travel, count);
             if draft.get_untracked() != Some(index) {
                 draft.set(Some(index));
             }
@@ -440,24 +567,34 @@ pub fn slider(
         .items_center()
         .gap(px(if compact && !stacked { 8. } else { 12. }))
         .when(stacked, |v| v.w_full())
-        .when(!stacked, |v| v.w(px(if compact { 184. } else { 322. })))
+        .when(!stacked, |v| v.w(px(style.width())))
         .max_w_full()
         .opacity(move || if available() { 1_f32 } else { 0.45 })
         .child(
             view()
                 .flex_1()
-                .h(px(34.))
-                .px(px(THUMB_SIZE * 0.5))
+                .h(px(height))
+                .px(px(inset))
                 .group()
-                .hit_slop(controls::touch_insets_for_height(34., Some(0.)))
+                .hit_slop(controls::touch_insets_for_height(height, Some(0.)))
                 .justify_center()
+                .accessible(true)
                 .role(AccessibilityRole::Adjustable)
                 .focusable(true)
+                .accessibility_orientation(Some(nsh_core::geometry::Axis::Horizontal))
+                .accessibility_actions(
+                    ["increment", "decrement"]
+                        .map(|name| nsh_core::AccessibilityActionDef {
+                            name: name.into(),
+                            label: None,
+                        })
+                        .to_vec(),
+                )
                 .accessibility_value(move || {
                     Some(nsh_core::AccessibilityValue {
                         min: Some(0.),
                         max: Some(count.saturating_sub(1) as f32),
-                        now: Some(index() as f32),
+                        now: Some(index.get() as f32),
                         text: Some(readout.get().into()),
                         ..Default::default()
                     })
@@ -489,8 +626,19 @@ pub fn slider(
                 .on_responder_move(update)
                 .on_responder_release(move |_: &ResponderEvent| finish(true))
                 .on_responder_terminate(move |_: &ResponderEvent| finish(false))
-                .child(
-                    slider_track(view())
+                .when(style == SliderStyle::Levels, |v| {
+                    v.test_id("settings-level-slider").child(
+                        view()
+                            .absolute()
+                            .inset_0()
+                            .rounded(px(tokens::radius::SM))
+                            .pointer_events(PointerEvents::None)
+                            .group_focus_visible(|v| v.border_color(tokens::FOCUS_RING).border_2()),
+                    )
+                })
+                .child(match style {
+                    SliderStyle::Levels => level_track(count, index, draft),
+                    _ => slider_track(view())
                         .pointer_events(PointerEvents::None)
                         .w_full()
                         .child(
@@ -512,13 +660,18 @@ pub fn slider(
                                 })
                                 .group_hover(|v| v.bg(tokens::ACCENT_HOVER)),
                         ),
-                ),
+                }),
         )
         .child(
             view()
                 .test_id("settings-slider-readout")
                 .flex_none()
-                .min_w(px(slider_readout_min_width(compact)))
+                .min_w(px(if style == SliderStyle::Levels {
+                    44.
+                } else {
+                    slider_readout_min_width(compact)
+                }))
+                .accessibility_elements_hidden(true)
                 .items_end()
                 .child(
                     text(move || readout.get())

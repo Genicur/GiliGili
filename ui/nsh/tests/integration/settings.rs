@@ -7,6 +7,7 @@ mod caption_drag;
 mod card_width;
 mod cdn;
 mod cloud;
+mod cloud_scale;
 mod comment_rules;
 mod comment_visibility;
 mod decode_phone;
