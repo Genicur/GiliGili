@@ -28,7 +28,7 @@
     ```sh
     brew install --cask mengdehong/tap/giligili
     ```
-  - **首次打开后**：在「应用程序」中打开 GiliGili。没钱买签名，如果要用，在终端运行以下命令，移除整个应用包的下载隔离属性。
+  - **首次打开后**：在「应用程序」中打开 GiliGili。没签名，如果要用，在终端运行以下命令，移除整个应用包的下载隔离属性。
     ```sh
     xattr -dr com.apple.quarantine "/Applications/GiliGili.app"
     open "/Applications/GiliGili.app"
