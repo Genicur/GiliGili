@@ -44,7 +44,7 @@ jobs:
       bench_windows: ${{ steps.select.outputs.bench_windows }}
       macos_runner: ${{ steps.route.outputs.macos || 'macos-26' }}
       linux_runner: ${{ steps.route.outputs.linux || 'ubuntu-24.04' }}
-      mobile_runner: ${{ (inputs.runner == 'local' || steps.select.outputs.linux != 'true') && steps.route.outputs.linux || 'ubuntu-24.04' }}
+      mobile_runner: ${{ steps.route.outputs.linux || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -92,7 +92,6 @@ jobs:
     runs-on: ${{ needs.scope.outputs.mobile_runner }}
     timeout-minutes: 30
     env:
-      CARGO_BUILD_JOBS: '4'
       CARGO_INCREMENTAL: '0'
       CARGO_PROFILE_TEST_STRIP: symbols
     steps:
@@ -119,6 +118,7 @@ jobs:
         shell: bash
         run: |
           if [[ "$RUNNER_ENVIRONMENT" == "github-hosted" ]]; then
+            echo "CARGO_BUILD_JOBS=4"
             echo "GILIGILI_CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}"
             echo "GILIGILI_MOBILE_TARGET_DIR=$PWD/outputs/mobile/build/target"
             echo "GILIGILI_MOBILE_MPV_TARGET_DIR=$PWD/apps/mobile/mpv/target"
@@ -126,6 +126,7 @@ jobs:
           else
             cache_root="$(dirname "$RUNNER_TEMP")/giligili-ci-cache/mobile"
             mkdir -p "$cache_root"
+            echo "CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-6}"
             echo "GILIGILI_TOOLCHAINS_DIR=${GILIGILI_TOOLCHAINS_DIR:-$cache_root/toolchains}"
             echo "GILIGILI_CARGO_HOME=${GILIGILI_CARGO_HOME:-$cache_root/cargo}"
             echo "GILIGILI_NSH_SOURCE=${GILIGILI_NSH_SOURCE:-$cache_root/nsh}"
