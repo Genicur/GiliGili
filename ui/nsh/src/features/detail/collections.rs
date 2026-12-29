@@ -23,7 +23,7 @@ pub(super) fn watch_label(
 ) -> Option<String> {
     match history.status(index)? {
         app_core::list::Progress::Completed => Some("已看完".into()),
-        app_core::list::Progress::Elapsed(time) if !time.is_zero() => {
+        app_core::list::Progress::Elapsed(time) if time.as_secs() > 0 => {
             let prefix = if history.latest() == Some(index) {
                 "上次看到"
             } else {

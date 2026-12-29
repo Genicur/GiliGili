@@ -505,7 +505,7 @@ impl RowWatch {
 
     pub(super) fn label(self, thumbnail: bool) -> Option<String> {
         match self.progress? {
-            Progress::Elapsed(time) if !time.is_zero() && (self.latest || !thumbnail) => {
+            Progress::Elapsed(time) if time.as_secs() > 0 && (self.latest || !thumbnail) => {
                 let prefix = if self.latest { "上次看到 " } else { "看到 " };
                 Some(format!("{prefix}{}", super::timestamp(time.as_secs_f64())))
             }
@@ -3305,6 +3305,11 @@ mod tests {
         assert!(watch.completed());
         watch.latest = false;
         assert_eq!(watch.label(false), None);
+        watch.progress = Some(Progress::Elapsed(Duration::from_millis(800)));
+        assert_eq!(watch.label(false), None);
+        watch.latest = true;
+        assert_eq!(watch.label(false).as_deref(), Some("上次观看"));
+        assert_eq!(watch.label(true).as_deref(), Some("上次观看"));
         assert_eq!(RowWatch::default().label(true), None);
     }
 

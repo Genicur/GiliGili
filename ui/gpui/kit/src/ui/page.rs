@@ -1007,7 +1007,7 @@ impl RenderOnce for RowActions {
 pub fn progress_label(progress: Option<Progress>) -> Option<String> {
     match progress {
         Some(Progress::Completed) => Some("已看完".to_owned()),
-        Some(Progress::Elapsed(elapsed)) if !elapsed.is_zero() => {
+        Some(Progress::Elapsed(elapsed)) if elapsed.as_secs() > 0 => {
             Some(format!("已观看 {}", duration_label(elapsed)))
         }
         _ => None,
@@ -1267,6 +1267,7 @@ mod tests {
     fn progress_labels_match_across_library_lists() {
         assert_eq!(progress_label(None), None);
         assert_eq!(progress_label(Some(Progress::Elapsed(Duration::ZERO))), None);
+        assert_eq!(progress_label(Some(Progress::Elapsed(Duration::from_millis(900)))), None);
         assert_eq!(
             progress_label(Some(Progress::Elapsed(Duration::from_secs(70)))).as_deref(),
             Some("已观看 01:10")

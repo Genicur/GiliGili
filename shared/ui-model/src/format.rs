@@ -44,7 +44,7 @@ pub fn compact_follow_details(item: &FollowedSeason, kind: BrowseKind) -> String
             format!("第{ep}{unit} / 共{total}{unit}")
         }
         (Some(FollowPosition { episode: Some(ep), .. }), None) => format!("第{ep}{unit}"),
-        (Some(FollowPosition { elapsed: Some(elapsed), .. }), _) => {
+        (Some(FollowPosition { elapsed: Some(elapsed), .. }), _) if elapsed.as_secs() > 0 => {
             format!("看到 {}", format_follow_elapsed(elapsed))
         }
         _ if item.progress_text.is_some() => item.progress_text.clone().unwrap_or_default(),
@@ -56,7 +56,7 @@ pub fn compact_follow_details(item: &FollowedSeason, kind: BrowseKind) -> String
 pub fn follow_progress_label(item: &FollowedSeason, kind: BrowseKind) -> String {
     let unit = episode_unit(kind);
     if let Some(position) = item.position() {
-        return match (position.episode, position.elapsed.filter(|t| !t.is_zero())) {
+        return match (position.episode, position.elapsed.filter(|t| t.as_secs() > 0)) {
             (Some(episode), Some(elapsed)) => {
                 format!("看到第{episode}{unit} {}", format_follow_elapsed(elapsed))
             }
