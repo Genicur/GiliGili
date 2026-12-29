@@ -303,6 +303,11 @@ fn same_phone_subpage(a: &Browse, b: &Browse) -> bool {
 
 fn subpage_slide(old: &Browse, new: &Browse) -> Option<f32> {
     match (old, new) {
+        (Browse::Live(..), Browse::Live(..)) => {
+            let from = discovery::personal_index(old)?;
+            let to = discovery::personal_index(new)?;
+            (from != to).then(|| crate::kit::transition::ordered(&from, &to))
+        }
         (Browse::Search(a), Browse::Search(b)) => {
             let delta = filters::slide(a, b);
             (delta != 0.).then_some(delta)
@@ -2145,6 +2150,8 @@ impl Browser {
                 return;
             }
             if let Browse::Channel(Channel::Following(query)) = route {
+            } else if let Some(index) = discovery::personal_index(&route) {
+                discovery::swipe_personal(self, index, swipe);
                 channels::swipe_following(self, query, swipe);
             } else {
                 ranking::swipe(self, &route, swipe);

@@ -150,6 +150,11 @@ fn phone_directory_binds_avatars_by_uid_and_keeps_scope_after_dismissal() -> Res
     };
     let first = "id:account-select-1";
     let second = "id:account-select-2";
+    drag(&mut ui, "id:account-scopes", 85., 2.)?;
+    assert!(ui.screen().selected("id:account-scope-1")?);
+    assert!(ui.screen().selected(first)?);
+    drag(&mut ui, "id:account-scopes", -85., 2.)?;
+    assert!(ui.screen().selected("id:account-scope-2")?);
     drag(&mut ui, first, -4., -55.)?;
     assert!(!ui.screen().enabled("id:account-remove-1")?);
     drag(&mut ui, first, -80., 3.)?;

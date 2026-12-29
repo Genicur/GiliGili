@@ -43,16 +43,19 @@ impl AccountPage {
         String::new()
     }
 
+    fn scope_choices() -> impl Iterator<Item = Option<Purpose>> {
+        std::iter::once(None).chain(Purpose::ALL.map(Some))
+    }
+
     fn scopes(self) -> View {
         let ctx = self.shell.ui_ctx;
-        let choices = std::iter::once(None).chain(Purpose::ALL.map(Some));
         view()
             .test_id("account-scopes")
             .flex_row()
             .flex_none()
             .px(px(tokens::space::SM))
             .py(px(tokens::space::SM))
-            .children(choices.enumerate().map(|(index, key)| {
+            .children(Self::scope_choices().enumerate().map(|(index, key)| {
                 let (glyph, short) = match key {
                     None => (VIEW_GRID, "全部"),
                     Some(Purpose::Main) => (PROFILE, "主账号"),
@@ -125,7 +128,19 @@ impl AccountPage {
                 1
             }
         });
-        view().flex_1().min_h_0().items_center().child(
+        let directory = crate::kit::tabs::swipe_tabs(self.shell, move |swipe| {
+            if matches!(
+                self.mode.get_untracked(),
+                AccountMode::Directory { remove: None }
+            ) && !self.reading.get_untracked()
+                && untracked(|| self.has_accounts())
+                && let Some(scope) =
+                    swipe.neighbor(Self::scope_choices(), self.scope.get_untracked())
+            {
+                self.perform(Command::Scope(scope));
+            }
+        });
+        directory.flex_1().min_h_0().items_center().child(
             view()
                 .w_full()
                 .max_w(px(tokens::space::SETTINGS_MAX_WIDTH))

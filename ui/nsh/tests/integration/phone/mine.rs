@@ -1,5 +1,6 @@
 use crate::common::*;
-use nsh_core::prelude::{Size, px};
+use nsh_core::prelude::{Size, point, px};
+use nsh_testing::DragOptions;
 
 #[test]
 fn mine_fits_a_narrow_window_and_uses_touch_navigation() -> Result<(), String> {
@@ -77,6 +78,14 @@ fn mine_fits_a_narrow_window_and_uses_touch_navigation() -> Result<(), String> {
         .bounds;
     assert!(submit.size.width.0 <= 220.);
     assert!((submit.origin.x.0 + submit.size.width.0 / 2. - 160.).abs() < 1.);
+    for (dx, method) in [(100., "sms"), (-100., "password"), (100., "sms")] {
+        ui.drag(
+            "id:login-submit",
+            point(px(dx), px(2.)),
+            DragOptions::default(),
+        )?;
+        assert!(ui.screen().selected(&format!("id:login-{method}"))?);
+    }
     ui.press("id:login-send")?;
     expect(&mut ui, "text:请先阅读并同意用户协议和隐私政策。")?;
     ui.press("id:login-agree")?;

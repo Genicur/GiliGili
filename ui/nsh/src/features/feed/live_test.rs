@@ -691,6 +691,26 @@ fn phone_live_gallery_scrolls_independently_and_opens_followed_rooms() -> Result
         .screen()
         .layout("id:live-directory-open")?
         .unwrap()
+#[test]
+fn phone_live_swipes_between_following_and_history_without_stacking_pages() -> Result<(), String> {
+    let (_private, mut ui) = start_harness(false, 390., 844., 412)?;
+    ui.wait_for("id:live-following-all")?;
+    ui.press("id:live-following-all")?;
+    ui.wait_for("id:chart-title")?;
+    assert!(ui.screen().selected("label:关注直播")?);
+    for (dx, tab) in [(-120., "观看历史"), (-120., "观看历史"), (120., "关注直播")] {
+        ui.drag(
+            "id:videos",
+            point(px(dx), px(3.)),
+            nsh_testing::DragOptions::default(),
+        )?;
+        assert!(ui.screen().selected(&format!("label:{tab}"))?, "{tab}");
+    }
+    ui.press("id:chart-back")?;
+    ui.wait_for("id:live-following-all")?;
+    Ok(())
+}
+
         .bounds;
     assert!(directory.origin.x < history.origin.x);
     assert!(history.origin.y + history.size.height <= gallery.origin.y);

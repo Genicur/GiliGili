@@ -1,4 +1,5 @@
 use super::*;
+use crate::kit::tabs::{Swipe, phone_swipe_tabs};
 pub(super) use ui_model::settings::SettingsCategory as Section;
 use ui_model::settings::SettingsSection as Page;
 
@@ -149,6 +150,17 @@ impl Editor {
         )
     }
 
+    fn section_container(self) -> View {
+        phone_swipe_tabs(self.shell, move |direction| {
+            let section = self.category.get_untracked().page().category();
+            if self.overlay.get_untracked().is_none()
+                && let Some(next) = direction.neighbor(self.sections(), section)
+            {
+                self.open_section(next);
+            }
+        })
+    }
+
     pub(super) fn settings_body(self) -> View {
         let ctx = self.shell.ui_ctx;
         let tabs = computed(move || {
@@ -157,15 +169,7 @@ impl Editor {
             (!matches!(category, Category::Detail(_)) && !self.section_tabs(section).is_empty())
                 .then_some(section)
         });
-        view()
-            .map(|v| {
-                kit::back::layer(
-                    v,
-                    kit::back::Layer::PaneWhen(computed(move || {
-                        ctx.get().is_tablet() || matches!(self.category.get(), Category::Detail(_))
-                    })),
-                )
-            })
+        self.section_container()
             .map(crate::kit::transition::changes(
                 ctx,
                 move || self.category.get(),
@@ -253,14 +257,12 @@ impl Editor {
             (FocusArea::Search, "ok" | "down") => self.open_search(),
             (FocusArea::Search, "left") => self.focus.set(FocusArea::Category(Section::System)),
             (FocusArea::Category(section), "left" | "right") => {
-                let mut rows = self.sections();
-                let next = if key == "left" {
-                    rows.take_while(|s| *s != section).last()
+                let direction = if key == "left" {
+                    Swipe::Previous
                 } else {
-                    rows.find(|s| *s == section);
-                    rows.next()
+                    Swipe::Next
                 };
-                if let Some(next) = next {
+                if let Some(next) = direction.neighbor(self.sections(), section) {
                     self.open_section(next);
                     self.focus.set(FocusArea::Category(next));
                 } else if key == "left" {

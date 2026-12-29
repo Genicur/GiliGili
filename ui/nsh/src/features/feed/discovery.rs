@@ -544,11 +544,27 @@ pub(super) fn action(name: impl Into<String>, id: &str, press: impl Fn() + 'stat
         .child(label(name, 14., tokens::ACCENT))
 }
 
+const PERSONAL: [(&str, Section); 2] = [
+    ("关注直播", Section::Following),
+    ("观看历史", Section::History),
+];
+
+pub(super) fn personal_index(route: &Browse) -> Option<usize> {
+    let Browse::Live(section, _) = route else {
+        return None;
+    };
+    PERSONAL.iter().position(|(_, item)| item == section)
+}
+
 pub(super) fn personal(route: &Browse) -> bool {
-    matches!(
-        route,
-        Browse::Live(Section::Following | Section::History, _)
-    )
+    personal_index(route).is_some()
+}
+
+pub(super) fn swipe_personal(b: Browser, index: usize, swipe: Swipe) {
+    if let Some(next) = swipe.adjacent(index, PERSONAL.len()) {
+        let (name, section) = PERSONAL[next];
+        b.go(Browse::Live(section, name.into()));
+    }
 }
 
 pub(super) fn is_history(route: &Browse) -> bool {
@@ -565,12 +581,11 @@ pub(super) fn history(b: Browser) {
 }
 
 pub(super) fn personal_tabs(b: Browser) -> View {
-    view().h(px(44.)).flex_row().items_center().children(
-        [
-            ("关注直播", Section::Following),
-            ("观看历史", Section::History),
-        ]
-        .map(move |(name, section)| {
+    view()
+        .h(px(44.))
+        .flex_row()
+        .items_center()
+        .children(PERSONAL.map(move |(name, section)| {
             crate::kit::tabs::fixed_tab(
                 b.shell,
                 name,
@@ -581,8 +596,7 @@ pub(super) fn personal_tabs(b: Browser) -> View {
                 || false,
                 move || b.go(Browse::Live(section, name.into())),
             )
-        }),
-    )
+        }))
 }
 
 fn chip(name: String, selected: bool, press: impl Fn() + 'static) -> View {

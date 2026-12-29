@@ -52,6 +52,37 @@ impl Swipe {
     pub(crate) fn index<T: PartialEq>(self, tabs: &[T], current: T) -> Option<usize> {
         self.adjacent(tabs.iter().position(|item| *item == current)?, tabs.len())
     }
+
+    pub(crate) fn neighbor<T: PartialEq>(
+        self,
+        tabs: impl IntoIterator<Item = T>,
+        current: T,
+    ) -> Option<T> {
+        let mut tabs = tabs.into_iter();
+        let mut previous = None;
+        while let Some(tab) = tabs.next() {
+            if tab == current {
+                return match self {
+                    Self::Previous => previous,
+                    Self::Next => tabs.next(),
+                };
+            }
+            previous = Some(tab);
+        }
+        None
+    }
+}
+
+pub(crate) fn phone_swipe_tabs(
+    input: impl Into<super::InputContext>,
+    on_swipe: impl Fn(Swipe) + 'static,
+) -> View {
+    let input = input.into();
+    if input.ui_ctx.get_untracked().is_phone() {
+        swipe_tabs(input, on_swipe)
+    } else {
+        view()
+    }
 }
 
 pub(crate) fn swipe_tabs(

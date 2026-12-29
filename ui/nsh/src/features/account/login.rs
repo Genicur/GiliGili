@@ -526,8 +526,13 @@ impl AccountPage {
                 ((h - 632.) * 0.32).clamp(8., 120.)
             }
         };
-        view()
-            .flex_1()
+        let body = crate::kit::tabs::phone_swipe_tabs(self.shell, move |swipe| {
+            if let Some(method) = swipe.neighbor(self.methods(), f.method.get_untracked()) {
+                self.activate_login(method.item());
+            }
+        });
+        body.flex_1()
+            .pan_enabled(move || !self.mode.with(AccountMode::is_busy))
             .min_h_0()
             .pb(move || px(ctx.get().overscan_padding().bottom + keyboard_height().0))
             .pr(move || px(ctx.get().overscan_padding().right))

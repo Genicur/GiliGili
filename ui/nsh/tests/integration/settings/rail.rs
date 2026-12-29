@@ -1,5 +1,47 @@
 use crate::common::*;
-use nsh_core::prelude::{Size, px};
+use nsh_core::prelude::{Size, point, px};
+use nsh_testing::DragOptions;
+
+#[test]
+fn phone_swipes_follow_visible_settings_categories_from_lists_and_details() -> Result<(), String> {
+    let (_private, mut ui) = guest_with_device(false, false, false, false, Some(360))?;
+    ui.set_viewport(Size {
+        width: px(360.),
+        height: px(740.),
+    })?;
+    ui.wait_for("id:nav-mine")?;
+    ui.press("id:nav-mine")?;
+    ui.wait_for("id:mine-settings")?;
+    ui.press("id:mine-settings")?;
+    ui.wait_for("id:settings-autoplay")?;
+    let left = point(px(-120.), px(4.));
+    let right = point(px(120.), px(4.));
+    for (row, direction, category) in [
+        ("settings-autoplay", right, "settings-cat-1"),
+        ("settings-mode", right, "settings-cat-1"),
+        ("settings-mode", left, "settings-viewing"),
+        ("settings-autoplay", left, "settings-content"),
+        ("settings-source", left, "settings-cat-4"),
+        ("settings-proxy", left, "settings-cat-4"),
+        ("settings-proxy", right, "settings-content"),
+        ("settings-source", right, "settings-viewing"),
+    ] {
+        ui.drag(&format!("id:{row}"), direction, DragOptions::default())?;
+        assert!(
+            navigation::selected(ui.screen(), &format!("id:{category}")),
+            "{row} to {category}"
+        );
+    }
+    ui.press("id:settings-player")?;
+    ui.wait_for("id:settings-quality")?;
+    ui.drag("id:settings-quality", left, DragOptions::default())?;
+    wait_selected(&mut ui, "id:settings-content")?;
+    ui.drag("id:settings-source", right, DragOptions::default())?;
+    wait_selected(&mut ui, "id:settings-viewing")?;
+    ui.wait_for("id:settings-autoplay")?;
+    assert!(ui.screen().id("id:settings-parent").is_err());
+    Ok(())
+}
 
 #[test]
 fn wide_tablet_settings_categories_are_visible_and_keep_the_active_page() -> Result<(), String> {
