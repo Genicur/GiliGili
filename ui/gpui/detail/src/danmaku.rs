@@ -158,6 +158,10 @@ impl PageData {
     }
 }
 
+fn has_list_content(total: Option<u64>, pages: Option<&BTreeMap<u64, PageData>>) -> bool {
+    total != Some(0) || pages.is_some_and(|pages| pages.values().any(|page| !page.rows.is_empty()))
+}
+
 struct Filter {
     local: Arc<Matcher>,
     cloud: Option<Arc<CloudRules>>,
@@ -880,6 +884,19 @@ impl DetailView {
         cx.emit(DanmakuPreferences::Toggle);
     }
 
+    pub(super) fn online_danmaku_list_available(&self) -> bool {
+        let Load::Ready(video) = &self.detail else {
+            return false;
+        };
+        !self.media.audio_only
+            && self.playback_kind().supports_online_danmaku()
+            && video.start.is_ok()
+            && has_list_content(
+                video.detail.stats.as_ref().and_then(|stats| stats.danmaku),
+                self.danmaku.pages(),
+            )
+    }
+
     fn bind_danmaku(&mut self, cx: &mut Context<Self>) -> Option<Video> {
         if !self.playback_kind().supports_danmaku_controls() {
             return None;
@@ -956,7 +973,11 @@ impl DetailView {
                     if self.sidebar_tab == Some(super::episodes::SidebarTab::Danmaku)
                         && self.danmaku.list.is_none() =>
                 {
-                    self.open_danmaku_list(segment_index(position), cx);
+                    if self.online_danmaku_list_available() {
+                        self.open_danmaku_list(segment_index(position), cx);
+                    } else {
+                        self.sidebar_tab = None;
+                    }
                 }
                 DanmakuSource::Unbound
                 | DanmakuSource::Online(_)
@@ -1136,6 +1157,9 @@ impl DetailView {
                     view.fetch_danmaku_segment(index, SegmentRequest::Load, cx);
                     return;
                 }
+                if request == SegmentRequest::Refresh {
+                    view.dismiss_empty_danmaku_list();
+                }
                 if view.danmaku.timeline_page.is_some_and(|page| page.abs_diff(index) <= 1) {
                     view.danmaku.rebuild_cues(cx);
                 }
@@ -1267,6 +1291,7 @@ impl DetailView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use app_core::danmaku::Mode;
 
     #[test]
     fn saving_quick_settings_only_updates_edited_defaults_and_clears_the_draft() {
@@ -1303,14 +1328,8 @@ mod tests {
         assert!(changes.is_empty());
     }
 
-    #[test]
-    fn async_rebuild_caches_segments_invalidates_on_changes_and_drops_stale_revisions() {
-        use app_core::danmaku::Mode;
-        use gpui_kit::{AppContext, TestAppContext, TestDispatcher};
-
-        struct Harness(DanmakuState);
-
-        let row = |id: u64, secs: u64, text: &str| Danmaku {
+    fn row(id: u64, secs: u64, text: &str) -> Danmaku {
+        Danmaku {
             id: NonZeroU64::new(id).unwrap(),
             position: Duration::from_secs(secs),
             mode: Mode::Scroll,
@@ -1323,7 +1342,28 @@ mod tests {
             advanced: None,
             picture: None,
             weight: 5,
-        };
+        }
+    }
+
+    #[test]
+    fn danmaku_list_hides_only_for_a_confirmed_empty_video() {
+        assert!(!has_list_content(Some(0), None));
+        let mut pages = BTreeMap::from([(25, PageData::ready(vec![]))]);
+        assert!(!has_list_content(Some(0), Some(&pages)));
+        assert!(has_list_content(None, Some(&pages)));
+        assert!(has_list_content(Some(1), Some(&pages)));
+
+        pages.insert(1, PageData::ready(vec![row(1, 10, "第一条")]));
+        assert!(has_list_content(Some(0), Some(&pages)));
+        pages.get_mut(&1).unwrap().set_rows(vec![]);
+        assert!(!has_list_content(Some(0), Some(&pages)));
+    }
+
+    #[test]
+    fn async_rebuild_caches_segments_invalidates_on_changes_and_drops_stale_revisions() {
+        use gpui_kit::{AppContext, TestAppContext, TestDispatcher};
+
+        struct Harness(DanmakuState);
 
         let app = TestAppContext::build(TestDispatcher::new(0), None);
         let entity = app.update(|cx| {

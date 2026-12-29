@@ -1860,10 +1860,7 @@ impl DetailView {
                 self.episode_queue.playlist_label().into(),
             ));
         }
-        if kind.supports_danmaku_controls()
-            && !self.media.audio_only
-            && matches!(&self.detail, Load::Ready(video) if video.start.is_ok())
-        {
+        if self.online_danmaku_list_available() {
             tabs.push((SidebarTab::Danmaku, "弹幕列表".into()));
         }
         if self.captions_available() {

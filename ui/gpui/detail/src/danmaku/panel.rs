@@ -185,6 +185,19 @@ impl DetailView {
         ))
     }
 
+    pub(super) fn dismiss_empty_danmaku_list(&mut self) {
+        if self.online_danmaku_list_available() {
+            return;
+        }
+        if self.sidebar_tab == Some(SidebarTab::Danmaku) {
+            self.sidebar_tab = None;
+        }
+        if self.control_menu.active() == Some(ControlPanel::DanmakuList) {
+            self.close_control_panel();
+        }
+        self.danmaku.list = None;
+    }
+
     pub(crate) fn show_danmaku_list(&mut self, popover: bool, cx: &mut Context<Self>) {
         if self.bind_danmaku(cx).is_none() {
             return;
@@ -1125,6 +1138,9 @@ impl DetailView {
                 }
                 if success && let Some(list) = &mut state.list {
                     list.report = None;
+                }
+                if success && recall {
+                    view.dismiss_empty_danmaku_list();
                 }
                 cx.notify();
             });
