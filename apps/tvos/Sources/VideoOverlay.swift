@@ -5,14 +5,17 @@ import CoreText
 private struct GiliGiliOverlayMotion {
     private var state = [Double](repeating: 0, count: 6)
     private var sampledAt = 0.0
+    private var lastFrame = 0.0
     private var anchored = false
+
+    var lastReport: Double? { anchored ? state[3] : nil }
 
     mutating func reset() { anchored = false }
 
     mutating func project(timestamp: Double, positionMs: Int64, speed: Float) -> Double {
-        let sampleAt = anchored ? max(timestamp, sampledAt) : timestamp
+        lastFrame = anchored ? max(timestamp, lastFrame) : timestamp
         let active = anchored
-        let ageMs = active ? (sampleAt - sampledAt) * 1000.0 : 0.0
+        let ageMs = active ? (lastFrame - sampledAt) * 1000.0 : 0.0
         let at = active ? min(state[2], state[0] + ageMs * state[1]) : Double(positionMs)
         if active && state[4] == Double(speed) && (ageMs < 50.0 || Double(positionMs) <= state[3]) {
             return at
@@ -26,7 +29,7 @@ private struct GiliGiliOverlayMotion {
         }
         if status > 0 {
             anchored = true
-            sampledAt = sampleAt
+            sampledAt = lastFrame
             return state[0]
         }
         return at
@@ -49,15 +52,10 @@ private struct GiliGiliLiveClock {
     }
 
     mutating func sample(timestamp: Double = CACurrentMediaTime(), playing: Bool) -> Double {
-        if running {
-            positionMs += max(0.0, (timestamp - anchorTime) * 1000.0)
-        }
-        if playing {
-            anchorTime = timestamp
-            running = true
-        } else {
-            running = false
-        }
+        let now = running ? max(anchorTime, timestamp) : timestamp
+        if running { positionMs += (now - anchorTime) * 1000.0 }
+        anchorTime = now
+        running = playing
         return positionMs
     }
 }
@@ -118,6 +116,7 @@ private struct GiliGiliLivePayload: Decodable {
 }
 
 private struct GiliGiliVideoViewport: Equatable, Sendable {
+    let picture: CGRect
     let rect: CGRect
     let transform: CGAffineTransform
 }
@@ -143,7 +142,6 @@ final class GiliGiliVideoOverlay: UIView {
 
     private enum LayoutState {
         case empty
-        case preparing(Task<Void, Never>)
         case ready(layout: GiliGiliOverlayLayout, subjectChanges: [Int: [Double]], maskTask: Task<Void, Never>?)
         case live(GiliGiliLiveState)
         case disposed
@@ -155,10 +153,11 @@ final class GiliGiliVideoOverlay: UIView {
     private var liveSessionID: Int64 = -1
     private var lastLiveSeq: UInt64 = 0
     private var layoutState: LayoutState = .empty
+    private var layoutTask: Task<Void, Never>?
     private var clockSource: ClockSource = .detached
     private var renderSchedule: RenderSchedule = .idle
     private var subjectKey: Int64 = 0
-    private var viewport = GiliGiliVideoViewport(rect: CGRect(x: 0, y: 0, width: 1, height: 1), transform: .identity)
+    private var viewport = GiliGiliVideoViewport(picture: .zero, rect: CGRect(x: 0, y: 0, width: 1, height: 1), transform: .identity)
     private var generation = 0
     private var lastJSON = ""
     private var preparedSize = CGSize.zero
@@ -195,7 +194,7 @@ final class GiliGiliVideoOverlay: UIView {
     private var isDisposed: Bool {
         switch layoutState {
         case .disposed: return true
-        case .empty, .preparing, .ready, .live: return false
+        case .empty, .ready, .live: return false
         }
     }
 
@@ -227,14 +226,8 @@ final class GiliGiliVideoOverlay: UIView {
     required init?(coder: NSCoder) { nil }
 
     deinit {
-        switch layoutState {
-        case .empty, .live, .disposed:
-            break
-        case .preparing(let task):
-            task.cancel()
-        case .ready(_, _, let maskTask):
-            maskTask?.cancel()
-        }
+        layoutTask?.cancel()
+        if case .ready(_, _, let maskTask) = layoutState { maskTask?.cancel() }
         switch renderSchedule {
         case .idle:
             break
@@ -259,17 +252,23 @@ final class GiliGiliVideoOverlay: UIView {
         prepare()
     }
 
-    func setViewport(_ rect: CGRect, transform: CGAffineTransform) {
-        let next = GiliGiliVideoViewport(rect: rect, transform: transform)
+    func setViewport(_ picture: CGRect, crop: CGRect, transform: CGAffineTransform) {
+        let next = GiliGiliVideoViewport(picture: picture, rect: crop, transform: transform)
         guard !isDisposed, viewport != next else { return }
+        let pictureChanged = viewport.picture != picture
         viewport = next
+        if pictureChanged {
+            if case .live = layoutState { return }
+            prepare()
+            return
+        }
         guard subjectKey != 0 else { return }
         switch layoutState {
         case .ready(let layout, _, let maskTask):
             maskTask?.cancel()
             layoutState = .ready(layout: layout, subjectChanges: [:], maskTask: nil)
             if preparedSize == bounds.size { updateSubjects() }
-        case .empty, .preparing, .live, .disposed:
+        case .empty, .live, .disposed:
             break
         }
     }
@@ -287,22 +286,21 @@ final class GiliGiliVideoOverlay: UIView {
                 layoutState = .ready(layout: layout, subjectChanges: existingChanges, maskTask: nil)
                 updateSubjects()
             }
-        case .empty, .preparing, .live, .disposed:
+        case .empty, .live, .disposed:
             break
         }
     }
 
     // Updating coverage must never recreate text or stop an active clock.
     private func updateSubjects() {
-        guard case .ready(let layout, let existingChanges, let existingMask) = layoutState, subjectKey > 0 else { return }
+        guard layoutTask == nil, case .ready(let layout, let existingChanges, let existingMask) = layoutState, subjectKey > 0 else { return }
         existingMask?.cancel()
         let key = subjectKey
         let crop = viewport
         let token = generation
-        let size = preparedSize
         let preparation = preparation
         let task = Task { @MainActor [weak self] in
-            let changes = await preparation.occlusions(layout, size: size, key: key, crop: crop)
+            let changes = await preparation.occlusions(layout, key: key, crop: crop)
             guard !Task.isCancelled, let self,
                   case .ready(let currentLayout, _, _) = self.layoutState,
                   self.generation == token, self.subjectKey == key, self.viewport == crop else { return }
@@ -419,14 +417,9 @@ final class GiliGiliVideoOverlay: UIView {
     override func didMoveToWindow() { super.didMoveToWindow(); refresh() }
 
     private func cancelLayoutTasks() {
-        switch layoutState {
-        case .empty, .live, .disposed:
-            break
-        case .preparing(let task):
-            task.cancel()
-        case .ready(_, _, let maskTask):
-            maskTask?.cancel()
-        }
+        layoutTask?.cancel()
+        layoutTask = nil
+        if case .ready(_, _, let maskTask) = layoutState { maskTask?.cancel() }
     }
 
     private func decodeLivePayload(_ json: String) -> GiliGiliLivePayload? {
@@ -459,7 +452,7 @@ final class GiliGiliVideoOverlay: UIView {
         }
         let s = payload.style
         let nextStyle = GiliGiliLiveStyle(
-            scale: max(60, min(180, s?.scale ?? 100)),
+            scale: max(30, min(300, s?.scale ?? 100)),
             weight: max(100, min(900, s?.weight ?? 600)),
             lineHeight: max(10, min(30, s?.lineHeight ?? 16)),
             outline: max(0, min(50, s?.outline ?? 15)),
@@ -625,39 +618,44 @@ final class GiliGiliVideoOverlay: UIView {
         let key = subjectKey
         let crop = viewport
         cancelLayoutTasks()
-        preparedSize = bounds.size
-        preparedScale = max(1, min(2, traitCollection.displayScale))
-        guard !lastJSON.isEmpty, bounds.width > 0, bounds.height > 0 else {
+        let size = bounds.size
+        let scale = max(1, min(2, traitCollection.displayScale))
+        if case .ready(let layout, let changes, _) = layoutState, layout.id == sessionID,
+           preparedSize == size, preparedScale == scale, layout.picture == crop.picture, !lastJSON.isEmpty {
+            layoutState = .ready(layout: layout, subjectChanges: changes, maskTask: nil)
+        } else {
             layoutState = .empty
             advancedBatch = []
             clearLayers()
             cancelSchedule()
-            return
         }
+        preparedSize = size
+        preparedScale = scale
+        guard !lastJSON.isEmpty, size.width > 0, size.height > 0, !crop.picture.isEmpty else { return }
         let json = lastJSON
-        let size = bounds.size
         let preparation = preparation
-        let task = Task { @MainActor [weak self] in
+        layoutTask = Task { @MainActor [weak self] in
             do {
-                let result = try await preparation.prepare(json, size: size)
-                let changes = await preparation.occlusions(result, size: size, key: key, crop: crop)
+                let result = try await preparation.prepare(json, size: size, picture: crop.picture)
+                let changes = await preparation.occlusions(result, key: key, crop: crop)
                 try Task.checkCancellation()
-                guard let self, case .preparing = self.layoutState, self.generation == token else { return }
+                guard let self, self.generation == token else { return }
+                self.layoutTask = nil
                 let matched = self.subjectKey == key && self.viewport == crop
                 self.layoutState = .ready(layout: result, subjectChanges: matched ? changes : [:], maskTask: nil)
                 self.advancedBatch = result.advancedBatch
-                self.clearLayers()
+                self.clearLayers(resetMotion: result.id != self.sessionID)
                 self.refresh()
                 if !matched { self.updateSubjects() }
             } catch {
-                guard let self, case .preparing = self.layoutState, self.generation == token else { return }
+                guard let self, self.generation == token else { return }
+                self.layoutTask = nil
                 self.layoutState = .empty
                 self.advancedBatch = []
                 self.clearLayers()
                 self.cancelSchedule()
             }
         }
-        layoutState = .preparing(task)
     }
 
     private func viewDrawable(id: Int64) -> Bool {
@@ -676,7 +674,7 @@ final class GiliGiliVideoOverlay: UIView {
             return viewDrawable(id: layout.id)
         case .live(let state):
             return viewDrawable(id: state.id)
-        case .empty, .preparing, .disposed:
+        case .empty, .disposed:
             return false
         }
     }
@@ -716,7 +714,7 @@ final class GiliGiliVideoOverlay: UIView {
             return
         }
         let reported = Double(mpv.reportedPosition)
-        if reported < lastPosition - 100 {
+        if reported < (motion.lastReport ?? lastPosition) - 100 {
             motion.reset()
             refresh()
             return
@@ -832,7 +830,7 @@ final class GiliGiliVideoOverlay: UIView {
         }
     }
 
-    private func refresh() {
+    private func refresh(at framePosition: Double? = nil) {
         if case .live(let state) = layoutState {
             refreshLive(state)
             return
@@ -852,7 +850,7 @@ final class GiliGiliVideoOverlay: UIView {
         case .mpv(let ref):
             guard ref.value != nil else { cancelSchedule(); clearLayers(); return }
         }
-        let now = position()
+        let now = framePosition ?? position()
         lastPosition = now
         nextChange = .infinity
         var cue: GiliGiliOverlayCue?
@@ -868,23 +866,23 @@ final class GiliGiliVideoOverlay: UIView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         var subtitleFrame = CGRect.null
-        let stageHeight = superview?.bounds.height ?? frame.maxY
-        let upper = max(0, controlsTop * stageHeight - frame.minY)
-        let lower = max(0, controlsBottom * stageHeight - (stageHeight - frame.maxY))
         if let cue {
+            let picture = layout.picture
+            let upper = max(0, controlsTop * bounds.height - picture.minY)
+            let lower = max(0, picture.maxY - (1 - controlsBottom) * bounds.height)
             let height = cue.glyph.height
             let y: CGFloat
             if let customPosition {
-                y = layout.captionMargin + max(0, bounds.height - height - 2 * layout.captionMargin) * customPosition
+                y = layout.captionMargin + max(0, picture.height - height - 2 * layout.captionMargin) * customPosition
             } else {
                 switch placement {
-                case "top": y = bounds.height * 0.05 + layout.captionMargin
-                case "raised": y = bounds.height * 0.78 - height - layout.captionMargin
-                default: y = bounds.height - max(12, bounds.height * 0.04) - height - layout.captionMargin
+                case "top": y = picture.height * 0.05 + layout.captionMargin
+                case "raised": y = picture.height * 0.78 - height - layout.captionMargin
+                default: y = picture.height - max(12, picture.height * 0.04) - height - layout.captionMargin
                 }
             }
-            subtitleFrame = CGRect(x: (bounds.width - cue.glyph.width) / 2,
-                                   y: max(0, min(bounds.height - lower - height, max(y, upper))),
+            subtitleFrame = CGRect(x: picture.midX - cue.glyph.width / 2,
+                                   y: picture.minY + max(0, min(picture.height - lower - height, max(y, upper))),
                                    width: cue.glyph.width, height: height)
             if subtitleIndex != cueIndex {
                 subtitle?.removeFromSuperlayer()
@@ -1014,18 +1012,18 @@ final class GiliGiliVideoOverlay: UIView {
         }
         guard eligible(), playing, case .ready(let layout, _, _) = layoutState else { refresh(); return }
         let now = position(timestamp: timestamp)
-        if now >= nextChange || now < lastPosition - 100 { refresh(); return }
+        if now >= nextChange || now < lastPosition - 100 { refresh(at: now); return }
         lastPosition = now
         let wasAnimating = advancedAnimating
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for comment in moving { visible[comment.id]?.frame = comment.frame(now: now) }
-        if !layout.advanced.isEmpty {
+        if wasAnimating {
             updateAdvanced(layout: layout, now: now, updateBoundary: false)
         }
         CATransaction.commit()
         if wasAnimating && !advancedAnimating && moving.isEmpty {
-            refresh()
+            refresh(at: now)
         }
     }
 
@@ -1096,7 +1094,7 @@ final class GiliGiliVideoOverlay: UIView {
     }
 
     private func publishCaption(_ glyph: CGRect, margin: CGFloat) {
-        let travel = bounds.height - glyph.height - margin * 2
+        let travel = viewport.picture.height - glyph.height - margin * 2
         guard draggable, !glyph.isNull, travel > 1, let stage = superview,
               stage.bounds.width > 0, stage.bounds.height > 0 else {
             if let hit = lastHit {
@@ -1112,7 +1110,7 @@ final class GiliGiliVideoOverlay: UIView {
         }
         let hit = CaptionHit(id: sessionID,
                              rect: rect.applying(CGAffineTransform(scaleX: 1 / stage.bounds.width, y: 1 / stage.bounds.height)),
-                             start: max(0, min(1, (glyph.minY - margin) / travel)),
+                             start: max(0, min(1, (glyph.minY - viewport.picture.minY - margin) / travel)),
                              travel: travel / stage.bounds.height)
         guard hit != lastHit else { return }
         lastHit = hit
@@ -1120,8 +1118,8 @@ final class GiliGiliVideoOverlay: UIView {
                         "start": hit.start, "travel": hit.travel])
     }
 
-    private func clearLayers() {
-        motion.reset()
+    private func clearLayers(resetMotion: Bool = true) {
+        if resetMotion { motion.reset() }
         publishCaption(.null, margin: 0)
         for layer in visible.values { layer.removeFromSuperlayer() }
         visible.removeAll(keepingCapacity: false)
@@ -1196,6 +1194,7 @@ private struct GiliGiliOverlayLayout: @unchecked Sendable {
     let advanced: [GiliGiliOverlayAdvancedComment]
     let advancedBatch: [Double]
     let subtitles: [GiliGiliOverlayCue]
+    let picture: CGRect
     let captionMargin: CGFloat
 }
 
@@ -1313,8 +1312,9 @@ private actor GiliGiliOverlayPreparation {
 
     // V4 in apps/mobile/overlay/src/subjects.rs transforms the visible rectangle into source coordinates.
     // Only the comments crossing the subject need a list of opacity changes.
-    func occlusions(_ layout: GiliGiliOverlayLayout, size: CGSize, key: Int64, crop: GiliGiliVideoViewport) -> [Int: [Double]] {
-        guard key > 0, !layout.comments.isEmpty, size.width > 0, size.height > 0, !Task.isCancelled else { return [:] }
+    func occlusions(_ layout: GiliGiliOverlayLayout, key: Int64, crop: GiliGiliVideoViewport) -> [Int: [Double]] {
+        let picture = crop.picture
+        guard key > 0, !layout.comments.isEmpty, !picture.isEmpty, !Task.isCancelled else { return [:] }
         let header = 10
         var batch = [Double](repeating: 0, count: header + layout.comments.count * 32)
         batch[0] = 4
@@ -1331,11 +1331,11 @@ private actor GiliGiliOverlayPreparation {
             let offset = header + 32 * index
             batch[offset] = item.start
             batch[offset + 1] = item.end
-            batch[offset + 2] = Double(item.left / size.width)
-            batch[offset + 3] = Double(item.velocity / size.width)
-            batch[offset + 4] = Double(item.glyph.width / size.width)
-            batch[offset + 5] = Double(item.y / size.height)
-            batch[offset + 6] = Double((item.y + item.glyph.height) / size.height)
+            batch[offset + 2] = Double((item.left - picture.minX) / picture.width)
+            batch[offset + 3] = Double(item.velocity / picture.width)
+            batch[offset + 4] = Double(item.glyph.width / picture.width)
+            batch[offset + 5] = Double((item.y - picture.minY) / picture.height)
+            batch[offset + 6] = Double((item.y + item.glyph.height - picture.minY) / picture.height)
         }
         let valid = batch.withUnsafeMutableBufferPointer { giligili_plan_comments($0.baseAddress, $0.count) }
         guard valid != 0, !Task.isCancelled else { return [:] }
@@ -1348,7 +1348,7 @@ private actor GiliGiliOverlayPreparation {
         return result
     }
 
-    func prepare(_ json: String, size: CGSize) throws -> GiliGiliOverlayLayout {
+    func prepare(_ json: String, size: CGSize, picture: CGRect) throws -> GiliGiliOverlayLayout {
         try Task.checkCancellation()
         let timeline: Timeline
         if json == cachedJSON, let cachedTimeline { timeline = cachedTimeline }
@@ -1361,7 +1361,7 @@ private actor GiliGiliOverlayPreparation {
         }
         let style = timeline.style
         let base = max(22, min(36, size.height / 22))
-        let fontSize = base * CGFloat(max(60, min(180, style?.scale ?? 100))) / 100
+        let fontSize = base * CGFloat(max(30, min(300, style?.scale ?? 100))) / 100
         let defaultFont = CTFontCreateUIFontForLanguage(.system, fontSize, nil)
             ?? CTFontCreateWithName("Helvetica" as CFString, fontSize, nil)
         let weight: UIFont.Weight
@@ -1381,14 +1381,14 @@ private actor GiliGiliOverlayPreparation {
         let captionTraits = [kCTFontWeightTrait as String: captionWeight.rawValue]
         let captionDescriptor = CTFontDescriptorCreateWithAttributes([kCTFontTraitsAttribute as String: captionTraits] as CFDictionary)
         #if os(tvOS)
-        let subtitleBase = max(26, min(40, size.height / 22))
+        let subtitleBase = max(26, min(40, picture.height / 22))
         #else
-        let subtitleBase = max(16, min(28, size.height / 20))
+        let subtitleBase = max(16, min(28, picture.height / 20))
         #endif
         let subtitleSize = subtitleBase * scale
         let subtitleFont = CTFontCreateCopyWithAttributes(defaultFont, subtitleSize, nil, captionDescriptor)
         let side = CGFloat(max(2, min(20, caption?.sideMargin ?? 5))) / 100
-        let margin = size.height * CGFloat(max(0, min(15, caption?.bottomMargin ?? 0))) / 100
+        let margin = picture.height * CGFloat(max(0, min(15, caption?.bottomMargin ?? 0))) / 100
         let background = CGFloat(max(0, min(100, caption?.opacity ?? 35))) / 100
         let outlineSteps = Double(max(0, min(4, caption?.outline ?? 1)))
         let outlineWidth = max(1.2, Double(subtitleSize) * 0.055) * outlineSteps
@@ -1398,19 +1398,21 @@ private actor GiliGiliOverlayPreparation {
             try Task.checkCancellation()
             guard cue.endMs > max(0, cue.startMs), !cue.text.isEmpty else { continue }
             let glyph = makeGlyph(String(cue.text.prefix(1000)), font: subtitleFont, color: 0xffffff,
-                                  width: size.width * (1 - 2 * side), multiline: true, stroke: outline, background: background)
+                                  width: picture.width * (1 - 2 * side), multiline: true, stroke: outline, background: background)
             subtitles.append(GiliGiliOverlayCue(start: Double(max(0, cue.startMs)), end: Double(cue.endMs), glyph: glyph))
         }
-        let comments = try prepareComments(timeline, font: font, size: size,
-            captionHeight: subtitles.map(\.glyph.height).max().map { $0 + margin } ?? 0)
+        let captionTop = subtitles.map(\.glyph.height).max().map {
+            picture.maxY - $0 - margin - max(12, picture.height * 0.04)
+        } ?? size.height
+        let comments = try prepareComments(timeline, font: font, size: size, captionTop: captionTop)
         let opacity = Float(max(0, min(100, style?.opacity ?? 100))) / 100
         let (advanced, advancedBatch) = try prepareAdvanced(timeline, size: size, opacity: opacity)
         return GiliGiliOverlayLayout(id: timeline.id, opacity: opacity, comments: comments, advanced: advanced,
-                                    advancedBatch: advancedBatch, subtitles: subtitles, captionMargin: margin)
+                                    advancedBatch: advancedBatch, subtitles: subtitles, picture: picture, captionMargin: margin)
     }
 
     private func prepareComments(_ timeline: Timeline, font: CTFont, size: CGSize,
-                                 captionHeight: CGFloat) throws -> [GiliGiliOverlayComment] {
+                                 captionTop: CGFloat) throws -> [GiliGiliOverlayComment] {
         let style = timeline.style
         if timeline.danmaku.isEmpty || style?.opacity == 0 { return [] }
         let regular = timeline.danmaku.filter { $0.mode != "advanced" }.prefix(800)
@@ -1418,10 +1420,9 @@ private actor GiliGiliOverlayPreparation {
         let fontSize = CTFontGetSize(font)
         let lane = fontSize * CGFloat(max(10, min(30, style?.lineHeight ?? 16))) / 10
         let area = size.height * CGFloat(max(10, min(100, style?.area ?? 50))) / 100
-        let available = captionHeight == 0 ? size.height : size.height - captionHeight - max(12, size.height * 0.04)
         let stroke = 7.0 * Double(max(0, min(50, style?.outline ?? 15))) / 15
         // See apps/mobile/overlay for the one-batch-per-window placement contract.
-        var batch: [Double] = [1, Double(size.width), Double(max(1, min(area, available))), Double(lane),
+        var batch: [Double] = [1, Double(size.width), Double(max(1, min(area, captionTop))), Double(lane),
             Double(style?.scrollMs ?? 7000), Double(style?.fixedMs ?? 4000),
             style?.fixedSpeed == true ? 1 : 0, style?.massive == true ? 1 : 0]
         batch.reserveCapacity(8 + regular.count * 4)

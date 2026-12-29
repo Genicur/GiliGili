@@ -1,7 +1,7 @@
 //! Isolate comment I/O from caption selection. Frame serialization runs
 //! separately and can use the current caption track while a segment loads.
 use mobile_client::overlay::{
-    Comment, Display, OverlayEdits, OverlayLoader, Window, WindowRequest,
+    Comment, Display, OverlayEdits, OverlayLoader, SEEK_BACK_MS, Window, WindowRequest,
 };
 use mobile_client::subjects::Subjects;
 
@@ -270,7 +270,7 @@ impl Player {
                 layers.timeline.set(Timeline::Loading);
             }
             let previous = layers.requested.replace(Some((
-                position.saturating_sub(6000),
+                position.saturating_sub(SEEK_BACK_MS),
                 position.saturating_add(45_000),
             )));
             self.shell.load(
@@ -348,7 +348,7 @@ impl Player {
             caption_scale: self.captions.scale(),
             caption_style: self.shell.preferences.with_untracked(|p| p.caption_style),
         };
-        let start = position.saturating_sub(6000);
+        let start = position.saturating_sub(SEEK_BACK_MS);
         layers
             .drawn
             .replace(Some((start, position.saturating_add(45_000))));
@@ -367,7 +367,9 @@ impl Player {
                 }
                 match result {
                     Ok(frame) => {
-                        layers.drawn.replace(Some((start, frame.refresh_ms)));
+                        layers
+                            .drawn
+                            .replace(Some((frame.valid_from_ms, frame.refresh_ms)));
                         log::info!(
                             "overlay id={id} count={} captions={}",
                             frame.comments.len(),

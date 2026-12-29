@@ -9,6 +9,7 @@ import android.graphics.Typeface;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.util.SparseArray;
 import android.view.Choreographer;
 import android.view.View;
 import android.view.ViewGroup;
@@ -33,6 +34,7 @@ public final class VideoOverlay extends ViewGroup {
     private static final long LIVE_STAGGER_WINDOW_MS = 240;
     private static final int ADVANCED_HEADER = 6, ADVANCED_STRIDE = 26, MAX_ADVANCED = 256, MAX_PATH_POINTS = 4096;
     private static final long LAYER_BUDGET = 4 * 1024 * 1024;
+    private static final long CLOCK_CORRECTION_MS = 100;
     private static native boolean layoutBatch(double[] values);
     private static native int nextMotion(double elapsedMs, long positionMs, float speed, boolean active, double[] state);
     private final Motion motion = new Motion();
@@ -55,7 +57,8 @@ public final class VideoOverlay extends ViewGroup {
 
         double sample(long ns, boolean playing) {
             if (running) {
-                positionMs += Math.max(0.0, (ns - anchorNs) / 1_000_000.0);
+                ns = Math.max(ns, anchorNs);
+                positionMs += (ns - anchorNs) / 1_000_000.0;
             }
             if (playing) {
                 anchorNs = ns;
@@ -72,15 +75,15 @@ public final class VideoOverlay extends ViewGroup {
     static final class Motion {
         // [anchorMs, velocity, limitMs, progressMs, rate, speedUpAtMs]
         private final double[] state = new double[6];
-        private long sampledNs;
+        private long sampledNs, lastFrameNs;
         private boolean anchored;
 
         void reset() { anchored = false; }
 
         double project(long ns, long position, float speed) {
-            long sampleNs = anchored ? Math.max(ns, sampledNs) : ns;
+            lastFrameNs = anchored ? Math.max(ns, lastFrameNs) : ns;
             boolean active = anchored;
-            double age = active ? (sampleNs - sampledNs) / 1_000_000.0 : 0;
+            double age = active ? (lastFrameNs - sampledNs) / 1_000_000.0 : 0;
             double at = active ? Math.min(state[2], state[0] + age * state[1]) : position;
             if (active && state[4] == speed && (age < 50 || position <= state[3])) return at;
             int status = nextMotion(age, position, speed, active, state);
@@ -90,7 +93,7 @@ public final class VideoOverlay extends ViewGroup {
             }
             if (status > 0) {
                 anchored = true;
-                sampledNs = sampleNs;
+                sampledNs = lastFrameNs;
                 return state[0];
             }
             return at;
@@ -108,7 +111,9 @@ public final class VideoOverlay extends ViewGroup {
                 return thread;
             }, new ThreadPoolExecutor.DiscardOldestPolicy());
     private final ArrayList<Active> visible = new ArrayList<>();
-    private final java.util.HashMap<Integer, Glyph> advancedVisible = new java.util.HashMap<>();
+    private final SparseArray<Glyph> advancedVisible = new SparseArray<>();
+    private boolean advancedAnimating;
+    private long advancedBoundary;
     private final ArrayDeque<Glyph> pool = new ArrayDeque<>();
     private final Choreographer choreographer;
     private final Choreographer.FrameCallback frame = time -> { clockMode = ClockMode.Stopped.INSTANCE; tick(time); };
@@ -123,6 +128,7 @@ public final class VideoOverlay extends ViewGroup {
         }
     };
 
+    private record Picture(int left, int top, int width, int height) {}
     record Crop(double x, double y, double width, double height, PictureTransform transform) {}
 
     sealed interface SubjectMaskState permits SubjectMaskState.None,
@@ -287,6 +293,7 @@ public final class VideoOverlay extends ViewGroup {
     private Player player;
     private PlanState planState = PlanState.None.INSTANCE;
     private ClockMode clockMode = ClockMode.Stopped.INSTANCE;
+    private Picture picture;
     private Crop crop = new Crop(0, 0, 1, 1, PictureTransform.IDENTITY);
     private long subjectKey;
     private String json;
@@ -328,16 +335,10 @@ public final class VideoOverlay extends ViewGroup {
     private record Draft(long start, String text, int color, float width) {}
     private record Comment(long start, long end, String text, int color,
                            float width, float baseline, float left, float velocity) {}
-    private record AdvancedComment(long start, long end, String[] lines, float[] widths,
+    private record AdvancedComment(String[] lines, float[] widths,
                                    int color, float rawFontSize, float fontSize, float lineHeight,
                                    float ascent, float descent, Typeface typeface, boolean outline,
-                                   float rotateZ, float horizontalScale, boolean fades,
-                                   long moveStart, long moveEnd) {
-        boolean animatesAt(long now) {
-            if (Math.abs(horizontalScale) < 1e-6f) return false;
-            return (fades && start <= now && now < end) || (moveStart <= now && now < moveEnd);
-        }
-    }
+                                   float rotateZ, float horizontalScale) {}
     private record Cue(long start, long end, String[] lines, float[] widths) {}
     private record CaptionStyle(Typeface typeface, float outline, int background,
                                 float lineWidth, float margin) {
@@ -357,7 +358,7 @@ public final class VideoOverlay extends ViewGroup {
                         float subtitleSize, float subtitleLane, float subtitleAscent, float subtitleDescent,
                         CaptionStyle caption, long maxDuration,
                         Comment[] comments, Cue[] cues, int rejected,
-                        AdvancedComment[] advanced, double[] advancedBatch) {
+                        AdvancedComment[] advanced, double[] advancedBatch, Picture picture) {
         Plan(long id, int width, int height, float density, float textSize,
              float laneHeight, Typeface typeface, float outline, float opacity, float ascent, float descent,
              float subtitleSize, float subtitleLane, float subtitleAscent, float subtitleDescent,
@@ -365,7 +366,7 @@ public final class VideoOverlay extends ViewGroup {
              Comment[] comments, Cue[] cues, int rejected) {
             this(id, width, height, density, textSize, laneHeight, typeface, outline, opacity, ascent, descent,
                     subtitleSize, subtitleLane, subtitleAscent, subtitleDescent, caption, maxDuration,
-                    comments, cues, rejected, new AdvancedComment[0], null);
+                    comments, cues, rejected, new AdvancedComment[0], null, new Picture(0, 0, width, height));
         }
     }
     private static final class Active {
@@ -416,14 +417,19 @@ public final class VideoOverlay extends ViewGroup {
             layout(0, 0, 0, 0);
             return;
         }
-        boolean sameSize = right - left == getWidth() && bottom - top == getHeight();
+        boolean sameSize = stageWidth == getWidth() && stageHeight == getHeight();
+        Picture visible = new Picture(left, top, right - left, bottom - top);
+        boolean pictureChanged = !visible.equals(picture);
+        picture = visible;
         Crop next = new Crop((double) (left - x) / w, (double) (top - y) / h,
                 (double) (right - left) / w, (double) (bottom - top) / h, transform);
         boolean changed = !next.equals(crop);
         crop = next;
         if (changed) planState = PlanState.invalidateMask(planState);
-        layout(left, top, right, bottom);
-        if (sameSize && changed && subjectKey != 0) requestSubjectMask();
+        layout(0, 0, stageWidth, stageHeight);
+        if (!sameSize) return;
+        if (pictureChanged && !liveMode) requestPlan();
+        else if (changed && subjectKey != 0) requestSubjectMask();
     }
 
     public void setSubjects(long key) {
@@ -589,7 +595,7 @@ public final class VideoOverlay extends ViewGroup {
         JSONObject style = root.optJSONObject("style");
         if (style == null) style = new JSONObject();
         LiveStyleKey styleKey = new LiveStyleKey(
-                bounded(style, "scale", 100, 60, 180),
+                bounded(style, "scale", 100, 30, 300),
                 bounded(style, "weight", 600, 100, 900),
                 bounded(style, "lineHeight", 16, 10, 30),
                 bounded(style, "outline", 15, 0, 50),
@@ -650,10 +656,13 @@ public final class VideoOverlay extends ViewGroup {
         return true;
     }
 
+    private static float baseSize(int height, float density, float fontScale) {
+        return Math.max(16 * density * fontScale, Math.min(24 * density * fontScale, height / 22f * fontScale));
+    }
+
     private static LiveConfig buildLiveConfig(long id, int width, int height, float density, float fontScale,
                                               LiveStyleKey style, JSONObject root) {
-        float base = Math.max(16 * density * fontScale,
-                Math.min(24 * density * fontScale, height / 22f * fontScale));
+        float base = baseSize(height, density, fontScale);
         float size = base * style.scale / 100f;
         float lane = size * style.lineHeight / 10f;
         float opacity = style.opacity / 100f;
@@ -748,10 +757,11 @@ public final class VideoOverlay extends ViewGroup {
         boolean reserveSubtitles = subtitlesEnabled;
         long key = subjectKey;
         Crop viewport = crop;
+        Picture visible = picture != null ? picture : new Picture(0, 0, width, height);
         boolean available = canBuildPlan();
         Plan current = planState.activePlan();
         boolean keepRetained = available && current != null
-                && current.width == width && current.height == height && current.id == sessionId;
+                && current.width == width && current.height == height && current.picture.equals(visible) && current.id == sessionId;
         if (!keepRetained) {
             rebuild = true;
             clearVisible();
@@ -766,7 +776,7 @@ public final class VideoOverlay extends ViewGroup {
         worker.execute(() -> {
             if (generation.get() != ticket) return;
             Plan next;
-            try { next = parse(input, width, height, density, fontScale, reserveSubtitles, ticket); }
+            try { next = parse(input, width, height, visible, density, fontScale, reserveSubtitles, ticket); }
             catch (Exception ignored) { next = null; }
             if (generation.get() != ticket || Thread.currentThread().isInterrupted()) return;
             Plan result = next;
@@ -775,7 +785,12 @@ public final class VideoOverlay extends ViewGroup {
                 if (released || generation.get() != ticket) return;
                 Plan previous = planState.activePlan();
                 planState = PlanState.completeBuild(planState, ticket, result, key, viewport, edges, subjectKey, crop);
-                if (planState.activePlan() != previous) rebuild = true;
+                if (previous != null && result != null && result.id == sessionId && !rebuild) {
+                    clearGlyphs();
+                    cursor = 0;
+                } else if (planState.activePlan() != previous) {
+                    rebuild = true;
+                }
                 tick();
                 if (PlanState.needsMaskRefresh(planState, subjectKey, crop)) requestSubjectMask();
             }, this, SystemClock.uptimeMillis());
@@ -836,6 +851,7 @@ public final class VideoOverlay extends ViewGroup {
         batch[7] = crop.transform.b();
         batch[8] = crop.transform.c();
         batch[9] = crop.transform.d();
+        Picture picture = p.picture;
         double edge = Math.max(padding(p.textSize, p.density),
                 Math.max(2 * p.density, p.textSize * .1f) * p.outline / 2 + p.density);
         for (int i = 0; i < p.comments.length; i++) {
@@ -843,24 +859,23 @@ public final class VideoOverlay extends ViewGroup {
             int j = MASK_HEADER + i * 32;
             batch[j] = c.start;
             batch[j + 1] = c.end;
-            batch[j + 2] = (c.left - edge) / p.width;
-            batch[j + 3] = c.velocity / p.width;
-            batch[j + 4] = (c.width + 2 * edge) / p.width;
-            batch[j + 5] = (c.baseline + p.ascent - edge) / p.height;
-            batch[j + 6] = (c.baseline + p.descent + edge) / p.height;
+            batch[j + 2] = (c.left - edge - picture.left) / picture.width;
+            batch[j + 3] = c.velocity / picture.width;
+            batch[j + 4] = (c.width + 2 * edge) / picture.width;
+            batch[j + 5] = (c.baseline + p.ascent - edge - picture.top) / picture.height;
+            batch[j + 6] = (c.baseline + p.descent + edge - picture.top) / picture.height;
         }
         return layoutBatch(batch) ? batch : null;
     }
 
-    private Plan parse(String input, int width, int height, float density, float fontScale,
+    private Plan parse(String input, int width, int height, Picture picture, float density, float fontScale,
                        boolean reserveSubtitles, int ticket) throws Exception {
         JSONObject root = new JSONObject(input);
         long id = root.getLong("id");
         JSONObject style = root.optJSONObject("style");
         if (style == null) style = new JSONObject();
-        float base = Math.max(16 * density * fontScale,
-                Math.min(24 * density * fontScale, height / 22f * fontScale));
-        float size = base * bounded(style, "scale", 100, 60, 180) / 100f;
+        float base = baseSize(height, density, fontScale);
+        float size = base * bounded(style, "scale", 100, 30, 300) / 100f;
         float lane = size * bounded(style, "lineHeight", 16, 10, 30) / 10f;
         float opacity = bounded(style, "opacity", 100, 0, 100) / 100f;
         float outline = bounded(style, "outline", 15, 0, 50) / 15f;
@@ -869,8 +884,8 @@ public final class VideoOverlay extends ViewGroup {
         JSONArray ds = root.optJSONArray("danmaku"), ss = root.optJSONArray("subtitles");
         ArrayList<Cue> cues = new ArrayList<>();
         float scale = Math.max(80, Math.min(140, root.optInt("captionScale", 100))) / 100f;
-        float subtitleSize = base * 1.1f * scale;
-        CaptionStyle caption = CaptionStyle.from(root, width, height);
+        float subtitleSize = baseSize(picture.height, density, fontScale) * 1.1f * scale;
+        CaptionStyle caption = CaptionStyle.from(root, picture.width, picture.height);
         paint.setTypeface(caption.typeface);
         paint.setTextSize(subtitleSize);
         Paint.FontMetrics sm = paint.getFontMetrics();
@@ -905,7 +920,8 @@ public final class VideoOverlay extends ViewGroup {
         float subStroke = captionStroke(subtitleSize, density, caption.outline);
         float subPadY = captionPadY(density, subStroke);
         float maxCaptionHeight = lines == 0 ? 0 : (float) Math.ceil(subtitleLane * lines + subPadY * 2);
-        float captionTop = lines == 0 ? height : height - maxCaptionHeight - captionBottomGap(height, density) - caption.margin;
+        float captionTop = lines == 0 ? height : picture.top + picture.height - maxCaptionHeight
+                - captionBottomGap(picture.height, density) - caption.margin;
         paint.setTypeface(face);
         paint.setTextSize(size);
         Paint.FontMetrics metrics = paint.getFontMetrics();
@@ -1038,26 +1054,17 @@ public final class VideoOverlay extends ViewGroup {
             row[8] = totalHeight * invDensity;
             row[9] = rotateZ;
             row[10] = horizontalScale;
-            boolean hasMovement;
             if ("path".equals(traj.optString("kind"))) {
                 JSONArray pts = traj.optJSONArray("points");
                 if (pts == null || pts.length() == 0) continue;
                 int offset = pathCoords.size();
                 int count = 0;
-                double firstX = 0, firstY = 0;
-                boolean moved = false;
                 for (int k = 0; k < pts.length() && pathCoords.size() / 2 < MAX_PATH_POINTS; k++) {
                     JSONArray pair = pts.optJSONArray(k);
                     if (pair == null || pair.length() < 2) continue;
                     double px = pair.optDouble(0, Double.NaN);
                     double py = pair.optDouble(1, Double.NaN);
                     if (!Double.isFinite(px) || !Double.isFinite(py)) continue;
-                    if (count == 0) {
-                        firstX = px;
-                        firstY = py;
-                    } else if (px != firstX || py != firstY) {
-                        moved = true;
-                    }
                     pathCoords.add(px);
                     pathCoords.add(py);
                     count++;
@@ -1066,7 +1073,6 @@ public final class VideoOverlay extends ViewGroup {
                 row[11] = 1;
                 row[12] = offset;
                 row[13] = count;
-                hasMovement = moved;
             } else {
                 double fx = finiteOr(traj.optDouble("fromX", 0), 0);
                 double fy = finiteOr(traj.optDouble("fromY", 0), 0);
@@ -1085,17 +1091,11 @@ public final class VideoOverlay extends ViewGroup {
                 row[17] = txRel ? 1 : 0;
                 row[18] = ty;
                 row[19] = tyRel ? 1 : 0;
-                hasMovement = fx != tx || fxRel != txRel || fy != ty || fyRel != tyRel;
             }
-            boolean fades = alphaStart != alphaEnd;
-            long moveStart = start + delay;
-            long moveEnd = (hasMovement && delay < duration && travel > 0 && (alphaStart > 0f || alphaEnd > 0f))
-                    ? Math.min(start + duration, moveStart + travel)
-                    : moveStart;
             int color = 0xff000000 | value.optInt("color", 0xffffff);
-            advancedList.add(new AdvancedComment(start, start + duration, advLines, advWidths, color,
+            advancedList.add(new AdvancedComment(advLines, advWidths, color,
                     rawFontSize, advFontSize, advLineHeight, am.ascent, am.descent, advFace, outlineFlag,
-                    rotateZ, horizontalScale, fades, moveStart, moveEnd));
+                    rotateZ, horizontalScale));
             advancedRows.add(row);
         }
         double[] advancedBatch = null;
@@ -1118,7 +1118,7 @@ public final class VideoOverlay extends ViewGroup {
         return new Plan(id, width, height, density, size, lane, face, outline, opacity, metrics.ascent, metrics.descent,
                 subtitleSize, subtitleLane, sm.ascent, sm.descent, caption, maximum, comments.toArray(new Comment[0]),
                 cues.toArray(new Cue[0]), measured.size() - comments.size(),
-                advancedList.toArray(new AdvancedComment[0]), advancedBatch);
+                advancedList.toArray(new AdvancedComment[0]), advancedBatch, picture);
     }
 
     private static float clamp01(float value) {
@@ -1293,10 +1293,16 @@ public final class VideoOverlay extends ViewGroup {
         }
         if (!drawable(plan)) { clearVisible(); rebuild = true; return; }
         ticks++;
-        long now = Math.max(0, player.getCurrentPosition());
-        if (lastPosition > now && !rebuild) {
-            motion.reset();
-            rebuild = !sameComments(plan, now);
+        boolean playing = player.isPlaying();
+        long reported = Math.max(0, player.getCurrentPosition());
+        long now = reported;
+        if (!rebuild && reported < lastPosition) {
+            if (playing && lastPosition - reported <= CLOCK_CORRECTION_MS) {
+                now = lastPosition;
+            } else {
+                motion.reset();
+                rebuild = !sameComments(plan, now);
+            }
         }
         if (lastPosition >= 0 && now - lastPosition > 1000) rebuild = true;
         if (rebuild) {
@@ -1320,7 +1326,6 @@ public final class VideoOverlay extends ViewGroup {
             visible.add(new Active(c, glyph, cursor - 1));
         }
         if (subtitlesEnabled && now >= subtitleBoundary) syncSubtitle(plan, now);
-        boolean playing = player.isPlaying();
         if (!playing) motion.reset();
         double projected = -1;
         boolean moving = false;
@@ -1345,7 +1350,7 @@ public final class VideoOverlay extends ViewGroup {
             next = Math.min(next, c.end);
             if (hidden) continue;
             if (projected < 0 && playing && c.velocity != 0) {
-                projected = motion.project(frameNs, now, player.getPlaybackParameters().speed);
+                projected = motion.project(frameNs, reported, player.getPlaybackParameters().speed);
             }
             float x = c.left + (float) Math.max(0, (projected < 0 ? now : projected) - c.start) * c.velocity;
             float translated = x - item.glyph.padding;
@@ -1356,65 +1361,16 @@ public final class VideoOverlay extends ViewGroup {
             moving |= c.velocity != 0 && item.glyph.getAlpha() > 0;
         }
         if (danmakuEnabled && plan.advanced != null && plan.advanced.length > 0 && plan.advancedBatch != null) {
-            boolean needProject = false;
-            if (playing && projected < 0) {
-                for (AdvancedComment adv : plan.advanced) {
-                    if (adv.animatesAt(now)) {
-                        needProject = true;
-                        break;
-                    }
-                }
-            }
-            if (needProject) {
-                projected = motion.project(frameNs, now, player.getPlaybackParameters().speed);
+            if (playing && projected < 0 && (advancedAnimating || now >= advancedBoundary)) {
+                projected = motion.project(frameNs, reported, player.getPlaybackParameters().speed);
             }
             double evalNow = projected >= 0 ? projected : now;
-            plan.advancedBatch[1] = evalNow;
-            if (layoutBatch(plan.advancedBatch)) {
-                for (int i = 0; i < plan.advanced.length; i++) {
-                    int off = ADVANCED_HEADER + i * ADVANCED_STRIDE;
-                    double change = plan.advancedBatch[off + 25];
-                    if (change >= 0) next = Math.min(next, (long) Math.ceil(change));
-                    boolean vis = plan.advancedBatch[off + 20] != 0;
-                    Glyph glyph = advancedVisible.get(i);
-                    if (!vis) {
-                        if (glyph != null) {
-                            advancedVisible.remove(i);
-                            glyph.clear();
-                            pool.addLast(glyph);
-                        }
-                        continue;
-                    }
-                    if (glyph == null) {
-                        if (advancedVisible.size() >= MAX_ACTIVE_ADVANCED) {
-                            continue;
-                        }
-                        glyph = pool.pollFirst();
-                        if (glyph == null) {
-                            glyph = new Glyph(getContext());
-                            addView(glyph, new LayoutParams(0, 0));
-                        }
-                        glyph.bindAdvanced(plan, plan.advanced[i], i);
-                        advancedVisible.put(i, glyph);
-                    }
-                    float tx = (float) plan.advancedBatch[off + 21] * plan.density - glyph.padding;
-                    float ty = (float) plan.advancedBatch[off + 22] * plan.density - glyph.padding;
-                    float alpha = (float) plan.advancedBatch[off + 23];
-                    if (Float.compare(glyph.getTranslationX(), tx) != 0) {
-                        glyph.setTranslationX(tx);
-                        transforms++;
-                    }
-                    if (Float.compare(glyph.getTranslationY(), ty) != 0) {
-                        glyph.setTranslationY(ty);
-                        transforms++;
-                    }
-                    if (Float.compare(glyph.getAlpha(), alpha) != 0) {
-                        glyph.setAlpha(alpha);
-                    }
-                    moving |= plan.advancedBatch[off + 24] != 0;
-                }
+            if (advancedAnimating || evalNow >= advancedBoundary || evalNow < plan.advancedBatch[1]) {
+                updateAdvanced(plan, evalNow);
             }
-        } else if (!advancedVisible.isEmpty()) {
+            next = Math.min(next, advancedBoundary);
+            moving |= advancedAnimating;
+        } else if (advancedVisible.size() > 0) {
             clearAdvancedVisible();
         }
         if (subtitlesEnabled) next = Math.min(next, subtitleBoundary);
@@ -1430,6 +1386,55 @@ public final class VideoOverlay extends ViewGroup {
                 clockMode = ClockMode.WaitingBoundary.INSTANCE;
                 main.postDelayed(boundary, delay);
             }
+        }
+    }
+
+    private void updateAdvanced(Plan plan, double now) {
+        plan.advancedBatch[1] = now;
+        if (!layoutBatch(plan.advancedBatch)) {
+            clearAdvancedVisible();
+            advancedBoundary = Long.MAX_VALUE;
+            return;
+        }
+        advancedAnimating = false;
+        advancedBoundary = Long.MAX_VALUE;
+        for (int i = advancedVisible.size() - 1; i >= 0; i--) {
+            int off = ADVANCED_HEADER + advancedVisible.keyAt(i) * ADVANCED_STRIDE;
+            if (plan.advancedBatch[off + 20] == 0) retireAdvanced(i);
+        }
+        for (int i = 0; i < plan.advanced.length; i++) {
+            int off = ADVANCED_HEADER + i * ADVANCED_STRIDE;
+            double change = plan.advancedBatch[off + 25];
+            if (change >= 0) advancedBoundary = Math.min(advancedBoundary, (long) Math.ceil(change));
+            if (plan.advancedBatch[off + 20] == 0) continue;
+            Glyph glyph = advancedVisible.get(i);
+            if (glyph == null) {
+                if (advancedVisible.size() >= MAX_ACTIVE_ADVANCED) {
+                    continue;
+                }
+                glyph = pool.pollFirst();
+                if (glyph == null) {
+                    glyph = new Glyph(getContext());
+                    addView(glyph, new LayoutParams(0, 0));
+                }
+                glyph.bindAdvanced(plan, plan.advanced[i], i);
+                advancedVisible.put(i, glyph);
+            }
+            float tx = (float) plan.advancedBatch[off + 21] * plan.density - glyph.padding;
+            float ty = (float) plan.advancedBatch[off + 22] * plan.density - glyph.padding;
+            float alpha = (float) plan.advancedBatch[off + 23];
+            if (Float.compare(glyph.getTranslationX(), tx) != 0) {
+                glyph.setTranslationX(tx);
+                transforms++;
+            }
+            if (Float.compare(glyph.getTranslationY(), ty) != 0) {
+                glyph.setTranslationY(ty);
+                transforms++;
+            }
+            if (Float.compare(glyph.getAlpha(), alpha) != 0) {
+                glyph.setAlpha(alpha);
+            }
+            advancedAnimating |= plan.advancedBatch[off + 24] != 0;
         }
     }
 
@@ -1465,9 +1470,10 @@ public final class VideoOverlay extends ViewGroup {
         Plan plan = planState.activePlan();
         if (plan == null) return;
         if (currentCue != null && subtitle != null) {
-            float h = plan.height;
-            float top = Math.max(0, clearTop());
-            float bottom = Math.max(0, h - clearBottom());
+            float h = plan.picture.height;
+            float origin = plan.picture.top;
+            float top = Math.max(0, clearTop() - origin);
+            float bottom = Math.max(0, origin + h - clearBottom());
             float scale = Math.max(.6f, Math.min(1f, (h - top - bottom) / subtitle.boxHeight));
             float height = subtitle.boxHeight * scale;
             float travel = Math.max(0, h - height - 2 * plan.caption.margin);
@@ -1481,12 +1487,12 @@ public final class VideoOverlay extends ViewGroup {
             subtitle.setPivotY(0);
             subtitle.setScaleX(scale);
             subtitle.setScaleY(scale);
-            subtitle.setTranslationY(Math.min(limit, Math.max(target, top)));
+            subtitle.setTranslationY(origin + Math.min(limit, Math.max(target, top)));
             if (draggable && travel > 1 && getParent() instanceof View stage
                     && stage.getWidth() > 0 && stage.getHeight() > 0) {
                 float x = getLeft() + subtitle.getTranslationX() + subtitle.boxWidth * (1 - scale) / 2;
                 float y = getTop() + subtitle.getTranslationY();
-                float start = (subtitle.getTranslationY() - plan.caption.margin) / travel;
+                float start = (subtitle.getTranslationY() - origin - plan.caption.margin) / travel;
                 publishHit(new CaptionHit(plan.id, Math.max(0, x / stage.getWidth()),
                         Math.max(0, y / stage.getHeight()),
                         Math.min(1, (x + subtitle.boxWidth * scale) / stage.getWidth()),
@@ -1531,23 +1537,32 @@ public final class VideoOverlay extends ViewGroup {
         pool.addLast(glyph);
     }
 
+    private void retireAdvanced(int index) {
+        Glyph glyph = advancedVisible.valueAt(index);
+        advancedVisible.removeAt(index);
+        glyph.clear();
+        pool.addLast(glyph);
+    }
+
     private void clearAdvancedVisible() {
-        for (Glyph glyph : advancedVisible.values()) {
-            glyph.clear();
-            pool.addLast(glyph);
-        }
-        advancedVisible.clear();
+        advancedAnimating = false;
+        advancedBoundary = 0;
+        for (int i = advancedVisible.size() - 1; i >= 0; i--) retireAdvanced(i);
     }
 
     private void clearVisible() {
         motion.reset();
+        lastPosition = -1;
+        clearGlyphs();
+    }
+
+    private void clearGlyphs() {
         for (int i = visible.size() - 1; i >= 0; i--) retire(i);
         clearAdvancedVisible();
         if (subtitle != null) subtitle.clear();
         currentCue = null;
         publishHit(null);
         subtitleBoundary = 0;
-        lastPosition = -1;
     }
 
     private final class Glyph extends View {
@@ -1630,7 +1645,7 @@ public final class VideoOverlay extends ViewGroup {
             widths = cue.widths;
             configure(plan, plan.subtitleSize, plan.subtitleAscent, plan.subtitleDescent, Color.WHITE);
             setTranslationZ(10f);
-            setTranslationX((plan.width - boxWidth) / 2f);
+            setTranslationX(plan.picture.left + (plan.picture.width - boxWidth) / 2f);
         }
 
         private void configure(Plan plan, float size, float ascent, float descent, int color) {

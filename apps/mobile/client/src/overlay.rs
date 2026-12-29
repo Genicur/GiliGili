@@ -25,12 +25,14 @@ use crate::{
 // Bound both the unfiltered search space and the much smaller display list.
 // 12 s fixed speed across a viewport plus a 1.5-viewport glyph, with seek
 // headroom. The earliest possible 5 s group start is held in the raw range.
-const HISTORY_MS: u64 = 36_000;
+pub const SEEK_BACK_MS: u64 = 6000;
+const HISTORY_MS: u64 = 30_000 + SEEK_BACK_MS;
 const CANDIDATES_PER_SECOND: usize = 64;
 const ADVANCED_CANDIDATES_PER_SECOND: usize = 64;
 const ADMITTED_PER_SECOND: usize = 8;
 const MAX_REGULAR: usize = 800;
-const MAX_ADVANCED: usize = 256;
+const MAX_ADVANCED: usize = native_overlay::advanced::MAX_ITEMS;
+const MAX_ADVANCED_MS: u64 = 60_000;
 
 #[derive(Clone)]
 struct Chunk {
@@ -84,12 +86,59 @@ pub struct AdvancedPayload {
     pub trajectory: TrajectoryPayload,
 }
 
+fn sample_path(
+    points: impl Iterator<Item = [f32; 2]>,
+    count: usize,
+    limit: usize,
+) -> Vec<[f32; 2]> {
+    if count <= limit {
+        return points.collect();
+    }
+    let mut next = 0;
+    points
+        .enumerate()
+        .filter_map(|(i, point)| {
+            if i == next * (count - 1) / (limit - 1) {
+                next += 1;
+                Some(point)
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+fn fit_paths(comments: &mut [Comment]) {
+    let paths: Vec<_> = comments
+        .iter_mut()
+        .filter_map(|comment| match &mut comment.advanced.as_mut()?.trajectory {
+            TrajectoryPayload::Path { points } => Some(points),
+            TrajectoryPayload::Line { .. } => None,
+        })
+        .collect();
+    let budget = native_overlay::advanced::MAX_PATH_POINTS;
+    if paths.iter().map(|points| points.len()).sum::<usize>() <= budget {
+        return;
+    }
+    let limit = budget / paths.len();
+    for points in paths {
+        if points.len() > limit {
+            *points = sample_path(points.iter().copied(), points.len(), limit);
+        }
+    }
+}
+
 impl AdvancedPayload {
-    fn from_row(row: &Danmaku, motion: &Advanced) -> Option<Self> {
+    fn from_row(row: &Danmaku, motion: &Advanced, min_duration_ms: u64) -> Option<Self> {
         if !motion.duration.is_finite() || motion.duration <= 0. {
             return None;
         }
-        let duration_ms = ((motion.duration * 1000.).round().clamp(1., 60_000.)) as u64;
+        let duration_ms = (motion.duration * 1000.)
+            .round()
+            .clamp(1., MAX_ADVANCED_MS as f64) as u64;
+        if duration_ms <= min_duration_ms {
+            return None;
+        }
         let travel_ms = if motion.travel.is_finite() {
             (motion.travel * 1000.).round().clamp(0., 60_000.) as u64
         } else {
@@ -122,7 +171,7 @@ impl AdvancedPayload {
                 }
             }
             Trajectory::Path(path) => TrajectoryPayload::Path {
-                points: path.points().take(128).collect(),
+                points: sample_path(path.points(), path.points().count(), 128),
             },
         };
         let alpha_start = if motion.alpha.0.is_finite() {
@@ -307,6 +356,7 @@ pub struct Frame {
     pub json: String,
     pub comments: Arc<[Comment]>,
     pub captions: usize,
+    pub valid_from_ms: u64,
     pub refresh_ms: u64,
 }
 
@@ -319,6 +369,11 @@ impl Window {
             owner: None,
             recalled: HashSet::new(),
         }
+    }
+
+    fn raw_start_ms(&self) -> u64 {
+        self.start_ms
+            .saturating_sub(MAX_ADVANCED_MS + SEEK_BACK_MS - HISTORY_MS)
     }
 
     pub fn covers(&self, position: u64) -> bool {
@@ -341,6 +396,7 @@ impl Window {
             caption_scale,
             caption_style,
         } = display;
+        let mut valid_from_ms = position.saturating_sub(SEEK_BACK_MS);
         let start_ms = position.saturating_sub(10_000);
         let end_ms = position.saturating_add(60_000);
         let mut subtitles =
@@ -352,6 +408,7 @@ impl Window {
             && subtitles.last().is_some_and(|c| c.end_ms <= position)
         {
             subtitles = captions.window(position, end_ms, offset_ms);
+            valid_from_ms = position;
         }
         let mut refresh_ms = position.saturating_add(45_000);
         if subtitles.len() == crate::captions::MAX_WINDOW
@@ -363,7 +420,7 @@ impl Window {
                     .max(position.saturating_add(1)),
             );
         }
-        let mut danmaku = if self.covers(position) {
+        let (mut danmaku, mut omitted) = if self.covers(position) {
             self.display_comments_since(
                 &settings,
                 cloud.as_deref(),
@@ -371,19 +428,26 @@ impl Window {
                 start_ms.max(self.start_ms),
             )
         } else {
-            Vec::new()
+            (Vec::new(), None)
         };
-        if advanced
-            && self.covers(position)
-            && danmaku.iter().filter(|c| c.advanced.is_some()).count() == MAX_ADVANCED
-            && danmaku.iter().any(|c| {
-                c.advanced
-                    .as_ref()
-                    .is_some_and(|adv| c.time_ms.saturating_add(adv.duration_ms) <= position)
-            })
-        {
-            danmaku = self.display_comments_since(&settings, cloud.as_deref(), advanced, position);
+        let first_expiry = |rows: &[Comment]| {
+            rows.iter()
+                .filter_map(|row| {
+                    let duration = row.advanced.as_ref()?.duration_ms;
+                    Some(row.time_ms.saturating_add(duration))
+                })
+                .min()
+                .unwrap_or(u64::MAX)
+        };
+        if omitted.is_some() && first_expiry(&danmaku) <= position {
+            valid_from_ms = position;
+            (danmaku, omitted) =
+                self.display_comments_since(&settings, cloud.as_deref(), advanced, position);
         }
+        if let Some(time) = omitted {
+            refresh_ms = refresh_ms.min(time.saturating_sub(1000).max(first_expiry(&danmaku)));
+        }
+        fit_paths(&mut danmaku);
         let mut timeline = Timeline {
             id,
             start_ms: start_ms.min(self.start_ms),
@@ -415,6 +479,7 @@ impl Window {
             json,
             captions: timeline.subtitles.len(),
             comments: danmaku.into(),
+            valid_from_ms,
             refresh_ms,
         })
     }
@@ -603,7 +668,7 @@ impl OverlayLoader {
             }
             Origin::Network { bvid, cid, .. } => (bvid, *cid),
         };
-        let first = timeline.start_ms.saturating_sub(5000) / SEGMENT_MS + 1;
+        let first = timeline.raw_start_ms() / SEGMENT_MS + 1;
         let current = position_ms / SEGMENT_MS + 1;
         let last = (timeline.end_ms - 1) / SEGMENT_MS + 1;
         for index in first..=last {
@@ -670,7 +735,7 @@ fn normalize(mut segment: Segment, index: Option<u64>, limit: usize) -> Arc<[Dan
 }
 
 fn extend_window(window: &mut Window, items: &Arc<[Danmaku]>) {
-    let start = window.start_ms.saturating_sub(5000);
+    let start = window.raw_start_ms();
     let first = items.partition_point(|c| c.position.as_millis() < u128::from(start));
     let last = items.partition_point(|c| c.position.as_millis() < u128::from(window.end_ms));
     if first < last {
@@ -690,6 +755,7 @@ impl Window {
         allow_advanced: bool,
     ) -> Vec<Comment> {
         self.display_comments_since(settings, cloud, allow_advanced, self.start_ms)
+            .0
     }
 
     fn display_comments_since(
@@ -698,12 +764,16 @@ impl Window {
         cloud: Option<&crate::comments::cloud::CloudRules>,
         allow_advanced: bool,
         min_advanced_end_ms: u64,
-    ) -> Vec<Comment> {
+    ) -> (Vec<Comment>, Option<u64>) {
         let prefs = settings.prefs();
         let rows = self
             .chunks
             .iter()
             .flat_map(|chunk| &chunk.data[chunk.range.clone()])
+            .filter(|row| {
+                row.mode == Mode::Advanced
+                    || row.position.as_millis() >= u128::from(self.start_ms.saturating_sub(5000))
+            })
             .filter(|row| !self.recalled.contains(&row.id));
         let cloud =
             cloud.filter(|rules| settings.sync_rules() && Some(rules.data.owner) == self.owner);
@@ -717,21 +787,33 @@ impl Window {
         let mut count = 0;
         let mut regular_total = 0;
         let mut advanced_total = 0;
-        cues.into_iter()
+        let mut omitted = None;
+        let comments = cues
+            .into_iter()
             .filter_map(|group| {
                 let row = group.row;
                 let time_ms = u64::try_from(row.position.as_millis()).ok()?;
                 if row.mode == Mode::Advanced {
-                    if !allow_advanced || advanced_total >= MAX_ADVANCED {
+                    if !allow_advanced || omitted.is_some() {
                         return None;
                     }
                     let motion = row.advanced.as_deref()?;
-                    let payload = AdvancedPayload::from_row(row, motion)?;
-                    if time_ms.saturating_add(payload.duration_ms) <= min_advanced_end_ms {
+                    if motion.horizontal_scale.abs() < f32::EPSILON
+                        || (motion.alpha.0 <= 0. && motion.alpha.1 <= 0.)
+                    {
                         return None;
                     }
+                    let payload = AdvancedPayload::from_row(
+                        row,
+                        motion,
+                        min_advanced_end_ms.saturating_sub(time_ms),
+                    )?;
                     let text: String = row.display_text().chars().take(240).collect();
                     if text.is_empty() {
+                        return None;
+                    }
+                    if advanced_total == MAX_ADVANCED {
+                        omitted = Some(time_ms);
                         return None;
                     }
                     advanced_total += 1;
@@ -779,7 +861,8 @@ impl Window {
                     advanced: None,
                 })
             })
-            .collect()
+            .collect();
+        (comments, omitted)
     }
 }
 
@@ -1149,150 +1232,114 @@ mod tests {
         assert_eq!(blocked[0].mode, "scroll");
     }
 
+    fn advanced_row(id: u64, at: u64, duration: f64) -> Danmaku {
+        let mut item = row(id, at, "raw");
+        item.mode = Mode::Advanced;
+        item.advanced = Some(Arc::new(Advanced {
+            layer: app_core::danmaku::Layer {
+                segment: 1,
+                order: id as usize,
+            },
+            text: "高级".into(),
+            family: None,
+            trajectory: Trajectory::Line {
+                from: [Coordinate::Relative(0.5); 2],
+                to: [Coordinate::Relative(0.5); 2],
+            },
+            alpha: (1., 1.),
+            duration,
+            travel: 0.,
+            delay: 0.,
+            ease_in: false,
+            outline: true,
+            rotation: 0.,
+            horizontal_scale: 1.,
+        }));
+        item
+    }
+
+    fn advanced_frame(items: Vec<Danmaku>, at: u64) -> Frame {
+        let mut window = Window::at(at);
+        extend_window(&mut window, &rows(items, 1));
+        window
+            .frame(
+                1,
+                at,
+                None,
+                Display {
+                    settings: Comments::default(),
+                    cloud: None,
+                    fullscreen: false,
+                    advanced: true,
+                    offset_ms: 0,
+                    caption_scale: 100,
+                    caption_style: Default::default(),
+                },
+            )
+            .unwrap()
+    }
+
     #[test]
     fn expired_history_advanced_danmaku_do_not_starve_current_position() {
-        use app_core::danmaku::Layer;
-        let mut items = Vec::new();
-        for i in 0..(MAX_ADVANCED + 32) {
-            let mut item = row((i + 1) as u64, 5_000 + (i as u64 / 32) * 1_000, "old");
-            item.mode = Mode::Advanced;
-            item.advanced = Some(Arc::new(Advanced {
-                layer: Layer {
-                    segment: 1,
-                    order: i,
-                },
-                text: "旧高级弹幕".into(),
-                family: None,
-                trajectory: Trajectory::Line {
-                    from: [Coordinate::Relative(0.5); 2],
-                    to: [Coordinate::Relative(0.5); 2],
-                },
-                alpha: (1., 1.),
-                duration: 2.0,
-                travel: 0.,
-                delay: 0.,
-                ease_in: false,
-                outline: true,
-                rotation: 0.,
-                horizontal_scale: 1.,
-            }));
-            items.push(item);
+        for (start, rate) in [(5000, 32), (31_000, 64)] {
+            let mut items: Vec<_> = (0..MAX_ADVANCED as u64 + 32)
+                .map(|i| advanced_row(i + 1, start + i / rate * 1000, 2.))
+                .collect();
+            items.push(advanced_row(999, 40_000, 3.));
+            let frame = advanced_frame(items, 40_000);
+            assert_eq!(frame.comments.len(), 1);
+            assert_eq!(frame.comments[0].id.get(), 999);
+            assert_eq!(
+                frame.valid_from_ms,
+                if start == 5000 { 34_000 } else { 40_000 }
+            );
         }
-        let mut current = row(999, 40_000, "now");
-        current.mode = Mode::Advanced;
-        current.advanced = Some(Arc::new(Advanced {
-            layer: Layer {
-                segment: 1,
-                order: 999,
-            },
-            text: "当前高级弹幕".into(),
-            family: None,
-            trajectory: Trajectory::Line {
-                from: [Coordinate::Relative(0.5); 2],
-                to: [Coordinate::Relative(0.5); 2],
-            },
-            alpha: (1., 1.),
-            duration: 3.0,
-            travel: 0.,
-            delay: 0.,
-            ease_in: false,
-            outline: true,
-            rotation: 0.,
-            horizontal_scale: 1.,
-        }));
-        items.push(current);
+    }
 
-        let mut window = Window::at(40_000);
-        extend_window(&mut window, &rows(items, 1));
-        let frame = window
-            .frame(
-                1,
-                40_000,
-                None,
-                Display {
-                    settings: Comments::default(),
-                    cloud: None,
-                    fullscreen: false,
-                    advanced: true,
-                    offset_ms: 0,
-                    caption_scale: 100,
-                    caption_style: Default::default(),
-                },
-            )
-            .unwrap();
-        assert_eq!(frame.comments.len(), 1);
-        assert_eq!(frame.comments[0].text, "当前高级弹幕");
+    #[test]
+    fn seeking_into_a_long_advanced_comment_keeps_it_until_its_end() {
+        let item = advanced_row(1, 1000, 60.);
+        assert_eq!(advanced_frame(vec![item.clone()], 60_999).comments.len(), 1);
+        assert!(advanced_frame(vec![item], 71_000).comments.is_empty());
+    }
 
-        let mut dense_lookbehind = Vec::new();
-        for i in 0..(MAX_ADVANCED + 32) {
-            let mut item = row((i + 1) as u64, 31_000 + (i as u64 / 64) * 1_000, "recent");
-            item.mode = Mode::Advanced;
-            item.advanced = Some(Arc::new(Advanced {
-                layer: Layer {
-                    segment: 1,
-                    order: i,
-                },
-                text: "近十秒过期高级弹幕".into(),
-                family: None,
-                trajectory: Trajectory::Line {
-                    from: [Coordinate::Relative(0.5); 2],
-                    to: [Coordinate::Relative(0.5); 2],
-                },
-                alpha: (1., 1.),
-                duration: 2.0,
-                travel: 0.,
-                delay: 0.,
-                ease_in: false,
-                outline: true,
-                rotation: 0.,
-                horizontal_scale: 1.,
-            }));
-            dense_lookbehind.push(item);
+    #[test]
+    fn dense_advanced_window_refreshes_before_the_first_omitted_comment() {
+        let items: Vec<_> = (0..=MAX_ADVANCED as u64)
+            .map(|i| advanced_row(i + 1, i * 50, 1.))
+            .collect();
+        let first = advanced_frame(items.clone(), 0);
+        assert_eq!(first.comments.len(), MAX_ADVANCED);
+        assert!((1000..=12_800).contains(&first.refresh_ms));
+        let next = advanced_frame(items, first.refresh_ms);
+        assert_eq!(next.comments.last().unwrap().time_ms, 12_800);
+    }
+
+    #[test]
+    fn path_budget_preserves_both_endpoints_for_every_comment() {
+        use app_core::danmaku::Polyline;
+        let mut item = advanced_row(1, 0, 4.);
+        Arc::make_mut(item.advanced.as_mut().unwrap()).trajectory =
+            Trajectory::Path(Polyline::new((0..200).map(|x| [x as f32, 0.])).unwrap());
+        let items = (1..=48)
+            .map(|id| Danmaku {
+                id: NonZeroU64::new(id).unwrap(),
+                ..item.clone()
+            })
+            .collect();
+        let frame = advanced_frame(items, 0);
+        assert_eq!(frame.comments.len(), 48);
+        let mut total = 0;
+        for comment in frame.comments.iter() {
+            let TrajectoryPayload::Path { points } = &comment.advanced.as_ref().unwrap().trajectory
+            else {
+                unreachable!()
+            };
+            assert_eq!(points.first(), Some(&[0., 0.]));
+            assert_eq!(points.last(), Some(&[199., 0.]));
+            total += points.len();
         }
-        let mut live_now = row(999, 40_000, "now");
-        live_now.mode = Mode::Advanced;
-        live_now.advanced = Some(Arc::new(Advanced {
-            layer: Layer {
-                segment: 1,
-                order: 999,
-            },
-            text: "当前高级弹幕".into(),
-            family: None,
-            trajectory: Trajectory::Line {
-                from: [Coordinate::Relative(0.5); 2],
-                to: [Coordinate::Relative(0.5); 2],
-            },
-            alpha: (1., 1.),
-            duration: 3.0,
-            travel: 0.,
-            delay: 0.,
-            ease_in: false,
-            outline: true,
-            rotation: 0.,
-            horizontal_scale: 1.,
-        }));
-        dense_lookbehind.push(live_now);
-
-        let mut dense_window = Window::at(40_000);
-        extend_window(&mut dense_window, &rows(dense_lookbehind, 1));
-        let dense_frame = dense_window
-            .frame(
-                1,
-                40_000,
-                None,
-                Display {
-                    settings: Comments::default(),
-                    cloud: None,
-                    fullscreen: false,
-                    advanced: true,
-                    offset_ms: 0,
-                    caption_scale: 100,
-                    caption_style: Default::default(),
-                },
-            )
-            .unwrap();
-        assert_eq!(dense_frame.comments.len(), 1);
-        assert_eq!(dense_frame.comments[0].text, "当前高级弹幕");
+        assert!(total <= native_overlay::advanced::MAX_PATH_POINTS);
     }
 
     #[test]

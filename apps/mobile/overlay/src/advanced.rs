@@ -135,7 +135,7 @@ pub(super) fn plan(values: &mut [f64]) -> bool {
     let Some((items_slice, path_data)) = body.split_at_mut_checked(items_len) else {
         return false;
     };
-    if !path_data.len().is_multiple_of(2) {
+    if !path_data.len().is_multiple_of(2) || path_data.len() > MAX_PATH_POINTS * 2 {
         return false;
     }
     let viewport = [viewport_w as f32, viewport_h as f32];
@@ -196,6 +196,20 @@ fn eval_row(
         return false;
     }
 
+    let end_ms = start_ms + duration_ms;
+    let hidden = (horizontal_scale as f32).abs() < f32::EPSILON
+        || global_opacity <= 0.
+        || (alpha_start <= 0. && alpha_end <= 0.)
+        || now_ms >= end_ms;
+    let Some(output) = row.get_mut(20..26) else {
+        return false;
+    };
+    let inactive = hidden || now_ms < start_ms;
+    if inactive {
+        let change = if hidden { -1. } else { start_ms };
+        output.copy_from_slice(&[0., 0., 0., 0., 0., change]);
+    }
+
     let trajectory = match kind {
         0. => {
             let coord = |val: f64, rel: f64| -> Option<Coordinate> {
@@ -213,6 +227,9 @@ fn eval_row(
             else {
                 return false;
             };
+            if inactive {
+                return true;
+            }
             Trajectory::Line {
                 from: [fx, fy],
                 to: [tx, ty],
@@ -242,8 +259,8 @@ fn eval_row(
             let Some(coords) = path_data.get(offset..end) else {
                 return false;
             };
-            if !coords.iter().all(|v| v.is_finite()) {
-                return false;
+            if inactive {
+                return coords.iter().all(|&v| (v as f32).is_finite());
             }
             let Some(polyline) = Polyline::new(
                 coords
@@ -276,23 +293,6 @@ fn eval_row(
         rotation: rotate_z as f32,
         horizontal_scale: horizontal_scale as f32,
     };
-
-    let Some(output) = row.get_mut(20..26) else {
-        return false;
-    };
-    let end_ms = start_ms + duration_ms;
-    if motion.horizontal_scale.abs() < f32::EPSILON
-        || global_opacity <= 0.
-        || (motion.alpha.0 <= 0. && motion.alpha.1 <= 0.)
-        || now_ms >= end_ms
-    {
-        output.copy_from_slice(&[0., 0., 0., 0., 0., -1.]);
-        return true;
-    }
-    if now_ms < start_ms {
-        output.copy_from_slice(&[0., 0., 0., 0., 0., start_ms]);
-        return true;
-    }
 
     let elapsed = (now_ms - start_ms) / 1000.;
     let ([x, y], alpha) = motion.sample(elapsed, viewport, [text_w as f32, text_h as f32]);
@@ -484,6 +484,8 @@ mod tests {
         bad_path[..HEADER].copy_from_slice(&[VERSION, 0., 100., 100., 1., 1.]);
         bad_path[HEADER..HEADER + 14]
             .copy_from_slice(&[0., 1000., 0., 0., 1., 1., 0., 10., 10., 0., 1., 1., 0., 2.]);
+        assert!(!crate::plan(&mut bad_path));
+        bad_path[HEADER] = 1000.;
         assert!(!crate::plan(&mut bad_path));
     }
 

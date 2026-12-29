@@ -480,9 +480,10 @@ final class GiliGiliVideoSurface: UIView {
         if visible.isEmpty || visible.isNull {
             overlay.frame = .zero
         } else {
-            overlay.frame = visible
-            overlay.setViewport(CGRect(x: (visible.minX - rect.minX) / width, y: (visible.minY - rect.minY) / height,
-                                       width: visible.width / width, height: visible.height / height),
+            overlay.frame = bounds
+            overlay.setViewport(visible.offsetBy(dx: -bounds.minX, dy: -bounds.minY),
+                                crop: CGRect(x: (visible.minX - rect.minX) / width, y: (visible.minY - rect.minY) / height,
+                                             width: visible.width / width, height: visible.height / height),
                                 transform: activeTransform)
         }
         CATransaction.commit()
@@ -1602,6 +1603,7 @@ final class GiliGiliVideoSurface: UIView {
                 session.runState = .running(heldSpeed: nil, stallWatchdog: nil)
             }
             session.mpv.seek(target)
+            overlay.clockChanged()
             emitStatus()
         case .active(.avPlayer(let session)):
             if case .ended = session.runState {
