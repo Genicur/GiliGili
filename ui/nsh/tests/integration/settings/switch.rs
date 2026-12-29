@@ -70,6 +70,14 @@ fn phone_settings_switch_commits_once_and_restores_saved_state() -> Result<(), S
     ui.press("id:settings-content")?;
     let keep = "id:settings-keep";
     expect(&mut ui, keep)?;
+    for (index, label) in ["自动", "App", "Web", "桌面"].iter().enumerate() {
+        assert!(ui.screen().matches(&format!(
+            "id:settings-source-option-{index} >> text:{label}"
+        ))?);
+    }
+    wait_selected(&mut ui, "id:settings-source-option-0")?;
+    ui.press("id:settings-source-option-3")?;
+    wait_selected(&mut ui, "id:settings-source-option-3")?;
     let before = ui
         .screen()
         .accessibility_state(keep)?
@@ -81,6 +89,7 @@ fn phone_settings_switch_commits_once_and_restores_saved_state() -> Result<(), S
             .is_ok_and(|a| a.checked.is_some_and(|value| value != before))
     })?;
     let prefs = Preferences::load().map_err(|_| "load recommendations")?;
+    assert_eq!(prefs.feed.source, Some(app_core::feed::Source::Desktop));
     assert_eq!(prefs.feed.keep_on_refresh, before == Checked::False);
     ui.press("id:settings-feed")?;
     ui.wait_for("id:settings-title-pattern")?;

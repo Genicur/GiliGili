@@ -1156,10 +1156,19 @@ impl Editor {
             self.focus_item(setting);
             self.activate(setting);
         };
-        let field = self
-            .shell
-            .preferences
-            .with_untracked(|p| setting.field_for(p, self.shell.tv));
+        let row_field = move |p: &Preferences| {
+            let mut field = setting.field_for(p, self.shell.tv);
+            if setting == Setting::Source
+                && self.shell.family == UiFamily::Phone
+                && let Field::Menu { labels, .. } = &mut field
+            {
+                for label in labels {
+                    label.truncate(label.trim_end_matches('端').trim_end().len());
+                }
+            }
+            field
+        };
+        let field = self.shell.preferences.with_untracked(row_field);
         let row = if setting == Setting::AppUpdate {
             self.app_update_row(focused)
         } else if setting == Setting::SupportLinks {
@@ -1358,12 +1367,10 @@ impl Editor {
                 self.stepper(setting)
             } else if inline {
                 let labels = computed(move || {
-                    self.shell
-                        .preferences
-                        .with(|p| match setting.field_for(p, self.shell.tv) {
-                            Field::Menu { labels, .. } => labels,
-                            _ => Vec::new(),
-                        })
+                    self.shell.preferences.with(|p| match row_field(p) {
+                        Field::Menu { labels, .. } => labels,
+                        _ => Vec::new(),
+                    })
                 });
                 let selected = computed(move || {
                     self.shell
