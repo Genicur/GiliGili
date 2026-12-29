@@ -2,21 +2,13 @@ mod common;
 
 use common::*;
 use nsh_core::prelude::{Size, px};
-use nsh_testing::DialogAnswer;
-use std::time::Duration;
 
 #[test]
 #[ignore = "reads a public guest download catalog without submitting a transfer"]
 fn audio_mode_is_reachable_after_resize_and_excludes_video_controls() -> Result<(), &'static str> {
     let (_private, mut ui) = guest_platform(false, true, true)?;
     ui.answer_dialogs_myself();
-    ui.send_url_scheme("https://www.bilibili.com/video/BV1hp4y1k7SV?p=1");
-    ui.wait_until("preview", Duration::from_secs(5), |s| {
-        !s.dialogs().is_empty()
-    })
-    .map_err(|_| "preview")?;
-    ui.answer_dialog(DialogAnswer::Press("打开".into()))
-        .map_err(|_| "confirm")?;
+    accept_incoming(&mut ui, "https://www.bilibili.com/video/BV1hp4y1k7SV?p=1")?;
     wait_media(&mut ui, 0)?;
     expect(&mut ui, "id:download-open")?;
     ui.press("id:download-open").map_err(|_| "open")?;

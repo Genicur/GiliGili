@@ -130,6 +130,7 @@ impl Player {
             stall: Task::new(),
             request: Task::new(),
             source: signal(Value::Null),
+            artwork: Task::new(),
             quality: signal(String::new()),
             access: signal(PlaybackAccess::Full),
             progress: stored(None),
@@ -525,6 +526,7 @@ impl Player {
             self.on_start.with(|start| start.cancel());
         }
         self.source.set(Value::Null);
+        self.artwork.cancel();
         self.stall.cancel();
         self.restore_choices.replace(self.choices());
         self.session.set(SessionState::Idle);
@@ -748,10 +750,35 @@ impl Player {
                 props["sourceFps"] = json!(fps);
             }
         }
-        self.shell
+        let publish = self
+            .shell
             .media_options(&mut props, detail.records_progress(), || {
                 self.playback_title()
             });
+        self.artwork.cancel();
+        if publish && !self.shell.tv {
+            props["artist"] = json!(detail.video.owner);
+            if let Some(address) = self.public_address(None) {
+                props["shareUrl"] = json!(address);
+            }
+            if detail.local().is_none()
+                && let Some(cover) = detail.video.cover.clone()
+            {
+                self.shell.load(
+                    self.artwork,
+                    Priority::Cover,
+                    move |app| mobile_client::media_artwork::load(app, &cover),
+                    move |result| {
+                        if let Ok(Some(jpeg)) = result
+                            && self.source.with_untracked(|v| v["id"] == id)
+                        {
+                            self.video
+                                .command("mediaArtwork", json!({"id":id,"jpeg":jpeg}));
+                        }
+                    },
+                );
+            }
+        }
         self.shell.vod_tuning_options(&mut props, &source);
         self.quality.set(source.quality);
         self.media_navigation(&mut props);
@@ -1643,6 +1670,7 @@ impl Player {
             host_post("giligili.fullscreen", Value::Bool(false));
         }
         self.video.command("stop", Value::Null);
+        self.artwork.cancel();
         self.source.set(Value::Null);
     }
 

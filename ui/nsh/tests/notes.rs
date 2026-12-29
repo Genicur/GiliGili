@@ -2,9 +2,7 @@
 //! text, author names, response bodies or the native source.
 mod common;
 use common::*;
-use nsh_testing::DialogAnswer;
 use serde_json::json;
-use std::time::Duration;
 
 #[test]
 #[ignore = "guest upload, public notes, second page and article"]
@@ -12,13 +10,10 @@ fn second_page_returns_to_the_note_and_a_paused_player() -> Result<(), &'static 
     let (_private, mut ui) = guest_platform(false, false, false)?;
     expect(&mut ui, "id:video-card-0")?;
     ui.answer_dialogs_myself();
-    ui.send_url_scheme("https://www.bilibili.com/video/BV1et411b73Z?p=2&t=46");
-    ui.wait_until("confirmation", Duration::from_secs(5), |s| {
-        !s.dialogs().is_empty()
-    })
-    .map_err(|_| "preview")?;
-    ui.answer_dialog(DialogAnswer::Press("打开".into()))
-        .map_err(|_| "confirm")?;
+    accept_incoming(
+        &mut ui,
+        "https://www.bilibili.com/video/BV1et411b73Z?p=2&t=46",
+    )?;
     let first = wait_media(&mut ui, 0)?;
     ui.native_event("id:native-player","status",json!({"id":first,"positionMs":59231,"durationMs":565799,"firstFrame":true,"phase":"ready","playing":true,"foreground":true})).map_err(|_|"status")?;
     let initial_title = ui

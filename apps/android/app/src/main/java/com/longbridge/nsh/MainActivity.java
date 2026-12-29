@@ -33,8 +33,9 @@ public final class MainActivity extends Activity {
     private static final int TABLET_MIN_WIDTH_DP = 600;
     private static native void prepareStorage(String files, String cache);
     private static native void suspendBackgroundDownloads();
-    private record Retained(NshView app, SettingsDocument documents, QrScanBridge qrScan, VoiceSearchBridge voiceSearch, AppUpdateInstaller updateInstaller, boolean keyboardNavigation) {}
+    private record Retained(NshView app, ClipboardLinks links, SettingsDocument documents, QrScanBridge qrScan, VoiceSearchBridge voiceSearch, AppUpdateInstaller updateInstaller, boolean keyboardNavigation) {}
     private NshView app;
+    private ClipboardLinks links = new ClipboardLinks();
     private SettingsDocument documents;
     private QrScanBridge qrScan;
     private VoiceSearchBridge voiceSearch;
@@ -69,6 +70,7 @@ public final class MainActivity extends Activity {
         Object retained = getLastNonConfigurationInstance();
         if (retained instanceof Retained previous) {
             app = previous.app();
+            links = previous.links();
             documents = previous.documents();
             qrScan = previous.qrScan();
             voiceSearch = previous.voiceSearch();
@@ -124,12 +126,19 @@ public final class MainActivity extends Activity {
     private void receive(Intent intent) {
         if (app == null || intent == null) return;
         String action = intent.getAction();
-        if (!Intent.ACTION_SEND.equals(action) && !Intent.ACTION_VIEW.equals(action)) return;
+        if ((intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0 && links.request(intent)) {
+            setIntent(new Intent(Intent.ACTION_MAIN));
+            links.check(this, app);
+            return;
+        }
+        boolean selection = Intent.ACTION_PROCESS_TEXT.equals(action);
+        if (!selection && !Intent.ACTION_SEND.equals(action) && !Intent.ACTION_VIEW.equals(action)) return;
+        links.shared();
         setIntent(new Intent(Intent.ACTION_MAIN));
         if ((intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return;
         try {
-            if (Intent.ACTION_SEND.equals(action) && "text/plain".equals(intent.getType())) {
-                CharSequence text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+            if ((selection || Intent.ACTION_SEND.equals(action)) && "text/plain".equals(intent.getType())) {
+                CharSequence text = intent.getCharSequenceExtra(selection ? Intent.EXTRA_PROCESS_TEXT : Intent.EXTRA_TEXT);
                 if (text != null && text.length() > 0 && text.length() <= 4096) {
                     app.openText(text.toString(), "");
                 }
@@ -193,6 +202,7 @@ public final class MainActivity extends Activity {
         launch.put("caption_drag", true);
         launch.put("background_audio", ListeningService.supported(this));
         launch.put("incoming", true);
+        if (!tv) launch.put("capsule_style", io.github.giligili.MediaIsland.style());
         launch.put("clipboard", true);
         launch.put("flv", true);
         launch.put("pip", pip.supported());
@@ -252,6 +262,11 @@ public final class MainActivity extends Activity {
         app.handle("giligili.exportSettings", (value, reply) -> documents.create(this, value, reply));
         app.handle("giligili.installUpdate", (value, reply) -> updateInstaller.install(this, value, reply));
         app.handle("giligili.scanQr", (ignored, reply) -> qrScan.start(this, reply));
+        app.handle("giligili.clipboardLinks", (value, reply) -> {
+            links.enable(Boolean.TRUE.equals(value));
+            links.check(this, app);
+            reply.resolve(null);
+        });
         app.handle("giligili.voiceSearch", (value, reply) -> voiceSearch.start(this, value, reply));
         app.handle("giligili.saveMedia", (value, reply) -> MediaExport.save(getApplication(), value, reply::resolve));
         app.handle("giligili.codecs", (ignored, reply) -> {
@@ -520,6 +535,7 @@ public final class MainActivity extends Activity {
         super.onWindowFocusChanged(focused);
         if (focused) {
             if (qrScan != null) qrScan.onFocus();
+            links.check(this, app);
             if (fullscreen) applyFullscreenBars();
             nudgeLaunchFrame("focus", false);
         } else if (app != null) {
@@ -647,7 +663,7 @@ public final class MainActivity extends Activity {
 
     @Override public Object onRetainNonConfigurationInstance() {
         return app != null && app.canMove()
-                ? new Retained(app, documents, qrScan, voiceSearch, updateInstaller, keyboardNavigation)
+                ? new Retained(app, links, documents, qrScan, voiceSearch, updateInstaller, keyboardNavigation)
                 : null;
     }
 
@@ -691,6 +707,7 @@ public final class MainActivity extends Activity {
     @Override public boolean onPictureInPictureRequested() { return true; }
 
     @Override protected void onStop() {
+        links.stopped();
         if (launchTiming != null) launchTiming.stop();
         launchTiming = null;
         if (pip != null) pip.stopped();

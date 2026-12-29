@@ -237,6 +237,7 @@ impl Category {
                         ClearOfflineFiles,
                         More(Detail::Records),
                         Remember,
+                        ClipboardLinks,
                     ],
                 ),
                 ("备份与恢复", &[More(Detail::Backup), More(Detail::WebDav)]),
@@ -932,6 +933,7 @@ impl Editor {
             Setting::ResetBuffers => self.shell.can_tune_buffers() && self.custom_buffers.get(),
             Setting::PauseDisconnect => self.shell.audio_disconnect,
             Setting::SystemControls => self.shell.system_media,
+            Setting::ClipboardLinks => self.shell.supports_clipboard_links(),
             Setting::PrivateTitle | Setting::TrackButtons => {
                 self.shell.system_media && self.system_controls.get()
             }

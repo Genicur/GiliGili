@@ -97,3 +97,76 @@ fn newer_offer_supersedes_old_and_return_restores_paused_parent() -> Result<(), 
     assert!(ui.screen().id("id:clear-searches").is_err());
     Ok(())
 }
+
+#[test]
+fn phone_offers_only_the_latest_link_and_can_decline_without_playing() -> Result<(), String> {
+    let (_root, mut ui) = guest_with_device(false, false, false, false, Some(390))?;
+    ui.send_url_scheme("https://b23.tv/abc?tracking=discard");
+    expect(&mut ui, "id:incoming-cancel")?;
+    assert!(ui.screen().id("id:incoming-listen").is_err());
+    ui.press("id:incoming-collapse")?;
+    expect(&mut ui, "id:incoming-capsule")?;
+    assert!(ui.screen().id("id:incoming-accept").is_err());
+    ui.press("id:incoming-capsule")?;
+    expect(&mut ui, "id:incoming-cancel")?;
+    ui.press("id:incoming-accept")?;
+    ui.send_url_scheme("https://www.bilibili.com/video/BV1B7411m7LV?t=73&tag=discard");
+    expect(&mut ui, "id:incoming-listen")?;
+    assert!(
+        ui.screen()
+            .texts()
+            .iter()
+            .any(|text| text.contains("73 秒"))
+    );
+    assert!(
+        !ui.screen()
+            .texts()
+            .iter()
+            .any(|text| text.contains("discard"))
+    );
+    assert_eq!(media_id(ui.screen()), None);
+    ui.back()?;
+    ui.wait_until("closed", Duration::from_secs(3), |s| {
+        s.id("id:incoming-card").is_err()
+    })?;
+    assert_eq!(media_id(ui.screen()), None);
+    paste_preserves_search_and_respects_safe_insets(&mut ui)
+}
+
+fn paste_preserves_search_and_respects_safe_insets(ui: &mut Headless) -> Result<(), String> {
+    use nsh_core::prelude::{Size, px};
+    ui.set_viewport(Size {
+        width: px(320.),
+        height: px(640.),
+    })?;
+    ui.set_environment("phone", |env| env.safe_area.top = px(48.))?;
+    expect(ui, "id:search-open")?;
+    ui.press("id:search-open")?;
+    expect(ui, "id:search-paste")?;
+    ui.set_clipboard(Some("【分享】 https://b23.tv/abc?tag=discard".into()));
+    ui.press("id:search-paste")?;
+    expect(ui, "id:incoming-card")?;
+    let rect = ui
+        .screen()
+        .layout("id:incoming-card")?
+        .ok_or("missing link card")?
+        .bounds;
+    assert!(rect.origin.y.0 >= 48. && rect.size.width.0 <= 296.);
+    ui.set_viewport(Size {
+        width: px(640.),
+        height: px(320.),
+    })?;
+    let button = ui
+        .screen()
+        .layout("id:incoming-accept")?
+        .ok_or("missing confirmation button")?
+        .bounds;
+    assert!(button.origin.y.0 + button.size.height.0 <= 320.);
+    ui.press("id:incoming-close")?;
+    ui.wait_until("closed", Duration::from_secs(3), |s| {
+        s.id("id:incoming-card").is_err()
+    })?;
+    assert_eq!(ui.screen().input_text("id:search-input")?, Some(""));
+    assert!(ui.screen().id("id:search-paste").is_ok());
+    Ok(())
+}

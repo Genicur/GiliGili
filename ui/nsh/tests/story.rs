@@ -4,9 +4,8 @@ mod common;
 
 use common::*;
 use nsh_core::prelude::{Size, px};
-use nsh_testing::{DialogAnswer, Headless};
+use nsh_testing::Headless;
 use serde_json::json;
-use std::time::Duration;
 
 fn status(ui: &mut Headless, id: i64, duration: u64, ended: bool) -> Result<(), &'static str> {
     ui.native_event(
@@ -39,13 +38,7 @@ fn source(ui: &Headless) -> Result<(u64, bool, u64), &'static str> {
 fn choose_backtrack_and_ignore_late_end_events() -> Result<(), &'static str> {
     let (_dir, mut ui) = guest_platform(false, true, true)?;
     ui.answer_dialogs_myself();
-    ui.send_url_scheme("https://www.bilibili.com/video/BV11t411n7EH?t=26");
-    ui.wait_until("preview", Duration::from_secs(5), |s| {
-        !s.dialogs().is_empty()
-    })
-    .map_err(|_| "preview")?;
-    ui.answer_dialog(DialogAnswer::Press("打开".into()))
-        .map_err(|_| "confirm")?;
+    accept_incoming(&mut ui, "https://www.bilibili.com/video/BV11t411n7EH?t=26")?;
     let root = wait_media(&mut ui, 0)?;
     assert_eq!(source(&ui)?.0, 26000);
     assert!(ui.screen().id("id:download-open").is_err());

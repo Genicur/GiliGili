@@ -139,6 +139,7 @@ pub unsafe extern "C" fn giligili_install(
         "pip": !TV,
         "can_rotate": !TV,
         "incoming": !TV,
+        "capsule_style": "ios",
         "clipboard": !TV,
         "qr_scan": !TV,
         "screenshot": !TV,

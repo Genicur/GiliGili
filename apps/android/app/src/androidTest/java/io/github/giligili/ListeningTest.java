@@ -35,6 +35,14 @@ final class ListeningTest {
     }
 
     private void play() throws Exception {
+        String url = "https://www.bilibili.com/video/BV1B7411m7LV?p=2";
+        String payload = MediaIsland.shareData(url, "Video", "Creator");
+        if (payload == null || !url.equals(new org.json.JSONObject(payload).getJSONObject("param_v2")
+                .getJSONObject("param_island").getJSONObject("shareData").getString("shareContent"))
+                || MediaIsland.shareData(url + "&tag=discard", "Video", "Creator") != null
+                || MediaIsland.shareData("https://video.bilivideo.com/video/av1", "", "") != null) {
+            throw new AssertionError("media share link");
+        }
         var root = activity.getFilesDir().toPath().resolve("giligili");
         Files.createDirectories(root);
         var file = Files.createTempFile(root, "listen-", ".m4a");
@@ -85,6 +93,10 @@ final class ListeningTest {
             if (!"Settings fixture".equals(session.getMetadata().getString(MediaMetadata.METADATA_KEY_TITLE))) {
                 throw new AssertionError("system playback title");
             }
+            if (!"Creator".equals(session.getMetadata().getString(MediaMetadata.METADATA_KEY_ARTIST))
+                    || !old.contentIntent.equals(session.getSessionActivity())) {
+                throw new AssertionError("metadata and return to playback");
+            }
             var keys = session.getTransportControls();
             long skip = PlaybackState.ACTION_SKIP_TO_PREVIOUS | PlaybackState.ACTION_SKIP_TO_NEXT;
             if ((session.getPlaybackState().getActions() & skip) != skip) throw new AssertionError("missing seek keys");
@@ -106,6 +118,9 @@ final class ListeningTest {
             await(() -> yes("backgroundAudio") && notification() != null, "second service");
             if (!"GiliGili".contentEquals(notification().extras.getCharSequence(Notification.EXTRA_TITLE, ""))) {
                 throw new AssertionError("private listening title");
+            }
+            if ("Creator".contentEquals(notification().extras.getCharSequence(Notification.EXTRA_TEXT, ""))) {
+                throw new AssertionError("private listening artist");
             }
             try { old.actions[1].actionIntent.send(); } catch (PendingIntent.CanceledException ignored) {}
             runner.waitForIdleSync();
@@ -152,7 +167,7 @@ final class ListeningTest {
 
     private Map<String, Object> source(long id, String uri) {
         return Map.of("id", id, "audio", List.of(uri), "playing", true, "muted", true,
-                "title", "Settings fixture", "systemMedia", id != 2, "skipSeconds", 5, "seekTrackKeys", true);
+                "title", "Settings fixture", "artist", "Creator", "systemMedia", id != 2, "skipSeconds", 5, "seekTrackKeys", true);
     }
 
     private long position() { return ((Number) state.get().get("positionMs")).longValue(); }

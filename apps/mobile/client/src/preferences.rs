@@ -239,6 +239,7 @@ pub struct Preferences {
     pub interactions: app_core::comments::InteractionPrefs,
     pub badges: ui_model::messages::badge::MessagePrefs,
     pub system_notifications: bool,
+    pub clipboard_links: bool,
     pub dynamics: app_core::dynamics::Filters,
     pub feed: FeedPrefs,
     pub navigation: navigation::Navigation,
@@ -332,6 +333,7 @@ impl Default for Preferences {
             live_buffer: Buffer::LIVE,
             muted: false,
             system_media: Default::default(),
+            clipboard_links: false,
             danmaku: crate::comments::Comments::default(),
             subtitle_policy: SubtitlePolicy::default(),
             caption_position: CaptionPosition::default(),
@@ -623,6 +625,7 @@ impl Preferences {
             badges: field(&map, "badges", default.badges),
             system_notifications: field(&map, "system_notifications", default.system_notifications),
             system_media: field(&map, "system_media", default.system_media),
+            clipboard_links: field(&map, "clipboard_links", default.clipboard_links),
             danmaku: field(&map, "danmaku", default.danmaku),
             subtitle_policy: field(&map, "subtitle_policy", default.subtitle_policy),
             caption_position: field(&map, "caption_position", default.caption_position),
@@ -874,6 +877,18 @@ mod tests {
         assert_eq!(stored.progress_style, ProgressStyle::Hidden);
         let saved = stored.encode(json!({})).unwrap();
         assert_eq!(Preferences::decode(saved).unwrap(), stored);
+    }
+
+    #[test]
+    fn clipboard_links_require_explicit_device_opt_in() {
+        let mut prefs = Preferences::decode(json!({"clipboard_links":"true"})).unwrap();
+        assert!(!prefs.clipboard_links);
+        prefs.clipboard_links = true;
+        assert!(
+            Preferences::decode(prefs.encode(json!({})).unwrap())
+                .unwrap()
+                .clipboard_links
+        );
     }
 
     #[test]

@@ -13,13 +13,7 @@ fn tablet_live_audio_only_shields_medals_and_like_controls_work() -> Result<(), 
     .map_err(|_| "viewport")?;
     expect(&mut ui, "id:rail-home")?;
     ui.answer_dialogs_myself();
-    ui.send_url_scheme("https://live.bilibili.com/42");
-    ui.wait_until("live offer", Duration::from_secs(5), |s| {
-        !s.dialogs().is_empty()
-    })
-    .map_err(|_| "live link dialog")?;
-    ui.answer_dialog(nsh_testing::DialogAnswer::Press("打开".into()))
-        .map_err(|_| "accept live link")?;
+    accept_incoming(&mut ui, "https://live.bilibili.com/42")?;
     expect(&mut ui, "id:live-room")?;
 
     assert!(ui.screen().id("id:live-interaction-bar").is_err());

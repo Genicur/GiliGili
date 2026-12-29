@@ -3,7 +3,6 @@
 mod common;
 use common::*;
 use nsh_core::Command;
-use nsh_testing::DialogAnswer;
 use serde_json::json;
 use std::time::Duration;
 
@@ -13,11 +12,7 @@ fn a_short_source_keeps_completion_and_resume_out_of_history() -> Result<(), &'s
     let (_dir, mut ui) = guest_platform(false, false, true)?;
     expect(&mut ui, "id:video-card-0")?;
     ui.answer_dialogs_myself();
-    ui.send_url_scheme("https://www.bilibili.com/video/BV1SMCtzXE3J?t=900");
-    ui.wait_until("offer", Duration::from_secs(4), |s| !s.dialogs().is_empty())
-        .map_err(|_| "no link offer")?;
-    ui.answer_dialog(DialogAnswer::Press("打开".into()))
-        .map_err(|_| "open")?;
+    accept_incoming(&mut ui, "https://www.bilibili.com/video/BV1SMCtzXE3J?t=900")?;
     let id = wait_media(&mut ui, 0)?;
     expect(&mut ui, "id:partial-source")?;
     let native = ui

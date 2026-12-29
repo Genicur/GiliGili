@@ -8,6 +8,18 @@ use mobile_client::preferences::SidebarWidths;
 use nsh_core::prelude::*;
 use ui_model::grid::CardDensity;
 
+#[derive(Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum CapsuleStyle {
+    ColorOs,
+    HyperOs,
+    Left,
+    Ios,
+    #[default]
+    #[serde(other)]
+    Standard,
+}
+
 /// Physical / platform device class reported by the host (or inferred from legacy `tv: bool`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DeviceKind {

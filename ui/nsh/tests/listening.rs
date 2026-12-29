@@ -5,7 +5,7 @@ use nsh_core::{
     Command,
     prelude::{Size, px},
 };
-use nsh_testing::{DialogAnswer, Headless, Screen};
+use nsh_testing::{Headless, Screen};
 use serde_json::json;
 use std::time::Duration;
 
@@ -30,16 +30,51 @@ fn issued(ui: &Headless, id: i64) -> bool {
 
 #[test]
 #[ignore = "uses an ordinary guest video with an independent audio track"]
+fn shared_link_background_audio_waits_for_the_first_playing_track() -> Result<(), String> {
+    let (_private, mut ui) = guest_with_device(false, false, false, false, Some(390))?;
+    ui.send_url_scheme("https://www.bilibili.com/video/BV1vYsL6AEu2?t=42");
+    expect(&mut ui, "id:incoming-listen")?;
+    ui.press("id:incoming-listen")?;
+    expect(&mut ui, "id:audio-strip-resume")?;
+    expect(&mut ui, "id:audio-strip-toggle")?;
+    ui.press("id:audio-strip-resume")?;
+    let id = wait_media(&mut ui, 0)?;
+    expect(&mut ui, "id:background-audio")?;
+    let player = ui
+        .screen()
+        .native_component("id:native-player")?
+        .ok_or("player")?;
+    let source = player.props.get("source").ok_or("audio source")?;
+    assert!(source["audioOnly"] == true && source["positionMs"] == 42000);
+    if source["title"] == "GiliGili" {
+        assert!(source.get("artist").is_none() && source.get("shareUrl").is_none());
+    } else {
+        assert!(source["artist"].as_str().is_some_and(|v| !v.is_empty()));
+        let url = source["shareUrl"].as_str().ok_or("public address")?;
+        assert!(url.starts_with("https://www.bilibili.com/video/") && !url.contains("t=42"));
+    }
+    assert!(!issued(&ui, id));
+    let mut playing = json!({"id": id, "foreground": true, "phase": "ready", "playing": true,
+        "audioReady": true, "positionMs": 42000, "durationMs": 1200000});
+    ui.native_event("id:native-player", "status", playing.clone())?;
+    ui.settle();
+    assert!(issued(&ui, id));
+    ui.clear_commands();
+    playing["positionMs"] = json!(43000);
+    ui.native_event("id:native-player", "status", playing)?;
+    ui.settle();
+    assert!(!issued(&ui, id));
+    Ok(())
+}
+
+#[test]
+#[ignore = "uses an ordinary guest video with an independent audio track"]
 fn only_the_current_playing_audio_page_can_request_a_background_session() -> Result<(), &'static str>
 {
     let (_private, mut ui) = guest_platform(false, true, true)?;
     expect(&mut ui, "id:video-card-0")?;
     ui.answer_dialogs_myself();
-    ui.send_url_scheme("https://www.bilibili.com/video/BV1vYsL6AEu2?t=42");
-    ui.wait_until("offer", Duration::from_secs(5), |s| !s.dialogs().is_empty())
-        .map_err(|_| "offer")?;
-    ui.answer_dialog(DialogAnswer::Press("打开".into()))
-        .map_err(|_| "accept")?;
+    accept_incoming(&mut ui, "https://www.bilibili.com/video/BV1vYsL6AEu2?t=42")?;
     let first = wait_media(&mut ui, 0)?;
     assert!(ui.screen().id("id:background-audio").is_err());
     ui.send_host_event("giligili.shortcut", json!("a"))

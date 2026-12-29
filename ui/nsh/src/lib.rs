@@ -86,6 +86,8 @@ struct Platform {
     #[serde(default)]
     incoming: bool,
     #[serde(default)]
+    capsule_style: policy::CapsuleStyle,
+    #[serde(default)]
     clipboard: bool,
     #[serde(default)]
     qr_scan: bool,
@@ -155,6 +157,7 @@ struct Shell {
     orientation_epoch: Stored<u64>,
     manual_rotate: Stored<bool>,
     incoming: bool,
+    capsule_style: policy::CapsuleStyle,
     clipboard: bool,
     qr_scan: bool,
     voice_search: bool,
@@ -233,6 +236,13 @@ type LoadResult = Result<Box<dyn Any + Send>, RequestError>;
 type Load = Box<dyn FnOnce(&app_core::Application) -> LoadResult + Send>;
 
 impl Shell {
+    fn supports_clipboard_links(self) -> bool {
+        self.incoming
+            && self.clipboard
+            && !self.tv
+            && try_os() == Some(nsh_core::platform::Os::Android)
+    }
+
     fn policy(self) -> policy::UiContext {
         self.ui_ctx.get()
     }
@@ -317,7 +327,7 @@ impl Shell {
         source: &mut Value,
         records_progress: bool,
         title: impl FnOnce() -> String,
-    ) {
+    ) -> bool {
         let (publish, media, step) = self.preferences.with_untracked(|p| {
             (
                 p.publish_media_title(records_progress),
@@ -329,6 +339,7 @@ impl Shell {
         source["systemMedia"] = media.enabled.into();
         source["pauseOnDisconnect"] = media.pause_on_disconnect.into();
         source["skipSeconds"] = step.into();
+        publish
     }
 
     fn can_balance_volume(self) -> bool {
@@ -816,6 +827,7 @@ fn with_shell(page: fn(Shell) -> View) -> impl IntoElement {
                     multi_window: initial_multi_window,
                     can_rotate: initial_rotation,
                     incoming,
+                    capsule_style,
                     clipboard,
                     qr_scan,
                     voice_search,
@@ -934,6 +946,7 @@ fn with_shell(page: fn(Shell) -> View) -> impl IntoElement {
                     orientation_epoch,
                     manual_rotate: stored(false),
                     incoming,
+                    capsule_style,
                     clipboard,
                     qr_scan: qr_scan && !tv,
                     voice_search: voice_search && tv,

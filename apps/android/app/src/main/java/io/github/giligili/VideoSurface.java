@@ -95,6 +95,7 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
 
     static final class MediaSession {
         Source source;
+        Bitmap artwork;
         final long identity;
         boolean compatibility;
         int candidate;
@@ -399,6 +400,23 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
             default -> false;
         }) return;
         switch (name) {
+            case "mediaArtwork" -> {
+                if (!source.systemMedia || !(args instanceof Map<?, ?> data)
+                        || !(data.get("id") instanceof Number id) || id.longValue() != source.id
+                        || !(data.get("jpeg") instanceof String jpeg)) return;
+                MediaSession target = media;
+                SCREENSHOT_IO.execute(() -> {
+                    Bitmap result = SystemPlayback.decodeArtwork(jpeg);
+                    if (result != null) handler.post(() -> {
+                        if (media != target || destroyed() || !target.source.systemMedia) return;
+                        target.artwork = result;
+                        updateSystem(true);
+                        ListeningService.Session listening = listeningSession();
+                        if (listening != null) listening.metadataChanged();
+                    });
+                });
+                return;
+            }
             case "backgroundAudio" -> {
                 if (args instanceof Number id && id.longValue() == source.id) toggleListening();
                 return;
@@ -1628,7 +1646,7 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
     }
 
     record Source(long id, List<Uri> video, List<Uri> audio, String referer,
-            String userAgent, String title, String videoMime, String audioMime, List<LocalMedia.Segment> segments, boolean local, boolean live,
+            String userAgent, String title, String artist, String shareUrl, String videoMime, String audioMime, List<LocalMedia.Segment> segments, boolean local, boolean live,
             long position, boolean playing, float rate, boolean muted, long limitMs,
             boolean previous, boolean next, boolean systemMedia, boolean pauseOnDisconnect,
             boolean seekTrackKeys, long stepMs, PlaybackOutput output) {
@@ -1668,6 +1686,8 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
         if (!validRate(speed)) throw new IllegalArgumentException();
         boolean systemMedia = !Boolean.FALSE.equals(map.get("systemMedia"));
         String title = systemMedia ? text(map.get("title"), "GiliGili") : "GiliGili";
+        String artist = systemMedia ? text(map.get("artist"), "") : "";
+        if (artist.length() > 256) artist = artist.substring(0, 256);
         long step = map.get("skipSeconds") instanceof Number n && n.doubleValue() == n.longValue()
                 && n.longValue() > 0 && n.longValue() <= 60 ? n.longValue() : 10;
         if (title.length() > 2048) title = title.substring(0, 2048);
@@ -1693,7 +1713,8 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
             audioMime = videoMime;
             video = List.of();
         }
-        return new Source(id.longValue(), video, audio, referer, agent, title, videoMime, audioMime, segments, local, live,
+        String shareUrl = systemMedia && !local && !live ? text(map.get("shareUrl"), "") : "";
+        return new Source(id.longValue(), video, audio, referer, agent, title, artist, shareUrl, videoMime, audioMime, segments, local, live,
                 position, !Boolean.FALSE.equals(map.get("playing")), (float) speed, Boolean.TRUE.equals(map.get("muted")), limitMs,
                 Boolean.TRUE.equals(map.get("hasPrevious")), Boolean.TRUE.equals(map.get("hasNext")),
                 systemMedia, !Boolean.FALSE.equals(map.get("pauseOnDisconnect")),
@@ -1731,6 +1752,8 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
         return lifecycle.resumed(host) && !lifecycle.keepPlaying(host, this);
     }
 
+    String publicShareUrl() { return media == null ? "" : media.source.shareUrl; }
+
     private void updateSystem(boolean force) {
         if (systemPlayback != null && playback instanceof PlaybackState.Active active && media != null) {
             Source source = media.source;
@@ -1741,7 +1764,8 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
             if (!systemActive) return;
             boolean seek = source.seekTrackKeys && !source.live && current.isCurrentMediaItemSeekable();
             boolean skip = !source.seekTrackKeys && canNavigate();
-            systemPlayback.update(current, source.title, source.live ? -1 : duration, source.live,
+            systemPlayback.update(current, source.title, source.artist, source.systemMedia ? media.artwork : null,
+                    source.live ? -1 : duration, source.live,
                     seek || (skip && source.previous), seek || (skip && source.next), force);
         }
     }

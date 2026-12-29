@@ -568,6 +568,9 @@ final class GiliGiliVideoSurface: UIView {
         default: return
         }
         guard let value, !(value is NSNull) else {
+            #if os(iOS)
+            systemPlayback?.clearArtwork()
+            #endif
             pausedLive = false
             cancelPendingPiPHandoff()
             stopPictureInPicture()
@@ -600,6 +603,9 @@ final class GiliGiliVideoSurface: UIView {
             backgroundPauseTimer = nil
             audioReady = false
             transition(to: .idle)
+            #if os(iOS)
+            systemPlayback?.clearArtwork()
+            #endif
             source = next
             overlay.setSessionID(next.id)
             retry.resetForNewSource()
@@ -635,6 +641,16 @@ final class GiliGiliVideoSurface: UIView {
         guard !isDisposed, let source else { return }
         if source.live && ["seek", "forward", "rewind", "rate", "hold"].contains(name) { return }
         switch name {
+        #if os(iOS)
+        case "mediaArtwork":
+            guard source.systemMedia, let payload = value as? [String: Any],
+                  (payload["id"] as? NSNumber)?.int64Value == source.id,
+                  let jpeg = payload["jpeg"] as? String else { return }
+            ensureSystemPlayback()
+            systemPlayback?.setArtwork(jpeg, id: source.id) { [weak self] in
+                self?.updateSystemPlayback(force: true)
+            }
+        #endif
         case "backgroundAudio":
             guard let id = GiliGiliVideoSource.number(value), Int64(id) == source.id else { return }
             toggleBackgroundAudio(for: source)
@@ -1776,6 +1792,8 @@ final class GiliGiliVideoSurface: UIView {
         systemPlayback.update(
             SystemPlayback.Snapshot(
                 title: source.title,
+                artist: source.artist,
+                id: source.id,
                 durationMs: source.live ? 0 : known,
                 positionMs: source.live ? 0 : currentPosition(),
                 playing: isCurrentlyPlaying,

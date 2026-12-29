@@ -7,9 +7,8 @@ use nsh_core::{
     geometry::point,
     prelude::{Size, px},
 };
-use nsh_testing::{DialogAnswer, Headless};
+use nsh_testing::Headless;
 use serde_json::json;
-use std::time::Duration;
 
 fn read(ui: &Headless, name: &str) -> Result<f64, &'static str> {
     ui.screen()
@@ -24,13 +23,7 @@ fn read(ui: &Headless, name: &str) -> Result<f64, &'static str> {
 fn wheel_routes_both_axes_without_changing_mute_or_brightness() -> Result<(), &'static str> {
     let (_private, mut ui) = guest_platform(false, true, false)?;
     ui.answer_dialogs_myself();
-    ui.send_url_scheme("https://www.bilibili.com/video/BV1B7411m7LV?t=12");
-    ui.wait_until("preview", Duration::from_secs(5), |s| {
-        !s.dialogs().is_empty()
-    })
-    .map_err(|_| "preview")?;
-    ui.answer_dialog(DialogAnswer::Press("打开".into()))
-        .map_err(|_| "confirm")?;
+    accept_incoming(&mut ui, "https://www.bilibili.com/video/BV1B7411m7LV?t=12")?;
     let id = wait_media(&mut ui, 0)?;
     ui.native_event(
         "id:native-player",

@@ -56,6 +56,11 @@
                 <category android:name="android.intent.category.DEFAULT"/>
                 <data android:mimeType="text/plain"/>
             </intent-filter>
+            <intent-filter android:label="GiliGili 打开链接">
+                <action android:name="android.intent.action.PROCESS_TEXT"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="text/plain"/>
+            </intent-filter>
             <!-- User-selected links only. The app does not own these domains. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW"/>
@@ -75,5 +80,14 @@
                 <data android:host="bili2233.cn"/>
             </intent-filter>
         </activity>
+        <activity-alias android:name=".PasteLink"
+            android:targetActivity="com.longbridge.nsh.MainActivity" android:exported="false"/>
+        <service android:name="com.longbridge.nsh.LinkTile"
+            android:label="识别 B 站链接" android:icon="@drawable/mark"
+            android:exported="true" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE"/>
+            </intent-filter>
+        </service>
     </application>
 </manifest>

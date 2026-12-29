@@ -1,7 +1,7 @@
 //! Real catalog, guest store and navigation. Only player events are injected.
 mod common;
 use common::*;
-use nsh_testing::{DialogAnswer, Headless};
+use nsh_testing::Headless;
 use serde_json::json;
 use std::time::Duration;
 
@@ -49,14 +49,7 @@ fn returning_to_history_keeps_the_row_and_updates_its_resume_and_removal_key()
             12345,
         ),
     ] {
-        let count = ui.screen().dialogs().len();
-        ui.send_url_scheme(link);
-        ui.wait_until("offer", Duration::from_secs(5), |s| {
-            s.dialogs().len() > count
-        })
-        .map_err(|_| "link")?;
-        ui.answer_dialog(DialogAnswer::Press("打开".into()))
-            .map_err(|_| "accept")?;
+        accept_incoming(&mut ui, link)?;
         previous = wait_media(&mut ui, previous)?;
         checkpoint(&mut ui, previous, position)?;
     }

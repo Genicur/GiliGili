@@ -571,6 +571,7 @@ impl FeedLoad {
 
 #[derive(Clone, Copy)]
 pub(in crate::features) struct Browser {
+    pasted_link: Signal<Option<mobile_client::incoming::Incoming>>,
     shell: Shell,
     route: Signal<Browse>,
     rows: Stored<Rows>,
@@ -788,6 +789,7 @@ fn browser(shell: Shell) -> Browser {
     let rows = stored(Rows::default());
     let revision = signal(0);
     Browser {
+        pasted_link: signal_with(None, SignalEquals::Never),
         shell,
         route,
         rows,
@@ -1003,9 +1005,6 @@ pub(crate) fn page(shell: Shell) -> View {
             });
         }
     });
-    if shell.incoming {
-        incoming::listen(b);
-    }
     effect(move || {
         if b.detail.is_open() {
             if shell.policy_untracked().is_tablet()
@@ -1345,6 +1344,7 @@ pub(crate) fn page(shell: Shell) -> View {
         .child(b.detail.audio_queue(shell))
         .child(b.gallery.view())
         .child(shell.web.view(shell))
+        .child(shell.incoming.then(|| incoming::listen(b)))
 }
 
 impl Browser {
@@ -3374,6 +3374,7 @@ impl Browser {
         });
         let finish = move |result: Option<Selection>| match result {
             None => self.search.set(false),
+            Some(Selection::Link(link)) => self.pasted_link.set(Some(link)),
             Some(Selection::Topics(term)) => {
                 self.search.set(false);
                 self.open_grid(

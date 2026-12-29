@@ -188,6 +188,48 @@ impl Player {
         }
     }
 
+    pub(in crate::features) fn background_on_start(self) {
+        let first = stored(None);
+        let finished = stored(false);
+        effect(move || {
+            if finished.get() {
+                return;
+            }
+            if lifecycle() == Lifecycle::Background {
+                finished.replace(true);
+                return;
+            }
+            self.session.with(|state| match state {
+                SessionState::Active {
+                    session_id, native, ..
+                } => {
+                    if first
+                        .replace(Some(*session_id))
+                        .is_some_and(|id| id != *session_id)
+                        || native.background_audio
+                        || native.is_released()
+                        || native.is_ended()
+                        || native.is_error()
+                        || !self.audio_only()
+                        || (native.is_ready() && !native.playing && !native.requested)
+                    {
+                        finished.replace(true);
+                    } else if native.foreground && native.audio_ready && native.playing {
+                        finished.replace(true);
+                        self.video.command("backgroundAudio", json!(session_id));
+                    }
+                }
+                SessionState::Failed { .. } => {
+                    finished.replace(true);
+                }
+                _ if first.get().is_some() => {
+                    finished.replace(true);
+                }
+                _ => {}
+            });
+        });
+    }
+
     pub(super) fn toggle_background(self) {
         if !self.shell.background_audio || !self.audio_only() {
             return;

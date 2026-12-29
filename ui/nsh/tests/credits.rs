@@ -3,19 +3,12 @@
 mod common;
 use common::*;
 use nsh_core::Command;
-use nsh_testing::{DialogAnswer, Headless};
+use nsh_testing::Headless;
 use serde_json::{Value, json};
 use std::time::Duration;
 
 fn episode(ui: &mut Headless) -> Result<i64, &'static str> {
-    let count = ui.screen().dialogs().len();
-    ui.send_url_scheme("https://www.bilibili.com/bangumi/play/ep826497");
-    ui.wait_until("confirmation", Duration::from_secs(5), |s| {
-        s.dialogs().len() > count
-    })
-    .map_err(|_| "preview")?;
-    ui.answer_dialog(DialogAnswer::Press("打开".into()))
-        .map_err(|_| "open")?;
+    accept_incoming(ui, "https://www.bilibili.com/bangumi/play/ep826497")?;
     wait_media(ui, 0)
 }
 

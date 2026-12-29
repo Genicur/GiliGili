@@ -16,7 +16,6 @@ import androidx.media3.common.C;
 import androidx.media3.common.Player;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.exoplayer.ExoPlayer;
-import com.longbridge.nsh.MainActivity;
 
 /**
  * One explicitly selected audio track, scoped to its player and task. All
@@ -143,6 +142,10 @@ public final class ListeningService extends Service {
             if (service != null && state.isForeground()) service.refresh();
         }
 
+        void metadataChanged() {
+            if (service != null && state.isForeground()) service.publish();
+        }
+
         void close() {
             if (service != null) service.detach(true);
             else transition(Event.STOP);
@@ -201,16 +204,12 @@ public final class ListeningService extends Service {
 
     private Notification notification() {
         boolean playing = current.state() == State.FOREGROUND_PLAYING;
-        PendingIntent open = PendingIntent.getActivity(this, 0,
-                new Intent(this, MainActivity.class).setAction(Intent.ACTION_MAIN)
-                        .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP),
-                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        current.system.setActivity(open);
-        return new Notification.Builder(this, CHANNEL)
-                .setSmallIcon(R.drawable.listening)
+        Notification notification = new Notification.Builder(this, CHANNEL)
+                .setSmallIcon(R.drawable.mark)
+                .setLargeIcon(current.system.artwork())
                 .setContentTitle(current.system.title())
-                .setContentText("GiliGili · 本集后台播放")
-                .setContentIntent(open)
+                .setContentText(current.system.artist())
+                .setContentIntent(current.system.open)
                 .setCategory(Notification.CATEGORY_TRANSPORT)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setOnlyAlertOnce(true)
@@ -227,6 +226,8 @@ public final class ListeningService extends Service {
                         android.graphics.drawable.Icon.createWithResource(this, android.R.drawable.ic_delete),
                         "停止", control("stop")).build())
                 .build();
+        MediaIsland.attach(notification, current.owner.publicShareUrl(), current.system.title(), current.system.artist());
+        return notification;
     }
 
     private void refresh() {
@@ -241,6 +242,10 @@ public final class ListeningService extends Service {
             case FOREGROUND_PAUSED_GRACE -> handler.postDelayed(expire, PAUSE_GRACE_MS);
             case FOREGROUND_PLAYING, IDLE, STARTING, STOPPED -> {}
         }
+        publish();
+    }
+
+    private void publish() {
         try {
             getSystemService(NotificationManager.class).notify(NOTIFICATION, notification());
         } catch (RuntimeException denied) {
@@ -256,7 +261,6 @@ public final class ListeningService extends Service {
         previous.transition(Event.STOP);
         if (previous.player instanceof MpvPlayer mpv) mpv.background(false);
         else ((ExoPlayer) previous.player).setWakeMode(C.WAKE_MODE_NONE);
-        previous.system.setActivity(null);
         stopForeground(STOP_FOREGROUND_REMOVE);
         if (stop) stopSelfResult(lastStart);
     }

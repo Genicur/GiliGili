@@ -54,6 +54,7 @@ impl RestorePayload {
 
 #[derive(Clone)]
 pub(crate) enum LaunchMode {
+    BackgroundAudio,
     Fresh {
         start_audio: bool,
         follow: Option<FollowResume>,
@@ -77,7 +78,7 @@ impl LaunchMode {
 
     fn unconsumed_fullscreen_transfer(&self) -> bool {
         match self {
-            Self::Fresh { .. } => false,
+            Self::Fresh { .. } | Self::BackgroundAudio => false,
             Self::Transfer(slot) => slot.borrow().as_ref().is_some_and(|t| t.full),
         }
     }
@@ -203,7 +204,7 @@ impl Navigation {
                 launch: LaunchMode::Fresh {
                     start_audio: true,
                     ..
-                },
+                } | LaunchMode::BackgroundAudio,
                 ..
             }
         );
@@ -271,13 +272,18 @@ impl Navigation {
     pub fn follow_incoming(
         self,
         target: Target,
+        listen: bool,
         grid: impl FnOnce(catalog::Browse, Option<ReturnPath>),
     ) {
         if let Some(route) = target.grid() {
             grid(route, self.depart());
         } else {
             self.capture();
-            self.replace(target);
+            if listen {
+                self.replace_with_mode(target, LaunchMode::BackgroundAudio);
+            } else {
+                self.replace(target);
+            }
         }
     }
 
@@ -387,6 +393,15 @@ impl Navigation {
         );
     }
 
+    pub fn listen_in_background(self, target: Target) {
+        self.begin(
+            target,
+            LaunchMode::BackgroundAudio,
+            ReturnPath::default(),
+            None,
+        );
+    }
+
     pub fn listen(self, target: Target, preview: Option<strip::AudioPreview>) {
         self.begin_with_preview(
             target,
@@ -459,19 +474,19 @@ impl Navigation {
     }
 
     pub(super) fn replace(self, target: Target) {
+        self.replace_with_mode(target, LaunchMode::fresh(false, None, false));
+    }
+
+    fn replace_with_mode(self, target: Target, launch: LaunchMode) {
         self.set_route(DetailRoute::Open {
             target,
-            launch: LaunchMode::fresh(false, None, false),
+            launch,
             queue: Rc::new(RefCell::new(None)),
         });
     }
 
     pub(super) fn replace_with_transfer(self, target: Target, transfer: player::Transfer) {
-        self.set_route(DetailRoute::Open {
-            target,
-            launch: LaunchMode::transfer(transfer),
-            queue: Rc::new(RefCell::new(None)),
-        });
+        self.replace_with_mode(target, LaunchMode::transfer(transfer));
     }
 
     pub(super) fn follow_article(

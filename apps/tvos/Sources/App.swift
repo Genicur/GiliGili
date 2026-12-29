@@ -56,6 +56,10 @@ final class GiliGiliScene: UIResponder, UIWindowSceneDelegate {
     }
 
     #if os(iOS)
+    func sceneDidBecomeActive(_ scene: UIScene) {
+        (window?.rootViewController as? GiliGiliController)?.consumeSharedLink()
+    }
+
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
         guard let controller = window?.rootViewController as? GiliGiliController else { return }
         for context in URLContexts {
@@ -198,6 +202,7 @@ final class GiliGiliController: UIViewController {
     private var lastCanRotate: Bool?
     private var inPiP = false
     private var pendingURLs: [URL] = []
+    private var lastDirectLink = Date.distantPast
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
     private var backgroundGraceTimer: Task<Void, Never>?
     #endif
@@ -411,6 +416,20 @@ final class GiliGiliController: UIViewController {
     }
 
     func receiveIncomingURL(_ url: URL) {
+        lastDirectLink = Date()
+        enqueueIncomingURL(url)
+    }
+
+    func consumeSharedLink() {
+        let cutoff = lastDirectLink
+        Task { [weak self] in
+            let stored = await Task.detached { ShareInbox.shared()?.take(after: cutoff) }.value
+            guard let stored, let self, self.lastDirectLink == cutoff else { return }
+            self.enqueueIncomingURL(stored)
+        }
+    }
+
+    private func enqueueIncomingURL(_ url: URL) {
         if host != nil {
             deliverIncomingURL(url)
         } else if pendingURLs.count < 8 {

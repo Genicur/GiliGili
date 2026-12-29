@@ -142,7 +142,7 @@ pub fn guest_in(
     let root = windowed_root::<ui_nsh::App>()
         .app_id("io.github.giligili.test")
         .links(ui_nsh::incoming_links())
-        .capabilities_json(r#"{"clipboard":true,"picker":true,"host":["giligili.secure","giligili.environment","giligili.getEnvironment","giligili.key","giligili.keyUp","giligili.shortcut","giligili.codecs","giligili.fullscreen","giligili.rotate","giligili.canRotate","giligili.clearAppData","giligili.finish","giligili.canBack","giligili.pip","giligili.pipMode"],"network":{"hosts":["hdslb.com","*.hdslb.com"]}}"#);
+        .capabilities_json(r#"{"clipboard":true,"picker":true,"host":["giligili.clipboardLinks","giligili.secure","giligili.environment","giligili.getEnvironment","giligili.key","giligili.keyUp","giligili.shortcut","giligili.codecs","giligili.fullscreen","giligili.rotate","giligili.canRotate","giligili.clearAppData","giligili.finish","giligili.canBack","giligili.pip","giligili.pipMode"],"network":{"hosts":["hdslb.com","*.hdslb.com"]}}"#);
     let mut cfg = EngineConfig::new(root);
     cfg.environment.os = Os::Android;
     cfg.viewport = Size {
@@ -161,7 +161,12 @@ pub fn guest_in(
     });
     cfg.host
         .handle("giligili.codecs", |call| call.resolve(json!(["video/avc"])));
-    for name in ["giligili.canBack", "giligili.fullscreen", "giligili.finish"] {
+    for name in [
+        "giligili.clipboardLinks",
+        "giligili.canBack",
+        "giligili.fullscreen",
+        "giligili.finish",
+    ] {
         cfg.host.handle(name, |call| call.resolve(Value::Null));
     }
     cfg.host
@@ -176,12 +181,24 @@ pub fn guest_in(
 #[allow(dead_code)]
 pub fn open_upload(ui: &mut Headless, url: &str) -> Result<i64, &'static str> {
     ui.answer_dialogs_myself();
-    ui.send_url_scheme(url);
-    ui.wait_until("offer", Duration::from_secs(5), |s| !s.dialogs().is_empty())
-        .map_err(|_| "link")?;
-    ui.answer_dialog(nsh_testing::DialogAnswer::Press("打开".into()))
-        .map_err(|_| "accept")?;
+    accept_incoming(ui, url)?;
     wait_media(ui, 0)
+}
+
+#[allow(dead_code)]
+pub fn accept_incoming(ui: &mut Headless, url: &str) -> Result<(), &'static str> {
+    let previous = ui.screen().dialogs().len();
+    ui.send_url_scheme(url);
+    ui.wait_until("offer", Duration::from_secs(5), move |s| {
+        s.id("id:incoming-accept").is_ok() || s.dialogs().len() > previous
+    })
+    .map_err(|_| "link")?;
+    if ui.screen().id("id:incoming-accept").is_ok() {
+        ui.press("id:incoming-accept").map_err(|_| "accept")
+    } else {
+        ui.answer_dialog(nsh_testing::DialogAnswer::Press("打开".into()))
+            .map_err(|_| "accept")
+    }
 }
 
 #[allow(dead_code)]

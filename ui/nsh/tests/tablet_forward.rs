@@ -24,12 +24,7 @@ fn tablet_forward_reopens_the_video_without_duplicating_the_grid() -> Result<(),
             .accessibility_state("id:detail-forward")?
             .disabled
     );
-    let dialogs = ui.screen().dialogs().len();
-    ui.send_url_scheme("https://www.bilibili.com/video/BV1vYsL6AEu2");
-    ui.wait_until("open link", std::time::Duration::from_secs(5), |screen| {
-        screen.dialogs().len() > dialogs
-    })?;
-    ui.answer_dialog(nsh_testing::DialogAnswer::Press("打开".into()))?;
+    accept_incoming(&mut ui, "https://www.bilibili.com/video/BV1vYsL6AEu2")?;
     ui.back()?;
     expect(&mut ui, "id:find-episode")?;
     assert!(

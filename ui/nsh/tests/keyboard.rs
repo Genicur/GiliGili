@@ -4,7 +4,7 @@ mod common;
 
 use common::*;
 use nsh_core::Command;
-use nsh_testing::{DialogAnswer, Headless};
+use nsh_testing::Headless;
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -93,13 +93,7 @@ fn browser_player_and_modal_focus_use_shared_shortcuts() -> Result<(), &'static 
     chord(&mut ui, "secondary-1")?;
     expect(&mut ui, "id:video-card-0")?;
     ui.answer_dialogs_myself();
-    ui.send_url_scheme("https://www.bilibili.com/video/BV1vYsL6AEu2?t=40");
-    ui.wait_until("preview", Duration::from_secs(4), |s| {
-        !s.dialogs().is_empty()
-    })
-    .map_err(|_| "preview")?;
-    ui.answer_dialog(DialogAnswer::Press("打开".into()))
-        .map_err(|_| "confirm")?;
+    accept_incoming(&mut ui, "https://www.bilibili.com/video/BV1vYsL6AEu2?t=40")?;
     let id = wait_media(&mut ui, 0)?;
     ui.clear_commands();
     chord(&mut ui, "9")?;

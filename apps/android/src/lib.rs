@@ -73,7 +73,7 @@ pub extern "system" fn Java_com_longbridge_nsh_MainActivity_suspendBackgroundDow
 
 fn root() -> nsh_core::element::Root {
     let mut capabilities = serde_json::json!({
-        "host": ["giligili.environment", "giligili.getEnvironment", "giligili.homeVisible", "giligili.codecs", "giligili.key", "giligili.keyUp", "giligili.shortcut", "giligili.fullscreen", "giligili.rotate", "giligili.canRotate", "giligili.secure", "giligili.exportSettings", "giligili.installUpdate", "giligili.clearAppData", "giligili.saveMedia", "giligili.webSession", "giligili.finish", "giligili.pip", "giligili.pipMode", "giligili.multiWindow", "giligili.scanQr", "giligili.voiceSearch", "giligili.backgroundDownload", "giligili.backgroundDownloadControl"],
+        "host": ["giligili.environment", "giligili.getEnvironment", "giligili.homeVisible", "giligili.clipboardLinks", "giligili.codecs", "giligili.key", "giligili.keyUp", "giligili.shortcut", "giligili.fullscreen", "giligili.rotate", "giligili.canRotate", "giligili.secure", "giligili.exportSettings", "giligili.installUpdate", "giligili.clearAppData", "giligili.saveMedia", "giligili.webSession", "giligili.finish", "giligili.pip", "giligili.pipMode", "giligili.multiWindow", "giligili.scanQr", "giligili.voiceSearch", "giligili.backgroundDownload", "giligili.backgroundDownloadControl"],
         "picker": true,
         "clipboard": true,
         "notifications": true,
