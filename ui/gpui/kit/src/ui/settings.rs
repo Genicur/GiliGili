@@ -534,6 +534,83 @@ pub fn segmented_control(
     div().flex().max_w_full().child(tabs)
 }
 
+pub fn preference_segments(
+    id: impl Into<ElementId>,
+    labels: impl IntoIterator<Item = impl Into<SharedString>>,
+    selected: Option<usize>,
+    disabled: bool,
+    change: impl Fn(&usize, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> Div {
+    let theme = cx.theme();
+    let palette = Palette::wallpaper(cx);
+    let ink = palette.map_or(theme.foreground, |p| rgb(p.panel_ink()).into());
+    let accent = palette.map_or(theme.link, |p| rgb(p.panel_selection()).into());
+    let selected_fill = theme.selection;
+    let hover = selected_fill.blend(accent.alpha(0.08));
+    let pressed = selected_fill.blend(accent.alpha(0.15));
+    let change = std::rc::Rc::new(change);
+    let mut labels = labels.into_iter().enumerate().peekable();
+    let mut tabs = Tabs::new(id)
+        .flex()
+        .flex_auto()
+        .flex_wrap()
+        .min_w_0()
+        .min_h(CONTROL_HEIGHT)
+        .border_1()
+        .border_color(theme.input)
+        .rounded(super::rem(4.))
+        .bg(input_surface(cx));
+    while let Some((index, label)) = labels.next() {
+        let label = label.into();
+        let change = change.clone();
+        let chosen = selected == Some(index);
+        tabs = tabs.child(
+            Tab::new(("choice", index))
+                .accessibility_label(label.clone())
+                .selected(chosen)
+                .disabled(disabled)
+                .relative()
+                .flex_1()
+                .min_h(super::rem(24.))
+                .px(super::rem(5.))
+                .whitespace_nowrap()
+                .text_size(HELP_SIZE)
+                .text_color(ink.opacity(0.8))
+                .border_1()
+                .border_color(transparent_black())
+                .when(index == 0, |tab| tab.rounded_l(super::rem(3.)))
+                .when(labels.peek().is_none(), |tab| tab.rounded_r(super::rem(3.)))
+                .when(chosen, |tab| tab.bg(selected_fill).text_color(accent))
+                .when(disabled, |tab| tab.opacity(0.55))
+                .when(!disabled, |tab| {
+                    tab.hover(|tab| {
+                        if chosen {
+                            tab.bg(hover)
+                        } else {
+                            tab.bg(theme.button_hover).text_color(ink)
+                        }
+                    })
+                    .active(|tab| tab.bg(pressed).text_color(accent))
+                    .focus_visible(|tab| tab.border_color(theme.ring))
+                })
+                .when(index > 0 && !chosen && selected != Some(index - 1), |tab| {
+                    tab.child(
+                        div()
+                            .absolute()
+                            .left(-px(1.))
+                            .w(px(1.))
+                            .h(super::rem(14.))
+                            .bg(theme.input),
+                    )
+                })
+                .child(label)
+                .on_click(move |_, window, cx| change(&index, window, cx)),
+        );
+    }
+    div().flex().max_w_full().child(tabs)
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct Choice<T> {
     value: T,
@@ -672,7 +749,7 @@ where
             && (2..=4).contains(&self.items.len())
         {
             let labels = self.items.iter().map(SearchableListItem::title).collect::<Vec<_>>();
-            return segmented_control(
+            return preference_segments(
                 self.id,
                 labels,
                 index,

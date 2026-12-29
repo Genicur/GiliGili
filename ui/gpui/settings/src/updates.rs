@@ -421,7 +421,7 @@ impl SettingsView {
             },
             cx,
         )
-        .dropdown(super::controls::SELECT_WIDTH)
+        .dropdown(crate::WINDOW_ACTION_WIDTH)
         .disabled(busy(cx))
     }
 
