@@ -1917,11 +1917,19 @@ mod tests {
                 "{id}"
             );
         }
+        let sound = screen.layout("id:player-mute")?.ok_or("sound")?.bounds;
+        let more = screen.layout("id:player-more")?.ok_or("more")?.bounds;
+        assert_eq!(sound.origin.y, more.origin.y);
+        assert!(sound.right() <= more.origin.x);
+        ui.press("id:player-mute")?;
         ui.set_viewport(Size::new(px(690.), px(320.)))?;
         ui.wait_for("id:lock-controls")?;
+        ui.screen().id("id:player-unmute")?;
         assert!(ui.screen().id("id:portrait-comments").is_err());
         ui.set_viewport(Size::new(px(320.), px(690.)))?;
         ui.wait_for("id:portrait-comments")?;
+        ui.press("id:player-unmute")?;
+        ui.screen().id("id:player-mute")?;
         ui.press("id:player-more")?;
         ui.wait_for("id:more-lock")?;
         Ok(())

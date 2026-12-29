@@ -45,7 +45,8 @@ fn drag(ui: &mut Headless, x: f32, dy: f32, end: TouchAction) -> Result<(), &'st
 
 #[test]
 #[ignore = "reads a public guest video"]
-fn vertical_adjustments_cancel_restore_and_never_clear_mute_or_seek() -> Result<(), &'static str> {
+fn vertical_adjustments_cancel_restore_and_lower_volume_without_unmuting_or_seeking()
+-> Result<(), &'static str> {
     let (_private, mut ui) = guest_live_platform(false, true, false)?;
     ui.answer_dialogs_myself();
     accept_incoming(&mut ui, "https://www.bilibili.com/video/BV1B7411m7LV?t=12")?;
@@ -64,13 +65,10 @@ fn vertical_adjustments_cancel_restore_and_never_clear_mute_or_seek() -> Result<
         height: px(800.),
     })
     .map_err(|_| "narrow layout")?;
-    assert!(ui.screen().id("id:player-mute").is_err());
-    ui.press("id:player-more").map_err(|_| "compact controls")?;
+    ui.long_press("id:player-mute")
+        .map_err(|_| "compact volume")?;
     expect(&mut ui, "text:声音与亮度")?;
-    ui.press("id:more-sound").map_err(|_| "compact volume")?;
-    expect(&mut ui, "id:player-options")?;
-    key(&mut ui, "back")?;
-    expect(&mut ui, "id:more-sound")?;
+    expect(&mut ui, "id:player-volume")?;
     key(&mut ui, "back")?;
     ui.set_viewport(Size {
         width: px(1280.),
@@ -78,12 +76,9 @@ fn vertical_adjustments_cancel_restore_and_never_clear_mute_or_seek() -> Result<
     })
     .map_err(|_| "wide layout")?;
     assert_eq!(media_id(ui.screen()), Some(id));
-    assert!(ui.screen().id("id:player-mute").is_err());
-    ui.press("id:player-more").map_err(|_| "controls")?;
-    ui.press("id:more-sound").map_err(|_| "volume")?;
+    ui.long_press("id:player-mute").map_err(|_| "volume")?;
     expect(&mut ui, "label:亮度恢复跟随系统")?;
     ui.press("id:player-choice-0").map_err(|_| "mute")?;
-    key(&mut ui, "back")?;
     key(&mut ui, "back")?;
     ui.clear_commands();
     drag(&mut ui, 0.22, -80., TouchAction::Cancel)?;
@@ -114,8 +109,7 @@ fn vertical_adjustments_cancel_restore_and_never_clear_mute_or_seek() -> Result<
             if pip { 0. } else { brightness }
         );
     }
-    ui.press("id:player-more").map_err(|_| "menu")?;
-    ui.press("id:more-sound").map_err(|_| "sound")?;
+    ui.long_press("id:player-unmute").map_err(|_| "sound")?;
     expect(&mut ui, "id:player-options")?;
     for _ in 0..3 {
         key(&mut ui, "pageUp")?;
@@ -139,7 +133,7 @@ fn vertical_adjustments_cancel_restore_and_never_clear_mute_or_seek() -> Result<
     assert_eq!(read(&ui, "volume")?, 0.);
     ui.press("id:player-unmute").map_err(|_| "unmute at zero")?;
     assert_eq!(read(&ui, "volume")?, 0.25);
-    assert!(ui.screen().id("id:player-mute").is_err());
+    expect(&mut ui, "id:player-mute")?;
     assert!(ui.screen().id("id:player-unmute").is_err());
     let stage = "id:player-stage";
     let bounds = ui

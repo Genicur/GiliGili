@@ -26,6 +26,79 @@ fn seek_targets(ui: &Headless) -> Vec<u64> {
 }
 
 #[test]
+#[ignore = "uses public video metadata with multiple playable qualities"]
+fn phone_quality_grid_preserves_selection_when_changing_enhancement() -> Result<(), String> {
+    let (_dir, mut ui) = guest_live_with_device(false, true, false, false, Some(390))?;
+    ui.set_viewport(Size {
+        width: px(390.),
+        height: px(844.),
+    })?;
+    expect(&mut ui, "id:rail-home")?;
+    let id = open_upload(&mut ui, "https://www.bilibili.com/video/BV1vYsL6AEu2")?;
+    ui.native_event(
+        "id:native-player",
+        "status",
+        json!({
+            "id":id,"phase":"ready","firstFrame":true,"foreground":true,"playing":false,
+            "positionMs":12000,"durationMs":1228562
+        }),
+    )?;
+    ui.press("id:player-tracks")?;
+    ui.wait_for("id:player-sr-option-1")?;
+    assert!(!ui.shows("听视频"));
+    let choices: Vec<_> = (0..12)
+        .map(|index| format!("id:player-choice-{index}"))
+        .take_while(|id| ui.screen().id(id).is_ok())
+        .collect();
+    let selected = |ui: &Headless| {
+        choices.iter().position(|id| {
+            ui.screen()
+                .accessibility_state(id)
+                .is_ok_and(|s| s.selected)
+        })
+    };
+    let before = selected(&ui).ok_or("current quality")?;
+    let first = ui.screen().layout(&choices[0])?.ok_or("first")?;
+    let last = ui
+        .screen()
+        .layout(choices.last().ok_or("last")?)?
+        .ok_or("last")?;
+    assert!(!first.clipped && !last.clipped);
+    assert_eq!(
+        first.bounds.origin.y == last.bounds.origin.y,
+        choices.len() <= 4
+    );
+    ui.press("id:player-sr-option-1")?;
+    wait_media(&mut ui, id)?;
+    let player = ui
+        .screen()
+        .native_component("id:native-player")?
+        .ok_or("player")?;
+    let source = player.props.get("source").ok_or("source")?;
+    assert_eq!(source["positionMs"].as_u64(), Some(12000));
+    assert_eq!(source["playing"].as_bool(), Some(false));
+    assert!(
+        source["superResolution"]
+            .as_str()
+            .is_some_and(|s| s != "off")
+    );
+    assert_eq!(selected(&ui), Some(before));
+    assert!(
+        ui.screen()
+            .accessibility_state("id:player-sr-option-1")?
+            .selected
+    );
+    ui.press(&choices[before])?;
+    ui.press("id:player-more")?;
+    ui.wait_for("id:more-auto-quality")?;
+    ui.press("id:more-auto-quality")?;
+    ui.press("id:player-more")?;
+    ui.wait_for("id:player-more-tools")?;
+    assert!(ui.screen().id("id:more-auto-quality").is_err());
+    Ok(())
+}
+
+#[test]
 #[ignore = "uses public video metadata"]
 fn portrait_timeline_spans_above_one_row_of_touch_targets() -> Result<(), String> {
     let (_dir, mut ui) = guest_live_with_device(false, true, false, false, Some(320))?;

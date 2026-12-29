@@ -1284,7 +1284,7 @@ fn tablet_caption_controls_follow_tracks_and_presentation() -> Result<(), String
 }
 
 #[test]
-fn touch_video_only_shows_sound_button_to_restore_audio() -> Result<(), String> {
+fn touch_video_toggles_sound_in_place_and_holds_for_volume() -> Result<(), String> {
     use nsh_core::geometry::point;
     use nsh_testing::{TouchAction, TouchPointer};
 
@@ -1295,7 +1295,35 @@ fn touch_video_only_shows_sound_button_to_restore_audio() -> Result<(), String> 
         }
         ui.wait_for("id:player-more")?;
         ui.send_host_event("test.active", json!(true))?;
-        assert!(ui.screen().id("id:player-mute").is_err());
+        let sound = ui.screen().layout("id:player-mute")?.ok_or("mute")?;
+        assert!(!sound.hidden && !sound.clipped);
+        let next = if width < height {
+            "id:player-fullscreen"
+        } else {
+            "id:player-more"
+        };
+        let next = ui.screen().layout(next)?.ok_or(next)?.bounds;
+        assert_eq!(sound.bounds.origin.y, next.origin.y);
+        assert!(sound.bounds.right() <= next.origin.x);
+        if width > height {
+            let left = ui.screen().layout("id:player-rate")?.ok_or("rate")?;
+            assert!(left.bounds.right() <= sound.bounds.origin.x);
+        }
+        ui.press("id:player-mute")?;
+        assert!(ui.screen().id("id:player-options").is_err());
+        assert_eq!(
+            ui.screen()
+                .layout("id:player-unmute")?
+                .ok_or("unmute")?
+                .bounds,
+            sound.bounds
+        );
+        ui.press("id:player-unmute")?;
+        ui.long_press("id:player-mute")?;
+        ui.wait_for("id:player-options")?;
+        send_key(&mut ui, "back")?;
+        ui.wait_for_gone("id:player-options", Duration::from_secs(2))?;
+        ui.screen().id("id:player-mute")?;
         let time = ui.screen().layout("id:player-time")?.ok_or("time")?.bounds;
         ui.press("id:player-more")?;
         ui.wait_for("id:player-more-tools")?;
@@ -1332,7 +1360,7 @@ fn touch_video_only_shows_sound_button_to_restore_audio() -> Result<(), String> 
         ui.press("id:player-unmute")?;
         assert!(ui.screen().id("id:player-options").is_err());
         assert!(ui.screen().id("id:player-unmute").is_err());
-        assert!(ui.screen().id("id:player-mute").is_err());
+        ui.screen().id("id:player-mute")?;
         ui.touch(&[TouchPointer::new(
             2,
             vec![
@@ -1351,18 +1379,97 @@ fn touch_video_only_shows_sound_button_to_restore_audio() -> Result<(), String> 
 }
 
 #[test]
-fn phone_player_more_exposes_manual_decode_and_super_resolution() -> Result<(), String> {
+fn phone_player_tools_and_quality_use_compact_controls() -> Result<(), String> {
     let (_dir, mut ui) = start_fixture::<PhoneWithOwner>(390., 844., 390)?;
     ui.wait_for("id:player-more")?;
     ui.press("id:player-more")?;
     ui.wait_for("id:player-more-tools")?;
     assert!(ui.screen().id("id:more-decode").is_err());
-    ui.wait_for("id:more-super-resolution")?;
-    ui.press("id:more-super-resolution")?;
+    assert!(ui.screen().id("id:more-super-resolution").is_err());
+    assert!(ui.screen().id("id:more-quality").is_err());
+    let grid = ui.screen().layout("id:player-tools-grid")?.ok_or("grid")?;
+    assert!(grid.bounds.size.height.0 < 320.);
+    ui.press("id:more-captions")?;
+    ui.wait_for("id:caption-import")?;
+    ui.press("id:player-options-back")?;
+    ui.wait_for("id:player-more-tools")?;
+    send_key(&mut ui, "back")?;
+    ui.press("id:player-tracks")?;
     ui.wait_for("id:player-options")?;
-    assert!(ui.shows("关闭（原画）"));
-    assert!(ui.shows("性能 · 通用增强"));
-    assert!(ui.shows("质量 · 通用增强"));
+    let mut top = None;
+    for i in 0..3 {
+        let option = ui
+            .screen()
+            .layout(&format!("id:player-sr-option-{i}"))?
+            .ok_or("sr")?;
+        assert!(!option.hidden && !option.clipped);
+        assert_eq!(
+            *top.get_or_insert(option.bounds.origin.y),
+            option.bounds.origin.y
+        );
+    }
+    assert!(!ui.shows("听视频"));
+    Ok(())
+}
+
+#[test]
+fn phone_player_tools_follow_controls_when_rotating() -> Result<(), String> {
+    let (_dir, mut ui) = start_fixture::<PhoneWithOwner>(320., 690., 320)?;
+    ui.send_host_event("test.full", json!(true))?;
+    ui.wait_for("id:player-more")?;
+    ui.press("id:player-more")?;
+    ui.wait_for("id:more-captions")?;
+    ui.set_viewport(Size {
+        width: px(915.),
+        height: px(412.),
+    })?;
+    ui.wait_for_gone("id:more-captions", Duration::from_secs(2))?;
+    ui.screen().id("id:player-more-tools")?;
+    ui.set_viewport(Size {
+        width: px(320.),
+        height: px(690.),
+    })?;
+    ui.wait_for("id:more-captions")?;
+    ui.press("id:more-captions")?;
+    ui.wait_for("id:caption-import")?;
+    Ok(())
+}
+
+#[test]
+fn phone_caption_actions_survive_import_settings_and_back() -> Result<(), String> {
+    use nsh_core::{ImageData, picker::PickedFile};
+    let (_dir, mut ui) = start_fixture::<PhoneWithOwner>(320., 690., 320)?;
+    ui.answer_picks_myself();
+    ui.wait_for("id:player-more")?;
+    ui.press("id:player-more")?;
+    ui.press("id:more-captions")?;
+    ui.press("id:caption-import")?;
+    ui.answer_pick(vec![PickedFile::new(
+        "travel.srt",
+        "application/x-subrip",
+        ImageData::new(b"1\n00:00:01,000 --> 00:00:03,000\nhello\n".to_vec()),
+    )])?;
+    ui.wait_for("text:已载入本地字幕：travel.srt")?;
+    ui.press("id:player-more")?;
+    ui.press("id:more-captions")?;
+    ui.wait_for("id:caption-settings")?;
+    let mut x = 0.;
+    for id in [
+        "id:caption-reader",
+        "id:caption-import",
+        "id:caption-settings",
+    ] {
+        let cell = ui.screen().layout(id)?.ok_or(id)?;
+        assert!(!cell.clipped && !cell.hidden);
+        assert!(cell.bounds.origin.x.0 >= x);
+        x = cell.bounds.origin.x.0 + cell.bounds.size.width.0;
+    }
+    ui.press("id:caption-settings")?;
+    ui.wait_for("text:清除本地字幕")?;
+    ui.back()?;
+    ui.wait_for("id:caption-reader")?;
+    ui.back()?;
+    ui.wait_for("id:player-more-tools")?;
     Ok(())
 }
 
@@ -1371,6 +1478,9 @@ fn phone_landscape_fullscreen_more_omits_hud_and_submenu_duplicates() -> Result<
     let (_dir, mut ui) = start_fixture::<PhoneWithOwner>(915., 412., 412)?;
     ui.send_host_event("test.full", json!(true))?;
     ui.wait_for("id:player-more")?;
+    ui.press("id:player-captions")?;
+    ui.wait_for("id:caption-import")?;
+    ui.back()?;
     ui.press("id:player-more")?;
     ui.wait_for("id:player-more-tools")?;
     for removed in [
@@ -1384,6 +1494,7 @@ fn phone_landscape_fullscreen_more_omits_hud_and_submenu_duplicates() -> Result<
         "id:more-danmaku-list",
         "id:more-captions",
         "id:more-sound",
+        "id:more-super-resolution",
         "id:more-decode",
         "id:more-rotate",
         "id:more-orientation-lock",
@@ -1396,7 +1507,6 @@ fn phone_landscape_fullscreen_more_omits_hud_and_submenu_duplicates() -> Result<
         "id:more-timer",
         "id:more-picture",
         "id:more-audio-delay",
-        "id:more-super-resolution",
         "id:more-time",
         "id:more-stats",
     ] {
@@ -2135,6 +2245,9 @@ fn bottom_fullscreen_button_fits_and_restores_inline_playback() -> Result<(), St
             ("id:player-collapse", true),
         ] {
             let button = ui.screen().layout(id)?.ok_or(id)?;
+            let sound = ui.screen().layout("id:player-mute")?.ok_or("mute")?;
+            assert!(!sound.hidden && !sound.clipped);
+            assert!(sound.bounds.size.width.0 >= 44.);
             let row = ui.screen().layout("id:player-bottom-bar")?.unwrap().bounds;
             assert!(!button.hidden && !button.clipped);
             assert!(button.bounds.size.width.0 >= 44. && button.bounds.size.height.0 >= 44.);
@@ -2151,8 +2264,16 @@ fn bottom_fullscreen_button_fits_and_restores_inline_playback() -> Result<(), St
                     .size
                     .width
                     .0
-                    >= 44.
+                    >= 44.,
+                "{w}×{h} fullscreen={full}"
             );
+            if full && w == 320. {
+                ui.press("id:player-more")?;
+                ui.wait_for("id:more-episodes")?;
+                ui.screen().id("id:more-quality")?;
+                send_key(&mut ui, "back")?;
+                ui.wait_for_gone("id:player-more-tools", Duration::from_secs(2))?;
+            }
             ui.press(id)?;
         }
         assert_eq!(
@@ -2540,6 +2661,9 @@ fn player_remembers_volume_across_reopen_and_unmutes_from_zero() -> Result<(), S
         drag_volume(&mut ui, height * 0.35, TouchAction::Up)?;
         let lowered = read_volume(&ui)?;
         assert!(lowered > 0. && lowered < 1.);
+        ui.press("id:player-mute")?;
+        ui.press("id:player-unmute")?;
+        assert_eq!(read_volume(&ui)?, lowered);
         let expected_level = (lowered * 100.).round() as u16;
         wait_saved(&mut ui, expected_level)?;
         lowered
@@ -2581,7 +2705,17 @@ fn player_remembers_volume_across_reopen_and_unmutes_from_zero() -> Result<(), S
             .size
             .height
             .0;
+        ui.press("id:player-mute")?;
+        ui.clear_commands();
+        drag_volume(&mut ui, -height, TouchAction::Cancel)?;
+        ui.screen().id("id:player-unmute")?;
+        assert_eq!(read_volume(&ui)?, 0.25);
         drag_volume(&mut ui, -height, TouchAction::Up)?;
+        ui.screen().id("id:player-mute")?;
+        assert!(ui.screen().commands().iter().any(|(_, cmd)| {
+            matches!(cmd, nsh_core::Command::Native { name, args }
+                if name.as_ref() == "mute" && args.as_bool() == Some(false))
+        }));
         assert_eq!(read_volume(&ui)?, 1.);
         wait_saved(&mut ui, 100)?;
     }

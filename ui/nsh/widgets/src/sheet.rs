@@ -26,6 +26,7 @@ pub struct SheetConfig {
     /// Omit the default title header row when the body renders its own top bar (e.g. tabs).
     pub hide_header: bool,
     pub alongside_video: bool,
+    pub dim: bool,
     pub content_height: Option<f32>,
 }
 
@@ -39,6 +40,7 @@ impl SheetConfig {
             show_back: false,
             hide_header: false,
             alongside_video: false,
+            dim: true,
             content_height: None,
         }
     }

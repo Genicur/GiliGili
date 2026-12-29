@@ -106,6 +106,17 @@ impl Player {
             let Some(playback) = c else {
                 return vec![];
             };
+            if self.shell.family == UiFamily::Phone && menu == Menu::Video && !playback.audio_only()
+            {
+                let qualities = playback.qualities();
+                if qualities.len() < 2 {
+                    return Vec::new();
+                }
+                return qualities
+                    .into_iter()
+                    .map(|(quality, label)| (label.to_owned(), Item::Track(Choice::Video(quality))))
+                    .collect();
+            }
             let mut items = vec![];
             if menu == Menu::Audio || playback.audio_only() {
                 if menu == Menu::Video {
@@ -118,7 +129,9 @@ impl Player {
                         .enumerate()
                         .map(|(index, label)| (label, Item::Track(Choice::Audio(index)))),
                 );
-                if playback.audio_routes().len() > 1 {
+                if (self.shell.family != UiFamily::Phone || playback.audio_only())
+                    && playback.audio_routes().len() > 1
+                {
                     items.push(("切换音频线路".into(), Item::AudioRoutesMenu));
                 }
             } else {
@@ -162,6 +175,8 @@ impl Player {
             let playback = c?;
             if menu == Menu::Audio || playback.audio_only() {
                 playback.audio_choice().map(Choice::Audio)
+            } else if self.shell.family == UiFamily::Phone {
+                playback.current_video_quality().map(Choice::Video)
             } else {
                 Some(
                     playback

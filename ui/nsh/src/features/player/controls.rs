@@ -322,7 +322,7 @@ impl Player {
             .and_then(|m| self.popover_tool(m))
             == Some(tool)
             && tool != Tool::Danmaku
-            && !(self.shell.tv && tool == Tool::Sound)
+            && tool != Tool::Sound
         {
             let hovering = self.triggers.hover.get().is_some();
             self.triggers.pin();
@@ -338,11 +338,7 @@ impl Player {
             self.shell.note_touch_input();
             self.tool.set(None);
         }
-        if tool == Tool::Sound && !self.shell.tv {
-            self.show_menu(Menu::Sound);
-        } else {
-            self.activate(tool);
-        }
+        self.activate(tool);
     }
 
     pub(super) fn playback_time(self) -> View {
@@ -389,10 +385,7 @@ impl Player {
             self.order_changed.get();
             self.is_fullscreen();
             self.mode.get();
-            if self.shell.ui_ctx.get().is_tablet() {
-                self.triggers.pointer_inside.get();
-                self.surface.get();
-            }
+            self.shell.ui_ctx.get();
             self.toolbar()
         })
     }
@@ -450,6 +443,32 @@ impl Player {
             self.shell.note_touch_input();
             self.end_options();
         })
+    }
+
+    pub(super) fn sound_button(self) -> View {
+        let muted = computed(move || self.silent());
+        self.menu_trigger(
+            hud_switch(
+                self.shell.ui_ctx,
+                move || HudAction::audio(muted.get()),
+                move || self.hud_focused(Tool::Sound),
+                move || muted.get(),
+                move || self.hud_press(Tool::Sound),
+            )
+            .bind_test_id(move || {
+                if muted.get() {
+                    "player-unmute".to_owned()
+                } else {
+                    "player-mute".to_owned()
+                }
+            })
+            .on_long_press(move || {
+                self.shell.note_touch_input();
+                self.show_menu(Menu::Sound);
+            }),
+            Tool::Sound,
+            Menu::Sound,
+        )
     }
 
     pub(super) fn transport_row(self, bar: Memo<Toolbar>) -> View {
@@ -538,7 +557,7 @@ impl Player {
             && !bar.offline
             && !bar.audio_only
             && self.compose.get().is_some()
-            && self.width.get() >= 560.
+            && self.width.get() - self.shell.policy().safe_area.horizontal() >= 560.
     }
 
     fn danmaku_compose_pill(self) -> View {
@@ -776,10 +795,10 @@ impl Player {
             ))
             .child(when(
                 move || !centered_compose(),
-                || {
+                move || {
                     view()
                         .flex_1()
-                        .min_w_0()
+                        .min_w(move || px(if bar.get().compact { 10. } else { 0. }))
                         .pointer_events(PointerEvents::None)
                 },
             ))
@@ -869,34 +888,17 @@ impl Player {
                 },
             ))
             .child(when(
-                move || bar.get().visible(Tool::Sound),
-                move || {
-                    let muted = computed(move || self.silent());
-                    self.menu_trigger(
-                        hud_switch(
-                            ctx,
-                            move || HudAction::audio(muted.get()),
-                            move || self.hud_focused(Tool::Sound),
-                            move || muted.get() || self.menu_active(Tool::Sound),
-                            move || self.hud_press(Tool::Sound),
-                        )
-                        .ml(spacing)
-                        .bind_test_id(move || {
-                            if muted.get() {
-                                "player-unmute".to_owned()
-                            } else {
-                                "player-mute".to_owned()
-                            }
-                        })
-                        .on_long_press(move || {
-                            self.shell.note_touch_input();
-                            self.show_menu(Menu::Sound);
-                        }),
-                        Tool::Sound,
-                        Menu::Sound,
-                    )
+                move || !bar.get().compact,
+                || {
+                    view()
+                        .w(px(1.))
+                        .h(px(16.))
+                        .mx(px(4.))
+                        .flex_none()
+                        .bg(rgb(0xffffff).opacity(0.2))
                 },
             ))
+            .child(self.sound_button().ml(spacing))
             .child(when(
                 move || tv || !bar.get().compact,
                 move || self.more_button().ml(spacing),

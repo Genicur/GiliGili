@@ -164,7 +164,13 @@ pub fn adaptive_sheet_with_height(
             };
             (width + pad.right).min((policy.viewport.width.0 - pad.left).max(240.))
         };
-        let mut layout = sheet_layout(policy, presentation, width, height, reserved == Inset::ZERO);
+        let mut layout = sheet_layout(
+            policy,
+            presentation,
+            width,
+            height,
+            config.dim && reserved == Inset::ZERO,
+        );
         if ime_bottom {
             layout.padding.bottom = pad.bottom.max(kb);
         }

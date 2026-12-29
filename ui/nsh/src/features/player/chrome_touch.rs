@@ -408,26 +408,12 @@ impl Player {
                         },
                     ))
                     .child(when(
-                        move || !bar.get().visible(Tool::Sound) && self.silent(),
-                        move || {
-                            hud_icon_button(
-                                ctx,
-                                MUTE,
-                                "取消静音",
-                                || false,
-                                || true,
-                                move || touch(Tool::Sound),
-                            )
-                            .test_id("player-unmute")
-                        },
-                    ))
-                    .child(when(
                         move || {
                             self.shell.pip
                                 && !self.audio_only()
                                 && (!self.shell.policy().is_tablet()
                                     || is_full()
-                                    || self.width.get() < COMPACT_WIDTH)
+                                    || bar.get().compact)
                         },
                         move || {
                             hud_icon_button(
@@ -441,10 +427,7 @@ impl Player {
                             .test_id("player-pip")
                         },
                     ))
-                    .child(when(
-                        move || self.width.get() < COMPACT_WIDTH,
-                        move || self.more_button(),
-                    )),
+                    .child(when(move || bar.get().compact, move || self.more_button())),
             )
     }
 }

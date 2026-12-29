@@ -226,6 +226,7 @@ impl Player {
             )
             .child(self.access_badge())
             .child(self.shell.sleep.badge(ctx))
+            .child(self.sound_button())
             .child(self.more_button());
         let enabled = move || self.danmaku.get().enabled();
         let bottom = view()
@@ -258,6 +259,7 @@ impl Player {
                             || false,
                             move || self.hud_press(Tool::Rate),
                         )
+                        .element_ref(&self.triggers.anchor(Tool::Rate))
                         .test_id("player-rate"),
                     ),
             )

@@ -17,10 +17,12 @@ impl Player {
         }
         if menu == Menu::Time && self.close_time_action() {
             self.reveal();
-        } else if matches!(
-            menu,
-            Menu::Audio | Menu::VideoRoutes | Menu::AudioRoutes | Menu::Translation
-        ) {
+        } else if (self.shell.family != UiFamily::Phone || self.audio_only())
+            && matches!(
+                menu,
+                Menu::Audio | Menu::VideoRoutes | Menu::AudioRoutes | Menu::Translation
+            )
+        {
             self.show_menu_at(Menu::Video, Some(self.triggers.parent.get()));
         } else if let Menu::Caption(panel) = menu
             && let Some(parent) = panel.parent(self.shell.tv)

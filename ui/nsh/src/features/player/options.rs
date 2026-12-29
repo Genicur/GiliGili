@@ -50,7 +50,26 @@ impl Player {
         if self.active_super_resolution_mode() == mode {
             return;
         }
+        let previous = self.sr_override.get_untracked();
         self.sr_override.set(Some(mode));
+        if self.phone_quality(Menu::Video)
+            && let Some(result) =
+                self.with_catalog_mut(|p| Some(p?.source(Duration::from_millis(self.position()))))
+        {
+            match result {
+                Ok(source) => {
+                    let playing = self
+                        .session
+                        .with_untracked(|s| s.is_requested() || s.is_playing());
+                    self.present(source, playing);
+                }
+                Err(error) => {
+                    self.sr_override.set(previous);
+                    self.message(describe(&error));
+                }
+            }
+            return;
+        }
         self.message(if mode == SuperResolutionMode::Off {
             "超分辨率已关闭".to_owned()
         } else {
@@ -285,6 +304,9 @@ impl Player {
         }
     }
     pub(super) fn popup_sheet(self, menu: Menu, tool: Option<Tool>) -> View {
+        if self.phone_grid(menu) {
+            return self.phone_options(menu, tool);
+        }
         let ctx = self.shell.ui_ctx;
         let options = self.menu_labels;
         let selected = self.checked.get();
@@ -500,6 +522,13 @@ impl Player {
                     .p(px(8.))
                     .children(
                         self.parent_title(menu)
+                            .map(|name| {
+                                if self.shell.family == UiFamily::Phone {
+                                    menu.title()
+                                } else {
+                                    name
+                                }
+                            })
                             .map(|label| kit::sheet::back_row(label.into(), dismiss)),
                     )
                     .child(body),

@@ -7,7 +7,6 @@ use crate::kit::{
 #[derive(Clone, Copy)]
 pub(super) struct Triggers {
     anchors: [ElementRef; 6],
-    pub(super) pointer_inside: Signal<bool>,
     pub(super) more: ElementRef,
     pub(super) hover: Stored<Option<Tool>>,
     pub(super) parent: Stored<usize>,
@@ -21,7 +20,6 @@ impl Triggers {
     pub(super) fn new() -> Self {
         Self {
             anchors: std::array::from_fn(|_| element_ref()),
-            pointer_inside: signal(false),
             more: element_ref(),
             hover: stored(None),
             parent: stored(0),
@@ -32,7 +30,7 @@ impl Triggers {
         }
     }
 
-    fn anchor(self, tool: Tool) -> ElementRef {
+    pub(super) fn anchor(self, tool: Tool) -> ElementRef {
         self.anchors[match tool {
             Tool::More => return self.more,
             Tool::Video => 0,
@@ -63,6 +61,11 @@ impl Player {
     }
 
     pub(super) fn popover_tool(self, menu: Menu) -> Option<Tool> {
+        if self.phone_grid(menu) {
+            let tool = self.menu_tool(menu)?;
+            return (self.menu_parent_untracked().is_none() && self.toolbar().visible(tool))
+                .then_some(tool);
+        }
         if !self.shell.tv && self.use_popover() && self.menu_parent_untracked().is_some() {
             return Some(Tool::More);
         }
@@ -101,7 +104,7 @@ impl Player {
 
     pub(super) fn menu_trigger(self, target: View, tool: Tool, menu: Menu) -> View {
         if self.shell.family != UiFamily::LargeScreen {
-            return target;
+            return target.element_ref(&self.triggers.anchor(tool));
         }
         target
             .element_ref(&self.triggers.anchor(tool))

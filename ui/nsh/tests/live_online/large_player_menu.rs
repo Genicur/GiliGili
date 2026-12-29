@@ -46,8 +46,7 @@ fn tablet_menus_adjust_multiple_times_without_leaking_controls_or_exiting_fullsc
     assert!(ui.screen().id("id:player-options").is_err());
     assert!(!ui.screen().accessibility_state("id:player-rate")?.selected);
     ui.wait_for("id:player-exit-fullscreen")?;
-    ui.press("id:player-more")?;
-    ui.press("id:more-sound")?;
+    ui.long_press("id:player-mute")?;
     ui.wait_for("id:player-volume")?;
     ui.drag(
         "label:播放器音量",
@@ -67,8 +66,6 @@ fn tablet_menus_adjust_multiple_times_without_leaking_controls_or_exiting_fullsc
     key(&mut ui, "right")?;
     assert!(volume(&ui) > start);
     assert!(!ui.screen().commands().iter().any(|(_,cmd)|matches!(cmd,Command::Native{name,..} if matches!(name.as_ref(),"seek"|"toggle"|"hold"))));
-    key(&mut ui, "back")?;
-    ui.wait_for("id:player-more-tools")?;
     key(&mut ui, "back")?;
     ui.wait_for("id:player-exit-fullscreen")?;
     key(&mut ui, "back")?;
@@ -133,13 +130,11 @@ fn tablet_menus_adjust_multiple_times_without_leaking_controls_or_exiting_fullsc
             );
             ui.wait(Duration::from_millis(32))
         };
-    mouse(&mut ui, "id:player", EventKind::MouseEnter)?;
     mouse(&mut ui, "id:player-mute", EventKind::MouseEnter)?;
     ui.wait_for("id:player-volume")?;
     mouse(&mut ui, "id:player-mute", EventKind::MouseLeave)?;
-    mouse(&mut ui, "id:player", EventKind::MouseLeave)?;
     ui.wait_for_gone("id:player-options", Duration::from_secs(2))?;
-    assert!(ui.screen().id("id:player-mute").is_err());
+    ui.screen().id("id:player-mute")?;
     mouse(&mut ui, "id:player-rate", EventKind::MouseEnter)?;
     ui.wait_for("id:player-options")?;
     mouse(&mut ui, "id:player-rate", EventKind::MouseLeave)?;

@@ -205,6 +205,20 @@ impl Player {
         };
         shell.sleep.bind(move |wait| p.on_alarm(wait));
         p.listen_for_release();
+        if shell.family == UiFamily::Phone {
+            effect(move || {
+                p.width.get();
+                p.shell.ui_ctx.get();
+                p.quality.get();
+                if p.more_open_untracked() {
+                    let at = p.more_focus.get_untracked();
+                    let action = p
+                        .more_actions
+                        .with(|items| items.get(at).copied().flatten());
+                    untracked(|| p.open_more_tools_at(action));
+                }
+            });
+        }
         effect(move || {
             if !shell.can_rotate.get()
                 && matches!(
@@ -793,6 +807,10 @@ impl Player {
             props["userAgent"] = json!(self.shell.client.get().user_agent());
         }
         self.source.set(props);
+        if self.shell.family == UiFamily::Phone && self.active_menu_untracked() == Some(Menu::Video)
+        {
+            self.show_menu(Menu::Video);
+        }
         log::info!(
             "source id={id} video={} audio={}",
             source.video.len(),
@@ -1693,27 +1711,36 @@ impl Player {
         let detail = self.detail.get();
         let full = self.is_fullscreen_untracked();
         let has_episodes = self.has_episodes();
-        let quality_in_more = policy.is_phone() && !self.audio_only() && {
-            let padding = if full {
+        let available = stage_w
+            - if full {
                 policy.playback_hud_insets().horizontal()
             } else {
                 8.
             };
-            let buttons = if full && has_episodes { 5. } else { 4. };
-            stage_w - padding < buttons * tokens::MIN_TOUCH_TARGET + QUALITY_WIDTH + 60.
+        let phone = self.shell.family == UiFamily::Phone;
+        let usable = if full && !policy.is_tv() {
+            stage_w - policy.safe_area.horizontal()
+        } else {
+            stage_w
         };
+        let compact = usable < COMPACT_WIDTH;
+        let buttons = if phone { 5. } else { 4. };
+        let remaining = available - buttons * tokens::MIN_TOUCH_TARGET - 60.;
+        let quality_in_more = !policy.is_tv() && !self.audio_only() && remaining < QUALITY_WIDTH;
+        let episodes_in_more = phone
+            && if compact {
+                remaining < QUALITY_WIDTH + tokens::MIN_TOUCH_TARGET
+            } else {
+                usable < COMPACT_WIDTH + QUALITY_WIDTH
+            };
         Toolbar {
             portrait: untracked(|| self.portrait_fullscreen()),
             quality_in_more,
+            episodes_in_more,
             tv: policy.is_tv(),
-            pointer: policy.is_tablet()
-                && (!policy.is_touch()
-                    || self.triggers.pointer_inside.get_untracked()
-                    || (self.active_menu_untracked() == Some(Menu::Sound)
-                        && self.menu_parent_untracked().is_none())),
-            phone: self.shell.family == UiFamily::Phone,
-            small: !policy.player_shows_skip_buttons(stage_w),
-            compact: stage_w < COMPACT_WIDTH,
+            phone,
+            small: !policy.player_shows_skip_buttons(usable),
+            compact,
             offline: self.offline.is_some(),
             audio_only: self.mode.get_untracked().audio_only(),
             pip: self.shell.pip,
@@ -1721,8 +1748,8 @@ impl Player {
             full,
             floating_player_only: policy.floating_player_only(),
             has_next: self.shell.family == UiFamily::LargeScreen && self.can_step(true),
-            wide: stage_w >= if policy.is_tv() { 920. } else { 740. },
-            has_captions: self.captions_available(),
+            wide: usable >= if policy.is_tv() { 920. } else { 740. },
+            has_captions: policy.is_phone() || self.captions_available(),
             has_episodes,
             has_related: detail.local().is_none(),
             has_comments: detail.local().is_none()
@@ -1741,11 +1768,9 @@ impl Player {
         let policy = self.shell.policy_untracked();
         let bar = self.toolbar();
         let audio = self.audio_only();
-        let mut entries = Vec::new();
-        let mut actions = Vec::new();
+        let mut tools = Vec::new();
         let mut push = |entry: ToolEntry, act: Option<MoreToolAction>| {
-            entries.push(entry);
-            actions.push(act);
+            tools.push((entry, act));
         };
 
         if self.offline.is_none() && !bar.visible(Tool::Video) {
@@ -1776,13 +1801,13 @@ impl Player {
             );
         }
         if !audio {
+            if bar.full && bar.has_episodes && !bar.visible(Tool::Episodes) {
+                push(
+                    ToolEntry::action("more-episodes", PLAYLIST, "选集"),
+                    Some(MoreToolAction::Episodes),
+                );
+            }
             if bar.portrait {
-                if bar.has_episodes {
-                    push(
-                        ToolEntry::action("more-episodes", PLAYLIST, "选集"),
-                        Some(MoreToolAction::Episodes),
-                    );
-                }
                 if bar.pip {
                     push(
                         ToolEntry::action("more-pip", PICTURE, "画中画"),
@@ -1836,7 +1861,7 @@ impl Player {
                     Some(MoreToolAction::DanmakuList),
                 );
             }
-            if !bar.visible(Tool::Subtitles) && self.captions_available() {
+            if !bar.visible(Tool::Subtitles) && bar.has_captions {
                 push(
                     ToolEntry::submenu(
                         "more-captions",
@@ -1855,23 +1880,6 @@ impl Player {
                 );
             }
         }
-        if !bar.visible(Tool::Sound) && !policy.is_touch() {
-            let vol_summary = if self.silent_untracked() {
-                "静音".into()
-            } else {
-                format!("{}%", self.levels.volume.get_untracked().level)
-            };
-            push(
-                ToolEntry::submenu(
-                    "more-sound",
-                    if self.silent_untracked() { MUTE } else { SOUND },
-                    self.sound_title(),
-                    Some(vol_summary),
-                ),
-                Some(MoreToolAction::Sound),
-            );
-        }
-
         if self.offline.is_none() && (self.can_listen() || audio) {
             push(
                 ToolEntry::toggle("more-audio-only", HEADSET, "听视频", audio),
@@ -1908,7 +1916,7 @@ impl Player {
                 ToolEntry::submenu("more-audio-delay", SOUND, "音画同步", Some(delay)),
                 Some(MoreToolAction::AudioDelay),
             );
-            if !policy.is_tv() {
+            if !policy.is_tv() && (!policy.is_phone() || self.offline.is_some()) {
                 push(
                     ToolEntry::submenu(
                         "more-super-resolution",
@@ -1947,10 +1955,24 @@ impl Player {
             Some(MoreToolAction::Statistics),
         );
 
+        if policy.is_phone() {
+            self.prepare_phone_tools(&mut tools);
+        }
+        let (entries, actions): (Vec<_>, Vec<_>) = tools.into_iter().unzip();
         let first = focus_action
             .and_then(|parent| actions.iter().position(|action| *action == Some(parent)))
             .or_else(|| entries.iter().position(ToolEntry::is_focusable))
             .unwrap_or(0);
+        self.more_actions.replace(actions);
+        self.more_entries.set(entries);
+        self.more_focus.set(first);
+        if !policy.is_phone() {
+            self.prepare_quick_tiles(bar, audio);
+        }
+        self.set_surface(PlayerSurface::MoreTools);
+    }
+
+    fn prepare_quick_tiles(self, bar: Toolbar, audio: bool) {
         let speed = self.speed.get_untracked();
         let sleep_summary = self.shell.sleep.summary();
         let sleep_active = sleep_summary.is_some();
@@ -1993,10 +2015,6 @@ impl Player {
         quick_ids.push(MoreToolAction::Timer);
         self.more_quick_ids.replace(quick_ids);
         self.more_quick_actions.set(quick_tiles);
-        self.more_actions.replace(actions);
-        self.more_entries.set(entries);
-        self.more_focus.set(first);
-        self.set_surface(PlayerSurface::MoreTools);
     }
 
     pub(super) fn close_more_tools(self) {
@@ -2029,6 +2047,19 @@ impl Player {
             MoreToolAction::Episodes => self.activate(Tool::Episodes),
             MoreToolAction::Video => self.show_menu_from(Menu::Video, None, Some(action)),
             MoreToolAction::AudioOnly => self.toggle_audio(),
+            MoreToolAction::AutoQuality => {
+                self.change_stream(mobile_client::playback::Choice::Automatic)
+            }
+            MoreToolAction::AudioTracks => self.show_menu_from(Menu::Audio, None, Some(action)),
+            MoreToolAction::VideoRoutes => {
+                self.show_menu_from(Menu::VideoRoutes, None, Some(action))
+            }
+            MoreToolAction::AudioRoutes => {
+                self.show_menu_from(Menu::AudioRoutes, None, Some(action))
+            }
+            MoreToolAction::Translation => {
+                self.show_menu_from(Menu::Translation, None, Some(action))
+            }
             MoreToolAction::Speed => self.show_menu_from(Menu::Speed, None, Some(action)),
             MoreToolAction::Captions => {
                 self.subtitle_menu();
@@ -2038,7 +2069,6 @@ impl Player {
                 self.show_menu_from(Menu::Comments(None), None, Some(action))
             }
             MoreToolAction::DanmakuList => self.open_drawer(FullscreenDrawerTab::Danmaku),
-            MoreToolAction::Sound => self.show_menu_from(Menu::Sound, None, Some(action)),
             MoreToolAction::AudioDelay => {
                 self.show_menu_from(Menu::AudioDelay, Some(0), Some(action))
             }
@@ -2096,6 +2126,9 @@ impl Player {
                 if key != "right" {
                     self.cancel_hold();
                 }
+                if self.shell.family == UiFamily::Phone {
+                    return self.phone_grid_key(None, key);
+                }
                 let entries = self.more_entries.get_untracked();
                 return more_tools_key(
                     key,
@@ -2110,6 +2143,9 @@ impl Player {
                     self.cancel_hold();
                 }
                 self.triggers.pin();
+                if self.phone_grid(menu) {
+                    return self.phone_grid_key(Some(menu), key);
+                }
                 if menu == Menu::Speed
                     && !self.shell.tv
                     && (self.popover_tool(menu).is_some() || self.is_fullscreen_untracked())
@@ -2444,7 +2480,7 @@ impl Player {
             }),
             Menu::Fit => self.picture_labels(),
             Menu::SuperResolution => self.super_resolution_labels(),
-            Menu::Caption(panel) => self.captions.labels(panel, self.shell.tv),
+            Menu::Caption(panel) => self.captions.labels(panel, self.shell.policy_untracked()),
             Menu::Comments(None) => Self::comment_labels(),
             Menu::Comments(Some(c)) => self.danmaku.with_untracked(|p| c.labels(p)),
         }
@@ -2485,7 +2521,7 @@ impl Player {
         parent: Option<MoreToolAction>,
     ) {
         let labels = self.options(menu);
-        if labels.is_empty() {
+        if labels.is_empty() && !self.phone_quality(menu) {
             return;
         }
         let focus = focus.or_else(|| match (self.active_menu_untracked(), menu) {
@@ -2512,7 +2548,8 @@ impl Player {
         {
             self.tool.set(Some(tool));
         }
-        self.item.set(focus.unwrap_or(first).min(len - 1));
+        self.item
+            .set(focus.unwrap_or(first).min(len.saturating_sub(1)));
         self.set_surface(PlayerSurface::Menu { kind: menu, parent });
         self.menu_reveal.start(async move {
             next_frame().await;
@@ -2535,6 +2572,7 @@ impl Player {
             return;
         }
         if menu == Menu::Speed
+            && self.shell.family != UiFamily::Phone
             && (self.popover_tool(menu).is_some()
                 || (!self.shell.tv && self.is_fullscreen_untracked()))
         {

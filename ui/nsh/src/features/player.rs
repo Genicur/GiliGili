@@ -15,6 +15,7 @@ mod layers;
 mod levels;
 mod options;
 mod phone;
+mod phone_menu;
 mod picture;
 mod popover;
 mod recovery;
@@ -885,11 +886,15 @@ pub(in crate::features) enum MoreToolAction {
     Episodes,
     Video,
     AudioOnly,
+    AutoQuality,
+    AudioTracks,
+    VideoRoutes,
+    AudioRoutes,
+    Translation,
     Speed,
     Captions,
     Danmaku,
     DanmakuList,
-    Sound,
     AudioDelay,
     Fit,
     SuperResolution,
@@ -963,8 +968,8 @@ struct Toolbar {
     portrait: bool,
     compact: bool,
     quality_in_more: bool,
+    episodes_in_more: bool,
     tv: bool,
-    pointer: bool,
     phone: bool,
     small: bool,
     offline: bool,
@@ -986,11 +991,16 @@ impl Toolbar {
         if self.portrait {
             return matches!(
                 tool,
-                Tool::Play | Tool::More | Tool::Fullscreen | Tool::Rate | Tool::Danmaku
+                Tool::Play
+                    | Tool::More
+                    | Tool::Fullscreen
+                    | Tool::Rate
+                    | Tool::Danmaku
+                    | Tool::Sound
             );
         }
         match tool {
-            Tool::Episodes => return self.full && self.has_episodes,
+            Tool::Episodes => return self.full && self.has_episodes && !self.episodes_in_more,
             Tool::Related => {
                 return self.full && !self.phone && !self.has_episodes && self.has_related;
             }
@@ -998,7 +1008,7 @@ impl Toolbar {
             _ => {}
         }
         match tool {
-            Tool::Play | Tool::More => true,
+            Tool::Play | Tool::More | Tool::Sound => true,
             Tool::Fullscreen => {
                 !self.tv && !self.audio_only && (!self.floating_player_only || self.full)
             }
@@ -1010,7 +1020,6 @@ impl Toolbar {
                     && (!self.offline || !self.audio_only)
             }
             Tool::DanmakuSettings => self.wide && !self.phone && !self.audio_only,
-            Tool::Sound => self.audio_only || (!self.compact && (self.tv || self.pointer)),
             Tool::Rate => !self.compact || self.offline || self.audio_only || self.tv,
             Tool::Rewind | Tool::Forward => {
                 !self.tv && !self.phone && !self.small && (self.full || self.audio_only)
@@ -1508,10 +1517,6 @@ impl Player {
             .bg(rgb(tokens::player::CANVAS))
             .overflow_hidden()
             .test_id("player")
-            .when(ctx.get_untracked().is_tablet(), |v| {
-                v.on_mouse_enter(move |_: &MouseEvent| self.triggers.pointer_inside.set(true))
-                    .on_mouse_leave(move |_: &MouseEvent| self.triggers.pointer_inside.set(false))
-            })
             .on_layout(move |bounds: &Bounds<Points>| {
                 width.set(bounds.size.width.0);
                 height.set(bounds.size.height.0.max(1.));
@@ -1675,6 +1680,9 @@ impl Player {
                     move || self.hide_statistics(),
                 )),
                 PlayerSurface::Cast => Some(self.cast_panel()),
+                PlayerSurface::MoreTools if self.shell.family == UiFamily::Phone => {
+                    Some(self.phone_tools())
+                }
                 PlayerSurface::MoreTools => Some(kit::player_chrome::tools_menu(
                     ctx,
                     "更多播放工具",
@@ -1696,6 +1704,15 @@ impl Player {
                         && let Some(layer) = self.markers_panel()
                     {
                         return Some(layer);
+                    }
+                    if self.phone_grid(menu) {
+                        self.width.get();
+                        ctx.get();
+                        if menu == Menu::Video {
+                            self.quality.get();
+                        } else if matches!(menu, Menu::Caption(_)) {
+                            self.captions_loading();
+                        }
                     }
                     let tool = self.popover_tool(menu);
                     Some(untracked(|| self.popup_sheet(menu, tool)))
@@ -1855,6 +1872,7 @@ mod tests {
         assert!(phone.visible(Tool::Play));
         assert!(phone.visible(Tool::Danmaku));
         assert!(phone.visible(Tool::Video));
+        assert!(phone.visible(Tool::Sound));
         assert!(phone.visible(Tool::More));
         assert!(!phone.visible(Tool::Rate));
         assert!(!phone.visible(Tool::Subtitles));
