@@ -1,5 +1,8 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+#[cfg(test)]
+mod subtitles;
+
 use app_core::Application;
 use storage::{backup::WebDav, cache::Cache, offline::LocalFiles};
 
