@@ -162,6 +162,16 @@ impl RenderOnce for MotionIcon {
 }
 
 pub fn frame(glyph: &'static Glyph, side: Pixels, bold: bool, t: f32) -> AnyElement {
+    frame_with_icon(glyph, side, bold, t, None)
+}
+
+pub fn frame_with_icon(
+    glyph: &'static Glyph,
+    side: Pixels,
+    bold: bool,
+    t: f32,
+    mut primary: Option<Icon>,
+) -> AnyElement {
     div()
         .debug_selector(|| "motion-icon-layers".into())
         .relative()
@@ -177,8 +187,9 @@ pub fn frame(glyph: &'static Glyph, side: Pixels, bold: bool, t: f32) -> AnyElem
                 .with_translation(point(side * (pose.x / 24.), side * (pose.y / 24.)))
                 .with_alpha(pose.alpha);
             Some(
-                Icon::empty()
-                    .data(layer.svg(bold).as_bytes())
+                primary
+                    .take()
+                    .unwrap_or_else(|| Icon::empty().data(layer.svg(bold).as_bytes()))
                     .absolute()
                     .inset_0()
                     .size(side)

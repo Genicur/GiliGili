@@ -1,5 +1,6 @@
 pub mod brand;
 pub mod glyph;
+pub mod triple;
 
 pub const CHEVRON_TURN_MS: u64 = 150;
 pub const CONFIRM_POP_UP_MS: u64 = 65;
