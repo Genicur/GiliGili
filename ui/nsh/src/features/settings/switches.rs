@@ -1,5 +1,5 @@
 use super::*;
-use crate::kit::controls::{check_button, checks_fit, control_row};
+use crate::kit::controls::{check_button, check_segment, checks_fit, control_row};
 
 impl Setting {
     pub(super) fn danmaku_visibility(self) -> Option<&'static str> {
@@ -80,6 +80,12 @@ impl Editor {
                 items.iter().copied().map(Setting::short_label),
                 width * 0.62,
             );
+        let separate = matches!(items[0], Setting::Attachment(_));
+        let check = if separate {
+            check_button
+        } else {
+            check_segment
+        };
         let button = |item: Setting| {
             let focus = move || self.focused(FocusArea::Item(item));
             let visibility = item.danmaku_visibility();
@@ -91,7 +97,7 @@ impl Editor {
                 }
             };
             let target = self.setting_target(item);
-            check_button(
+            check(
                 ctx,
                 item.short_label(),
                 focus,
@@ -114,7 +120,7 @@ impl Editor {
                 }
             })
         };
-        let row = if matches!(items[0], Setting::Attachment(_)) {
+        let row = if separate {
             view()
                 .flex_row()
                 .items_center()

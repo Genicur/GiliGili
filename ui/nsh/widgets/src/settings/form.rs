@@ -157,22 +157,8 @@ pub fn segments(
                 })
                 .disabled(move || !enabled())
                 .opacity(move || if enabled() { 1. } else { 0.45_f32 })
-                .bg(move || {
-                    if active() {
-                        tokens::active_fill_rgba()
-                    } else {
-                        tokens::transparent()
-                    }
-                })
-                .hover(move |v| {
-                    v.bg(move || {
-                        if active() {
-                            tokens::active_fill_rgba()
-                        } else {
-                            tokens::HOVER.rgba()
-                        }
-                    })
-                })
+                .bg(move || tokens::segment_fill(active(), false))
+                .hover(move |v| v.bg(move || tokens::segment_fill(active(), true)))
                 .active(|v| v.opacity(0.76))
                 .when(i > 0 && (!two_columns || i % 2 == 1), |v| {
                     v.child(
@@ -207,7 +193,7 @@ pub fn segments(
                         })
                         .text_color(move || {
                             (if is_active {
-                                tokens::ACCENT
+                                tokens::INK
                             } else {
                                 tokens::MUTED
                             })

@@ -108,15 +108,34 @@ pub fn check_button(
     press: impl Fn() + 'static,
 ) -> View {
     let state = Control::new(ctx, move || enabled() && focused(), checked, enabled);
-    check_button_inner(&state, caption, state.press(press))
+    check_button_inner(&state, caption, state.press(press), false)
 }
 
-fn check_button_inner(state: &Control, caption: &'static str, press: Listener<PressEvent>) -> View {
-    let ink = state.bind(|s| {
-        if s.active() {
-            tokens::ACCENT.rgba()
-        } else {
+pub fn check_segment(
+    ctx: Memo<impl ControlContext>,
+    caption: &'static str,
+    focused: impl Fn() -> bool + Copy + 'static,
+    checked: impl Fn() -> bool + Copy + 'static,
+    enabled: impl Fn() -> bool + Copy + 'static,
+    press: impl Fn() + 'static,
+) -> View {
+    let state = Control::new(ctx, move || enabled() && focused(), checked, enabled);
+    check_button_inner(&state, caption, state.press(press), true)
+}
+
+fn check_button_inner(
+    state: &Control,
+    caption: &'static str,
+    press: Listener<PressEvent>,
+    joined: bool,
+) -> View {
+    let ink = state.bind(move |s| {
+        if !s.active() {
             tokens::MUTED.rgba()
+        } else if joined {
+            tokens::INK.rgba()
+        } else {
+            tokens::ACCENT.rgba()
         }
     });
     let base = state
@@ -148,8 +167,10 @@ fn check_button_inner(state: &Control, caption: &'static str, press: Listener<Pr
                 tokens::BORDER.rgba()
             }
         }))
-        .bg(state.bind(|s| {
-            if s.active() {
+        .bg(state.bind(move |s| {
+            if joined {
+                tokens::segment_fill(s.active(), false)
+            } else if s.active() {
                 tokens::active_fill_rgba()
             } else if s.ring() {
                 tokens::FOCUS_SURFACE.rgba()
@@ -157,6 +178,9 @@ fn check_button_inner(state: &Control, caption: &'static str, press: Listener<Pr
                 tokens::transparent()
             }
         }))
+        .when(joined, |v| {
+            v.hover(|v| v.bg(state.bind(|s| tokens::segment_fill(s.active(), true))))
+        })
 }
 
 pub fn icon_button(

@@ -534,6 +534,35 @@ pub fn segmented_control(
     div().flex().max_w_full().child(tabs)
 }
 
+#[derive(Clone, Copy)]
+pub struct SegmentColors {
+    pub ink: Hsla,
+    pub muted: Hsla,
+}
+
+impl SegmentColors {
+    pub fn new(cx: &App) -> Self {
+        let theme = cx.theme();
+        let palette = Palette::wallpaper(cx);
+        Self {
+            ink: palette.map_or(theme.foreground, |p| rgb(p.panel_ink()).into()),
+            muted: palette.map_or(theme.muted_foreground, |p| rgb(p.panel_muted()).into()),
+        }
+    }
+
+    pub fn selected(self) -> Hsla {
+        self.ink.opacity(0.09)
+    }
+
+    pub fn hover(self, selected: bool) -> Hsla {
+        self.ink.opacity(if selected { 0.13 } else { 0.045 })
+    }
+
+    pub fn pressed(self) -> Hsla {
+        self.ink.opacity(0.16)
+    }
+}
+
 pub fn preference_segments(
     id: impl Into<ElementId>,
     labels: impl IntoIterator<Item = impl Into<SharedString>>,
@@ -572,12 +601,7 @@ fn preference_tab(
     cx: &App,
 ) -> impl Fn(usize, SharedString, bool) -> Tab {
     let theme = cx.theme();
-    let palette = Palette::wallpaper(cx);
-    let ink = palette.map_or(theme.foreground, |p| rgb(p.panel_ink()).into());
-    let accent = palette.map_or(theme.link, |p| rgb(p.panel_selection()).into());
-    let selected_fill = theme.selection;
-    let hover = selected_fill.blend(accent.alpha(0.08));
-    let pressed = selected_fill.blend(accent.alpha(0.15));
+    let colors = SegmentColors::new(cx);
     move |index, label, last| {
         let chosen = selected == Some(index);
         Tab::new(("choice", index))
@@ -590,23 +614,21 @@ fn preference_tab(
             .px(super::rem(5.))
             .whitespace_nowrap()
             .text_size(HELP_SIZE)
-            .text_color(ink.opacity(0.8))
+            .text_color(colors.muted)
             .border_1()
             .border_color(transparent_black())
             .when(index == 0, |tab| tab.rounded_l(super::rem(3.)))
             .when(last, |tab| tab.rounded_r(super::rem(3.)))
-            .when(chosen, |tab| tab.bg(selected_fill).text_color(accent))
+            .when(chosen, |tab| {
+                tab.bg(colors.selected())
+                    .text_color(colors.ink)
+                    .font_weight(FontWeight::MEDIUM)
+            })
             .when(disabled, |tab| tab.opacity(0.55))
             .when(!disabled, |tab| {
-                tab.hover(|tab| {
-                    if chosen {
-                        tab.bg(hover)
-                    } else {
-                        tab.bg(theme.button_hover).text_color(ink)
-                    }
-                })
-                .active(|tab| tab.bg(pressed).text_color(accent))
-                .focus_visible(|tab| tab.border_color(theme.ring))
+                tab.hover(|tab| tab.bg(colors.hover(chosen)).text_color(colors.ink))
+                    .active(|tab| tab.bg(colors.pressed()).text_color(colors.ink))
+                    .focus_visible(|tab| tab.border_color(theme.ring))
             })
             .when(index > 0 && !chosen && selected != Some(index - 1), |tab| {
                 tab.child(

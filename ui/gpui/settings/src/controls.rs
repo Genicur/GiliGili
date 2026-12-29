@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use gpui_kit::{
-    App, Context, Div, Entity, Focusable, IntoElement, PathPromptOptions, SharedString, Subscription,
-    Window,
+    App, Context, Div, Entity, Focusable, FontWeight, IntoElement, PathPromptOptions, SharedString,
+    Subscription, Window,
     assets::IconName,
     base::{
         input::{InputEvent, InputState},
@@ -256,19 +256,12 @@ pub(super) fn toggle_segment(
 ) -> Button {
     let check_size = 11.;
     let gap = 3.;
-    let ink = rgb(palette.panel_ink());
-    let accent = rgb(palette.panel_selection());
-    let fill = palette.selection_fill();
-    let hover = if selected {
-        fill.blend(accent.opacity(0.08))
-    } else {
-        palette.hover_fill()
-    };
+    let colors = ui::settings::SegmentColors::new(cx);
     let style = ButtonCustomVariant::new(cx)
-        .foreground(if selected { accent } else { ink.opacity(0.8) }.into())
-        .hover_foreground(if selected { accent } else { ink }.into())
-        .hover(hover.into())
-        .active(fill.blend(accent.opacity(0.15)).into());
+        .foreground(if selected { colors.ink } else { colors.muted })
+        .hover_foreground(colors.ink)
+        .hover(colors.hover(selected))
+        .active(colors.pressed());
     Button::new(id)
         .small()
         .custom(style)
@@ -279,7 +272,7 @@ pub(super) fn toggle_segment(
         .min_w_0()
         .h_full()
         .px(ui::rem(5.))
-        .when(selected, |button| button.bg(fill))
+        .when(selected, |button| button.bg(colors.selected()))
         .child(
             div()
                 .flex()
@@ -287,9 +280,19 @@ pub(super) fn toggle_segment(
                 .items_center()
                 .gap(ui::rem(gap))
                 .text_size(ui::rem(12.))
-                .child(div().min_w_0().truncate().child(label))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .when(selected, |label| label.font_weight(FontWeight::MEDIUM))
+                        .child(label),
+                )
                 .when(selected, |row| {
-                    row.child(Icon::new(IconName::Check).size(ui::rem(check_size)))
+                    row.child(
+                        Icon::new(IconName::Check)
+                            .size(ui::rem(check_size))
+                            .text_color(rgb(palette.panel_selection())),
+                    )
                 })
                 .when(!selected, |row| row.px(ui::rem((check_size + gap) / 2.))),
         )

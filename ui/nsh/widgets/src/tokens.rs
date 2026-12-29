@@ -325,6 +325,15 @@ pub fn hairline_strong() -> Rgba {
     HAIRLINE_COLOR.rgba().opacity(HAIRLINE_STRONG_ALPHA)
 }
 
+pub(crate) fn segment_fill(selected: bool, hovered: bool) -> Rgba {
+    match (selected, hovered) {
+        (true, true) => INK.rgba().opacity(0.13),
+        (true, false) => INK.rgba().opacity(0.09),
+        (false, true) => INK.rgba().opacity(0.045),
+        (false, false) => transparent(),
+    }
+}
+
 /// Whisper-soft borderless accent tint for active/selected unfocused controls (`~13%` accent).
 pub fn active_fill_rgba() -> Rgba {
     crate::palette::with_palette(|p| {

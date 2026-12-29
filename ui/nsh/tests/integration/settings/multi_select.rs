@@ -42,15 +42,24 @@ fn phone_and_tablet_groups_reflow_without_changing_independent_choices() -> Resu
         width: px(300.),
         height: px(1280.),
     })?;
-    for id in [
-        "id:nav-mine",
-        "id:mine-settings",
-        "id:settings-viewing",
-        "id:settings-danmaku-options",
-    ] {
+    for id in ["id:nav-mine", "id:mine-settings", "id:settings-viewing"] {
         ui.wait_for(id)?;
         ui.press(id)?;
     }
+    ui.wait_for("id:settings-skip-option-0")?;
+    let selected = (0..3)
+        .map(|i| format!("id:settings-skip-option-{i}"))
+        .find(|id| ui.screen().selected(id).unwrap_or(false))
+        .ok_or("missing selected seek step")?;
+    let fill = ui
+        .screen()
+        .view_style(&selected)?
+        .and_then(|style| style.background_color)
+        .ok_or("missing selected segment background")?;
+    assert_eq!(fill >> 8, ui_model::design::INK);
+    assert!((1..=32).contains(&(fill & 255)));
+    ui.wait_for("id:settings-danmaku-options")?;
+    ui.press("id:settings-danmaku-options")?;
     let ids = [
         "id:settings-dm-scroll",
         "id:settings-dm-top",
@@ -60,6 +69,12 @@ fn phone_and_tablet_groups_reflow_without_changing_independent_choices() -> Resu
     ];
     ui.wait_for(ids[4])?;
     group(&ui, &ids, 3)?;
+    assert_eq!(
+        ui.screen()
+            .view_style(ids[4])?
+            .and_then(|style| style.background_color),
+        Some(fill)
+    );
     assert_eq!(
         ui.screen().accessibility_state(ids[4])?.checked,
         Some(Checked::True)
