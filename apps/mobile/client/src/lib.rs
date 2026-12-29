@@ -167,6 +167,33 @@ impl QueueControl {
     }
 }
 
+#[cfg(any(test, feature = "test-fixtures"))]
+#[derive(Default)]
+pub(crate) struct WorkerJoiner(Mutex<Vec<thread::JoinHandle<()>>>);
+
+#[cfg(any(test, feature = "test-fixtures"))]
+impl WorkerJoiner {
+    fn push(&self, handle: thread::JoinHandle<()>) {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(handle);
+    }
+}
+
+#[cfg(any(test, feature = "test-fixtures"))]
+impl Drop for WorkerJoiner {
+    fn drop(&mut self) {
+        let current = thread::current().id();
+        let handles = std::mem::take(&mut *self.0.lock().unwrap_or_else(|e| e.into_inner()));
+        for handle in handles {
+            if handle.thread().id() != current {
+                let _ = handle.join();
+            }
+        }
+    }
+}
+
 type BackgroundObserver = Arc<dyn Fn(BackgroundProgress) + Send + Sync>;
 
 struct PendingDownloads {
@@ -371,6 +398,8 @@ struct DownloadsHandle {
     slot: Arc<DownloadsSlot>,
     app: Application,
     control: QueueControlHandle,
+    #[cfg(any(test, feature = "test-fixtures"))]
+    lifecycle: WorkerJoiner,
 }
 
 impl DownloadsHandle {
@@ -379,6 +408,8 @@ impl DownloadsHandle {
             slot: Arc::new(DownloadsSlot::new(wifi_only)),
             app,
             control: QueueControlHandle(Arc::new(QueueControl::new())),
+            #[cfg(any(test, feature = "test-fixtures"))]
+            lifecycle: WorkerJoiner::default(),
         }
     }
 
@@ -395,16 +426,21 @@ impl DownloadsHandle {
         let slot = self.slot.clone();
         let app = self.app.clone();
         let control = self.control.0.clone();
-        if thread::Builder::new()
+        match thread::Builder::new()
             .name("giligili-lifecycle".into())
             .spawn(move || run_downloads_lifecycle(slot, app, control))
-            .is_err()
         {
-            maintenance::warn(
-                "mobile_client::downloads",
-                "offline queue unavailable (lifecycle thread failed)",
-            );
-            self.slot.mark_unavailable();
+            #[cfg(any(test, feature = "test-fixtures"))]
+            Ok(worker) => self.lifecycle.push(worker),
+            #[cfg(not(any(test, feature = "test-fixtures")))]
+            Ok(_) => {}
+            Err(_) => {
+                maintenance::warn(
+                    "mobile_client::downloads",
+                    "offline queue unavailable (lifecycle thread failed)",
+                );
+                self.slot.mark_unavailable();
+            }
         }
     }
 
@@ -522,6 +558,8 @@ pub struct Client {
     user_agent: &'static str,
     downloads: Option<Arc<DownloadsHandle>>,
     network: Arc<Mutex<NetworkState>>,
+    #[cfg(any(test, feature = "test-fixtures"))]
+    _workers: Arc<WorkerJoiner>,
 }
 
 fn failure() -> RequestError {
@@ -533,12 +571,13 @@ fn workers(
     name: &str,
     count: usize,
     capacity: usize,
+    #[cfg(any(test, feature = "test-fixtures"))] joiner: &WorkerJoiner,
 ) -> Result<Sender<Job>, RequestError> {
     let (tx, rx) = bounded::<Job>(capacity);
     for _ in 0..count {
         let rx = rx.clone();
         let app = app.clone();
-        thread::Builder::new()
+        let handle = thread::Builder::new()
             .name(name.to_owned())
             .spawn(move || {
                 while let Ok(job) = rx.recv_blocking() {
@@ -546,6 +585,10 @@ fn workers(
                 }
             })
             .map_err(|_| failure())?;
+        #[cfg(any(test, feature = "test-fixtures"))]
+        joiner.push(handle);
+        #[cfg(not(any(test, feature = "test-fixtures")))]
+        let _ = handle;
     }
     Ok(tx)
 }
@@ -555,6 +598,63 @@ pub fn set_roots(files: PathBuf, cache: PathBuf) -> std::io::Result<()> {
 }
 
 static PROCESS: Mutex<Option<Client>> = Mutex::new(None);
+
+#[cfg(any(test, feature = "test-fixtures"))]
+static PROCESS_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+#[cfg(any(test, feature = "test-fixtures"))]
+fn reset_process_state() {
+    let dropped = PROCESS.lock().unwrap_or_else(|e| e.into_inner()).take();
+    drop(dropped);
+    storage::reset_roots_for_test();
+    history::set_remember(true);
+    live::set_auto_wear_enabled(false);
+    snapshots::invalidate();
+    catalog::feed::clear_feedback_for_test();
+}
+
+#[cfg(any(test, feature = "test-fixtures"))]
+pub struct IsolatedProcessGuard {
+    dir: tempfile::TempDir,
+    _lock: std::sync::MutexGuard<'static, ()>,
+}
+
+#[cfg(any(test, feature = "test-fixtures"))]
+impl IsolatedProcessGuard {
+    pub fn new() -> std::io::Result<Self> {
+        let lock = PROCESS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        reset_process_state();
+        let dir = tempfile::tempdir()?;
+        Ok(Self { dir, _lock: lock })
+    }
+
+    pub fn path(&self) -> &std::path::Path {
+        self.dir.path()
+    }
+
+    pub fn files(&self) -> PathBuf {
+        self.dir.path().join("files")
+    }
+
+    pub fn cache(&self) -> PathBuf {
+        self.dir.path().join("cache")
+    }
+
+    pub fn runtime(&self) -> PathBuf {
+        self.dir.path().join("runtime")
+    }
+
+    pub fn state(&self) -> PathBuf {
+        self.dir.path().join("state")
+    }
+}
+
+#[cfg(any(test, feature = "test-fixtures"))]
+impl Drop for IsolatedProcessGuard {
+    fn drop(&mut self) {
+        reset_process_state();
+    }
+}
 
 pub fn suspend_background_downloads() {
     let client = PROCESS
@@ -576,17 +676,31 @@ impl BackgroundDownloadStream {
 
 impl Client {
     pub async fn open(files: PathBuf, cache: PathBuf, offline: bool) -> Result<Self, RequestError> {
+        Self::open_with_replay(files, cache, offline, false).await
+    }
+
+    pub async fn open_with_replay(
+        files: PathBuf,
+        cache: PathBuf,
+        offline: bool,
+        offline_replay: bool,
+    ) -> Result<Self, RequestError> {
         let (tx, rx) = oneshot::channel();
         thread::Builder::new()
             .name("giligili-open".to_owned())
             .spawn(move || {
-                let _ = tx.send(Self::connect(files, cache, offline));
+                let _ = tx.send(Self::connect(files, cache, offline, offline_replay));
             })
             .map_err(|_| failure())?;
         rx.await.map_err(|_| failure())?
     }
 
-    fn connect(files: PathBuf, cache: PathBuf, offline: bool) -> Result<Self, RequestError> {
+    fn connect(
+        files: PathBuf,
+        cache: PathBuf,
+        offline: bool,
+        offline_replay: bool,
+    ) -> Result<Self, RequestError> {
         set_roots(files, cache)
             .map_err(|_| RequestError::Unavailable("无法打开应用私有目录。".to_owned()))?;
         let mut process = PROCESS.lock().map_err(|_| failure())?;
@@ -613,14 +727,38 @@ impl Client {
         });
         let prefs = preferences.network.requests();
         let cache = Cache::open_or_memory(prefs.cache_max_bytes);
-        let app = Application::new(
-            adapter::connect(&prefs, cache, adapter::MediaBudget::Compact),
-            storage::Repositories,
-            MobileWebDav,
-            LocalFiles,
-        )
-        .with_snapshots(PageSnapshots::open_or_memory());
+        #[cfg(any(test, feature = "test-fixtures"))]
+        let app = if offline_replay {
+            Application::new(
+                adapter::offline_replay(&prefs, cache, adapter::MediaBudget::Compact),
+                storage::Repositories,
+                MobileWebDav,
+                LocalFiles,
+            )
+            .with_snapshots(PageSnapshots::open_or_memory())
+        } else {
+            Application::new(
+                adapter::connect(&prefs, cache, adapter::MediaBudget::Compact),
+                storage::Repositories,
+                MobileWebDav,
+                LocalFiles,
+            )
+            .with_snapshots(PageSnapshots::open_or_memory())
+        };
+        #[cfg(not(any(test, feature = "test-fixtures")))]
+        let app = {
+            let _ = offline_replay;
+            Application::new(
+                adapter::connect(&prefs, cache, adapter::MediaBudget::Compact),
+                storage::Repositories,
+                MobileWebDav,
+                LocalFiles,
+            )
+            .with_snapshots(PageSnapshots::open_or_memory())
+        };
         preferences.apply_history(&app);
+        #[cfg(any(test, feature = "test-fixtures"))]
+        let worker_joiner = Arc::new(WorkerJoiner::default());
         let downloads = offline.then(|| {
             Arc::new(DownloadsHandle::new(
                 app.clone(),
@@ -629,7 +767,12 @@ impl Client {
         });
         let client = Self {
             app: app.clone(),
-            watch: watch::Sync::new(&app, &preferences)?,
+            watch: watch::Sync::new(
+                &app,
+                &preferences,
+                #[cfg(any(test, feature = "test-fixtures"))]
+                &worker_joiner,
+            )?,
             sponsor: sponsor::Service::new(&preferences.sponsor),
             preferences: Arc::new(Mutex::new(preferences)),
             downloads,
@@ -639,12 +782,44 @@ impl Client {
                 "giligili-browse",
                 FOREGROUND_WORKERS,
                 FOREGROUND_QUEUE_CAPACITY,
+                #[cfg(any(test, feature = "test-fixtures"))]
+                &worker_joiner,
             )?,
-            local: workers(&app, "giligili-local", LOCAL_WORKERS, LOCAL_QUEUE_CAPACITY)?,
-            playback: workers(&app, "giligili-playback", 1, PLAYBACK_QUEUE_CAPACITY)?,
-            background: workers(&app, "giligili-prefetch", 2, 16)?,
-            writes: workers(&app, "giligili-save", 1, 32)?,
+            playback: workers(
+                &app,
+                "giligili-playback",
+                1,
+                PLAYBACK_QUEUE_CAPACITY,
+                #[cfg(any(test, feature = "test-fixtures"))]
+                &worker_joiner,
+            )?,
+            background: workers(
+                &app,
+                "giligili-prefetch",
+                2,
+                16,
+                #[cfg(any(test, feature = "test-fixtures"))]
+                &worker_joiner,
+            )?,
+            writes: workers(
+                &app,
+                "giligili-save",
+                1,
+                32,
+                #[cfg(any(test, feature = "test-fixtures"))]
+                &worker_joiner,
+            )?,
+            local: workers(
+                &app,
+                "giligili-local",
+                LOCAL_WORKERS,
+                LOCAL_QUEUE_CAPACITY,
+                #[cfg(any(test, feature = "test-fixtures"))]
+                &worker_joiner,
+            )?,
             user_agent: app.catalog().user_agent(),
+            #[cfg(any(test, feature = "test-fixtures"))]
+            _workers: worker_joiner,
         };
         *process = Some(client.clone());
         Ok(client)
@@ -1011,7 +1186,25 @@ fn apply_volume_level_patch(
 
 #[cfg(test)]
 mod tests {
+    mod appearance;
+    mod diagnostics_reset;
+    mod episode_history;
+    mod local_cards;
+    mod local_history;
+
     use super::*;
+
+    pub(super) fn client() -> (IsolatedProcessGuard, Client) {
+        let guard = IsolatedProcessGuard::new().unwrap();
+        let client = futures_executor::block_on(Client::open_with_replay(
+            guard.files(),
+            guard.cache(),
+            false,
+            true,
+        ))
+        .unwrap();
+        (guard, client)
+    }
 
     #[test]
     fn audio_delay_patch_normalizes_and_skips_redundant_writes() {
@@ -1082,6 +1275,86 @@ mod tests {
     }
 
     #[test]
+    fn update_checks_leave_foreground_workers_free_and_local_reads_survive_saturation() {
+        use app_core::{
+            feed::preferences::FeedPrefs,
+            snapshots::SnapshotLoad,
+            updates::{PackageKind, UpdateChannel, UpdatePlatform},
+        };
+        use std::{
+            pin::pin,
+            sync::mpsc,
+            task::{Context, Waker},
+            time::Duration,
+        };
+
+        const TIMEOUT: Duration = Duration::from_secs(5);
+
+        fn hold_workers(queue: &Sender<Job>, count: usize) -> Sender<()> {
+            let (release, wait) = bounded(1);
+            let (started, ready) = mpsc::channel();
+            for _ in 0..count {
+                let started = started.clone();
+                let wait = wait.clone();
+                queue
+                    .try_send(Box::new(move |_| {
+                        let _ = started.send(());
+                        let _ = wait.recv_blocking();
+                    }))
+                    .unwrap();
+            }
+            for _ in 0..count {
+                ready.recv_timeout(TIMEOUT).unwrap();
+            }
+            release
+        }
+
+        let (_dir, mut client) = client();
+        let (background, pending) = bounded(1);
+        client.background = background;
+        let mut cx = Context::from_waker(Waker::noop());
+        let mut update = pin!(client.check_update(
+            "0.1.0".into(),
+            UpdatePlatform::Android,
+            UpdateChannel::Stable,
+            Some(PackageKind::AndroidArm64Apk),
+        ));
+        assert!(update.as_mut().poll(&mut cx).is_pending());
+        let _update_job = pending.try_recv().unwrap();
+
+        let _foreground = hold_workers(&client.foreground, FOREGROUND_WORKERS);
+        let (finished, result) = mpsc::channel();
+        let mut local = pin!(client.read_local(move |app| {
+            let page = snapshots::open(
+                app,
+                catalog::Home::Popular,
+                SnapshotLoad::Open,
+                &FeedPrefs::default(),
+            );
+            finished.send(page.map(|_| ())).unwrap();
+            Ok(())
+        }));
+        let _ = local.as_mut().poll(&mut cx);
+        result.recv_timeout(TIMEOUT).unwrap().unwrap();
+        futures_executor::block_on(local).unwrap();
+
+        let release = hold_workers(&client.local, LOCAL_WORKERS);
+        let (ran, observed) = mpsc::channel();
+        {
+            let mut cancelled = pin!(client.read_local(move |_| {
+                let _ = ran.send(());
+                Ok(())
+            }));
+            assert!(cancelled.as_mut().poll(&mut cx).is_pending());
+        }
+        drop(release);
+        assert_eq!(
+            observed.recv_timeout(TIMEOUT),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        );
+    }
+
+    #[test]
     fn queue_control_keeps_latest_visible_and_network_independently() {
         let control = QueueControl::new();
         control.set_visible(true);
@@ -1145,18 +1418,8 @@ mod tests {
     -> Result<(), RequestError> {
         use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-        let dir = tempfile::tempdir().map_err(|_| failure())?;
-        let prefs = app_core::network::NetworkPrefs::default();
-        let app = Application::new(
-            adapter::connect(
-                &prefs,
-                Cache::open_or_memory(0),
-                adapter::MediaBudget::Compact,
-            ),
-            storage::Repositories,
-            MobileWebDav,
-            LocalFiles,
-        );
+        let (dir, client) = client();
+        let app = client.app;
         let handle = DownloadsHandle::new(app.clone(), false);
         handle.set_visible(false);
         handle.suspend_background();

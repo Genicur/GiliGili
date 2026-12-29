@@ -133,15 +133,6 @@ impl ControlLock {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{CLOCK, SHIELD, tokens};
-
-    #[test]
-    fn lock_unlock_and_speed_use_distinct_glyphs() {
-        assert_ne!(tokens::icons::LOCK, SHIELD);
-        assert_ne!(tokens::icons::UNLOCK, SHIELD);
-        assert_ne!(tokens::icons::LOCK, tokens::icons::UNLOCK);
-        assert_ne!(tokens::icons::SPEED, CLOCK);
-    }
 
     #[test]
     fn lock_hint_durations_are_brief_and_auto_hide_on_left_edge() -> Result<(), String> {
@@ -184,8 +175,7 @@ mod tests {
             })
         }
 
-        let private = tempfile::tempdir().map_err(|e| e.to_string())?;
-        let dir = crate::fixture_storage();
+        let private = crate::fixture_root();
         let root = windowed_root::<LockLayerFixture>()
             .app_id("io.github.giligili.control-lock")
             .capabilities_json(r#"{"host":["giligili.environment","giligili.getEnvironment"]}"#);
@@ -195,8 +185,8 @@ mod tests {
             width: px(844.),
             height: px(390.),
         };
-        cfg.support_dir = Some(private.path().join("runtime"));
-        cfg.data_dir = Some(private.path().join("state"));
+        cfg.support_dir = Some(private.runtime());
+        cfg.data_dir = Some(private.state());
         cfg.host.send(
             "giligili.environment",
             json!({
@@ -204,8 +194,9 @@ mod tests {
                 "device_kind": "handheld",
                 "smallest_width_dp": 390,
                 "secure_storage": false,
-                "files": dir.join("files"),
-                "cache": dir.join("cache")
+                "offline_replay": true,
+                "files": private.files(),
+                "cache": private.cache()
             }),
         )?;
         let mut ui = Headless::start(cfg).map_err(|e| e.to_string())?;

@@ -615,7 +615,7 @@ mod tests {
 
     #[test]
     fn merged_history_rejects_empty_selection_and_guest_cloud_deletion() {
-        let client = crate::catalog::engagement::test_client();
+        let (_guard, client) = crate::tests::client();
         let empty = futures_executor::block_on(
             client.write(move |app| delete_selected(app, Identity::Guest, &HistoryKeys::default())),
         );
@@ -634,11 +634,7 @@ mod tests {
             client.write(move |app| delete_selected(app, Identity::Guest, &mixed)),
         );
         assert!(matches!(guest, Err(RequestError::SignIn(_))));
-    }
 
-    #[test]
-    fn cloud_history_mutations_validate_empty_keys_and_require_saved_account() {
-        let client = crate::catalog::engagement::test_client();
         let uid = uid(1);
         let key = HistoryKey {
             business: "archive".into(),

@@ -744,8 +744,8 @@ mod tests {
 
     #[test]
     fn confirmation_is_centered_and_actions_stay_visible() -> Result<(), String> {
-        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
-        let mut ui = start::<Confirmation>(dir.path())?;
+        let dir = crate::fixture_root();
+        let mut ui = start::<Confirmation>(&dir)?;
         ui.wait_for("id:authorize-confirm")?;
         assert!(ui.shows("确认登录"));
         assert!(ui.shows("仍允许登录"));
@@ -780,8 +780,8 @@ mod tests {
 
     #[test]
     fn scanner_paste_can_retry_and_switch_accounts_on_a_narrow_phone() -> Result<(), String> {
-        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
-        let mut ui = start::<Authorization>(dir.path())?;
+        let dir = crate::fixture_root();
+        let mut ui = start::<Authorization>(&dir)?;
         ui.wait_for("text:请先复制登录二维码或链接")?;
         ui.press("id:authorize-account")?;
         ui.wait_for("text:切换账号")?;

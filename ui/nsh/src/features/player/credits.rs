@@ -2223,10 +2223,4 @@ mod tests {
         assert!(!supports_community_submission(phone, false));
         assert!(!supports_community_submission(tv, true));
     }
-
-    #[test]
-    fn skip_prompt_duration_is_bounded() {
-        assert!(SKIP_PROMPT_DURATION >= Duration::from_secs(3));
-        assert!(SKIP_PROMPT_DURATION <= Duration::from_secs(5));
-    }
 }

@@ -117,7 +117,7 @@ fn Fixture() -> impl IntoElement {
 
 #[test]
 fn focus_outline_font_gallery_and_pop() -> Result<(), String> {
-    let private = tempfile::tempdir().map_err(|_| "temporary storage")?;
+    let private = crate::fixture_root();
     let root = windowed_root::<Fixture>()
         .app_id("io.github.giligili.fixture")
         .capabilities_json(
@@ -129,10 +129,9 @@ fn focus_outline_font_gallery_and_pop() -> Result<(), String> {
         width: px(960.),
         height: px(540.),
     };
-    let dir = private.path();
-    cfg.support_dir = Some(dir.join("runtime"));
-    cfg.data_dir = Some(dir.join("state"));
-    let start = json!({"tv":false,"smallest_width_dp":800,"secure_storage":false,"files":crate::fixture_storage().join("files"),"cache":crate::fixture_storage().join("cache")});
+    cfg.support_dir = Some(private.runtime());
+    cfg.data_dir = Some(private.state());
+    let start = json!({"tv":false,"smallest_width_dp":800,"secure_storage":false,"offline_replay":true,"files":private.files(),"cache":private.cache()});
     cfg.host.send("giligili.environment", start)?;
     // A retained surface may hear more than one host attach. Only the
     // first launch should configure the private roots.
@@ -350,7 +349,7 @@ fn DynamicDetailFixture() -> impl IntoElement {
 #[test]
 fn dynamic_detail_exposes_vote_reservation_repost_reactions_and_author_actions()
 -> Result<(), String> {
-    let private = tempfile::tempdir().map_err(|_| "tempdir")?;
+    let private = crate::fixture_root();
     let root = windowed_root::<DynamicDetailFixture>()
         .app_id("io.github.giligili.dynamic.detail.test")
         .capabilities_json(
@@ -362,9 +361,8 @@ fn dynamic_detail_exposes_vote_reservation_repost_reactions_and_author_actions()
         width: px(840.),
         height: px(760.),
     };
-    let dir = private.path();
-    cfg.support_dir = Some(dir.join("runtime"));
-    cfg.data_dir = Some(dir.join("state"));
+    cfg.support_dir = Some(private.runtime());
+    cfg.data_dir = Some(private.state());
     cfg.host.send(
         "giligili.environment",
         json!({
@@ -372,8 +370,9 @@ fn dynamic_detail_exposes_vote_reservation_repost_reactions_and_author_actions()
             "clipboard": true,
             "smallest_width_dp": 840,
             "secure_storage": true,
-            "files": crate::fixture_storage().join("files"),
-            "cache": crate::fixture_storage().join("cache")
+            "offline_replay": true,
+            "files": private.files(),
+            "cache": private.cache()
         }),
     )?;
     cfg.host
@@ -556,7 +555,7 @@ fn WideDynamicSplitFixture() -> impl IntoElement {
 #[test]
 fn tablet_dynamic_detail_uses_balanced_resizable_split_with_comments_header() -> Result<(), String>
 {
-    let private = tempfile::tempdir().map_err(|_| "tempdir")?;
+    let private = crate::fixture_root();
     let root = windowed_root::<WideDynamicSplitFixture>()
         .app_id("io.github.giligili.dynamic.split.test")
         .capabilities_json(
@@ -568,17 +567,17 @@ fn tablet_dynamic_detail_uses_balanced_resizable_split_with_comments_header() ->
         width: px(1280.),
         height: px(800.),
     };
-    let dir = private.path();
-    cfg.support_dir = Some(dir.join("runtime"));
-    cfg.data_dir = Some(dir.join("state"));
+    cfg.support_dir = Some(private.runtime());
+    cfg.data_dir = Some(private.state());
     cfg.host.send(
         "giligili.environment",
         json!({
             "tv": false,
             "smallest_width_dp": 800,
             "secure_storage": false,
-            "files": crate::fixture_storage().join("files"),
-            "cache": crate::fixture_storage().join("cache")
+            "offline_replay": true,
+            "files": private.files(),
+            "cache": private.cache()
         }),
     )?;
     cfg.host
@@ -765,7 +764,7 @@ fn RepostDynamicPhoneFixture() -> impl IntoElement {
 #[test]
 fn phone_repost_dynamic_detail_matches_desktop_header_quote_links_fold_and_grid()
 -> Result<(), String> {
-    let private = tempfile::tempdir().map_err(|_| "tempdir")?;
+    let private = crate::fixture_root();
     let root = windowed_root::<RepostDynamicPhoneFixture>()
         .app_id("io.github.giligili.dynamic.repost.phone.test")
         .capabilities_json(
@@ -777,17 +776,17 @@ fn phone_repost_dynamic_detail_matches_desktop_header_quote_links_fold_and_grid(
         width: px(390.),
         height: px(844.),
     };
-    let dir = private.path();
-    cfg.support_dir = Some(dir.join("runtime"));
-    cfg.data_dir = Some(dir.join("state"));
+
+    cfg.support_dir = Some(private.runtime());
+    cfg.data_dir = Some(private.state());
     cfg.host.send(
         "giligili.environment",
         json!({
             "tv": false,
             "smallest_width_dp": 390,
             "secure_storage": false,
-            "files": crate::fixture_storage().join("files"),
-            "cache": crate::fixture_storage().join("cache")
+            "offline_replay":true, "files": private.files(),
+            "cache": private.cache()
         }),
     )?;
     cfg.host

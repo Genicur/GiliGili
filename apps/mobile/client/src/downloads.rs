@@ -74,6 +74,8 @@ struct Owner {
     shared: Arc<Shared>,
     app: Application,
     root: PathBuf,
+    #[cfg(any(test, feature = "test-fixtures"))]
+    worker: Option<thread::JoinHandle<()>>,
     legacy_progress_hydrated: AtomicBool,
 }
 
@@ -379,6 +381,12 @@ impl Drop for Owner {
             None
         };
         self.shared.wake.notify_all();
+        #[cfg(any(test, feature = "test-fixtures"))]
+        if let Some(worker) = self.worker.take()
+            && worker.thread().id() != thread::current().id()
+        {
+            let _ = worker.join();
+        }
         emit_background(notification);
     }
 }
@@ -454,14 +462,18 @@ impl Downloads {
         });
         let worker = shared.clone();
         let remote = app.clone();
-        thread::Builder::new()
+        let handle = thread::Builder::new()
             .name("giligili-download".into())
             .spawn(move || run(worker, remote))
             .map_err(|_| failure("无法启动离线工作线程。"))?;
+        #[cfg(not(any(test, feature = "test-fixtures")))]
+        let _ = handle;
         Ok(Self(Arc::new(Owner {
             shared,
             app,
             root,
+            #[cfg(any(test, feature = "test-fixtures"))]
+            worker: Some(handle),
             legacy_progress_hydrated: AtomicBool::new(false),
         })))
     }
@@ -1065,6 +1077,70 @@ mod tests {
             duration_ms: 10000,
             group: None,
         }
+    }
+
+    #[test]
+    fn deferred_downloads_apply_pending_policies_and_recover_entries() -> Result<(), String> {
+        use app_core::offline::OfflineFiles;
+        use storage::offline::LocalFiles;
+
+        let dir = crate::IsolatedProcessGuard::new().unwrap();
+        crate::set_roots(dir.files(), dir.cache()).unwrap();
+        let root = LocalFiles
+            .prepare_directory(&LocalFiles.default_path()?)
+            .unwrap();
+        let mut queue = LocalFiles.open_queue()?;
+        let complete = episode();
+        let active = Episode {
+            cid: NonZeroU64::MIN,
+            ..episode()
+        };
+        queue.enqueue(
+            vec![complete.clone(), active],
+            Options::Video {
+                video: 80,
+                audio: Some(30280),
+                play_info: true,
+            },
+            Identity::Guest,
+            &root,
+        )?;
+        for mut entry in queue.entries().to_vec() {
+            std::fs::create_dir_all(entry.directory()).unwrap();
+            entry.state = if entry.episode.cid == complete.cid {
+                State::Complete
+            } else {
+                State::Downloading
+            };
+            queue.replace(entry)?;
+        }
+        drop(queue);
+
+        let client = futures_executor::block_on(crate::Client::open_with_replay(
+            dir.files(),
+            dir.cache(),
+            true,
+            true,
+        ))
+        .unwrap();
+        client.set_background_downloads(true);
+        let stream = client.background_download_stream();
+        client.set_network(NetworkState::new(NetworkKind::Wifi, false));
+        client.set_visible(true);
+        client.start_downloads();
+        let downloads = client.downloads().ok_or("downloads unavailable")?;
+        let rows = downloads.snapshot("").unwrap().rows;
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().any(|row| row.state == State::Complete));
+        assert!(rows.iter().any(|row| row.state == State::Paused));
+        assert_eq!(
+            stream.0.try_recv().unwrap(),
+            downloads.background_progress().unwrap()
+        );
+        downloads.set_paused(false).unwrap();
+        client.suspend_background_downloads();
+        assert!(!downloads.background_progress().unwrap().active);
+        Ok(())
     }
 
     #[test]

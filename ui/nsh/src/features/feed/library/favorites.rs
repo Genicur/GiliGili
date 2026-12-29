@@ -1706,7 +1706,7 @@ mod tests {
 
     #[test]
     fn tablet_directory_reflows_and_keeps_selection_and_content() -> Result<(), String> {
-        let private = tempfile::tempdir().unwrap();
+        let private = crate::fixture_root();
         let root = windowed_root::<FavoritesPage>()
             .app_id("io.github.giligili.favorites")
             .capabilities_json(
@@ -1718,10 +1718,10 @@ mod tests {
             width: px(1280.),
             height: px(800.),
         };
-        cfg.support_dir = Some(private.path().join("runtime"));
-        cfg.data_dir = Some(private.path().join("state"));
-        cfg.host.send("giligili.environment",json!({"tv":false,"smallest_width_dp":800,"secure_storage":false,
-            "files":crate::fixture_storage().join("files"), "cache":crate::fixture_storage().join("cache")
+        cfg.support_dir = Some(private.runtime());
+        cfg.data_dir = Some(private.state());
+        cfg.host.send("giligili.environment",json!({"tv":false,"smallest_width_dp":800,"secure_storage":false,"offline_replay":true,
+            "files":private.files(), "cache":private.cache()
         })).unwrap();
         cfg.host
             .handle("giligili.codecs", |call| call.resolve(json!(["video/avc"])));
@@ -2000,7 +2000,7 @@ mod tests {
     #[test]
     fn phone_favorites_supports_directory_search_categories_editor_ime_and_rotation()
     -> Result<(), String> {
-        let private = tempfile::tempdir().unwrap();
+        let private = crate::fixture_root();
         let root = windowed_root::<PhoneFavoritesPage>()
             .app_id("io.github.giligili.phone.favorites")
             .capabilities_json(
@@ -2018,8 +2018,8 @@ mod tests {
             bottom: px(16.),
             left: px(0.),
         };
-        cfg.support_dir = Some(private.path().join("runtime"));
-        cfg.data_dir = Some(private.path().join("state"));
+        cfg.support_dir = Some(private.runtime());
+        cfg.data_dir = Some(private.state());
         cfg.host
             .send(
                 "giligili.environment",
@@ -2027,8 +2027,9 @@ mod tests {
                     "tv": false,
                     "smallest_width_dp": 390,
                     "secure_storage": true,
-                    "files": crate::fixture_storage().join("files"),
-                    "cache": crate::fixture_storage().join("cache")
+                    "offline_replay": true,
+                    "files": private.files(),
+                    "cache": private.cache()
                 }),
             )
             .unwrap();
@@ -2357,7 +2358,7 @@ mod tests {
     #[test]
     fn tv_library_exposes_folders_subscriptions_collection_sort_and_back_focus()
     -> Result<(), String> {
-        let private = tempfile::tempdir().unwrap();
+        let private = crate::fixture_root();
         let root = windowed_root::<TvSubscriptionsPage>()
             .app_id("io.github.giligili.tv.subscriptions")
             .capabilities_json(
@@ -2369,8 +2370,8 @@ mod tests {
             width: px(960.),
             height: px(540.),
         };
-        cfg.support_dir = Some(private.path().join("runtime"));
-        cfg.data_dir = Some(private.path().join("state"));
+        cfg.support_dir = Some(private.runtime());
+        cfg.data_dir = Some(private.state());
         cfg.host
             .send(
                 "giligili.environment",
@@ -2378,8 +2379,9 @@ mod tests {
                     "tv": true,
                     "smallest_width_dp": 540,
                     "secure_storage": true,
-                    "files": crate::fixture_storage().join("files"),
-                    "cache": crate::fixture_storage().join("cache")
+                    "offline_replay": true,
+                    "files": private.files(),
+                    "cache": private.cache()
                 }),
             )
             .unwrap();
@@ -2457,34 +2459,45 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn tablet_manual_folder_and_resource_reorder_sheets() -> Result<(), String> {
-        let private = tempfile::tempdir().unwrap();
+    fn start_favorites_reorder(
+        app_id: &'static str,
+        width: f32,
+        height: f32,
+        smallest_width: u16,
+    ) -> Result<(mobile_client::IsolatedProcessGuard, Headless), String> {
+        let private = crate::fixture_root();
         let root = windowed_root::<FavoritesPage>()
-            .app_id("io.github.giligili.favorites.reorder")
+            .app_id(app_id)
             .capabilities_json(
                 r#"{"host":["giligili.environment","giligili.getEnvironment","giligili.key","giligili.codecs"]}"#,
             );
         let mut cfg = EngineConfig::new(root);
         cfg.environment.os = Os::Android;
         cfg.viewport = Size {
-            width: px(1280.),
-            height: px(800.),
+            width: px(width),
+            height: px(height),
         };
-        cfg.support_dir = Some(private.path().join("runtime"));
-        cfg.data_dir = Some(private.path().join("state"));
+        cfg.support_dir = Some(private.runtime());
+        cfg.data_dir = Some(private.state());
         cfg.host
             .send(
                 "giligili.environment",
-                json!({"tv":false,"smallest_width_dp":800,"secure_storage":false,
-                    "files":crate::fixture_storage().join("files"),
-                    "cache":crate::fixture_storage().join("cache")}),
+                json!({"tv":false,"smallest_width_dp":smallest_width,"secure_storage":false,"offline_replay":true,
+                    "files":private.files(),
+                    "cache":private.cache()}),
             )
             .unwrap();
         cfg.host
             .handle("giligili.codecs", |call| call.resolve(json!(["video/avc"])));
         let mut ui = Headless::start(cfg).unwrap();
         ui.first_render()?;
+        Ok((private, ui))
+    }
+
+    #[test]
+    fn tablet_manual_folder_and_resource_reorder_sheets() -> Result<(), String> {
+        let (_private, mut ui) =
+            start_favorites_reorder("io.github.giligili.favorites.reorder", 1280., 800., 800)?;
 
         ui.wait_for("id:sort-folders")?;
         ui.press("id:sort-folders")?;
@@ -2541,12 +2554,80 @@ mod tests {
         assert!(ui.screen().id("id:favorite-resource-order").is_ok());
         ui.press("id:favorite-reorder-cancel")?;
         assert!(ui.screen().id("id:favorite-resource-order").is_err());
+        drop(ui);
+        drop(_private);
+
+        let (_private_phone, mut phone) = start_favorites_reorder(
+            "io.github.giligili.favorites.phone.reorder",
+            390.,
+            760.,
+            390,
+        )?;
+        phone.wait_for("id:favorites-toggle")?;
+        phone.press("id:favorites-toggle")?;
+        phone.wait_for("id:favorites-directory")?;
+        phone.wait_for("id:sort-folders")?;
+        let sort_btn = phone
+            .screen()
+            .layout("id:sort-folders")?
+            .ok_or("sort-folders")?;
+        assert!(!sort_btn.hidden && !sort_btn.clipped);
+
+        phone.press("id:sort-folders")?;
+        phone.wait_for("id:favorite-folder-order")?;
+        assert!(phone.shows("固定"));
+        for id in [
+            "id:reorder-top-1",
+            "id:reorder-up-1",
+            "id:reorder-down-1",
+            "id:reorder-bottom-1",
+        ] {
+            let cell = phone.screen().layout(id)?.ok_or(id)?;
+            assert!(!cell.hidden && !cell.clipped, "{id}");
+        }
+        assert!(
+            phone
+                .screen()
+                .accessibility_state("id:favorite-reorder-save")?
+                .disabled
+        );
+        phone.press("id:reorder-down-1")?;
+        assert!(
+            !phone
+                .screen()
+                .accessibility_state("id:favorite-reorder-save")?
+                .disabled
+        );
+        phone.press("id:favorite-reorder-cancel")?;
+        assert!(phone.screen().id("id:favorite-folder-order").is_err());
+
+        phone.wait_for("id:favorite-reorder")?;
+        phone.press("id:favorite-reorder")?;
+        phone.wait_for("id:favorite-resource-order")?;
+        for id in [
+            "id:reorder-top-0",
+            "id:reorder-up-0",
+            "id:reorder-down-0",
+            "id:reorder-bottom-0",
+        ] {
+            let cell = phone.screen().layout(id)?.ok_or(id)?;
+            assert!(!cell.hidden && !cell.clipped, "{id}");
+        }
+        phone.press("id:reorder-down-0")?;
+        assert!(
+            !phone
+                .screen()
+                .accessibility_state("id:favorite-reorder-save")?
+                .disabled
+        );
+        phone.press("id:favorite-reorder-cancel")?;
+        assert!(phone.screen().id("id:favorite-resource-order").is_err());
         Ok(())
     }
 
     #[test]
     fn favorite_folder_actions_cover_clean_share_delete_and_subscriptions() -> Result<(), String> {
-        let private = tempfile::tempdir().unwrap();
+        let private = crate::fixture_root();
         let root = windowed_root::<FavoritesPage>()
             .app_id("io.github.giligili.favorites.manage")
             .capabilities_json(
@@ -2558,14 +2639,14 @@ mod tests {
             width: px(1280.),
             height: px(800.),
         };
-        cfg.support_dir = Some(private.path().join("runtime"));
-        cfg.data_dir = Some(private.path().join("state"));
+        cfg.support_dir = Some(private.runtime());
+        cfg.data_dir = Some(private.state());
         cfg.host
             .send(
                 "giligili.environment",
-                json!({"tv":false,"smallest_width_dp":800,"clipboard":true,"secure_storage":false,
-                    "files":crate::fixture_storage().join("files"),
-                    "cache":crate::fixture_storage().join("cache")}),
+                json!({"tv":false,"smallest_width_dp":800,"clipboard":true,"secure_storage":false,"offline_replay":true,
+                    "files":private.files(),
+                    "cache":private.cache()}),
             )
             .unwrap();
         cfg.host
@@ -2598,94 +2679,6 @@ mod tests {
         ui.press("id:favorites-entry-5")?;
         ui.wait_for("id:favorite-subscribe")?;
         assert!(ui.shows("已订阅"));
-        Ok(())
-    }
-
-    #[test]
-    fn phone_manual_folder_and_resource_reorder_sheets() -> Result<(), String> {
-        let private = tempfile::tempdir().unwrap();
-        let root = windowed_root::<FavoritesPage>()
-            .app_id("io.github.giligili.favorites.phone.reorder")
-            .capabilities_json(
-                r#"{"host":["giligili.environment","giligili.getEnvironment","giligili.key","giligili.codecs"]}"#,
-            );
-        let mut cfg = EngineConfig::new(root);
-        cfg.environment.os = Os::Android;
-        cfg.viewport = Size {
-            width: px(390.),
-            height: px(760.),
-        };
-        cfg.support_dir = Some(private.path().join("runtime"));
-        cfg.data_dir = Some(private.path().join("state"));
-        cfg.host
-            .send(
-                "giligili.environment",
-                json!({"tv":false,"smallest_width_dp":390,"secure_storage":false,
-                    "files":crate::fixture_storage().join("files"),
-                    "cache":crate::fixture_storage().join("cache")}),
-            )
-            .unwrap();
-        cfg.host
-            .handle("giligili.codecs", |call| call.resolve(json!(["video/avc"])));
-        let mut ui = Headless::start(cfg).unwrap();
-        ui.first_render()?;
-
-        ui.wait_for("id:favorites-toggle")?;
-        ui.press("id:favorites-toggle")?;
-        ui.wait_for("id:favorites-directory")?;
-        ui.wait_for("id:sort-folders")?;
-        let sort_btn = ui
-            .screen()
-            .layout("id:sort-folders")?
-            .ok_or("sort-folders")?;
-        assert!(!sort_btn.hidden && !sort_btn.clipped);
-
-        ui.press("id:sort-folders")?;
-        ui.wait_for("id:favorite-folder-order")?;
-        assert!(ui.shows("固定"));
-        for id in [
-            "id:reorder-top-1",
-            "id:reorder-up-1",
-            "id:reorder-down-1",
-            "id:reorder-bottom-1",
-        ] {
-            let cell = ui.screen().layout(id)?.ok_or(id)?;
-            assert!(!cell.hidden && !cell.clipped, "{id}");
-        }
-        assert!(
-            ui.screen()
-                .accessibility_state("id:favorite-reorder-save")?
-                .disabled
-        );
-        ui.press("id:reorder-down-1")?;
-        assert!(
-            !ui.screen()
-                .accessibility_state("id:favorite-reorder-save")?
-                .disabled
-        );
-        ui.press("id:favorite-reorder-cancel")?;
-        assert!(ui.screen().id("id:favorite-folder-order").is_err());
-
-        ui.wait_for("id:favorite-reorder")?;
-        ui.press("id:favorite-reorder")?;
-        ui.wait_for("id:favorite-resource-order")?;
-        for id in [
-            "id:reorder-top-0",
-            "id:reorder-up-0",
-            "id:reorder-down-0",
-            "id:reorder-bottom-0",
-        ] {
-            let cell = ui.screen().layout(id)?.ok_or(id)?;
-            assert!(!cell.hidden && !cell.clipped, "{id}");
-        }
-        ui.press("id:reorder-down-0")?;
-        assert!(
-            !ui.screen()
-                .accessibility_state("id:favorite-reorder-save")?
-                .disabled
-        );
-        ui.press("id:favorite-reorder-cancel")?;
-        assert!(ui.screen().id("id:favorite-resource-order").is_err());
         Ok(())
     }
 }

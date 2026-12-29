@@ -1055,7 +1055,14 @@ mod tests {
 
     #[test]
     fn space_links_keep_the_creator_id_without_capturing_plain_numeric_searches() {
-        for (path, shelf) in [("", Shelf::Start), ("/video", Shelf::Videos)] {
+        for (path, shelf) in [
+            ("", Shelf::Start),
+            ("/video", Shelf::Videos),
+            ("/article", Shelf::Articles),
+            ("/dynamic", Shelf::Posts),
+            ("/favlist", Shelf::Favorites),
+            ("/cheese", Shelf::Courses),
+        ] {
             assert_eq!(
                 direct(&format!("https://space.bilibili.com/42{path}"))
                     .unwrap()
@@ -1063,6 +1070,13 @@ mod tests {
                 shelf
             );
         }
+        assert!(matches!(
+            direct("https://space.bilibili.com/42/lists/3?type=series"),
+            Some(Location {
+                shelf: Shelf::List(CollectionId::Series(_)),
+                ..
+            })
+        ));
         for link in [
             "https://space.bilibili.com/42",
             "https://space.bilibili.com/42/video?from=share",
@@ -1126,32 +1140,6 @@ mod tests {
     }
 
     #[test]
-    fn link_keeps_a_specific_collection_and_scope() {
-        assert!(matches!(
-            direct("https://space.bilibili.com/42/lists/3?type=series"),
-            Some(Location {
-                shelf: Shelf::List(CollectionId::Series(_)),
-                ..
-            })
-        ));
-        assert_eq!(
-            direct("space.bilibili.com/42/article").unwrap().shelf,
-            Shelf::Articles
-        );
-        assert_eq!(
-            direct("space.bilibili.com/42/dynamic").unwrap().shelf,
-            Shelf::Posts
-        );
-        assert_eq!(
-            direct("space.bilibili.com/42/favlist").unwrap().shelf,
-            Shelf::Favorites
-        );
-        assert_eq!(
-            direct("space.bilibili.com/42/cheese").unwrap().shelf,
-            Shelf::Courses
-        );
-    }
-    #[test]
     fn follow_group_validation_and_batch_summary_cover_partial_failures_and_pauses() {
         assert_eq!(validate_group_name(" 技术 ").unwrap(), "技术");
         assert!(validate_group_name("   ").is_err());
@@ -1203,7 +1191,7 @@ mod tests {
 
     #[test]
     fn follow_group_and_batch_mutations_validate_inputs_and_require_sign_in() {
-        let client = crate::catalog::engagement::test_client();
+        let (_guard, client) = crate::tests::client();
         let owner = NonZeroU64::MIN;
         let other = NonZeroU64::new(2).unwrap();
 

@@ -4276,13 +4276,15 @@ mod tests {
         })
     }
 
-    fn open_live_fixture(width: u16) -> Result<(tempfile::TempDir, nsh_testing::Headless), String> {
+    fn open_live_fixture(
+        storage: &mobile_client::IsolatedProcessGuard,
+        width: u16,
+    ) -> Result<(tempfile::TempDir, nsh_testing::Headless), String> {
         use nsh_core::platform::Os;
         use nsh_engine::EngineConfig;
         use nsh_testing::{Headless, windowed_root};
 
         let private = tempfile::tempdir().map_err(|e| e.to_string())?;
-        let dir = crate::fixture_storage();
         let root = windowed_root::<LiveWheelFixture>()
             .app_id("io.github.giligili.live-wheel")
             .capabilities_json(r#"{"host":["giligili.environment","giligili.getEnvironment","giligili.key","giligili.shortcut","giligili.codecs","giligili.fullscreen","giligili.testLock","giligili.testResetVolume"]}"#);
@@ -4301,8 +4303,9 @@ mod tests {
                 "device_kind": "handheld",
                 "smallest_width_dp": width,
                 "secure_storage": false,
-                "files": dir.join("files"),
-                "cache": dir.join("cache")
+                "offline_replay": true,
+                "files": storage.files(),
+                "cache": storage.cache()
             }),
         )?;
         cfg.host
@@ -4349,7 +4352,8 @@ mod tests {
 
     #[test]
     fn phone_live_follow_recovers_when_account_changed() -> Result<(), String> {
-        let (_private, mut ui) = open_live_fixture(412)?;
+        let storage = crate::fixture_root();
+        let (_private, mut ui) = open_live_fixture(&storage, 412)?;
         ui.press("id:live-fullscreen")?;
         ui.wait_for("id:live-follow")?;
         ui.press("id:live-follow")?;
@@ -4363,7 +4367,8 @@ mod tests {
     fn phone_live_ignores_wheel_and_keyboard_while_tablet_keeps_wheel() -> Result<(), String> {
         use nsh_core::geometry::point;
 
-        let (_phone_dir, mut phone) = open_live_fixture(412)?;
+        let storage = crate::fixture_root();
+        let (_phone_dir, mut phone) = open_live_fixture(&storage, 412)?;
         assert_eq!(live_volume(&phone)?, 1.);
         phone.wheel("id:live-stage", point(px(0.), px(24.)))?;
         assert_eq!(live_volume(&phone)?, 1.);
@@ -4380,7 +4385,7 @@ mod tests {
         phone.wheel("id:locked-stage", point(px(0.), px(24.)))?;
         assert!(phone.screen().id("id:unlock-controls").is_err());
 
-        let (_tablet_dir, mut tablet) = open_live_fixture(800)?;
+        let (_tablet_dir, mut tablet) = open_live_fixture(&storage, 800)?;
         assert_eq!(live_volume(&tablet)?, 1.);
         tablet.wheel("id:live-stage", point(px(0.), px(24.)))?;
         assert!(live_volume(&tablet)? < 1.);
@@ -4479,7 +4484,8 @@ mod tests {
         let auto_fit = fit_index(PictureFit::Auto) as f64;
         let crop_fit = fit_index(PictureFit::Crop) as f64;
 
-        let (_dir, mut ui) = open_live_fixture(412)?;
+        let storage = crate::fixture_root();
+        let (_dir, mut ui) = open_live_fixture(&storage, 412)?;
         ui.native_event(
             "id:live-player",
             "status",
@@ -4602,8 +4608,9 @@ mod tests {
                 )])
             };
 
+        let storage = crate::fixture_root();
         let expected = {
-            let (_dir, mut phone) = open_live_fixture(412)?;
+            let (_dir, mut phone) = open_live_fixture(&storage, 412)?;
             assert_eq!(live_volume(&phone)?, 1.);
 
             drag_volume(&mut phone, 80., TouchAction::Cancel)?;
@@ -4624,7 +4631,7 @@ mod tests {
         };
 
         {
-            let (_dir, mut reopened) = open_live_fixture(800)?;
+            let (_dir, mut reopened) = open_live_fixture(&storage, 800)?;
             assert_eq!(live_volume(&reopened)?, expected);
             reset_live_volume(&mut reopened)?;
         }
@@ -4733,9 +4740,9 @@ mod tests {
         use nsh_engine::EngineConfig;
         use nsh_testing::{Headless, windowed_root};
 
+        let storage = crate::fixture_root();
         let open = |tv: bool, width: f32| -> Result<(tempfile::TempDir, Headless), String> {
             let private = tempfile::tempdir().map_err(|e| e.to_string())?;
-            let dir = crate::fixture_storage();
             let root = windowed_root::<LiveAudioDelayFixture>()
                 .app_id("io.github.giligili.live-delay")
                 .capabilities_json(r#"{"host":["giligili.environment","giligili.getEnvironment","giligili.key","giligili.shortcut","giligili.codecs","giligili.fullscreen"]}"#);
@@ -4754,8 +4761,9 @@ mod tests {
                     "device_kind": if tv { "android_tv" } else { "handheld" },
                     "smallest_width_dp": width as u16,
                     "secure_storage": false,
-                    "files": dir.join("files"),
-                    "cache": dir.join("cache")
+                    "offline_replay": true,
+                    "files": storage.files(),
+                    "cache": storage.cache()
                 }),
             )?;
             cfg.host
@@ -4936,8 +4944,7 @@ mod tests {
         use nsh_engine::EngineConfig;
         use nsh_testing::{Headless, windowed_root};
 
-        let private = tempfile::tempdir().map_err(|e| e.to_string())?;
-        let dir = crate::fixture_storage();
+        let private = crate::fixture_root();
         let root = windowed_root::<LiveDanmakuFixture>()
             .app_id("io.github.giligili.live-danmaku")
             .capabilities_json(r#"{"host":["giligili.environment","giligili.getEnvironment","giligili.key","giligili.shortcut","giligili.codecs","giligili.fullscreen","giligili.testChat"]}"#);
@@ -4947,8 +4954,8 @@ mod tests {
             width: px(390.),
             height: px(844.),
         };
-        cfg.support_dir = Some(private.path().join("runtime"));
-        cfg.data_dir = Some(private.path().join("state"));
+        cfg.support_dir = Some(private.runtime());
+        cfg.data_dir = Some(private.state());
         cfg.host.send(
             "giligili.environment",
             json!({
@@ -4956,8 +4963,9 @@ mod tests {
                 "device_kind": "handheld",
                 "smallest_width_dp": 390,
                 "secure_storage": false,
-                "files": dir.join("files"),
-                "cache": dir.join("cache")
+                "offline_replay": true,
+                "files": private.files(),
+                "cache": private.cache()
             }),
         )?;
         cfg.host
@@ -5040,8 +5048,7 @@ mod tests {
         use nsh_engine::EngineConfig;
         use nsh_testing::{Headless, windowed_root};
 
-        let private = tempfile::tempdir().map_err(|e| e.to_string())?;
-        let dir = crate::fixture_storage();
+        let private = crate::fixture_root();
         let root = windowed_root::<LiveDanmakuFixture>()
             .app_id("io.github.giligili.live-floating")
             .capabilities_json(r#"{"host":["giligili.environment","giligili.getEnvironment","giligili.multiWindow","giligili.key","giligili.shortcut","giligili.codecs","giligili.fullscreen","giligili.testChat"]}"#);
@@ -5051,8 +5058,8 @@ mod tests {
             width: px(390.),
             height: px(844.),
         };
-        cfg.support_dir = Some(private.path().join("runtime"));
-        cfg.data_dir = Some(private.path().join("state"));
+        cfg.support_dir = Some(private.runtime());
+        cfg.data_dir = Some(private.state());
         cfg.host.send(
             "giligili.environment",
             json!({
@@ -5060,8 +5067,9 @@ mod tests {
                 "device_kind": "handheld",
                 "smallest_width_dp": 390,
                 "secure_storage": false,
-                "files": dir.join("files"),
-                "cache": dir.join("cache")
+                "offline_replay": true,
+                "files": private.files(),
+                "cache": private.cache()
             }),
         )?;
         cfg.host
@@ -5118,8 +5126,7 @@ mod tests {
         use nsh_engine::EngineConfig;
         use nsh_testing::{Headless, windowed_root};
 
-        let private = tempfile::tempdir().map_err(|e| e.to_string())?;
-        let dir = crate::fixture_storage();
+        let private = crate::fixture_root();
         let root = windowed_root::<LiveDanmakuFixture>()
             .app_id("io.github.giligili.live-floating-focus")
             .capabilities_json(r#"{"host":["giligili.environment","giligili.getEnvironment","giligili.multiWindow","giligili.key","giligili.shortcut","giligili.codecs","giligili.fullscreen","giligili.testChat"]}"#);
@@ -5129,8 +5136,8 @@ mod tests {
             width: px(390.),
             height: px(844.),
         };
-        cfg.support_dir = Some(private.path().join("runtime"));
-        cfg.data_dir = Some(private.path().join("state"));
+        cfg.support_dir = Some(private.runtime());
+        cfg.data_dir = Some(private.state());
         cfg.host.send(
             "giligili.environment",
             json!({
@@ -5138,8 +5145,9 @@ mod tests {
                 "device_kind": "handheld",
                 "smallest_width_dp": 390,
                 "secure_storage": false,
-                "files": dir.join("files"),
-                "cache": dir.join("cache")
+                "offline_replay": true,
+                "files": private.files(),
+                "cache": private.cache()
             }),
         )?;
         cfg.host

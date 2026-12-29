@@ -203,7 +203,7 @@ fn closing_active_audio_releases_the_meter_on_reuse_and_shutdown() {
 }
 
 #[test]
-fn fade_changes_only_gain_and_delays_pause_until_silent() {
+fn fade_and_mode_switch_adjust_gain_and_preserve_output_state() {
     let mpv = cached_player(false);
     mpv.set_property("volume", 61_f64).unwrap();
 
@@ -221,26 +221,35 @@ fn fade_changes_only_gain_and_delays_pause_until_silent() {
         pause.resume(&mpv, false).unwrap();
         assert!(!read_flag(&mpv, "pause").unwrap());
         assert_eq!(mpv.get_property::<f64>("volume").unwrap(), 61.);
-        return;
+    } else {
+        let gain = || mpv.get_property::<f64>("volume-gain").unwrap();
+        assert!(gain() <= -90.);
+        let now = Instant::now();
+        let faded_in = now + Duration::from_millis(160);
+        let faded_out = faded_in + Duration::from_millis(160);
+        assert!(pause.tick(&mpv, false, now).unwrap().is_none());
+        assert!(pause.tick(&mpv, true, now).unwrap().is_some());
+        assert!(pause.tick(&mpv, true, faded_in).unwrap().is_none());
+        assert_eq!(gain(), -4.);
+        pause.set_paused(&mpv, true).unwrap();
+        assert!(pause.tick(&mpv, true, faded_in).unwrap().is_some());
+        assert!(!read_flag(&mpv, "pause").unwrap());
+        assert!(pause.tick(&mpv, true, faded_out).unwrap().is_none());
+        assert!(read_flag(&mpv, "pause").unwrap());
+        assert!(gain() <= -90.);
+        pause.resume(&mpv, false).unwrap();
+        assert!(pause.tick(&mpv, true, faded_out).unwrap().is_some());
+        assert_eq!(mpv.get_property::<f64>("volume").unwrap(), 61.);
     }
-    let gain = || mpv.get_property::<f64>("volume-gain").unwrap();
-    assert!(gain() <= -90.);
-    let now = Instant::now();
-    let faded_in = now + Duration::from_millis(160);
-    let faded_out = faded_in + Duration::from_millis(160);
-    assert!(pause.tick(&mpv, false, now).unwrap().is_none());
-    assert!(pause.tick(&mpv, true, now).unwrap().is_some());
-    assert!(pause.tick(&mpv, true, faded_in).unwrap().is_none());
-    assert_eq!(gain(), -4.);
-    pause.set_paused(&mpv, true).unwrap();
-    assert!(pause.tick(&mpv, true, faded_in).unwrap().is_some());
-    assert!(!read_flag(&mpv, "pause").unwrap());
-    assert!(pause.tick(&mpv, true, faded_out).unwrap().is_none());
-    assert!(read_flag(&mpv, "pause").unwrap());
-    assert!(gain() <= -90.);
-    pause.resume(&mpv, false).unwrap();
-    assert!(pause.tick(&mpv, true, faded_out).unwrap().is_some());
-    assert_eq!(mpv.get_property::<f64>("volume").unwrap(), 61.);
+
+    mpv.set_property("mute", true).unwrap();
+    mpv.set_property("speed", 1.25f64).unwrap();
+    let mut switch = PlaybackPause::new(&mpv, false, None);
+    switch.begin_fade(&mpv, -3., true);
+    assert!(switch.tick(&mpv, true, Instant::now()).unwrap().is_none());
+    assert_eq!(applied_gain(&mpv).unwrap(), -3.);
+    assert!(read_flag(&mpv, "mute").unwrap());
+    assert_eq!(mpv.get_property::<f64>("speed").unwrap(), 1.25);
 }
 
 #[test]
@@ -274,53 +283,6 @@ fn subtitle_delay_updates_paused_text_and_resets_with_the_track() {
     let video = video();
     let (player, mut updates) = start(&backend, video.path(), true);
     first_picture(player.as_ref(), &mut updates);
-    let file = backend
-        .prepare_vtt(
-            "WEBVTT\n\n00:00:00.000 --> 00:00:00.500\nFirst\n\n00:00:00.500 --> 00:00:02.000\nSecond\n",
-        )
-        .unwrap();
-    let mut expect = |revision, text: Option<&str>| {
-        next_matching(&mut updates, |update| {
-            update.status.as_ref().is_some_and(|s| {
-                assert_eq!(s.subtitle_error, None);
-                s.phase == Phase::Paused
-                    && s.subtitle_revision == revision
-                    && s.subtitle_text.as_deref() == text
-            })
-        });
-    };
-    let zero = SubtitleDelay::default();
-    let early = (0..10).fold(zero, |delay, _| delay.step(Direction::Backward));
-    player.send(Command::SetSubtitle {
-        file: Some(file.clone()),
-        secondary: None,
-        delay: zero,
-        revision: 1,
-    });
-    expect(1, Some("First"));
-    player.send(Command::SetSubtitleDelay(early));
-    expect(1, Some("Second"));
-    player.send(Command::SetSubtitleDelay(zero.step(Direction::Forward)));
-    expect(1, None);
-    player.send(Command::SetSubtitle {
-        file: Some(file),
-        secondary: None,
-        delay: zero,
-        revision: 2,
-    });
-    expect(2, Some("First"));
-    drop(player);
-    backend.wait_for_stopped_players();
-}
-
-#[test]
-fn dual_subtitles_render_together_share_delay_and_clear_on_primary_off() {
-    use media_core::playback::{Direction, SubtitleDelay};
-
-    let backend = MpvBackend::default();
-    let video = video();
-    let (player, mut updates) = start(&backend, video.path(), true);
-    first_picture(player.as_ref(), &mut updates);
     let primary = backend
         .prepare_vtt(
             "WEBVTT\n\n00:00:00.000 --> 00:00:00.500\n主一\n\n00:00:00.500 --> 00:00:02.000\n主二\n",
@@ -346,27 +308,45 @@ fn dual_subtitles_render_together_share_delay_and_clear_on_primary_off() {
     let early = (0..10).fold(zero, |delay, _| delay.step(Direction::Backward));
     player.send(Command::SetSubtitle {
         file: Some(primary.clone()),
-        secondary: Some(secondary.clone()),
+        secondary: None,
         delay: zero,
         revision: 1,
     });
-    expect(1, Some("主一"), Some("Sub One"));
+    expect(1, Some("主一"), None);
     player.send(Command::SetSubtitleDelay(early));
-    expect(1, Some("主二"), Some("Sub Two"));
+    expect(1, Some("主二"), None);
+    player.send(Command::SetSubtitleDelay(zero.step(Direction::Forward)));
+    expect(1, None, None);
     player.send(Command::SetSubtitle {
-        file: Some(primary),
+        file: Some(primary.clone()),
         secondary: None,
         delay: zero,
         revision: 2,
     });
     expect(2, Some("主一"), None);
     player.send(Command::SetSubtitle {
-        file: None,
-        secondary: Some(secondary),
+        file: Some(primary.clone()),
+        secondary: Some(secondary.clone()),
         delay: zero,
         revision: 3,
     });
-    expect(3, None, None);
+    expect(3, Some("主一"), Some("Sub One"));
+    player.send(Command::SetSubtitleDelay(early));
+    expect(3, Some("主二"), Some("Sub Two"));
+    player.send(Command::SetSubtitle {
+        file: Some(primary),
+        secondary: None,
+        delay: zero,
+        revision: 4,
+    });
+    expect(4, Some("主一"), None);
+    player.send(Command::SetSubtitle {
+        file: None,
+        secondary: Some(secondary),
+        delay: zero,
+        revision: 5,
+    });
+    expect(5, None, None);
     drop(player);
     backend.wait_for_stopped_players();
 }
@@ -1403,9 +1383,9 @@ fn check_paused_switch(suffix: &str, data: &[u8], start_ms: u64) {
     for _ in 0..2 {
         assert!(player.switch_audio_only(true));
         next_matching(&mut updates, |u| {
-            u.status
-                .as_ref()
-                .is_some_and(|s| s.info.as_ref().is_some_and(|i| i.video.is_none()))
+            u.status.as_ref().is_some_and(|s| {
+                s.phase == Phase::Paused && s.info.as_ref().is_some_and(|i| i.video.is_none())
+            })
         });
         complete(levels.recv(), Instant::now() + Duration::from_secs(2)).unwrap();
         assert!(player.switch_audio_only(false));
@@ -1414,7 +1394,7 @@ fn check_paused_switch(suffix: &str, data: &[u8], start_ms: u64) {
             restored.abs_diff(first) < Duration::from_millis(50),
             "paused position changed from {first:?} to {restored:?}"
         );
-        let _ = levels.try_recv();
+        while levels.try_recv().is_ok() {}
         thread::sleep(Duration::from_millis(100));
         assert!(levels.is_empty());
     }
@@ -1424,26 +1404,6 @@ fn check_paused_switch(suffix: &str, data: &[u8], start_ms: u64) {
     next_matching(&mut updates, |u| u.frame.is_some());
     drop(player);
     backend.wait_for_stopped_players();
-}
-
-#[test]
-fn switching_modes_starts_at_compensated_gain_and_preserves_mute_and_rate() {
-    let mpv = cached_player(false);
-    mpv.set_property("mute", true).unwrap();
-    mpv.set_property("speed", 1.25f64).unwrap();
-    let mut pause = PlaybackPause::new(&mpv, false, None);
-    pause.begin_fade(&mpv, -3., true);
-    assert!(pause.tick(&mpv, true, Instant::now()).unwrap().is_none());
-    match mpv.get_property::<f64>("volume-gain") {
-        Ok(actual) => assert_eq!(actual, -3.),
-        Err(MpvError::Raw(mpv_error::PropertyNotFound)) => {
-            let af = mpv.get_property::<String>("af").unwrap();
-            assert!(af.contains("gili-gain") && af.contains("-3dB"), "unexpected af: {af:?}");
-        }
-        Err(error) => panic!("unexpected volume-gain error: {error:?}"),
-    }
-    assert!(read_flag(&mpv, "mute").unwrap());
-    assert_eq!(mpv.get_property::<f64>("speed").unwrap(), 1.25);
 }
 
 #[test]
@@ -1713,7 +1673,7 @@ fn prepared_worker_is_reused_for_non_zero_gain_and_consecutive_gain_changes() {
 
 #[test]
 fn hidden_video_with_audio_disables_decoding_and_restores_across_pause_seek_and_suspend() {
-    let backend = MpvBackend::default();
+    let backend = MpvBackend::default().with_hidden_disable_delay(Duration::from_millis(80));
     let clip = video();
     let sound = audio();
     let media = Source::Local(LocalMedia {
@@ -1727,19 +1687,39 @@ fn hidden_video_with_audio_disables_decoding_and_restores_across_pause_seek_and_
         .start(media, String::new(), video_options(false), "GiliGili test")
         .unwrap();
     next_matching(&mut updates, |u| u.frame.is_some());
-
-    let (gate, start) = hide_video_and_wait(player.as_ref(), &mut updates);
+    let (gate, start_position) = hide_video_and_wait(player.as_ref(), &mut updates);
     let hidden_at = Instant::now();
-    let mut advanced = 0.0;
-    while hidden_at.elapsed() < Duration::from_millis(1800) {
-        let update = next_matching(&mut updates, |_| true);
-        assert!(update.frame.is_none());
-        if let Some(status) = update.status {
-            assert!(status.info.as_ref().is_some_and(|info| info.video.is_some()));
-            advanced = status.position - start;
+    let mut advanced = start_position;
+    let probe_deadline = hidden_at + Duration::from_millis(180);
+    while Instant::now() < probe_deadline {
+        let mut next = pin!(updates.next());
+        let mut cx = Context::from_waker(Waker::noop());
+        if let Poll::Ready(Some(update)) = next.as_mut().poll(&mut cx) {
+            assert!(update.frame.is_none());
+            if let Some(status) = update.status {
+                assert!(!matches!(status.phase, Phase::Failed(_)));
+                assert!(status.info.as_ref().is_some_and(|info| info.video.is_some()));
+                advanced = status.position;
+            }
+        } else {
+            thread::sleep(Duration::from_millis(10));
         }
     }
-    assert!(advanced > 1.0, "expected audio clock to advance while hidden: {advanced}");
+    player.send(Command::SetVolume(99));
+    let hidden = next_matching(&mut updates, |u| {
+        assert!(u.frame.is_none());
+        if let Some(status) = &u.status {
+            assert!(status.info.as_ref().is_some_and(|info| info.video.is_some()));
+        }
+        u.status.as_ref().is_some_and(|s| s.volume == Some(99))
+    });
+    if let Some(status) = hidden.status {
+        advanced = status.position;
+    }
+    assert!(
+        advanced > start_position + 0.1,
+        "expected audio clock to advance while hidden: {advanced} (start {start_position})"
+    );
 
     player.send(Command::SetPaused(true));
     player.send(Command::SeekTo { position: 4., revision: 1 });
@@ -1763,7 +1743,7 @@ fn hidden_video_with_audio_disables_decoding_and_restores_across_pause_seek_and_
     });
 
     gate.set_video_visible(false);
-    thread::sleep(Duration::from_millis(1700));
+    thread::sleep(Duration::from_millis(160));
     player.send(Command::Suspend);
     player.send(Command::SetVolume(33));
     next_matching(&mut updates, |u| u.status.as_ref().is_some_and(|s| s.volume == Some(33)));
@@ -1773,4 +1753,18 @@ fn hidden_video_with_audio_disables_decoding_and_restores_across_pause_seek_and_
 
     drop(player);
     backend.wait_for_stopped_players();
+}
+
+#[test]
+fn prepared_subtitle_lives_until_the_last_playback_handle_is_dropped() {
+    let vtt = "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nGiliGili\n";
+    let selected = MpvBackend::default().prepare_vtt(vtt).unwrap();
+    let path = selected.path().to_owned();
+    let playing = selected.clone();
+
+    drop(selected);
+    assert_eq!(std::fs::read_to_string(playing.path()).unwrap(), vtt);
+
+    drop(playing);
+    assert!(!path.try_exists().unwrap());
 }

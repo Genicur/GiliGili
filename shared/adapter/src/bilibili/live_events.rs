@@ -61,6 +61,14 @@ impl LiveEvents for Api {
     ) -> Receiver<Events> {
         let (sender, receiver) = async_channel::bounded(128);
         #[cfg(feature = "memory-soak")]
+        if matches!(self.transport.replay, Some(super::soak::Replay::Offline)) {
+            static OPEN: Mutex<Vec<async_channel::Sender<Events>>> = Mutex::new(Vec::new());
+            let mut open = OPEN.lock().unwrap_or_else(|e| e.into_inner());
+            open.retain(|tx| !tx.is_closed());
+            open.push(sender);
+            return receiver;
+        }
+        #[cfg(feature = "memory-soak")]
         if matches!(self.transport.replay, Some(super::soak::Replay::Screenshots)) {
             for (index, text) in
                 ["画面清晰", "颜色正常，声音也同步", "这是测试信号吗？", "下一站去看灯塔"]
@@ -880,112 +888,184 @@ mod tests {
         assert_eq!(address("broadcastlv.chat.bilibili.com", 0), None);
     }
 
-    #[test]
-    fn staggered_connect_fails_over_without_leaking_sockets() {
-        use std::sync::{
-            Arc,
-            atomic::{AtomicUsize, Ordering},
-        };
+    #[tokio::test]
+    async fn staggered_connect_fails_over_without_leaking_sockets() {
         use tokio::{io::AsyncReadExt, net::TcpListener};
 
-        let rt = runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .unwrap();
-        rt.block_on(async {
-            let active_blackholes = Arc::new(AtomicUsize::new(0));
-            let spawn_blackhole = |counter: Arc<AtomicUsize>| async move {
-                let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-                let addr = listener.local_addr().unwrap();
-                tokio::spawn(async move {
-                    loop {
-                        let Ok((mut socket, _)) = listener.accept().await else {
-                            break;
-                        };
-                        let counter = counter.clone();
-                        tokio::spawn(async move {
-                            counter.fetch_add(1, Ordering::SeqCst);
-                            let mut buf = [0u8; 32];
-                            while matches!(socket.read(&mut buf).await, Ok(n) if n > 0) {}
-                            counter.fetch_sub(1, Ordering::SeqCst);
-                        });
-                    }
-                });
-                format!("ws://{addr}/sub")
+        const LIMIT: Duration = Duration::from_secs(5);
+        const ATTEMPT: Duration = Duration::from_secs(20);
+        const STAGGER: Duration = Duration::from_millis(10);
+        const AUTH: &[u8] = br#"{"roomid":1,"uid":0,"protover":2,"platform":"web","type":2,"key":"k"}"#;
+
+        async fn endpoint() -> (TcpListener, String) {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("ws://{}/sub", listener.local_addr().unwrap());
+            (listener, url)
+        }
+
+        async fn healthy(listener: &TcpListener) {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            assert!(matches!(ws.next().await, Some(Ok(Message::Binary(_)))));
+            ws.send(packet(AUTH_REPLY, br#"{"code":0}"#)).await.unwrap();
+        }
+
+        async fn stalled(listener: &TcpListener) -> TcpStream {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            stream.read_u8().await.unwrap();
+            stream
+        }
+
+        async fn closed(mut stream: TcpStream) {
+            stream.read_to_end(&mut Vec::new()).await.unwrap();
+        }
+
+        let (server, ok) = endpoint().await;
+        let (slow, pending) = endpoint().await;
+        let (failed, rejected) = endpoint().await;
+        timeout(LIMIT, async {
+            let (result, _) = tokio::join!(
+                connect_any(vec![ok.clone(), pending.clone()], AUTH, ATTEMPT, ATTEMPT),
+                healthy(&server),
+            );
+            assert!(result.is_some());
+
+            let (result, _, first, second) = tokio::join!(
+                connect_any(vec![pending.clone(), pending.clone(), ok.clone()], AUTH, STAGGER, ATTEMPT),
+                healthy(&server),
+                stalled(&slow),
+                stalled(&slow),
+            );
+            assert!(result.is_some());
+            tokio::join!(closed(first), closed(second));
+
+            let (result, _, _) = tokio::join!(
+                connect_any(vec![rejected, ok], AUTH, ATTEMPT, ATTEMPT),
+                async { drop(failed.accept().await.unwrap()) },
+                healthy(&server),
+            );
+            assert!(result.is_some());
+
+            let (first, second) = tokio::select! {
+                _ = connect_any(vec![pending.clone(), pending], AUTH, STAGGER, ATTEMPT) => unreachable!(),
+                pair = async { tokio::join!(stalled(&slow), stalled(&slow)) } => pair,
             };
+            tokio::join!(closed(first), closed(second));
+        }).await.unwrap();
+    }
 
-            let bh1 = spawn_blackhole(active_blackholes.clone()).await;
-            let bh2 = spawn_blackhole(active_blackholes.clone()).await;
+    #[test]
+    fn zlib_bomb_stops_at_inflated_budget() {
+        let payload = vec![0u8; MAX_INFLATED_BYTES + 64 * 1024];
+        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
+        encoder.write_all(&payload).unwrap();
+        let mut frame = packet(NOTIFICATION, &encoder.finish().unwrap()).into_data().to_vec();
+        frame[7] = 2;
+        frame.extend(packet(HEARTBEAT_REPLY, &[]).into_data());
+        assert!(signals(&frame).is_empty());
+    }
 
-            let ff_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let ff_addr = ff_listener.local_addr().unwrap();
-            tokio::spawn(async move {
-                while let Ok((socket, _)) = ff_listener.accept().await {
-                    drop(socket);
-                }
-            });
-            let fast_fail = format!("ws://{ff_addr}/sub");
+    mod property_tests {
+        use super::*;
+        use proptest::prelude::*;
+        use url::Url;
 
-            let healthy_hits = Arc::new(AtomicUsize::new(0));
-            let spawn_healthy = |hits: Arc<AtomicUsize>| async move {
-                let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-                let addr = listener.local_addr().unwrap();
-                tokio::spawn(async move {
-                    loop {
-                        let Ok((stream, _)) = listener.accept().await else {
-                            break;
-                        };
-                        let hits = hits.clone();
-                        tokio::spawn(async move {
-                            hits.fetch_add(1, Ordering::SeqCst);
-                            let Ok(mut ws) = tokio_tungstenite::accept_async(stream).await else {
-                                return;
-                            };
-                            if let Some(Ok(Message::Binary(_))) = ws.next().await {
-                                let _ = ws.send(packet(AUTH_REPLY, br#"{"code":0}"#)).await;
-                                while let Some(Ok(_)) = ws.next().await {}
-                            }
-                        });
-                    }
-                });
-                format!("ws://{addr}/sub")
-            };
-
-            let ok1 = spawn_healthy(healthy_hits.clone()).await;
-            let ok2 = spawn_healthy(healthy_hits.clone()).await;
-            let auth = br#"{"roomid":1,"uid":0,"protover":2,"platform":"web","type":2,"key":"k"}"#;
-            let stagger = Duration::from_millis(40);
-            let attempt_timeout = Duration::from_secs(4);
-
-            let first = connect_any(vec![ok1.clone(), ok2], auth, stagger, attempt_timeout).await;
-            assert!(first.is_some());
-            assert_eq!(healthy_hits.load(Ordering::SeqCst), 1);
-
-            let started = Instant::now();
-            let failover =
-                connect_any(vec![bh1.clone(), bh2.clone(), ok1.clone()], auth, stagger, attempt_timeout)
-                    .await;
-            assert!(failover.is_some());
-            assert!(started.elapsed() < Duration::from_secs(1));
-            drop(failover);
-            sleep(Duration::from_millis(50)).await;
-            assert_eq!(active_blackholes.load(Ordering::SeqCst), 0);
-
-            let started = Instant::now();
-            let fast =
-                connect_any(vec![fast_fail, ok1], auth, Duration::from_secs(2), attempt_timeout).await;
-            assert!(fast.is_some());
-            assert!(started.elapsed() < Duration::from_millis(500));
-
-            let cancelled = timeout(
-                Duration::from_millis(120),
-                connect_any(vec![bh1, bh2], auth, stagger, attempt_timeout),
+        fn frame_strategy() -> impl Strategy<Value = Vec<u8>> {
+            let crafted = (
+                0u32..=256u32,
+                0u16..=40u16,
+                prop_oneof![Just(0u16), Just(1u16), Just(2u16), Just(3u16)],
+                prop_oneof![
+                    Just(HEARTBEAT),
+                    Just(HEARTBEAT_REPLY),
+                    Just(NOTIFICATION),
+                    Just(AUTH_REPLY),
+                    Just(99u32)
+                ],
+                prop::collection::vec(any::<u8>(), 0..=128),
+                any::<bool>(),
             )
-            .await;
-            assert!(cancelled.is_err());
-            sleep(Duration::from_millis(50)).await;
-            assert_eq!(active_blackholes.load(Ordering::SeqCst), 0);
-        });
+                .prop_map(
+                    |(total, header_len, version, operation, body, use_actual_len)| {
+                        let total = if use_actual_len {
+                            (usize::from(header_len) + body.len()) as u32
+                        } else {
+                            total
+                        };
+                        let mut out = Vec::with_capacity(16 + body.len());
+                        out.extend(total.to_be_bytes());
+                        out.extend(header_len.to_be_bytes());
+                        out.extend(version.to_be_bytes());
+                        out.extend(operation.to_be_bytes());
+                        out.extend(1u32.to_be_bytes());
+                        out.extend(body);
+                        out
+                    },
+                );
+            prop_oneof![
+                prop::collection::vec(any::<u8>(), 0..=512),
+                prop::collection::vec(crafted, 1..=4).prop_map(|parts| parts.concat()),
+            ]
+        }
+
+        fn event_host_strategy() -> impl Strategy<Value = (Option<String>, Option<u16>)> {
+            let host = prop::option::of(prop_oneof![
+                Just("broadcastlv.chat.bilibili.com".to_owned()),
+                Just("tx-bj-live-comet-01.chat.bilibili.com".to_owned()),
+                Just("a.b.chat.bilibili.com".to_owned()),
+                Just("chat.bilibili.com".to_owned()),
+                Just(".chat.bilibili.com".to_owned()),
+                Just("a..b.chat.bilibili.com".to_owned()),
+                Just("127.0.0.1".to_owned()),
+                Just("[::1]".to_owned()),
+                Just("broadcastlv.chat.bilibili.com.evil.example".to_owned()),
+                Just("user@broadcastlv.chat.bilibili.com".to_owned()),
+                "[a-z0-9.-]{0,16}\\.chat\\.bilibili\\.com",
+                ".*",
+            ]);
+            let port = prop::option::of(prop_oneof![Just(0u16), 1u16..=u16::MAX]);
+            (host, port)
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig {
+                cases: 128,
+                failure_persistence: None,
+                ..ProptestConfig::default()
+            })]
+
+            #[test]
+            fn signals_never_panics_on_arbitrary_or_malformed_frames(bytes in frame_strategy()) {
+                let _ = signals(&bytes);
+            }
+
+            #[test]
+            fn event_host_address_enforces_strict_bilibili_wss_boundary(
+                (host, wss_port) in event_host_strategy(),
+            ) {
+                let original_port = wss_port;
+                let address = EventHost { host, wss_port }.address();
+                if original_port == Some(0) || original_port.is_none() {
+                    prop_assert_eq!(address, None);
+                    return Ok(());
+                }
+                if let Some(addr) = address {
+                    prop_assert!(addr.starts_with("wss://"));
+                    prop_assert!(addr.ends_with("/sub"));
+                    let parsed = Url::parse(&addr).unwrap();
+                    prop_assert_eq!(parsed.scheme(), "wss");
+                    prop_assert!(parsed.username().is_empty());
+                    prop_assert!(parsed.password().is_none());
+                    prop_assert!(parsed.port().is_some_and(|p| p != 0));
+                    match parsed.host() {
+                        Some(Host::Domain(domain)) => {
+                            let sub = domain.strip_suffix(".chat.bilibili.com");
+                            prop_assert!(sub.is_some_and(|s| !s.is_empty() && !s.split('.').any(str::is_empty)));
+                        }
+                        _ => prop_assert!(false, "expected domain host"),
+                    }
+                }
+            }
+        }
     }
 }

@@ -118,14 +118,19 @@ fn disabled_button_rejects_activation() -> Result {
         core.commit()
             .is_none_or(|next| !contains(&next, "No items"))
     );
-    Ok(())
-}
-
-#[test]
-fn sheet_row_exposes_summary_selection_and_disabled_state() -> Result {
-    let (_, batch) = mount()?;
-    let (_, props) = find(&batch, "Speed 1.5×")?;
-    assert!(props.accessibility.state.selected && props.accessibility.state.disabled);
+    let (_, row_props) = find(&batch, "Speed 1.5×")?;
+    assert!(row_props.accessibility.state.selected && row_props.accessibility.state.disabled);
+    assert!(contains(&batch, "Private"));
+    let button = find(&batch, "Sign in")?.0;
+    assert_eq!(
+        style_of(&batch, button)?.background_color,
+        rgb(0xff9cb4).to_packed()
+    );
+    core.component_event(button, EventKind::Press, &EventPayload::None);
+    assert!(contains(
+        &core.commit().ok_or("sign-in action failed")?,
+        "No items"
+    ));
     Ok(())
 }
 
@@ -142,23 +147,6 @@ fn tabs_keep_badges_separate_and_move_selection_on_press() -> Result {
     let next = core.commit().ok_or("selection did not change")?;
     assert!(!find(&next, "One")?.1.accessibility.state.selected);
     assert!(find(&next, "Two")?.1.accessibility.state.selected);
-    Ok(())
-}
-
-#[test]
-fn sign_in_notice_invokes_action() -> Result {
-    let (mut core, batch) = mount()?;
-    assert!(contains(&batch, "Private"));
-    let button = find(&batch, "Sign in")?.0;
-    assert!(batch.items.iter().any(|item| matches!(
-        item, MountItem::ViewStyle { id, style }
-        if *id == button && style.background_color == rgb(0xff9cb4).to_packed()
-    )));
-    core.component_event(button, EventKind::Press, &EventPayload::None);
-    assert!(contains(
-        &core.commit().ok_or("sign-in action failed")?,
-        "No items"
-    ));
     Ok(())
 }
 
@@ -409,13 +397,6 @@ fn switches_follow_desktop_contrast_and_custom_theme() {
         assert_eq!(switch_colors(&custom, true), (p.success, p.on_accent));
         assert_eq!(switch_colors(&custom, false), (p.input, p.on_accent));
     }
-}
-
-#[test]
-fn notice_actions_use_primary_for_sign_in_and_outlined_for_empty_or_error() {
-    assert_eq!(Notice::SignIn.action_variant(), ButtonVariant::Primary);
-    assert_eq!(Notice::Empty.action_variant(), ButtonVariant::Outlined);
-    assert_eq!(Notice::Error.action_variant(), ButtonVariant::Outlined);
 }
 
 #[component]

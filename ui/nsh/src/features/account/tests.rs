@@ -27,7 +27,9 @@ pub(super) fn directory(shell: Shell) -> AccountPage {
     page
 }
 
-pub(super) fn start<C: Component>(dir: &std::path::Path) -> Result<nsh_testing::Headless, String>
+pub(super) fn start<C: Component>(
+    dir: &mobile_client::IsolatedProcessGuard,
+) -> Result<nsh_testing::Headless, String>
 where
     C::Props: Default,
 {
@@ -43,13 +45,13 @@ where
         width: px(320.),
         height: px(600.),
     };
-    cfg.support_dir = Some(dir.join("runtime"));
-    cfg.data_dir = Some(dir.join("state"));
+    cfg.support_dir = Some(dir.runtime());
+    cfg.data_dir = Some(dir.state());
     cfg.host.send(
         "giligili.environment",
         json!({
             "tv": false, "smallest_width_dp": 320, "secure_storage": false, "clipboard": true, "qr_scan": true,
-            "files": crate::fixture_storage().join("files"), "cache": crate::fixture_storage().join("cache")
+            "offline_replay":true, "files": dir.files(), "cache": dir.cache()
         }),
     )?;
     cfg.host
@@ -90,8 +92,8 @@ fn PhoneDirectory() -> impl IntoElement {
 
 #[test]
 fn phone_directory_binds_avatars_by_uid_and_keeps_scope_after_dismissal() -> Result<(), String> {
-    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let mut ui = start::<PhoneDirectory>(dir.path())?;
+    let dir = crate::fixture_root();
+    let mut ui = start::<PhoneDirectory>(&dir)?;
     ui.wait_for("id:account-select-1")?;
     let has_image = |ui: &nsh_testing::Headless, mid: u64| {
         let id = ui.screen().id(&format!("id:account-avatar-{mid}")).unwrap();

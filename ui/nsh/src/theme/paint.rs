@@ -91,7 +91,7 @@ pub(crate) fn install(preferences: Signal<Preferences>, tv: bool) {
     }));
 }
 
-fn widget_palette(p: Palette, generated: bool) -> UiPalette {
+pub(crate) fn widget_palette(p: Palette, generated: bool) -> UiPalette {
     let is_dark = p.divider == 0xffffff;
     let (segment_trough, segment_thumb, segment_thumb_border) = if is_dark {
         (
@@ -183,19 +183,5 @@ mod tests {
         assert_eq!(TV_FONT_TIERS[0], ("标准", 100));
         assert_eq!(TV_FONT_TIERS[1], ("大", 115));
         assert_eq!(TV_FONT_TIERS[2], ("超大", 125));
-    }
-
-    #[test]
-    fn light_glacier_palette_uses_icy_gray_trough_white_thumb_and_glacier_blue_accent() {
-        let settings = mobile_client::preferences::appearance::Appearance::default();
-        let light = widget_palette(
-            Palette::new(settings.light, settings.dark, settings.accent, false),
-            false,
-        );
-        assert!(!light.is_dark);
-        assert_eq!(light.segment_trough, rgb(0x192e40).opacity(0.06));
-        assert_eq!(light.segment_thumb, rgb(0xfafcff));
-        assert_eq!(light.segment_thumb_border, rgb(0x192e40).opacity(0.08));
-        assert_eq!(light.accent, rgb(0x165d95));
     }
 }

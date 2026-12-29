@@ -1620,7 +1620,7 @@ mod tests {
     #[test]
     fn follows_changed_purges_cached_following_tabs_and_reloads_active_route() -> Result<(), String>
     {
-        let private = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let private = crate::fixture_root();
         let root = windowed_root::<FollowsInvalidationFixture>()
             .app_id("io.github.giligili.follows")
             .capabilities_json(
@@ -1632,8 +1632,8 @@ mod tests {
             width: px(360.),
             height: px(740.),
         };
-        cfg.support_dir = Some(private.path().join("runtime"));
-        cfg.data_dir = Some(private.path().join("state"));
+        cfg.support_dir = Some(private.runtime());
+        cfg.data_dir = Some(private.state());
         cfg.host
             .send(
                 "giligili.environment",
@@ -1641,8 +1641,9 @@ mod tests {
                     "tv": false,
                     "smallest_width_dp": 360,
                     "secure_storage": true,
-                    "files": crate::fixture_storage().join("files"),
-                    "cache": crate::fixture_storage().join("cache")
+                    "offline_replay": true,
+                    "files": private.files(),
+                    "cache": private.cache()
                 }),
             )
             .map_err(|e| e.to_string())?;
@@ -1753,7 +1754,7 @@ mod tests {
         use nsh_testing::{Headless, windowed_root};
         use serde_json::json;
 
-        let private = tempfile::tempdir().unwrap();
+        let private = crate::fixture_root();
         let root = windowed_root::<TvSubSheetFixture>()
             .app_id("io.github.giligili.tv.subsheet")
             .capabilities_json(
@@ -1765,8 +1766,8 @@ mod tests {
             width: px(960.),
             height: px(540.),
         };
-        cfg.support_dir = Some(private.path().join("runtime"));
-        cfg.data_dir = Some(private.path().join("state"));
+        cfg.support_dir = Some(private.runtime());
+        cfg.data_dir = Some(private.state());
         cfg.host
             .send(
                 "giligili.environment",
@@ -1774,8 +1775,9 @@ mod tests {
                     "tv": true,
                     "smallest_width_dp": 540,
                     "secure_storage": true,
-                    "files": crate::fixture_storage().join("files"),
-                    "cache": crate::fixture_storage().join("cache")
+                    "offline_replay": true,
+                    "files": private.files(),
+                    "cache": private.cache()
                 }),
             )
             .unwrap();
@@ -1845,10 +1847,7 @@ mod tests {
         assert!(local == Browse::History("电影".into()));
         assert_eq!(history_heading(&local), "观看记录  ·  电影");
         assert!(HistorySource::Cloud.route(&local) == with_keyword(section(3), "电影"));
-    }
 
-    #[test]
-    fn library_heading_matches_scope_and_secure_storage() {
         assert_eq!(heading(&Browse::History(String::new()), true), "媒体库");
         assert_eq!(
             heading(&Browse::History("rust".into()), true),
@@ -2003,8 +2002,11 @@ mod tests {
         })
     }
 
-    fn library_ui(width: u16, tv: bool) -> Result<(tempfile::TempDir, Headless), String> {
-        let private = tempfile::tempdir().unwrap();
+    fn library_ui(
+        width: u16,
+        tv: bool,
+    ) -> Result<(mobile_client::IsolatedProcessGuard, Headless), String> {
+        let private = crate::fixture_root();
         let root = windowed_root::<LibraryParityPage>()
             .app_id("io.github.giligili.library.parity")
             .capabilities_json(
@@ -2016,14 +2018,14 @@ mod tests {
             width: px(f32::from(width)),
             height: px(780.),
         };
-        cfg.support_dir = Some(private.path().join("runtime"));
-        cfg.data_dir = Some(private.path().join("state"));
+        cfg.support_dir = Some(private.runtime());
+        cfg.data_dir = Some(private.state());
         cfg.host
             .send(
                 "giligili.environment",
-                json!({"tv":tv,"smallest_width_dp":width,"secure_storage":true,
-                    "files":crate::fixture_storage().join("files"),
-                    "cache":crate::fixture_storage().join("cache")}),
+                json!({"tv":tv,"smallest_width_dp":width,"secure_storage":true,"offline_replay":true,
+                    "files":private.files(),
+                    "cache":private.cache()}),
             )
             .unwrap();
         cfg.host

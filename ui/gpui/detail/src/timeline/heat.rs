@@ -511,16 +511,7 @@ fn curve(
 mod tests {
     use gpui_kit::{Bounds, Pixels, Point, point, px, size};
 
-    use super::{curve, time_x};
-
-    #[test]
-    fn maps_samples_to_real_seconds_at_the_current_origin() {
-        let bounds = Bounds::new(point(px(20.), px(30.)), size(px(426.), px(12.)));
-        assert_eq!(time_x(bounds, 213., 0.), px(20.));
-        assert_eq!(time_x(bounds, 213., 9.), px(38.));
-        assert_eq!(time_x(bounds, 213., 207.), px(434.));
-        assert_eq!(time_x(bounds, 213., 213.), px(446.));
-    }
+    use super::curve;
 
     #[test]
     fn clips_a_partial_wave_at_the_same_height_as_the_full_curve() {

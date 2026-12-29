@@ -134,9 +134,41 @@ fn gallery(ids: std::ops::RangeInclusive<u64>) -> mobile_client::live::Page {
     }
 }
 
+#[derive(Clone, Default)]
+struct ReleaseGate(std::sync::Arc<std::sync::Mutex<(bool, Option<std::task::Waker>)>>);
+
+impl ReleaseGate {
+    fn release(&self) {
+        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        state.0 = true;
+        if let Some(waker) = state.1.take() {
+            waker.wake();
+        }
+    }
+}
+
+impl std::future::Future for ReleaseGate {
+    type Output = ();
+
+    fn poll(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<()> {
+        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if state.0 {
+            std::task::Poll::Ready(())
+        } else {
+            state.1 = Some(cx.waker().clone());
+            std::task::Poll::Pending
+        }
+    }
+}
+
 #[component]
 fn LiveHarness() -> impl IntoElement {
     crate::with_shell(|shell| {
+        let stale_gate = stored(None::<ReleaseGate>);
+        let stale_released = signal(false);
         let mut b = browser(shell);
         b.live_preview.resolve = |_, room, _, _| {
             let transport = mobile_client::live::Transport::Hls;
@@ -250,6 +282,9 @@ fn LiveHarness() -> impl IntoElement {
                 });
             }
             Some("stale_switch") => {
+                let gate = ReleaseGate::default();
+                stale_gate.replace(Some(gate.clone()));
+                stale_released.set(false);
                 b.route.set(Browse::Live(
                     LiveSection::Area {
                         parent: NonZeroU32::MIN,
@@ -258,7 +293,7 @@ fn LiveHarness() -> impl IntoElement {
                     "网游".into(),
                 ));
                 b.request.start(async move {
-                    timer(std::time::Duration::from_millis(60)).await;
+                    gate.await;
                     b.display(live_page(901..=903, None).into(), Load::Open);
                 });
                 b.go(Browse::Live(LiveSection::Hot, "热门".into()));
@@ -283,9 +318,22 @@ fn LiveHarness() -> impl IntoElement {
             }
             _ => {}
         });
+        on_host_event("test.live_release_stale", move |_| {
+            if let Some(gate) = stale_gate.with(|g| g.clone()) {
+                gate.release();
+            }
+            spawn(async move {
+                stale_released.set(true);
+            });
+        });
         view()
             .size_full()
             .bg(tokens::BG)
+            .child(dynamic(move || {
+                stale_released
+                    .get()
+                    .then(|| view().size(px(1.)).test_id("stale-released"))
+            }))
             .child(match shell.family {
                 UiFamily::Phone => b.phone_workspace(),
                 UiFamily::LargeScreen => b.large_workspace(),
@@ -335,7 +383,7 @@ fn start_harness(
     width: f32,
     height: f32,
     sw: u16,
-) -> Result<(tempfile::TempDir, Headless), String> {
+) -> Result<(mobile_client::IsolatedProcessGuard, Headless), String> {
     start_observed(tv, width, height, sw, |_, _| {})
 }
 
@@ -345,13 +393,12 @@ fn start_observed(
     height: f32,
     sw: u16,
     observe: impl FnMut(&str, &nsh_core::MountBatch) + Send + 'static,
-) -> Result<(tempfile::TempDir, Headless), String> {
-    let private = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let dir = private.path();
+) -> Result<(mobile_client::IsolatedProcessGuard, Headless), String> {
+    let private = crate::fixture_root();
     let root = windowed_root::<LiveHarness>()
         .app_id("io.github.giligili.live.test")
         .capabilities_json(
-            r#"{"host":["giligili.environment","giligili.getEnvironment","giligili.key","giligili.keyUp","giligili.codecs","test.live"],"network":{"hosts":["i0.hdslb.com"]}}"#,
+            r#"{"host":["giligili.environment","giligili.getEnvironment","giligili.key","giligili.keyUp","giligili.codecs","test.live","test.live_release_stale"],"network":{"hosts":["i0.hdslb.com"]}}"#,
         );
     let mut cfg = EngineConfig::new(root);
     cfg.environment.os = Os::Android;
@@ -359,14 +406,15 @@ fn start_observed(
         width: px(width),
         height: px(height),
     };
-    cfg.support_dir = Some(dir.join("runtime"));
-    cfg.data_dir = Some(dir.join("state"));
+    cfg.support_dir = Some(private.runtime());
+    cfg.data_dir = Some(private.state());
     let launch = json!({
         "tv": tv,
         "smallest_width_dp": sw,
         "secure_storage": true,
-        "files": crate::fixture_storage().join("files"),
-        "cache": crate::fixture_storage().join("cache")
+        "offline_replay": true,
+        "files": private.files(),
+        "cache": private.cache()
     });
     cfg.host
         .send("giligili.environment", launch)
@@ -584,8 +632,10 @@ fn phone_live_grid_covers_pagination_rotation_room_return_errors_and_cancellatio
     ui.wait_for("text:加载下一页失败 · 重试")?;
 
     ui.send_host_event("test.live", json!("stale_switch"))?;
-    std::thread::sleep(std::time::Duration::from_millis(90));
     ui.wait_for("text:关注直播间 301")?;
+    ui.send_host_event("test.live_release_stale", json!(null))?;
+    ui.wait_for("id:stale-released")?;
+    assert!(ui.shows("关注直播间 301"));
     assert!(!ui.shows("关注直播间 901"));
     assert!(
         ui.screen()
@@ -862,12 +912,14 @@ fn phone_index_combines_options_and_restores_year_endpoints_on_reopen() -> Resul
             .accessibility_state("id:index-option-1-0")?
             .selected
     );
-    Ok(())
-}
 
-#[test]
-fn phone_index_film_reopens_without_a_secondary_index_tab() -> Result<(), String> {
-    let (_private, mut ui) = start_harness(false, 320., 660., 320)?;
+    ui.back()?;
+    ui.wait_for("id:chart-back")?;
+    ui.press("id:chart-back")?;
+    ui.set_viewport(Size {
+        width: px(320.),
+        height: px(660.),
+    })?;
     ui.wait_for("id:home-tab-6")?;
     ui.long_press("id:home-tab-6")?;
     ui.wait_for("id:index-apply")?;

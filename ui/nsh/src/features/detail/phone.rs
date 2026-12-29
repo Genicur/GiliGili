@@ -1668,13 +1668,13 @@ mod tests {
         })
     }
 
-    fn start_portrait_phone() -> Result<(tempfile::TempDir, Headless), String> {
+    fn start_portrait_phone() -> Result<(mobile_client::IsolatedProcessGuard, Headless), String> {
         start_phone(Os::Android)
     }
 
-    fn start_phone(os: Os) -> Result<(tempfile::TempDir, Headless), String> {
-        let private = tempfile::tempdir().map_err(|e| e.to_string())?;
-        let dir = private.path();
+    fn start_phone(os: Os) -> Result<(mobile_client::IsolatedProcessGuard, Headless), String> {
+        let private = crate::fixture_root();
+
         let root = windowed_root::<PortraitStageFixture>().capabilities_json(
             r#"{"clipboard":true,"picker":true,"host":["giligili.environment","giligili.getEnvironment","giligili.key","giligili.keyUp","giligili.shortcut","giligili.codecs","giligili.fullscreen","giligili.rotate","giligili.canRotate","giligili.pipMode","giligili.multiWindow","giligili.secure","test.active"]}"#,
         );
@@ -1686,8 +1686,8 @@ mod tests {
             width: px(390.),
             height: px(750.),
         };
-        cfg.support_dir = Some(dir.join("runtime"));
-        cfg.data_dir = Some(dir.join("state"));
+        cfg.support_dir = Some(private.runtime());
+        cfg.data_dir = Some(private.state());
         cfg.host
             .send(
                 "giligili.environment",
@@ -1700,8 +1700,8 @@ mod tests {
                     "pip": false,
                     "secure_storage": true,
                     "clipboard": true,
-                    "files": crate::fixture_storage().join("files"),
-                    "cache": crate::fixture_storage().join("cache")
+                    "offline_replay":true, "files": private.files(),
+                    "cache": private.cache()
                 }),
             )
             .map_err(|e| e.to_string())?;

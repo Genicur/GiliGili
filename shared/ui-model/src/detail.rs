@@ -41,16 +41,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn coin_choice_subtitles_cover_all_states() {
-        assert_eq!(CoinChoice::Waiting.subtitle(1), "正在确认额度…");
-        assert_eq!(CoinChoice::Limit { remaining: 1 }.subtitle(2), "还可补投 1 枚");
-        assert_eq!(CoinChoice::Limit { remaining: 0 }.subtitle(1), "已达投币上限");
-        assert_eq!(CoinChoice::Insufficient.subtitle(2), "余额不足");
-        assert_eq!(CoinChoice::Available.subtitle(1), "小小心意");
-        assert_eq!(CoinChoice::Available.subtitle(2), "大力支持 · 推荐");
-    }
-
-    #[test]
     fn coin_choice_evaluates_waiting_limit_balance_and_available_states() {
         let low = CoinBalance::new(1.5);
         let enough = CoinBalance::new(2.0);

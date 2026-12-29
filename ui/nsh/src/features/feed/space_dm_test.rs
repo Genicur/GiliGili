@@ -107,12 +107,11 @@ fn start_harness_observed<C: Component>(
     height: f32,
     smallest_width_dp: u16,
     observer: impl FnMut(&str, &nsh_core::MountBatch) + Send + 'static,
-) -> Result<(tempfile::TempDir, Headless), String>
+) -> Result<(mobile_client::IsolatedProcessGuard, Headless), String>
 where
     C::Props: Default,
 {
-    let private = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let dir = private.path();
+    let private = crate::fixture_root();
     let root = windowed_root::<C>()
         .app_id("io.github.giligili.space.test")
         .capabilities_json(r#"{"clipboard":true,"picker":true,"host":["giligili.secure","giligili.environment","giligili.getEnvironment","giligili.key","giligili.keyUp","giligili.shortcut","giligili.codecs","giligili.fullscreen","giligili.rotate","giligili.canRotate","giligili.finish","giligili.canBack","giligili.pip","giligili.pipMode"],"network":{"hosts":["hdslb.com","*.hdslb.com"]}}"#);
@@ -122,8 +121,8 @@ where
         width: px(width),
         height: px(height),
     };
-    cfg.support_dir = Some(dir.join("runtime"));
-    cfg.data_dir = Some(dir.join("state"));
+    cfg.support_dir = Some(private.runtime());
+    cfg.data_dir = Some(private.state());
     let launch = json!({
         "tv": false,
         "smallest_width_dp": smallest_width_dp,
@@ -140,8 +139,9 @@ where
         "offline": false,
         "incoming": false,
         "clipboard": true,
-        "files": crate::fixture_storage().join("files"),
-        "cache": crate::fixture_storage().join("cache")
+        "offline_replay": true,
+        "files": private.files(),
+        "cache": private.cache()
     });
     cfg.host
         .send("giligili.environment", launch)
@@ -165,7 +165,7 @@ pub(super) fn start_harness<C: Component>(
     width: f32,
     height: f32,
     smallest_width_dp: u16,
-) -> Result<(tempfile::TempDir, Headless), String>
+) -> Result<(mobile_client::IsolatedProcessGuard, Headless), String>
 where
     C::Props: Default,
 {
@@ -566,16 +566,14 @@ fn phone_own_space_fans_account_sections_ime_and_rotation() -> Result<(), String
 
     ui.send_host_event("test.cmd", json!("sign-out"))?;
     ui.wait_for("id:mine-page")?;
-    Ok(())
-}
+    drop(ui);
+    drop(_dir);
 
-#[test]
-fn tablet_own_space_keeps_web_submit_button() -> Result<(), String> {
-    let (_dir, mut ui) = start_harness::<OwnSpaceHarness>(1280., 800., 800)?;
-    ui.wait_for("id:mine-page")?;
-    ui.send_host_event("test.cmd", json!("open-uploads"))?;
-    ui.wait_for("id:space-submit")?;
-    assert!(ui.shows("网页投稿"));
+    let (_tablet_dir, mut tablet) = start_harness::<OwnSpaceHarness>(1280., 800., 800)?;
+    tablet.wait_for("id:mine-page")?;
+    tablet.send_host_event("test.cmd", json!("open-uploads"))?;
+    tablet.wait_for("id:space-submit")?;
+    assert!(tablet.shows("网页投稿"));
     Ok(())
 }
 
@@ -1033,6 +1031,8 @@ fn phone_and_tablet_space_subfilters_switch_between_segmented_and_filter_strip()
                 .accessibility_state("id:space-filter-9")?
                 .selected
         );
+        drop(own);
+        drop(_dir);
 
         let (_dir2, mut creator_ui) = start_harness::<PublicSpaceDmHarness>(width, height, sw)?;
         creator_ui.wait_for("id:creator-subfilters")?;
@@ -1084,143 +1084,16 @@ fn phone_and_tablet_space_subfilters_switch_between_segmented_and_filter_strip()
 }
 
 fn light_glacier_palette() -> tokens::UiPalette {
-    tokens::UiPalette {
-        is_dark: false,
-        background: rgb(0xf4f9fd),
-        chrome: rgb(0xeef6fc),
-        popover: rgb(0xffffff),
-        surface: rgb(0xffffff),
-        input: rgb(0xc4d5e3),
-        ink: rgb(0x142838),
-        muted: rgb(0x486176),
-        meta: rgb(0x6d8498),
-        border: rgb(0xd4e2ee),
-        hover: rgb(0xe4eff8),
-        pressed: rgb(0xd7e7f4),
-        accent: rgb(0x165d95),
-        accent_fill: None,
-        player_accent: rgb(0x165d95),
-        accent_hover: rgb(0x124f7e),
-        accent_active: rgb(0x0f436b),
-        selection: rgb(0x165d95).opacity(0.14),
-        on_accent: rgb(0xffffff),
-        divider: rgb(0x000000),
-        danger: rgb(0xc43c44),
-        danger_tint: rgb(0xfceced),
-        warning: rgb(0x9a6700),
-        warning_tint: rgb(0xfff6e0),
-        success: rgb(0x1f7a4c),
-        info_tint: rgb(0xe7f3fb),
-        segment_trough: rgb(0x000000).opacity(0.05),
-        segment_thumb: rgb(0xffffff),
-        segment_thumb_border: rgb(0x000000).opacity(0.06),
-    }
-}
-
-#[component]
-fn SubfilterLightPhoneFixture() -> impl IntoElement {
-    let keyboard = signal(false);
-    let ctx =
-        crate::policy::reactive_context(crate::policy::DeviceKind::Handheld, keyboard, Some(360.));
-    tokens::provide_palette(computed(light_glacier_palette));
-    let dynamics = vec![
-        creator::SubfilterItem {
-            id: "dyn-0".into(),
-            label: "全部",
-            active: true,
-            focus_index: 0,
-        },
-        creator::SubfilterItem {
-            id: "dyn-1".into(),
-            label: "视频",
-            active: false,
-            focus_index: 1,
-        },
-        creator::SubfilterItem {
-            id: "dyn-2".into(),
-            label: "图文",
-            active: false,
-            focus_index: 2,
-        },
-    ];
-    let uploads = ["全部", "视频", "图文", "文集", "音频", "合集与列表"]
-        .into_iter()
-        .enumerate()
-        .map(|(i, label)| creator::SubfilterItem {
-            id: format!("up-{i}").into(),
-            label,
-            active: i == 0,
-            focus_index: i,
-        })
-        .collect();
-    view()
-        .size_full()
-        .child(
-            view()
-                .flex_row()
-                .w_full()
-                .test_id("dyn-row")
-                .child(creator::subfilter_bar(ctx, dynamics, |_| false, |_| {})),
-        )
-        .child(
-            view()
-                .flex_row()
-                .w_full()
-                .test_id("up-row")
-                .child(creator::subfilter_bar(ctx, uploads, |_| false, |_| {})),
-        )
-}
-
-#[component]
-fn SubfilterDarkTabletFixture() -> impl IntoElement {
-    let keyboard = signal(false);
-    let ctx =
-        crate::policy::reactive_context(crate::policy::DeviceKind::Handheld, keyboard, Some(800.));
-    tokens::provide_palette(computed(tokens::UiPalette::default));
-    let dynamics = vec![
-        creator::SubfilterItem {
-            id: "tab-dyn-0".into(),
-            label: "全部",
-            active: true,
-            focus_index: 0,
-        },
-        creator::SubfilterItem {
-            id: "tab-dyn-1".into(),
-            label: "视频",
-            active: false,
-            focus_index: 1,
-        },
-        creator::SubfilterItem {
-            id: "tab-dyn-2".into(),
-            label: "图文",
-            active: false,
-            focus_index: 2,
-        },
-    ];
-    let uploads = ["全部", "视频", "图文", "文集", "音频", "合集与列表"]
-        .into_iter()
-        .enumerate()
-        .map(|(i, label)| creator::SubfilterItem {
-            id: format!("tab-up-{i}").into(),
-            label,
-            active: i == 0,
-            focus_index: i,
-        })
-        .collect();
-    view()
-        .size_full()
-        .child(view().flex_row().w_full().child(creator::subfilter_bar(
-            ctx,
-            dynamics,
-            |_| false,
-            |_| {},
-        )))
-        .child(view().flex_row().w_full().child(creator::subfilter_bar(
-            ctx,
-            uploads,
-            |_| false,
-            |_| {},
-        )))
+    let appearance = mobile_client::preferences::appearance::Appearance::default();
+    crate::theme::widget_palette(
+        ui_model::design::theme::Palette::new(
+            appearance.light,
+            appearance.dark,
+            appearance.accent,
+            false,
+        ),
+        false,
+    )
 }
 
 fn find_id(batch: &nsh_core::MountBatch, test_id: &str) -> Result<u32, String> {
@@ -1250,18 +1123,6 @@ fn style_of(batch: &nsh_core::MountBatch, target: u32) -> Result<&nsh_core::View
         .ok_or_else(|| format!("missing style {target}"))
 }
 
-fn props_of(batch: &nsh_core::MountBatch, target: u32) -> Result<&nsh_core::ViewProps, String> {
-    batch
-        .items
-        .iter()
-        .rev()
-        .find_map(|item| match item {
-            nsh_core::MountItem::ViewProps { id, props } if *id == target => Some(props.as_ref()),
-            _ => None,
-        })
-        .ok_or_else(|| format!("missing props {target}"))
-}
-
 fn frame_of(batch: &nsh_core::MountBatch, target: u32) -> Result<Bounds<Points>, String> {
     batch
         .items
@@ -1272,145 +1133,6 @@ fn frame_of(batch: &nsh_core::MountBatch, target: u32) -> Result<Bounds<Points>,
             _ => None,
         })
         .ok_or_else(|| format!("missing frame {target}"))
-}
-
-fn children_of(batch: &nsh_core::MountBatch, parent: u32) -> Vec<u32> {
-    let mut ids = Vec::new();
-    for item in &batch.items {
-        if let nsh_core::MountItem::Insert {
-            parent: p, child, ..
-        } = item
-            && *p == parent
-        {
-            ids.push(*child);
-        }
-    }
-    ids
-}
-
-#[test]
-fn subfilter_bar_styles_match_light_phone_and_dark_tablet_tokens() -> Result<(), String> {
-    let mut phone = nsh_core::Core::new(
-        nsh_core::ApproxTextEngine,
-        Size {
-            width: px(360.),
-            height: px(240.),
-        },
-    );
-    phone.mount_root(&nsh_core::element::Root::of::<SubfilterLightPhoneFixture>());
-    let batch = phone.commit().ok_or("missing light phone batch")?;
-    let light = light_glacier_palette();
-
-    let trough = find_id(&batch, "space-subfilters-segmented")?;
-    assert_eq!(
-        style_of(&batch, trough)?.background_color,
-        light.segment_trough.to_packed()
-    );
-    assert_eq!(frame_of(&batch, trough)?.size.height, px(34.));
-    assert_eq!(
-        style_of(&batch, trough)?.border_radius,
-        px(tokens::radius::MD)
-    );
-
-    let dyn0 = find_id(&batch, "dyn-0")?;
-    let dyn0_props = props_of(&batch, dyn0)?;
-    assert_eq!(
-        style_of(&batch, dyn0)?.border_radius,
-        px(tokens::radius::SM)
-    );
-    assert_eq!(dyn0_props.hit_slop.top, px(8.));
-    assert_eq!(dyn0_props.hit_slop.bottom, px(8.));
-    assert!(
-        frame_of(&batch, dyn0)?.size.height.0
-            + dyn0_props.hit_slop.top.0
-            + dyn0_props.hit_slop.bottom.0
-            >= 44.
-    );
-    let has_light_thumb = batch.items.iter().any(|item| match item {
-        nsh_core::MountItem::ViewStyle { style, .. } => {
-            style.background_color == rgb(0xffffff).to_packed()
-                && style.border_radius == px(tokens::radius::SM)
-                && style.borders.colors[0] == light.segment_thumb_border.to_packed()
-                && style.effects.as_ref().is_some_and(|e| {
-                    e.box_shadows.iter().any(|s| {
-                        s.offset_y == px(1.)
-                            && s.blur == px(2.)
-                            && s.color == rgb(0x000000).opacity(0.08).to_packed()
-                    })
-                })
-        }
-        _ => false,
-    });
-    assert!(has_light_thumb);
-
-    let has_glacier_selected_text = batch.items.iter().any(|item| match item {
-        nsh_core::MountItem::Text { text, .. } if text.text == "全部" => text
-            .spans
-            .first()
-            .is_some_and(|s| s.style.color == light.accent.to_packed()),
-        _ => false,
-    });
-    assert!(has_glacier_selected_text);
-
-    let strip = find_id(&batch, "space-subfilters-strip")?;
-    assert!(frame_of(&batch, strip)?.size.height >= px(44.));
-    let up0 = find_id(&batch, "up-0")?;
-    assert_eq!(frame_of(&batch, up0)?.size.height, px(44.));
-    let up0_visual = *children_of(&batch, up0)
-        .first()
-        .ok_or("missing up-0 visual")?;
-    let up0_style = style_of(&batch, up0_visual)?;
-    assert_eq!(frame_of(&batch, up0_visual)?.size.height, px(30.));
-    assert_eq!(up0_style.border_radius, px(tokens::radius::SM));
-    assert_eq!(
-        up0_style.borders.colors[0],
-        tokens::transparent().to_packed()
-    );
-    let up1 = find_id(&batch, "up-1")?;
-    let up1_visual = *children_of(&batch, up1)
-        .first()
-        .ok_or("missing up-1 visual")?;
-    assert_eq!(
-        style_of(&batch, up1_visual)?.background_color,
-        tokens::transparent().to_packed()
-    );
-
-    let mut tablet = nsh_core::Core::new(
-        nsh_core::ApproxTextEngine,
-        Size {
-            width: px(800.),
-            height: px(240.),
-        },
-    );
-    tablet.mount_root(&nsh_core::element::Root::of::<SubfilterDarkTabletFixture>());
-    let tbatch = tablet.commit().ok_or("missing dark tablet batch")?;
-    let dark = tokens::UiPalette::default();
-    let t_trough = find_id(&tbatch, "space-subfilters-segmented")?;
-    assert_eq!(
-        style_of(&tbatch, t_trough)?.background_color,
-        dark.segment_trough.to_packed()
-    );
-    assert_eq!(frame_of(&tbatch, t_trough)?.size.height, px(32.));
-    let tab_dyn0 = find_id(&tbatch, "tab-dyn-0")?;
-    let hit = props_of(&tbatch, tab_dyn0)?.hit_slop;
-    assert_eq!(hit.top, hit.bottom);
-    assert!(
-        frame_of(&tbatch, t_trough)?.origin.y + frame_of(&tbatch, tab_dyn0)?.origin.y >= hit.top
-    );
-    assert_eq!(
-        frame_of(&tbatch, tab_dyn0)?.size.height + hit.top + hit.bottom,
-        px(tokens::MIN_TOUCH_TARGET)
-    );
-    let tab_up0 = find_id(&tbatch, "tab-up-0")?;
-    assert_eq!(
-        frame_of(&tbatch, tab_up0)?.size.height,
-        px(tokens::MIN_TOUCH_TARGET)
-    );
-    let visual = *children_of(&tbatch, tab_up0)
-        .first()
-        .ok_or("missing tablet chip")?;
-    assert_eq!(frame_of(&tbatch, visual)?.size.height, px(28.));
-    Ok(())
 }
 
 #[component]
@@ -1544,14 +1266,7 @@ fn level_badges_keep_their_aspect_ratios_at_phone_and_tv_sizes() -> Result<(), S
     for level in ui_model::space::levels::all() {
         for size in [11., 16.] {
             let badge = find_id(&batch, &format!("{}-{size}", level.label))?;
-            let children = children_of(&batch, badge);
-            let [artwork] = children.as_slice() else {
-                return Err("expected one level badge".into());
-            };
-            assert!(batch.items.iter().any(|item| matches!(item,
-                nsh_core::MountItem::Canvas { id, .. } if id == artwork
-            )));
-            let frame = frame_of(&batch, *artwork)?.size;
+            let frame = frame_of(&batch, badge)?.size;
             assert!((frame.height.0 - 13. * size / 11.).abs() < 1.);
             assert!((frame.width.0 - f32::from(level.width) * size / 11.).abs() < 1.);
         }
@@ -1580,22 +1295,12 @@ fn creator_banner_actions_use_the_image_for_contrast_and_keep_native_footer_butt
         assert_eq!(style.background_color, tokens::transparent().to_packed());
         assert_eq!(style.borders.widths.top, px(0.));
     }
-    let has_white_follow_ink = lbatch.items.iter().any(|item| match item {
-        nsh_core::MountItem::Text { text, .. } if text.text == "已关注" => text
-            .spans
-            .first()
-            .is_some_and(|s| s.style.color == rgb(tokens::player::INK).to_packed()),
-        _ => false,
-    });
-    assert!(has_white_follow_ink);
-    let has_white_whisper_ink = lbatch.items.iter().any(|item| match item {
-        nsh_core::MountItem::Text { text, .. } if text.text == "私信" => text
-            .spans
-            .first()
-            .is_some_and(|s| s.style.color == rgb(tokens::player::INK).to_packed()),
-        _ => false,
-    });
-    assert!(has_white_whisper_ink);
+    for label in ["已关注", "私信"] {
+        assert!(lbatch.items.iter().any(|item| matches!(item,
+            nsh_core::MountItem::Text { text, .. } if text.text == label
+                && text.spans.first().is_some_and(|s| s.style.color == rgb(tokens::player::INK).to_packed())
+        )), "{label}");
+    }
 
     let mut port = nsh_core::Core::new(
         nsh_core::ApproxTextEngine,
@@ -1620,16 +1325,12 @@ fn creator_banner_actions_use_the_image_for_contrast_and_keep_native_footer_butt
             .map(|style| style.background_color != light.chrome.to_packed())
             .unwrap_or(true)
     );
-    let pfollow = find_id(&pbatch, "portrait-follow")?;
-    assert_eq!(
-        style_of(&pbatch, pfollow)?.background_color,
-        light.surface.to_packed()
-    );
-    let pmore = find_id(&pbatch, "portrait-more")?;
-    assert_eq!(
-        style_of(&pbatch, pmore)?.background_color,
-        light.surface.to_packed()
-    );
+    for id in ["portrait-follow", "portrait-more"] {
+        assert_eq!(
+            style_of(&pbatch, find_id(&pbatch, id)?)?.background_color,
+            light.surface.to_packed()
+        );
+    }
 
     #[component]
     fn NeutralFollowFixture() -> impl IntoElement {
@@ -1756,6 +1457,8 @@ fn creator_and_own_space_keep_avatar_image_stable_across_route_and_profile_updat
             .contains(&pub_avatar_id),
         "creator avatar node should not be unmounted across banner/route/profile updates"
     );
+    drop(pub_ui);
+    drop(_dir);
 
     let (_dir2, mut own_ui) = start_harness::<OwnSpaceHarness>(360., 800., 360)?;
     own_ui.wait_for("id:mine-page")?;

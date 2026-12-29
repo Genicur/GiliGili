@@ -1468,10 +1468,7 @@ mod tests {
         );
         detail.requested.part = NonZeroU32::new(u32::MAX);
         assert!(detail.start().is_err());
-    }
 
-    #[test]
-    fn explicit_time_and_interactive_videos_do_not_select_a_saved_different_part() {
         let mut detail = fixture_detail();
         detail.resume = Some(ResumePoint {
             part: NonZeroU32::new(2).unwrap(),
@@ -1617,6 +1614,35 @@ mod tests {
     }
 
     #[test]
+    fn only_live_history_entries_can_open_an_active_room() {
+        let room = NonZeroU64::new(42).unwrap();
+        let uid = NonZeroU64::new(77).unwrap();
+        for (is_live, badge, active) in [
+            (Some(true), Some(Card::LIVE_BADGE), Some(room)),
+            (Some(false), Some("已下播"), None),
+            (None, None, None),
+        ] {
+            let card = Card::from_list_item(app_core::list::ListItem {
+                key: None,
+                title: "直播回访".into(),
+                subtitle: "主播".into(),
+                owner_id: Some(uid),
+                cover: None,
+                target: LinkTarget::parse("https://live.bilibili.com/42"),
+                progress: None,
+                duration: None,
+                viewed_at: None,
+                is_live,
+                queueable: false,
+            })
+            .unwrap();
+            assert_eq!(card.owner_id, Some(uid));
+            assert_eq!(card.badge.as_deref(), badge);
+            assert_eq!(card.active_live_room(), active);
+        }
+    }
+
+    #[test]
     fn live_grid_card_omits_area_from_owner() -> Result<(), &'static str> {
         let room = NonZeroU64::new(42).ok_or("room")?;
         let uid = NonZeroU64::new(77).ok_or("uid")?;
@@ -1647,27 +1673,6 @@ mod tests {
         });
         assert_eq!(nameless.owner, "");
         assert_eq!(nameless.owner_id, None);
-        Ok(())
-    }
-
-    #[test]
-    fn list_item_card_preserves_owner_id() -> Result<(), &'static str> {
-        let uid = NonZeroU64::new(9527).ok_or("uid")?;
-        let card = Card::from_list_item(app_core::list::ListItem {
-            key: None,
-            title: "本地历史".into(),
-            subtitle: "作者".into(),
-            owner_id: Some(uid),
-            cover: None,
-            target: LinkTarget::parse("av1"),
-            progress: None,
-            duration: Some(Duration::from_secs(60)),
-            viewed_at: None,
-            is_live: None,
-            queueable: true,
-        })
-        .ok_or("card")?;
-        assert_eq!(card.owner_id, Some(uid));
         Ok(())
     }
 }
