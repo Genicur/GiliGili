@@ -625,11 +625,6 @@ final class MpvPlayer extends SimpleBasePlayer implements SurfaceHolder.Callback
     String audioDecoder() { return snapshot.isNull("audioCodec") ? "" : snapshot.optString("audioCodec"); }
     long dropped() { return dropped; }
     double sourceFps() { return snapshot.isNull("sourceFps") ? 0 : snapshot.optDouble("sourceFps", 0); }
-    String dynamicRange() { return snapshot.isNull("range") ? "" : snapshot.optString("range"); }
-    boolean isHdr() {
-        String range = snapshot.isNull("range") ? "" : snapshot.optString("range");
-        return "pq".equals(range) || "hlg".equals(range) || "dv".equals(range);
-    }
 
     static long packSize(int width, int height) {
         return (((long) Math.max(0, width)) << 32) | (Math.max(0, height) & 0xffffffffL);

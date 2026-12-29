@@ -35,7 +35,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
-import androidx.media3.common.ColorInfo;
 import androidx.media3.common.Format;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
@@ -705,7 +704,6 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
             if (hostVisibility != HostVisibility.BACKGROUND_LISTENING) {
                 hostVisibility = HostVisibility.BACKGROUND_LISTENING;
                 releaseLight();
-                output.restoreColorMode();
                 updateSystem(false);
                 emit();
                 schedule();
@@ -758,7 +756,6 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
             case ACTIVE -> {
                 refreshLight();
                 updateDisplayMatch();
-                updateHdrColorMode();
                 updateSystem(false);
                 emit();
                 if (!retained) schedule();
@@ -909,18 +906,13 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
             return;
         }
         double fps = 0;
-        String range = "";
         if (current instanceof MpvPlayer mpv) {
             fps = mpv.sourceFps();
-            range = mpv.dynamicRange();
         } else if (current instanceof ExoPlayer exo) {
             Format format = exo.getVideoFormat();
-            if (format != null) {
-                fps = format.frameRate;
-                range = DisplayMatch.rangeForFormat(format);
-            }
+            if (format != null) fps = format.frameRate;
         }
-        displayMatch.apply(activity(), output.directSurface(), fps, range,
+        displayMatch.apply(activity(), output.directSurface(), fps,
                 attached, hostVisibility == HostVisibility.FOREGROUND, true);
     }
 
@@ -968,7 +960,6 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
         PlaybackState.Active active = new PlaybackState.Active(current, token, activeStats);
         playback = active;
         refreshLight();
-        updateHdrColorMode();
         if (current instanceof ExoPlayer exo) exo.addAnalyticsListener(activeStats);
         overlay.attach(source.audioOnly() ? null : current);
         overlay.setActive(!source.audioOnly());
@@ -981,7 +972,6 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
                     session.audioDecoder = mpv.audioDecoder();
                 }
                 updateDisplayMatch();
-                updateHdrColorMode();
                 session.desiredPlaying = playRequested(current);
                 if (session.heldRate == 0) session.rate = current.getPlaybackParameters().speed;
                 if (changes.contains(Player.EVENT_TIMELINE_CHANGED)) session.durationEstimated = LocalMedia.estimated(current.getCurrentTimeline());
@@ -1038,7 +1028,6 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
                 cancelFirstFrame(active);
                 if (session.firstFrameMs < 0) session.firstFrameMs = SystemClock.elapsedRealtime() - session.openedAt;
                 updateDisplayMatch();
-                updateHdrColorMode();
                 emit();
             }
             @Override public void onPlayerError(PlaybackException error) {
@@ -1180,21 +1169,6 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
         };
     }
 
-    private static boolean isExoHdr(ExoPlayer exo) {
-        Format video = exo.getVideoFormat();
-        return video != null && ColorInfo.isTransferHdr(video.colorInfo);
-    }
-
-    private void updateHdrColorMode() {
-        Player current = activePlayer();
-        boolean activeHdr = !destroyed() && attached && inForeground(hostVisibility)
-                && media != null && !media.source.audioOnly() && media.source.output().hdr()
-                && (media.source.output().hdrContent()
-                        || (current instanceof MpvPlayer mpv && mpv.isHdr())
-                        || (current instanceof ExoPlayer exo && isExoHdr(exo)));
-        output.updateColorMode(activity(), activeHdr);
-    }
-
     private static boolean supportedUri(Uri uri) {
         return "file".equals(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme());
     }
@@ -1290,7 +1264,6 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
     private void release(boolean pauseLive, boolean destroying) {
         releaseLight();
         displayMatch.restore();
-        output.restoreColorMode();
         if (media != null) media.heldRate = 0;
         handler.removeCallbacks(progress);
         handler.removeCallbacks(releasePaused);
