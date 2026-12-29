@@ -10,11 +10,11 @@ use gpui_kit::{App, Div, Pixels, RenderImage, Size, Task, Window};
 use super::{feed_cover, image_policy::Visibility};
 use super::motion::{HOVER as QUICK_FADE, PAGE as ENTRANCE, ease};
 
-const MAX_WAIT: Duration = Duration::from_millis(32);
-const ROW_DELAY: Duration = Duration::from_millis(12);
-const COLUMN_DELAY: Duration = Duration::from_millis(6);
-const INITIAL_SCALE: f32 = 0.985;
-const INITIAL_TEXT: f32 = 0.45;
+const MAX_WAIT: Duration = Duration::from_millis(ui_core::motion::COVER_REVEAL_MAX_WAIT_MS);
+const ROW_DELAY: Duration = Duration::from_millis(ui_core::motion::COVER_REVEAL_ROW_DELAY_MS);
+const COLUMN_DELAY: Duration = Duration::from_millis(ui_core::motion::COVER_REVEAL_COLUMN_DELAY_MS);
+const INITIAL_SCALE: f32 = ui_core::motion::COVER_REVEAL_INITIAL_SCALE;
+const INITIAL_TEXT: f32 = ui_core::motion::COVER_REVEAL_INITIAL_TEXT;
 
 #[derive(Clone, Copy)]
 pub struct CoverVisual {
