@@ -280,7 +280,7 @@ pub(super) fn toggle_segment(
         )
 }
 
-pub(super) fn multi_select(buttons: impl IntoIterator<Item = Button>, cx: &App) -> Div {
+pub(super) fn multi_select(buttons: impl IntoIterator<Item = impl IntoElement>, cx: &App) -> Div {
     let mut group = div()
         .flex()
         .items_center()

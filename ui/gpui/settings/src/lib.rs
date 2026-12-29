@@ -602,7 +602,7 @@ impl SettingsView {
         let watching = WatchRows::new(visit, query, &matches, row_width).render(self, palette, cx);
         let appearance = if filtering || selected == Section::Appearance {
             let mut rows = self.display_rows(&matches, palette, cx);
-            rows.extend(self.navigation_rows(&matches, filtering, palette, cx));
+            rows.extend(self.navigation_rows(&matches, filtering, row_width, palette, cx));
             rows
         } else {
             Vec::new()
