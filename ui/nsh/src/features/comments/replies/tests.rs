@@ -268,7 +268,7 @@ fn tablet_copies_the_selected_reply_after_rotation_and_keeps_the_thread() -> Res
 
 #[test]
 fn phone_thread_only_opens_full_text_from_the_menu() -> Result<(), String> {
-    let mut ui = start_ui(false, 390.)?;
+    let (_dir, mut ui) = start_ui(false, 390.)?;
     for target in ["text:通栏评论正文\u{fffc}", "text:第一条", "text:甲"] {
         ui.screen().id(target)?;
         assert!(ui.screen().press_target(target)?.is_none(), "{target}");
