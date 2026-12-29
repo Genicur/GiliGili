@@ -16,7 +16,7 @@ fn private_metadata_and_media_keys_reach_the_current_player() -> Result<(), Stri
     ui.press("id:settings-engine")?;
     ui.wait_for("id:engine-settings")?;
     for (id, option) in [
-        ("id:settings-vod-buffer-size", "id:setting-choice-3"),
+        ("id:settings-vod-buffer-size", "id:setting-choice-2"),
         ("id:settings-vod-buffer-duration", "id:setting-choice-7"),
         ("id:settings-live-buffer-size", "id:setting-choice-1"),
     ] {
@@ -34,7 +34,7 @@ fn private_metadata_and_media_keys_reach_the_current_player() -> Result<(), Stri
         .props;
     let source = props.get("source").ok_or("source")?;
     assert_eq!(source["volumeGainDb"], 0.);
-    assert_eq!(source["buffer"], json!({"mib":64,"seconds":30}));
+    assert_eq!(source["buffer"], json!({"mib":32,"seconds":30}));
     assert_eq!(source["title"], "GiliGili");
     assert_eq!(source["systemMedia"], true);
     assert_eq!(source["pauseOnDisconnect"], false);

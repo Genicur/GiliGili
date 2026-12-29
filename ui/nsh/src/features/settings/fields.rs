@@ -3,6 +3,7 @@ use crate::kit::controls::ButtonVariant;
 use crate::sidebar::Sidebar;
 use app_core::dynamics::AttachmentKind;
 use app_core::feed::preferences::FilterField;
+use media_core::playback::Buffer;
 use mobile_client::preferences::appearance::{
     AccentChoice, AppearanceMode, DarkTheme, FONT_SCALES, LightTheme,
 };
@@ -386,7 +387,18 @@ impl Setting {
             Self::LiveDuration => {
                 "直播卡顿时可适当增加，缓冲越长直播延迟可能越大。下次进入直播间生效。"
             }
-            Self::ResetBuffers => "恢复为点播 32 MiB / 16 秒、直播 32 MiB / 5 秒。",
+            Self::ResetBuffers => {
+                static HELP: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+                    format!(
+                        "恢复为点播 {} MiB / {} 秒、直播 {} MiB / {} 秒。",
+                        Buffer::VOD.mib,
+                        Buffer::VOD.seconds,
+                        Buffer::LIVE.mib,
+                        Buffer::LIVE.seconds
+                    )
+                });
+                &HELP
+            }
             Self::Blocked(kind) => kind.description(),
             Self::Visual(item) => item.description(),
             Self::QuickFavorite => {

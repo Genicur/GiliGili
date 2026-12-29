@@ -948,6 +948,26 @@ fn first_picture(player: &dyn Player, updates: &mut Updates) -> (u8, Status) {
 }
 
 #[test]
+fn rewind_cache_respects_the_selected_buffer_and_is_disabled_for_live() {
+    for (buffer, live, expected_mib) in [
+        (Buffer::VOD, false, 32),
+        (Buffer { mib: 16, seconds: 12 }, false, 16),
+        (Buffer::LIVE, true, 0),
+    ] {
+        let mut output = video_options(true).output;
+        output.buffer = buffer;
+        let (mpv, configured) =
+            initialize_mpv(|init| media_mpv::configure(&init, &output, "GiliGili test", true, live, 0.))
+                .unwrap();
+        configured.unwrap();
+        assert_eq!(
+            mpv.get_property::<i64>("options/demuxer-max-back-bytes").unwrap(),
+            expected_mib * 1024 * 1024
+        );
+    }
+}
+
+#[test]
 fn gpu_buffer_options_preserve_defaults_and_apply_explicit_overrides() {
     use media_core::playback::RenderPrecision;
     let ten_bit = if cfg!(target_os = "linux") {

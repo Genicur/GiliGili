@@ -208,7 +208,7 @@ fn play(url: String, check: impl FnOnce(&dyn Player, &mut Updates)) {
 }
 
 #[test]
-fn redirect_keeps_headers_and_five_second_rewind_hits_cache() {
+fn redirect_keeps_headers_and_ten_second_rewind_hits_cache() {
     if std::env::var_os(CHILD).is_none() {
         return isolated(&[]);
     }
@@ -287,7 +287,6 @@ fn https_rejects_untrusted_local_certificate() {
 }
 
 fn check_rewind(scheme: &str, tls: Option<Arc<rustls::ServerConfig>>) {
-    assert_eq!(media_mpv::BACKWARD_CACHE_MIB, 8);
     let log = serve(wave(), tls, |port, log| {
         play(format!("{scheme}://127.0.0.1:{port}/start"), |player, updates| {
             next_matching(updates, |update| {
@@ -299,7 +298,7 @@ fn check_rewind(scheme: &str, tls: Option<Arc<rustls::ServerConfig>>) {
             });
             player.send(Command::SetPaused(true));
             let count = log.lock().unwrap().len();
-            for (revision, position) in [(1, 10.), (2, 5.)] {
+            for (revision, position) in [(1, 13.), (2, 3.)] {
                 player.send(Command::SeekTo { position, revision });
                 next_matching(updates, |update| {
                     update.status.as_ref().is_some_and(|s| {

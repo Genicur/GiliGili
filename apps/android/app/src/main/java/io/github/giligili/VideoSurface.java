@@ -1604,7 +1604,7 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
             int sourceHeight, double sourceFps) {
         static PlaybackOutput parse(Map<?, ?> source, boolean live) {
             Map<?, ?> buffer = source.get("buffer") instanceof Map<?, ?> value ? value : Map.of();
-            int mib = bounded(buffer.get("mib"), 8, 128, 32);
+            int mib = bounded(buffer.get("mib"), 8, 128, live ? 32 : 64);
             int seconds = bounded(buffer.get("seconds"), 3, 90, live ? 5 : 16);
             double gain = !live && source.get("volumeGainDb") instanceof Number db ? db.doubleValue() : 0;
             String hardware = switch (text(source.get("hardwareDecode"), "auto")) {

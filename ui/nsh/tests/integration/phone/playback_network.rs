@@ -81,7 +81,7 @@ fn phone_playback_loudness_buffers_reset_search_and_rotation() -> Result<(), Str
         .ok_or("landscape picker")?;
     assert!(!landscape_picker.hidden && !landscape_picker.clipped);
 
-    ui.press("id:setting-choice-3")?;
+    ui.press("id:setting-choice-2")?;
     ui.wait_for("text:已保存")?;
     ui.wait_for(reset)?;
 
@@ -101,7 +101,7 @@ fn phone_playback_loudness_buffers_reset_search_and_rotation() -> Result<(), Str
     assert_eq!(
         custom.vod_buffer,
         Buffer {
-            mib: 64,
+            mib: 32,
             seconds: 30
         }
     );

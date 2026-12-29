@@ -691,13 +691,17 @@ mod tests {
             }))
             .unwrap()
         };
-        assert_eq!(Buffer::VOD, Buffer { mib: 32, seconds: 16 });
+        assert_eq!(Buffer::VOD, Buffer { mib: 64, seconds: 16 });
         assert_eq!(load(16, 12).vod_buffer, Buffer { mib: 16, seconds: 12 });
         let mut prefs = load(64, 30);
         assert_eq!(prefs.vod_buffer, Buffer::VOD);
         assert_eq!(load(64, 60).vod_buffer, Buffer { mib: 64, seconds: 60 });
         assert_eq!(load(32, 30).vod_buffer, Buffer { mib: 32, seconds: 30 });
-        for buffer in [Buffer::VOD, Buffer { mib: 64, seconds: 30 }] {
+        for buffer in [
+            Buffer::VOD,
+            Buffer { mib: 32, seconds: 16 },
+            Buffer { mib: 64, seconds: 30 },
+        ] {
             prefs.vod_buffer = buffer;
             let saved = serde_json::to_value(&prefs).unwrap();
             assert_eq!(saved.get("vod_buffer").is_some(), buffer != Buffer::VOD);
