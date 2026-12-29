@@ -324,58 +324,37 @@ impl LiveView {
         self.messages.error.as_deref()
     }
 
-    pub(super) fn export_chat(&mut self, chat: SuperChat, window: &Window, cx: &mut Context<Self>) {
+    pub(super) fn export_chat(
+        &mut self,
+        chat: SuperChat,
+        prompt: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.messages.export.is_some() {
             return;
         }
         let name = ui_core::export::super_chat_filename(&chat.author, self.room.get());
-        let directory = ui_kit::ui::export::prompt_directory(ui_kit::ui::export::ExportKind::Card);
-        let prompt = cx.prompt_for_new_path(&directory, Some(&name));
         let title = self.title();
         let url = self.url();
         self.messages.export = Some(cx.spawn_in(window, async move |view, cx| {
-            let result = match prompt.await {
-                Ok(Ok(Some(path))) => Some(
-                    cx.background_executor()
-                        .spawn(async move {
-                            if !path
-                                .extension()
-                                .and_then(|ext| ext.to_str())
-                                .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
-                            {
-                                return Err("文件名需以 .png 结尾。".into());
-                            }
-                            let row = export::ExportRow {
-                                author: chat.author,
-                                message: chat.message,
-                                timestamp: format!("¥{}", chat.price),
-                                depth: 0,
-                                images: Vec::new(),
-                            };
-                            export::save_png(
-                                &path,
-                                &format!("{title} · SuperChat"),
-                                &[row],
-                                Some(&url),
-                            )?;
-                            Ok::<_, String>(path)
-                        })
-                        .await,
-                ),
-                Ok(Ok(None)) => None,
-                _ => Some(Err("无法打开保存对话框。".into())),
-            };
+            let result = export::save_file(export::ExportKind::Png, name, prompt, cx, move |file| {
+                let row = export::ExportRow {
+                    author: chat.author,
+                    message: chat.message,
+                    timestamp: format!("¥{}", chat.price),
+                    depth: 0,
+                    images: Vec::new(),
+                };
+                export::write_card_png(file, &format!("{title} · SuperChat"), &[row], Some(&url))
+            })
+            .await;
             let _ = view.update_in(cx, |view, window, cx| {
                 view.messages.export.take();
                 match result {
-                    Some(Ok(path)) => {
-                        window.push_notification(
-                            format!("SuperChat 已保存到 {}", ui_kit::ui::export::display_path(&path)),
-                            cx,
-                        );
-                    }
-                    Some(Err(error)) => window.push_notification(error, cx),
-                    None => {}
+                    Ok(Some(path)) => export::notify_saved("SuperChat", &path, window, cx),
+                    Err(error) => window.push_notification(error, cx),
+                    Ok(None) => {}
                 }
                 cx.notify();
             });

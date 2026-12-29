@@ -10,14 +10,8 @@ use std::{
 
 use gpui_kit::{
     AnyWindowHandle, App, BackgroundExecutor, Context, Div, Entity, EntityId, ObjectFit, Pixels,
-    RenderImage, Size, Subscription, Task, Window,
-    assets::IconName,
-    base::ElementExt,
-    canvas,
-    component::{WindowExt, notification::Notification},
-    div, img,
-    prelude::*,
-    px, size,
+    RenderImage, Size, Subscription, Task, Window, base::ElementExt, canvas, div, img, prelude::*, px,
+    size,
 };
 use media_core::playback::{DisplayTiming, PictureFit, StartupStage, StartupTrace, VideoCommand};
 use media_output::{BgraImage, Command, Frame, FrameRelease, OutputGate, Player, SharedFrame};
@@ -31,7 +25,7 @@ use ui_core::{
 };
 
 use super::statistics::{PaintRate, ViewRates};
-use crate::ui::{export, page};
+use crate::ui::export;
 
 #[derive(Clone)]
 pub struct RenderedFrame {
@@ -543,20 +537,8 @@ impl ScreenshotCapture {
     }
 }
 
-struct ScreenshotSaved;
-
 pub fn notify_screenshot_saved(path: PathBuf, window: &mut Window, cx: &mut App) {
-    let message = format!("截图已保存到 {}", export::display_path(&path));
-    let directory = path.parent().map(Path::to_path_buf);
-    let mut notice = Notification::success(message).id::<ScreenshotSaved>();
-    if let Some(directory) = directory {
-        notice = notice.action(move |_, _, _| {
-            let directory = directory.clone();
-            page::icon_button("open-screenshot-dir", IconName::FolderOpen, "打开所在文件夹")
-                .on_click(move |_, _, cx| cx.open_with_system(&directory))
-        });
-    }
-    window.push_notification(notice.autohide(true), cx);
+    export::notify_saved("截图", &path, window, cx);
 }
 
 pub fn save_screenshot(
@@ -853,7 +835,10 @@ mod tests {
 
     #[test]
     fn screenshot_notice_with_directory_action_expires() {
-        use gpui_kit::{Empty, component::Root};
+        use gpui_kit::{
+            Empty,
+            component::{Root, WindowExt},
+        };
 
         let mut app = TestAppContext::build(TestDispatcher::new(0), None);
         app.update(gpui_kit::init);

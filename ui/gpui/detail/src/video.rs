@@ -22,7 +22,7 @@ use gpui_kit::{
     FontWeight, IntoElement, RenderOnce, Task, Window,
     component::{
         tooltip::{ManagedTooltipExt, Tooltip},
-        ActiveTheme, Disableable, FocusableExt, Icon, Sizable, WindowExt,
+        ActiveTheme, Disableable, FocusableExt, Icon, Sizable,
         button::{Button, ButtonVariants},
     },
     canvas, div, size,
@@ -1015,7 +1015,7 @@ impl DetailView {
         self.player_hint(ui_kit::ui::feedback::COPIED_LABEL, window, cx);
     }
 
-    fn save_video_cover(&mut self, window: &Window, cx: &mut Context<Self>) {
+    fn save_video_cover(&mut self, prompt: bool, window: &Window, cx: &mut Context<Self>) {
         if self.tools.cover_request.is_some() {
             return;
         }
@@ -1024,51 +1024,27 @@ impl DetailView {
             return;
         };
         let name = ui_core::export::cover_filename(Some(&video.title), video.bvid.as_str(), "png");
-        let directory = ui_kit::ui::export::prompt_directory(ui_kit::ui::export::ExportKind::Cover);
-        let prompt = cx.prompt_for_new_path(&directory, Some(&name));
         let api = self.api.clone();
         self.tools.error = None;
         self.tools.cover_request = Some(cx.spawn_in(window, async move |view, cx| {
-            let result = match prompt.await {
-                Ok(Ok(Some(path))) => Some(
-                    cx.background_executor()
-                        .spawn(async move {
-                            if !path
-                                .extension()
-                                .and_then(|value| value.to_str())
-                                .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
-                            {
-                                return Err("文件名需以 .png 结尾。".into());
-                            }
-                            let bytes = api
-                                .catalog()
-                                .original_cover(&cover)
-                                .map_err(|error| error.to_string())?;
-                            let image =
-                                image::load_from_memory(&bytes).map_err(|error| error.to_string())?;
-                            let directory = path.parent().ok_or("找不到保存目录。")?;
-                            let mut file = tempfile::NamedTempFile::new_in(directory)
-                                .map_err(|error| error.to_string())?;
-                            image
-                                .write_to(file.as_file_mut(), image::ImageFormat::Png)
-                                .map_err(|error| error.to_string())?;
-                            file.persist(&path).map_err(|error| error.to_string())?;
-                            Ok::<_, String>(format!(
-                                "封面已保存到 {}",
-                                ui_kit::ui::export::display_path(&path)
-                            ))
-                        })
-                        .await,
-                ),
-                Ok(Ok(None)) => None,
-                _ => Some(Err("无法打开保存封面对话框。".into())),
-            };
+            let result =
+                ui::export::save_file(ui::export::ExportKind::Png, name, prompt, cx, move |file| {
+                    let bytes = api
+                        .catalog()
+                        .original_cover(&cover)
+                        .map_err(|error| error.to_string())?;
+                    let image = image::load_from_memory(&bytes).map_err(|error| error.to_string())?;
+                    image
+                        .write_to(file, image::ImageFormat::Png)
+                        .map_err(|error| error.to_string())
+                })
+                .await;
             let _ = view.update_in(cx, |view, window, cx| {
                 view.tools.cover_request = None;
                 match result {
-                    Some(Ok(message)) => window.push_notification(message, cx),
-                    Some(Err(error)) => view.tools.error = Some(format!("保存封面失败。{error}")),
-                    None => {}
+                    Ok(Some(path)) => ui::export::notify_saved("封面", &path, window, cx),
+                    Err(error) => view.tools.error = Some(format!("保存封面失败。{error}")),
+                    Ok(None) => {}
                 }
                 cx.notify();
             });

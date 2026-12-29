@@ -624,17 +624,20 @@ impl DetailView {
                 }
                 if video.cover.is_some() {
                     let saving = view.tools.cover_request.is_some();
+                    let owner = owner.clone();
                     menu = menu.item(
-                        item(
-                            if saving {
-                                "正在保存封面…"
-                            } else {
-                                "保存封面"
-                            },
-                            IconName::ImageDown,
-                            |view, window, cx| view.save_video_cover(window, cx),
-                        )
-                        .disabled(saving),
+                        PopupMenuItem::new(if saving {
+                            "正在保存封面…"
+                        } else {
+                            "保存封面"
+                        })
+                        .icon(IconName::ImageDown)
+                        .disabled(saving)
+                        .on_click(move |event, window, cx| {
+                            let _ = owner.update(cx, |view, cx| {
+                                view.save_video_cover(event.modifiers().shift, window, cx)
+                            });
+                        }),
                     );
                 }
                 menu

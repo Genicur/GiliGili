@@ -1030,8 +1030,8 @@ impl DynamicsView {
                 PopupMenuItem::new("保存为 PNG")
                     .icon(IconName::ImageDown)
                     .disabled(busy)
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        view.export_post(export.as_ref().clone(), window, cx)
+                    .on_click(cx.listener(move |view, event: &gpui_kit::ClickEvent, window, cx| {
+                        view.export_post(export.as_ref().clone(), event.modifiers().shift, window, cx)
                     })),
             );
         if own {
