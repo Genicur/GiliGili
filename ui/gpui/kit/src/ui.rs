@@ -619,6 +619,11 @@ fn display_picture(
     radius: Pixels,
     target: Option<CoverSize>,
 ) -> gpui_kit::AnyElement {
+    enum Picture {
+        Cover(feed_cover::LoadedCover),
+        Image(Arc<RenderImage>, ObjectFit),
+    }
+
     canvas(
         move |bounds, window, cx| {
             let actual = cover_size(bounds.size.width, bounds.size.height, window.scale_factor());
@@ -627,20 +632,22 @@ fn display_picture(
                 .unwrap_or(actual);
             if matches!(fit, ObjectFit::Cover) {
                 let visibility = image_policy::Visibility::for_window(bounds, window, cx);
-                return feed_cover::load(url, size, visibility, window, cx).map(|image| (image, fit));
+                return feed_cover::load(url, size, visibility, window, cx).map(Picture::Cover);
             }
             let source = CoverSource { url, variant: CoverVariant::Contained(size) };
             if !ImageCache::visible::<CoverImage>(&source, bounds, window, cx) {
                 return None;
             }
             let image = ImageCache::cover(&source, window, cx)?;
-            Some((image, fit))
+            Some(Picture::Image(image, fit))
         },
-        move |bounds, loaded, window, cx| {
-            if let Some((image, fit)) = loaded {
+        move |bounds, loaded, window, cx| match loaded {
+            Some(Picture::Cover(cover)) => cover.paint(bounds, radius, window, cx),
+            Some(Picture::Image(image, fit)) => {
                 let image_bounds = fit.get_bounds(bounds, image.size(0));
                 ImageCache::paint(bounds, image_bounds, radius, image, window, cx);
             }
+            None => {}
         },
     )
     .size_full()
@@ -674,7 +681,7 @@ fn load_sized_cover(
     size: CoverSize,
     window: &mut Window,
     cx: &mut App,
-) -> Option<Arc<RenderImage>> {
+) -> Option<feed_cover::LoadedCover> {
     feed_cover::load(url.into(), size, image_policy::Visibility::Visible, window, cx)
 }
 
@@ -689,7 +696,7 @@ pub fn load_contained_image(
 }
 
 fn present_cover(
-    image: Option<Arc<RenderImage>>,
+    image: Option<feed_cover::LoadedCover>,
     visual: reveal::CoverVisual,
     radius: Pixels,
     cx: &App,
@@ -712,8 +719,7 @@ fn present_cover(
                     size(bounds.size.width * visual.scale, bounds.size.height * visual.scale),
                 )
             };
-            let image_bounds = ObjectFit::Cover.get_bounds(scaled, image.size(0));
-            ImageCache::paint(scaled, image_bounds, radius, image, window, cx);
+            image.paint(scaled, radius, window, cx);
         },
     )
     .size_full();

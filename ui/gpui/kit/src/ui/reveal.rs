@@ -1,11 +1,10 @@
 use std::{
     ops::Range,
-    sync::Arc,
     time::{Duration, Instant},
 };
 
 use app_core::CoverSize;
-use gpui_kit::{App, Div, Pixels, RenderImage, Size, Task, Window};
+use gpui_kit::{App, Div, Pixels, Size, Task, Window};
 
 use super::{feed_cover, image_policy::Visibility};
 use super::motion::{HOVER as QUICK_FADE, PAGE as ENTRANCE, ease};
@@ -119,7 +118,7 @@ impl CoverStyle {
         }
     }
 
-    fn load(self, url: &str, window: &mut Window, cx: &mut App) -> Option<Arc<RenderImage>> {
+    fn load(self, url: &str, window: &mut Window, cx: &mut App) -> Option<feed_cover::LoadedCover> {
         feed_cover::load(url.into(), self.resolution(window), Visibility::Visible, window, cx)
     }
 
@@ -137,7 +136,7 @@ impl CoverStyle {
 
 struct PreparedCover {
     index: usize,
-    image: Option<Arc<RenderImage>>,
+    image: Option<feed_cover::LoadedCover>,
     visual: CoverVisual,
 }
 
