@@ -116,32 +116,6 @@ impl VideoTile {
                 }
                 let label = read().badge.clone()?;
                 Some(PosterCard::badge(label, geo.get().scale))
-            }))
-            .child(when(ranked, move || {
-                view()
-                    .absolute()
-                    .top(px(6.))
-                    .left(px(6.))
-                    .rounded(px(tokens::radius::XS))
-                    .px(px(7.))
-                    .py(px(3.))
-                    .bg(move || {
-                        if index() < 3 {
-                            tokens::ACCENT_ACTIVE.rgba()
-                        } else {
-                            rgb(tokens::player::COVER_BADGE)
-                                .opacity(tokens::player::COVER_BADGE_ALPHA)
-                        }
-                    })
-                    .child(
-                        text(move || (index() + 1).to_string())
-                            .text_size(
-                                move || px(TypeScale::for_distance(ctx.get().distance).label),
-                            )
-                            .text_color(rgb(tokens::player::INK))
-                            .font_weight(FontWeight::BOLD)
-                            .number_of_lines(1),
-                    )
             }));
         let art = match preview {
             Some(preview) => preview.cover(art),

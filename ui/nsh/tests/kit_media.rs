@@ -153,6 +153,7 @@ fn media_targets_react_independently_at_tablet_and_split_widths() -> Result<(), 
         .accessibility(Some("id:video-card-0"))?
         .ok_or("missing tile")?;
     assert!(card.selected && card.name.contains("第 1 名") && card.name.contains("333 次播放"));
+    assert!(!ui.shows("1"));
     assert!(ui.shows("333") && ui.shows("573") && ui.shows("· 昨天"));
     ui.press("id:video-card-0")?;
     assert!(ui.shows("加载中"));
