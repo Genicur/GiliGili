@@ -5,6 +5,24 @@ use crate::{
 };
 use nsh_core::prelude::*;
 
+pub fn toast(ctx: Memo<impl ControlContext>, message: impl IntoReactive<SharedString>) -> View {
+    view()
+        .pointer_events(PointerEvents::None)
+        .max_w(relative(0.9))
+        .px(px(tokens::space::MD))
+        .py(px(tokens::space::SM))
+        .rounded(px(tokens::radius::MD))
+        .bg(tokens::RAISED)
+        .border(tokens::hairline_width)
+        .border_color(tokens::hairline)
+        .child(
+            text(message)
+                .text_size(move || px(ctx.get().controls().typography.label))
+                .text_color(tokens::INK)
+                .number_of_lines(2),
+        )
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Notice {
     Loading,

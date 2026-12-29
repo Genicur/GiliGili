@@ -1175,24 +1175,16 @@ pub(crate) fn page(shell: Shell) -> View {
                     .items_center()
                     .justify_end()
                     .pointer_events(PointerEvents::None)
-                    .pb(move || px(ctx.get().overscan_padding().bottom + 74.))
-                    .child(
-                        view()
-                            .rounded(px(tokens::radius::LG))
-                            .px(px(18.))
-                            .py(px(tokens::space::MD))
-                            .bg(rgb(tokens::player::SCRIM).opacity(0.94))
-                            .border_1()
-                            .border_color(tokens::hairline)
-                            .child(
-                                text(message)
-                                    .text_size(move || {
-                                        px(TypeScale::for_distance(ctx.get().distance).body)
-                                    })
-                                    .text_color(tokens::INK)
-                                    .number_of_lines(2),
-                            ),
-                    ),
+                    .pb(move || {
+                        let policy = ctx.get();
+                        let nav = if b.geometry.get().bottom {
+                            policy.bottom_nav_height()
+                        } else {
+                            0.
+                        };
+                        px(policy.overscan_padding().bottom + nav + tokens::space::LG)
+                    })
+                    .child(ui_nsh_widgets::status::toast(ctx, message)),
             )
         }))
         .child(b.history.dialog(b))

@@ -1174,14 +1174,7 @@ impl Discussion {
                         .items_center()
                         .justify_end()
                         .pb(move || px(self.shell.policy().sheet_row_height() + tokens::space::LG))
-                        .child(
-                            view()
-                                .rounded(px(tokens::radius::MD))
-                                .px(px(tokens::space::LG))
-                                .py(px(tokens::space::SM))
-                                .bg(rgb(tokens::player::SCRIM).opacity(0.84))
-                                .child(label(text, 16., tokens::player::INK)),
-                        ),
+                        .child(ui_nsh_widgets::status::toast(self.shell.ui_ctx, text)),
                 )
             }))
             .into_element()
