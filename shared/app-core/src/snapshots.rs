@@ -505,6 +505,12 @@ pub const fn watch_later(uid: NonZeroU64) -> Snapshot<crate::list::ListPage> {
     Snapshot::new(SnapshotScope::Account(uid), "watch-later", 1, LIBRARY)
 }
 
+pub const fn update_check()
+-> Snapshot<(String, crate::updates::UpdatePlatform, crate::updates::UpdateChannel)> {
+    let lifetime = Duration::from_mins(15);
+    Snapshot::public("last-update-check", 1, SnapshotPolicy::new(lifetime, lifetime))
+}
+
 const MINE: SnapshotPolicy = SnapshotPolicy::new(Duration::from_mins(5), DAY);
 
 pub const fn mine_profile(uid: NonZeroU64) -> Snapshot<crate::space::content::Profile> {

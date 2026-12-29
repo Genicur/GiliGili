@@ -8,7 +8,7 @@ use app_core::updates::{
 };
 use chrono::{DateTime, Local};
 use mobile_client::updates::{CancelHandle, StagedPackage};
-use nsh_core::prelude::*;
+use nsh_core::{platform::Lifecycle, prelude::*};
 use serde_json::{Value, json};
 
 use crate::{Shell, Task, policy::DeviceKind};
@@ -514,10 +514,33 @@ impl Shell {
     fn schedule_startup_update_check(self) {
         let updates = self.updates;
         updates.task.start(async move {
-            next_frame().await;
-            if !self.preferences.with_untracked(|p| p.auto_check_updates)
-                || !updates.state.with(|state| matches!(state, State::Idle))
-            {
+            timer(Duration::from_secs(6)).await;
+            let channel = self.preferences.with_untracked(|p| p.update_channel);
+            let (platform, _) = update_target(self.ui_ctx.get_untracked().device, self.app_update);
+            let enabled = move || {
+                lifecycle() != Lifecycle::Background
+                    && self
+                        .preferences
+                        .with_untracked(|p| p.auto_check_updates && p.update_channel == channel)
+                    && updates.state.with(|state| matches!(state, State::Idle))
+            };
+            if !enabled() {
+                return;
+            }
+            let recent = self
+                .client
+                .get()
+                .read_local(move |app| {
+                    Ok(app_core::snapshots::update_check()
+                        .read(app.snapshots())
+                        .into_value()
+                        .is_some_and(|(version, target, selected)| {
+                            version == VERSION && target == platform && selected == channel
+                        }))
+                })
+                .await
+                .unwrap_or(false);
+            if recent || !enabled() {
                 return;
             }
             let generation = updates.bump_generation();

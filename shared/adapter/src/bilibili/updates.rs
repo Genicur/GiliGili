@@ -227,7 +227,10 @@ fn fetch_manifest(
         let Ok(request) = requests.get(url) else {
             continue;
         };
-        let Ok(mut response) = request.header(header::CACHE_CONTROL, "no-cache").call_allow_not_found()
+        let Ok(mut response) = request
+            .no_retry()
+            .header(header::CACHE_CONTROL, "no-cache")
+            .call_allow_not_found()
         else {
             continue;
         };

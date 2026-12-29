@@ -1029,14 +1029,21 @@ impl Client {
         package: Option<app_core::updates::PackageKind>,
     ) -> Result<app_core::updates::Check, String> {
         self.read(Priority::Background, move |app| {
-            app_core::updates::check_update(
+            let store = app.snapshots();
+            let revision = store.revision();
+            let result = app_core::updates::check_update(
                 app.updates(),
                 &current_version,
                 platform,
                 channel,
                 package,
-            )
-            .map_err(RequestError::Retryable)
+            );
+            app_core::snapshots::update_check().write_at(
+                store,
+                revision,
+                &(current_version, platform, channel),
+            );
+            result.map_err(RequestError::Retryable)
         })
         .await
         .map_err(|error| error.to_string())

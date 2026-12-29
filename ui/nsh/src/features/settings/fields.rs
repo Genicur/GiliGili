@@ -451,7 +451,7 @@ impl Setting {
             Self::ErrorLog => "仅记录本机运行警告、错误与异常位置，不含账号凭据或签名链接。",
             Self::ClearErrorLog => "清除本机保存的运行日志，不影响账号、观看记录或设置。",
             Self::UpdateChannel => "正式版更稳定；预览版可提前体验新功能，可能存在尚未解决的问题。",
-            Self::AutoCheckUpdates => "每次启动时检查新版本，不会自动下载或安装。",
+            Self::AutoCheckUpdates => "启动后检查新版本，15 分钟内不重复检查。不会自动下载或安装。",
             Self::Export => {
                 "包含外观、导航、播放、空降助手、过滤和代理设置。文件为明文，不含账号和历史。"
             }
