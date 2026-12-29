@@ -28,7 +28,6 @@ mod search;
 mod sections;
 mod segments;
 mod shortcuts;
-#[cfg(windows)]
 mod desktop_shortcut;
 mod subtitles;
 mod typography;
@@ -207,11 +206,13 @@ impl SettingsView {
                 {
                     return true;
                 }
+                if title == desktop_shortcut::TITLE && desktop_shortcut::search_matches(query) {
+                    return true;
+                }
                 #[cfg(windows)]
                 if card == Card::WindowAndSystem
-                    && ((title == DEFAULT_APPS_TITLE
-                        && (OPEN_WITH_TITLE.contains(query) || "文件关联".contains(query)))
-                        || (title == desktop_shortcut::TITLE && desktop_shortcut::search_matches(query)))
+                    && title == DEFAULT_APPS_TITLE
+                    && (OPEN_WITH_TITLE.contains(query) || "文件关联".contains(query))
                 {
                     return true;
                 }
@@ -445,15 +446,8 @@ impl SettingsView {
                     control.into_any_element(),
                 )
             },
-            #[cfg(windows)]
-            {
-                let (status, control) = desktop_shortcut::controls(cx);
-                render_row(
-                    Card::WindowAndSystem,
-                    desktop_shortcut::TITLE,
-                    SettingRow::new(desktop_shortcut::TITLE, control).status(status),
-                )
-            },
+            desktop_shortcut::row(cx)
+                .and_then(|setting| render_row(Card::WindowAndSystem, desktop_shortcut::TITLE, setting)),
             row(
                 Card::WindowAndSystem,
                 tray_label,
@@ -598,7 +592,7 @@ impl SettingsView {
                 ([detail.title(), uninstall::BUTTON_LABEL]
                     .into_iter()
                     .any(|title| matches(card, title))
-                    && platform::uninstall::Target::detect().is_some())
+                    && platform::uninstall::Target::available())
                 .then(|| {
                     let entry = detail.entry(hint("选择要移除的数据", cx), cx);
                     (card, div().id(detail.title()).child(entry))

@@ -405,7 +405,6 @@ impl SettingsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        #[cfg(windows)]
         crate::desktop_shortcut::refresh_on_entry(section, cx);
         if visit.section.replace(section) != section {
             self.theme_editor = None;

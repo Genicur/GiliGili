@@ -15,6 +15,12 @@ fn main() {
         std::process::exit(status);
     }
 
+    #[cfg(target_os = "macos")]
+    if let Err(error) = platform::desktop::launchers::open_from_terminal() {
+        eprintln!("无法打开 GiliGili：{error}");
+        std::process::exit(1);
+    }
+
     app_ui::run(
         storage::backup::LocalFiles,
         |app| {
