@@ -255,7 +255,8 @@ impl Login {
                                     },
                                 ))
                             })
-                        }),
+                        })
+                        .autohide(true),
                     cx,
                 );
             }

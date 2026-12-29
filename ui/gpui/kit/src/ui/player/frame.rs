@@ -11,9 +11,10 @@ use std::{
 use gpui_kit::{
     AnyWindowHandle, App, BackgroundExecutor, Context, Div, Entity, EntityId, ObjectFit, Pixels,
     RenderImage, Size, Subscription, Task, Window,
+    assets::IconName,
     base::ElementExt,
     canvas,
-    component::{WindowExt, button::Button, notification::Notification},
+    component::{WindowExt, notification::Notification},
     div, img,
     prelude::*,
     px, size,
@@ -30,7 +31,7 @@ use ui_core::{
 };
 
 use super::statistics::{PaintRate, ViewRates};
-use crate::ui::export;
+use crate::ui::{export, page};
 
 #[derive(Clone)]
 pub struct RenderedFrame {
@@ -547,16 +548,15 @@ struct ScreenshotSaved;
 pub fn notify_screenshot_saved(path: PathBuf, window: &mut Window, cx: &mut App) {
     let message = format!("截图已保存到 {}", export::display_path(&path));
     let directory = path.parent().map(Path::to_path_buf);
-    let mut notice = Notification::success(message).id::<ScreenshotSaved>().autohide(true);
+    let mut notice = Notification::success(message).id::<ScreenshotSaved>();
     if let Some(directory) = directory {
         notice = notice.action(move |_, _, _| {
             let directory = directory.clone();
-            Button::new("open-screenshot-dir")
-                .label("打开目录")
+            page::icon_button("open-screenshot-dir", IconName::FolderOpen, "打开所在文件夹")
                 .on_click(move |_, _, cx| cx.open_with_system(&directory))
         });
     }
-    window.push_notification(notice, cx);
+    window.push_notification(notice.autohide(true), cx);
 }
 
 pub fn save_screenshot(
@@ -849,6 +849,24 @@ mod tests {
             player.intervals.take(),
             [Some(Duration::from_secs(1) / 60), Some(interval), None]
         );
+    }
+
+    #[test]
+    fn screenshot_notice_with_directory_action_expires() {
+        use gpui_kit::{Empty, component::Root};
+
+        let mut app = TestAppContext::build(TestDispatcher::new(0), None);
+        app.update(gpui_kit::init);
+        let (_, cx) = app.add_window_view(|window, cx| {
+            crate::ui::theme::apply(&Default::default(), window, "System", cx);
+            Root::new(cx.new(|_| Empty), window, cx)
+        });
+        cx.update(|window, cx| {
+            notify_screenshot_saved("Pictures/frame.png".into(), window, cx);
+            assert_eq!(window.notifications(cx).len(), 1);
+        });
+        cx.dispatcher.advance_clock(Duration::from_secs(3));
+        cx.update(|window, cx| assert!(window.notifications(cx).is_empty()));
     }
 
     #[test]

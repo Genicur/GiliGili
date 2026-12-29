@@ -344,6 +344,38 @@ mod tests {
     use ui_core::preferences::WallpaperAdjustments;
 
     #[test]
+    fn notification_timeout_resumes_when_pointer_leaves_the_window() {
+        use gpui_kit::{
+            AppContext, Empty, MouseExitEvent, TestAppContext, TestDispatcher,
+            component::{Root, WindowExt},
+            point,
+        };
+
+        let mut app = TestAppContext::build(TestDispatcher::new(0), None);
+        app.update(gpui_kit::init);
+        let (_, cx) = app.add_window_view(|window, cx| {
+            apply(&Default::default(), window, "System", cx);
+            Root::new(cx.new(|_| Empty), window, cx)
+        });
+        cx.update(|window, cx| window.push_notification("已保存", cx));
+        cx.dispatcher.advance_clock(Duration::from_millis(500));
+        let inside = cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let settings = &Theme::global(cx).notification;
+            point(
+                window.viewport_size().width - settings.margins.right - settings.width / 2.,
+                settings.margins.top + px(20.),
+            )
+        });
+        cx.simulate_mouse_move(inside, None, Default::default());
+        cx.dispatcher.advance_clock(Duration::from_secs(3));
+        cx.update(|window, cx| assert_eq!(window.notifications(cx).len(), 1));
+        cx.simulate_event(MouseExitEvent::default());
+        cx.dispatcher.advance_clock(Duration::from_secs(3));
+        cx.update(|window, cx| assert!(window.notifications(cx).is_empty()));
+    }
+
+    #[test]
     fn component_surfaces_follow_the_window_and_reset_without_wallpaper() {
         for base in [Palette::LIGHT, Palette::DARK] {
             let mut theme = Theme::default();

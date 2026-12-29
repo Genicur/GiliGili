@@ -424,7 +424,7 @@ impl DetailView {
                     .on_click(move |_, _, cx| cx.open_url(url.as_str()))
             });
         }
-        window.push_notification(toast, cx);
+        window.push_notification(toast.autohide(true), cx);
         cx.notify();
     }
 
