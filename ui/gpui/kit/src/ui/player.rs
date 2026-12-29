@@ -24,11 +24,14 @@ use gpui_kit::{
     App, Context, Div, ElementId, PathBuilder, Pixels, SharedString, Stateful, Task, Window,
     assets::IconName,
     base::motion::{Presence, PresenceSample, Transition},
+    base::slider::{SliderEvent, SliderState},
     black, canvas,
     component::{
         ActiveTheme, Disableable, Icon, Selectable, Sizable, Size,
         button::{Button, ButtonCustomVariant, ButtonVariants},
         kbd::Kbd,
+        slider::Slider,
+        tooltip::{ManagedTooltipExt as _, Tooltip},
     },
     div, point,
     prelude::*,
@@ -230,6 +233,87 @@ pub fn danmaku_setting(label: impl IntoElement) -> Div {
         .items_center()
         .gap_2()
         .child(div().w(rem(74.)).flex_none().child(label))
+}
+
+pub fn danmaku_slider<T: 'static>(
+    kind: danmaku_core::preferences::Numeric,
+    label: &'static str,
+    value: u16,
+    palette: Palette,
+    window: &mut Window,
+    cx: &mut Context<T>,
+    change: impl Fn(&mut T, u16, bool, &mut Context<T>) + 'static,
+) -> Div {
+    use danmaku_core::preferences::{Numeric, NumericSetting, Prefs};
+    let setting = kind.setting();
+    let NumericSetting { minimum, maximum, step, format, .. } = setting;
+    let speed = kind == Numeric::ScrollDuration;
+    let position = move |value| {
+        if speed {
+            Prefs::scroll_speed_slider_position(value)
+        } else {
+            value
+        }
+    };
+    let selected = f32::from(position(value));
+    let view = cx.weak_entity();
+    let slider = window
+        .use_keyed_state(("danmaku-quick-slider", kind as usize), cx, |_, cx| {
+            let slider = cx.new(|_| {
+                SliderState::new()
+                    .min(f32::from(minimum))
+                    .max(f32::from(maximum))
+                    .step(f32::from(step))
+                    .default_value(selected)
+            });
+            let events = cx.subscribe(&slider, move |_, _, event, cx| {
+                let (value, released) = match event {
+                    SliderEvent::Change(value) => (value, false),
+                    SliderEvent::Release(value) => (value, true),
+                };
+                let _ = view.update(cx, |view, cx| {
+                    change(view, position(value.end().round() as u16), released, cx);
+                });
+            });
+            (slider, events)
+        })
+        .read(cx)
+        .0
+        .clone();
+    if slider.read(cx).value().end() != selected {
+        slider.update(cx, |slider, cx| slider.set_value(selected, window, cx));
+    }
+    let display = if speed {
+        Prefs::format_scroll_speed(value)
+    } else {
+        format(value)
+    };
+    let tooltip = speed.then(|| Prefs::scroll_speed_tooltip(value));
+    let label_el = div()
+        .id(("danmaku-quick-label", kind as usize))
+        .when_some(tooltip.clone(), |el, tip| {
+            el.managed_tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        })
+        .child(label);
+    let slider_el = div()
+        .id(("danmaku-quick-slider-wrap", kind as usize))
+        .flex_1()
+        .min_w_0()
+        .px_1()
+        .when_some(tooltip.clone(), |el, tip| {
+            el.managed_tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        })
+        .child(Slider::new(&slider).accessibility_label(label).bg(rgb(palette.accent)));
+    let readout_el = div()
+        .id(("danmaku-quick-readout", kind as usize))
+        .w(rem(44.))
+        .flex_none()
+        .text_right()
+        .when_some(tooltip, |el, tip| {
+            el.managed_tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        })
+        .child(display);
+    danmaku_setting(label_el).h(rem(28.)).child(slider_el).child(readout_el)
 }
 
 pub fn danmaku_presets(palette: Palette) -> Div {
@@ -1098,6 +1182,60 @@ pub fn audio_delay_panel<V: 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn danmaku_size_slider_previews_then_commits_and_reaches_both_limits() {
+        use danmaku_core::preferences::Numeric;
+        use gpui_kit::{Modifiers, MouseButton, TestAppContext, TestDispatcher};
+
+        struct Form {
+            current: u16,
+            saved: Vec<u16>,
+        }
+        impl Render for Form {
+            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                window.set_rem_size(crate::ui::BASE_REM_SIZE);
+                div().child(div().w(px(300.)).child(danmaku_slider(
+                    Numeric::WindowSize,
+                    "弹幕字号",
+                    self.current,
+                    Palette::LIGHT.player(),
+                    window,
+                    cx,
+                    |form, value, released, cx| {
+                        form.current = value;
+                        if released {
+                            form.saved.push(value);
+                        }
+                        cx.notify();
+                    },
+                )))
+            }
+        }
+
+        let mut app = TestAppContext::build(TestDispatcher::new(0), None);
+        app.update(gpui_kit::init);
+        let (form, cx) = app.add_window_view(|_, _| Form { current: 100, saved: Vec::new() });
+        let track = cx.update(|window, _| {
+            use gpui_kit::{Role, test::TestQueryExt};
+            let controls = window.find_all_by_role(Role::Slider);
+            assert_eq!(controls[0].numeric_value(), Some(100.));
+            controls[0].bounds()
+        });
+        let at = track.center();
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+        let end = point(track.right(), at.y);
+        cx.simulate_mouse_move(point(at.x + px(10.), at.y), MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(cx.read(|cx| form.read(cx).current), 200);
+        assert!(cx.read(|cx| form.read(cx).saved.is_empty()));
+        cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+        cx.simulate_keystrokes("home right end");
+        assert_eq!(cx.read(|cx| form.read(cx).saved.clone()), [200, 50, 51, 200]);
+    }
 
     #[cfg(debug_assertions)]
     #[test]

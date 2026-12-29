@@ -3,12 +3,9 @@ use std::time::Duration;
 use gpui_kit::{
     Context, Div, Window,
     assets::IconName,
-    base::slider::{SliderEvent, SliderState},
     component::{
         Disableable, Icon, Sizable,
         button::{Button, ButtonVariants},
-        slider::Slider,
-        tooltip::{ManagedTooltipExt as _, Tooltip},
     },
     div,
     prelude::*,
@@ -226,80 +223,19 @@ impl DetailView {
         let setting = kind.setting();
         let danmaku = &self.danmaku;
         let value = danmaku.numeric(kind, setting.value(&danmaku.prefs));
-        let NumericSetting { minimum, maximum, step, format, .. } = setting;
-        let speed = kind == Numeric::ScrollDuration;
-        let position = move |value| {
-            if speed {
-                Prefs::scroll_speed_slider_position(value)
-            } else {
-                value
-            }
-        };
-        let selected = f32::from(position(value));
-        let view = cx.weak_entity();
-        let slider = window
-            .use_keyed_state(("danmaku-quick-slider", kind as usize), cx, |_, cx| {
-                let slider = cx.new(|_| {
-                    SliderState::new()
-                        .min(f32::from(minimum))
-                        .max(f32::from(maximum))
-                        .step(f32::from(step))
-                        .default_value(selected)
-                });
-                let events = cx.subscribe(&slider, move |_, _, event, cx| {
-                    if let SliderEvent::Change(value) = event {
-                        let _ = view.update(cx, |view, cx| {
-                            view.set_danmaku_quick_number(
-                                kind,
-                                position(value.end().round() as u16),
-                                cx,
-                            );
-                        });
-                    }
-                });
-                (slider, events)
-            })
-            .read(cx)
-            .0
-            .clone();
-        if slider.read(cx).value().end() != selected {
-            slider.update(cx, |slider, cx| slider.set_value(selected, window, cx));
-        }
-        let display = if speed {
-            Prefs::format_scroll_speed(value)
-        } else {
-            format(value)
-        };
-        let tooltip = speed.then(|| Prefs::scroll_speed_tooltip(value));
-        let palette = self.palette.player();
-        let label_el = div()
-            .id(("danmaku-quick-label", kind as usize))
-            .when_some(tooltip.clone(), |el, tip| {
-                el.managed_tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-            })
-            .child(label);
-        let slider_el = div()
-            .id(("danmaku-quick-slider-wrap", kind as usize))
-            .flex_1()
-            .min_w_0()
-            .px_1()
-            .when_some(tooltip.clone(), |el, tip| {
-                el.managed_tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-            })
-            .child(Slider::new(&slider).accessibility_label(label).bg(rgb(palette.accent)));
-        let readout_el = div()
-            .id(("danmaku-quick-readout", kind as usize))
-            .w(ui::rem(44.))
-            .flex_none()
-            .text_right()
-            .when_some(tooltip, |el, tip| {
-                el.managed_tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-            })
-            .child(display);
-        player::danmaku_setting(label_el)
-            .h(ui::rem(28.))
-            .child(slider_el)
-            .child(readout_el)
+        player::danmaku_slider(
+            kind,
+            label,
+            value,
+            self.palette.player(),
+            window,
+            cx,
+            move |view, value, released, cx| {
+                if !released {
+                    view.set_danmaku_quick_number(kind, value, cx);
+                }
+            },
+        )
     }
 
     fn danmaku_area(&self, cx: &Context<Self>) -> Div {
