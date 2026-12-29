@@ -218,6 +218,7 @@ pub fn toolbar_at(
             .child(
                 view()
                     .flex_1()
+                    .when(ctx.get_untracked().is_phone(), |v| v.h_full())
                     .pl(move || px(shift.get().max(0.)))
                     .pr(move || px((-shift.get()).max(0.)))
                     .min_w_0()

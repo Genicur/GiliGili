@@ -47,7 +47,9 @@ pub fn check_toolbar(
         assert!(!cell.hidden && !cell.clipped, "{id}");
         let bounds = cell.bounds;
         assert!(
-            bounds.origin.x.0 >= right - 1. && bounds.size.width.0 >= 40.,
+            bounds.origin.x.0 >= right - 1.
+                && bounds.size.width.0 >= 40.
+                && bounds.size.height.0 >= 40.,
             "{id} {bounds:?}"
         );
         right = bounds.origin.x.0 + bounds.size.width.0;
