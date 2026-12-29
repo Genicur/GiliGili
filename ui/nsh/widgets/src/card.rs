@@ -41,7 +41,7 @@ impl VideoCard {
                     press();
                 }
             })
-            .active(|v| v.opacity(0.72))
+            .group()
             .child(
                 view()
                     .size(px(26.))
@@ -49,7 +49,10 @@ impl VideoCard {
                     .items_center()
                     .justify_center()
                     .bg(rgb(player::SCRIM).opacity(player::COVER_ICON_BG_ALPHA))
-                    .hover(|v| v.bg(rgb(player::SCRIM).opacity(0.6)))
+                    .pointer_events(PointerEvents::None)
+                    .group_hover(|v| v.bg(rgb(player::SCRIM).opacity(0.6)))
+                    .group_active(|v| v.bg(rgb(player::SCRIM).opacity(0.78)))
+                    .map(crate::focus::feedback)
                     .opacity(move || if busy() { 0.45_f32 } else { 1. })
                     .child(pop_icon(
                         move || if saved() { DONE } else { WATCH_LATER },
@@ -103,7 +106,7 @@ impl VideoCard {
                 }
             })
             .hover(|v| v.bg(tokens::HOVER))
-            .active(|v| v.opacity(0.8))
+            .map(crate::focus::card_feedback)
             .accessibility_state(move || selection(focused()))
             .on_press(open)
             .map(move |card| crate::controls::with_card_menu(card, options))
@@ -115,6 +118,15 @@ impl VideoCard {
             .overflow_hidden()
             .rounded(px(radius))
             .child(art)
+            .child(
+                view()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(radius))
+                    .border(tokens::hairline_width)
+                    .border_color(tokens::cover_outline)
+                    .pointer_events(PointerEvents::None),
+            )
     }
 
     pub fn image(

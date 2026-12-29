@@ -124,42 +124,7 @@ impl VideoTile {
                             .number_of_lines(1),
                     )
             }));
-        let caption = if large {
-            self.large_caption(state, hovered, index, creator, options)
-        } else {
-            let owner = move || {
-                text(move || read().owner.clone())
-                    .number_of_lines(1)
-                    .text_color(tokens::MUTED)
-                    .text_size(move || px(geo.get().metadata))
-                    .into_element()
-            };
-            view()
-                .child(
-                    ui_nsh_widgets::tile_title(
-                        text(move || read().title.clone()),
-                        move || ui_nsh_widgets::TitleMetrics {
-                            size: geo.get().title,
-                            line_height: geo.get().title_line(),
-                            single_line: state.get().single_line,
-                        },
-                        FontWeight(design::CARD_WEIGHT),
-                        tokens::INK,
-                    )
-                    .mt(px(design::TITLE_GAP)),
-                )
-                .child(self.metadata(
-                    state,
-                    self.creator_slot(
-                        state,
-                        index,
-                        creator,
-                        options,
-                        move || geo.get().metadata * 2.,
-                        owner,
-                    ),
-                ))
-        };
+        let caption = self.caption(state, hovered, index, creator, options);
         let base = VideoCard::content(summary, art, caption)
             .p(move || {
                 px(if large {
@@ -250,7 +215,7 @@ impl VideoTile {
                 .child(icon(MORE_VERT, 16., || tokens::MUTED.rgba()))
         }))
     }
-    fn large_caption(
+    fn caption(
         self,
         state: Memo<TileState>,
         hovered: Signal<bool>,
@@ -260,15 +225,16 @@ impl VideoTile {
     ) -> View {
         let geo = self.metrics;
         let data = self.cover.data;
-        let meta_height = move || design::METADATA_HEIGHT * geo.get().scale;
+        let phone = self.cover.ctx.get_untracked().is_phone();
+        let meta_height = move || geo.get().metadata_height(phone);
         let owner = move || {
             dynamic(move || {
                 let portrait = geo.get().portrait;
                 ui_nsh_widgets::tile_owner(
                     move || data.get().owner.clone(),
-                    move || geo.get().scale,
+                    move || geo.get().owner_scale(phone),
                     portrait,
-                    (if portrait { tokens::MUTED } else { tokens::INK }).rgba(),
+                    move || (if portrait { tokens::MUTED } else { tokens::INK }).rgba(),
                 )
             })
             .into_element()
@@ -373,8 +339,15 @@ impl VideoTile {
             let g = geo.get();
             let scale = font_scale();
             let font = format!("{}px sans-serif", g.metadata * scale);
-            let owner_size = if phone { g.metadata } else { 12. * g.scale };
-            let owner_width = video.owner.chars().take(5).count() as f32 * owner_size * scale;
+            let owner_size = 12. * g.owner_scale(phone) * scale;
+            let owner = video
+                .owner
+                .char_indices()
+                .nth(5)
+                .map_or(video.owner.as_str(), |(end, _)| &video.owner[..end]);
+            let owner_width = measure_text(&format!("500 {owner_size}px sans-serif"), owner)
+                .0
+                .ceil();
             let mut remaining = g.inner_width - menu() - owner_width;
             let mut fits = |count: &u64| {
                 let needed =
@@ -405,13 +378,7 @@ impl VideoTile {
         });
         ui_nsh_widgets::tile_metadata(
             move || px(gap()),
-            move || {
-                px(if phone {
-                    geo.get().metadata * 2.
-                } else {
-                    design::METADATA_HEIGHT * geo.get().scale
-                })
-            },
+            move || px(geo.get().metadata_height(phone)),
             move || px(menu()),
         )
         .child(owner)
@@ -432,6 +399,24 @@ impl VideoTile {
                     .text_size(move || px(geo.get().metadata))
             },
         ))
+    }
+}
+
+impl TileMetrics {
+    fn owner_scale(self, phone: bool) -> f32 {
+        if phone {
+            self.metadata / 12.
+        } else {
+            self.scale
+        }
+    }
+
+    fn metadata_height(self, phone: bool) -> f32 {
+        if phone {
+            self.metadata * 2.
+        } else {
+            design::METADATA_HEIGHT * self.scale
+        }
     }
 }
 
