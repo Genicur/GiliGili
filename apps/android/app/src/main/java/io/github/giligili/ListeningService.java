@@ -16,7 +16,6 @@ import androidx.media3.common.C;
 import androidx.media3.common.Player;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.exoplayer.ExoPlayer;
-import io.github.giligili.island.IslandAdapter;
 import io.github.giligili.island.NotificationSlot;
 
 /**
@@ -209,17 +208,18 @@ public final class ListeningService extends Service {
     private void showNotification() {
         boolean playing = current.state() == State.FOREGROUND_PLAYING;
         SystemPlayback session = current.system;
-        var media = new IslandAdapter.Playback(session.title(), session.artist(), current.owner.publicShareUrl(), playing);
-        slot.playback(media, session.artwork(), session.token(), this::notification);
+        var media = new NotificationSlot.Playback(session.title(), session.artist(), current.owner.publicShareUrl(),
+                playing, session.artwork(), session.token());
+        slot.playback(media, this::notification);
     }
 
-    private Notification.Builder notification() {
-        boolean playing = current.state() == State.FOREGROUND_PLAYING;
+    private Notification.Builder notification(NotificationSlot.Playback media) {
+        boolean playing = media.playing();
         return new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.mark)
-                .setLargeIcon(current.system.artwork())
-                .setContentTitle(current.system.title())
-                .setContentText(current.system.artist())
+                .setLargeIcon(media.artwork())
+                .setContentTitle(media.title())
+                .setContentText(media.artist())
                 .setContentIntent(current.system.open)
                 .setCategory(Notification.CATEGORY_TRANSPORT)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)

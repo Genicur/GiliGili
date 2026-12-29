@@ -467,7 +467,6 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        if (!HostDevice.isTelevision(this)) io.github.giligili.island.IslandAdapters.refresh(this);
         DownloadService.onForeground(getApplicationContext());
         if (rotation != null) rotation.setActive(true);
         if (pip != null) pip.onResumed();

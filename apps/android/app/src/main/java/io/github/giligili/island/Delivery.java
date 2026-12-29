@@ -3,11 +3,11 @@ package io.github.giligili.island;
 import java.util.List;
 
 final class Delivery {
-    enum Route { VENDOR, LIVE, MEDIA, STANDARD }
+    enum Route { LIVE, MEDIA, STANDARD }
 
     enum Scene {
-        PLAYBACK(Route.VENDOR, Route.MEDIA, Route.STANDARD),
-        TRANSFER(Route.VENDOR, Route.LIVE, Route.STANDARD),
+        PLAYBACK(Route.MEDIA, Route.STANDARD),
+        TRANSFER(Route.LIVE, Route.STANDARD),
         STATUS(Route.STANDARD);
 
         final List<Route> routes;

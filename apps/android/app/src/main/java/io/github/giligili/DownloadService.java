@@ -12,7 +12,6 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import com.longbridge.nsh.MainActivity;
-import io.github.giligili.island.IslandAdapter;
 import io.github.giligili.island.NotificationSlot;
 import java.util.Map;
 
@@ -47,9 +46,8 @@ public final class DownloadService extends Service {
 
         boolean active() { return phase != Phase.IDLE; }
 
-        IslandAdapter.Transfer live() {
-            return phase == Phase.TRANSFERRING && percent >= 0 && percent < 100
-                    ? new IslandAdapter.Transfer(percent, remaining) : null;
+        Integer livePercent() {
+            return phase == Phase.TRANSFERRING && percent >= 0 && percent < 100 ? percent : null;
         }
     }
 
@@ -159,7 +157,7 @@ public final class DownloadService extends Service {
     }
 
     private void showNotification(Snapshot snapshot) {
-        slot.download(snapshot, snapshot.live(), () -> buildNotification(snapshot));
+        slot.download(snapshot, snapshot.livePercent(), () -> buildNotification(snapshot));
     }
 
     private Notification.Builder buildNotification(Snapshot snapshot) {

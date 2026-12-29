@@ -30,9 +30,6 @@ android {
         }
         versionName = '0.2.0-dev'
         buildConfigField 'boolean', 'TABLET_PREVIEW', (System.getenv('GILIGILI_TABLET_PREVIEW') == '1').toString()
-        ['OPPO_TASK_INTENT', 'OPPO_TASK_SERVICE', 'OPPO_TASK_ICON', 'OPPO_TASK_LINK'].each { key ->
-            buildConfigField 'String', key, groovy.json.JsonOutput.toJson(System.getenv("GILIGILI_${key}") ?: '')
-        }
     }
     sourceSets.androidTest.assets.srcDir '../../../outputs/mobile/build/fixtures'
     if (screenshots) {
