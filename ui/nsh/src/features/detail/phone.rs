@@ -541,6 +541,7 @@ impl Details {
                 ("章节", format!("共 {total} 个章节"), String::new())
             }
             Tab::Queue => {
+                self.player.order_changed.get();
                 let (cur, total) = self.nav.playlist.queue_position().unwrap_or((0, 0));
                 let title = self
                     .nav

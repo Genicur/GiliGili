@@ -1141,6 +1141,7 @@ impl Details {
         }
         if nav.playlist.queued() {
             this.observe_order();
+            player.prefetch_queue();
             if tablet_upload {
                 this.load_queue_history();
             }

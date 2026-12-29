@@ -7,16 +7,24 @@ use crate::{
 use mobile_client::playlist::{Entries, Start};
 
 impl Browser {
-    pub(super) fn phone_chart(self) -> bool {
+    pub(super) fn phone_collection(self) -> bool {
         self.shell.family == UiFamily::Phone
-            && self
-                .route
-                .with_untracked(|route| chart(route) && !route.portrait())
+            && self.route.with_untracked(|route| {
+                (chart(route) && !route.portrait())
+                    || matches!(
+                        route,
+                        Browse::Library(mobile_client::library::Query::Collection(_), _)
+                    )
+            })
     }
 
     pub(super) fn feed_queue(self, index: usize) -> Option<mobile_client::playlist::Queue> {
-        if self.phone_chart() {
-            return self.playlist_entries(Some(index)).chart();
+        if self.phone_collection() {
+            let next = self.rows.with(|rows| match rows.tail.cursor() {
+                Some(Cursor::Library(cursor)) => Some(cursor.clone()),
+                _ => None,
+            });
+            return self.playlist_entries(Some(index)).collection(next);
         }
         if !self.shell.policy_untracked().is_tablet()
             || !self.route.with_untracked(|route| {

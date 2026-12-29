@@ -384,7 +384,7 @@ impl Menu {
                 Choice::new("听视频", "", false).icon(icons::HEADSET),
             ));
         }
-        if !in_mine && (tv || self.browser.phone_chart()) {
+        if !in_mine && (tv || self.browser.phone_collection()) {
             rows.push((
                 Action::Queue,
                 Choice::new("播放列表", "", false).icon(icons::PLAYLIST),

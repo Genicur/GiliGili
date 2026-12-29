@@ -312,6 +312,10 @@ pub struct Cursor {
 }
 
 impl Cursor {
+    pub fn load(&self, app: &Application) -> Result<Page, RequestError> {
+        page(app, &self.query, Some(self))
+    }
+
     pub fn favorite_page(&self) -> Option<NonZeroU32> {
         match self.position {
             Position::Favorite { page, .. } => Some(page),

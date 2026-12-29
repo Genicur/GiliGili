@@ -3,7 +3,7 @@
 
 pub mod lookup;
 
-use std::{collections::HashSet, num::NonZeroU32, time::Duration};
+use std::{collections::HashSet, num::NonZeroU32, sync::Arc, time::Duration};
 
 use app_core::{
     Application, Episode, RequestError,
@@ -16,7 +16,7 @@ use media_core::playlist::{EndBehavior, Order, Playlist};
 use crate::{
     catalog::{self, Card, Destination, Detail, Target},
     downloads::{Poster, Row},
-    history,
+    history, library,
 };
 
 pub const LIMIT: usize = 512;
@@ -91,8 +91,8 @@ impl Entries {
         self.selected(Origin::Feed)
     }
 
-    pub fn chart(self) -> Option<Queue> {
-        self.selected(Origin::Collection)
+    pub fn collection(self, next: Option<library::Cursor>) -> Option<Queue> {
+        self.selected(Origin::Collection(next.map(Arc::new)))
     }
 
     fn selected(self, origin: Origin) -> Option<Queue> {
@@ -289,10 +289,9 @@ pub enum Move {
     Select(usize),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
 enum Origin {
     Explicit,
-    Collection,
+    Collection(Option<Arc<library::Cursor>>),
     Feed,
 }
 
@@ -334,7 +333,7 @@ impl Queue {
             offset,
         );
         if let Some(queue) = &mut queue {
-            queue.origin = Origin::Collection;
+            queue.origin = Origin::Collection(None);
         }
         Ok(queue)
     }
@@ -396,11 +395,65 @@ impl Queue {
     }
 
     pub fn play_immediately(&self) -> bool {
-        self.origin == Origin::Explicit
+        matches!(self.origin, Origin::Explicit)
     }
 
     pub fn advance_by_default(&self) -> bool {
-        self.origin != Origin::Feed
+        !matches!(self.origin, Origin::Feed)
+    }
+
+    pub fn next_page(&self) -> Option<Arc<library::Cursor>> {
+        let Origin::Collection(next) = &self.origin else {
+            return None;
+        };
+        let len = self.list.entries().len();
+        if self.list.order() != Order::Forward
+            || len >= LIMIT
+            || len - self.list.current_index() > 5
+        {
+            return None;
+        }
+        next.clone()
+    }
+
+    pub fn append_page(&mut self, cursor: &Arc<library::Cursor>, page: library::Page) -> bool {
+        if !self
+            .next_page()
+            .is_some_and(|next| Arc::ptr_eq(&next, cursor))
+        {
+            return false;
+        }
+        self.origin = Origin::Collection(page.next.map(Arc::new));
+        self.append_videos(&page.items)
+    }
+
+    fn append_videos(&mut self, cards: &[Card]) -> bool {
+        let before = self.list.entries().len();
+        let key = |episode: &Episode| {
+            (
+                episode.link.id.clone(),
+                episode.link.part.unwrap_or(NonZeroU32::MIN),
+            )
+        };
+        let mut seen: HashSet<_> = self
+            .list
+            .entries()
+            .iter()
+            .filter_map(|item| match item {
+                Clip::Online(episode) => Some(key(episode)),
+                Clip::Offline { .. } => None,
+            })
+            .collect();
+        let entries = Entries::capture(cards.iter(), None);
+        self.list.extend(
+            entries
+                .items
+                .into_iter()
+                .filter(|episode| seen.insert(key(episode)))
+                .take(LIMIT - before)
+                .map(Clip::Online),
+        );
+        self.list.entries().len() > before
     }
 
     pub fn reviewing(&self) -> bool {
@@ -698,9 +751,11 @@ mod tests {
     }
 
     #[test]
-    fn chart_starts_at_selection_and_advances_only_to_the_end() {
+    fn collection_starts_at_selection_and_advances_only_to_the_end() {
         let cards = [video(1), video(2), video(3)];
-        let mut queue = Entries::capture(cards.iter(), Some(1)).chart().unwrap();
+        let mut queue = Entries::capture(cards.iter(), Some(1))
+            .collection(None)
+            .unwrap();
         assert_eq!(queue.target(), cards[1].target);
         assert_eq!(queue.list().entries().len(), 3);
         assert!(!queue.play_immediately());
@@ -711,6 +766,22 @@ mod tests {
         assert!(queue.finished(default).is_some());
         assert_eq!(queue.list().current_index(), 2);
         assert_eq!(queue.finished(default), None);
+    }
+
+    #[test]
+    fn collection_appends_new_videos_in_order_without_restarting_the_selection() {
+        let cards = [video(1), video(2)];
+        let mut queue = Entries::capture(cards.iter(), Some(1))
+            .collection(None)
+            .unwrap();
+        let mut note = video(3);
+        note.target = Target::Note(NonZeroU64::MIN);
+        assert!(queue.append_videos(&[video(2), note, video(5), video(4), video(5)]));
+        assert_eq!(queue.list().current_index(), 1);
+        assert_eq!(queue.target(), cards[1].target);
+        assert_eq!(queue.finished(EndBehavior::Advance).unwrap().key(), "av5/1");
+        assert_eq!(queue.finished(EndBehavior::Advance).unwrap().key(), "av4/1");
+        assert!(queue.finished(EndBehavior::Advance).is_none());
     }
 
     #[test]

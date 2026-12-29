@@ -72,6 +72,43 @@ impl Intent {
 }
 
 impl Player {
+    pub(in crate::features) fn prefetch_queue(self) {
+        let Some(cursor) = self
+            .playlist
+            .queue
+            .with(|queue| queue.as_ref()?.next_page())
+        else {
+            return;
+        };
+        let epoch = self.shell.identity_epoch.get_untracked();
+        let request = cursor.clone();
+        self.shell.load(
+            Task::new(),
+            Priority::Background,
+            move |app| request.load(app),
+            move |result| {
+                if self.shell.identity_epoch.get_untracked() != epoch {
+                    return;
+                }
+                let page = match result {
+                    Ok(page) => page,
+                    Err(error) => {
+                        log::warn!("favorite queue page: {}", error.diagnostic());
+                        return;
+                    }
+                };
+                if self
+                    .playlist
+                    .queue
+                    .with(|queue| queue.as_mut().is_some_and(|q| q.append_page(&cursor, page)))
+                {
+                    self.order_changed.set(None);
+                    self.update_media_navigation();
+                }
+            },
+        );
+    }
+
     fn collection_key(self) -> Option<CollectionKey> {
         let data = self.detail.get();
         let collection = data.video.collection.as_ref()?;

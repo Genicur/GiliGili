@@ -1971,6 +1971,19 @@ mod tests {
                 }
             });
             on_host_event("test.cmd", move |value| match value.as_str() {
+                Some("check-queue") => {
+                    let detail::DetailRoute::Open { target, queue, .. } =
+                        b.detail.route.get_untracked()
+                    else {
+                        unreachable!()
+                    };
+                    let queue = queue.borrow();
+                    let queue = queue.as_ref().unwrap();
+                    assert_eq!(target.key(), "av2/1");
+                    assert_eq!(queue.target(), target);
+                    assert_eq!(queue.list().entries().len(), 4);
+                    assert!(queue.advance_by_default());
+                }
                 Some("assert-covered") => {
                     assert!(b.covered(), "expected favorites grid to be scroll-locked");
                 }
@@ -2258,6 +2271,9 @@ mod tests {
         ui.send_host_event("test.cmd", json!("assert-covered"))?;
         assert!(ui.screen().accessibility_state("id:folder-title")?.disabled);
         assert!(!ui.screen().accessibility_state("id:save-folder")?.disabled);
+        ui.back()?;
+        ui.press("id:video-card-1")?;
+        ui.send_host_event("test.cmd", json!("check-queue"))?;
         Ok(())
     }
 
