@@ -21,7 +21,11 @@ gh() {
         if [[ -e created ]]; then touch visible; fi
         echo '[[]]'
       fi ;;
-    'release create '*) (set -C; : > created) ;;
+    'release view v0.2.0-preview.1 --repo test/preview --json body')
+      jq -cn --arg body "$old_notes" '{body:$body}' ;;
+    'release create '*)
+      (set -C; : > created)
+      [[ ${@: -2:1} == --notes && ${@: -1} == "$expected_notes" ]] ;;
     'release upload '*) touch uploaded ;;
     'api repos/test/preview/releases/1')
       test -f uploaded
@@ -36,10 +40,12 @@ gh() {
 sleep() { :; }
 export -f gh sleep
 publish() {
-  bash "$root/.github/publish-release" "$tag" "$sha" v0.1.25 notes installer
+  bash "$root/.github/publish-release" "$tag" "$sha" v0.1.25 "$notes" installer
 }
 target=$sha asset_digest=$digest
 export target asset_digest
+notes=notes
+export expected_notes=$notes
 publish
 test -f published
 rm published uploaded
@@ -48,3 +54,27 @@ if publish || [[ -e uploaded || -e published ]]; then exit 1; fi
 target=$sha asset_digest=invalid
 if publish 2>error || [[ -e published ]]; then exit 1; fi
 grep -q 'SHA-256 digests differ' error
+
+rm created visible uploaded
+asset_digest=$digest
+export PREVIEW_BASE=v0.2.0-preview.1
+table=$'| 平台 | 架构 | 下载 |\n| :--- | :--- | :--- |'
+notes=$'自动生成的变更\n\n### 下载安装\n\n'"$table
+| **iOS** | ARM64 | [下载](/$tag/app.zip) |"
+export old_notes="手写说明，参见 $PREVIEW_BASE
+## What's Changed
+
+$table
+| **Android** | ARM64 | [下载](/$PREVIEW_BASE/app.apk) |
+
+保留尾注"
+expected_notes="手写说明，参见 $PREVIEW_BASE
+## What's Changed
+
+$table
+| **iOS** | ARM64 | [下载](/$tag/app.zip) |
+
+保留尾注"
+old_notes=${old_notes//$'\n'/$'\r\n'}
+publish
+test -f published

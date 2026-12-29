@@ -208,7 +208,7 @@ jobs:
       TAG: ${{ needs.plan.outputs.tag }}
       PREFIX: ${{ needs.plan.outputs.prefix }}
       STABLE: ${{ needs.plan.outputs.stable }}
-      BASE_TAG: ${{ needs.plan.outputs.base_tag }}
+      PREVIEW_BASE: ${{ needs.plan.outputs.base_tag }}
       PLATFORMS: ${{ needs.plan.outputs.platforms }}
       UNIFIED: ${{ needs.plan.outputs.unified }}
     steps:
@@ -260,7 +260,7 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --platforms "$PLATFORMS" \
             --assets-dir packages \
-            --base "$BASE_TAG" \
+            --base "$PREVIEW_BASE" \
             --head "$GITHUB_SHA" \
             --preview-commit "$GITHUB_SHA")
           bash .github/publish-release "$TAG" "$GITHUB_SHA" "$STABLE" "$notes" "${files[@]}"
