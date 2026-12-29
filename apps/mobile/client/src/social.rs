@@ -1,13 +1,6 @@
 //! Read the public topic directory or the selected main account's timeline.
 //! No mark-read, like, subscription or other write is implied by browsing.
-use std::{
-    collections::HashSet,
-    fmt,
-    io::Write,
-    num::{NonZeroU32, NonZeroU64},
-    sync::Arc,
-    time::Duration,
-};
+use std::{fmt, io::Write, num::NonZeroU64, sync::Arc, time::Duration};
 
 use app_core::{
     Application, RequestError,
@@ -73,16 +66,22 @@ pub struct FollowedAuthor {
     pub room: Option<NonZeroU64>,
 }
 
+pub struct FollowingStrip {
+    pub authors: Vec<FollowedAuthor>,
+    pub has_more: bool,
+}
+
 fn strip_authors(
-    authors: Vec<dynamics::FollowedAuthor>,
+    mut page: dynamics::Page<dynamics::FollowedAuthor>,
     rooms: &[crate::live::LiveRoomCard],
-) -> Vec<FollowedAuthor> {
-    let mut seen = HashSet::new();
-    authors
+) -> FollowingStrip {
+    const LIMIT: usize = 32;
+    ui_model::dynamics::merge_followed(&mut page.items, rooms);
+    let has_more = page.next.is_some() || page.items.len() > LIMIT;
+    let authors = page
+        .items
         .into_iter()
-        .take(200)
-        .filter(|author| seen.insert(author.person.id))
-        .take(32)
+        .take(LIMIT)
         .map(|author| {
             let Person { id, name, avatar } = author.person;
             FollowedAuthor {
@@ -92,18 +91,11 @@ fn strip_authors(
                     .as_deref()
                     .and_then(|url| crate::rich::thumbnail(url, 128)),
                 has_update: author.has_update,
-                room: rooms
-                    .iter()
-                    .find(|room| room.live && room.streamer_id == Some(id))
-                    .map(|room| room.room),
+                room: author.room,
             }
         })
-        .collect()
-}
-
-pub struct FollowingStrip {
-    pub authors: Vec<FollowedAuthor>,
-    pub has_more: bool,
+        .collect();
+    FollowingStrip { authors, has_more }
 }
 
 pub fn following_strip_cached(
@@ -115,10 +107,7 @@ pub fn following_strip_cached(
     };
     let (cached, refresh) =
         SnapshotLoad::Open.plan(|| snapshots::followed_authors(uid).read(app.snapshots()));
-    let strip = cached.map(|page| FollowingStrip {
-        has_more: page.next.is_some(),
-        authors: strip_authors(page.items, &[]),
-    });
+    let strip = cached.map(|page| strip_authors(page, &[]));
     Ok((strip, refresh))
 }
 
@@ -131,24 +120,16 @@ pub fn following_strip(app: &Application) -> Result<FollowingStrip, RequestError
     let page = app.dynamic_feed().dynamic_followed(None, Some(cookie))?;
     app.verify_reader(Purpose::Main, Identity::Saved(uid))?;
     snapshots::followed_authors(uid).write_at(app.snapshots(), revision, &page);
-    let has_more = page.next.is_some();
-    let authors = page.items;
-    let rooms = if authors.is_empty() {
-        Vec::new()
-    } else {
-        match app.live_directory().live_following(NonZeroU32::MIN, cookie) {
-            Ok(page) => page.rooms,
-            Err(error) => {
-                log::warn!("followed live status unavailable ({})", error.diagnostic());
-                Vec::new()
-            }
-        }
-    };
+    let rooms = app_core::live_browse::followed_rooms(|number| {
+        app.live_directory()
+            .live_following(number, cookie)
+            .inspect_err(|error| {
+                log::warn!("followed live status unavailable ({})", error.diagnostic())
+            })
+            .ok()
+    });
     app.verify_reader(Purpose::Main, Identity::Saved(uid))?;
-    Ok(FollowingStrip {
-        authors: strip_authors(authors, &rooms),
-        has_more,
-    })
+    Ok(strip_authors(page, &rooms))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -994,7 +975,8 @@ mod tests {
                 name: "同名".into(),
                 avatar: Some("https://example.invalid/avatar.jpg".into()),
             },
-            has_update: uid == 2,
+            has_update: uid == 2 || uid == 99,
+            room: None,
         };
         let room = |uid, live| crate::live::LiveRoomCard {
             room: NonZeroU64::new(uid + 10).unwrap(),
@@ -1007,19 +989,38 @@ mod tests {
             live,
             online: None,
         };
-        let authors = strip_authors(
-            vec![author(1), author(2), author(1), author(3)],
+        let page = |items| dynamics::Page { items, next: None };
+        let strip = strip_authors(
+            page(vec![author(1), author(2), author(1), author(3)]),
             &[room(0, true), room(1, false), room(3, true)],
         );
+        assert!(!strip.has_more);
+        let authors = strip.authors;
         assert_eq!(authors.len(), 3);
         assert!(authors.iter().all(|author| author.avatar.is_none()));
-        assert!(authors[0].room.is_none());
+        assert_eq!(authors[0].room, NonZeroU64::new(13));
         assert!(authors[1].has_update && authors[1].room.is_none());
-        assert_eq!(authors[2].room, NonZeroU64::new(13));
-        assert_eq!(
-            strip_authors((1..=100).map(author).collect(), &[]).len(),
-            32
-        );
+        assert_eq!(authors[2].id, NonZeroU64::MIN);
+
+        let rooms = app_core::live_browse::followed_rooms(|number| {
+            let rooms = match number.get() {
+                1 => vec![room(101, true), room(3, false)],
+                2 => vec![room(101, true), room(100, true)],
+                _ => return None,
+            };
+            Some(app_core::live_browse::LiveRoomPage {
+                rooms,
+                has_next: true,
+            })
+        });
+        let strip = strip_authors(page((1..=100).map(author).collect()), &rooms);
+        assert!(strip.has_more);
+        assert_eq!(strip.authors.len(), 32);
+        assert_eq!(strip.authors[0].room, NonZeroU64::new(110));
+        assert_eq!(strip.authors[1].room, NonZeroU64::new(111));
+        assert_eq!(strip.authors[2].id.get(), 2);
+        assert_eq!(strip.authors[3].id.get(), 99);
+        assert_eq!(strip.authors[4].id.get(), 1);
     }
 
     #[test]

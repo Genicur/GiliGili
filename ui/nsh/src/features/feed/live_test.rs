@@ -170,6 +170,30 @@ fn LiveHarness() -> impl IntoElement {
             }
         });
         on_host_event("test.live", move |event| match event.as_str() {
+            Some("dynamic_strip") => {
+                use mobile_client::social::{Filter, FollowedAuthor, FollowingStrip};
+                b.reset_grid();
+                b.route.set(if shell.tv {
+                    social::tv_start()
+                } else {
+                    social::start(true, Filter::All)
+                });
+                b.load.set(FeedLoad::Idle);
+                b.following.apply(
+                    b,
+                    FollowingStrip {
+                        authors: vec![FollowedAuthor {
+                            id: NonZeroU64::MIN,
+                            name: "开播作者".into(),
+                            avatar: None,
+                            has_update: true,
+                            room: NonZeroU64::new(42),
+                        }],
+                        has_more: false,
+                    },
+                );
+                b.focus.set(Focus::Author(0));
+            }
             Some("gallery_more") => b.live_following.apply(gallery(8..=12), false),
             Some("gallery_empty") => b.live_following.apply(gallery(9..=9), true),
             Some("next_room") => b.change_room(NonZeroU64::new(2).unwrap(), true),
@@ -332,6 +356,33 @@ fn start_harness(
     let mut ui = Headless::start(cfg).map_err(|e| e.to_string())?;
     ui.first_render()?;
     Ok((private, ui))
+}
+
+#[test]
+fn dynamic_strip_opens_live_rooms_on_phone_tablet_and_tv() -> Result<(), String> {
+    for (tv, width, height, sw) in [
+        (false, 390., 844., 390),
+        (false, 1180., 820., 820),
+        (true, 960., 540., 540),
+    ] {
+        let (_private, mut ui) = start_harness(tv, width, height, sw)?;
+        ui.send_host_event("test.live", json!("dynamic_strip"))?;
+        ui.wait_for("id:following-1")?;
+        assert!(ui.shows("直播中"));
+        if tv {
+            ui.send_host_event("giligili.key", json!("right"))?;
+            ui.send_host_event("giligili.key", json!("ok"))?;
+        } else {
+            ui.press("id:following-1")?;
+        }
+        ui.wait_for("text:live-room-42")?;
+        ui.send_host_event("giligili.key", json!("back"))?;
+        ui.wait_for("id:following-1")?;
+        if tv {
+            assert!(ui.screen().accessibility_state("id:following-1")?.selected);
+        }
+    }
+    Ok(())
 }
 
 #[test]

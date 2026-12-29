@@ -1572,7 +1572,7 @@ impl Browser {
             }
             Browse::Social(query) => {
                 if self.shell.secure_storage && social::timeline(route) {
-                    self.following.load(self.shell, refresh);
+                    self.following.load(self, refresh);
                 }
                 self.social.load(self.shell, query, refresh);
             }

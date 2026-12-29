@@ -31,29 +31,50 @@ impl Following {
         self.has_more.set(false);
     }
 
-    pub(super) fn load(self, shell: Shell, refresh: bool) {
+    pub(super) fn apply(self, b: Browser, strip: social::FollowingStrip) {
+        let authors: Vec<_> = strip
+            .authors
+            .into_iter()
+            .map(|a| FollowedAuthor {
+                id: a.id,
+                name: a.name,
+                avatar: a.avatar,
+                room: a.room,
+                has_update: a.has_update,
+            })
+            .collect();
+        if let Focus::Author(index) = b.focus.get_untracked()
+            && index > 0
+            && let Some(previous) = self.authors.get_untracked()
+        {
+            let next = if let Some(author) = previous.get(index - 1) {
+                authors
+                    .iter()
+                    .position(|a| a.id == author.id)
+                    .map_or(0, |i| i + 1)
+            } else if b.shell.tv || index == previous.len() + 1 && self.has_more.get_untracked() {
+                if b.shell.tv || strip.has_more {
+                    authors.len() + 1
+                } else {
+                    0
+                }
+            } else {
+                authors.len() + 1 + usize::from(strip.has_more)
+            };
+            b.focus.set(Focus::Author(next));
+        }
+        self.has_more.set(strip.has_more);
+        self.authors.set(Some(Rc::new(authors)));
+    }
+
+    pub(super) fn load(self, b: Browser, refresh: bool) {
+        let shell = b.shell;
         if !refresh && (self.authors.get_untracked().is_some() || self.pending.get()) {
             return;
         }
         self.pending.replace(true);
         let epoch = shell.identity_epoch.get_untracked();
         let client = shell.client.get();
-        let apply = move |strip: social::FollowingStrip| {
-            self.has_more.set(strip.has_more);
-            self.authors.set(Some(Rc::new(
-                strip
-                    .authors
-                    .into_iter()
-                    .map(|a| FollowedAuthor {
-                        id: a.id,
-                        name: a.name,
-                        avatar: a.avatar,
-                        room: a.room,
-                        has_update: a.has_update,
-                    })
-                    .collect(),
-            )));
-        };
         self.request.start(async move {
             if !refresh {
                 match client
@@ -65,7 +86,7 @@ impl Following {
                             self.pending.replace(false);
                             return;
                         }
-                        apply(strip);
+                        self.apply(b, strip);
                     }
                     Ok((None, _)) => {}
                     Err(e) if e.needs_sign_in() => {
@@ -87,7 +108,7 @@ impl Following {
                 return;
             }
             match result {
-                Ok(strip) => apply(strip),
+                Ok(strip) => self.apply(b, strip),
                 Err(e) if e.needs_sign_in() => {
                     self.has_more.set(false);
                     self.authors.set(None);
@@ -117,6 +138,14 @@ impl Following {
         let Some(authors) = self.authors.get_untracked() else {
             return;
         };
+        if let Some(room) = index
+            .checked_sub(1)
+            .and_then(|i| authors.get(i))
+            .and_then(|a| a.room)
+        {
+            b.open(Target::Live(room));
+            return;
+        }
         if b.shell.tv {
             match index {
                 0 => b.go(super::social::tv_start()),
@@ -171,10 +200,6 @@ impl Following {
             |r| matches!(r, Browse::Social(q) if q.stream==Stream::Following(author.id)),
         ) {
             b.back();
-            return;
-        }
-        if let Some(room) = author.room {
-            b.open(Target::Live(room));
             return;
         }
         let route = Link::Following(author.id).query(author.name.clone());

@@ -40,6 +40,27 @@ pub enum LiveSort {
     Newest,
 }
 
+pub fn followed_rooms(mut load: impl FnMut(NonZeroU32) -> Option<LiveRoomPage>) -> Vec<LiveRoomCard> {
+    let mut rooms = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut page = NonZeroU32::MIN;
+    while let Some(batch) = load(page) {
+        let before = rooms.len();
+        rooms.extend(
+            batch
+                .rooms
+                .into_iter()
+                .filter(|card| card.live && card.streamer_id.is_some_and(|uid| seen.insert(uid))),
+        );
+        if !batch.has_next || rooms.len() == before {
+            break;
+        }
+        let Some(next) = page.checked_add(1) else { break };
+        page = next;
+    }
+    rooms
+}
+
 pub trait LiveDirectory {
     fn live_hot(
         &self,

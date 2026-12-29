@@ -1079,6 +1079,7 @@ impl MainView {
                 self.open_settings(OpenSettings::Section(SettingsSection::Accounts), window, cx)
             }
             DynamicsEvent::User(uid) => self.open_space(SpaceLink::home(*uid), window, cx),
+            DynamicsEvent::Live(room) => self.open_live(*room, window, cx),
             DynamicsEvent::Search(query) => self.search_text(query, window, cx),
             DynamicsEvent::Link(url) => self.open_content_url(url.as_str(), window, cx),
             DynamicsEvent::Share(card) => self.share_message(card.clone(), window, cx),

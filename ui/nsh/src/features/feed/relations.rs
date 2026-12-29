@@ -1430,7 +1430,7 @@ impl Follows {
                         }
                         b.following.clear();
                         if b.route.with_untracked(social::timeline) {
-                            b.following.load(b.shell, true);
+                            b.following.load(b, true);
                         }
                         b.notify(if status.following {
                             "已关注"

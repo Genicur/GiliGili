@@ -123,6 +123,7 @@ pub enum DynamicsEvent {
     CommentWidth(FeedWidth),
     SignIn,
     User(NonZeroU64),
+    Live(NonZeroU64),
     Search(String),
     Link(Url),
     Playlist(ui_core::playback::ListPlayback),
@@ -1273,9 +1274,23 @@ impl DynamicsView {
                 let result = cx
                     .background_executor()
                     .spawn_read(Priority::page(silent), async move {
-                        request
+                        let page = request
                             .dynamic_feed()
-                            .dynamic_followed(cursor.as_deref(), Some(&cookie))
+                            .dynamic_followed(cursor.as_deref(), Some(&cookie))?;
+                        let rooms = if cursor.is_none() {
+                            app_core::live_browse::followed_rooms(|number| {
+                                request
+                                    .live_directory()
+                                    .live_following(number, &cookie)
+                                    .inspect_err(|error| {
+                                        eprintln!("动态页关注直播加载失败：{}", error.diagnostic());
+                                    })
+                                    .ok()
+                            })
+                        } else {
+                            Vec::new()
+                        };
+                        Ok((page, rooms))
                     })
                     .await;
                 let _ = view.update(cx, |view, cx| {
@@ -1288,12 +1303,19 @@ impl DynamicsView {
                     let Body::Feed(feed) = &mut view.body else {
                         return;
                     };
-                    if offset.is_none()
-                        && let Ok(page) = &result
-                        && Reader::selected(&api).is_ok_and(|reader| reader.uid() == Some(uid))
-                    {
-                        snapshots::followed_authors(uid).write_at(api.snapshots(), revision, page);
-                    }
+                    let result = result.map(|(mut page, rooms)| {
+                        if offset.is_none() {
+                            if Reader::selected(&api).is_ok_and(|reader| reader.uid() == Some(uid)) {
+                                snapshots::followed_authors(uid).write_at(
+                                    api.snapshots(),
+                                    revision,
+                                    &page,
+                                );
+                            }
+                            ui_core::dynamics::merge_followed(&mut page.items, &rooms);
+                        }
+                        page
+                    });
                     if silent {
                         feed.followed_refresh = None;
                         if result.is_ok_and(|page| feed.replace_followed_head(page)) {

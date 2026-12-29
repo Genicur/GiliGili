@@ -64,6 +64,8 @@ pub struct Person {
 pub struct FollowedAuthor {
     pub person: Person,
     pub has_update: bool,
+    #[serde(skip)]
+    pub room: Option<NonZeroU64>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
