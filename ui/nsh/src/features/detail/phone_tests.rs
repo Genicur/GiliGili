@@ -988,6 +988,28 @@ fn phone_fullscreen_centered_danmaku_input_pill_responsive_fallback() -> Result<
     ui.wait_for("id:player-options")?;
     assert!(ui.shows("不透明度"));
     assert!(ui.shows("显示区域"));
+    let types = [
+        "label:显示滚动弹幕",
+        "label:显示顶部弹幕",
+        "label:显示底部弹幕",
+        "label:显示彩色弹幕",
+        "label:显示高级弹幕",
+    ];
+    let mut end = None::<f32>;
+    for label in types {
+        let bounds = ui.screen().layout(label)?.ok_or(label)?.bounds;
+        if let Some(x) = end {
+            assert!((bounds.origin.x.0 - x).abs() <= 1.);
+        }
+        end = Some(bounds.origin.x.0 + bounds.size.width.0);
+        assert!(ui.screen().accessibility_state(label)?.selected);
+    }
+    ui.press(types[2])?;
+    for (index, label) in types.into_iter().enumerate() {
+        assert_eq!(ui.screen().accessibility_state(label)?.selected, index != 2);
+    }
+    ui.press(types[2])?;
+    assert!(ui.screen().accessibility_state(types[2])?.selected);
     assert!(
         ui.screen()
             .accessibility_state("id:player-danmaku-settings")?

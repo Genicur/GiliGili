@@ -1,6 +1,5 @@
 use super::*;
-use crate::kit::controls::{CheckStyle, control_row};
-use ui_model::settings::SegmentEdges;
+use crate::kit::controls::{CheckStyle, control_row, joined_segments};
 
 impl Setting {
     pub(super) fn danmaku_visibility(self) -> Option<&'static str> {
@@ -195,21 +194,8 @@ fn joined_switches(
         if index > 0 {
             group = group.child(view().w_full().h(tokens::hairline_width).bg(tokens::BORDER));
         }
-        let buttons = row.iter().enumerate().map(|(i, &item)| {
-            let previous = i.checked_sub(1).map(|j| row[j]);
-            let next = row.get(i + 1).copied();
-            let edges = computed(move || {
-                SegmentEdges::for_selection(
-                    previous.map(selected),
-                    selected(item),
-                    next.map(selected),
-                )
-            });
-            let radius = |round| px(if round { tokens::radius::SEGMENT } else { 0. });
+        let segments = joined_segments(row, selected, |item| {
             button(item)
-                .rounded_l(move || radius(edges.get().round_left))
-                .rounded_r(move || radius(edges.get().round_right))
-                .relative()
                 .when(stacked, |v| v.flex_1())
                 .h(px(height))
                 .hit_slop(move || EdgeInsets {
@@ -217,31 +203,8 @@ fn joined_switches(
                     bottom: vertical,
                     ..Default::default()
                 })
-                .when(i > 0, |v| {
-                    v.child(
-                        view()
-                            .absolute()
-                            .left_0()
-                            .top(px(tokens::space::XS))
-                            .bottom(px(tokens::space::XS))
-                            .w(tokens::hairline_width)
-                            .bg(move || {
-                                if edges.get().divider_left {
-                                    tokens::BORDER.rgba()
-                                } else {
-                                    tokens::transparent()
-                                }
-                            })
-                            .pointer_events(PointerEvents::None),
-                    )
-                })
         });
-        group = group.child(
-            view()
-                .flex_row()
-                .when(stacked, |v| v.w_full())
-                .children(buttons),
-        );
+        group = group.child(segments.when(stacked, |v| v.w_full()));
     }
     group
 }

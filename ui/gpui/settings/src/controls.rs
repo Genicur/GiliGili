@@ -2,7 +2,7 @@ use std::{path::PathBuf, rc::Rc};
 
 use gpui_kit::{
     App, Context, Div, Entity, Focusable, FontWeight, IntoElement, PathPromptOptions, SharedString,
-    RenderOnce, Stateful, Subscription, Window,
+    RenderOnce, Subscription, Window,
     assets::IconName,
     base::{
         input::{InputEvent, InputState},
@@ -17,7 +17,7 @@ use gpui_kit::{
     },
     div,
     prelude::*,
-    px, rems, rgb,
+    rems, rgb,
 };
 
 use crate::{
@@ -35,7 +35,7 @@ use crate::{
     },
 };
 
-pub(super) use ui_kit::ui::settings::{choice, preference_segments as segmented_control};
+pub(super) use ui_kit::ui::settings::{ToggleSegment, choice, preference_segments as segmented_control};
 
 pub(super) const CONTROL_WIDTH: gpui_kit::Rems = ui::rem(192.);
 pub(super) const LAYOUT_CONTROL_WIDTH: gpui_kit::Rems = rems(20.);
@@ -372,24 +372,6 @@ pub(super) fn toggle_group() -> Div {
 
 pub(super) use crate::ui::settings::{removable_chip, toggle_chip};
 
-pub(super) struct ToggleSegment {
-    selected: bool,
-    button: Button,
-    wrapper: Option<Stateful<Div>>,
-}
-
-impl ToggleSegment {
-    pub(super) fn configure(mut self, configure: impl FnOnce(Button) -> Button) -> Self {
-        self.button = configure(self.button);
-        self
-    }
-
-    pub(super) fn wrap(mut self, wrapper: Stateful<Div>) -> Self {
-        self.wrapper = Some(wrapper);
-        self
-    }
-}
-
 pub(super) fn toggle_segment(
     id: impl Into<gpui_kit::ElementId>,
     label: &'static str,
@@ -422,11 +404,11 @@ pub(super) fn toggle_segment(
                 .when(selected, |label| label.font_weight(FontWeight::MEDIUM))
                 .child(label),
         );
-    ToggleSegment { selected, button, wrapper: None }
+    ToggleSegment::new(button, selected)
 }
 
 pub(super) fn multi_select(buttons: impl IntoIterator<Item = ToggleSegment>, cx: &App) -> Div {
-    let mut group = div()
+    let group = div()
         .flex()
         .items_center()
         .min_w_0()
@@ -436,32 +418,7 @@ pub(super) fn multi_select(buttons: impl IntoIterator<Item = ToggleSegment>, cx:
         .border_color(cx.theme().input)
         .rounded(CONTROL_RADIUS)
         .bg(ui::settings::input_surface(cx));
-    let mut buttons = buttons.into_iter().peekable();
-    let mut previous = None;
-    while let Some(segment) = buttons.next() {
-        let next = buttons.peek().map(|next| next.selected);
-        let edges = ui_core::navigation::SegmentEdges::for_selection(previous, segment.selected, next);
-        if edges.divider_left {
-            group = group.child(
-                div()
-                    .w(px(1.))
-                    .ml(-px(1.))
-                    .h(ui::rem(16.))
-                    .flex_none()
-                    .bg(cx.theme().foreground.alpha(0.16)),
-            );
-        }
-        let button = segment
-            .button
-            .when(!edges.round_left, |button| button.rounded_l(px(0.)))
-            .when(!edges.round_right, |button| button.rounded_r(px(0.)));
-        group = match segment.wrapper {
-            Some(wrapper) => group.child(wrapper.child(button)),
-            None => group.child(button),
-        };
-        previous = Some(segment.selected);
-    }
-    group
+    ui::settings::joined_segments(group, buttons, cx.theme().foreground.alpha(0.16))
 }
 
 pub(super) fn numeric_input(state: &Entity<InputState>, unit: &'static str, cx: &App) -> Input {

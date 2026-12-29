@@ -21,7 +21,7 @@ use ui_kit::ui::{
     browse::ghost_colors,
     page::soft_accent_colors,
     player,
-    settings::{CONTROL_HEIGHT, more_settings_button},
+    settings::{CONTROL_HEIGHT, ToggleSegment, joined_segments, more_settings_button},
 };
 
 use super::{DanmakuPreferences, DefaultChanges, DefaultsFeedback, panel::panel_button};
@@ -62,25 +62,7 @@ impl DetailView {
                     .children(appearance)
                     .child(self.danmaku_area(cx)),
             )
-            .child(divider().child(player::danmaku_setting("显示类型").child(
-                player::danmaku_presets(palette).children(BLOCK_TYPES.map(|(kind, label)| {
-                    let shown = !state.blocks_type(kind);
-                    player::danmaku_preset(("block-danmaku", kind as usize), "", shown, palette)
-                        .accessibility_label(format!("显示{label}弹幕"))
-                        .child(
-                            div().child(label).when(!shown, |label| {
-                                label.text_color(rgb(palette.muted)).line_through()
-                            }),
-                        )
-                        .on_click(cx.listener(move |view, _, _, cx| {
-                            if let Some(quick) = view.danmaku_quick_mut(cx) {
-                                quick.defaults.blocked.insert(kind, shown);
-                                view.danmaku.rebuild_cues_and_clear_overlay(cx);
-                                view.danmaku_defaults_changed(cx);
-                            }
-                        }))
-                })),
-            )))
+            .child(divider().child(self.danmaku_types(cx)))
             .child(
                 divider()
                     .flex()
@@ -220,6 +202,29 @@ impl DetailView {
             cx,
             move |view, value, _, cx| view.set_danmaku_quick_number(kind, value, cx),
         )
+    }
+
+    fn danmaku_types(&self, cx: &Context<Self>) -> Div {
+        let palette = self.palette.player();
+        let types = BLOCK_TYPES.map(|(kind, label)| {
+            let shown = !self.danmaku.blocks_type(kind);
+            let button = player::danmaku_preset(("block-danmaku", kind as usize), label, shown, palette)
+                .accessibility_label(format!("显示{label}弹幕"))
+                .when(!shown, |button| button.text_color(rgb(palette.muted)))
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    if let Some(quick) = view.danmaku_quick_mut(cx) {
+                        quick.defaults.blocked.insert(kind, shown);
+                        view.danmaku.rebuild_cues_and_clear_overlay(cx);
+                        view.danmaku_defaults_changed(cx);
+                    }
+                }));
+            ToggleSegment::new(button, shown)
+        });
+        player::danmaku_setting("显示类型").child(joined_segments(
+            player::danmaku_presets(palette).gap_0().items_center(),
+            types,
+            rgb(palette.ink).opacity(0.16).into(),
+        ))
     }
 
     fn danmaku_area(&self, cx: &Context<Self>) -> Div {

@@ -1,6 +1,6 @@
 use gpui_kit::{
     AnyElement, App, Context, Div, ElementId, Entity, FontWeight, Hsla, IntoElement, Rems, RenderOnce,
-    SharedString, Subscription, Window,
+    SharedString, Stateful, Subscription, Window,
     assets::IconName,
     base::{Tab, Tabs, input::InputState},
     component::{
@@ -562,6 +562,54 @@ impl SegmentColors {
     pub fn pressed(self) -> Hsla {
         self.ink.opacity(0.16)
     }
+}
+
+pub struct ToggleSegment {
+    selected: bool,
+    button: Button,
+    wrapper: Option<Stateful<Div>>,
+}
+
+impl ToggleSegment {
+    pub fn new(button: Button, selected: bool) -> Self {
+        Self { selected, button, wrapper: None }
+    }
+
+    pub fn configure(mut self, configure: impl FnOnce(Button) -> Button) -> Self {
+        self.button = configure(self.button);
+        self
+    }
+
+    pub fn wrap(mut self, wrapper: Stateful<Div>) -> Self {
+        self.wrapper = Some(wrapper);
+        self
+    }
+}
+
+pub fn joined_segments(
+    mut group: Div,
+    buttons: impl IntoIterator<Item = ToggleSegment>,
+    divider: Hsla,
+) -> Div {
+    let mut buttons = buttons.into_iter().peekable();
+    let mut previous = None;
+    while let Some(segment) = buttons.next() {
+        let next = buttons.peek().map(|next| next.selected);
+        let edges = ui_core::navigation::SegmentEdges::for_selection(previous, segment.selected, next);
+        if edges.divider_left {
+            group = group.child(div().w(px(1.)).ml(-px(1.)).h(super::rem(16.)).flex_none().bg(divider));
+        }
+        let button = segment
+            .button
+            .when(!edges.round_left, |button| button.rounded_l(px(0.)))
+            .when(!edges.round_right, |button| button.rounded_r(px(0.)));
+        group = match segment.wrapper {
+            Some(wrapper) => group.child(wrapper.child(button)),
+            None => group.child(button),
+        };
+        previous = Some(segment.selected);
+    }
+    group
 }
 
 pub fn preference_segments(

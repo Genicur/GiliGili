@@ -1,5 +1,8 @@
 use super::*;
-use crate::kit::{controls::switch_indicator, sheet::step_slider};
+use crate::kit::{
+    controls::{joined_segments, switch_indicator},
+    sheet::step_slider,
+};
 use Control::{
     Advanced, Area, Bottom, Colored, Enabled, FullscreenSize, Merge, Opacity, Scroll, Subjects,
     Top, Weight, WindowSize,
@@ -152,6 +155,71 @@ impl Player {
         });
     }
 
+    fn comment_types(self) -> View {
+        let types = [
+            (Scroll, "滚动"),
+            (Top, "顶部"),
+            (Bottom, "底部"),
+            (Colored, "彩色"),
+            (Advanced, "高级"),
+        ];
+        let shown =
+            move |(control, _): (Control, &str)| self.danmaku.with(|p| control.selected(p) == 0);
+        let group = joined_segments(&types, shown, |item @ (control, label)| {
+            view()
+                .role(AccessibilityRole::Button)
+                .label(format!("显示{label}弹幕"))
+                .accessibility_state(move || AccessibilityState {
+                    selected: shown(item),
+                    ..Default::default()
+                })
+                .flex_1()
+                .min_w_0()
+                .h(px(28.))
+                .hit_slop(EdgeInsets {
+                    top: px(4.),
+                    bottom: px(4.),
+                    ..Default::default()
+                })
+                .items_center()
+                .justify_center()
+                .bg(move || {
+                    if shown(item) {
+                        tokens::ACCENT.rgba().opacity(0.19)
+                    } else {
+                        tokens::transparent()
+                    }
+                })
+                .hover(|v| v.bg(tokens::HOVER))
+                .active(|v| v.bg(tokens::PRESSED))
+                .focus_visible(|v| v.border_1().border_color(tokens::FOCUS_RING))
+                .on_press(move || {
+                    self.shell.note_touch_input();
+                    self.edit_comment(|p| control.apply(p, 1 - control.selected(p)));
+                })
+                .child(
+                    text(label)
+                        .number_of_lines(1)
+                        .text_size(px(13.))
+                        .text_color(move || {
+                            if shown(item) {
+                                tokens::ACCENT
+                            } else {
+                                tokens::MUTED
+                            }
+                            .rgba()
+                        }),
+                )
+        });
+        named("显示类型").child(
+            group
+                .flex_1()
+                .min_w_0()
+                .rounded(px(tokens::radius::SM))
+                .bg(move || tokens::INK.rgba().opacity(0.05)),
+        )
+    }
+
     pub(super) fn inline_comments(self) -> View {
         let feedback = self.triggers.feedback;
         let changed = move || {
@@ -174,47 +242,31 @@ impl Player {
                 "弹幕字号",
             ))
             .child(self.adjust(Control::Duration, "滚动速度"));
-        let types: &[(Control, &str)] = &[
-            (Scroll, "滚动"),
-            (Top, "顶部"),
-            (Bottom, "底部"),
-            (Colored, "彩色"),
-            (Advanced, "高级"),
-        ];
-        for (name, items) in [
-            (
-                "显示区域",
-                &[(Area, "1/4"), (Area, "半屏"), (Area, "3/4"), (Area, "全屏")][..],
-            ),
-            ("显示类型", types),
-        ] {
-            body =
-                body.child(named(name).children(items.iter().copied().enumerate().map(
-                    move |(i, (c, label))| {
-                        let active = move || {
-                            self.danmaku
-                                .with(|p| c.selected(p) == if c == Area { i } else { 0 })
-                        };
-                        button(label, move || {
-                            self.shell.note_touch_input();
-                            self.edit_comment(|p| {
-                                c.apply(p, if c == Area { i } else { 1 - c.selected(p) })
-                            })
-                        })
-                        .flex_1()
-                        .h(px(28.))
-                        .bg(move || {
-                            if active() {
-                                tokens::ACCENT.rgba().opacity(0.19)
-                            } else {
-                                tokens::INK.rgba().opacity(0.05)
-                            }
-                        })
-                        .opacity(move || if active() { 1. } else { 0.48_f32 })
-                    },
-                )))
-                .child(line());
-        }
+        let areas = ["1/4", "半屏", "3/4", "全屏"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, label)| {
+                let active = move || self.danmaku.with(|p| Area.selected(p) == i);
+                button(label, move || {
+                    self.shell.note_touch_input();
+                    self.edit_comment(|p| Area.apply(p, i))
+                })
+                .flex_1()
+                .h(px(28.))
+                .bg(move || {
+                    if active() {
+                        tokens::ACCENT.rgba().opacity(0.19)
+                    } else {
+                        tokens::INK.rgba().opacity(0.05)
+                    }
+                })
+                .opacity(move || if active() { 1. } else { 0.48_f32 })
+            });
+        body = body
+            .child(named("显示区域").children(areas))
+            .child(line())
+            .child(self.comment_types())
+            .child(line());
         let step = move |up| {
             self.shell.note_touch_input();
             self.edit_comment(|p| {
