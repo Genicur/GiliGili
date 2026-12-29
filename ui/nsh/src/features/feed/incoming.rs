@@ -5,6 +5,7 @@ use nsh_core::element::{DialogCloser, next_open_text, next_url_scheme_open};
 use super::*;
 
 mod card;
+mod glass;
 
 #[derive(Clone)]
 enum Prompt {

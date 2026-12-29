@@ -5,7 +5,8 @@ mod common;
 use std::{collections::BTreeSet, time::Duration};
 
 use common::*;
-use nsh_testing::{DialogAnswer, Headless};
+use nsh_core::prelude::{Size, point, px};
+use nsh_testing::{DialogAnswer, DragOptions, Headless};
 use serde_json::json;
 
 #[test]
@@ -101,14 +102,31 @@ fn newer_offer_supersedes_old_and_return_restores_paused_parent() -> Result<(), 
 #[test]
 fn phone_offers_only_the_latest_link_and_can_decline_without_playing() -> Result<(), String> {
     let (_root, mut ui) = guest_with_device(false, false, false, false, Some(390))?;
+    ui.set_environment("Android 13", |env| env.os_version = (33, 0))?;
     ui.send_url_scheme("https://b23.tv/abc?tracking=discard");
     expect(&mut ui, "id:incoming-cancel")?;
+    let glass = panel_alpha(&ui)?;
+    assert!(glass < 128);
     assert!(ui.screen().id("id:incoming-listen").is_err());
     ui.press("id:incoming-collapse")?;
     expect(&mut ui, "id:incoming-capsule")?;
     assert!(ui.screen().id("id:incoming-accept").is_err());
     ui.press("id:incoming-capsule")?;
     expect(&mut ui, "id:incoming-cancel")?;
+    ui.drag(
+        "id:incoming-card",
+        point(px(0.), px(-18.)),
+        DragOptions::default(),
+    )?;
+    expect(&mut ui, "id:incoming-card")?;
+    ui.drag(
+        "id:incoming-card",
+        point(px(0.), px(-48.)),
+        DragOptions::default(),
+    )?;
+    expect(&mut ui, "id:incoming-capsule")?;
+    ui.press("id:incoming-capsule")?;
+    expect(&mut ui, "id:incoming-accept")?;
     ui.press("id:incoming-accept")?;
     ui.send_url_scheme("https://www.bilibili.com/video/BV1B7411m7LV?t=73&tag=discard");
     expect(&mut ui, "id:incoming-listen")?;
@@ -130,11 +148,26 @@ fn phone_offers_only_the_latest_link_and_can_decline_without_playing() -> Result
         s.id("id:incoming-card").is_err()
     })?;
     assert_eq!(media_id(ui.screen()), None);
-    paste_preserves_search_and_respects_safe_insets(&mut ui)
+    ui.set_environment("Android 12 with reduced motion", |env| {
+        env.os_version = (31, 0);
+        env.reduce_motion = true;
+    })?;
+    paste_preserves_search_and_respects_safe_insets(&mut ui, glass)
 }
 
-fn paste_preserves_search_and_respects_safe_insets(ui: &mut Headless) -> Result<(), String> {
-    use nsh_core::prelude::{Size, px};
+fn panel_alpha(ui: &Headless) -> Result<u8, String> {
+    let style = ui
+        .screen()
+        .view_style("id:incoming-card")?
+        .ok_or("missing card")?;
+    assert_eq!(style.effective_opacity, 1.);
+    Ok(style.background_color.unwrap_or_default().to_be_bytes()[3])
+}
+
+fn paste_preserves_search_and_respects_safe_insets(
+    ui: &mut Headless,
+    glass: u8,
+) -> Result<(), String> {
     ui.set_viewport(Size {
         width: px(320.),
         height: px(640.),
@@ -146,6 +179,7 @@ fn paste_preserves_search_and_respects_safe_insets(ui: &mut Headless) -> Result<
     ui.set_clipboard(Some("【分享】 https://b23.tv/abc?tag=discard".into()));
     ui.press("id:search-paste")?;
     expect(ui, "id:incoming-card")?;
+    assert!(panel_alpha(ui)? > glass);
     let rect = ui
         .screen()
         .layout("id:incoming-card")?

@@ -8,48 +8,16 @@ fn logo() -> impl IntoElement {
     .size(px(28.))
 }
 
-fn glass(compact: bool) -> View {
-    let base = view()
-        .rounded(px(if compact { 24. } else { 36. }))
-        .overflow_hidden()
-        .backdrop_blur(px(26.))
-        .bg(rgba(0x050609ed))
-        .border_1()
-        .border_color(rgba(0xffffff54))
-        .bg_linear_to_b()
-        .gradient_from(rgba(0xaedbff29))
-        .gradient_to(rgba(0x809bf00b));
-    if untracked(reduce_motion) {
-        return base;
-    }
-    let spring = animated_value(0.);
-    let _ = spring.spring(
-        1.,
-        Spring {
-            stiffness: 355.,
-            damping: 31.,
-            mass: 1.,
-            velocity: None,
-            frame_rate: None,
-        },
-    );
-    cleanup(move || spring.stop());
-    let start = if compact { 0.86 } else { 0.68 };
-    let offset = if compact { -12. } else { -38. };
-    base.bind_scale(&spring.interpolate(&[0., 1.], &[start, 1.]))
-        .bind_translate_y(&spring.interpolate(&[0., 1.], &[offset, 0.]))
-        .bind_opacity(&spring.interpolate(&[0., 0.65, 1.], &[0., 1., 1.]))
-}
-
 impl Inbox {
     fn close_button(self) -> View {
         view()
-            .size(px(44.))
+            .size(px(tokens::MIN_TOUCH_TARGET))
             .items_center()
             .justify_center()
             .test_id("incoming-close")
             .role(AccessibilityRole::Button)
             .label("关闭链接提示")
+            .active(|v| v.opacity(0.65))
             .on_press(move || self.dismiss())
             .child(
                 view()
@@ -58,7 +26,7 @@ impl Inbox {
                     .items_center()
                     .justify_center()
                     .bg(rgba(0xffffff18))
-                    .child(icon(CLOSE, 15., || rgb(0xffffff))),
+                    .child(icon(CLOSE, 17., || rgb(0xffffff))),
             )
     }
 
@@ -76,23 +44,16 @@ impl Inbox {
             .pt(|| safe_area().top + px(6.))
             .items_center()
             .child(
-                glass(true)
+                glass::surface(true, move || self.dismiss())
                     .flex_row()
                     .items_center()
-                    .on_pan_end(move |e: &PanEvent| {
-                        if !e.cancelled
-                            && (e.translation.y.0 < -24. || e.translation.x.0.abs() > 40.)
-                        {
-                            self.dismiss();
-                        }
-                    })
                     .child(
                         view()
-                            .h(px(44.))
+                            .h(px(tokens::MIN_TOUCH_TARGET))
                             .flex_row()
                             .items_center()
                             .gap(px(8.))
-                            .pl(px(10.))
+                            .pl(px(8.))
                             .test_id("incoming-capsule")
                             .role(AccessibilityRole::Button)
                             .label("展开哔哩哔哩链接")
@@ -120,28 +81,24 @@ impl Inbox {
     }
 
     pub(super) fn surface(self) -> impl IntoElement {
-        let panel = glass(false)
+        let panel = glass::surface(false, move || self.compact.set(true))
             .w_full()
             .max_w(px(408.))
             .test_id("incoming-card")
-            .px(px(16.))
-            .pt(px(5.))
-            .pb(px(16.))
-            .gap(px(6.))
+            .px(px(glass::INSET))
+            .pt(px(8.))
+            .pb(px(glass::INSET))
+            .gap(px(8.))
             .on_press(|| {})
-            .on_pan_end(move |e: &PanEvent| {
-                if !e.cancelled && (e.translation.y.0 < -28. || e.translation.x.0.abs() > 52.) {
-                    self.compact.set(true);
-                }
-            })
             .child(
                 view()
                     .flex_row()
                     .items_center()
+                    .mr(px(-8.))
                     .child(
                         view()
                             .flex_row()
-                            .h(px(44.))
+                            .h(px(tokens::MIN_TOUCH_TARGET))
                             .gap(px(6.))
                             .items_center()
                             .flex_1()
@@ -157,7 +114,7 @@ impl Inbox {
                                     .text_color(rgb(0xffffff)),
                             )
                             .child(view().flex_1())
-                            .child(icon(LINK, 14., || rgb(0xdce8f8)))
+                            .child(icon(LINK, 15., || rgb(0xe0eaf6)))
                             .child(
                                 text(move || {
                                     self.pending.with(|p| match p {
@@ -168,8 +125,9 @@ impl Inbox {
                                         _ => "哔哩哔哩".into(),
                                     })
                                 })
-                                .text_size(px(12.))
-                                .text_color(rgb(0xdce8f8)),
+                                .text_size(px(13.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(0xe0eaf6)),
                             ),
                     )
                     .child(self.close_button()),
@@ -192,7 +150,7 @@ impl Inbox {
                         view()
                             .absolute()
                             .inset_0()
-                            .bg(rgba(0x05102a40))
+                            .bg(rgba(0x060e202e))
                             .on_press(move || self.dismiss()),
                     )
                     .child(panel),
@@ -283,8 +241,8 @@ impl Inbox {
             ));
         }
         view()
-            .map(crate::kit::transition::fade(130.))
-            .gap(px(15.))
+            .map(glass::reveal)
+            .gap(px(16.))
             .child(
                 view()
                     .flex_row()
@@ -306,13 +264,14 @@ impl Inbox {
                                 text(title)
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(rgb(0xffffff))
-                                    .text_size(px(16.))
+                                    .text_size(px(17.))
                                     .number_of_lines(2),
                             )
                             .child(
                                 text(subtitle)
-                                    .text_color(rgb(0xdce8f8))
-                                    .text_size(px(13.))
+                                    .text_color(rgb(0xe0eaf6))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_size(px(14.))
                                     .number_of_lines(2),
                             ),
                     ),
@@ -329,23 +288,16 @@ fn action(
     press: impl Fn() + 'static,
 ) -> View {
     let ink = rgb(if primary { 0x091d2b } else { 0xffffff });
-    view()
+    glass::control(primary)
         .test_id(id)
         .role(AccessibilityRole::Button)
         .flex_1()
         .flex_row()
         .gap(px(6.))
-        .h(px(44.))
-        .rounded(px(22.))
+        .h(px(tokens::MIN_TOUCH_TARGET))
+        .rounded(px(glass::BUTTON_RADIUS))
         .items_center()
         .justify_center()
-        .bg(if primary {
-            rgb(0xa6dcff)
-        } else {
-            rgba(0xffffff24)
-        })
-        .border_1()
-        .border_color(rgba(0xffffff42))
         .on_press(press)
         .child(glyph.map(|source| icon(source, 17., move || ink)))
         .child(
