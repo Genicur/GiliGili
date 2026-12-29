@@ -450,7 +450,14 @@ fn stacked_segments_fill_trough_with_equal_width_options() -> Result {
             .ok_or("missing segment frame")?;
         widths.push(width);
     }
-    assert!(widths.iter().all(|w| (*w - 118.).abs() < 2.), "{widths:?}");
+    assert!(
+        widths.iter().all(|w| (*w - widths[0]).abs() <= 1.),
+        "{widths:?}"
+    );
+    assert!(
+        (widths.iter().sum::<f32>() - 362.).abs() <= 1.,
+        "{widths:?}"
+    );
     Ok(())
 }
 

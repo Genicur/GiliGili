@@ -4,10 +4,9 @@ use crate::focus::shows_focus;
 use crate::icons::{MOVE_DOWN, MOVE_UP};
 
 const SEGMENT_FONT: f32 = 13.;
-const SEGMENT_GAP: f32 = 2.;
-const SEGMENT_INSET: f32 = 3.;
-const SEGMENT_PADDING: f32 = 5.;
+const SEGMENT_PADDING: f32 = 7.;
 const SWATCH_GAP: f32 = 5.;
+pub const SEGMENT_HEIGHT: f32 = 32.;
 
 pub fn stepper(
     ctx: Memo<impl ControlContext>,
@@ -94,9 +93,7 @@ pub fn segments_width(labels: &[String], swatch: bool) -> f32 {
         0.
     };
     let width = (longest.ceil() + 2. * SEGMENT_PADDING + extra).max(tokens::MIN_TOUCH_TARGET);
-    width * labels.len() as f32
-        + SEGMENT_GAP * labels.len().saturating_sub(1) as f32
-        + 2. * SEGMENT_INSET
+    width * labels.len() as f32 + 2.
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -115,22 +112,23 @@ pub fn segments(
     let height = if stacked && swatch {
         tokens::MIN_TOUCH_TARGET
     } else {
-        28.
+        SEGMENT_HEIGHT
     };
+    let last = labels.len().saturating_sub(1);
+    let top_right = if two_columns { 1 } else { last };
+    let bottom_left = if two_columns { last / 2 * 2 } else { 0 };
+    let radius = px(tokens::radius::SM - 1.);
     view()
         .flex_row()
         .items_center()
         .when(two_columns, |v| v.flex_wrap())
         .when(stacked, |v| v.w_full())
         .when(!stacked, |v| v.w(px(segments_width(&labels, swatch))))
-        .rounded(px(tokens::radius::MD))
-        .p(px(SEGMENT_INSET))
-        .when(!two_columns, |v| v.gap(px(SEGMENT_GAP)))
-        .hit_slop(controls::touch_insets_for_height(
-            height + 2. * SEGMENT_INSET,
-            Some(0.),
-        ))
-        .bg(tokens::SEGMENT_TROUGH)
+        .rounded(px(tokens::radius::SM))
+        .border(tokens::hairline_width)
+        .border_color(tokens::BORDER)
+        .hit_slop(controls::touch_insets_for_height(height, Some(0.)))
+        .bg(tokens::BG)
         .children(labels.into_iter().enumerate().map(move |(i, label)| {
             let active = move || selected() == i;
             view()
@@ -143,17 +141,13 @@ pub fn segments(
                 .when(vertical_swatch, |v| v.flex_col())
                 .px(px(if stacked { 2. } else { SEGMENT_PADDING }))
                 .min_h(px(height))
-                .gap(px(if vertical_swatch {
-                    SEGMENT_GAP
-                } else {
-                    SWATCH_GAP
-                }))
-                .rounded(px(tokens::radius::SM))
+                .gap(px(if vertical_swatch { 2. } else { SWATCH_GAP }))
+                .when(i == 0, |v| v.rounded_tl(radius))
+                .when(i == last, |v| v.rounded_br(radius))
+                .when(i == top_right, |v| v.rounded_tr(radius))
+                .when(i == bottom_left, |v| v.rounded_bl(radius))
                 .when(!two_columns, |v| {
-                    v.hit_slop(controls::touch_insets_for_height(
-                        height,
-                        Some(SEGMENT_GAP * 0.5),
-                    ))
+                    v.hit_slop(controls::touch_insets_for_height(height, Some(0.)))
                 })
                 .role(AccessibilityRole::Button)
                 .label(label.clone())
@@ -163,19 +157,41 @@ pub fn segments(
                 })
                 .disabled(move || !enabled())
                 .opacity(move || if enabled() { 1. } else { 0.45_f32 })
+                .bg(move || {
+                    if active() {
+                        tokens::active_fill_rgba()
+                    } else {
+                        tokens::transparent()
+                    }
+                })
                 .hover(move |v| {
                     v.bg(move || {
                         if active() {
-                            tokens::transparent()
+                            tokens::active_fill_rgba()
                         } else {
-                            tokens::INK.rgba().opacity(0.04)
+                            tokens::HOVER.rgba()
                         }
                     })
                 })
                 .active(|v| v.opacity(0.76))
-                .child(when(active, || {
-                    controls::segment_thumb_layer(tokens::radius::SM)
-                }))
+                .when(i > 0 && (!two_columns || i % 2 == 1), |v| {
+                    v.child(
+                        view()
+                            .absolute()
+                            .left_0()
+                            .top(px((height - 16.) / 2.))
+                            .w(tokens::hairline_width)
+                            .h(px(16.))
+                            .pointer_events(PointerEvents::None)
+                            .bg(move || {
+                                if active() || selected() == i - 1 {
+                                    tokens::transparent()
+                                } else {
+                                    tokens::hairline_strong()
+                                }
+                            }),
+                    )
+                })
                 .children(swatch.then(|| sample(i)))
                 .child(dynamic(move || {
                     let is_active = active();
