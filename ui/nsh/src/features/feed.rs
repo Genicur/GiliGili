@@ -618,7 +618,6 @@ pub(in crate::features) struct Browser {
     list: ElementRef,
     visible: Stored<Option<(usize, usize)>>,
     grid_reveal: crate::kit::reveal::CoverReveal,
-    prefetched_until: Stored<usize>,
     geometry: Memo<Geometry>,
     grid_width: grid_width::GridResize,
     chrome: Memo<Rc<Chrome>>,
@@ -843,7 +842,6 @@ fn browser(shell: Shell) -> Browser {
         list: element_ref(),
         visible: stored(None),
         grid_reveal: crate::kit::reveal::CoverReveal::new(6),
-        prefetched_until: stored(0),
         grid_width,
         favorites,
         geometry,
@@ -1436,26 +1434,15 @@ impl Browser {
             return;
         }
         let layout = self.geometry.get_untracked();
-        let display = layout.metrics.width * pixel_ratio();
-        let width = if display <= 352. {
-            352
-        } else if display <= 480. {
-            480
-        } else {
-            640
-        };
-        let portrait = layout.metrics.portrait;
-        let urls: Vec<String> = self.rows.with(|rows| {
-            rows.items
-                .iter()
-                .skip(start)
-                .take(end - start)
-                .filter_map(|card| catalog::cover_url(card.cover.as_deref(), width, portrait))
-                .collect()
+        let ctx = self.shell.policy_untracked();
+        self.rows.with(|rows| {
+            for (index, card) in rows.items.iter().enumerate().skip(start).take(end - start) {
+                let (width, portrait) = layout.card_metrics(ctx, index).cover_size();
+                if let Some(url) = catalog::cover_url(card.cover.as_deref(), width, portrait) {
+                    drop(prefetch_image(url));
+                }
+            }
         });
-        for url in urls {
-            drop(prefetch_image(url));
-        }
     }
 
     fn reset(self) {
@@ -1488,7 +1475,6 @@ impl Browser {
         self.count.set(0);
         self.visible.replace(None);
         self.grid_reveal.reset();
-        self.prefetched_until.replace(0);
         self.anchor.replace(0);
         self.scrolled(0.);
         self.load.set(FeedLoad::Idle);
@@ -2001,7 +1987,6 @@ impl Browser {
                 self.dismissed.update(|map| map.clear());
             }
             self.grid_reveal.reset_viewport();
-            self.prefetched_until.replace(0);
             self.revision.update(|n| *n += 1);
             self.list.scroll_to_offset(px(0.), false);
             self.anchor.replace(0);
@@ -2009,9 +1994,9 @@ impl Browser {
             if matches!(self.focus.get_untracked(), Focus::Card(_)) {
                 self.focus.set(Focus::Card(0));
             }
-            let initial_prefetch = (cols * visible_rows + usize::from(layout.featured)).min(count);
-            self.prefetch_grid_range(0, initial_prefetch);
-            self.prefetched_until.replace(initial_prefetch);
+            if self.shell.family == UiFamily::LargeScreen {
+                self.prefetch_grid_range(0, (cols * visible_rows).min(count));
+            }
         }
         self.count.set(count);
         if append && self.route.with_untracked(library::history) {
@@ -3900,7 +3885,7 @@ impl Browser {
                 let layout = geo.get_untracked();
                 let visible = v
                     .viewable
-                    .map(|(first, last)| {
+                    .and_then(|(first, last)| {
                         if phone_live {
                             let forward = v.previous.is_some_and(|(prev, _)| first > prev);
                             return live_lines.with_untracked(|lines| {
@@ -3912,8 +3897,8 @@ impl Browser {
                                             _ => None,
                                         }
                                     });
-                                let start = cards.next().unwrap_or_default();
-                                (start.0, cards.next_back().unwrap_or(start).1)
+                                let start = cards.next()?;
+                                Some((start.0, cards.next_back().unwrap_or(start).1))
                             });
                         }
                         if posts {
@@ -3923,30 +3908,32 @@ impl Browser {
                             let last_card = ((last + 1) * cols)
                                 .saturating_sub(1)
                                 .min(total.saturating_sub(1));
-                            return (first_card, last_card);
+                            return Some((first_card, last_card));
                         }
                         if let Some(groups) = self.history_sections.get_untracked() {
-                            return (groups.nearest(first), groups.nearest(last));
+                            return Some((groups.nearest(first), groups.nearest(last)));
                         }
                         let first = if first == 0 {
                             0
                         } else {
                             layout.card_index(first)
                         };
-                        (first, layout.card_index(last))
+                        Some((first, layout.card_index(last)))
                     })
                     .or_else(|| {
                         (layout.featured && self.count.get_untracked() > 0).then_some((0, 0))
                     });
                 let previous = self.visible.replace(visible);
-                if let Some((_, last)) = visible {
-                    let target =
-                        (last + 1 + layout.columns.max(1) * 3).min(self.count.get_untracked());
-                    let already = self.prefetched_until.get();
-                    if target > already {
-                        self.prefetch_grid_range(already, target);
-                        self.prefetched_until.replace(target);
-                    }
+                if !directory
+                    && !posts
+                    && let Some(range) = next_covers(
+                        previous,
+                        visible,
+                        layout.columns,
+                        self.count.get_untracked(),
+                    )
+                {
+                    self.prefetch_grid_range(range.start, range.end);
                 }
                 if previous.is_none()
                     && visible.is_some()
@@ -4361,9 +4348,45 @@ fn grid_move(geo: Geometry, index: usize, count: usize, key: &str) -> usize {
     }
 }
 
+fn next_covers(
+    previous: Option<(usize, usize)>,
+    visible: Option<(usize, usize)>,
+    columns: usize,
+    count: usize,
+) -> Option<std::ops::Range<usize>> {
+    let (old_first, old_last) = previous?;
+    let (first, last) = visible?;
+    let ahead = columns.max(1) * 2;
+    let range = if first < old_first {
+        first.saturating_sub(ahead)..first.min(old_first.saturating_sub(ahead))
+    } else if last > old_last {
+        (last + 1).max(old_last + 1 + ahead)..(last + 1 + ahead).min(count)
+    } else {
+        return None;
+    };
+    (!range.is_empty()).then_some(range)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cover_prediction_stays_near_the_viewport_in_both_directions() {
+        assert_eq!(next_covers(None, Some((0, 5)), 2, 100), None);
+        assert_eq!(
+            next_covers(Some((0, 5)), Some((72, 77)), 2, 100),
+            Some(78..82)
+        );
+        assert_eq!(
+            next_covers(Some((72, 77)), Some((10, 15)), 2, 100),
+            Some(6..10)
+        );
+        assert_eq!(
+            next_covers(Some((10, 15)), Some((92, 97)), 2, 100),
+            Some(98..100)
+        );
+    }
+
     use crate::policy::{DeviceKind, Inset};
 
     fn test_ctx(width: f32, height: f32, tv: bool) -> UiContext {
