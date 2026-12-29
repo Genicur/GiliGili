@@ -117,7 +117,7 @@ jobs:
   mobile-runner:
     needs: plan
     if: >-
-      needs.plan.outputs.mobile == 'true' && (inputs.runner || 'auto') == 'auto' &&
+      inputs.mobile && needs.plan.outputs.mobile == 'true' && inputs.runner == 'auto' &&
       github.repository == 'mengdehong/GiliGili' && github.ref == 'refs/heads/main' &&
       github.event_name != 'pull_request'
     permissions:
