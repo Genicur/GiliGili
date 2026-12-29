@@ -406,12 +406,28 @@ impl Preview {
         lines
     }
     pub fn render(
-        &self,
+        preview: Signal<Self>,
         ctx: Memo<impl ControlContext>,
+        viewport: Option<ElementRef>,
         wrap: impl Fn(Entry, View, String) -> View + Copy + 'static,
     ) -> View {
+        let folders = computed(move || preview.with(|p| p.folders.clone()));
+        let following = computed(move || preview.with(|p| p.following.clone()));
         let style = ctx.get_untracked().controls().typography;
-        let section = |title: &'static str, all: Entry, items: Vec<View>| {
+        let bounds = viewport.map(|target| {
+            let bounds = signal(None);
+            nsh_core::element::watch_measure(
+                move || target.node(),
+                move |m, _| {
+                    bounds.set(Some(Bounds {
+                        origin: m.page,
+                        size: m.frame.size,
+                    }));
+                },
+            );
+            bounds
+        });
+        let section = move |title: &'static str, all: Entry, items: Vec<View>| {
             let more = wrap(
                 all,
                 view()
@@ -438,7 +454,7 @@ impl Preview {
                         .child(crate::MediaRail::strip(8., items)),
                 )
         };
-        let tile = || {
+        let tile = move || {
             view()
                 .w(px(style.body * 11.))
                 .h(px(style.body * 4.4))
@@ -453,53 +469,107 @@ impl Preview {
         view()
             .w_full()
             .gap(px(12.))
-            .child((!self.folders.is_empty()).then(|| {
-                section(
-                    "收藏夹",
-                    AllFolders,
-                    self.folders
-                        .iter()
-                        .map(|(id, name, count)| {
-                            wrap(
-                                Folder(*id),
-                                tile()
-                                    .child(icon(SAVE, style.section, || ACCENT.rgba()))
-                                    .child(
-                                        view()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .child(label(name.clone(), style.body, PRIMARY))
-                                            .child(label(
-                                                format!("{count} 个视频"),
-                                                style.meta,
-                                                MUTED,
-                                            )),
-                                    ),
-                                name.clone(),
-                            )
-                        })
-                        .collect(),
-                )
+            .child(dynamic(move || {
+                folders.with(|items| {
+                    (!items.is_empty()).then(|| {
+                        section(
+                            "收藏夹",
+                            AllFolders,
+                            items
+                                .iter()
+                                .map(|(id, name, count)| {
+                                    wrap(
+                                        Folder(*id),
+                                        tile()
+                                            .child(icon(SAVE, style.section, || ACCENT.rgba()))
+                                            .child(
+                                                view()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .child(label(name.clone(), style.body, PRIMARY))
+                                                    .child(label(
+                                                        format!("{count} 个视频"),
+                                                        style.meta,
+                                                        MUTED,
+                                                    )),
+                                            ),
+                                        name.clone(),
+                                    )
+                                })
+                                .collect(),
+                        )
+                    })
+                })
             }))
-            .child((!self.following.is_empty()).then(|| {
-                section(
-                    "我的关注",
-                    AllFollowing,
-                    self.following
-                        .iter()
-                        .map(|(id, name, avatar)| {
-                            wrap(
-                                Creator(*id),
-                                tile()
-                                    .child(UserCard::avatar(avatar.clone(), style.body * 2.6))
-                                    .child(
-                                        label(name.clone(), style.body, PRIMARY).flex_1().min_w_0(),
-                                    ),
-                                name.clone(),
-                            )
-                        })
-                        .collect(),
-                )
+            .child(dynamic(move || {
+                following.with(|items| {
+                    (!items.is_empty()).then(|| {
+                        section(
+                            "我的关注",
+                            AllFollowing,
+                            items
+                                .iter()
+                                .map(|(id, name, avatar)| {
+                                    wrap(
+                                        Creator(*id),
+                                        tile()
+                                            .child(preview_avatar(
+                                                avatar.clone(),
+                                                style.body * 2.6,
+                                                bounds,
+                                            ))
+                                            .child(
+                                                label(name.clone(), style.body, PRIMARY)
+                                                    .flex_1()
+                                                    .min_w_0(),
+                                            ),
+                                        name.clone(),
+                                    )
+                                })
+                                .collect(),
+                        )
+                    })
+                })
             }))
     }
+}
+
+fn preview_avatar(
+    source: Option<String>,
+    size: f32,
+    viewport: Option<Signal<Option<Bounds<Points>>>>,
+) -> View {
+    let Some(viewport) = viewport.filter(|_| source.is_some()) else {
+        return UserCard::avatar(source, size);
+    };
+    let target = element_ref();
+    let position = signal(None);
+    let ready = signal(false);
+    nsh_core::element::watch_measure(
+        move || {
+            if ready.get_untracked() {
+                None
+            } else {
+                target.node()
+            }
+        },
+        move |m, _| position.set(Some(m.page)),
+    );
+    effect(move || {
+        if !ready.get()
+            && let (Some(area), Some(at)) = (viewport.get(), position.get())
+            && at.y.0 < area.origin.y.0 + area.size.height.0
+            && at.y.0 + size > area.origin.y.0
+            && at.x.0 < area.origin.x.0 + area.size.width.0 + size
+            && at.x.0 + size > area.origin.x.0
+        {
+            ready.set(true);
+        }
+    });
+    let url = stored(source);
+    UserCard::reactive_avatar(
+        move || if ready.get() { url.get() } else { None },
+        move || size,
+    )
+    .element_ref(&target)
 }

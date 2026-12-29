@@ -183,8 +183,10 @@ impl Browser {
             return self.media_library();
         }
         let shell = self.shell;
+        let viewport = element_ref();
         view().test_id("mine-page").w_full().flex_1().child(
             scroll()
+                .element_ref(&viewport)
                 .test_id("media-library")
                 .scrollable(move || !self.covered())
                 .flex_1()
@@ -200,7 +202,12 @@ impl Browser {
                     shell.note_touch_input();
                     state.reveal.on_scroll();
                 })
-                .child(view().w_full().pb(px(18.)).child(self.library_sections())),
+                .child(
+                    view()
+                        .w_full()
+                        .pb(px(18.))
+                        .child(self.library_sections(Some(viewport))),
+                ),
         )
     }
 

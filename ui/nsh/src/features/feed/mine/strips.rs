@@ -3,7 +3,7 @@ use super::*;
 use crate::kit::{SegmentedControl, SegmentedItem, media::MediaRail};
 
 impl Browser {
-    pub(super) fn library_sections(self) -> impl IntoElement {
+    pub(super) fn library_sections(self, viewport: Option<ElementRef>) -> impl IntoElement {
         let state = self.mine_state;
         view()
             .w_full()
@@ -25,20 +25,26 @@ impl Browser {
                 (has_items || loading).then(|| untracked(|| self.shelf(current)))
             }))
             .child(self.shell.offline.then(|| self.shelf(Rail::Downloads)))
-            .child(dynamic(move || {
-                let preview = state.preview.get();
-                (!preview.folders.is_empty() || !preview.following.is_empty()).then(|| {
-                    preview
-                        .render(self.shell.ui_ctx, move |entry, base, title| {
-                            self.mine_button(entry, base, title, || false)
-                        })
-                        .px(px(if self.shell.family == UiFamily::Phone {
-                            14.
-                        } else {
-                            0.
-                        }))
-                })
-            }))
+            .child(when(
+                move || {
+                    state
+                        .preview
+                        .with(|p| !p.folders.is_empty() || !p.following.is_empty())
+                },
+                move || {
+                    ui_nsh_widgets::mine::Preview::render(
+                        state.preview,
+                        self.shell.ui_ctx,
+                        viewport,
+                        move |entry, base, title| self.mine_button(entry, base, title, || false),
+                    )
+                    .px(px(if self.shell.family == UiFamily::Phone {
+                        14.
+                    } else {
+                        0.
+                    }))
+                },
+            ))
     }
     fn shelf(self, rail: Rail) -> View {
         let state = self.mine_state;
@@ -274,6 +280,7 @@ impl Browser {
         let offset = signal(initial);
         let covers = shelf.covers(offset);
         let visible_cols = shelf.visible_columns();
+        let nearby = covers.get_untracked();
         state.reveal.begin_row(row, items.len(), visible_cols);
         let cards: Vec<View> = items
             .iter()
@@ -284,6 +291,13 @@ impl Browser {
                 } else {
                     catalog::thumbnail(card.cover.as_deref(), 480)
                 };
+                if self.shell.family == UiFamily::Phone
+                    && nearby.contains(&i)
+                    && let Some(url) = &cover
+                    && !matches!(card.target, Target::Offline(_))
+                {
+                    drop(prefetch_image(url.clone()));
+                }
                 let identity = format!("{}|{}", card.target.key(), cover.as_deref().unwrap_or(""));
                 let slot = state.reveal.slot(row, i, identity, cover.is_some());
                 let entry = Video(rail, i);

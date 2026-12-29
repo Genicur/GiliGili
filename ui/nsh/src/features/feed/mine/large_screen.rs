@@ -219,7 +219,7 @@ impl Browser {
                                     .w_full()
                                     .gap(px(16.))
                                     .child(self.shell.secure_storage.then(|| self.account_strip()))
-                                    .child(self.library_sections()),
+                                    .child(self.library_sections(None)),
                             ),
                     ),
             )
