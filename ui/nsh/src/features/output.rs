@@ -432,7 +432,7 @@ impl Levels {
         let indicator = if self.shell.policy().is_tv() {
             ui_nsh_widgets::player::level_indicator(title, value)
         } else {
-            ui_nsh_widgets::player::edge_level_indicator(
+            ui_nsh_widgets::player::touch_level_indicator(
                 channel == Channel::Brightness,
                 title,
                 value,

@@ -336,6 +336,15 @@ pub fn active_fill_rgba() -> Rgba {
     })
 }
 
+pub fn overlay_text(text: Text) -> Text {
+    text.text_shadow([TextShadow {
+        offset_x: px(0.),
+        offset_y: px(1.),
+        radius: px(2.),
+        color: rgb(0).opacity(0.8).into(),
+    }])
+}
+
 pub fn transparent() -> Rgba {
     rgb(0).opacity(0.)
 }

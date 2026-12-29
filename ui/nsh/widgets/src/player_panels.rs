@@ -50,38 +50,30 @@ pub fn level_indicator(
                 ),
         )
 }
-pub fn edge_level_indicator(
+
+pub fn touch_level_indicator(
     brightness: bool,
     title: impl IntoReactive<SharedString>,
     value: impl Fn() -> u16 + Copy + 'static,
     muted: impl Fn() -> bool + Copy + 'static,
 ) -> View {
+    const ICON_SIZE: f32 = 21.;
     view()
         .absolute()
         .inset_0()
+        .items_center()
+        .justify_center()
         .pointer_events(PointerEvents::None)
-        .pt(|| safe_area().top + px(12.))
-        .when(brightness, |v| {
-            v.items_start().pl(|| safe_area().left + px(14.))
-        })
-        .when(!brightness, |v| {
-            v.items_end().pr(|| safe_area().right + px(14.))
-        })
         .child(
             view()
                 .test_id("player-level")
                 .label(title)
-                .w(move || px((42. * font_scale()).max(42.)))
-                .h(relative(0.38))
-                .min_h(px(80.))
-                .max_h(px(135.))
+                .flex_row()
                 .items_center()
-                .py(px(tokens::space::SM))
-                .gap(px(6.))
-                .rounded(px(14.))
-                .bg(rgb(tokens::player::SCRIM).opacity(0.84))
-                .border(tokens::hairline_width)
-                .border_color(rgb(0xffffff).opacity(0.15))
+                .opacity(0.8_f32)
+                .w(px(248.))
+                .max_w(relative(0.68))
+                .gap(px(tokens::space::SM))
                 .child(dynamic(move || {
                     let glyph = if brightness {
                         icons::SUN
@@ -90,30 +82,37 @@ pub fn edge_level_indicator(
                     } else {
                         icons::SOUND
                     };
-                    icons::icon(glyph, 17., || rgb(INK))
+                    let shadow = icons::icon_bold(glyph, ICON_SIZE, || rgb(0).opacity(0.65));
+                    view()
+                        .size(px(ICON_SIZE))
+                        .flex_none()
+                        .child(view().absolute().top(px(1.)).child(shadow))
+                        .child(icons::icon_bold(glyph, ICON_SIZE, || rgb(INK)))
                 }))
                 .child(
                     view()
                         .flex_1()
-                        .w(px(5.))
-                        .justify_end()
+                        .h(px(5.))
                         .rounded_full()
-                        .bg(rgb(TRACK))
+                        .bg(rgb(tokens::player::SCRIM).opacity(0.40))
+                        .shadow_sm()
                         .child(
                             view()
-                                .w_full()
-                                .h(move || relative(f32::from(value().min(100)) / 100.))
+                                .h_full()
+                                .w(move || relative(f32::from(value().min(100)) / 100.))
                                 .rounded_full()
                                 .bg(tokens::PLAYER_ACCENT),
                         ),
                 )
                 .child(
                     text(move || format!("{}%", value()))
+                        .w(|| px(38. * font_scale()))
                         .tabular_nums()
-                        .text_size(px(12.))
+                        .text_size(px(14.))
                         .font_weight(FontWeight::MEDIUM)
                         .number_of_lines(1)
-                        .text_color(rgb(INK)),
+                        .text_color(rgb(INK))
+                        .map(tokens::overlay_text),
                 ),
         )
 }
