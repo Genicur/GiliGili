@@ -11,6 +11,8 @@ use gpui_kit::{
     point, px, radians, size,
 };
 
+use ui_core::space::levels;
+
 const SIDEBAR_PREFIX: &str = "sidebar/";
 pub const RATING_STAR: &str = "rating-star.svg";
 pub const RATING_SPARKLE: &str = "rating-sparkle.svg";
@@ -266,6 +268,11 @@ pub struct Icons;
 
 impl AssetSource for Icons {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        if path.starts_with("levels/") {
+            return Ok(levels::all()
+                .find(|badge| badge.path == path)
+                .map(|badge| Cow::Borrowed(badge.svg.as_bytes())));
+        }
         let asset: Option<&'static [u8]> = match path {
             APP_LOGO => Some(include_bytes!("../../../../../assets/brand/logo.svg")),
             RATING_STAR => Some(include_bytes!("../../assets/rating-star.svg")),
@@ -299,6 +306,12 @@ impl AssetSource for Icons {
     }
 
     fn list(&self, prefix: &str) -> Result<Vec<SharedString>> {
+        if prefix.starts_with("levels") {
+            return Ok(levels::all()
+                .filter(|badge| badge.path.starts_with(prefix))
+                .map(|badge| badge.path.into())
+                .collect());
+        }
         if prefix.starts_with("iconoir") {
             return Ok(ICONS
                 .iter()

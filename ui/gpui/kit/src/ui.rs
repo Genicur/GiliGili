@@ -888,6 +888,19 @@ pub fn submit_button(id: &'static str, label: &str, disabled: bool) -> Button {
     action_button(id).label(label.to_owned()).primary().disabled(disabled)
 }
 
+pub fn level_badge(level: app_core::space::UserLevel) -> Option<Div> {
+    let badge = ui_core::space::level_badge(level)?;
+    Some(
+        div().flex_none().flex().items_center().h(rem(17.)).child(
+            div()
+                .id("user-level")
+                .role(gpui_kit::Role::Image)
+                .aria_label(badge.label)
+                .child(img(badge.path).w(rem(f32::from(badge.width))).h(rem(13.))),
+        ),
+    )
+}
+
 pub fn badge(
     palette: Palette,
     label: impl Into<gpui_kit::SharedString>,

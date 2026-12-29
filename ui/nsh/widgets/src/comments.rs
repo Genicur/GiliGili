@@ -326,7 +326,7 @@ pub struct Card {
     pub author: String,
     pub avatar: Option<String>,
     pub badges: Vec<String>,
-    pub level: Option<u32>,
+    pub level: Option<crate::space::Level>,
     pub medal: Option<(String, u32)>,
     pub author_liked: bool,
     pub meta: String,
@@ -458,10 +458,7 @@ impl Card {
                             if prominent { ACCENT } else { MUTED },
                         ))
                 }))
-                .child(
-                    self.level
-                        .map(|level| label(format!("LV{level}"), 10.5, MUTED)),
-                )
+                .child(self.level.map(|level| level.view(10.5)))
                 .child(self.medal.map(|(name, level)| {
                     view()
                         .flex_row()
@@ -746,6 +743,7 @@ impl Card {
                         if prominent { ACCENT } else { MUTED },
                     ))
             }))
+            .child(self.level.map(|level| level.view(scale.badge)))
             .child((phone && !self.meta.is_empty()).then(|| view().flex_1().min_w_0()))
             .child((!self.meta.is_empty()).then(|| label(self.meta, scale.meta, MUTED)));
         let head = view()

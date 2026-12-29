@@ -10,7 +10,10 @@ use app_core::{
     accounts::{Identity, Purpose},
     list::Progress,
     snapshots::{SnapshotLoad, account_profile},
-    space::content::{ContentKind, ContentPage},
+    space::{
+        UserLevel,
+        content::{ContentKind, ContentPage},
+    },
 };
 
 pub struct HistoryPreview {
@@ -62,7 +65,7 @@ pub async fn history_preview(
 pub struct Summary {
     pub name: String,
     pub avatar: Option<String>,
-    pub level: Option<u32>,
+    pub level: Option<UserLevel>,
     pub following: Option<u64>,
     pub followers: Option<u64>,
     pub coins: Vec<Card>,
@@ -72,11 +75,13 @@ pub struct Summary {
 pub struct MainAccount {
     pub mid: NonZeroU64,
     pub name: String,
-    pub badges: Option<Badges>,
+    pub badges: Badges,
     pub refresh: bool,
 }
 
+#[derive(Default)]
 pub struct Badges {
+    pub level: Option<UserLevel>,
     pub avatar: Option<String>,
     pub vip: bool,
     pub coins: Option<String>,
@@ -87,6 +92,7 @@ impl From<app_core::space::account::ProfileSummary> for Badges {
     fn from(data: app_core::space::account::ProfileSummary) -> Self {
         use app_core::space::account::Membership;
         Self {
+            level: data.level,
             avatar: data.avatar.as_deref().and_then(image_source),
             vip: matches!(
                 data.membership.at(chrono::Utc::now()),
@@ -126,7 +132,7 @@ pub fn main_account(
     Ok(Some(MainAccount {
         mid,
         name,
-        badges: cached.map(Into::into),
+        badges: cached.map(Badges::from).unwrap_or_default(),
         refresh,
     }))
 }
@@ -164,7 +170,7 @@ pub fn profile(app: &Application, mid: NonZeroU64) -> Result<Summary, RequestErr
     Ok(Summary {
         name: profile.name,
         avatar: profile.avatar.as_deref().and_then(image_source),
-        level: profile.level.map(u32::from),
+        level: profile.level,
         following: profile.following,
         followers: profile.followers,
         coins,

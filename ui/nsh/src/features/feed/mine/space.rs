@@ -360,7 +360,7 @@ impl Space {
         }
         user.update(|u| {
             u.name = profile.name;
-            u.level = profile.level.map(u32::from);
+            u.level = profile.level.and_then(crate::kit::user_level);
             u.following = profile.following;
             u.followers = profile.followers;
             if let Some(avatar) = profile.avatar.as_deref().and_then(catalog::image_source) {
@@ -687,9 +687,8 @@ impl Space {
                             .test_id("space-name"),
                         )
                         .child(
-                            user.level.map(|lv| {
-                                badge("space-level-badge", format!("LV{lv}"), rgb(0xffce70))
-                            }),
+                            user.level
+                                .map(|lv| lv.view(11.).test_id("space-level-badge")),
                         )
                         .child(
                             user.vip

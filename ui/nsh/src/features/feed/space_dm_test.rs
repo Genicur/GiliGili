@@ -2,6 +2,7 @@ use std::{num::NonZeroU64, rc::Rc, time::Duration};
 
 use super::*;
 use app_core::space::{
+    UserLevel,
     account::{
         BalanceRecord, LoginDevice, LoginRecord, PrivacyKey, PrivacySetting, ProfileFields, Sex,
     },
@@ -27,7 +28,7 @@ fn sample_creator(id: u64, medals_visible: bool, live: bool) -> CreatorProfile {
         avatar: Some("https://i0.hdslb.com/bfs/face/member/noface.jpg".into()),
         banner: None,
         description: "测试个性签名".into(),
-        level: Some(6),
+        level: Some(UserLevel::Senior),
         following: Some(42),
         followers: Some(12800),
         tabs: vec![
@@ -182,7 +183,7 @@ fn OwnSpaceHarness() -> impl IntoElement {
             id: Some(uid),
             name: "测试主账号".into(),
             avatar: None,
-            level: Some(6),
+            level: crate::kit::user_level(UserLevel::Regular(6)),
             vip: true,
             coins: Some("128".into()),
             bcoins: Some("12".into()),
@@ -1399,7 +1400,7 @@ fn CreatorBannerLightLandscapeFixture() -> impl IntoElement {
     let identity = ui_nsh_widgets::space::Identity {
         name: "测试 UP".into(),
         avatar: None,
-        level: Some(6),
+        level: crate::kit::user_level(UserLevel::Regular(6)),
     }
     .view(
         text("UID 2002")
@@ -1454,7 +1455,7 @@ fn CreatorBannerLightPortraitFixture() -> impl IntoElement {
     let identity = ui_nsh_widgets::space::Identity {
         name: "测试 UP".into(),
         avatar: None,
-        level: Some(6),
+        level: crate::kit::user_level(UserLevel::Regular(6)),
     }
     .view(
         text("UID 2002")
@@ -1500,6 +1501,40 @@ fn CreatorBannerLightPortraitFixture() -> impl IntoElement {
                     .test_id("portrait-more"),
                 ),
         )
+}
+
+#[test]
+fn level_badges_keep_their_aspect_ratios_at_phone_and_tv_sizes() -> Result<(), String> {
+    #[component]
+    fn LevelBadges() -> impl IntoElement {
+        let levels = (0..=6).map(UserLevel::Regular).chain([UserLevel::Senior]);
+        view().items_start().children(levels.flat_map(|level| {
+            [11., 16.].into_iter().filter_map(move |size| {
+                let badge = crate::kit::user_level(level)?;
+                Some(badge.view(size).test_id(&format!("{}-{size}", badge.label)))
+            })
+        }))
+    }
+
+    let mut core = nsh_core::Core::new(nsh_core::ApproxTextEngine, Size::new(px(120.), px(360.)));
+    core.mount_root(&nsh_core::element::Root::of::<LevelBadges>());
+    let batch = core.commit().ok_or("missing badges")?;
+    for level in ui_model::space::levels::all() {
+        for size in [11., 16.] {
+            let badge = find_id(&batch, &format!("{}-{size}", level.label))?;
+            let children = children_of(&batch, badge);
+            let [artwork] = children.as_slice() else {
+                return Err("expected one level badge".into());
+            };
+            assert!(batch.items.iter().any(|item| matches!(item,
+                nsh_core::MountItem::Canvas { id, .. } if id == artwork
+            )));
+            let frame = frame_of(&batch, *artwork)?.size;
+            assert!((frame.height.0 - 13. * size / 11.).abs() < 1.);
+            assert!((frame.width.0 - f32::from(level.width) * size / 11.).abs() < 1.);
+        }
+    }
+    Ok(())
 }
 
 #[test]

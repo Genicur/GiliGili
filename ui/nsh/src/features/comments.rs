@@ -32,9 +32,6 @@ use super::*;
 
 fn badges(row: &Comment) -> String {
     let mut parts = Vec::new();
-    if let Some(level) = row.author.level {
-        parts.push(format!("Lv{level}"))
-    }
     if row.author.vip {
         parts.push("大会员".to_owned())
     }
@@ -522,7 +519,7 @@ impl Discussion {
             .and_then(|url| prose::thumbnail(url, 96));
         let owner = self.topic.and_then(Topic::owner);
         card.author_liked = row.author_liked;
-        card.level = row.author.level;
+        card.level = row.author.level.and_then(crate::kit::user_level);
         if !self.shell.tv {
             card.medal = row
                 .author
@@ -544,12 +541,6 @@ impl Discussion {
         .flatten()
         .map(str::to_owned)
         .collect();
-        if self.shell.tv
-            && let Some(level) = row.author.level
-        {
-            card.badges.push(format!("Lv{level}"));
-            card.level = None;
-        }
         if row.author.vip {
             card.badges.push("大会员".to_owned());
         }

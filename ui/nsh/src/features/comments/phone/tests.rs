@@ -664,7 +664,7 @@ fn RichDisplayFixture() -> impl IntoElement {
         let mut row = item();
         row.author.id = Some(NonZeroU64::new(88).unwrap());
         row.author.name = "粑粑柑的诚c".into();
-        row.author.level = Some(5);
+        row.author.level = Some(app_core::space::UserLevel::Senior);
         row.author.medal = Some(app_core::comments::FanMedal {
             name: "辞九門".into(),
             level: 13,
@@ -726,8 +726,8 @@ fn phone_comment_shows_medal_level_author_liked_and_owner_reply_preview() -> Res
     let mut ui = Headless::start(cfg).map_err(|e| e.to_string())?;
     ui.first_render()?;
     ui.wait_for_within("id:comment-previews-1", Duration::from_secs(5))?;
+    assert!(ui.screen().id("label:LV6 硬核会员").is_ok());
     for expected in [
-        "LV5",
         "辞九門",
         "13",
         "UP 主觉得很赞",

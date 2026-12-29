@@ -23,6 +23,9 @@ fn apply(user: &mut User, badges: mobile_client::mine::Badges) {
     if badges.avatar.is_some() {
         user.avatar = badges.avatar;
     }
+    if let Some(level) = badges.level {
+        user.level = crate::kit::user_level(level);
+    }
     user.vip = badges.vip;
     user.coins = badges.coins;
     user.bcoins = badges.bcoins;
@@ -244,10 +247,12 @@ impl State {
                             name: account.name,
                             ..Default::default()
                         };
-                        if let Some(data) = account.badges {
-                            apply(&mut user, data);
-                        }
+                        apply(&mut user, account.badges);
                         self.user.set(user);
+                    } else if let Some(level) = account.badges.level {
+                        self.user.update(|u| {
+                            u.level = u.level.or_else(|| crate::kit::user_level(level));
+                        });
                     }
                     if account.refresh || forced {
                         shell.load(
@@ -451,7 +456,9 @@ impl State {
                         if data.avatar.is_some() {
                             user.avatar = data.avatar;
                         }
-                        user.level = data.level;
+                        if data.level.is_some() {
+                            user.level = data.level.and_then(crate::kit::user_level);
+                        }
                         user.followers = data.followers;
                         user.following = data.following;
                     });
@@ -511,7 +518,7 @@ mod tests {
             id: Some(NonZeroU64::MIN),
             name: "特别长的名字".repeat(30),
             avatar: None,
-            level: Some(5),
+            level: crate::kit::user_level(app_core::space::UserLevel::Senior),
             ..Default::default()
         });
         view().size_full().child(header(
@@ -532,7 +539,12 @@ mod tests {
         };
         let mut ui = Headless::start(cfg).map_err(|e| e.to_string())?;
         ui.first_render()?;
-        assert!(ui.shows("LV5  ·  切换账号"));
+        assert!(ui.shows("切换账号"));
+        let badge = ui
+            .screen()
+            .layout("label:LV6 硬核会员")?
+            .ok_or("硬核会员")?;
+        assert!(!badge.clipped && !badge.hidden);
         for id in [
             "id:mine-account",
             "id:mine-space",
@@ -545,7 +557,9 @@ mod tests {
             assert!(cell.bounds.size.width.0 >= 42.);
         }
         ui.press("id:mine-account")?;
-        assert!(!ui.shows("LV5  ·  切换账号") && ui.screen().id("id:mine-space").is_err());
+        assert!(!ui.shows("切换账号"));
+        assert!(ui.screen().id("label:LV6 硬核会员").is_err());
+        assert!(ui.screen().id("id:mine-space").is_err());
         Ok(())
     }
 
