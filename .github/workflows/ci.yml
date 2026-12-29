@@ -86,10 +86,22 @@ jobs:
           GH_TOKEN: ${{ secrets.CI_RUNNERS_READ_TOKEN }}
         run: bash .github/select-runners
 
-  mobile:
+  mobile-runner:
     needs: scope
-    if: needs.scope.outputs.mobile == 'true'
-    runs-on: ${{ needs.scope.outputs.mobile_runner }}
+    if: >-
+      needs.scope.outputs.mobile == 'true' && (inputs.runner || 'auto') == 'auto' &&
+      github.repository == 'mengdehong/GiliGili' && github.ref == 'refs/heads/main' &&
+      github.event_name != 'pull_request'
+    permissions:
+      id-token: write
+    uses: ./.github/workflows/mobile-runner.yml
+    secrets:
+      CI_RUNNERS_READ_TOKEN: ${{ secrets.CI_RUNNERS_READ_TOKEN }}
+
+  mobile:
+    needs: [scope, mobile-runner]
+    if: "!cancelled() && needs.scope.result == 'success' && needs.scope.outputs.mobile == 'true'"
+    runs-on: ${{ needs.mobile-runner.outputs.runner || needs.scope.outputs.mobile_runner }}
     timeout-minutes: 30
     env:
       CARGO_INCREMENTAL: '0'

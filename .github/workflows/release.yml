@@ -1214,6 +1214,10 @@ jobs:
        needs.plan.outputs.android == 'true' ||
        needs.plan.outputs.ios == 'true' ||
        needs.plan.outputs.tvos == 'true')
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
     uses: ./.github/workflows/full-tests.yml
     with:
       reuse_linux_libmpv: ${{ needs.libmpv_x64.result == 'success' }}
