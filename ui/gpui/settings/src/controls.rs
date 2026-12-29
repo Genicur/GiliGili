@@ -310,10 +310,12 @@ pub(super) fn multi_select(buttons: impl IntoIterator<Item = ToggleSegment>, cx:
         .border_color(cx.theme().input)
         .rounded(CONTROL_RADIUS)
         .bg(ui::settings::input_surface(cx));
-    let mut buttons = buttons.into_iter().enumerate().peekable();
-    let mut previous = false;
-    while let Some((index, segment)) = buttons.next() {
-        if index > 0 {
+    let mut buttons = buttons.into_iter().peekable();
+    let mut previous = None;
+    while let Some(segment) = buttons.next() {
+        let next = buttons.peek().map(|next| next.selected);
+        let edges = ui_core::navigation::SegmentEdges::for_selection(previous, segment.selected, next);
+        if edges.divider_left {
             group = group.child(
                 div()
                     .w(px(1.))
@@ -323,8 +325,6 @@ pub(super) fn multi_select(buttons: impl IntoIterator<Item = ToggleSegment>, cx:
                     .bg(cx.theme().foreground.alpha(0.16)),
             );
         }
-        let next = buttons.peek().is_some_and(|(_, next)| next.selected);
-        let edges = ui_core::navigation::SegmentEdges::for_selection(previous, segment.selected, next);
         let button = segment
             .button
             .when(!edges.round_left, |button| button.rounded_l(px(0.)))
@@ -333,7 +333,7 @@ pub(super) fn multi_select(buttons: impl IntoIterator<Item = ToggleSegment>, cx:
             Some(wrapper) => group.child(wrapper.child(button)),
             None => group.child(button),
         };
-        previous = segment.selected;
+        previous = Some(segment.selected);
     }
     group
 }

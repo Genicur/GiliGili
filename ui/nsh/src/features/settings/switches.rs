@@ -200,9 +200,9 @@ fn joined_switches(
             let next = row.get(i + 1).copied();
             let edges = computed(move || {
                 SegmentEdges::for_selection(
-                    previous.is_some_and(selected),
+                    previous.map(selected),
                     selected(item),
-                    next.is_some_and(selected),
+                    next.map(selected),
                 )
             });
             let radius = |round| px(if round { tokens::radius::SEGMENT } else { 0. });
@@ -225,7 +225,13 @@ fn joined_switches(
                             .top(px(tokens::space::XS))
                             .bottom(px(tokens::space::XS))
                             .w(tokens::hairline_width)
-                            .bg(tokens::BORDER)
+                            .bg(move || {
+                                if edges.get().divider_left {
+                                    tokens::BORDER.rgba()
+                                } else {
+                                    tokens::transparent()
+                                }
+                            })
                             .pointer_events(PointerEvents::None),
                     )
                 })

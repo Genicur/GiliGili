@@ -2,13 +2,15 @@
 pub struct SegmentEdges {
     pub round_left: bool,
     pub round_right: bool,
+    pub divider_left: bool,
 }
 
 impl SegmentEdges {
-    pub fn for_selection(previous: bool, selected: bool, next: bool) -> Self {
+    pub fn for_selection(previous: Option<bool>, selected: bool, next: Option<bool>) -> Self {
         Self {
-            round_left: !selected || !previous,
-            round_right: !selected || !next,
+            round_left: !selected || previous != Some(true),
+            round_right: !selected || next != Some(true),
+            divider_left: previous == Some(selected),
         }
     }
 }
@@ -107,7 +109,17 @@ impl SettingsSection {
 
 #[cfg(test)]
 mod tests {
-    use super::{SettingsCategory as Category, SettingsSection as Section};
+    use super::{SegmentEdges, SettingsCategory as Category, SettingsSection as Section};
+
+    #[test]
+    fn dividers_only_separate_neighbors_in_the_same_state() {
+        for selected in [false, true] {
+            let edges = |previous| SegmentEdges::for_selection(previous, selected, None);
+            assert!(!edges(None).divider_left);
+            assert!(!edges(Some(!selected)).divider_left);
+            assert!(edges(Some(selected)).divider_left);
+        }
+    }
 
     #[test]
     fn toolbar_keeps_the_active_subtab() {
