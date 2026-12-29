@@ -3,7 +3,7 @@
 //! TV and Touch/Pointer chrome.
 
 use super::*;
-use crate::kit::player_chrome::{QuickActionTile, ToolEntry, more_tools_key};
+use crate::kit::player_chrome::{AUTO_HIDE_DELAY, QuickActionTile, ToolEntry, more_tools_key};
 use crate::kit::sheet::sheet_key;
 use app_core::pgc::SeasonKind;
 
@@ -1282,7 +1282,7 @@ impl Player {
             && self.tool.get_untracked().is_none()
             && !self.surface.get_untracked().blocks_auto_hide()
         {
-            self.chrome.auto_hide(Duration::from_millis(3250), move || {
+            self.chrome.auto_hide(AUTO_HIDE_DELAY, move || {
                 self.scrub.get_untracked().is_none()
             });
         } else {

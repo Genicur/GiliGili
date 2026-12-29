@@ -22,9 +22,9 @@ use crate::features::output::{
 };
 use crate::kit::{
     player_chrome::{
-        HudAction, ToolEntry, bottom_scrim, floating_pill_button, hud_action, hud_bar_container,
-        hud_chip, hud_icon_button, hud_switch, more_tools_key, status_overlay, tools_menu,
-        top_scrim,
+        AUTO_HIDE_DELAY, HudAction, ToolEntry, bottom_scrim, floating_pill_button, hud_action,
+        hud_bar_container, hud_chip, hud_icon_button, hud_switch, more_tools_key, status_overlay,
+        tools_menu, top_scrim,
     },
     sheet::{SheetConfig, adaptive_sheet, sheet_key, sheet_row},
 };
@@ -2041,7 +2041,7 @@ impl Room {
             && !self.overlay.get_untracked().blocks_auto_hide()
         {
             self.hide.start(async move {
-                timer(Duration::from_millis(3500)).await;
+                timer(AUTO_HIDE_DELAY).await;
                 self.visible.set(false);
                 self.focus.set(Tool::Play);
             });

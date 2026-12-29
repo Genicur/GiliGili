@@ -4,7 +4,10 @@ use crate::{
     tokens,
 };
 use nsh_core::prelude::*;
+use std::time::Duration;
 pub use ui_nsh_widgets::player::*;
+
+pub(crate) const AUTO_HIDE_DELAY: Duration = Duration::from_secs(2);
 
 pub fn orientation_lock_button(
     ctx: Memo<UiContext>,
