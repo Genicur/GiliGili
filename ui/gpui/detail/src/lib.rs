@@ -481,6 +481,11 @@ pub(crate) enum DeferredResume {
     Restart(RestartPlayback),
 }
 
+enum StartNotice {
+    Resume(Duration),
+    QualitySwitch(SharedString),
+}
+
 pub(crate) struct ActivePlayback {
     pub(crate) player: Box<dyn Player>,
     pub(crate) media_track: Box<media_session::Track>,
@@ -488,8 +493,7 @@ pub(crate) struct ActivePlayback {
     pub(crate) progress: Progress,
     pub(crate) checkpoint: Checkpoint,
     pub(crate) initial: Start,
-    pub(crate) resume_prompt: Option<Duration>,
-    pub(crate) quality_switch: Option<SharedString>,
+    start_notice: Option<StartNotice>,
     _updates: Task<()>,
 }
 
@@ -1526,7 +1530,7 @@ impl DetailView {
                 window.focus(&self.focus, cx);
             }
             self.watched.select(item);
-            self.start_player(source, title, start, None, None, window, cx);
+            self.start_player(source, title, start, None, window, cx);
             return;
         }
         let Load::Ready(video) = &self.detail else {
@@ -1903,16 +1907,17 @@ impl DetailView {
                                 cx,
                             );
                         }
-                        let resume_prompt = (allow_resume_notice
+                        let notice = (allow_resume_notice
                             && view.playback_kind().is_online()
                             && (view.resume_target()
                                 || view.mode.video_link().is_some_and(|link| link.start.is_none())))
                         .then(|| start.position.and_then(app_core::history::resumable_position))
-                        .flatten();
+                        .flatten()
+                        .map(StartNotice::Resume);
                         view.watch.attach(watch.map(|decision| decision.tracking), cx);
                         view.watched
                             .select(PlaybackItem::Versioned(WatchedMedia::Part { bvid, cid }));
-                        view.start_player(source, title, start, None, resume_prompt, window, cx);
+                        view.start_player(source, title, start, notice, window, cx);
                     }
                     Err(mut error) => {
                         view.end_startup(StartupStage::PlaybackFailed);
@@ -2031,8 +2036,7 @@ impl DetailView {
         source: Source,
         title: String,
         start: media_core::playback::Start,
-        quality_switch: Option<SharedString>,
-        resume_prompt: Option<Duration>,
+        start_notice: Option<StartNotice>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -2097,8 +2101,7 @@ impl DetailView {
                         progress: Progress::Following,
                         checkpoint,
                         initial: start,
-                        resume_prompt,
-                        quality_switch,
+                        start_notice,
                         _updates: cx.spawn_in(window, async move |view, cx| {
                             while let Some(update) = updates.next().await {
                                 let received = if owner.is_detached()
@@ -2889,11 +2892,10 @@ impl DetailView {
             active.media_track.sync_resources(&active.status, None, cx);
         }
         if show_resume
-            && let Some(position) = self
-                .playback
-                .active_mut()
-                .and_then(|active| active.resume_prompt.take())
+            && let Some(active) = self.playback.active_mut()
+            && let Some(StartNotice::Resume(position)) = active.start_notice
         {
+            active.start_notice = None;
             self.resume_notice = Some(overlay::ResumeNotice::new(position, cx));
             cx.notify();
         }
@@ -3855,7 +3857,10 @@ impl DetailView {
                 let waiting = player::Waiting::video(
                     &active.status.phase,
                     self.frame.read(cx).waiting_for_first_paint(),
-                    active.quality_switch.as_ref(),
+                    match &active.start_notice {
+                        Some(StartNotice::QualitySwitch(label)) => Some(label),
+                        _ => None,
+                    },
                 );
                 let (video, picture) =
                     self.positioned_frame(active.player.as_ref(), &active.status, layout, window, cx);

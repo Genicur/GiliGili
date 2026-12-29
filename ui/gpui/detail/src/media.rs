@@ -523,7 +523,6 @@ impl DetailView {
                 super::local_title(path),
                 start,
                 None,
-                None,
                 window,
                 cx,
             );
@@ -555,7 +554,8 @@ impl DetailView {
             return;
         };
         self.cancel_player_input(cx);
-        self.start_player(source, title, start, quality_switch, None, window, cx);
+        let notice = quality_switch.map(super::StartNotice::QualitySwitch);
+        self.start_player(source, title, start, notice, window, cx);
     }
 
     fn set_streams(&mut self, selection: Selection, window: &mut Window, cx: &mut Context<Self>) {

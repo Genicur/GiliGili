@@ -36,7 +36,9 @@ impl DetailView {
         };
         let position = active.checkpoint.latest;
         active.media_track.suspend();
-        active.quality_switch = None;
+        if matches!(active.start_notice, Some(super::StartNotice::QualitySwitch(_))) {
+            active.start_notice = None;
+        }
         active.player.send(Command::Suspend);
         self.playback = PlaybackSession::SuspendedHot { active, restart };
         self.watched.break_continuity();
