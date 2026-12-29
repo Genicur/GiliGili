@@ -5,6 +5,7 @@ import sharp from 'sharp';
 export function getStaticPaths() {
   return [
     { params: { asset: 'assets/logo.svg' }, props: { source: '../assets/brand/logo.svg' } },
+    { params: { asset: 'assets/terminal-commands.webp' }, props: { source: '../docs/screenshot/terminal-commands.webp' } },
     ...['home', 'video-player', 'theater-mode', 'settings'].flatMap((name) => {
       const props = { source: `../docs/screenshot/${name}.webp` };
       return [

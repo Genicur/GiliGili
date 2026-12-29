@@ -19,15 +19,20 @@
 
 ## 安装
 
-从[官网](https://giligili.wenmou.top/#download)或 [GitHub Releases](https://github.com/mengdehong/GiliGili/releases) 下载适合你设备的安装包。
+按操作系统选择一种安装方式。手动安装时，可从[官网](https://giligili.wenmou.top/#download)或 [GitHub Releases](https://github.com/mengdehong/GiliGili/releases) 下载安装包。
 
 - macOS
-  - Apple 芯片请选择 `giligili-macos-arm64.dmg`，Intel 芯片请选择 `giligili-macos-x64.dmg`。打开后将 `GiliGili.app` 拖到「应用程序」。
-  - 当前安装包未经 Apple 公证。如果首次打开时 [macOS 拦截了应用](https://support.apple.com/zh-cn/102445)，请先核实下载来源和文件完整性。确认可信后，在终端运行以下命令。`xattr` 会移除整个应用包的下载隔离属性。
-  ```sh
-  xattr -dr com.apple.quarantine "/Applications/GiliGili.app"
-  open "/Applications/GiliGili.app"
-  ```
+  - **手动安装（DMG）**<br>
+    Apple 芯片选择 `giligili-macos-arm64.dmg`，Intel 芯片选择 `giligili-macos-x64.dmg`。打开 DMG，将 `GiliGili.app` 拖到「应用程序」。
+  - **通过 Homebrew 安装**
+    ```sh
+    brew install --cask mengdehong/tap/giligili
+    ```
+  - **首次打开后**：在「应用程序」中打开 GiliGili。没钱买签名，如果要用，在终端运行以下命令，移除整个应用包的下载隔离属性。
+    ```sh
+    xattr -dr com.apple.quarantine "/Applications/GiliGili.app"
+    open "/Applications/GiliGili.app"
+    ```
 - Windows（x64、ARM64）
   - 从 [Microsoft Store](https://apps.microsoft.com/detail/9nwjwfppwdzq) 安装 GiliGili，或运行 `winget install 9NWJWFPPWDZQ`。
   - 也可以下载并运行 `giligili-windows-x64.exe` 或 `giligili-windows-arm64.exe`。
@@ -45,6 +50,15 @@
 - Arch Linux
   - 从 AUR 安装预编译版 [giligili-bin](https://aur.archlinux.org/packages/giligili-bin)，例如运行 `paru -S giligili-bin`。
   - 如需从源码构建，安装 [giligili](https://aur.archlinux.org/packages/giligili)，例如运行 `paru -S giligili`。
+
+### 从终端启动（可选）
+
+除 Flatpak 版外，可在新终端中运行 `gili` 或 `giligili` 启动应用。
+
+- **Homebrew、Microsoft Store 和 AUR** 会自动注册这两个命令。
+- **Windows 独立安装包**默认勾选「添加到当前用户的 PATH」，保留勾选即可。
+- **DMG 和 AppImage** 用户请先打开应用，在「设置 → 系统 → 通用 → 窗口与系统」中开启[「终端命令」](docs/screenshot/terminal-commands.webp)。如果终端找不到命令，请在 shell 配置文件（如 `~/.zshrc`）中加入 `export PATH="$HOME/.local/bin:$PATH"`，再打开新终端。
+- **Flatpak** 用户请运行 `flatpak run top.wenmou.giligili`。
 
 ## 声明
 

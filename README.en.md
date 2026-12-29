@@ -19,13 +19,25 @@
 
 ## Installation
 
-Download the package for your device from the [website](https://giligili.wenmou.top/#download) or [GitHub Releases](https://github.com/mengdehong/GiliGili/releases).
+Choose one installation method for your operating system. For manual installation, download the package from the [website](https://giligili.wenmou.top/#download) or [GitHub Releases](https://github.com/mengdehong/GiliGili/releases).
 
 ### macOS (Apple silicon and Intel)
 
+**Manual installation (DMG)**
+
 Choose `giligili-macos-arm64.dmg` for Apple silicon or `giligili-macos-x64.dmg` for Intel Macs. Open the disk image and drag `GiliGili.app` into Applications.
 
-Apple has not notarized the current build. If [macOS blocks the app](https://support.apple.com/en-us/102445) on first launch, verify the download source and file integrity before running these commands in Terminal. The first command removes the quarantine attribute from the app bundle and its contents.
+**Homebrew**
+
+Run the following command in Terminal. Homebrew selects the right version for your Mac.
+
+```sh
+brew install --cask mengdehong/tap/giligili
+```
+
+**First launch**
+
+Open GiliGili from Applications. Apple has not notarized the current build. If [macOS blocks the app](https://support.apple.com/en-us/102445) on first launch, verify the download source and file integrity before running these commands in Terminal. The first command removes the quarantine attribute from the app bundle and its contents.
 
 ```sh
 xattr -dr com.apple.quarantine "/Applications/GiliGili.app"
@@ -56,6 +68,15 @@ Choose one of the following AUR packages. These examples use `paru`.
 
 - Install the prebuilt [giligili-bin](https://aur.archlinux.org/packages/giligili-bin) package with `paru -S giligili-bin`.
 - Build [giligili](https://aur.archlinux.org/packages/giligili) from source with `paru -S giligili`.
+
+### Launch from a terminal (optional)
+
+For all installations except Flatpak, open a new terminal and run `gili` or `giligili` to start the app.
+
+- **Homebrew, Microsoft Store, and AUR** register both commands automatically.
+- **Standalone Windows installer** — Leave the option to add GiliGili to your user PATH checked.
+- **DMG and AppImage** — Open GiliGili and enable **终端命令** under **设置 → 系统 → 通用 → 窗口与系统** ([macOS screenshot](docs/screenshot/terminal-commands.webp)). If your shell cannot find the commands, add `export PATH="$HOME/.local/bin:$PATH"` to your shell configuration (such as `~/.zshrc`) and open a new terminal.
+- **Flatpak** — Run `flatpak run top.wenmou.giligili` to launch the app.
 
 ## Disclaimer and license
 
