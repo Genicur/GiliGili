@@ -138,14 +138,14 @@ pub fn paragraph<A: Clone + 'static>(
     font: impl Fn() -> f32 + Copy + 'static,
     send: impl Fn(A) + Copy + 'static,
 ) -> View {
-    paragraph_with_lines(kind, spans, font, None, send)
+    paragraph_view(kind, spans, font, None, send)
 }
 
-pub fn paragraph_with_lines<A: Clone + 'static>(
+fn paragraph_view<A: Clone + 'static>(
     kind: Kind,
     spans: Vec<Span<A>>,
     font: impl Fn() -> f32 + Copy + 'static,
-    lines: Option<u32>,
+    fold: Option<(Signal<bool>, Signal<bool>)>,
     send: impl Fn(A) + Copy + 'static,
 ) -> View {
     let code = kind == Kind::Code;
@@ -164,14 +164,17 @@ pub fn paragraph_with_lines<A: Clone + 'static>(
     let large = spans
         .iter()
         .any(|span| matches!(span.run, Run::Emote { large: true, .. }));
+    let line_height = move || rich_text::paragraph_line_height(size(), large);
     let body = text("")
         .text_size(move || px(size()))
-        .line_height(move || px(rich_text::paragraph_line_height(size(), large)))
+        .line_height(move || px(line_height()))
         .text_color(if quote { MUTED } else { INK })
-        .selectable(lines.is_none())
+        .selectable(move || fold.is_none_or(|(expanded, more)| expanded.get() || !more.get()))
         .when(heading, |t| t.font_weight(FontWeight::SEMIBOLD))
         .when(code, |t| t.font_family("monospace"))
-        .when_some(lines, |t, limit| t.number_of_lines(limit))
+        .when_some(fold, |t, (expanded, more)| {
+            rich_text::limit_lines(t, 5, line_height, expanded, more)
+        })
         .children(spans.into_iter().map(move |span| {
             if let Run::Emote {
                 source,
@@ -390,7 +393,40 @@ pub fn repost_card(
         .children(children)
 }
 
-pub fn expand_toggle(id: &str, expanded: Signal<bool>, toggle: impl Fn() + 'static) -> View {
+pub fn repost_body<A: Clone + 'static>(
+    id: String,
+    paragraphs: Vec<Vec<Span<A>>>,
+    font: impl Fn() -> f32 + Copy + 'static,
+    send: impl Fn(A) + Copy + 'static,
+) -> View {
+    let expanded = signal(false);
+    let more = signal(false);
+    let mut paragraphs = paragraphs.into_iter();
+    let first = paragraphs.next().unwrap_or_default();
+    let multiple = paragraphs.len() > 0;
+    view()
+        .w_full()
+        .gap(px(6.))
+        .child(paragraph_view(
+            Kind::Paragraph,
+            first,
+            font,
+            Some((expanded, more)),
+            send,
+        ))
+        .child(when(expanded, move || {
+            paragraphs
+                .clone()
+                .map(|spans| paragraph(Kind::Paragraph, spans, font, send))
+                .collect::<Vec<_>>()
+        }))
+        .child(when(
+            move || multiple || expanded.get() || more.get(),
+            move || expand_toggle(&id, expanded, move || expanded.update(|v| *v = !*v)),
+        ))
+}
+
+fn expand_toggle(id: &str, expanded: Signal<bool>, toggle: impl Fn() + 'static) -> View {
     view().flex_row().child(
         view()
             .test_id(&format!("article-expand-{id}"))

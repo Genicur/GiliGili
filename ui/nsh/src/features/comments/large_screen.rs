@@ -151,7 +151,7 @@ impl Discussion {
         }
         let desktop = ctx.get_untracked().is_tablet();
         if login.is_some() {
-            card = Self::actions(card, &row, true);
+            card = self.actions(card, &row, true);
         } else {
             card.meta.push_str(&format!(" · {} 赞", number(row.likes)));
             if !self.shell.tv && self.has_thread(&row) {

@@ -1618,77 +1618,30 @@ impl Reader {
                     .iter()
                     .take_while(|b| matches!(b, Block::Paragraph(TextKind::Paragraph, _)))
                     .count();
-                let (chars, newlines) =
-                    blocks[..body_end].iter().fold((0usize, 0usize), |acc, b| {
-                        if let Block::Paragraph(_, runs) = b {
-                            runs.iter().fold(acc, |(c, n), r| {
-                                (
-                                    c + r.span.text.chars().count(),
-                                    n + r.span.text.matches('\n').count(),
-                                )
-                            })
-                        } else {
-                            acc
-                        }
-                    });
-                let collapsible =
-                    !self.shell.tv && body_end > 0 && (body_end > 1 || chars > 160 || newlines > 4);
-                let mut children = Vec::new();
-                if collapsible {
-                    let expanded = signal(false);
-                    let id = format!("{depth}");
-                    let paragraphs: Rc<Vec<Vec<reader::Span<usize>>>> = Rc::new(
-                        blocks[..body_end]
-                            .iter()
-                            .filter_map(|b| match b {
-                                Block::Paragraph(_, runs) => Some(self.paragraph_spans(runs)),
-                                _ => None,
-                            })
-                            .collect(),
-                    );
-                    let paragraphs_view = paragraphs.clone();
-                    children.push(
-                        view()
-                            .w_full()
-                            .gap(px(6.))
-                            .child(dynamic(move || {
-                                if expanded.get() {
-                                    view().w_full().gap(px(6.)).children(
-                                        paragraphs_view.iter().cloned().map(|spans| {
-                                            reader::paragraph_with_lines(
-                                                reader::Kind::Paragraph,
-                                                spans,
-                                                move || self.font_size(),
-                                                None,
-                                                move |i| self.link(i),
-                                            )
-                                        }),
-                                    )
-                                } else {
-                                    let first =
-                                        paragraphs_view.first().cloned().unwrap_or_default();
-                                    reader::paragraph_with_lines(
-                                        reader::Kind::Paragraph,
-                                        first,
-                                        move || self.font_size(),
-                                        Some(5),
-                                        move |i| self.link(i),
-                                    )
-                                }
-                            }))
-                            .child(reader::expand_toggle(&id, expanded, move || {
-                                expanded.update(|v| *v = !*v);
-                            })),
-                    );
-                    for item in &blocks[body_end..] {
-                        children.push(self.block_in(Some(item), true, depth + 1));
-                    }
-                } else {
-                    for item in blocks {
-                        children.push(self.block_in(Some(item), true, depth + 1));
-                    }
-                }
                 let id = format!("{depth}");
+                let mut children = Vec::new();
+                let mut remaining = blocks.as_slice();
+                if !self.shell.tv && body_end > 0 {
+                    let paragraphs = blocks[..body_end]
+                        .iter()
+                        .filter_map(|b| match b {
+                            Block::Paragraph(_, runs) => Some(self.paragraph_spans(runs)),
+                            _ => None,
+                        })
+                        .collect();
+                    children.push(reader::repost_body(
+                        id.clone(),
+                        paragraphs,
+                        move || self.font_size(),
+                        move |i| self.link(i),
+                    ));
+                    remaining = &blocks[body_end..];
+                }
+                children.extend(
+                    remaining
+                        .iter()
+                        .map(|item| self.block_in(Some(item), true, depth + 1)),
+                );
                 reader::repost_card(
                     &id,
                     header,

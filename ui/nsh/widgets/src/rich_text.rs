@@ -232,6 +232,47 @@ pub fn paragraph<A: Clone + 'static>(
         }))
 }
 
+pub(crate) fn limit_lines(
+    body: Text,
+    lines: u32,
+    line_height: impl Fn() -> f32 + 'static,
+    expanded: Signal<bool>,
+    more: Signal<bool>,
+) -> Text {
+    let sample = signal(None::<(Size<Points>, f32)>);
+    body.number_of_lines(move || {
+        if expanded.get() {
+            0
+        } else if sample.get().is_some() {
+            lines
+        } else {
+            lines.saturating_add(1)
+        }
+    })
+    .on_layout(move |bounds: &Bounds<Points>| {
+        let size = bounds.size;
+        let height = line_height();
+        if expanded.get_untracked() {
+            sample.set(Some((size, height)));
+            more.set(false);
+            return;
+        }
+        match sample.get_untracked() {
+            Some((previous, line)) if previous.width == size.width && line == height => {
+                more.set(size.height < previous.height);
+            }
+            Some(_) => {
+                sample.set(None);
+                more.set(false);
+            }
+            None => {
+                let near_limit = size.height.0 + 1. >= height * lines as f32;
+                after_answer(move || sample.set(near_limit.then_some((size, height))));
+            }
+        }
+    })
+}
+
 pub fn expandable(
     body: Text,
     id: String,
@@ -241,19 +282,19 @@ pub fn expandable(
     forced: bool,
     toggle: impl Fn() + 'static,
 ) -> View {
-    let more = signal(forced || expanded.get_untracked());
-    let body = body
-        .line_height(px(line_height))
-        .number_of_lines(move || if expanded.get() { 0 } else { lines })
-        .when(!forced && lines > 0, |body| {
-            body.on_layout(move |bounds: &Bounds<Points>| {
-                if !expanded.get_untracked() {
-                    more.set(bounds.size.height.0 + 1. >= line_height * lines as f32);
-                }
-            })
-        });
+    let body = body.line_height(px(line_height));
+    if lines == 0 && !forced {
+        return view().min_w_0().child(body);
+    }
+    let more = signal(forced);
+    let body = if forced {
+        body.number_of_lines(move || if expanded.get() { 0 } else { lines })
+    } else {
+        limit_lines(body, lines, move || line_height, expanded, more)
+    };
     let toggle = Rc::new(toggle);
-    view().min_w_0().child(body).child(when(more, move || {
+    let visible = move || expanded.get() || more.get();
+    view().min_w_0().child(body).child(when(visible, move || {
         let toggle = toggle.clone();
         view().flex_row().pt(px(2.)).child(
             view()

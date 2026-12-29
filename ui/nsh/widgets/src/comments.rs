@@ -395,6 +395,8 @@ impl Card {
             }
         };
         let has_more = self.actions.iter().any(|a| a.0 == Action::More);
+        let has_thread = self.actions.iter().any(|a| a.0 == Action::Thread);
+        let can_open = !phone || has_thread;
         let action_size = if phone || tv {
             Some(40.)
         } else {
@@ -408,7 +410,7 @@ impl Card {
             .items_center()
             .justify_center()
             .bg(CHROME)
-            .on_press(on(Action::Author))
+            .when(can_open, |v| v.on_press(on(Action::Author)))
             .child(icon(PROFILE, size * 0.8, || MUTED.rgba()))
             .child(self.avatar.map(|src| {
                 image(ImageSrc::from(src))
@@ -429,7 +431,6 @@ impl Card {
                     _ => row_actions.push((kind, caption, selected)),
                 }
             }
-            let has_thread = thread_action.is_some();
             let has_previews = self.previews.is_some();
             let author_badges = view()
                 .flex_1()
@@ -444,7 +445,7 @@ impl Card {
                         .min_w_0()
                         .flex_shrink(1.)
                         .number_of_lines(1)
-                        .on_press(on(Action::Author)),
+                        .when(can_open, |v| v.on_press(on(Action::Author))),
                 )
                 .children(self.badges.into_iter().map(|badge| {
                     let prominent =
@@ -708,9 +709,10 @@ impl Card {
                 }))
                 .flex_row()
                 .gap(avatar_gap)
-                .role(AccessibilityRole::Button)
                 .label(self.accessible_label.unwrap_or(self.author))
-                .on_press(on(Action::Open))
+                .when(can_open, |v| {
+                    v.role(AccessibilityRole::Button).on_press(on(Action::Open))
+                })
                 .accessibility_state(move || selection(focused()))
                 .when(more_action, |v| {
                     v.on_context_menu(move |_: &ContextMenuEvent| act(Action::More))

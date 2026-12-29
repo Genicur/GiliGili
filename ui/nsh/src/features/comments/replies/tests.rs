@@ -267,6 +267,22 @@ fn tablet_copies_the_selected_reply_after_rotation_and_keeps_the_thread() -> Res
 }
 
 #[test]
+fn phone_thread_only_opens_full_text_from_the_menu() -> Result<(), String> {
+    let mut ui = start_ui(false, 390.)?;
+    for target in ["text:通栏评论正文\u{fffc}", "text:第一条", "text:甲"] {
+        ui.screen().id(target)?;
+        assert!(ui.screen().press_target(target)?.is_none(), "{target}");
+    }
+    ui.press("id:comment-more-1")?;
+    ui.press("text:查看全文")?;
+    ui.wait_for("id:full-comment")?;
+    ui.send_host_event("giligili.key", json!("back"))?;
+    assert!(ui.screen().id("id:full-comment").is_err());
+    assert!(ui.shows("第一条"));
+    Ok(())
+}
+
+#[test]
 fn touch_order_context_and_back_keep_the_conversation() -> Result<(), String> {
     for width in [320., 820.] {
         let (_dir, mut ui) = start_ui(false, width)?;

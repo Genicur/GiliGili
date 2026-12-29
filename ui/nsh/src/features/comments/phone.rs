@@ -234,7 +234,7 @@ impl Discussion {
         card.meta = posted;
         card.quote = panel.and_then(|p| p.quote(row));
         if writable {
-            card = Self::actions(card, row, root.is_none());
+            card = self.actions(card, row, root.is_none());
             card.replying = Some(computed(move || self.phone.replying_to(root.is_some(), id)));
         } else {
             card.meta.push_str(&format!(" · {} 赞", number(row.likes)));

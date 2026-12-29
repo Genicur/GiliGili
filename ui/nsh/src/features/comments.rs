@@ -587,15 +587,10 @@ impl Discussion {
     }
 
     fn has_thread(self, row: &Comment) -> bool {
-        row.reply_count > 0
-            || self.my_reply(row.id).is_some()
-            || self
-                .anchor
-                .get()
-                .is_some_and(|a| a.root == Some(row.id) && a.id != row.id)
+        row.reply_count > 0 || self.reply_target(row.id).is_some()
     }
 
-    fn actions(card: Card, row: &Comment, top_level: bool) -> Card {
+    fn actions(self, card: Card, row: &Comment, top_level: bool) -> Card {
         let count = |value| {
             if value > 0 {
                 number(value)
@@ -607,7 +602,7 @@ impl Discussion {
             .action(CardAction::Like, count(row.likes), row.vote == Vote::Like)
             .action(CardAction::Dislike, "", row.vote == Vote::Dislike)
             .action(CardAction::Reply, "", false);
-        if top_level && row.reply_count > 0 {
+        if top_level && self.has_thread(row) {
             card = card.action(CardAction::Thread, count(row.reply_count), false);
         }
         card.action(CardAction::More, "", false)
@@ -869,11 +864,14 @@ impl Discussion {
         }
     }
 
-    fn my_reply(self, id: NonZeroU64) -> Option<NonZeroU64> {
+    fn reply_target(self, id: NonZeroU64) -> Option<NonZeroU64> {
         if self.mine.get_untracked() {
             self.sent.with_untracked(|sent| sent.reply_in(id))
         } else {
-            None
+            self.anchor
+                .get()
+                .filter(|a| a.root == Some(id) && a.id != id)
+                .map(|a| a.id)
         }
     }
 
@@ -1124,14 +1122,7 @@ impl Discussion {
             let topic = self.bound.get_untracked().or(self.topic)?;
             self.replying.get().map(|root| {
                 untracked(|| {
-                    let target = if self.mine.get_untracked() {
-                        self.sent.with_untracked(|sent| sent.reply_in(root.id))
-                    } else {
-                        self.anchor
-                            .get()
-                            .filter(|a| a.root == Some(root.id) && a.id != root.id)
-                            .map(|a| a.id)
-                    };
+                    let target = self.reply_target(root.id);
                     let panel = replies::Panel::new(
                         self,
                         topic,

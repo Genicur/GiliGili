@@ -122,6 +122,24 @@ fn Fixture() -> impl IntoElement {
             row.message = "长评论".repeat(100);
             d.rows.set(vec![Arc::new(row)]);
         });
+        on_host_event("giligili.testFold", move |value| {
+            d.display.with(|display| display.prefs.fold_lines = 5);
+            let mut row = item();
+            row.message = value.as_str().unwrap().to_owned();
+            row.previews.clear();
+            row.reply_count = 0;
+            d.rows.set(vec![Arc::new(row)]);
+        });
+        on_host_event("giligili.testAnchor", move |_| {
+            let mut row = item();
+            row.previews.clear();
+            row.reply_count = 0;
+            d.anchor.replace(Some(CommentAnchor {
+                id: NonZeroU64::new(2).unwrap(),
+                root: Some(row.id),
+            }));
+            d.rows.set(vec![Arc::new(row)]);
+        });
         on_host_event("giligili.testSent", move |_| {
             d.changed(&mobile_client::replies::Change::Posted {
                 row: Some(Box::new(item())),
@@ -206,6 +224,57 @@ fn comments_ui(
     ui.first_render()?;
     ui.wait_for_within("id:comment-thread-1", Duration::from_secs(5))?;
     Ok((private, ui))
+}
+
+#[test]
+fn comment_expands_only_when_the_line_limit_hides_text() -> Result<(), String> {
+    let (_dir, mut ui) = comments_ui(390, false)?;
+    let toggle = "id:comment-expand-1";
+    for body in ["一\n二\n三\n四", "一\n二\n三\n四\n五"] {
+        ui.send_host_event("giligili.testFold", json!(body))?;
+        assert!(ui.shows(body));
+        assert!(ui.screen().id(toggle).is_err(), "{body}");
+    }
+    let body = "一\n二\n三\n四\n五\n六";
+    ui.send_host_event("giligili.testFold", json!(body))?;
+    ui.wait_for(toggle)?;
+    let height = |ui: &Headless| {
+        ui.screen()
+            .layout(&format!("text:{body}"))
+            .unwrap()
+            .unwrap()
+            .bounds
+            .size
+            .height
+    };
+    let collapsed = height(&ui);
+    ui.press(toggle)?;
+    ui.wait_for("text:收起")?;
+    assert!(height(&ui) > collapsed);
+    ui.press(toggle)?;
+    assert_eq!(height(&ui), collapsed);
+
+    let wrapped = format!("一\n二\n三\n四\n{}", "字".repeat(32));
+    ui.send_host_event("giligili.testFold", json!(wrapped))?;
+    for width in [640., 280., 640.] {
+        ui.set_viewport(Size {
+            width: px(width),
+            height: px(660.),
+        })?;
+        assert!(ui.shows(&wrapped));
+        assert_eq!(ui.screen().id(toggle).is_ok(), width == 280.);
+    }
+    Ok(())
+}
+
+#[test]
+fn phone_keeps_the_thread_reachable_for_a_linked_reply_with_zero_count() -> Result<(), String> {
+    let (_dir, mut ui) = comments_ui(390, false)?;
+    ui.send_host_event("giligili.testAnchor", json!(true))?;
+    assert!(ui.shows("查看回复"));
+    ui.press("text:通栏评论正文\u{fffc}")?;
+    assert!(ui.shows("打开回复"));
+    Ok(())
 }
 
 #[test]
@@ -610,6 +679,11 @@ fn composer_tools_and_comment_management_actions_work_end_to_end() -> Result<(),
     ui.wait_for_within("id:comment-more-101", Duration::from_secs(5))?;
 
     assert!(ui.screen().id("id:comment-thread-102").is_err());
+    assert!(ui.screen().press_target("text:自己的评论")?.is_some());
+    for target in ["text:路人评论内容", "text:路人评论者"] {
+        ui.screen().id(target)?;
+        assert!(ui.screen().press_target(target)?.is_none(), "{target}");
+    }
     assert!(ui.screen().id("label:回复 路人评论者").is_ok());
     ui.press("id:comment-reply-102")?;
     ui.wait_for("text:回复 @路人评论者")?;

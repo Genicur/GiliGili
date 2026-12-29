@@ -174,27 +174,6 @@ fn fitted_cover_width(base: f32, height: f32, width: f32) -> f32 {
     (available * VIDEO_ASPECT).min(width * 0.54).max(base)
 }
 
-fn estimated_lines<A>(runs: &[Run<A>], width: f32, font: f32) -> usize {
-    let capacity = (width / font).max(1.);
-    let full: String = runs.iter().map(Run::label).collect();
-    if full.is_empty() {
-        return 0;
-    }
-    full.split('\n')
-        .map(|line| {
-            let units: f32 = line
-                .chars()
-                .map(|c| if c.is_ascii() { 0.55 } else { 1.0 })
-                .sum();
-            if units <= 0. {
-                1
-            } else {
-                (units / capacity).ceil().max(1.) as usize
-            }
-        })
-        .sum()
-}
-
 #[derive(Clone, Copy)]
 struct PhotoPlan {
     width: f32,
@@ -345,14 +324,6 @@ impl PhotoPlan {
             beside,
             explicit_size: true,
         })
-    }
-
-    fn text_width(self, available: f32) -> f32 {
-        if self.beside {
-            (available - self.width - PREVIEW_GAP).max(1.)
-        } else {
-            available
-        }
     }
 }
 
@@ -988,12 +959,6 @@ impl<A: Clone + 'static> Card<A> {
             && self.media[0].cover.is_some()
             && matches!(self.media[0].kind, Kind::Video);
         let pair_attachments = photo_plan.is_some_and(|p| p.beside) && !quoted && !has_video_media;
-        let text_width = if side_video {
-            let video_w = (layout.width * 0.38).clamp(ATTACHMENT_WIDTH, 256.);
-            (layout.width - video_w - PREVIEW_GAP).max(1.)
-        } else {
-            photo_plan.map_or(layout.width, |p| p.text_width(layout.width))
-        };
         let mut content = view()
             .min_w_0()
             .when(
@@ -1043,22 +1008,16 @@ impl<A: Clone + 'static> Card<A> {
             } else {
                 6
             };
-            let estimated = estimated_lines(&self.runs, text_width, text_font);
-            let long = !quoted && estimated > lines as usize;
-            if layout.desktop && !quoted && !long {
-                content = content.child(prose.line_height(px(line_height)));
-            } else {
-                let expanded = signal(false);
-                content = content.child(rich_text::expandable(
-                    prose,
-                    format!("dynamic-{id}"),
-                    lines,
-                    line_height,
-                    expanded,
-                    long,
-                    move || expanded.update(|v| *v = !*v),
-                ));
-            }
+            let expanded = signal(false);
+            content = content.child(rich_text::expandable(
+                prose,
+                format!("dynamic-{id}"),
+                lines,
+                line_height,
+                expanded,
+                false,
+                move || expanded.update(|v| *v = !*v),
+            ));
         }
         let media_id = |i: usize| {
             if i == 0 {
