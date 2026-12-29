@@ -1266,8 +1266,20 @@ fn level_badges_keep_their_aspect_ratios_at_phone_and_tv_sizes() -> Result<(), S
     for level in ui_model::space::levels::all() {
         for size in [11., 16.] {
             let badge = find_id(&batch, &format!("{}-{size}", level.label))?;
-            let frame = frame_of(&batch, badge)?.size;
-            assert!((frame.height.0 - 13. * size / 11.).abs() < 1.);
+            let glyph = batch
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    nsh_core::MountItem::Insert { parent, child, .. } if *parent == badge => {
+                        Some(*child)
+                    }
+                    _ => None,
+                })
+                .ok_or("missing level glyph")?;
+            let frame = frame_of(&batch, glyph)?.size;
+            let outer = frame_of(&batch, badge)?.size;
+            assert!(outer.width > frame.width && outer.height > frame.height);
+            assert!((frame.height.0 - size).abs() < 1.);
             assert!((frame.width.0 - f32::from(level.width) * size / 11.).abs() < 1.);
         }
     }

@@ -11,12 +11,10 @@ macro_rules! level {
         Badge {
             label: concat!("LV", $number),
             path: concat!("levels/", $number, ".svg"),
-            width: 26,
+            width: 22,
             svg: concat!(
-                r#"<svg xmlns="http://www.w3.org/2000/svg" width="26" height="13" viewBox="0 0 52 26">"#,
-                r##"<path fill="#5ab8ff" d="M1.5 3H32V1.5Q32 0 33.5 0H50.5Q52 0 52 1.5V24.5Q52 26 50.5 26H1.5Q0 26 0 24.5V4.5Q0 3 1.5 3Z"/>"##,
-                r##"<path fill="none" stroke="#fff" stroke-width="3.7" stroke-linejoin="round" stroke-linecap="round" d="M5 7.5V21.5H13M18.5 7.5V16.5L23.5 21.5L28.5 16.5V7.5" />"##,
-                r##"<path fill="none" stroke="#fff" stroke-width="3.7" stroke-linejoin="round" stroke-linecap="round" d=""##,
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="22" height="11" viewBox="0 0 52 26">"#,
+                r#"<path fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" d="M3 4.5V21.5H13M17 4.5V15.5L23 21.5L29 15.5V4.5"#,
                 $digit,
                 r#""/></svg>"#,
             ),
@@ -38,7 +36,7 @@ pub const SENIOR: Badge = Badge {
     label: "LV6 硬核会员",
     path: "levels/6-senior.svg",
     svg: include_str!("../../../../assets/icons/custom/level-6-senior.svg"),
-    width: 34,
+    width: 30,
 };
 
 pub fn all() -> impl Iterator<Item = Badge> {

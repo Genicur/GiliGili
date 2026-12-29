@@ -60,6 +60,7 @@ pub struct Palette {
     pub warning: StatusColor,
     pub success: StatusColor,
     pub info: StatusColor,
+    pub author_badge: StatusColor,
     family: Accent,
     pub(super) primary_hover: u32,
     pub(super) primary_active: u32,
@@ -115,6 +116,7 @@ impl Palette {
             warning: status.warning,
             success: status.success,
             info: status.info,
+            author_badge: status.author_badge,
         }
     }
 
@@ -865,7 +867,7 @@ mod tests {
             for fill in [p.accent, p.primary_hover, p.primary_active] {
                 check_text(p.on_accent(), fill);
             }
-            for status in [p.danger, p.warning, p.success, p.info] {
+            for status in [p.danger, p.warning, p.success, p.info, p.author_badge] {
                 check_text(status.ink, status.tint);
                 check_text(status.on_fill, status.ink);
             }

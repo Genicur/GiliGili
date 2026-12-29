@@ -5,6 +5,7 @@ use crate::{
     },
     focus,
     icons::*,
+    space::author_badge,
     status::Notice,
     tokens::*,
 };
@@ -16,6 +17,18 @@ const DISLIKED: &str = include_str!("../../../../assets/icons/iconoir/thumbs-dow
 
 fn label(s: impl IntoReactive<SharedString>, size: f32, color: Tone) -> Text {
     text(s).text_size(px(size)).text_color(color)
+}
+
+fn comment_badge(badge: String, size: f32) -> View {
+    match badge.as_str() {
+        "UP" | "置顶" => {
+            author_badge(size, Tone::AuthorBadgeTint).child(label(badge, size, Tone::AuthorBadge))
+        }
+        "指定评论" | "指定回复" => {
+            author_badge(size, SELECTION).child(label(badge, size, ACCENT))
+        }
+        _ => view().child(label(badge, size, MUTED)),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -432,6 +445,7 @@ impl Card {
                 }
             }
             let has_previews = self.previews.is_some();
+            let badge_size = if phone { 11. } else { 11.5 };
             let author_badges = view()
                 .flex_1()
                 .min_w_0()
@@ -447,19 +461,12 @@ impl Card {
                         .number_of_lines(1)
                         .when(can_open, |v| v.on_press(on(Action::Author))),
                 )
-                .children(self.badges.into_iter().map(|badge| {
-                    let prominent =
-                        matches!(badge.as_str(), "UP" | "置顶" | "指定评论" | "指定回复");
-                    view()
-                        .rounded(px(radius::XS))
-                        .when(prominent, |v| v.px(px(4.)).py(px(1.)).bg(SELECTION))
-                        .child(label(
-                            badge,
-                            if phone { 11. } else { 11.5 },
-                            if prominent { ACCENT } else { MUTED },
-                        ))
-                }))
-                .child(self.level.map(|level| level.view(10.5)))
+                .children(
+                    self.badges
+                        .into_iter()
+                        .map(|badge| comment_badge(badge, badge_size)),
+                )
+                .child(self.level.map(|level| level.view(badge_size)))
                 .child(self.medal.map(|(name, level)| {
                     view()
                         .flex_row()
@@ -734,17 +741,11 @@ impl Card {
                     .number_of_lines(1)
                     .on_press(on(Action::Author)),
             )
-            .children(self.badges.into_iter().map(|badge| {
-                let prominent = matches!(badge.as_str(), "UP" | "置顶" | "指定评论" | "指定回复");
-                view()
-                    .rounded(px(3.))
-                    .when(prominent, |v| v.px(px(3.)).bg(active_fill_rgba))
-                    .child(label(
-                        badge,
-                        scale.badge,
-                        if prominent { ACCENT } else { MUTED },
-                    ))
-            }))
+            .children(
+                self.badges
+                    .into_iter()
+                    .map(|badge| comment_badge(badge, scale.badge)),
+            )
             .child(self.level.map(|level| level.view(scale.badge)))
             .child((phone && !self.meta.is_empty()).then(|| view().flex_1().min_w_0()))
             .child((!self.meta.is_empty()).then(|| label(self.meta, scale.meta, MUTED)));

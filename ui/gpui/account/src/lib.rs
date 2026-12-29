@@ -267,7 +267,11 @@ fn account_identity(
         .items_center()
         .min_w_0()
         .gap_1()
-        .children(summary.and_then(|profile| profile.level).and_then(ui::level_badge))
+        .children(
+            summary
+                .and_then(|profile| profile.level)
+                .and_then(|level| ui::level_badge(palette, level)),
+        )
         .when_some(status, |line, status| {
             line.child(hint(status, cx).min_w_0().truncate())
                 .child(hint("·", cx).flex_none())

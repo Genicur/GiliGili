@@ -14,14 +14,27 @@ pub struct Level {
     pub width: u8,
 }
 
+pub(crate) fn author_badge(size: f32, tint: tokens::Tone) -> View {
+    view()
+        .flex_none()
+        .min_h(px(size + 5.))
+        .px(px(4.))
+        .justify_center()
+        .rounded(px(tokens::radius::XS))
+        .bg(tint)
+}
+
 impl Level {
     pub fn view(self, size: f32) -> View {
         let scale = size / 11.;
-        view().flex_none().label(self.label).child(
-            svg(ImageSrc::svg_markup(self.svg))
-                .w(px(f32::from(self.width) * scale))
-                .h(px(13. * scale)),
-        )
+        author_badge(size, tokens::Tone::AuthorBadgeTint)
+            .label(self.label)
+            .child(
+                svg(ImageSrc::svg_markup(self.svg))
+                    .w(px(f32::from(self.width) * scale))
+                    .h(px(size))
+                    .text_color(tokens::Tone::AuthorBadge),
+            )
     }
 }
 

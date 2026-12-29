@@ -64,7 +64,7 @@ fn Browser() -> impl IntoElement {
                 level: Some(space::Level {
                     label: "LV6 硬核会员",
                     svg: include_str!("../../../../assets/icons/custom/level-6-senior.svg"),
-                    width: 34,
+                    width: 30,
                 }),
             }
             .view(view().child(text("UID 99"))),

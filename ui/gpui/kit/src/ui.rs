@@ -1048,17 +1048,36 @@ pub fn submit_button(id: &'static str, label: &str, disabled: bool) -> Button {
     action_button(id).label(label.to_owned()).primary().disabled(disabled)
 }
 
-pub fn level_badge(level: app_core::space::UserLevel) -> Option<Div> {
-    let badge = ui_core::space::level_badge(level)?;
+pub fn publisher_badge(palette: Palette) -> Div {
+    badge(palette, "UP", Some(palette.author_badge), false)
+}
+
+pub fn level_badge(palette: Palette, level: app_core::space::UserLevel) -> Option<Stateful<Div>> {
+    let level = ui_core::space::level_badge(level)?;
     Some(
-        div().flex_none().flex().items_center().h(rem(17.)).child(
-            div()
-                .id("user-level")
-                .role(gpui_kit::Role::Image)
-                .aria_label(badge.label)
-                .child(img(badge.path).w(rem(f32::from(badge.width))).h(rem(13.))),
-        ),
+        badge_frame(palette, Some(palette.author_badge), false)
+            .id("user-level")
+            .role(gpui_kit::Role::Image)
+            .aria_label(level.label)
+            .child(
+                svg()
+                    .path(level.path)
+                    .w(rem(f32::from(level.width)))
+                    .h(rem(11.))
+                    .text_color(rgb(palette.author_badge.ink)),
+            ),
     )
+}
+
+pub fn pinned_badge(palette: Palette) -> Div {
+    badge_frame(palette, Some(palette.author_badge), false)
+        .gap_0p5()
+        .child(
+            Icon::new(IconName::Pin)
+                .size(rem(10.))
+                .rotate(gpui_kit::radians(-std::f32::consts::FRAC_PI_4)),
+        )
+        .child("置顶")
 }
 
 pub fn badge(
@@ -1067,6 +1086,10 @@ pub fn badge(
     tone: Option<theme::StatusColor>,
     account: bool,
 ) -> Div {
+    badge_frame(palette, tone, account).child(label.into())
+}
+
+fn badge_frame(palette: Palette, tone: Option<theme::StatusColor>, account: bool) -> Div {
     let (background, foreground) =
         tone.map_or((palette.surface, palette.muted), |tone| (tone.tint, tone.ink));
     div()
@@ -1080,7 +1103,6 @@ pub fn badge(
         .text_color(rgb(foreground))
         .text_size(rem(if account { 12. } else { 11. }))
         .line_height(rem(16.))
-        .child(label.into())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

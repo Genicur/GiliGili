@@ -559,7 +559,7 @@ impl SpaceView {
                             .items_center()
                             .gap_2()
                             .child(name)
-                            .children(profile.level.and_then(ui::level_badge))
+                            .children(profile.level.and_then(|level| ui::level_badge(palette, level)))
                             .children(ui_account::membership_label(summary).map(|label| {
                                 badge(label, if palette.is_dark() { 0xff91b6 } else { 0xb62860 })
                             }))

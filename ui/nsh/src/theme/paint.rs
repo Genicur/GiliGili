@@ -133,6 +133,8 @@ pub(crate) fn widget_palette(p: Palette, generated: bool) -> UiPalette {
         warning_tint: rgb(p.status.warning.tint),
         success: rgb(p.status.success.ink),
         info_tint: rgb(p.status.info.tint),
+        author_badge: rgb(p.status.author_badge.ink),
+        author_badge_tint: rgb(p.status.author_badge.tint),
         segment_trough,
         segment_thumb: if generated {
             rgb(p.accent.selection)
@@ -158,6 +160,8 @@ mod tests {
             assert_eq!(widget.on_accent, rgb(p.on_accent));
             assert_eq!(widget.selection, rgb(p.accent.selection));
             assert_eq!(widget.player_accent, rgb(p.player_accent));
+            assert_eq!(widget.author_badge, rgb(p.status.author_badge.ink));
+            assert_eq!(widget.author_badge_tint, rgb(p.status.author_badge.tint));
         }
     }
 

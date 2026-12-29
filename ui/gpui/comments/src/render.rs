@@ -968,12 +968,7 @@ impl CommentsView {
                                                     .child(preview.author.clone()),
                                             )
                                             .when(is_owner, |author| {
-                                                author.child(ui::badge(
-                                                    palette,
-                                                    "UP",
-                                                    Some(palette.info),
-                                                    false,
-                                                ))
+                                                author.child(ui::publisher_badge(palette))
                                             })
                                             .when_some(prefix, |author, target| {
                                                 author.child(
@@ -1352,7 +1347,7 @@ impl CommentsView {
             .child(name)
             .when(is_publisher, |bar| {
                 bar.child(
-                    ui::badge(palette, "UP", Some(palette.info), false)
+                    ui::publisher_badge(palette)
                         .id("comment-publisher")
                         .role(gpui_kit::Role::Image)
                         .aria_label("UP"),
@@ -1362,7 +1357,7 @@ impl CommentsView {
                 row.author
                     .level
                     .filter(|_| self.prefs.show_level)
-                    .and_then(ui::level_badge),
+                    .and_then(|level| ui::level_badge(palette, level)),
             )
             .when_some(row.author.medal.as_ref().filter(|_| !in_sidebar), |bar, medal| {
                 bar.child(
@@ -1391,24 +1386,7 @@ impl CommentsView {
             .when(self.prefs.show_vip && row.author.vip, |bar| {
                 bar.child(ui::caption(palette).flex_none().text_xs().child("大会员"))
             })
-            .when(row.pin.is_some(), |bar| {
-                bar.child(
-                    div()
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .gap_0p5()
-                        .min_h(rem(18.))
-                        .px(rem(4.))
-                        .rounded(rem(4.))
-                        .bg(rgb(palette.info.tint).opacity(palette.interface_alpha()))
-                        .text_size(rem(11.))
-                        .line_height(rem(16.))
-                        .text_color(rgb(palette.info.ink))
-                        .child(Icon::new(IconName::Pin).size(rem(10.)))
-                        .child("置顶"),
-                )
-            });
+            .when(row.pin.is_some(), |bar| bar.child(ui::pinned_badge(palette)));
 
         let content = if platform_fold {
             div()

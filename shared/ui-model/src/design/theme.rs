@@ -292,6 +292,7 @@ pub struct StatusColors {
     pub warning: StatusColor,
     pub success: StatusColor,
     pub info: StatusColor,
+    pub author_badge: StatusColor,
 }
 
 impl StatusColors {
@@ -300,6 +301,7 @@ impl StatusColors {
         warning: StatusColor::new(0x7c5117, 0xf5eddc, 0xfffaf1),
         success: StatusColor::new(0x2d634a, 0xe7efe8, 0xf7fbf7),
         info: StatusColor::new(0x2a5e83, 0xe6eff5, 0xf7fbff),
+        author_badge: StatusColor::new(0x0071bf, 0xe3f3ff, 0xffffff),
     };
     pub const DARK: Self = Self {
         danger: StatusColor::new(
@@ -322,6 +324,7 @@ impl StatusColors {
             design::status::INFO_TINT,
             design::status::INFO_ON_FILL,
         ),
+        author_badge: StatusColor::new(design::ACCENT, 0x223b50, 0x0c1b29),
     };
 }
 
