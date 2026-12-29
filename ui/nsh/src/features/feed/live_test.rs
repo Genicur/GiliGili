@@ -1063,16 +1063,15 @@ fn phone_home_drag_shows_only_the_neighbor_until_release() -> Result<(), String>
     }
     assert!(ui.screen().accessibility_state("id:home-tab-0")?.selected);
     ui.drop_held()?;
-    assert!(ui.screen().accessibility_state("id:home-tab-0")?.selected);
+    assert!(ui.screen().accessibility_state("id:home-tab-1")?.selected);
     assert_eq!(ui.screen().count(preview)?, 0);
 
     for (from, to, dx) in [
-        ("0", "1", -36.),
         ("1", "5", -170.),
         ("5", "6", -170.),
         ("6", "5", 170.),
         ("5", "1", 170.),
-        ("1", "0", 36.),
+        ("1", "0", 24.),
         ("0", "live", 170.),
     ] {
         drag(&mut ui, dx)?;

@@ -533,19 +533,15 @@ impl Pager {
         self.x.set(0.);
     }
 
-    fn adjacent(self, direction: Swipe) -> Option<usize> {
+    fn drag_target(self, dx: f32) -> Option<usize> {
+        let direction = if dx < 0. {
+            Swipe::Next
+        } else if dx > 0. {
+            Swipe::Previous
+        } else {
+            return None;
+        };
         direction.adjacent(self.index.get_untracked()?, PHONE_TABS.len())
-    }
-
-    fn preview(self, dx: f32) {
-        if dx != 0. {
-            let direction = if dx < 0. {
-                Swipe::Next
-            } else {
-                Swipe::Previous
-            };
-            self.neighbor.set(self.adjacent(direction));
-        }
     }
 
     pub(super) fn select(self, b: Browser, target: usize) {
@@ -649,7 +645,8 @@ impl Pager {
                 } else if event.phase == TouchPhase::Move
                     && let (Some(x), Some(offset)) = (start.get(), drag_offset.get())
                 {
-                    self.preview(point.page.x.0 - x + offset);
+                    let dx = point.page.x.0 - x + offset;
+                    self.neighbor.set(self.drag_target(dx));
                 }
             })
             .on_pan_start(move |event: &PanEvent| {
@@ -657,16 +654,15 @@ impl Pager {
                 if start.get().is_some() {
                     let dx = event.value_x.unwrap_or(event.translation.x.0);
                     drag_offset.replace(Some(dx - event.translation.x.0));
-                    self.preview(dx);
+                    self.neighbor.set(self.drag_target(dx));
                 }
             })
             .on_pan_end(move |event: &PanEvent| {
-                let mut release = *event;
-                release.translation.x += px(drag_offset.replace(None).unwrap_or(0.));
-                let target = start
-                    .replace(None)
-                    .and_then(|_| Swipe::from_pan(&release))
-                    .and_then(|swipe| self.adjacent(swipe));
+                let target = if start.replace(None).is_some() && !event.cancelled {
+                    self.drag_target(event.value_x.unwrap_or(event.translation.x.0))
+                } else {
+                    None
+                };
                 if target.is_some() {
                     b.shell.note_touch_input();
                 }

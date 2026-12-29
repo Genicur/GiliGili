@@ -120,13 +120,19 @@ fn handheld_navigation_survives_rotation_split_screen_and_settings() -> Result<(
     ui.press("id:home-tab-live")?;
     ui.back()?;
     assert!(selected(ui.screen(), "id:home-tab-0"));
-    for delta in [point(px(-17.), px(0.)), point(px(-80.), px(-160.))] {
-        ui.drag("id:videos", delta, DragOptions::default())?;
-        assert!(selected(ui.screen(), "id:home-tab-0"));
-    }
+    ui.drag(
+        "id:videos",
+        point(px(-80.), px(-160.)),
+        DragOptions::default(),
+    )?;
+    assert!(selected(ui.screen(), "id:home-tab-0"));
     ui.drag("id:home-tab-1", left, DragOptions::default())?;
     assert!(selected(ui.screen(), "id:home-tab-0"));
-    ui.drag_and_hold("id:videos", left, DragOptions::default())?;
+    ui.drag_and_hold(
+        "id:videos",
+        point(px(-17.), px(13.)),
+        DragOptions::default(),
+    )?;
     assert!(selected(ui.screen(), "id:home-tab-0"));
     ui.drop_held()?;
     assert!(selected(ui.screen(), "id:home-tab-1"));
