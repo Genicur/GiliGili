@@ -140,6 +140,9 @@ impl SettingsView {
         let number = |card, kind, id| self.danmaku_number(card, kind, id, cx);
         let defaults = Card::DanmakuDefaults;
         let filters = Card::DanmakuFilters;
+        if let Some(reset) = self.danmaku_group_reset(false, cx) {
+            rows.resets.push((defaults, reset));
+        }
         let area = Numeric::Area.setting();
         rows.extend(
             [
@@ -268,6 +271,36 @@ impl SettingsView {
         }
     }
 
+    pub(super) fn danmaku_group_reset(&self, motion: bool, cx: &Context<Self>) -> Option<Button> {
+        let saved = &self.settings.danmaku;
+        let defaults = Prefs::default();
+        let (label, changed) = if motion {
+            (
+                "恢复默认弹幕速度与时长",
+                saved.scroll_duration != defaults.scroll_duration
+                    || saved.fixed_duration != defaults.fixed_duration,
+            )
+        } else {
+            (
+                "恢复默认弹幕样式和不透明度",
+                saved.style() != defaults.style() || saved.opacity != defaults.opacity,
+            )
+        };
+        changed.then(|| {
+            crate::controls::group_reset(label).on_click(cx.listener(move |view, _, window, cx| {
+                view.edit_settings(window, cx, |s| {
+                    if motion {
+                        s.danmaku.scroll_duration = defaults.scroll_duration;
+                        s.danmaku.fixed_duration = defaults.fixed_duration;
+                    } else {
+                        s.danmaku.set_style(defaults.style());
+                        s.danmaku.opacity = defaults.opacity;
+                    }
+                });
+            }))
+        })
+    }
+
     fn danmaku_toggle(
         &self,
         card: Card,
@@ -299,7 +332,6 @@ impl SettingsView {
             id,
             label,
             value,
-            default: setting.value(&Prefs::default()),
             range: (setting.minimum, setting.maximum, setting.step),
             unit: Unit::Danmaku(kind),
         }

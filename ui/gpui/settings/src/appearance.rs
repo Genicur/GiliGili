@@ -184,8 +184,7 @@ impl SettingsView {
         if matches(card, height) {
             push(
                 height,
-                SettingRow::new(height, self.toolbar_height_control(palette, cx).w(FIELD_WIDTH))
-                    .render(cx),
+                SettingRow::new(height, self.toolbar_height_control(palette, cx)).render(cx),
             );
         }
         let show_density = matches(card, DENSITY_LABEL);
@@ -203,11 +202,12 @@ impl SettingsView {
                 id: "home-width",
                 label: "浏览卡片最小宽度",
                 value: self.settings.home_card_width,
-                default: browse_default,
                 range: limits,
                 unit: Unit::Suffix(" px"),
             }
-            .control(
+            .resettable(
+                browse_default,
+                crate::controls::CONTROL_WIDTH,
                 |view, next, window, cx| view.edit_settings(window, cx, |s| s.home_card_width = next),
                 cx,
             );
@@ -215,11 +215,12 @@ impl SettingsView {
                 id: "list-width",
                 label: "搜索卡片最小宽度",
                 value: self.settings.list_card_width,
-                default: search_default,
                 range: limits,
                 unit: Unit::Suffix(" px"),
             }
-            .control(
+            .resettable(
+                search_default,
+                crate::controls::CONTROL_WIDTH,
                 |view, next, window, cx| view.edit_settings(window, cx, |s| s.list_card_width = next),
                 cx,
             );

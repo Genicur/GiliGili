@@ -156,11 +156,9 @@ pub(crate) fn step_slider(
     maximum: u16,
     value: impl Fn() -> u16 + Copy + 'static,
     caption: impl Fn() -> String + Copy + 'static,
-    focused: impl Fn(usize) -> bool + Copy + 'static,
+    focused: impl Fn() -> bool + Copy + 'static,
     from_display: impl Fn(f64) -> u16 + Copy + 'static,
     change: impl Fn(u16) + Copy + 'static,
-    changed: impl Fn() -> bool + Copy + 'static,
-    reset: impl Fn() + Copy + 'static,
 ) -> View {
     let row = view()
         .test_id(id)
@@ -196,14 +194,8 @@ pub(crate) fn step_slider(
             .w(px(66.))
             .h_full(),
         )
-        .child(focus_ring_only(
-            settings::numeric_reset(id, label, changed, || true, reset).h_full(),
-            ctx,
-            move || changed() && focused(1),
-            tokens::radius::XS,
-        ))
     };
-    focus_chrome(row, ctx, move || focused(0), || false, tokens::radius::SM)
+    focus_chrome(row, ctx, focused, || false, tokens::radius::SM)
 }
 
 pub fn volume_slider(
@@ -213,7 +205,6 @@ pub fn volume_slider(
     focused: impl Fn() -> bool + Copy + 'static,
     change: impl Fn(u16) + Copy + 'static,
 ) -> View {
-    let default = media_core::playback::Volume::default().level;
     step_slider(
         ctx,
         id,
@@ -221,11 +212,9 @@ pub fn volume_slider(
         100,
         value,
         move || format!("{}%", value()),
-        move |row| row == 0 && focused(),
+        focused,
         |v| snap_numeric(v, (0, 100, 1)),
         change,
-        move || value() != default,
-        move || change(default),
     )
 }
 
@@ -246,25 +235,42 @@ pub(crate) fn audio_delay_controls(
     let tv = ctx.get_untracked().is_tv();
     view()
         .px(px(4.))
-        .child(step_slider(
-            ctx,
-            id,
-            "音画同步",
-            index(AUDIO_DELAY_MAX_MS),
-            move || index(current()),
-            move || format_audio_delay_ms(current()),
-            move |row| focus.get() == row,
-            move |ms| index(ms.round() as i32),
-            move |step| {
-                focus.set(0);
-                change(AUDIO_DELAY_MIN_MS + i32::from(step) * AUDIO_DELAY_STEP_MS);
-            },
-            move || current() != 0,
-            move || {
-                focus.set(0);
-                reset();
-            },
-        ))
+        .child(
+            step_slider(
+                ctx,
+                id,
+                "音画同步",
+                index(AUDIO_DELAY_MAX_MS),
+                move || index(current()),
+                move || format_audio_delay_ms(current()),
+                move || focus.get() == 0,
+                move |ms| index(ms.round() as i32),
+                move |step| {
+                    focus.set(0);
+                    change(AUDIO_DELAY_MIN_MS + i32::from(step) * AUDIO_DELAY_STEP_MS);
+                },
+            )
+            .child(when(
+                move || !tv && current() != 0,
+                move || {
+                    focus_ring_only(
+                        settings::numeric_reset(
+                            id,
+                            "音画同步",
+                            || true,
+                            move || {
+                                focus.set(0);
+                                reset();
+                            },
+                        )
+                        .h_full(),
+                        ctx,
+                        move || focus.get() == 1,
+                        tokens::radius::XS,
+                    )
+                },
+            )),
+        )
         .child(
             view().px(px(12.)).pb(px(6.)).child(
                 text("声音偏慢调负值 (−)，声音偏快调正值 (+)")

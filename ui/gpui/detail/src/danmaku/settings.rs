@@ -191,12 +191,11 @@ impl DetailView {
     ) -> Div {
         let setting = kind.setting();
         let danmaku = &self.danmaku;
-        let default = setting.value(&danmaku.prefs);
-        let value = danmaku.numeric(kind, default);
+        let value = danmaku.numeric(kind, setting.value(&danmaku.prefs));
         player::danmaku_slider(
             player::QuickNumber::Danmaku(kind),
             label,
-            (value, default),
+            value,
             self.palette.player(),
             window,
             cx,

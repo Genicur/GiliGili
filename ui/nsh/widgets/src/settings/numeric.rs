@@ -98,34 +98,27 @@ pub fn numeric_readout(
 pub fn numeric_reset(
     id: &str,
     title: &str,
-    visible: impl Fn() -> bool + Copy + 'static,
     enabled: impl Fn() -> bool + Copy + 'static,
-    reset: impl Fn() + Copy + 'static,
+    reset: impl Fn() + 'static,
 ) -> View {
-    let id = format!("{id}-reset");
-    let label = format!("恢复默认{title}");
     view()
+        .test_id(&format!("{id}-reset"))
+        .role(AccessibilityRole::Button)
+        .label(format!("恢复默认{title}"))
         .flex_none()
         .w(px(35.))
         .h(px(tokens::MIN_TOUCH_TARGET))
-        .child(when(visible, move || {
-            view()
-                .test_id(&id)
-                .role(AccessibilityRole::Button)
-                .label(label.clone())
-                .size_full()
-                .items_center()
-                .justify_center()
-                .rounded(px(tokens::radius::XS))
-                .hover(|v| v.bg(tokens::HOVER))
-                .active(|v| v.bg(tokens::PRESSED))
-                .focus_visible(|v| v.border_1().border_color(tokens::FOCUS_RING))
-                .disabled(move || !enabled())
-                .on_press(move || {
-                    if enabled() && visible() {
-                        reset();
-                    }
-                })
-                .child(icon(UNDO, 15., || tokens::MUTED.rgba()))
-        }))
+        .items_center()
+        .justify_center()
+        .rounded(px(tokens::radius::XS))
+        .hover(|v| v.bg(tokens::HOVER))
+        .active(|v| v.bg(tokens::PRESSED))
+        .focus_visible(|v| v.border_1().border_color(tokens::FOCUS_RING))
+        .disabled(move || !enabled())
+        .on_press(move || {
+            if enabled() {
+                reset();
+            }
+        })
+        .child(icon(UNDO, 15., || tokens::MUTED.rgba()))
 }

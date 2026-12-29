@@ -1428,7 +1428,12 @@ fn player_speed_panel_tracks_video_and_snaps_typed_rates() -> Result<(), String>
         ui.type_text("id:player-speed-input", "1.41")?;
         ui.submit("id:player-speed-input")?;
         ui.wait_for("id:player-speed-value >> text:1.5×")?;
-        ui.press("id:player-speed-reset")?;
+        assert!(ui.screen().id("id:player-speed-reset").is_err());
+        ui.press("id:player-speed-value")?;
+        ui.wait_for("id:player-speed-input")?;
+        ui.clear("id:player-speed-input")?;
+        ui.type_text("id:player-speed-input", "1")?;
+        ui.submit("id:player-speed-input")?;
         ui.wait_for("id:player-speed-value >> text:1×")?;
         ui.press("id:player-speed-hold")?;
         ui.wait_for("text:长按倍速")?;

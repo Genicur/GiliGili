@@ -1,9 +1,9 @@
 use super::*;
 use crate::layouts::detail::Layout;
-use media_core::playback::{HoldRate, NORMAL_RATE, PlayerOptions};
+use media_core::playback::HoldRate;
 use mobile_client::preferences::{HOLD_RATES, format_rate, rate_number};
 use ui_model::settings::{nearest_numeric, numeric_value};
-use ui_nsh_widgets::settings::{THUMB_SIZE, numeric_readout, numeric_reset};
+use ui_nsh_widgets::settings::{THUMB_SIZE, numeric_readout};
 
 const PANEL_HEIGHT: f32 = 128.;
 const MAX_WIDTH: f32 = 520.;
@@ -178,21 +178,7 @@ impl Player {
         let count = rates.with(|r| r.len());
         let preview = signal(None::<u16>);
         let current = move || preview.get().unwrap_or_else(|| self.current_rate(hold));
-        let default_hold = PlayerOptions::default().hold_rate;
-        let default = move || {
-            if hold {
-                default_hold.resolve(NORMAL_RATE)
-            } else {
-                self.shell.preferences.with(|p| p.rate_percent)
-            }
-        };
-        let changed = move || {
-            if hold && preview.get().is_none() {
-                self.shell.preferences.with(|p| p.hold_rate != default_hold)
-            } else {
-                current() != default()
-            }
-        };
+        let changed = move || current() != self.shell.preferences.with(|p| p.rate_percent);
         let enabled = move || !self.triggers.saving.get();
         let select = move |rate| {
             self.shell.note_touch_input();
@@ -257,13 +243,6 @@ impl Player {
                 .px(px(4.))
                 .h(px(44.))
             }))
-            .child(numeric_reset(
-                "player-speed",
-                title,
-                changed,
-                enabled,
-                move || select(default()),
-            ))
             .child(
                 kit::controls::icon_button(
                     ctx,

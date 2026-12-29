@@ -366,6 +366,15 @@ impl SettingsView {
             .items_center()
             .justify_end()
             .gap_1()
+            .when(adjusted, |row| {
+                row.child(ui::numeric::reset("audio-delay-reset", "恢复同步 · 0 ms").on_click(
+                    cx.listener(|view, _, window, cx| {
+                        view.edit_settings(window, cx, |settings| {
+                            settings.media.audio_delay_ms = 0;
+                        });
+                    }),
+                ))
+            })
             .child(
                 div()
                     .flex()
@@ -380,15 +389,6 @@ impl SettingsView {
                     .child(readout)
                     .child(step("audio-delay-plus-25", "+25", AUDIO_DELAY_STEP_MS))
                     .child(step("audio-delay-plus-100", "+100", AUDIO_DELAY_COARSE_STEP_MS)),
-            )
-            .child(
-                ui::numeric::reset("audio-delay-reset", "恢复同步 · 0 ms", !adjusted).on_click(
-                    cx.listener(|view, _, window, cx| {
-                        view.edit_settings(window, cx, |settings| {
-                            settings.media.audio_delay_ms = 0;
-                        });
-                    }),
-                ),
             );
         (
             Card::PlaybackBehavior,

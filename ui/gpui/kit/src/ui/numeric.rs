@@ -10,7 +10,7 @@ use gpui_kit::{
         slider::SliderState,
     },
     component::{
-        ActiveTheme, Disableable, Sizable,
+        ActiveTheme, Sizable,
         button::{Button, ButtonVariants},
         input::Input,
     },
@@ -166,7 +166,7 @@ impl RenderOnce for NumericSlider {
     }
 }
 
-pub fn reset(id: impl Into<ElementId>, label: impl Into<SharedString>, is_default: bool) -> Button {
+pub fn reset(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
     let label = label.into();
     Button::new(id)
         .small()
@@ -178,8 +178,6 @@ pub fn reset(id: impl Into<ElementId>, label: impl Into<SharedString>, is_defaul
         .flex_none()
         .tooltip(label.clone())
         .accessibility_label(label)
-        .disabled(is_default)
-        .when(is_default, |button| button.invisible())
 }
 
 type Commit = dyn Fn(f64, &mut Window, &mut App);

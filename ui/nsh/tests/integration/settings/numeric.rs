@@ -17,7 +17,8 @@ fn phone_numeric_editor_cancels_snaps_and_resets_without_moving_the_track() -> R
     let slider = "id:settings-dm-opacity >> role:adjustable";
     let readout = "id:settings-dm-opacity-value";
     let input = "id:settings-dm-opacity-input";
-    let reset = "id:settings-dm-opacity-reset";
+    let reset = "id:settings-danmaku-reset";
+    let row_reset = "id:settings-dm-opacity-reset";
     let saved = || {
         Preferences::load()
             .map(|p| Control::Opacity.slider_value(&p.danmaku))
@@ -25,7 +26,9 @@ fn phone_numeric_editor_cancels_snaps_and_resets_without_moving_the_track() -> R
     };
     ui.wait_for(readout)?;
     assert!(ui.screen().id(reset).is_err());
+    assert!(ui.screen().id(row_reset).is_err());
     let track = ui.screen().layout(slider)?.ok_or(slider)?.bounds;
+    let readout_bounds = ui.screen().layout(readout)?.ok_or(readout)?.bounds;
     for cancel in [true, false] {
         ui.press(readout)?;
         ui.wait_for(input)?;
@@ -48,6 +51,11 @@ fn phone_numeric_editor_cancels_snaps_and_resets_without_moving_the_track() -> R
         }
     }
     assert_eq!(track, ui.screen().layout(slider)?.ok_or(slider)?.bounds);
+    assert_eq!(
+        readout_bounds,
+        ui.screen().layout(readout)?.ok_or(readout)?.bounds
+    );
+    assert!(ui.screen().id(row_reset).is_err());
     ui.press(reset)?;
     ui.wait_for("id:settings-dm-opacity >> text:100%")?;
     assert_eq!(saved()?, 100);

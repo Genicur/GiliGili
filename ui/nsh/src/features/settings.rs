@@ -1101,9 +1101,10 @@ impl Editor {
                 .copied()
                 .enumerate()
                 .map(|(i, setting)| self.setting_row(setting, input, i + 1 < items.len()));
-            settings::section(
+            settings::section_with_aside(
                 ctx,
                 (separate > 0).then_some(title),
+                self.group_reset(items),
                 rows.chain(switches.map(|(name, fields)| self.switch_buttons(name, fields, input))),
                 None,
                 raised,

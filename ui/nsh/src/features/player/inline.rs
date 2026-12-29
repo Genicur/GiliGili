@@ -82,7 +82,6 @@ impl Player {
             (offset + step / 2) / step
         };
         let current = move || self.danmaku.with(|p| c.slider_value(p));
-        let default = move || self.shell.preferences.with(|p| c.slider_value(&p.danmaku));
         let apply = move |v| {
             self.shell.note_touch_input();
             self.edit_comment(|p| c.set_slider(p, v))
@@ -95,11 +94,9 @@ impl Player {
                 (hi - lo) / step,
                 move || index(current()),
                 move || c.slider_label(current()),
-                |_| false,
+                || false,
                 move |v| index(c.slider_from_display(v)),
                 move |i| apply(if speed { hi - i * step } else { lo + i * step }),
-                move || current() != default(),
-                move || apply(default()),
             )
             .flex_1()
             .px(px(0.))
@@ -435,16 +432,11 @@ impl Player {
                                     95,
                                     move || light().saturating_sub(5),
                                     move || format!("{}%", light()),
-                                    |_| false,
+                                    || false,
                                     |v| ui_model::settings::snap_numeric(v, (5, 100, 1)) - 5,
                                     move |v| {
                                         self.shell.note_touch_input();
                                         self.levels.light.set(Some((v + 5) as u8));
-                                    },
-                                    move || self.levels.light.get().is_some(),
-                                    move || {
-                                        self.shell.note_touch_input();
-                                        self.levels.light.set(None);
                                     },
                                 )
                                 .flex_1()

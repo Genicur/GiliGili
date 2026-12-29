@@ -13,7 +13,6 @@ pub fn stepper(
     id: &'static str,
     title: &'static str,
     readout: View,
-    reset: Option<View>,
     enabled: impl Fn(isize) -> bool + Copy + 'static,
     change: impl Fn(isize) + Copy + 'static,
 ) -> View {
@@ -58,7 +57,6 @@ pub fn stepper(
                 )
                 .child(step("+", "增加", 1)),
         )
-        .children(reset)
 }
 
 pub fn segments_width(labels: &[String], swatch: bool) -> f32 {

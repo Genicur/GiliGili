@@ -255,7 +255,8 @@ impl SettingsView {
             SettingsDetail::Engine => self.engine_controls(cx),
             SettingsDetail::DanmakuMotion => section(
                 "运动与交互",
-                None,
+                self.danmaku_group_reset(true, cx)
+                    .map(|button| button.into_any_element()),
                 self.motion_rows(cx)
                     .into_iter()
                     .map(|row| crate::watching::render_row(row, cx)),

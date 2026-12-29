@@ -73,6 +73,14 @@ impl Typography {
     }
 }
 
+fn default_style(options: SubtitleOptions) -> SubtitleOptions {
+    SubtitleOptions {
+        policy: options.policy,
+        draggable: options.draggable,
+        ..SubtitleOptions::default()
+    }
+}
+
 fn size_choices(fullscreen: bool) -> [(u16, &'static str); 3] {
     let defaults = SubtitleOptions::default();
     let (small, standard, large) = if fullscreen {
@@ -136,6 +144,14 @@ impl SettingsView {
         rows.add((Card::Subtitles, "允许拖拽字幕", "", draggable.into_any_element()), cx);
 
         let card = Card::SubtitleStyle;
+        if options != default_style(options) {
+            let reset = crate::controls::group_reset("恢复默认字幕样式").on_click(cx.listener(
+                |view, _, _, cx| {
+                    view.edit_player_options(cx, |p| p.subtitles = default_style(p.subtitles));
+                },
+            ));
+            rows.resets.push((card, reset));
+        }
         let fullscreen = self.subtitle_fullscreen_preview;
         let sizes = size_choices(fullscreen);
         let size = Typography::Size { fullscreen };
@@ -182,7 +198,6 @@ impl SettingsView {
                     id: label,
                     label,
                     value,
-                    default: *field.field(&mut SubtitleOptions::default()),
                     range: field.range(),
                     unit: Unit::Suffix(unit),
                 }
@@ -206,7 +221,6 @@ impl SettingsView {
             id: "subtitle-opacity",
             label: OPACITY,
             value: options.opacity,
-            default: SubtitleOptions::default().opacity,
             range: (0, SubtitleOptions::MAX_OPACITY, 5),
             unit: Unit::Suffix("%"),
         }
@@ -294,6 +308,22 @@ impl SettingsView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn style_reset_preserves_behavior_and_exact_margins() {
+        let options = SubtitleOptions {
+            policy: SubtitlePolicy::WhenMuted,
+            draggable: false,
+            bottom_margin: 45,
+            opacity: 5,
+            ..SubtitleOptions::default()
+        };
+        let restored = default_style(options);
+        assert_eq!(restored.policy, options.policy);
+        assert_eq!(restored.draggable, options.draggable);
+        assert_eq!(restored.bottom_margin, SubtitleOptions::default().bottom_margin);
+        assert_eq!(restored.opacity, SubtitleOptions::default().opacity);
+    }
 
     #[test]
     fn changing_size_only_affects_the_previewed_mode() {

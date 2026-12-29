@@ -1173,11 +1173,10 @@ impl LiveView {
         let prefs = self.prefs.live_display;
         let mut slider = |kind, label, field: fn(&mut LiveDisplay) -> &mut u16| {
             let mut current = prefs;
-            let mut defaults = LiveDisplay::default();
             player::danmaku_slider(
                 kind,
                 label,
-                (*field(&mut current), *field(&mut defaults)),
+                *field(&mut current),
                 palette,
                 window,
                 cx,

@@ -247,7 +247,7 @@ pub enum QuickNumber {
 pub fn danmaku_slider<T: 'static>(
     kind: QuickNumber,
     label: &'static str,
-    (value, default): (u16, u16),
+    value: u16,
     palette: Palette,
     window: &mut Window,
     cx: &mut Context<T>,
@@ -330,11 +330,7 @@ pub fn danmaku_slider<T: 'static>(
                 .px(rem(6.))
                 .child(numeric::slider(&slider, label, palette).accessibility_id(id)),
         )
-        .child(readout)
-        .child(
-            numeric::reset("reset", format!("恢复默认{label}"), value == default)
-                .on_click(cx.listener(move |view, _, _, cx| change(view, default, true, cx))),
-        );
+        .child(readout);
     div().child(row)
 }
 
@@ -1158,6 +1154,13 @@ pub fn audio_delay_panel<V: 'static>(
                 .text_color(rgb(palette.ink))
                 .child("当前偏移")
                 .child(div().flex_1())
+                .when(adjusted, |row| {
+                    row.child(
+                        numeric::reset((prefix, 4_usize), "恢复同步 · 0 ms")
+                            .debug_selector(move || format!("{prefix}-reset"))
+                            .on_click(cx.listener(move |view, _, _, cx| on_set(view, 0, cx))),
+                    )
+                })
                 .child(
                     numeric::readout(
                         (prefix, 5_usize),
@@ -1169,11 +1172,6 @@ pub fn audio_delay_panel<V: 'static>(
                         }),
                     )
                     .w(rem(84.)),
-                )
-                .child(
-                    numeric::reset((prefix, 4_usize), "恢复同步 · 0 ms", !adjusted)
-                        .debug_selector(move || format!("{prefix}-reset"))
-                        .on_click(cx.listener(move |view, _, _, cx| on_set(view, 0, cx))),
                 ),
         )
         .child(
@@ -1214,7 +1212,7 @@ mod tests {
                 div().child(div().w(px(300.)).child(danmaku_slider(
                     QuickNumber::Danmaku(Numeric::WindowSize),
                     "弹幕字号",
-                    (self.current, 100),
+                    self.current,
                     Palette::LIGHT.player(),
                     window,
                     cx,

@@ -178,7 +178,6 @@ impl SettingsView {
                 id: "volume-limit",
                 label: "最高音量",
                 value: self.settings.media.volume.limit,
-                default: Volume::default().limit,
                 range: Volume::LIMIT_RANGE,
                 unit: Unit::Suffix("%"),
             }

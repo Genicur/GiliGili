@@ -25,7 +25,6 @@ impl SettingsView {
             id: "reset-interface-scale",
             label: "界面缩放",
             value: self.settings.scale,
-            default: Settings::DEFAULT_SCALE,
             range: (
                 *Settings::SCALE_RANGE.start(),
                 *Settings::SCALE_RANGE.end(),
@@ -33,7 +32,9 @@ impl SettingsView {
             ),
             unit: Unit::Suffix("%"),
         }
-        .control(
+        .resettable(
+            Settings::DEFAULT_SCALE,
+            FIELD_WIDTH,
             |view, next, window, cx| {
                 if view.settings.scale != next {
                     view.edit_settings(window, cx, |s| s.scale = next);
@@ -41,7 +42,6 @@ impl SettingsView {
             },
             cx,
         )
-        .w(FIELD_WIDTH)
     }
 
     pub(super) fn interface_font_controls(&self, cx: &Context<Self>) -> Div {

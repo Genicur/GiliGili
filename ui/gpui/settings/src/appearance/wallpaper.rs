@@ -17,7 +17,7 @@ use ui_kit::ui::{
 
 use crate::{
     SettingsView,
-    controls::{edit_toggle, SliderReset},
+    controls::{edit_toggle, Unit, slider_row},
     data,
 };
 
@@ -376,6 +376,30 @@ impl WallpaperEditor {
         }
     }
 
+    pub(crate) fn reset_effects(
+        &self,
+        cx: &Context<SettingsView>,
+    ) -> Option<gpui_kit::component::button::Button> {
+        let current = self.saved.adjustments;
+        let defaults = WallpaperAdjustments::default();
+        let restored = WallpaperAdjustments {
+            blur: defaults.blur,
+            mask: defaults.mask,
+            interface_opacity: defaults.interface_opacity,
+            chrome_opacity: defaults.chrome_opacity,
+            ..current
+        };
+        (self.displayed.is_some() && self.expanded && current != restored).then(|| {
+            crate::controls::group_reset("恢复默认壁纸效果").on_click(cx.listener(
+                move |view, _, window, cx| {
+                    view.edit_settings(window, cx, |s| s.wallpaper.adjustments = restored);
+                    view.sync_wallpaper(window, cx);
+                    window.refresh();
+                },
+            ))
+        })
+    }
+
     pub(super) fn adjustment_rows(
         &self,
         palette: Palette,
@@ -385,31 +409,9 @@ impl WallpaperEditor {
             return None;
         }
         let values = self.adjustments(cx);
-        let defaults = WallpaperAdjustments::default();
-        let row = |label: &'static str,
-                   slider: &Entity<SliderState>,
-                   readout: String,
-                   is_default: bool,
-                   reset: fn(&mut WallpaperAdjustments, WallpaperAdjustments)| {
-            let control = SettingsView::slider_with_reset(
-                SliderReset {
-                    slider,
-                    label,
-                    readout,
-                    tooltip: None,
-                    reset_id: label,
-                    reset_label: format!("恢复默认{label}").into(),
-                    is_default,
-                },
-                palette,
-                move |view, window, cx| {
-                    view.edit_settings(window, cx, |s| reset(&mut s.wallpaper.adjustments, defaults));
-                    view.sync_wallpaper(window, cx);
-                    window.refresh();
-                },
-                cx,
-            )
-            .w(super::FIELD_WIDTH);
+        let row = |label: &'static str, slider: &Entity<SliderState>, readout: String| {
+            let control = slider_row(label, label, slider, readout, Unit::Suffix(""), palette)
+                .w(super::FIELD_WIDTH);
             SettingRow::new(label, control).render(cx)
         };
         let divider = settings_switch("chrome-divider", CHROME_DIVIDER, values.chrome_divider, cx)
@@ -419,34 +421,14 @@ impl WallpaperEditor {
                 window.refresh();
             }));
         Some([
-            row(
-                BLUR,
-                &self.blur,
-                values.blur.to_string(),
-                values.blur == defaults.blur,
-                |s, d| s.blur = d.blur,
-            ),
-            row(
-                MASK,
-                &self.mask,
-                format!("{}%", values.mask),
-                values.mask == defaults.mask,
-                |s, d| s.mask = d.mask,
-            ),
+            row(BLUR, &self.blur, values.blur.to_string()),
+            row(MASK, &self.mask, format!("{}%", values.mask)),
             row(
                 OPACITY,
                 &self.opacity,
                 format!("{}%", values.interface_opacity(palette.is_dark())),
-                values.interface_opacity.is_none(),
-                |s, d| s.interface_opacity = d.interface_opacity,
             ),
-            row(
-                CHROME_OPACITY,
-                &self.chrome_opacity,
-                format!("{}%", values.chrome_opacity),
-                values.chrome_opacity == defaults.chrome_opacity,
-                |s, d| s.chrome_opacity = d.chrome_opacity,
-            ),
+            row(CHROME_OPACITY, &self.chrome_opacity, format!("{}%", values.chrome_opacity)),
             SettingRow::new(CHROME_DIVIDER, divider).render(cx),
         ])
     }

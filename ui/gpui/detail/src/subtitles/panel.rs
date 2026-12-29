@@ -239,6 +239,13 @@ impl DetailView {
                 }),
             )
             .child(div().flex_1().child("时间校正"))
+            .when(adjusted, |row| {
+                row.child(ui::numeric::reset("subtitle-delay-reset", "重置时间校正").on_click(
+                    cx.listener(|view, _, _, cx| {
+                        view.set_subtitle_delay(SubtitleDelay::default(), cx);
+                    }),
+                ))
+            })
             .child(
                 div()
                     .flex()
@@ -261,13 +268,6 @@ impl DetailView {
                         .w(ui::rem(64.)),
                     )
                     .child(step("subtitle-later", IconName::Plus, "延后", Direction::Forward)),
-            )
-            .child(
-                ui::numeric::reset("subtitle-delay-reset", "重置时间校正", !adjusted).on_click(
-                    cx.listener(|view, _, _, cx| {
-                        view.set_subtitle_delay(SubtitleDelay::default(), cx);
-                    }),
-                ),
             )
     }
 

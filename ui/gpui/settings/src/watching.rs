@@ -134,7 +134,8 @@ pub(super) struct WatchRows<'a> {
     pub(super) query: &'a str,
     selected: Section,
     matches: &'a dyn Fn(Card, &str) -> bool,
-    rows: Vec<(Card, Stateful<Div>)>,
+    pub(super) rows: Vec<(Card, Stateful<Div>)>,
+    pub(super) resets: Vec<(Card, Button)>,
 }
 
 impl<'a> WatchRows<'a> {
@@ -151,6 +152,7 @@ impl<'a> WatchRows<'a> {
             selected: visit.section.get(),
             matches,
             rows: Vec::new(),
+            resets: Vec::new(),
         }
     }
 
@@ -159,7 +161,7 @@ impl<'a> WatchRows<'a> {
         view: &SettingsView,
         palette: Palette,
         cx: &Context<SettingsView>,
-    ) -> Vec<(Card, Stateful<Div>)> {
+    ) -> Self {
         let playback = self.shows(Section::Playback);
         if playback {
             view.quality_rows(&mut self, cx);
@@ -188,7 +190,7 @@ impl<'a> WatchRows<'a> {
         if self.shows(Section::Danmaku) {
             view.danmaku_rows(&mut self, palette, cx);
         }
-        self.rows
+        self
     }
 
     pub(super) fn shows(&self, section: Section) -> bool {

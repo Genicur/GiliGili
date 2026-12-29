@@ -213,18 +213,6 @@ impl DetailView {
                     )
                 },
             )
-            .when(default != selected, |row| {
-                row.child(
-                    numeric::reset(
-                        "speed-reset",
-                        format!("恢复默认倍速 · {}", rate_label(default)),
-                        false,
-                    )
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.set_shortcut_rate(view.options.video.rate, cx);
-                    })),
-                )
-            })
             .child(
                 icon_button("more-speed-settings", IconName::Settings, "播放设置")
                     .text_color(muted)

@@ -599,7 +599,7 @@ impl SettingsView {
                 })
             },
         ];
-        let watching = WatchRows::new(visit, query, &matches, row_width).render(self, palette, cx);
+        let mut watching = WatchRows::new(visit, query, &matches, row_width).render(self, palette, cx);
         let appearance = if filtering || selected == Section::Appearance {
             let mut rows = self.display_rows(&matches, palette, cx);
             rows.extend(self.navigation_rows(&matches, filtering, row_width, palette, cx));
@@ -614,7 +614,7 @@ impl SettingsView {
             .chain(appearance)
             .chain(self.search_setting_rows(matches, palette, cx))
             .chain(self.filter_entries(matches, cx))
-            .chain(watching)
+            .chain(watching.rows)
             .chain(self.network_data_rows(query, matches, cx))
         {
             if let Some((_, rows)) = cards.iter_mut().find(|(group, _)| *group == card) {
@@ -675,8 +675,27 @@ impl SettingsView {
                 |rows| rows.child(ui::notice(palette, "没有匹配的设置", None)),
             )
             .children(cards.into_iter().map(|(card, rows)| {
-                let note = card.note().map(|text| hint(text, cx).into_any_element());
-                section(card.heading(), note, rows, cx)
+                let note = card.note().map(|text| hint(text, cx));
+                let reset = if filtering {
+                    None
+                } else if card == Card::Wallpaper {
+                    self.wallpaper.reset_effects(cx)
+                } else {
+                    watching
+                        .resets
+                        .iter()
+                        .position(|(group, _)| *group == card)
+                        .map(|i| watching.resets.swap_remove(i).1)
+                };
+                let aside = match (note, reset) {
+                    (Some(note), Some(button)) => {
+                        Some(ui::settings::action_flow().child(note).child(button).into_any_element())
+                    }
+                    (Some(note), None) => Some(note.into_any_element()),
+                    (None, Some(button)) => Some(button.into_any_element()),
+                    _ => None,
+                };
+                section(card.heading(), aside, rows, cx)
                     .id(card.heading())
                     .anchor_scroll(visit.anchor_for(card))
             }))

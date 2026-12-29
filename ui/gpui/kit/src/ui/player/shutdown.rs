@@ -291,25 +291,6 @@ impl Timer {
                     .child(Icon::empty().path("iconoir/clock.svg").size(ui::rem(16.)))
                     .child(field)
                     .child(div().flex_1())
-                    .when(
-                        !self.editing && self.duration != Duration::from_mins(DEFAULT_MINUTES.into()),
-                        |row| {
-                            row.child(
-                                ui::numeric::reset(
-                                    "sleep-reset",
-                                    format!("恢复 {DEFAULT_MINUTES} 分钟"),
-                                    false,
-                                )
-                                .on_click(cx.listener(
-                                    |timer, _, _, cx| {
-                                        timer.duration = Duration::from_mins(DEFAULT_MINUTES.into());
-                                        timer.error = None;
-                                        cx.notify();
-                                    },
-                                )),
-                            )
-                        },
-                    )
                     .child(
                         Button::new("sleep-start")
                             .small()

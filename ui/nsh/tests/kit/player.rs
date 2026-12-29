@@ -90,9 +90,14 @@ fn overlay_tracks_the_trigger_across_resize_and_keeps_drag_in_the_slider() -> Re
     ui.type_text("id:level-input", "42.8")?;
     ui.submit("id:level-input")?;
     ui.wait_for("text:音量 43")?;
-    ui.press("id:level-reset")?;
-    ui.wait_for("text:音量 100")?;
     assert!(ui.screen().id("id:level-reset").is_err());
+    let row = ui.screen().layout("id:level")?.ok_or("level")?.bounds;
+    let number = ui
+        .screen()
+        .layout("id:level-value")?
+        .ok_or("level-value")?
+        .bounds;
+    assert!(row.right() - number.right() <= px(12.));
     ui.press("label:关闭")?;
     assert!(ui.screen().id("id:options").is_err());
     Ok(())

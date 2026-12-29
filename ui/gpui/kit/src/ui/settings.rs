@@ -26,7 +26,7 @@ pub const SECTION_GAP: Rems = rems(28. / 14.);
 pub const SECTION_PADDING: f32 = 16.;
 pub const LABEL_SIZE: Rems = rems(13. / 14.);
 const HELP_SIZE: Rems = rems(12. / 14.);
-const HELP_LINE_HEIGHT: Rems = rems(17. / 14.);
+pub const HELP_LINE_HEIGHT: Rems = rems(17. / 14.);
 
 pub use super::{CONTROL_HEIGHT, CONTROL_RADIUS_PX};
 pub const CONTROL_RADIUS: Rems = rems(CONTROL_RADIUS_PX / 14.);
