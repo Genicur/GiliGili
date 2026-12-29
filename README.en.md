@@ -21,7 +21,7 @@
 
 Download the package for your device from the [website](https://giligili.wenmou.top/#download) or [GitHub Releases](https://github.com/mengdehong/GiliGili/releases).
 
-### macOS
+### macOS (Apple silicon and Intel)
 
 Choose `giligili-macos-arm64.dmg` for Apple silicon or `giligili-macos-x64.dmg` for Intel Macs. Open the disk image and drag `GiliGili.app` into Applications.
 
@@ -32,24 +32,19 @@ xattr -dr com.apple.quarantine "/Applications/GiliGili.app"
 open "/Applications/GiliGili.app"
 ```
 
-### Windows
+### Windows (x64 and ARM64)
 
 Install from the [Microsoft Store](https://apps.microsoft.com/detail/9nwjwfppwdzq) or run `winget install 9NWJWFPPWDZQ`.
 
 For a manual installation, download and run `giligili-windows-x64.exe` or `giligili-windows-arm64.exe`. The standalone installer is unsigned, so your browser may block the download. Select **Keep** only if you trust the file.
 
-### Linux
+### Linux (x86-64 and ARM64)
 
-**Flatpak (x64)**
-
+- Flatpak (x86-64)
 ```sh
 flatpak install --user --from https://download.giligili.wenmou.top/flatpak/top.wenmou.giligili.flatpakref
 ```
-
-**AppImage**
-
-Run these commands in the download directory. On ARM64, use `giligili-linux-arm64.AppImage` in both commands.
-
+- AppImage (on ARM64, use `giligili-linux-arm64.AppImage` in both commands)
 ```sh
 chmod +x ./giligili-linux-x64.AppImage
 ./giligili-linux-x64.AppImage
