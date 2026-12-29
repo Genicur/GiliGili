@@ -607,6 +607,7 @@ impl Track {
         if self.suspended.is_some() {
             return;
         }
+        crate::services::CachePolicy::record_playback(&status.phase, cx);
         if let Some(playback) = &mut self.online {
             playback.update(&status.phase);
         }

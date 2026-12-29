@@ -205,7 +205,7 @@ pub struct NetworkPrefs {
 impl NetworkPrefs {
     pub const MAX_RETRY_COUNT: u8 = 8;
     pub const MAX_RETRY_DELAY_MS: u64 = 1_000;
-    pub const DEFAULT_CACHE_BYTES: u64 = 256 * 1024 * 1024;
+    pub const DEFAULT_CACHE_BYTES: u64 = 512 * 1024 * 1024;
     pub const MAX_CACHE_BYTES: u64 = 1024 * 1024 * 1024;
 }
 
@@ -337,6 +337,16 @@ mod tests {
             assert_eq!(proxy.to_string(), expected);
         }
         Ok(())
+    }
+
+    #[test]
+    fn cache_limit_defaults_only_when_missing() {
+        let prefs: NetworkPrefs = serde_json::from_str("{}").unwrap();
+        assert_eq!(prefs.cache_max_bytes, 512 * 1024 * 1024);
+        for limit in [0, 256 * 1024 * 1024] {
+            let saved = serde_json::json!({ "cache_max_bytes": limit });
+            assert_eq!(serde_json::from_value::<NetworkPrefs>(saved).unwrap().cache_max_bytes, limit);
+        }
     }
 
     #[test]

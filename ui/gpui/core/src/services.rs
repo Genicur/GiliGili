@@ -15,7 +15,7 @@ use app_core::{
     links::Bvid,
 };
 use gpui_kit::{App, Global};
-use media_core::playlist::EndBehavior;
+use media_core::{playback::Phase, playlist::EndBehavior};
 use media_output::Backend;
 
 use crate::{incognito::Incognito, preferences::Settings};
@@ -90,6 +90,12 @@ impl CachePolicy {
     pub fn constrained(cx: &App) -> bool {
         cx.try_global::<Self>()
             .is_some_and(|state| state.pressure || state.deadline.get().is_none())
+    }
+
+    pub(crate) fn record_playback(phase: &Phase, cx: &App) {
+        if matches!(phase, Phase::Playing) {
+            Self::record_activity(cx);
+        }
     }
 
     pub fn record_activity(cx: &App) {
@@ -425,15 +431,16 @@ mod tests {
         app.run_until_parked();
         let half = CachePolicy::IDLE_DELAY / 2;
         assert!(!advance(half));
-        app.update(|cx| CachePolicy::record_activity(cx));
+        app.update(|cx| CachePolicy::record_playback(&Phase::Playing, cx));
         assert!(!advance(half));
         assert_eq!(reclaims.get(), 0);
+        app.update(|cx| CachePolicy::record_playback(&Phase::Paused, cx));
         assert!(advance(half));
         assert_eq!(reclaims.get(), 1);
         assert!(!app.dispatcher.advance_clock_to_next_timer());
         app.update(|cx| {
             CachePolicy::set_pressure(true, cx);
-            CachePolicy::record_activity(cx);
+            CachePolicy::record_playback(&Phase::Playing, cx);
             assert!(CachePolicy::constrained(cx));
         });
         assert_eq!(reclaims.get(), 2);
