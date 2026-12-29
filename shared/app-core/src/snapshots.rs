@@ -362,6 +362,18 @@ pub const fn index_page(category: IndexCategory) -> Snapshot<IndexPageSnapshot> 
     )
 }
 
+pub const fn recent_follows(kind: BrowseKind, uid: NonZeroU64) -> Snapshot<FollowLibrary> {
+    Snapshot::new(
+        SnapshotScope::Account(uid),
+        match kind {
+            BrowseKind::Anime => "anime-recent",
+            BrowseKind::Film => "film-recent",
+        },
+        1,
+        FOLLOW_POLICY,
+    )
+}
+
 pub const fn follows(kind: BrowseKind, uid: NonZeroU64) -> Snapshot<FollowLibrary> {
     Snapshot::new(
         SnapshotScope::Account(uid),

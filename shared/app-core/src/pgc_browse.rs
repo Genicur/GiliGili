@@ -415,6 +415,7 @@ impl FollowChange {
             if self.kind.is_some_and(|target| target != kind) {
                 continue;
             }
+            snapshots::recent_follows(kind, self.account).remove(store);
             let key = snapshots::follows(kind, self.account);
             if let Some(mut library) = key.read(store).into_value()
                 && self.apply(kind, &mut library)
@@ -428,6 +429,7 @@ impl FollowChange {
 #[derive(Default)]
 pub struct FollowWatchTargets {
     seasons: OnceLock<HashSet<NonZeroU64>>,
+    limit: Option<usize>,
 }
 
 impl FollowWatchTargets {
@@ -617,11 +619,40 @@ impl FollowLibrary {
         filter: FollowFilter,
         cancelled: impl Fn() -> bool + Sync,
     ) -> Result<Option<Self>, RequestError> {
+        Self::load_watches(directory, kind, account, filter, FollowWatchTargets::default(), cancelled)
+    }
+
+    pub fn load_recent(
+        directory: &dyn SeasonDirectory,
+        kind: BrowseKind,
+        account: &VideoAccount<'_>,
+        cancelled: impl Fn() -> bool + Sync,
+    ) -> Result<Option<Self>, RequestError> {
+        let targets = FollowWatchTargets {
+            limit: Some(Self::CONTINUE_LIMIT),
+            ..Default::default()
+        };
+        let Some(mut library) =
+            Self::load_watches(directory, kind, account, FollowFilter::Watching, targets, cancelled)?
+        else {
+            return Ok(None);
+        };
+        library.items = library.continue_watching().into_iter().cloned().collect();
+        Ok(Some(library))
+    }
+
+    fn load_watches(
+        directory: &dyn SeasonDirectory,
+        kind: BrowseKind,
+        account: &VideoAccount<'_>,
+        filter: FollowFilter,
+        targets: FollowWatchTargets,
+        cancelled: impl Fn() -> bool + Sync,
+    ) -> Result<Option<Self>, RequestError> {
         if cancelled() {
             return Ok(None);
         }
         let context = crate::network::ReadContext::current();
-        let targets = FollowWatchTargets::default();
         let stop_history = AtomicBool::new(false);
         let (loaded, history) = thread::scope(|scope| {
             let history_handle = scope.spawn(|| {
@@ -679,7 +710,18 @@ impl FollowLibrary {
                 break;
             }
             if let Some(seasons) = targets.seasons.get()
-                && seasons.iter().all(|id| history.watches.contains_key(id))
+                && match targets.limit {
+                    Some(limit) if limit < seasons.len() => {
+                        history
+                            .watches
+                            .keys()
+                            .filter(|id| seasons.contains(*id))
+                            .take(limit)
+                            .count()
+                            == limit
+                    }
+                    _ => seasons.iter().all(|id| history.watches.contains_key(id)),
+                }
             {
                 break;
             }
@@ -1167,6 +1209,36 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn recent_history_stops_after_eight_distinct_watched_seasons() {
+        let dir = MockDirectory {
+            pages: vec![],
+            reported_total: None,
+            duplicate_page: None,
+            history_pages: vec![
+                vec![(100, 99), (1, 98), (1, 97)],
+                (2..=8).map(|id| (id, 96 - id as i64)).collect(),
+                vec![(9, 77)],
+            ],
+            follow_delay_ms: 0,
+            history_delay_ms: 0,
+            follow_inflight: AtomicUsize::new(0),
+            history_inflight: AtomicUsize::new(0),
+            overlapped: AtomicBool::new(false),
+            history_calls: AtomicUsize::new(0),
+        };
+        let targets = FollowWatchTargets {
+            limit: Some(FollowLibrary::CONTINUE_LIMIT),
+            ..Default::default()
+        };
+        targets.set((1..=9).filter_map(NonZeroU64::new).collect());
+        let cookie = HeaderValue::from_static("test");
+        let history = FollowLibrary::watch_history_for(&dir, &cookie, &targets, || false);
+        assert_eq!(dir.history_calls.load(Ordering::SeqCst), 2);
+        assert_eq!(history.watches.len(), 8);
+        assert_eq!(history.watches[&NonZeroU64::MIN].viewed_at.timestamp(), 98);
     }
 
     #[test]

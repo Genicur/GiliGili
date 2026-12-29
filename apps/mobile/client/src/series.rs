@@ -111,8 +111,10 @@ fn load_follow_library(
     };
     let complete = library.history_error.is_none();
     app.verify_reader(Purpose::Main, Identity::Saved(uid))?;
-    if complete {
-        key.write_at(app.snapshots(), revision, &library);
+    if complete
+        && key.write_at(app.snapshots(), revision, &library) != snapshots::SnapshotWrite::Skipped
+    {
+        snapshots::recent_follows(kind, uid).remove(app.snapshots());
     }
     Ok(Some((uid, library, false)))
 }
@@ -148,10 +150,15 @@ pub fn cached_recent_follows(
         return Ok((Some(Vec::new()), false));
     };
     let uid = identity.mid();
-    let key = snapshots::follows(kind, uid);
     let (cached, refresh) = SnapshotLoad::Open.plan(|| {
-        key.read(app.snapshots())
-            .and_then(|library| (library.account == uid).then_some(library))
+        let read = |key: snapshots::Snapshot<FollowLibrary>| {
+            key.read(app.snapshots())
+                .and_then(|library| (library.account == uid).then_some(library))
+        };
+        match read(snapshots::recent_follows(kind, uid)) {
+            snapshots::SnapshotLookup::Miss => read(snapshots::follows(kind, uid)),
+            recent => recent,
+        }
     });
     Ok((
         cached.map(|library| recent_from_library(uid, kind, &library)),
@@ -164,9 +171,26 @@ pub fn recent_follows(
     kind: BrowseKind,
     refresh: bool,
 ) -> Result<Vec<RecentAnime>, RequestError> {
-    let Some((uid, library, _)) = load_follow_library(app, kind, refresh)? else {
+    if !refresh && let (Some(items), _) = cached_recent_follows(app, kind)? {
+        return Ok(items);
+    }
+    let Some(identity) = VideoIdentity::selected(app)? else {
         return Ok(vec![]);
     };
+    let uid = identity.mid();
+    let context = ReadContext::current();
+    let revision = app.snapshots().revision();
+    let Some(library) =
+        FollowLibrary::load_recent(app.season_directory(), kind, &identity.account(), || {
+            context.cancelled()
+        })?
+    else {
+        return Ok(vec![]);
+    };
+    app.verify_reader(Purpose::Main, Identity::Saved(uid))?;
+    if library.history_error.is_none() && !context.cancelled() {
+        snapshots::recent_follows(kind, uid).write_at(app.snapshots(), revision, &library);
+    }
     Ok(recent_from_library(uid, kind, &library))
 }
 
