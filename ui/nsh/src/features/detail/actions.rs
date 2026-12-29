@@ -79,7 +79,8 @@ impl Action {
         use crate::theme::icons::*;
         match self {
             Self::CopyRow(_) => COPY,
-            Self::RowVote(..) | Self::Edit(_, Edit::Like) | Self::Triple(_) => THUMB,
+            Self::RowVote(..) | Self::Edit(_, Edit::Like) => THUMB,
+            Self::Triple(_) => triple_icon(),
             Self::Recall(..) | Self::ConfirmRecall(_) => UNDO,
             Self::Report(_) | Self::ReportVideo(_) | Self::Reason(..) => FLAG,
             Self::Cancel => CLOSE,

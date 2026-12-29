@@ -518,7 +518,7 @@ fn styled_row_inner(
             ..selection(s.ring() || s.active())
         }))
         .on_press(press)
-        .children(leading_icon.map(|source| state.leading_icon(source)))
+        .when_some(leading_icon, |v, source| state.leading_icon(v, source))
         .child(
             text(title)
                 .when(numeric, |t| t.font_family("monospace"))

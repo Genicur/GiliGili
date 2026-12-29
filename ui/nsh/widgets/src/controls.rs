@@ -83,7 +83,7 @@ impl Control {
         move || read(&*state)
     }
 
-    pub(crate) fn leading_icon(&self, source: &'static str) -> AnyElement {
+    pub(crate) fn leading_icon(&self, target: View, source: &'static str) -> View {
         let tint = self.bind(|s| {
             (if s.ring() || s.active() {
                 tokens::ACCENT
@@ -92,7 +92,7 @@ impl Control {
             })
             .rgba()
         });
-        dynamic(self.bind(move |s| icon(source, s.style().scale.icon * 0.85, tint.clone())))
+        self.with_icon(target, source, 0.85, tint)
     }
 
     pub(crate) fn chrome(&self, base: View, radius: Reactive<f32>) -> View {
@@ -572,7 +572,7 @@ fn control_row_inner(
         .hover(|s| s.bg(move || tokens::HOVER.rgba().opacity(0.6)))
         .active(|s| s.bg(move || tokens::PRESSED.rgba().opacity(0.6)))
         .label(title.clone())
-        .children(leading_icon.map(|source| state.leading_icon(source)))
+        .when_some(leading_icon, |v, source| state.leading_icon(v, source))
         .child(
             view()
                 .when(!stacked, |v| v.flex_1())

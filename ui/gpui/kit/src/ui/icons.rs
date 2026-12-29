@@ -1,3 +1,6 @@
+#[path = "icon_motion.rs"]
+pub mod motion;
+
 use std::{borrow::Cow, f32::consts::PI, time::Duration};
 
 use gpui_kit::{

@@ -1,3 +1,5 @@
+pub mod glyph;
+
 pub const CHEVRON_TURN_MS: u64 = 150;
 pub const CONFIRM_POP_UP_MS: u64 = 65;
 pub const CONFIRM_POP_SETTLE_MS: u64 = 85;

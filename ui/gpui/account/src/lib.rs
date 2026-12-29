@@ -1102,7 +1102,7 @@ impl Render for AccountView {
                 let authorize_device = Button::new("open-device-authorize")
                     .ghost()
                     .small()
-                    .icon(IconName::ScanLine)
+                    .map(|button| ui::icons::motion::button(button, IconName::ScanLine))
                     .h(rems(26. / 14.))
                     .accessibility_label(ui_core::device_login::TITLE)
                     .child(div().text_size(rems(12. / 14.)).child(ui_core::device_login::TITLE))

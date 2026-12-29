@@ -1,4 +1,5 @@
 use super::*;
+use crate::icons::IconMotion;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ButtonVariant {
@@ -11,6 +12,25 @@ pub enum ButtonVariant {
 }
 
 impl Control {
+    pub(crate) fn with_icon(
+        &self,
+        target: View,
+        source: &'static str,
+        scale: f32,
+        ink: impl Fn() -> Rgba + Clone + 'static,
+    ) -> View {
+        let motion = IconMotion::new();
+        motion
+            .attach_icon(
+                target,
+                source,
+                self.bind(|s| s.enabled() && s.style().layout != ControlLayout::Tv),
+            )
+            .child(dynamic(self.bind(move |s| {
+                motion.icon(source, s.style().scale.icon * scale, false, ink.clone())
+            })))
+    }
+
     fn action(&self, press: Listener<PressEvent>) -> View {
         view()
             .flex_none()
@@ -192,6 +212,7 @@ pub(crate) fn render_icon_button_outer(
         })
         .rgba()
     });
+    let motion = IconMotion::new();
     let plate = view()
         .pointer_events(PointerEvents::None)
         .items_center()
@@ -230,11 +251,13 @@ pub(crate) fn render_icon_button_outer(
                 }
             }))
         })
-        .child(dynamic(
-            state.bind(move |s| icon(glyph, icon_size(s.style()), ink.clone())),
-        ));
-    state
-        .action(state.press(press))
+        .child(dynamic(state.bind(move |s| {
+            motion.icon(glyph, icon_size(s.style()), false, ink.clone())
+        })));
+    motion
+        .attach_icon(state.action(state.press(press)), glyph, move || {
+            enabled() && ctx.get().controls().layout != ControlLayout::Tv
+        })
         .group()
         .size(state.bind(move |s| px(outer(s.style()))))
         .hit_slop(state.bind(move |s| {
@@ -301,15 +324,17 @@ fn icon_button_inner(
         })
         .rgba()
     });
-    state
-        .action(press)
+    let motion = IconMotion::new();
+    let run = state.bind(|s| s.enabled() && s.style().layout != ControlLayout::Tv);
+    motion
+        .attach_icon(state.action(press), glyph, run)
         .size(state.bind(move |s| px(side(s))))
         .hit_slop(state.bind(move |s| touch_insets(s.style(), side(s), None)))
         .label(name)
         .tooltip(icon_hint(name))
         .child(dynamic(state.bind(move |s| {
             let size = size.map_or_else(|| s.style().scale.icon, |value| value * 0.5);
-            icon(glyph, size, ink.clone())
+            motion.icon(glyph, size, false, ink.clone())
         })))
 }
 
@@ -381,10 +406,9 @@ fn button_inner(
         .gap(px(tokens::space::SM))
         .hit_slop(state.bind(|s| phone_hit_slop(s.style())))
         .label(caption.clone())
-        .children(glyph.map(|source| {
-            let ink = ink.clone();
-            dynamic(state.bind(move |s| icon(source, s.style().scale.icon * 0.82, ink.clone())))
-        }))
+        .when_some(glyph, |v, source| {
+            state.with_icon(v, source, 0.82, ink.clone())
+        })
         .child(
             text(caption)
                 .text_size(state.bind(|s| px(s.style().typography.label)))
