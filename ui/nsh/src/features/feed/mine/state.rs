@@ -253,9 +253,8 @@ impl State {
             }
             let forced = last_refresh.replace(refresh) != refresh;
             let current = move || shell.identity_epoch.get_untracked() == epoch;
-            shell.load(
+            shell.load_local(
                 account,
-                Priority::Interactive,
                 move |app| mobile_client::mine::main_account(app, true),
                 move |result| {
                     if !current() {
@@ -390,7 +389,7 @@ impl State {
                     && self.user.with_untracked(|u| u.id) == mid
             };
             let client = shell.client.get();
-            let downloads = shell.offline.then(|| client.downloads()).flatten();
+            let offline = shell.offline;
             let route = Browser::initial_history(shell);
             let unfinished_only = !shell.tv;
             let visible_cols = if shell.family == UiFamily::LargeScreen {
@@ -419,12 +418,9 @@ impl State {
                 self.reveal.set_row_empty(reveal_row(Rail::Later));
                 self.reveal.set_row_empty(reveal_row(Rail::Coins));
             }
-            if downloads.is_some() {
+            if offline {
                 mark_loading(Rail::Downloads);
             } else {
-                if shell.offline {
-                    self.status[Rail::Downloads as usize].set(RailStatus::Failed);
-                }
                 self.reveal.set_row_empty(reveal_row(Rail::Downloads));
             }
 
@@ -442,8 +438,10 @@ impl State {
                 ) {
                     let _ = open_client.write(|_| Ok(())).await;
                 }
+                let downloads_client = open_client.clone();
                 let opened = open_client
-                    .read(Priority::Interactive, move |app| {
+                    .read_local(move |app| {
+                        let downloads = offline.then(|| downloads_client.downloads()).flatten();
                         Ok(mobile_client::mine::open_cached(
                             app,
                             mid,
@@ -500,6 +498,9 @@ impl State {
                         prefetch_sets.push(cards.clone());
                     }
                     self.update(b, Rail::Downloads, result);
+                } else if offline {
+                    self.status[Rail::Downloads as usize].set(RailStatus::Failed);
+                    self.reveal.set_row_empty(reveal_row(Rail::Downloads));
                 }
 
                 if let Some(items) = opening.folders.data {

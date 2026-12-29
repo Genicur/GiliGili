@@ -4,7 +4,10 @@ pub use selection::{Batch, Field, Item, MAX_BATCH, Selection};
 use std::{
     collections::BTreeSet,
     path::{Component, Path, PathBuf},
-    sync::{Arc, Condvar, Mutex, MutexGuard, atomic::Ordering},
+    sync::{
+        Arc, Condvar, Mutex, MutexGuard,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -71,6 +74,7 @@ struct Owner {
     shared: Arc<Shared>,
     app: Application,
     root: PathBuf,
+    legacy_progress_hydrated: AtomicBool,
 }
 
 struct Shared {
@@ -417,6 +421,20 @@ impl Downloads {
         {
             return Err(failure("离线索引引用了应用私有目录以外的位置。"));
         }
+        Self::from_store(app, root, store)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn open_in(app: Application, root: PathBuf) -> Result<Self, RequestError> {
+        let store = storage::offline::Queue::open(&root).map_err(queue_error)?;
+        Self::from_store(app, root, Box::new(store))
+    }
+
+    fn from_store(
+        app: Application,
+        root: PathBuf,
+        store: Box<dyn QueueStore>,
+    ) -> Result<Self, RequestError> {
         let mut queue = Queue {
             store,
             scheduler: Scheduler::default(),
@@ -440,11 +458,37 @@ impl Downloads {
             .name("giligili-download".into())
             .spawn(move || run(worker, remote))
             .map_err(|_| failure("无法启动离线工作线程。"))?;
-        Ok(Self(Arc::new(Owner { shared, app, root })))
+        Ok(Self(Arc::new(Owner {
+            shared,
+            app,
+            root,
+            legacy_progress_hydrated: AtomicBool::new(false),
+        })))
+    }
+
+    fn hydrate_legacy_progress(&self, queue: &mut Queue) {
+        if self.0.legacy_progress_hydrated.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let missing: Vec<Key> = queue
+            .store
+            .entries()
+            .iter()
+            .filter(|entry| {
+                entry.state == State::Complete
+                    && entry.progress.bytes == 0
+                    && entry.progress.total.is_none()
+            })
+            .map(Entry::key)
+            .collect();
+        for key in missing {
+            queue.store.refresh_progress(&key);
+        }
     }
 
     pub fn media_bytes(&self) -> Result<u64, RequestError> {
-        let queue = self.0.shared.lock()?;
+        let mut queue = self.0.shared.lock()?;
+        self.hydrate_legacy_progress(&mut queue);
         Ok(queue.store.entries().iter().fold(0u64, |bytes, entry| {
             bytes.saturating_add(entry.progress.bytes)
         }))
@@ -454,7 +498,8 @@ impl Downloads {
         let search = Query::new(search);
         let host = storage::offline::media_root().map_err(queue_error)?;
         let media = self.0.root.join("giligili-cache");
-        let queue = self.0.shared.lock()?;
+        let mut queue = self.0.shared.lock()?;
+        self.hydrate_legacy_progress(&mut queue);
         let mut rows = Vec::new();
         let mut hidden_complete = Vec::new();
         for entry in queue.store.entries() {

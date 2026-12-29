@@ -2,7 +2,7 @@ use std::{num::NonZeroU64, time::Duration};
 
 use crate::{
     Client,
-    catalog::{self, Browse, Card, Target, image_source},
+    catalog::{self, Browse, Card, Target},
     creator, downloads, library,
 };
 use app_core::{
@@ -134,7 +134,10 @@ impl From<app_core::space::account::ProfileSummary> for Badges {
         use app_core::space::account::Membership;
         Self {
             level: data.level,
-            avatar: data.avatar.as_deref().and_then(image_source),
+            avatar: data
+                .avatar
+                .as_deref()
+                .and_then(|url| crate::rich::thumbnail(url, 160)),
             vip: matches!(
                 data.membership.at(chrono::Utc::now()),
                 Membership::Active { .. }
@@ -204,7 +207,10 @@ fn summary_from_profile(mid: NonZeroU64, mut profile: Profile) -> Summary {
     let likes = take_recent(mid, &mut profile.previews, ContentKind::RecentLikes);
     Summary {
         name: profile.name,
-        avatar: profile.avatar.as_deref().and_then(image_source),
+        avatar: profile
+            .avatar
+            .as_deref()
+            .and_then(|url| crate::rich::thumbnail(url, 160)),
         level: profile.level,
         following: profile.following,
         followers: profile.followers,

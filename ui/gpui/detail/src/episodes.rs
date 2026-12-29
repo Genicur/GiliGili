@@ -922,7 +922,9 @@ impl DetailView {
         let playlist = keys(EpisodeList::Playlist);
         let collection = keys(EpisodeList::Collection);
         let api = self.api.clone();
+        let history_flush = LocalHistory::pending_flush(cx);
         let read = cx.background_executor().spawn_read(Priority::Background, async move {
+            history_flush.await;
             let store = api.playback_reader()?;
             let remote = cloud.as_ref().map_or(&[][..], |snapshot| snapshot.videos.as_slice());
             let load = |keys: &[EpisodeKey]| {
@@ -1083,7 +1085,7 @@ impl DetailView {
             )
         } else {
             let Some(PlaylistStart { index, order, from_beginning }) =
-                action.start(list.entries(), |_| None)
+                action.start(list.entries(), |_| Default::default())
             else {
                 return;
             };
@@ -1388,7 +1390,7 @@ impl DetailView {
         let identity = ui_core::feed::BrowseIdentity::recommendations(cx);
         let playback = ui_core::feed::BrowseIdentity::playback(cx);
         let filters = self.related_filters.clone();
-        let local = ui_core::feed::local_blocks(cx);
+        let local = ui_core::feed::LocalBlocks::current(cx).result();
         let seen = self.episode_queue.related_seen.clone();
         let cached = (!self.related_cards().is_empty()).then(|| self.related_cards().to_vec());
         let mut next = self.next_episode.take();
@@ -1400,10 +1402,10 @@ impl DetailView {
                 .spawn_read(Priority::Playback, async move {
                     let local = local?;
                     if let Some(mut cards) = cached {
-                        cards.retain(|card| card.owner_id.is_none_or(|id| !local.contains_key(&id)));
+                        cards.retain(|card| card.owner_id.is_none_or(|id| !local.contains(&id)));
                         return Ok(cards);
                     }
-                    super::video::related_videos(&client, &bvid, identity, &filters, &local)
+                    super::video::related_videos(&client, &bvid, identity, &filters, local.as_ref())
                 })
                 .await;
             let result = match entries {
