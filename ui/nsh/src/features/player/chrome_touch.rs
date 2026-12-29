@@ -218,7 +218,7 @@ impl Player {
                 },
             ))
             .child(self.resume_button())
-            .child(dynamic(move || self.hold.indicator()))
+            .child(dynamic(move || self.hold.indicator(false)))
             .child(dynamic(move || self.levels.indicator()))
             .child(dynamic(move || {
                 self.hint.get().map(|s| {
@@ -228,14 +228,7 @@ impl Player {
                         .items_center()
                         .justify_center()
                         .pointer_events(PointerEvents::None)
-                        .child(
-                            view()
-                                .rounded(px(tokens::radius::MD))
-                                .px(px(tokens::space::LG))
-                                .py(px(tokens::space::SM))
-                                .bg(rgb(tokens::player::SCRIM).opacity(0.84))
-                                .child(label(s, 16., tokens::player::INK)),
-                        )
+                        .child(ui_nsh_widgets::player::hud_notice(s, ctx))
                 })
             }))
             .child(when(

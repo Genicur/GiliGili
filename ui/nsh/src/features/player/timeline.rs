@@ -674,6 +674,7 @@ impl Player {
                 }
             })
             .child(timeline::preview_card(
+                self.shell.tv,
                 dynamic(move || {
                     let src = guide.sheet_cache.with(SheetCache::image)?;
                     let grid = guide
@@ -733,7 +734,7 @@ impl Player {
                 label(
                     move || caption.get(),
                     if self.shell.tv { 19. } else { 14. },
-                    PRIMARY,
+                    tokens::player::INK,
                 )
                 .max_w(relative(1.))
                 .mx(px(4.)),

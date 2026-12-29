@@ -28,6 +28,15 @@ const SCRIM_MID_STOP: f32 = 0.52;
 pub fn floating_btn_bg() -> Rgba {
     rgb(0x0f1216).opacity(0.76)
 }
+pub fn hud_notice(message: String, ctx: Memo<impl ControlContext>) -> Text {
+    text(message)
+        .max_w(relative(0.9))
+        .text_size(move || px(ctx.get().controls().typography.body))
+        .text_color(rgb(INK))
+        .number_of_lines(2)
+        .map(tokens::overlay_text)
+}
+
 pub fn top_scrim(height: f32) -> View {
     view()
         .absolute()
@@ -116,14 +125,22 @@ pub fn floating_icon_button(
         .items_center()
         .justify_center()
         .rounded_full()
-        .bg(floating_btn_bg())
-        .hover(|s| s.bg(rgb(0x292e34).opacity(0.86)))
-        .active(|s| s.bg(rgb(0x3a4049).opacity(0.88)))
+        .bg(move || {
+            if ctx.get().controls().layout == DeviceLayout::Tv {
+                floating_btn_bg()
+            } else {
+                rgb(tokens::player::SCRIM).opacity(tokens::player::COVER_ICON_BG_ALPHA)
+            }
+        })
+        .hover(|s| s.bg(rgb(tokens::player::SCRIM).opacity(0.52)))
+        .active(|s| s.bg(rgb(tokens::player::SCRIM).opacity(0.64)))
         .border(move || {
             px(if shows_focus(ctx.get(), focused()) {
                 focus_border_width(ctx.get())
-            } else {
+            } else if active() || ctx.get().controls().layout == DeviceLayout::Tv {
                 1.
+            } else {
+                0.
             })
         })
         .border_color(move || {

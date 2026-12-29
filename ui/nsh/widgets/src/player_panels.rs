@@ -118,6 +118,7 @@ pub fn touch_level_indicator(
 }
 
 pub fn sleep_badge(ctx: Memo<impl ControlContext>, caption: Signal<String>) -> View {
+    let tv = ctx.get().controls().layout == ControlLayout::Tv;
     view()
         .test_id("sleep-badge")
         .px(px(tokens::space::SM))
@@ -125,14 +126,21 @@ pub fn sleep_badge(ctx: Memo<impl ControlContext>, caption: Signal<String>) -> V
         .rounded(px(tokens::radius::SM))
         .items_center()
         .justify_center()
-        .bg(floating_btn_bg())
-        .border_1()
-        .border_color(tokens::hairline_strong)
+        .when(tv, |v| {
+            v.bg(floating_btn_bg())
+                .border_1()
+                .border_color(tokens::hairline_strong)
+        })
         .pointer_events(PointerEvents::None)
         .child(
             nsh_core::prelude::text(move || caption.get())
                 .text_size(move || px(ctx.get().controls().typography.badge))
-                .text_color(tokens::ACCENT)
+                .text_color(if tv {
+                    tokens::ACCENT
+                } else {
+                    tokens::PLAYER_ACCENT
+                })
+                .when(!tv, tokens::overlay_text)
                 .number_of_lines(1),
         )
 }
@@ -351,7 +359,7 @@ pub fn buffering_label(buffering: bool) -> &'static str {
 
 pub fn waiting_spinner(tv: bool, label: impl IntoReactive<SharedString>) -> View {
     let spinner_size = if tv { 26. } else { 22. };
-    let padding = if tv { 14. } else { 11. };
+    let padding = if tv { 14. } else { tokens::space::SM };
     view()
         .test_id("player-wait-pill")
         .label(label)
@@ -360,9 +368,14 @@ pub fn waiting_spinner(tv: bool, label: impl IntoReactive<SharedString>) -> View
         .justify_center()
         .p(px(padding))
         .rounded(px(tokens::radius::PILL))
-        .bg(rgb(tokens::player::SCRIM).opacity(0.68))
-        .border_1()
-        .border_color(rgb(0xffffff).opacity(0.12))
+        .bg(rgb(tokens::player::SCRIM).opacity(if tv {
+            0.68
+        } else {
+            tokens::player::COVER_ICON_BG_ALPHA
+        }))
+        .when(tv, |v| {
+            v.border_1().border_color(rgb(0xffffff).opacity(0.12))
+        })
         .child(crate::controls::loading_spinner(spinner_size, || {
             rgb(0xffffff)
         }))

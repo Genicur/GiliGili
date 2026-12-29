@@ -81,6 +81,41 @@ impl Player {
         })
     }
 
+    pub(super) fn touch_prompt(self) -> View {
+        view()
+            .absolute()
+            .role(AccessibilityRole::Button)
+            .min_h(px(tokens::MIN_TOUCH_TARGET))
+            .justify_center()
+            .rounded(px(tokens::radius::XS))
+            .hover(|s| {
+                s.bg(rgb(tokens::player::SCRIM).opacity(tokens::player::COVER_ICON_BG_ALPHA))
+            })
+            .active(|s| s.opacity(0.72))
+            .bottom(move || {
+                let inset = if self.is_fullscreen() {
+                    self.shell.ui_ctx.get().playback_hud_insets().bottom
+                } else {
+                    0.
+                };
+                if self.chrome.is_visible() {
+                    px(self
+                        .controls_height
+                        .get()
+                        .max(2. * tokens::MIN_TOUCH_TARGET + inset))
+                } else {
+                    px(inset + tokens::space::SM)
+                }
+            })
+            .pt(move || {
+                px(if self.chrome.is_visible() {
+                    tokens::space::LG
+                } else {
+                    0.
+                })
+            })
+    }
+
     pub(super) fn resume_button(self) -> impl IntoElement {
         let state = computed(move || {
             if self.surface.get() != PlayerSurface::None {
@@ -102,35 +137,47 @@ impl Player {
             let tv = self.shell.tv;
             let ctx = self.shell.ui_ctx.get();
             let full = self.is_fullscreen();
-            let inline = time.is_some()
-                && ctx.is_phone()
-                && !ctx.is_landscape()
-                && !full
-                && !self.audio_only();
-            let (size, color) = if inline {
-                (TypeScale::HANDHELD.label, tokens::player::INK)
+            let size = if tv {
+                18.
             } else {
-                (if tv { 18. } else { 14. }, tokens::player::MUTED)
+                TypeScale::for_distance(ctx.distance).label
             };
-            let button = view()
-                .absolute()
-                .when(!inline, |v| {
-                    v.bg(tokens::player::floating_btn_bg())
-                        .px(px(tokens::space::MD))
-                        .py(px(10.))
-                })
-                .role(AccessibilityRole::Button);
-            let fallback = if tv { 134. } else { 76. };
+            let button = if tv {
+                view()
+                    .absolute()
+                    .role(AccessibilityRole::Button)
+                    .bg(tokens::player::floating_btn_bg())
+                    .px(px(tokens::space::MD))
+                    .py(px(10.))
+                    .bottom(move || {
+                        let height = self.controls_height.get();
+                        px(if time.is_some() && height > 0. {
+                            height + tokens::space::SM
+                        } else {
+                            134.
+                        })
+                    })
+            } else {
+                self.touch_prompt()
+            }
+            .left(px(if tv && time.is_none() {
+                tokens::space::LG
+            } else if full {
+                ctx.playback_hud_insets().left
+            } else {
+                tokens::space::MD
+            }));
             let Some(time) = time else {
                 return Some(
                     button
-                        .left(px(16.))
-                        .bottom(px(fallback))
                         .rounded(px(tokens::radius::SM))
                         .label("播放下一季")
                         .test_id("play-next-season")
                         .on_press(move || self.step(Move::Next))
-                        .child(label("播放下一季", size, tokens::player::INK)),
+                        .child(
+                            label("播放下一季", size, tokens::player::INK)
+                                .when(!tv, tokens::overlay_text),
+                        ),
                 );
             };
             if self.shell.in_pip.get() || self.is_locked() || self.scrub.get().is_some() {
@@ -141,46 +188,31 @@ impl Player {
             } else {
                 "从头播放"
             };
-            let shadow = |text: Text| {
-                text.text_shadow([TextShadow {
-                    offset_x: px(0.),
-                    offset_y: px(1.),
-                    radius: px(2.),
-                    color: rgb(0).opacity(0.8).into(),
-                }])
-            };
             Some(
                 button
                     .test_id("resume-restart")
                     .label("从头播放")
                     .on_press(move || self.restart_resume())
                     .rounded(px(tokens::radius::XS))
-                    .left(px(if full {
-                        ctx.playback_hud_insets().left
-                    } else {
-                        tokens::space::MD
-                    }))
-                    .bottom(move || {
-                        let height = self.controls_height.get();
-                        px(if inline {
-                            height.max(2. * tokens::MIN_TOUCH_TARGET)
-                        } else if height > 0. {
-                            height + tokens::space::SM
-                        } else {
-                            fallback
-                        })
-                    })
                     .flex_row()
                     .items_center()
                     .min_h(px(tokens::MIN_TOUCH_TARGET))
-                    .when(inline, |v| v.pt(px(tokens::space::LG)))
-                    .gap(px(if inline {
-                        tokens::space::SM
-                    } else {
+                    .gap(px(if tv {
                         tokens::space::MD
+                    } else {
+                        tokens::space::SM
                     }))
                     .child(
-                        label(format!("续播至 {}", clock(time)), size, color).when(inline, shadow),
+                        label(
+                            format!("续播至 {}", clock(time)),
+                            size,
+                            if tv {
+                                tokens::player::MUTED
+                            } else {
+                                tokens::player::INK
+                            },
+                        )
+                        .when(!tv, tokens::overlay_text),
                     )
                     .child(
                         view()
@@ -190,7 +222,10 @@ impl Player {
                             .child(icon(tokens::icons::RESTART, size, || {
                                 tokens::PLAYER_ACCENT.rgba()
                             }))
-                            .child(label(action, size, tokens::PLAYER_ACCENT).when(inline, shadow)),
+                            .child(
+                                label(action, size, tokens::PLAYER_ACCENT)
+                                    .when(!tv, tokens::overlay_text),
+                            ),
                     ),
             )
         })
