@@ -989,7 +989,8 @@ fn Tier0FoundationWidgetFixture() -> impl IntoElement {
     view()
         .size_full()
         .flex_col()
-        .child(crate::settings::phone(cats, body))
+        .child(view().w_full().h(px(56.)).child(cats))
+        .child(body)
         .child(crate::nav_shell::destinations(
             rail_ctx,
             view(),

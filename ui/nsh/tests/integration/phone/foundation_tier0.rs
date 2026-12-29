@@ -15,12 +15,16 @@ fn phone_settings_align_compact_rows_inline_hold_and_speed_grid() -> Result<(), 
     ui.press("id:mine-settings")?;
     ui.wait_for("id:settings")?;
 
-    let cat_bar = ui
-        .screen()
-        .layout("id:settings-phone-categories")?
-        .ok_or("missing phone category bar")?;
-    assert_eq!(cat_bar.bounds.size.width.0, 360.);
-
+    let toolbar = [
+        "id:settings-back",
+        "id:settings-account",
+        "id:settings-cat-1",
+        "id:settings-viewing",
+        "id:settings-content",
+        "id:settings-cat-4",
+        "id:settings-search",
+    ];
+    check_toolbar(&ui, toolbar)?;
     ui.wait_for("id:settings-viewing")?;
     ui.press("id:settings-viewing")?;
     ui.wait_for("id:settings-hold-option-0")?;
@@ -91,6 +95,8 @@ fn phone_settings_align_compact_rows_inline_hold_and_speed_grid() -> Result<(), 
     ui.wait_for("id:settings-hold-option-2")?;
     ui.press("id:settings-hold-option-2")?;
     wait_selected(&mut ui, "id:settings-hold-option-2")?;
+    ui.wait_for("text:已保存")?;
+    check_toolbar(&ui, toolbar)?;
 
     ui.press("id:settings-rate")?;
     ui.wait_for("id:settings-picker")?;

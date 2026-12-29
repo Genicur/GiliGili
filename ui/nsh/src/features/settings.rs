@@ -710,47 +710,28 @@ pub(super) fn page_for(
                         },
                     )
                     .test_id("settings-back"),
-                    match shell.family {
-                        UiFamily::LargeScreen => view()
-                            .flex_1()
-                            .flex_row()
-                            .min_w_0()
-                            .child(editor.categories(false))
-                            .into_element(),
-                        UiFamily::Phone => text("设置")
-                            .text_size(move || {
-                                px(TypeScale::for_distance(ctx.get().distance).page_title)
-                            })
-                            .text_color(tokens::INK)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .number_of_lines(1)
-                            .into_element(),
-                    },
+                    view()
+                        .flex_1()
+                        .flex_row()
+                        .min_w_0()
+                        .child(editor.categories(false)),
                     crate::kit::navigation::actions()
-                        .child(
-                            text(move || {
-                                if editor.busy.get() {
-                                    "正在处理…".to_owned()
-                                } else {
-                                    editor.message.get()
-                                }
-                            })
-                            .max_w(move || {
-                                px(ctx.get().safe_width()
-                                    * if ctx.get().is_phone() { 0.45 } else { 0.35 })
-                            })
-                            .text_size(move || px(TypeScale::for_distance(ctx.get().distance).meta))
-                            .text_color(tokens::MUTED)
-                            .number_of_lines(1),
-                        )
+                        .child((shell.family == UiFamily::LargeScreen).then(|| {
+                            text(move || editor.status())
+                                .max_w(move || px(ctx.get().safe_width() * 0.35))
+                                .text_size(move || {
+                                    px(TypeScale::for_distance(ctx.get().distance).meta)
+                                })
+                                .text_color(tokens::MUTED)
+                                .number_of_lines(1)
+                        }))
                         .child(editor.search_button()),
                 ))
                 .child(match shell.family {
-                    UiFamily::Phone => {
-                        settings::phone(editor.categories(false), editor.settings_body())
-                            .pl(move || px(ctx.get().safe_area.left))
-                            .pr(move || px(ctx.get().safe_area.right))
-                    }
+                    UiFamily::Phone => editor
+                        .settings_body()
+                        .pl(move || px(ctx.get().safe_area.left))
+                        .pr(move || px(ctx.get().safe_area.right)),
                     UiFamily::LargeScreen => editor.rail.body(
                         ctx,
                         settings::shell(None, editor.settings_body()),
@@ -758,6 +739,7 @@ pub(super) fn page_for(
                     ),
                 }),
         )
+        .child((shell.family == UiFamily::Phone).then(|| editor.phone_status()))
         .child(dynamic(move || {
             editor.overlay.get().map(|overlay| {
                 if matches!(overlay, Overlay::Picker(_)) {
@@ -792,6 +774,47 @@ fn should_stack_setting(
 }
 
 impl Editor {
+    fn status(self) -> String {
+        if self.busy.get() {
+            "正在处理…".to_owned()
+        } else {
+            self.message.get()
+        }
+    }
+
+    fn phone_status(self) -> impl IntoElement {
+        let ctx = self.shell.ui_ctx;
+        dynamic(move || {
+            let message = self.status();
+            if message.is_empty() {
+                return None;
+            }
+            let visible = signal(true);
+            if !self.busy.get_untracked() {
+                spawn(async move {
+                    timer(std::time::Duration::from_secs(3)).await;
+                    visible.set(false);
+                });
+            }
+            Some(
+                view()
+                    .absolute()
+                    .inset_0()
+                    .items_center()
+                    .justify_end()
+                    .pb(move || {
+                        px(ctx.get().overscan_padding().bottom.max(keyboard_height().0)
+                            + tokens::space::LG)
+                    })
+                    .pointer_events(PointerEvents::None)
+                    .child(when(
+                        move || visible.get() && self.overlay.get().is_none(),
+                        move || ui_nsh_widgets::status::toast(ctx, message.clone()),
+                    )),
+            )
+        })
+    }
+
     fn overlay_delegates_events(self) -> bool {
         self.overlay
             .get_untracked()

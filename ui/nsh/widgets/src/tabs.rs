@@ -486,6 +486,7 @@ impl ScrollableTabs {
 pub struct TopTabItem {
     pub label: Reactive<SharedString>,
     pub test_id: Option<SharedString>,
+    unread: Option<Memo<bool>>,
     long_press: Option<(&'static str, Rc<dyn Fn()>)>,
 }
 
@@ -494,12 +495,18 @@ impl TopTabItem {
         Self {
             label: label.into_reactive(),
             test_id: None,
+            unread: None,
             long_press: None,
         }
     }
 
     pub fn with_test_id(mut self, id: impl Into<SharedString>) -> Self {
         self.test_id = Some(id.into());
+        self
+    }
+
+    pub fn with_unread(mut self, unread: Memo<bool>) -> Self {
+        self.unread = Some(unread);
         self
     }
 
@@ -643,6 +650,19 @@ impl TopTabs {
                                 .rgba()
                             })
                     })));
+                if let Some(unread) = item.unread {
+                    tab = tab.child(when(unread, || {
+                        view()
+                            .absolute()
+                            .left(relative(0.5))
+                            .ml(px(14.))
+                            .top(relative(0.25))
+                            .size(px(5.))
+                            .rounded_full()
+                            .bg(tokens::ACCENT)
+                            .pointer_events(PointerEvents::None)
+                    }));
+                }
                 if let Some((hint, action)) = item.long_press {
                     tab = hold_feedback(tab.hint(hint), &state, action);
                 }

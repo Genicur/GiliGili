@@ -470,14 +470,14 @@ pub(super) fn page(
                     )
                     .test_id("notifications-back"),
                     when(
-                        move || single() || ctx.get().is_phone(),
+                        single,
                         move || {
                             view()
                                 .flex_row()
                                 .items_center()
                                 .gap(px(8.))
                                 .min_w_0()
-                                .child(when(single, peer_avatar))
+                                .child(peer_avatar())
                                 .child(
                                     label(
                                         move || {
@@ -496,6 +496,9 @@ pub(super) fn page(
                         },
                     )
                     .otherwise(move || {
+                        if shell.family == UiFamily::Phone {
+                            return p.phone_tabs();
+                        }
                         ScrollableTabs::new().view(
                             ctx,
                             move || {
@@ -533,58 +536,6 @@ pub(super) fn page(
                         )
                         .test_id("notifications-refresh")
                     }),
-                ))
-                .child(when(
-                    move || ctx.get().is_phone() && !single(),
-                    move || {
-                        let mut bar = view()
-                            .w_full()
-                            .flex_row()
-                            .h(px(40.))
-                            .border_b_1()
-                            .border_color(tokens::BORDER);
-                        for (i, title) in ["私信", "回复", "@我", "点赞", "通知"]
-                            .into_iter()
-                            .enumerate()
-                        {
-                            bar = bar.child(
-                                crate::kit::tabs::fixed_tab(
-                                    shell,
-                                    title,
-                                    move || p.tab.get() == i,
-                                    move || p.focused(Focus::Tabs) && p.tab.get() == i,
-                                    move || p.select(i),
-                                )
-                                .child(when(
-                                    move || {
-                                        let counts = p.badges.counts.get();
-                                        if i == 0 {
-                                            counts.conversations > 0
-                                        } else {
-                                            counts.for_notice(NoticeKind::ALL[i - 1]) > 0
-                                        }
-                                    },
-                                    || {
-                                        view()
-                                            .absolute()
-                                            .right(px(7.))
-                                            .top(px(8.))
-                                            .size(px(5.))
-                                            .rounded(px(3.))
-                                            .bg(tokens::ACCENT)
-                                    },
-                                ))
-                                .bind_test_id(move || {
-                                    if i == 0 {
-                                        "notifications-inbox".to_owned()
-                                    } else {
-                                        format!("notifications-tab-{}", i - 1)
-                                    }
-                                }),
-                            );
-                        }
-                        bar
-                    },
                 ))
                 .child(
                     p.rail.body(
@@ -859,6 +810,36 @@ pub(super) fn page(
 }
 
 impl Panel {
+    fn phone_tabs(self) -> View {
+        use crate::kit::tabs::{TopTabItem, TopTabs};
+
+        let counts = self.badges.counts;
+        let inbox = TopTabItem::new("私信")
+            .with_test_id("notifications-inbox")
+            .with_unread(computed(move || counts.get().conversations > 0));
+        let notices = NoticeKind::ALL.into_iter().enumerate().map(|(i, kind)| {
+            let title = match kind {
+                NoticeKind::Reply => "回复",
+                NoticeKind::Mention => "@我",
+                NoticeKind::Like => "点赞",
+                NoticeKind::System => "通知",
+            };
+            TopTabItem::new(title)
+                .with_test_id(format!("notifications-tab-{i}"))
+                .with_unread(computed(move || counts.get().for_notice(kind) > 0))
+        });
+        TopTabs::new().view(
+            self.shell.ui_ctx,
+            std::iter::once(inbox).chain(notices).collect(),
+            move || self.tab.get(),
+            move |i| self.focused(Focus::Tabs) && self.tab.get() == i,
+            move |i| {
+                self.shell.note_touch_input();
+                self.select(i);
+            },
+        )
+    }
+
     fn with_selected_row<T>(self, read: impl FnOnce(&Row) -> T) -> Option<T> {
         let index = self.selected_index.get()?;
         self.parent

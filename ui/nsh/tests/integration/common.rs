@@ -35,3 +35,27 @@ pub fn guest_in(
         true,
     )
 }
+
+pub fn check_toolbar(
+    ui: &Headless,
+    ids: impl IntoIterator<Item = &'static str>,
+) -> Result<(), String> {
+    let mut right = 0.;
+    let mut center = None;
+    for id in ids {
+        let cell = ui.screen().layout(id)?.ok_or(id)?;
+        assert!(!cell.hidden && !cell.clipped, "{id}");
+        let bounds = cell.bounds;
+        assert!(
+            bounds.origin.x.0 >= right - 1. && bounds.size.width.0 >= 40.,
+            "{id} {bounds:?}"
+        );
+        right = bounds.origin.x.0 + bounds.size.width.0;
+        let y = bounds.origin.y.0 + bounds.size.height.0 / 2.;
+        assert!(
+            (y - *center.get_or_insert(y)).abs() <= 1.,
+            "{id} {bounds:?}"
+        );
+    }
+    Ok(())
+}

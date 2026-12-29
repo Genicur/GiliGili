@@ -1,7 +1,7 @@
 use crate::{
     controls::{self, ButtonVariant, button},
     sheet,
-    tabs::{ScrollableTabs, TabItem},
+    tabs::{ScrollableTabs, TabItem, TopTabItem, TopTabs},
     tokens::{self, ControlContext, ControlLayout},
 };
 use nsh_core::prelude::*;
@@ -89,9 +89,21 @@ pub fn categories(
             ),
         );
     }
+    if ctx.get_untracked().controls().layout == ControlLayout::Phone {
+        return TopTabs::new()
+            .view(
+                ctx,
+                tabs.into_iter()
+                    .map(|tab| TopTabItem::new(tab.label).with_test_id(tab.id))
+                    .collect(),
+                selected,
+                move |i| focused() == Some(i),
+                choose,
+            )
+            .test_id("settings-phone-categories");
+    }
     let tabs = stored(tabs);
-    let leading = ctx.get_untracked().controls().layout == ControlLayout::Phone;
-    ScrollableTabs::new().leading(leading).view(
+    ScrollableTabs::new().view(
         ctx,
         move || {
             tabs.with(|items| {
@@ -220,27 +232,6 @@ pub fn shell(rail: Option<View>, detail: View) -> View {
         .flex_row()
         .children(rail)
         .child(detail)
-}
-
-pub fn phone(categories: View, body: View) -> View {
-    view()
-        .flex_1()
-        .min_h_0()
-        .w_full()
-        .child(
-            view()
-                .test_id("settings-phone-categories")
-                .w_full()
-                .h(px(44.))
-                .px(px(12.))
-                .border_b(move || px(1. / pixel_ratio().max(1.)))
-                .border_b_color(tokens::hairline)
-                .flex_none()
-                .flex_row()
-                .items_center()
-                .child(categories),
-        )
-        .child(body.w_full())
 }
 
 #[allow(clippy::too_many_arguments)]

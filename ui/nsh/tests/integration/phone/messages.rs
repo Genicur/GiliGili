@@ -14,6 +14,16 @@ fn phone_mine_opens_messages_and_returns() -> Result<(), String> {
     ui.wait_for("id:mine-messages")?;
     ui.press("id:mine-messages")?;
     ui.wait_for("id:notifications-login")?;
+    let toolbar = [
+        "id:notifications-back",
+        "id:notifications-inbox",
+        "id:notifications-tab-0",
+        "id:notifications-tab-1",
+        "id:notifications-tab-2",
+        "id:notifications-tab-3",
+        "id:notifications-refresh",
+    ];
+    check_toolbar(&ui, toolbar)?;
     for id in [
         "notifications-tab-0",
         "notifications-tab-3",
