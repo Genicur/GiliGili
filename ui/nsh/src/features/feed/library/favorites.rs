@@ -418,8 +418,24 @@ impl Directory {
         key: &str,
         columns: usize,
     ) -> bool {
-        if !b.shell.policy_untracked().is_tablet() {
-            return false;
+        if b.shell.policy_untracked().is_phone() {
+            if self.selecting.get_untracked() {
+                return matches!((current, key), (Focus::Filter(_), "up"));
+            }
+            let searching = b
+                .route
+                .with_untracked(|r| keyword(r).is_some_and(|q| !q.is_empty()));
+            let focus = match (current, key) {
+                (Focus::Tool(DIRECTORY_TOOL), "right") => Focus::Filter(0),
+                (Focus::Tool(BACK_TOOL), "right") if searching => Focus::Filter(0),
+                (Focus::Filter(0), "left" | "up") if !searching => Focus::Tool(DIRECTORY_TOOL),
+                (Focus::Filter(0), "left" | "up") if !b.phone_library_root_untracked() => {
+                    Focus::Tool(BACK_TOOL)
+                }
+                _ => return false,
+            };
+            b.focus.set(focus);
+            return true;
         }
         let wide = width(b.shell.policy_untracked()) > 0.;
         if !wide && !self.expanded.get_untracked() {
@@ -740,6 +756,27 @@ impl Directory {
                                     .test_id("new-folder"),
                                 ),
                         )
+                    } else if let Row::Collection(id) = entry.row {
+                        Some(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .child(row.min_w_0().flex_1())
+                                .child(
+                                    crate::kit::navigation::toolbar_button(
+                                        ctx,
+                                        MORE,
+                                        "收藏夹操作",
+                                        || false,
+                                        || false,
+                                        move || {
+                                            b.shell.note_touch_input();
+                                            b.sheet.set(Some(Sheet::FavoriteFolderActions(id)));
+                                        },
+                                    )
+                                    .bind_test_id(move || format!("favorite-actions-{index}")),
+                                ),
+                        )
                     } else {
                         Some(row)
                     }
@@ -780,6 +817,8 @@ enum Control {
     Category(Category, &'static str),
 }
 
+const PHONE_BATCH: [Control; 3] = [Control::Done, Control::All, Control::Batch];
+
 impl Directory {
     fn can_sort_resources(self, b: Browser, id: NonZeroU64) -> bool {
         !b.load.with(FeedLoad::is_refreshing)
@@ -792,51 +831,74 @@ impl Directory {
                 }))
     }
 
+    fn owned_folder(self, c: &Collection) -> Option<NonZeroU64> {
+        self.revision.get();
+        match c.id {
+            SubscriptionId::Folder(id)
+                if c.search_all.is_none()
+                    && self.data.with(|d| d.folders.iter().any(|f| f.id == id)) =>
+            {
+                Some(id)
+            }
+            _ => None,
+        }
+    }
+
+    fn can_manage(self, b: Browser, c: &Collection) -> bool {
+        b.revision.get();
+        !b.load.with(FeedLoad::is_refreshing)
+            && c.search_all.is_none()
+            && !c.season()
+            && b.rows.with(|r| !r.favorite_ids.is_empty())
+    }
+
     fn phone_controls(self, b: Browser, route: &Browse) -> Vec<Control> {
+        if b.load.with(FeedLoad::needs_sign_in) {
+            return vec![];
+        }
         if self.selecting.get() {
-            return vec![Control::All, Control::Batch, Control::Done];
+            return PHONE_BATCH.to_vec();
         }
         let mut controls = vec![];
         match route {
             Browse::Library(Query::Collection(c), _) => {
-                if !c.keyword.is_empty() {
-                    controls.push(Control::Clear);
+                if c.keyword.is_empty() {
+                    let ctx = b.shell.policy();
+                    let available = ctx.content_width()
+                        - if b.geometry.get().bottom {
+                            0.
+                        } else {
+                            ctx.rail_width()
+                        }
+                        - if b.phone_library_root() {
+                            0.
+                        } else {
+                            ctx.top_bar_height()
+                        };
+                    if available >= 320.
+                        && let Some(id) = self.owned_folder(c)
+                    {
+                        controls.push(Control::Edit(id));
+                    }
+                    controls.push(Control::Search);
+                } else {
+                    controls.extend([Control::Search, Control::Clear]);
                     self.revision.get();
                     if self.data.with(|d| d.default.is_some()) {
                         controls.push(Control::Scope);
                     }
                 }
                 controls.push(Control::Order);
-                if b.count.get() > 0 {
-                    controls.push(Control::Play);
-                }
-                self.revision.get();
-                let owned_folder = match c.id {
-                    SubscriptionId::Folder(id)
-                        if c.search_all.is_none()
-                            && self.data.with(|d| d.folders.iter().any(|f| f.id == id)) =>
-                    {
-                        Some(id)
-                    }
-                    _ => None,
-                };
-                if let Some(id) = owned_folder {
-                    controls.push(Control::Edit(id));
-                }
-                b.revision.get();
-                if !b.load.with(FeedLoad::is_refreshing)
-                    && c.search_all.is_none()
-                    && !c.season()
-                    && b.rows.with(|r| !r.favorite_ids.is_empty())
-                {
+                if self.can_manage(b, c) {
                     controls.push(Control::Manage);
                 }
-                if let Some(id) = owned_folder
-                    && self.can_sort_resources(b, id)
-                {
-                    controls.push(Control::Reorder(id));
-                }
                 controls.push(Control::Layout);
+            }
+            Browse::Library(Query::Favorites { keyword, .. }, _) => {
+                controls.push(Control::Search);
+                if !keyword.is_empty() {
+                    controls.push(Control::Clear);
+                }
             }
             Browse::Library(Query::Category(Category::Pgc(kind, _)), _) => {
                 controls.extend(
@@ -884,18 +946,10 @@ impl Directory {
                 if b.count.get() > 0 {
                     controls.push(Control::Play);
                 }
-                b.revision.get();
-                if !b.load.with(FeedLoad::is_refreshing)
-                    && c.search_all.is_none()
-                    && !c.season()
-                    && b.rows.with(|r| !r.favorite_ids.is_empty())
-                {
+                if self.can_manage(b, c) {
                     controls.push(Control::Manage);
                 }
-                if let SubscriptionId::Folder(id) = c.id
-                    && c.search_all.is_none()
-                    && self.data.with(|d| d.folders.iter().any(|f| f.id == id))
-                {
+                if let Some(id) = self.owned_folder(c) {
                     if self.can_sort_resources(b, id) {
                         controls.push(Control::Reorder(id));
                     }
@@ -1279,273 +1333,206 @@ impl Directory {
         .test_id("favorites-toolbar")
     }
 
-    pub(in crate::features::feed) fn phone_bar(self, b: Browser) -> impl IntoElement {
+    pub(in crate::features::feed) fn phone_actions(self, b: Browser) -> impl IntoElement {
+        let ctx = b.shell.ui_ctx;
+        dynamic(move || {
+            let route = b.route.get();
+            let Browse::Library(ref query, _) = route else {
+                return None;
+            };
+            let controls = self.phone_controls(b, &route);
+            let keyword = query.keyword();
+            let mut line = view().flex_row().items_center().flex_grow(1.).min_w_0();
+            if keyword.is_empty() && !self.selecting.get() {
+                line = line.flex_shrink(0.);
+            }
+            for (index, action) in controls.into_iter().enumerate() {
+                let focused = move || b.focused(Focus::Filter(index));
+                let press = move || {
+                    b.shell.note_touch_input();
+                    self.activate(b, index);
+                };
+                let button = |glyph, label, id: &'static str| {
+                    crate::kit::navigation::toolbar_button(
+                        ctx,
+                        glyph,
+                        label,
+                        focused,
+                        || false,
+                        press,
+                    )
+                    .test_id(id)
+                };
+                line = match action {
+                    Control::Edit(_) => line.child(button(EDIT, "编辑收藏夹", "edit-folder")),
+                    Control::Search if keyword.is_empty() => line
+                        .child(view().flex_1())
+                        .child(button(SEARCH, "搜索收藏夹", "favorites-search")),
+                    Control::Search => line.child(
+                        crate::kit::controls::pill_button(
+                            ctx,
+                            Some(SEARCH),
+                            keyword.to_owned(),
+                            focused,
+                            || false,
+                            press,
+                        )
+                        .px(px(4.))
+                        .flex_1()
+                        .min_w_0()
+                        .test_id("favorites-search"),
+                    ),
+                    Control::Clear => line.child(button(CLOSE, "清除搜索", "favorites-clear")),
+                    Control::Scope => {
+                        let all = matches!(query, Query::Collection(c) if c.search_all.is_some());
+                        let label = if all {
+                            "全部收藏夹"
+                        } else if matches!(query, Query::Collection(c) if c.season()) {
+                            "此合集"
+                        } else {
+                            "此收藏夹"
+                        };
+                        line.child(
+                            crate::kit::controls::button(
+                                ctx,
+                                None,
+                                label,
+                                crate::kit::controls::ButtonVariant::Quiet,
+                                focused,
+                                move || all,
+                                || true,
+                                press,
+                            )
+                            .test_id("favorites-scope")
+                            .px(px(6.))
+                            .gap(px(2.))
+                            .child(icon(
+                                CHEVRON_DOWN,
+                                13.,
+                                move || {
+                                    if all {
+                                        tokens::ACCENT.rgba()
+                                    } else {
+                                        tokens::MUTED.rgba()
+                                    }
+                                },
+                            )),
+                        )
+                    }
+                    Control::Order => line.child(button(REVERSE, "排序", "favorite-order")),
+                    Control::Manage => line.child(button(CHECKBOX, "批量管理", "favorite-manage")),
+                    Control::Layout => {
+                        if matches!(query, Query::Category(_)) {
+                            line = line.child(view().flex_1());
+                        }
+                        let (glyph, label) = if self.list_mode.get() {
+                            (VIEW_GRID, "网格视图")
+                        } else {
+                            (LIST, "列表视图")
+                        };
+                        line.child(button(glyph, label, "favorites-layout"))
+                    }
+                    Control::Done => line
+                        .child(
+                            crate::kit::controls::pill_button(
+                                ctx,
+                                None,
+                                "取消",
+                                focused,
+                                || false,
+                                press,
+                            )
+                            .test_id("favorite-done"),
+                        )
+                        .child(
+                            view().flex_1().items_center().child(
+                                text(move || format!("已选 {}", self.selected.with(|s| s.len())))
+                                    .text_color(tokens::INK)
+                                    .font_weight(tokens::TITLE_WEIGHT),
+                            ),
+                        ),
+                    Control::All => line.child(
+                        crate::kit::controls::pill_button(
+                            ctx,
+                            None,
+                            move || {
+                                if self.all_selected(b) {
+                                    "取消全选"
+                                } else {
+                                    "全选已加载"
+                                }
+                            },
+                            focused,
+                            || false,
+                            press,
+                        )
+                        .test_id("favorite-select-all"),
+                    ),
+                    _ => line,
+                };
+            }
+            Some(line)
+        })
+    }
+
+    pub(in crate::features::feed) fn phone_batch(self, b: Browser) -> View {
+        let selected = move || self.selected.with(|s| !s.is_empty());
+        let index = PHONE_BATCH.len() - 1;
+        view().flex_none().items_center().py(px(4.)).child(
+            crate::kit::controls::pill_button(
+                b.shell.ui_ctx,
+                None,
+                "管理所选",
+                move || b.focused(Focus::Filter(index)),
+                || false,
+                move || {
+                    b.shell.note_touch_input();
+                    self.activate(b, index);
+                },
+            )
+            .disabled(move || !selected())
+            .opacity(move || if selected() { 1. } else { 0.45_f32 })
+            .test_id("favorite-batch"),
+        )
+    }
+
+    pub(in crate::features::feed) fn phone_categories(self, b: Browser) -> impl IntoElement {
         let bar = crate::kit::navigation::SectionBar::new(b.shell);
         let ctx = b.shell.ui_ctx;
-        when(
-            move || b.route.with(|r| !self.phone_controls(b, r).is_empty()),
-            move || {
-                view().flex_none().pl(move || px(b.left_inset())).child(
-                    bar.with_actions(
-                        || 8.,
-                        dynamic(move || {
-                            let route = b.route.get();
-                            let Browse::Library(ref query, _) = route else {
-                                return None;
-                            };
-                            let controls = self.phone_controls(b, &route);
-                            if controls.is_empty() {
-                                return None;
-                            }
-                            let (order, all, season) = match query {
-                                Query::Collection(c) => {
-                                    let all = c.search_all.is_some();
-                                    let season = c.season();
-                                    let order = if season && !all {
-                                        if c.reverse {
-                                            "倒序".into()
-                                        } else {
-                                            "正序".into()
-                                        }
-                                    } else if c.reversed() {
-                                        format!("{} · 倒序", c.order.label())
-                                    } else {
-                                        c.order.label().into()
-                                    };
-                                    (order, all, season)
-                                }
-                                _ => (String::new(), false, false),
-                            };
-                            let mut line = bar.line().gap(px(4.));
-                            for (index, action) in controls.into_iter().enumerate() {
-                                if matches!(action, Control::Layout) {
-                                    continue;
-                                }
-                                let focused = move || b.focused(Focus::Filter(index));
-                                let press = move || {
-                                    b.shell.note_touch_input();
-                                    self.activate(b, index);
-                                };
-                                let pill = |title: String, active: bool, id: &'static str| {
-                                    crate::kit::controls::pill_button(
-                                        ctx,
-                                        None,
-                                        title,
-                                        focused,
-                                        move || active,
-                                        press,
-                                    )
-                                    .test_id(id)
-                                    .px(px(8.))
-                                };
-                                line = match action {
-                                    Control::Clear => {
-                                        let keyword = query.keyword().to_owned();
-                                        let chip = view()
-                                            .h(px(30.))
-                                            .px(px(8.))
-                                            .rounded(px(tokens::radius::SM))
-                                            .bg(tokens::active_fill_rgba())
-                                            .border(move || px(1. / pixel_ratio().max(1.)))
-                                            .border_color(move || {
-                                                tokens::ACCENT.rgba().opacity(0.28)
-                                            })
-                                            .flex_row()
-                                            .items_center()
-                                            .gap(px(4.))
-                                            .child(
-                                                text(keyword.clone())
-                                                    .text_size(move || {
-                                                        px(TypeScale::for_distance(
-                                                            ctx.get().distance,
-                                                        )
-                                                        .label)
-                                                    })
-                                                    .font_weight(FontWeight::MEDIUM)
-                                                    .text_color(tokens::ACCENT)
-                                                    .number_of_lines(1),
-                                            )
-                                            .child(icon(CLOSE, 13., || tokens::ACCENT.rgba()))
-                                            .pointer_events(PointerEvents::None);
-                                        line.child(crate::kit::focus::focus_ring_only(
-                                            view()
-                                                .test_id("favorites-clear")
-                                                .h(px(44.))
-                                                .justify_center()
-                                                .role(AccessibilityRole::Button)
-                                                .label(keyword)
-                                                .accessibility_state(|| selection(true))
-                                                .active(|s| s.opacity(0.76))
-                                                .on_press(press)
-                                                .child(chip),
-                                            ctx,
-                                            focused,
-                                            tokens::radius::SM,
-                                        ))
-                                    }
-                                    Control::Scope => line.child(
-                                        crate::kit::controls::button(
-                                            ctx,
-                                            None,
-                                            if all {
-                                                "全部收藏夹"
-                                            } else if season {
-                                                "此合集"
-                                            } else {
-                                                "此收藏夹"
-                                            },
-                                            crate::kit::controls::ButtonVariant::Quiet,
-                                            focused,
-                                            move || all,
-                                            || true,
-                                            press,
-                                        )
-                                        .test_id("favorites-scope")
-                                        .px(px(10.))
-                                        .gap(px(4.))
-                                        .child(icon(CHEVRON_DOWN, 13., move || {
-                                            if all {
-                                                tokens::ACCENT.rgba()
-                                            } else {
-                                                tokens::MUTED.rgba()
-                                            }
-                                        }))
-                                        .tooltip(
-                                            crate::kit::controls::icon_hint(
-                                                "切换当前范围与全部收藏夹",
-                                            ),
-                                        ),
-                                    ),
-                                    Control::Order => {
-                                        line.child(
-                                            pill(order.clone(), false, "favorite-order").child(
-                                                icon(CHEVRON_DOWN, 13., || tokens::MUTED.rgba()),
-                                            ),
-                                        )
-                                    }
-                                    Control::Play => line.child(playlist::button(b, index)),
-                                    Control::Edit(_) => line.child(
-                                        crate::kit::controls::pill_button(
-                                            ctx,
-                                            Some(EDIT),
-                                            "编辑",
-                                            focused,
-                                            || false,
-                                            press,
-                                        )
-                                        .test_id("edit-folder")
-                                        .px(px(8.)),
-                                    ),
-                                    Control::Subscribe(id) => line.child(pill(
-                                        if self.is_subscribed(id) {
-                                            "已订阅"
-                                        } else {
-                                            "订阅"
-                                        }
-                                        .into(),
-                                        self.is_subscribed(id),
-                                        "favorite-subscribe",
-                                    )),
-                                    Control::FolderActions(_) => line.child(
-                                        crate::kit::controls::sized_icon_button(
-                                            ctx,
-                                            MORE,
-                                            "收藏夹操作",
-                                            36.,
-                                            focused,
-                                            || false,
-                                            press,
-                                        )
-                                        .test_id("favorite-folder-actions"),
-                                    ),
-                                    Control::Reorder(_) => line.child(pill(
-                                        "手动排序".into(),
-                                        false,
-                                        "favorite-reorder",
-                                    )),
-                                    Control::Manage => line.child(pill(
-                                        "批量管理".into(),
-                                        false,
-                                        "favorite-manage",
-                                    )),
-                                    Control::All => line.child(pill(
-                                        if self.all_selected(b) {
-                                            "取消全选"
-                                        } else {
-                                            "全选已加载"
-                                        }
-                                        .into(),
-                                        false,
-                                        "favorite-select-all",
-                                    )),
-                                    Control::Batch => line.child(
-                                        pill(
-                                            ui_nsh_widgets::library_list::batch_caption(
-                                                self.selected.with(HashSet::len),
-                                                "管理",
-                                            ),
-                                            false,
-                                            "favorite-batch",
-                                        )
-                                        .disabled(move || self.selected.with(|s| s.is_empty()))
-                                        .opacity(
-                                            move || {
-                                                if self.selected.with(|s| s.is_empty()) {
-                                                    0.45_f32
-                                                } else {
-                                                    1.
-                                                }
-                                            },
-                                        ),
-                                    ),
-                                    Control::Done => {
-                                        line.child(pill("完成".into(), false, "favorite-done"))
-                                    }
-                                    Control::Category(value, label) => {
-                                        let active = *query == Query::Category(value);
-                                        line.child(crate::kit::controls::FilterStrip::chip(
-                                            ctx,
-                                            crate::kit::controls::FilterItem::new(label)
-                                                .with_test_id(format!("favorites-filter-{index}")),
-                                            AccessibilityRole::Tab,
-                                            move || active,
-                                            focused,
-                                            press,
-                                        ))
-                                    }
-                                    Control::Directory | Control::Search | Control::Layout => line,
-                                }
-                            }
-                            Some(line)
-                        }),
-                        Some(view().child(dynamic(move || {
-                            let route = b.route.get();
-                            let controls = self.phone_controls(b, &route);
-                            let index =
-                                controls.iter().position(|c| matches!(c, Control::Layout))?;
-                            let list = self.list_mode.get();
-                            let focused = move || b.focused(Focus::Filter(index));
-                            Some(
-                                crate::kit::controls::sized_icon_button(
-                                    ctx,
-                                    if list { MEDIA_IMAGE } else { LIST },
-                                    if list { "网格视图" } else { "列表视图" },
-                                    34.,
-                                    focused,
-                                    || false,
-                                    move || {
-                                        b.shell.note_touch_input();
-                                        self.activate(b, index);
-                                    },
-                                )
-                                .test_id("favorites-layout"),
-                            )
-                        }))),
-                    )
-                    .test_id("favorites-toolbar"),
-                )
-            },
-        )
+        dynamic(move || {
+            let route = b.route.get();
+            let Browse::Library(Query::Category(category), _) = &route else {
+                return None;
+            };
+            let controls = self.phone_controls(b, &route);
+            let mut line = bar.line().gap(px(4.));
+            if !matches!(controls.first(), Some(Control::Category(..))) {
+                return None;
+            }
+            for (index, action) in controls.into_iter().enumerate() {
+                if let Control::Category(value, label) = action {
+                    let active = *category == value;
+                    line = line.child(crate::kit::controls::FilterStrip::chip(
+                        ctx,
+                        crate::kit::controls::FilterItem::new(label)
+                            .with_test_id(format!("favorites-filter-{index}")),
+                        AccessibilityRole::Tab,
+                        move || active,
+                        move || b.focused(Focus::Filter(index)),
+                        move || {
+                            b.shell.note_touch_input();
+                            self.activate(b, index);
+                        },
+                    ));
+                }
+            }
+            Some(
+                view()
+                    .flex_none()
+                    .pl(move || px(b.left_inset()))
+                    .child(bar.view(|| 8., line)),
+            )
+        })
     }
 }
 
@@ -1571,6 +1558,16 @@ impl SheetState {
                     }),
                 ));
             }
+        }
+        let directory = self.b.favorites;
+        if self.b.shell.family == UiFamily::Phone
+            && let Some(id) = directory.owned_folder(&c)
+            && directory.can_sort_resources(self.b, id)
+        {
+            rows.push((
+                Choice::new("手动排序", "调整收藏夹内的顺序", false).icon(MOVE_UP),
+                Action::Reorder(id),
+            ));
         }
         self.show("排序", rows, None);
     }
@@ -2054,23 +2051,44 @@ mod tests {
         ui.wait_for("id:favorites-toggle")?;
         assert!(ui.screen().id("id:library-sections").is_err());
         assert!(ui.shows("默认收藏夹"));
+        assert!(ui.screen().id("id:play-list").is_err());
+        let toolbar = ui
+            .screen()
+            .layout("id:favorites-toolbar")?
+            .ok_or("toolbar")?
+            .bounds;
+        let mut right = toolbar.origin.x.0;
         for id in [
             "id:browse-back",
             "id:favorites-toggle",
+            "id:edit-folder",
             "id:favorites-search",
             "id:favorite-order",
-            "id:edit-folder",
             "id:favorite-manage",
             "id:favorites-layout",
         ] {
             let cell = ui.screen().layout(id)?.ok_or(id)?;
+            assert!(
+                cell.bounds.origin.x.0 >= right && cell.bounds.size.width.0 > 0.,
+                "{id}"
+            );
+            right = cell.bounds.origin.x.0 + cell.bounds.size.width.0;
+            assert!(
+                cell.bounds.origin.y.0 >= toolbar.origin.y.0
+                    && cell.bounds.origin.y.0 + cell.bounds.size.height.0
+                        <= toolbar.origin.y.0 + toolbar.size.height.0,
+                "{id}"
+            );
             assert!(!cell.hidden && !cell.clipped, "{id}");
         }
 
         ui.press("id:favorite-manage")?;
         ui.wait_for("id:favorite-select-0")?;
         ui.press("id:favorite-select-0")?;
-        ui.wait_for("text:已选 1 · 管理")?;
+        ui.wait_for("text:已选 1")?;
+        assert!(ui.screen().id("id:favorites-toggle").is_err());
+        ui.press("id:favorite-batch")?;
+        ui.back()?;
         ui.press("id:favorite-done")?;
 
         ui.press("id:favorites-toggle")?;
@@ -2092,7 +2110,11 @@ mod tests {
         })?;
         ui.wait_for("text:订阅合集A")?;
         ui.press("id:favorites-entry-4")?;
+        ui.wait_for("id:favorite-order")?;
+        ui.press("id:favorite-order")?;
         ui.wait_for("text:倒序")?;
+        assert!(!ui.shows("手动排序"));
+        ui.back()?;
         assert!(ui.screen().id("id:favorites-directory").is_err());
         assert!(ui.shows("订阅合集A"));
         assert!(ui.screen().id("id:edit-folder").is_err());
@@ -2131,7 +2153,7 @@ mod tests {
             .screen()
             .layout("id:favorites-clear")?
             .ok_or("favorites-clear")?;
-        assert!(clear_chip.bounds.size.height.0 >= 44.);
+        assert!(!clear_chip.hidden && !clear_chip.clipped);
         assert!(
             !ui.screen()
                 .accessibility_state("id:favorites-scope")?
@@ -2145,7 +2167,7 @@ mod tests {
         assert!(ui.shows("rust") && ui.shows("此合集"));
         ui.press("id:favorites-scope")?;
         ui.wait_for("text:全部收藏夹")?;
-        assert!(ui.shows("全部收藏"));
+        assert!(ui.screen().id("id:favorites-heading").is_err());
         assert!(
             ui.screen()
                 .accessibility_state("id:favorites-scope")?
@@ -2580,8 +2602,36 @@ mod tests {
             390,
         )?;
         phone.wait_for("id:favorites-toggle")?;
+        for width in [390., 320.] {
+            phone.set_viewport(Size {
+                width: px(width),
+                height: px(760.),
+            })?;
+            for id in [
+                "id:favorites-toggle",
+                "id:favorites-search",
+                "id:favorite-order",
+                "id:favorite-manage",
+                "id:favorites-layout",
+            ] {
+                let cell = phone.screen().layout(id)?.ok_or(id)?;
+                assert!(
+                    !cell.hidden
+                        && !cell.clipped
+                        && cell.bounds.origin.x.0 + cell.bounds.size.width.0 <= width,
+                    "{id}"
+                );
+            }
+            assert_eq!(phone.screen().id("id:edit-folder").is_ok(), width == 390.);
+        }
         phone.press("id:favorites-toggle")?;
         phone.wait_for("id:favorites-directory")?;
+        phone.press("id:favorite-actions-1")?;
+        phone.wait_for("text:编辑收藏夹")?;
+        phone.press("text:编辑收藏夹")?;
+        phone.wait_for("id:favorite-editor")?;
+        phone.back()?;
+        phone.press("id:favorites-toggle")?;
         phone.wait_for("id:sort-folders")?;
         let sort_btn = phone
             .screen()
@@ -2617,8 +2667,11 @@ mod tests {
         phone.press("id:favorite-reorder-cancel")?;
         assert!(phone.screen().id("id:favorite-folder-order").is_err());
 
-        phone.wait_for("id:favorite-reorder")?;
-        phone.press("id:favorite-reorder")?;
+        phone.wait_for("id:favorite-order")?;
+        phone.press("id:favorite-order")?;
+        phone.wait_for("text:手动排序")?;
+        assert!(phone.shows("最近收藏") && phone.shows("最多播放") && phone.shows("最近投稿"));
+        phone.press("text:手动排序")?;
         phone.wait_for("id:favorite-resource-order")?;
         for id in [
             "id:reorder-top-0",

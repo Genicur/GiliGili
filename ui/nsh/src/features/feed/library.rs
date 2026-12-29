@@ -12,7 +12,7 @@ use crate::{
 use app_core::favorites::SubscriptionId;
 pub(super) use cloud_history::CloudHistory;
 pub(super) use large_screen::{history_slide, large_bar, swipe_history, swipe_target};
-use mobile_client::library::{self, Collection, HistoryFilter, Query, Sort};
+use mobile_client::library::{self, HistoryFilter, Query, Sort};
 pub(super) use watch_later::{CleanupMode, WatchLaterBatch};
 
 const LABELS: [&str; 4] = ["本机历史", "稍后再看", "收藏夹", "云端历史"];
@@ -798,7 +798,7 @@ enum Action {
     ChooseSubscriptions,
     NewFolder,
     FolderActions(SubscriptionId),
-    ToggleSubscribe(SubscriptionId, String),
+    Reorder(std::num::NonZeroU64),
     WatchLaterSelect,
     WatchLaterCleanup(CleanupMode),
     CloudHistoryTogglePause,
@@ -1094,61 +1094,7 @@ impl SheetState {
                 }));
                 self.show("收藏夹和排序", rows, folder.then_some(0));
             }
-            Query::Collection(c) => {
-                let mut rows = vec![
-                    (
-                        Choice::new("选择我的收藏夹", "", false),
-                        Action::ChooseFolder,
-                    ),
-                    (
-                        Choice::new("订阅合集", "", false),
-                        Action::ChooseSubscriptions,
-                    ),
-                ];
-                let subscribed = untracked(|| self.b.favorites.is_subscribed(c.id));
-                rows.push((
-                    Choice::new(if subscribed { "取消订阅" } else { "订阅" }, "", false),
-                    Action::ToggleSubscribe(c.id, name.clone()),
-                ));
-                rows.push((
-                    Choice::new("更多操作", "分享或复制链接", false),
-                    Action::FolderActions(c.id),
-                ));
-                if !c.season() || c.search_all.is_some() {
-                    for order in Sort::ALL {
-                        rows.push((
-                            Choice::new(order.label(), "", c.order == order),
-                            Action::Go(
-                                Query::Collection(Collection { order, ..c.clone() }),
-                                name.clone(),
-                            ),
-                        ));
-                    }
-                }
-                if !c.season() || c.search_all.is_none() {
-                    for (reverse, caption) in [(false, "正序"), (true, "倒序")] {
-                        rows.push((
-                            Choice::new(caption, "", reverse == c.reverse),
-                            Action::Go(
-                                Query::Collection(Collection {
-                                    reverse,
-                                    ..c.clone()
-                                }),
-                                name.clone(),
-                            ),
-                        ));
-                    }
-                }
-                self.show(
-                    if name.is_empty() {
-                        label
-                    } else {
-                        name.as_str()
-                    },
-                    rows,
-                    Some(0),
-                );
-            }
+            Query::Collection(c) => self.order(c, name),
             _ => {}
         }
     }
@@ -1453,12 +1399,11 @@ impl SheetState {
                 self.b.favorites.load(self.b, false);
                 self.b.sheet.set(Some(Sheet::FavoriteFolder(None)));
             }
+            Some(Action::Reorder(id)) => {
+                self.b.sheet.set(Some(Sheet::FavoriteResourceOrder(id)));
+            }
             Some(Action::FolderActions(id)) => {
                 self.b.sheet.set(Some(Sheet::FavoriteFolderActions(id)));
-            }
-            Some(Action::ToggleSubscribe(id, title)) => {
-                self.b.sheet.set(None);
-                self.b.favorites.toggle_subscription(self.b, id, title);
             }
             Some(Action::WatchLaterSelect) => {
                 self.b.sheet.set(None);

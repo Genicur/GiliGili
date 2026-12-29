@@ -2905,11 +2905,13 @@ impl Browser {
         } else if timeline_tab.is_some() {
             Vec::new()
         } else if self.shell.family == UiFamily::Phone && library::favorites::active(ctx, &route) {
-            let mut list = vec![BACK_TOOL];
-            if !self.load.with_untracked(FeedLoad::needs_sign_in) {
-                list.push(DIRECTORY_TOOL);
-                if library::keyword(&route).is_some() {
-                    list.push(SEARCH_TOOL);
+            let mut list = Vec::new();
+            if !self.favorites.selecting.get_untracked() {
+                list.push(BACK_TOOL);
+                if !self.load.with_untracked(FeedLoad::needs_sign_in)
+                    && library::keyword(&route).is_none_or(str::is_empty)
+                {
+                    list.push(DIRECTORY_TOOL);
                 }
             }
             list

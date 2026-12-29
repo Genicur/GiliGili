@@ -143,7 +143,7 @@ impl Browser {
                                         move || {
                                             route.with(|r| library::favorites::active(ctx.get(), r))
                                         },
-                                        move || b.favorites.phone_bar(b),
+                                        move || b.favorites.phone_categories(b),
                                     ))
                                     .child(when(
                                         move || {
@@ -229,6 +229,15 @@ impl Browser {
                                             px(ctx.get().overscan_padding().bottom)
                                         }
                                     })
+                                    .child(when(
+                                        move || {
+                                            b.favorites.selecting.get()
+                                                && route.with(|r| {
+                                                    library::favorites::active(ctx.get(), r)
+                                                })
+                                        },
+                                        move || b.favorites.phone_batch(b),
+                                    ))
                                     .child(b.detail.audio_strip(shell))
                             })
                         }),
@@ -408,16 +417,20 @@ impl Browser {
     fn phone_favorites_bar(self) -> View {
         let ctx = self.shell.ui_ctx;
         let guest = move || self.load.with(FeedLoad::needs_sign_in);
-        let searchable = move || !guest() && self.route.with(|r| library::keyword(r).is_some());
+        let selecting = self.favorites.selecting;
+        let searching = move || {
+            self.route
+                .with(|r| library::keyword(r).is_some_and(|q| !q.is_empty()))
+        };
         let trigger = view()
-            .flex_1()
+            .flex_shrink(1.)
             .min_w_0()
             .flex_row()
             .items_center()
             .child(when(guest, move || {
                 text("收藏与订阅")
                     .test_id("favorites-heading")
-                    .flex_1()
+                    .flex_shrink(1.)
                     .min_w_0()
                     .text_size(move || px(TypeScale::for_distance(ctx.get().distance).section))
                     .text_color(tokens::INK)
@@ -425,7 +438,7 @@ impl Browser {
                     .number_of_lines(1)
             }))
             .child(when(
-                move || !guest(),
+                move || !guest() && !selecting.get() && !searching(),
                 move || {
                     let focused = move || self.focused(Focus::Tool(DIRECTORY_TOOL));
                     let visual = crate::kit::focus::focus_chrome(
@@ -457,6 +470,7 @@ impl Browser {
                     .pointer_events(PointerEvents::None);
                     view()
                         .test_id("favorites-toggle")
+                        .flex_shrink(1.)
                         .min_w_0()
                         .h(px(44.))
                         .justify_center()
@@ -472,10 +486,10 @@ impl Browser {
                 },
             ));
         view()
+            .test_id("favorites-toolbar")
             .flex_row()
             .h(move || px(ctx.get().top_bar_height()))
             .items_center()
-            .gap(px(4.))
             .pl(move || {
                 px(if self.phone_library_root() {
                     tokens::space::SM
@@ -484,13 +498,14 @@ impl Browser {
                 })
             })
             .child(when(
-                move || !self.phone_library_root(),
+                move || !self.phone_library_root() && !selecting.get(),
                 move || self.tool_icon(BACK_TOOL, BACK, "返回", "browse-back"),
             ))
             .child(trigger)
-            .child(when(searchable, move || {
-                self.tool_icon(SEARCH_TOOL, SEARCH, "搜索收藏夹", "favorites-search")
-            }))
+            .child(when(
+                move || !guest(),
+                move || self.favorites.phone_actions(self),
+            ))
     }
 }
 
