@@ -713,6 +713,22 @@ pub fn page(
     page_with_refresh(app, query, cursor, false)
 }
 
+pub fn watch_later_index(
+    app: &Application,
+    refresh: bool,
+) -> Result<(NonZeroU64, std::collections::HashSet<app_core::links::Bvid>), RequestError> {
+    let account = capture(app, Purpose::Main)?;
+    let cookie = account.source.cookie.as_ref().ok_or_else(sign_in)?;
+    let ids = app.watch_later_index(account.uid, cookie, refresh)?;
+    check(app, Purpose::Main, &account)?;
+    Ok((
+        account.uid,
+        ids.into_iter()
+            .filter_map(app_core::links::Bvid::from_aid)
+            .collect(),
+    ))
+}
+
 pub(crate) fn cached_folder(
     app: &Application,
     collection: &Collection,

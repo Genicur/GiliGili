@@ -505,6 +505,16 @@ pub const fn watch_later(uid: NonZeroU64) -> Snapshot<crate::list::ListPage> {
     Snapshot::new(SnapshotScope::Account(uid), "watch-later", 1, LIBRARY)
 }
 
+pub const fn watch_later_index(uid: NonZeroU64) -> Snapshot<Vec<NonZeroU64>> {
+    let lifetime = Duration::from_mins(2);
+    Snapshot::new(
+        SnapshotScope::Account(uid),
+        "watch-later-index",
+        1,
+        SnapshotPolicy::new(lifetime, lifetime),
+    )
+}
+
 pub const fn update_check()
 -> Snapshot<(String, crate::updates::UpdatePlatform, crate::updates::UpdateChannel)> {
     let lifetime = Duration::from_mins(15);
