@@ -175,6 +175,7 @@ struct RestartPlayback {
     start: Start,
     selection: Option<PlaybackStart>,
     private: bool,
+    controls: Option<history::RestartControls>,
 }
 
 impl PlaybackStart {
@@ -4166,6 +4167,7 @@ mod tests {
             },
             selection: None,
             private: true,
+            controls: None,
         };
         let mut session = PlaybackSession::HistoryDeferred {
             resume: DeferredResume::Restart(restart),

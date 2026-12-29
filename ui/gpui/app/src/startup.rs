@@ -77,19 +77,16 @@ impl Data {
                 local.record_error("无法保存观看同步设置", &error.kind().to_string());
             }
         }
-        let session = accounts
-            .as_ref()
-            .ok()
-            .filter(|_| restore_session && settings_error.is_none())
-            .and_then(|saved| {
-                let account = saved.selected_account(Purpose::Recommendations);
-                crate::navigation::Session::read(
-                    api.snapshots(),
-                    &settings,
-                    Purpose::ALL.map(|purpose| saved.selected(purpose)),
-                    settings.feed.source_for(account),
-                )
-            });
+        let session = accounts.as_ref().ok().and_then(|saved| {
+            let account = saved.selected_account(Purpose::Recommendations);
+            crate::navigation::Session::read(
+                api.snapshots(),
+                &settings,
+                Purpose::ALL.map(|purpose| saved.selected(purpose)),
+                settings.feed.source_for(account),
+                restore_session && settings_error.is_none(),
+            )
+        });
         let history = LocalHistory::open(&api, local);
         let local_blocks = LocalBlocks::load(&history);
         Ok(Self {

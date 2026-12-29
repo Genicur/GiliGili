@@ -239,6 +239,7 @@ struct MainView {
     browse_resize: content::BrowseResize,
     messages: Entity<MessagesView>,
     settings_panel: navigation::SettingsPanel,
+    settings_playback: Option<navigation::SavedRoute>,
     search_bar: Option<navigation::SearchBar>,
     live_input: Entity<InputState>,
     live_input_invalid: bool,
@@ -370,6 +371,7 @@ impl MainView {
         });
         let account_view_events = cx.observe(&account_view, |_, _, cx| cx.notify());
         let account_events = cx.observe_global_in::<AccountChanges>(window, |view, window, cx| {
+            view.settings_playback = None;
             SuspendedPlayback::release_for_account_change(cx);
             navigation::PageSnapshotCache::clear(cx);
             ui_core::feed::VideoIntent::clear(cx);
@@ -424,11 +426,9 @@ impl MainView {
             }
         });
         let quit = cx.on_app_quit(move |view, cx| {
-            let session = primary.then(|| view.session(cx)).flatten().map(|session| {
-                let api = application(cx);
-                let revision = api.snapshots().revision();
-                (session, api, revision)
-            });
+            let session = primary
+                .then(|| view.save_session_on_quit(ui_settings::restarting_version(cx), cx))
+                .flatten();
             view.stop_card_previews(None, cx);
             SuspendedPlayback::release(cx);
             view.close_gallery(None, cx);
@@ -443,8 +443,8 @@ impl MainView {
             let backend = playback_backend(cx);
             cx.background_executor().spawn(async move {
                 history_flush.await;
-                if let Some((session, api, revision)) = session {
-                    session.save(api, revision);
+                if let Some(session) = session {
+                    session.await;
                 }
                 if let Some(flush) = flush_downloads {
                     flush();
@@ -509,6 +509,7 @@ impl MainView {
             pgc_library: pgc_browse::PgcLibrary::default(),
             browse_resize: content::BrowseResize::default(),
             messages,
+            settings_playback: None,
             settings_panel: navigation::SettingsPanel::Deferred {
                 error: settings_error,
                 sample: None,
@@ -530,6 +531,7 @@ impl MainView {
             _follow_snapshot_changes: cx
                 .observe_global::<FollowSnapshotChanged>(Self::follow_snapshot_changed),
             _incognito: cx.observe_global::<Incognito>(|view, cx| {
+                view.settings_playback = None;
                 ui_core::feed::VideoIntent::clear(cx);
                 view.stop_card_previews(None, cx);
                 view.home_privacy_changed(cx);
@@ -825,6 +827,11 @@ impl MainView {
         } else {
             departure
         };
+        let playback = if matches!(page, Page::Settings(_)) && self.history.current().is_playback() {
+            self.playback_for_update(cx)
+        } else {
+            None
+        };
         self.push_route(departure, window, cx, |view, window, cx| {
             let route = match cached {
                 Some(state) => Route::List(page, state),
@@ -839,6 +846,9 @@ impl MainView {
             };
             (route, subpage)
         });
+        if playback.is_some() && self.background_playback().is_none() {
+            self.settings_playback = playback;
+        }
     }
 
     fn list_route(
@@ -1611,6 +1621,9 @@ impl MainView {
         self.close_search(window, cx);
         self.set_theater_view(None, window, cx);
         self.playback.cancel_settling();
+        if departure != Departure::SameView {
+            self.settings_playback = None;
+        }
         self.remember_current_subpage(cx);
         if let Some(view) = self.settings_panel.view() {
             view.update(cx, |settings, _| settings.deactivate());

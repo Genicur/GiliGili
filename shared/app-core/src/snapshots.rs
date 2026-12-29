@@ -421,6 +421,16 @@ pub fn session<T>(uid: Option<NonZeroU64>) -> Snapshot<T> {
     Snapshot::new(reader_scope(uid), "last-session", 1, SnapshotPolicy::new(WEEK, WEEK))
 }
 
+pub fn update_playback<T>(uid: Option<NonZeroU64>) -> Snapshot<T> {
+    let lifetime = Duration::from_mins(10);
+    Snapshot::new(
+        reader_scope(uid),
+        "update-playback",
+        1,
+        SnapshotPolicy::new(lifetime, lifetime),
+    )
+}
+
 pub const fn favorite_page(uid: NonZeroU64, id: NonZeroU64) -> Snapshot<crate::favorites::FavoritePage> {
     Snapshot {
         scope: SnapshotScope::Account(uid),

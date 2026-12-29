@@ -11,7 +11,7 @@ mod snapshots;
 mod session;
 mod search;
 pub(crate) use search::SearchBar;
-pub(crate) use session::Session;
+pub(crate) use session::{SavedRoute, Session};
 mod subpages;
 pub(crate) mod swipe;
 mod reselect;

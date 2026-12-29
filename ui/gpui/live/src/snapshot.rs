@@ -8,14 +8,24 @@ use super::{LiveView, anchor::Profile};
 #[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub enum LiveVisit {
     Open(NonZeroU64),
-    Restore { room: NonZeroU64, theater: bool },
+    Restore {
+        room: NonZeroU64,
+        theater: bool,
+    },
+    Resume {
+        room: NonZeroU64,
+        theater: bool,
+        paused: bool,
+        muted: bool,
+        audio_only: bool,
+    },
 }
 
 impl LiveVisit {
     pub(super) fn presentation(self, layout: PlaybackLayout) -> (NonZeroU64, bool) {
         match self {
             Self::Open(room) => (room, layout == PlaybackLayout::Theater),
-            Self::Restore { room, theater } => (room, theater),
+            Self::Restore { room, theater } | Self::Resume { room, theater, .. } => (room, theater),
         }
     }
 }
@@ -76,6 +86,25 @@ impl LiveView {
 
     pub fn visit(&self) -> LiveVisit {
         LiveVisit::Restore { room: self.room, theater: self.theater }
+    }
+
+    pub fn save_for_update(&self, cx: &gpui_kit::App) -> Option<LiveVisit> {
+        let current = super::LiveAccounts::current(cx);
+        if self.accounts.playback != current.playback || self.accounts.history != current.history {
+            return None;
+        }
+        let paused = match &self.state {
+            super::State::Active(active) => active.paused,
+            super::State::Loading { paused, .. } => *paused,
+            _ => return None,
+        };
+        Some(LiveVisit::Resume {
+            room: self.room,
+            theater: self.theater,
+            paused,
+            muted: self.volume.muted(),
+            audio_only: self.audio_only,
+        })
     }
 
     pub fn snapshot(&self) -> Option<LiveSnapshot> {

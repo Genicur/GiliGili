@@ -71,7 +71,7 @@ use feed::FeedSettings;
 use messages::MessageSettings;
 use watching::{PlaybackPanel, WatchRows};
 
-pub use updates::{check_on_startup, init as init_updates};
+pub use updates::{check_on_startup, init as init_updates, restarting_version};
 #[cfg(target_os = "macos")]
 pub use updates::check as check_for_updates;
 pub use view::{SettingsEvent, SettingsPersistence, SettingsView, SettingsVisit};
