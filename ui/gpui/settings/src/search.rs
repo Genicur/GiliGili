@@ -151,13 +151,13 @@ impl SettingsView {
         if modules {
             let options = saved.modules.iter().map(|&(module, enabled)| {
                 let name = label(module);
-                toggle_segment(name, name, format!("显示{name}"), enabled, palette, cx)
-                    .flex_1()
-                    .px(ui::rem(2.))
-                    .disabled(busy)
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.set_search_option(Some(module), !enabled, cx)
-                    }))
+                toggle_segment(name, name, format!("显示{name}"), enabled, palette, cx).configure(
+                    |button| {
+                        button.flex_1().px(ui::rem(2.)).disabled(busy).on_click(cx.listener(
+                            move |view, _, _, cx| view.set_search_option(Some(module), !enabled, cx),
+                        ))
+                    },
+                )
             });
             push(
                 MODULES,

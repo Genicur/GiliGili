@@ -11,7 +11,7 @@ use gpui_kit::{
     base::input::{InputEvent, InputState},
     component::{
         ActiveTheme, Disableable, Sizable,
-        button::{Button, ButtonVariants},
+        button::ButtonVariants,
         input::{Input, InputGroup, InputGroupAddon, InputGroupAddonAlignment, InputGroupButton},
     },
     div,
@@ -20,7 +20,7 @@ use gpui_kit::{
 
 use super::{
     SettingsView,
-    controls::{divided_rows, multi_select, toggle_segment},
+    controls::{ToggleSegment, divided_rows, multi_select, toggle_segment},
 };
 
 use ui_core::snapshot::Load;
@@ -517,7 +517,12 @@ impl gpui_kit::Render for MessageSettings {
     }
 }
 
-fn badge_segment(source: BadgeSource, checked: bool, palette: Palette, cx: &gpui_kit::App) -> Button {
+fn badge_segment(
+    source: BadgeSource,
+    checked: bool,
+    palette: Palette,
+    cx: &gpui_kit::App,
+) -> ToggleSegment {
     let label = source.label();
     toggle_segment(label, source.short_label(), label, checked, palette, cx)
 }
@@ -526,12 +531,14 @@ impl SettingsView {
     pub(super) fn badge_choices(&self, palette: Palette, cx: &Context<Self>) -> Div {
         let buttons = BadgeSource::ALL.map(|source| {
             let button = badge_segment(source, source.enabled(self.settings.messages), palette, cx);
-            button.on_click(cx.listener(move |view, _, window, cx| {
-                view.edit_settings(window, cx, |settings| {
-                    let flag = source.flag(&mut settings.messages);
-                    *flag = !*flag;
-                });
-            }))
+            button.configure(|button| {
+                button.on_click(cx.listener(move |view, _, window, cx| {
+                    view.edit_settings(window, cx, |settings| {
+                        let flag = source.flag(&mut settings.messages);
+                        *flag = !*flag;
+                    });
+                }))
+            })
         });
         multi_select(buttons, cx)
     }
@@ -552,7 +559,7 @@ mod tests {
                 let palette = Palette::for_theme(&Default::default(), window);
                 let buttons = BadgeSource::ALL.map(|source| {
                     badge_segment(source, self.0 || source != BadgeSource::Private, palette, cx)
-                        .debug_selector(move || source.label().into())
+                        .configure(|button| button.debug_selector(move || source.label().into()))
                 });
                 SettingRow::new(UNREAD_BADGES, multi_select(buttons, cx))
                     .render(cx)

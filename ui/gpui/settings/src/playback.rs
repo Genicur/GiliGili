@@ -86,9 +86,11 @@ fn mini_player_controls<V: 'static>(
     toggle: fn(&mut V, MediaFlag, &mut Window, &mut Context<V>),
 ) -> Div {
     let segment = |id: &'static str, label: &'static str, selected, field: MediaFlag| {
-        toggle_segment(id, label, label, selected, palette, cx)
-            .debug_selector(move || label.to_owned())
-            .on_click(cx.listener(move |view, _, window, cx| toggle(view, field, window, cx)))
+        toggle_segment(id, label, label, selected, palette, cx).configure(|button| {
+            button
+                .debug_selector(move || label.to_owned())
+                .on_click(cx.listener(move |view, _, window, cx| toggle(view, field, window, cx)))
+        })
     };
     let options = [
         segment("home-mini-player", HOME_MINI, media.home_mini_player, |m| {
@@ -575,14 +577,14 @@ impl SettingsView {
             ),
         ];
         let buttons = buttons.map(|(id, label, name, selected, field)| {
-            toggle_segment(id, label, name, selected, palette, cx)
-                .flex_1()
-                .on_click(cx.listener(move |view, _, _, cx| {
+            toggle_segment(id, label, name, selected, palette, cx).configure(|button| {
+                button.flex_1().on_click(cx.listener(move |view, _, _, cx| {
                     view.edit_player_options(cx, |options| {
                         let enabled = field(options);
                         *enabled = !*enabled;
                     });
                 }))
+            })
         });
         [
             (

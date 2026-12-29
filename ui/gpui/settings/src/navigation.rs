@@ -83,30 +83,32 @@ impl<T: Copy + Eq + 'static> NavigationGroup<T> {
                 palette,
                 cx,
             )
-            .px(ui::rem(2.))
-            .tooltip(if !movable {
-                "点击切换显示，位置固定在设置上方"
-            } else if enabled {
-                "点击切换显示，拖拽或按 Shift + 方向键排序"
-            } else {
-                "至少保留一个首页标签"
-            })
-            .disabled(!enabled)
-            .on_click(cx.listener(move |view, _, window, cx| {
-                if !cx.has_active_drag() {
-                    edit(view, NavigationEdit::Toggle(item), window, cx);
-                }
-            }));
+            .configure(|button| {
+                button
+                    .px(ui::rem(2.))
+                    .tooltip(if !movable {
+                        "点击切换显示，位置固定在设置上方"
+                    } else if enabled {
+                        "点击切换显示，拖拽或按 Shift + 方向键排序"
+                    } else {
+                        "至少保留一个首页标签"
+                    })
+                    .disabled(!enabled)
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        if !cx.has_active_drag() {
+                            edit(view, NavigationEdit::Toggle(item), window, cx);
+                        }
+                    }))
+            });
             let segment = div()
                 .id(label)
                 .debug_selector(|| label.to_owned())
                 .flex()
                 .flex_1()
                 .h_full()
-                .min_w_0()
-                .child(button);
+                .min_w_0();
             if !movable {
-                return segment;
+                return button.wrap(segment);
             }
             let previous = index
                 .checked_sub(1)
@@ -116,7 +118,7 @@ impl<T: Copy + Eq + 'static> NavigationGroup<T> {
                 .get(index + 1)
                 .map(|entry| entry.item)
                 .filter(|other| can_move(item, *other));
-            segment
+            let segment = segment
                 .on_drag(SegmentDrag { owner, source: item, index }, move |_, _, _, cx| {
                     cx.new(|_| SegmentPreview { label, visible, palette })
                 })
@@ -149,7 +151,8 @@ impl<T: Copy + Eq + 'static> NavigationGroup<T> {
                     if let Some(target) = target {
                         edit(view, NavigationEdit::Move(item, target), window, cx);
                     }
-                }))
+                }));
+            button.wrap(segment)
         });
         let longest = entries
             .iter()

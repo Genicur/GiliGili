@@ -1,3 +1,18 @@
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SegmentEdges {
+    pub round_left: bool,
+    pub round_right: bool,
+}
+
+impl SegmentEdges {
+    pub fn for_selection(previous: bool, selected: bool, next: bool) -> Self {
+        Self {
+            round_left: !selected || !previous,
+            round_right: !selected || !next,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SettingsSection {
     Appearance,

@@ -325,7 +325,7 @@ impl Page {
     }
 }
 
-pub use ui_model::settings::{SettingsCategory, SettingsSection};
+pub use ui_model::settings::{SegmentEdges, SettingsCategory, SettingsSection};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct VisitKey {

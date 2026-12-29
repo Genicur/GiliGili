@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use gpui_kit::{
     App, Context, Div, Entity, Focusable, FontWeight, IntoElement, PathPromptOptions, SharedString,
-    Subscription, Window,
+    Stateful, Subscription, Window,
     assets::IconName,
     base::{
         input::{InputEvent, InputState},
@@ -246,6 +246,24 @@ pub(super) fn toggle_group() -> Div {
 
 pub(super) use crate::ui::settings::{removable_chip, toggle_chip};
 
+pub(super) struct ToggleSegment {
+    selected: bool,
+    button: Button,
+    wrapper: Option<Stateful<Div>>,
+}
+
+impl ToggleSegment {
+    pub(super) fn configure(mut self, configure: impl FnOnce(Button) -> Button) -> Self {
+        self.button = configure(self.button);
+        self
+    }
+
+    pub(super) fn wrap(mut self, wrapper: Stateful<Div>) -> Self {
+        self.wrapper = Some(wrapper);
+        self
+    }
+}
+
 pub(super) fn toggle_segment(
     id: impl Into<gpui_kit::ElementId>,
     label: &'static str,
@@ -253,14 +271,14 @@ pub(super) fn toggle_segment(
     selected: bool,
     palette: Palette,
     cx: &App,
-) -> Button {
+) -> ToggleSegment {
     let colors = ui::settings::SegmentColors::from_palette(palette);
     let style = ButtonCustomVariant::new(cx)
         .foreground(if selected { colors.ink } else { colors.muted })
         .hover_foreground(colors.ink)
         .hover(colors.hover(selected))
         .active(colors.pressed());
-    Styled::rounded(Button::new(id), ui::settings::SEGMENT_RADIUS)
+    let button = Styled::rounded(Button::new(id), ui::settings::SEGMENT_RADIUS)
         .small()
         .custom(style)
         .toggled(selected)
@@ -277,10 +295,11 @@ pub(super) fn toggle_segment(
                 .text_size(ui::rem(12.))
                 .when(selected, |label| label.font_weight(FontWeight::MEDIUM))
                 .child(label),
-        )
+        );
+    ToggleSegment { selected, button, wrapper: None }
 }
 
-pub(super) fn multi_select(buttons: impl IntoIterator<Item = impl IntoElement>, cx: &App) -> Div {
+pub(super) fn multi_select(buttons: impl IntoIterator<Item = ToggleSegment>, cx: &App) -> Div {
     let mut group = div()
         .flex()
         .items_center()
@@ -291,7 +310,9 @@ pub(super) fn multi_select(buttons: impl IntoIterator<Item = impl IntoElement>, 
         .border_color(cx.theme().input)
         .rounded(CONTROL_RADIUS)
         .bg(ui::settings::input_surface(cx));
-    for (index, button) in buttons.into_iter().enumerate() {
+    let mut buttons = buttons.into_iter().enumerate().peekable();
+    let mut previous = false;
+    while let Some((index, segment)) = buttons.next() {
         if index > 0 {
             group = group.child(
                 div()
@@ -302,7 +323,17 @@ pub(super) fn multi_select(buttons: impl IntoIterator<Item = impl IntoElement>, 
                     .bg(cx.theme().foreground.alpha(0.16)),
             );
         }
-        group = group.child(button);
+        let next = buttons.peek().is_some_and(|(_, next)| next.selected);
+        let edges = ui_core::navigation::SegmentEdges::for_selection(previous, segment.selected, next);
+        let button = segment
+            .button
+            .when(!edges.round_left, |button| button.rounded_l(px(0.)))
+            .when(!edges.round_right, |button| button.rounded_r(px(0.)));
+        group = match segment.wrapper {
+            Some(wrapper) => group.child(wrapper.child(button)),
+            None => group.child(button),
+        };
+        previous = segment.selected;
     }
     group
 }

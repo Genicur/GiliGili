@@ -447,14 +447,16 @@ impl SettingsView {
                     palette,
                     cx,
                 )
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    view.edit_settings(window, cx, |settings| {
-                        let blocked = &mut settings.danmaku.blocked;
-                        if !blocked.remove(&kind) {
-                            blocked.insert(kind);
-                        }
-                    });
-                }))
+                .configure(|button| {
+                    button.on_click(cx.listener(move |view, _, window, cx| {
+                        view.edit_settings(window, cx, |settings| {
+                            let blocked = &mut settings.danmaku.blocked;
+                            if !blocked.remove(&kind) {
+                                blocked.insert(kind);
+                            }
+                        });
+                    }))
+                })
             }),
             cx,
         )

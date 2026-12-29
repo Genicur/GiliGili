@@ -198,15 +198,17 @@ impl SettingsView {
     pub(super) fn comment_choices(&self, palette: Palette, cx: &Context<Self>) -> [Div; 2] {
         let prefs = &self.settings.comments;
         let segment = |title: &'static str, label, enabled, field: fn(&mut Settings) -> &mut bool| {
-            toggle_segment(title, label, title, enabled, palette, cx)
-                .flex_1()
-                .px(ui::rem(2.))
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    view.edit_settings(window, cx, |s| {
-                        let value = field(s);
-                        *value = !*value;
-                    });
-                }))
+            toggle_segment(title, label, title, enabled, palette, cx).configure(|button| {
+                button
+                    .flex_1()
+                    .px(ui::rem(2.))
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        view.edit_settings(window, cx, |s| {
+                            let value = field(s);
+                            *value = !*value;
+                        });
+                    }))
+            })
         };
         let sections = [
             segment("显示视频评论区", "视频", prefs.show_video, |s| {

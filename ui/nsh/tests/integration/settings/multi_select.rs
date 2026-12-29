@@ -11,7 +11,10 @@ fn group(ui: &Headless, ids: &[&str], columns: usize) -> Result<(), String> {
     let mut top = None;
     for row in ids.chunks(columns) {
         let mut right: Option<f32> = None;
-        for &id in row {
+        let checked = |id: &str| -> Result<bool, String> {
+            Ok(ui.screen().accessibility_state(id)?.checked.ok_or(id)? == Checked::True)
+        };
+        for (index, &id) in row.iter().enumerate() {
             let layout = ui.screen().layout(id)?.ok_or(id)?;
             let bounds = layout.bounds;
             assert!(
@@ -29,7 +32,24 @@ fn group(ui: &Headless, ids: &[&str], columns: usize) -> Result<(), String> {
             if columns < ids.len() {
                 assert!(bounds.size.height.0 >= 44., "{id}: {layout:?}");
             }
-            assert!(ui.screen().accessibility_state(id)?.checked.is_some());
+            if checked(id)? {
+                let radius = px(ui_nsh_widgets::tokens::radius::SEGMENT);
+                let left = if index > 0 && checked(row[index - 1])? {
+                    px(0.)
+                } else {
+                    radius
+                };
+                let right = if index + 1 < row.len() && checked(row[index + 1])? {
+                    px(0.)
+                } else {
+                    radius
+                };
+                assert_eq!(
+                    ui.screen().view_style(id)?.ok_or(id)?.corner_radii,
+                    [left, right, right, left],
+                    "{id}"
+                );
+            }
         }
     }
     Ok(())
@@ -80,7 +100,6 @@ fn phone_and_tablet_groups_reflow_without_changing_independent_choices() -> Resu
         .view_style(ids[4])?
         .ok_or("missing advanced option style")?;
     assert_eq!(checked.background_color, Some(fill));
-    assert_eq!(checked.corner_radii, selected_style.corner_radii);
     let center = |id: &str| -> Result<_, String> {
         Ok(ui.screen().layout(id)?.ok_or(id)?.bounds.center().x.0)
     };
@@ -136,6 +155,15 @@ fn phone_and_tablet_groups_reflow_without_changing_independent_choices() -> Resu
     ui.wait_for(sections[0])?;
     group(&ui, &sections, 2)?;
     group(&ui, &info, 4)?;
+    for state in [Checked::False, Checked::True] {
+        ui.press(info[1])?;
+        ui.wait_until("toggle VIP badge", Duration::from_secs(4), |screen| {
+            screen
+                .accessibility_state(info[1])
+                .is_ok_and(|s| s.checked == Some(state))
+        })?;
+        group(&ui, &info, 4)?;
+    }
     let before = Preferences::load().map_err(|_| "load comments")?.comments;
     ui.press(sections[0])?;
     ui.wait_until("comment visibility saved", Duration::from_secs(4), |_| {

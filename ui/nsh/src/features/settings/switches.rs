@@ -1,5 +1,6 @@
 use super::*;
 use crate::kit::controls::{CheckStyle, control_row};
+use ui_model::settings::SegmentEdges;
 
 impl Setting {
     pub(super) fn danmaku_visibility(self) -> Option<&'static str> {
@@ -85,23 +86,23 @@ impl Editor {
                 items.iter().copied().map(Setting::short_label),
                 width * 0.62,
             );
+        let selected = move |item: Setting| {
+            let checked = self.checked(item);
+            if item.danmaku_visibility().is_some() {
+                !checked
+            } else {
+                checked
+            }
+        };
         let button = |item: Setting| {
             let focus = move || self.focused(FocusArea::Item(item));
-            let visibility = item.danmaku_visibility();
-            let checked = move || {
-                if visibility.is_some() {
-                    !self.checked(item)
-                } else {
-                    self.checked(item)
-                }
-            };
             let target = self.setting_target(item);
             style
                 .render(
                     ctx,
                     item.short_label(),
                     focus,
-                    checked,
+                    move || selected(item),
                     move || !unavailable && !self.busy.get(),
                     move || {
                         self.shell.note_touch_input();
@@ -109,7 +110,7 @@ impl Editor {
                         self.activate(item);
                     },
                 )
-                .label(visibility.unwrap_or_else(|| item.title()))
+                .label(item.danmaku_visibility().unwrap_or_else(|| item.title()))
                 .test_id(item.id())
                 .element_ref(&target)
                 .border_color(move || {
@@ -136,7 +137,7 @@ impl Editor {
                 && items
                     .iter()
                     .any(|item| !style.fits(ctx.get(), std::iter::once(item.short_label()), slot));
-            joined_switches(items, stacked, wrap, button)
+            joined_switches(items, stacked, wrap, selected, button)
         };
         control_row(ctx, None, title, help, row, || false, stacked)
             .px(move || px(settings::row_padding(ctx.get())))
@@ -168,6 +169,7 @@ fn joined_switches(
     items: &[Setting],
     stacked: bool,
     wrap: bool,
+    selected: impl Fn(Setting) -> bool + Copy + 'static,
     button: impl Fn(Setting) -> View,
 ) -> View {
     let columns = if wrap {
@@ -194,7 +196,19 @@ fn joined_switches(
             group = group.child(view().w_full().h(tokens::hairline_width).bg(tokens::BORDER));
         }
         let buttons = row.iter().enumerate().map(|(i, &item)| {
+            let previous = i.checked_sub(1).map(|j| row[j]);
+            let next = row.get(i + 1).copied();
+            let edges = computed(move || {
+                SegmentEdges::for_selection(
+                    previous.is_some_and(selected),
+                    selected(item),
+                    next.is_some_and(selected),
+                )
+            });
+            let radius = |round| px(if round { tokens::radius::SEGMENT } else { 0. });
             button(item)
+                .rounded_l(move || radius(edges.get().round_left))
+                .rounded_r(move || radius(edges.get().round_right))
                 .relative()
                 .when(stacked, |v| v.flex_1())
                 .h(px(height))
