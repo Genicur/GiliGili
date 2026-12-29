@@ -230,8 +230,6 @@ jobs:
       tvos: ${{ steps.check.outputs.tvos }}
     steps:
       - id: check
-        env:
-          RESERVE_FOR_MACOS: ${{ inputs.runner == 'auto' && needs.plan.outputs.macos == 'true' }}
         run: |
           if [[ $(df -Pk "$RUNNER_TEMP" | awk 'END {print $4}') -lt $((24 * 1024 * 1024)) ]]; then
             echo "::notice::Low Mac disk space. Using GitHub-hosted runners."
@@ -243,10 +241,6 @@ jobs:
             echo 'arm64=true' >> "$GITHUB_OUTPUT"
             if command -v nasm >/dev/null && arch -x86_64 /usr/bin/python3 --version; then
               echo 'x64=true' >> "$GITHUB_OUTPUT"
-            fi
-            if [[ "$RESERVE_FOR_MACOS" == true ]]; then
-              echo "::notice::Reserving the local Mac for desktop builds. Using hosted runners for iOS and tvOS."
-              exit 0
             fi
           fi
           if xcrun --sdk iphoneos --show-sdk-path >/dev/null; then
