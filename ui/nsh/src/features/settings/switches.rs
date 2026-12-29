@@ -58,7 +58,7 @@ impl Editor {
         if matches!(fields.first(), Some(Attachment(_))) {
             let width = self.row_usable_width();
             let names = fields.iter().copied().map(Setting::short_label);
-            if width >= 560. && !CheckStyle::Button.fits(ctx, names, width * 0.62) {
+            if width >= 560. && !CheckStyle::Chip.fits(ctx, names, width * 0.62) {
                 return None;
             }
         }
@@ -75,7 +75,7 @@ impl Editor {
         let (unavailable, help) = self.setting_help(items[0], input);
         let width = self.row_usable_width();
         let style = if matches!(items[0], Setting::Attachment(_)) {
-            CheckStyle::Button
+            CheckStyle::Chip
         } else {
             CheckStyle::Segment
         };
@@ -120,7 +120,7 @@ impl Editor {
                     }
                 })
         };
-        let row = if style == CheckStyle::Button {
+        let row = if style == CheckStyle::Chip {
             view()
                 .flex_row()
                 .items_center()

@@ -81,19 +81,21 @@ pub fn toggle_chip(
     palette: Palette,
 ) -> Button {
     let label = label.into();
+    let colors = SegmentColors::from_palette(palette);
     super::secondary_button(id)
-        .when(selected, |button| button.px_2().child(Icon::new(IconName::Check).size_3()))
-        .when(!selected, |button| button.px_4())
+        .px_4()
         .when(!label.is_empty(), |button| button.label(label))
         .flex_none()
         .accessibility_label(accessible_label)
         .toggled(selected)
         .selected(selected)
+        .text_color(colors.muted)
         .when(selected, |button| {
             button
-                .bg(palette.soft_fill(0.14))
-                .active(|style| style.bg(palette.soft_fill(0.24)))
-                .text_color(rgb(palette.panel_selection()))
+                .bg(colors.selected())
+                .active(|style| style.bg(colors.pressed()))
+                .text_color(colors.ink)
+                .font_weight(FontWeight::MEDIUM)
                 .border_color(transparent_black())
         })
 }

@@ -71,6 +71,7 @@ const CHECK_GAP: f32 = 3.;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum CheckStyle {
     Button,
+    Chip,
     Segment,
 }
 
@@ -78,6 +79,7 @@ impl CheckStyle {
     fn padding(self) -> f32 {
         match self {
             Self::Button => CHECK_PADDING,
+            Self::Chip => tokens::space::MD,
             Self::Segment => tokens::space::LG,
         }
     }
@@ -92,6 +94,7 @@ impl CheckStyle {
         let font = format!("500 {size}px sans-serif");
         let (mark, gap) = match self {
             Self::Button => (CHECK_ICON + CHECK_GAP, tokens::space::XS),
+            Self::Chip => (0., tokens::space::XS),
             Self::Segment => (0., 0.),
         };
         let inset = mark + 2. * (self.padding() + focus_border_width(ctx));
@@ -142,14 +145,14 @@ fn check_button_inner(
     press: Listener<PressEvent>,
     style: CheckStyle,
 ) -> View {
-    let joined = style == CheckStyle::Segment;
+    let marked = style == CheckStyle::Button;
     let ink = state.bind(move |s| {
         if !s.active() {
             tokens::MUTED.rgba()
-        } else if joined {
-            tokens::INK.rgba()
-        } else {
+        } else if marked {
             tokens::ACCENT.rgba()
+        } else {
+            tokens::INK.rgba()
         }
     });
     let base = state
@@ -168,10 +171,10 @@ fn check_button_inner(
                 .number_of_lines(1)
                 .text_color(ink),
         )
-        .when(!joined, |v| {
+        .when(marked, |v| {
             v.gap(px(CHECK_GAP)).child(state.check_mark(|_| CHECK_ICON))
         });
-    let radius = if joined {
+    let radius = if style == CheckStyle::Segment {
         tokens::radius::SEGMENT
     } else {
         tokens::radius::SM
@@ -188,7 +191,7 @@ fn check_button_inner(
             }
         }))
         .bg(state.bind(move |s| {
-            if joined {
+            if !marked {
                 tokens::segment_fill(s.active(), false)
             } else if s.active() {
                 tokens::active_fill_rgba()
@@ -198,7 +201,7 @@ fn check_button_inner(
                 tokens::transparent()
             }
         }))
-        .when(joined, |v| {
+        .when(!marked, |v| {
             v.hover(|v| v.bg(state.bind(|s| tokens::segment_fill(s.active(), true))))
         })
 }

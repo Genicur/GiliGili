@@ -1,7 +1,7 @@
 use super::*;
 use crate::features::account::Entry as AccountEntry;
 use crate::kit::{
-    controls::{RowNote, control_row, switch_indicator, switch_state},
+    controls::{CheckStyle, RowNote, control_row, switch_indicator, switch_state},
     sheet::{confirmation_dialog, confirmation_key},
 };
 use crate::picker::{Choice, Picker};
@@ -1406,12 +1406,21 @@ impl Editor {
             .gap(px(6.))
             .when(stacked_badges, |v| v.w_full())
             .children(BadgeSource::ALL.map(|source| {
-                let checked = move || self.shell.preferences.with(|p| source.enabled(p.badges));
-                view()
-                    .test_id(Setting::Badge(source).id())
-                    .role(AccessibilityRole::Switch)
+                let item = Setting::Badge(source);
+                CheckStyle::Chip
+                    .render(
+                        ctx,
+                        source.short_label(),
+                        || false,
+                        move || self.checked(item),
+                        move || !self.busy.get(),
+                        move || {
+                            self.shell.note_touch_input();
+                            self.activate(item);
+                        },
+                    )
+                    .test_id(item.id())
                     .label(source.label())
-                    .accessibility_state(move || switch_state(checked(), false, !self.busy.get()))
                     .h(px(28.))
                     .hit_slop(EdgeInsets {
                         top: px(8.),
@@ -1419,53 +1428,6 @@ impl Editor {
                         left: px(2.),
                         right: px(2.),
                     })
-                    .px(px(10.))
-                    .rounded(px(tokens::radius::SM))
-                    .border_1()
-                    .border_color(move || {
-                        if checked() {
-                            tokens::transparent()
-                        } else {
-                            tokens::hairline_strong()
-                        }
-                    })
-                    .bg(move || {
-                        if checked() {
-                            tokens::SELECTION.rgba()
-                        } else {
-                            tokens::transparent()
-                        }
-                    })
-                    .hover(|v| v.bg(tokens::HOVER))
-                    .active(|v| v.opacity(0.8))
-                    .flex_row()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(4.))
-                    .disabled(move || self.busy.get())
-                    .on_press(move || {
-                        self.shell.note_touch_input();
-                        let mut prefs = self.shell.preferences.get_untracked();
-                        let flag = source.flag(&mut prefs.badges);
-                        *flag = !*flag;
-                        self.persist(prefs);
-                    })
-                    .child(
-                        text(source.short_label())
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(move || {
-                                if checked() {
-                                    tokens::ACCENT.rgba()
-                                } else {
-                                    tokens::MUTED.rgba()
-                                }
-                            })
-                            .number_of_lines(1),
-                    )
-                    .child(when(checked, move || {
-                        icon(DONE, 12., || tokens::ACCENT.rgba())
-                    }))
             }));
 
         let badges_row = settings::row(
