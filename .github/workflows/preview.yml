@@ -182,9 +182,32 @@ jobs:
             echo "platforms=$platforms_csv"
           } >> "$GITHUB_OUTPUT"
 
-  build:
+  pin:
     needs: plan
     if: needs.plan.outputs.version != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Pin the preview tag to the validated commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        shell: bash
+        run: |
+          api="repos/$GITHUB_REPOSITORY/git"
+          ref="refs/tags/$TAG"
+          sha=$(gh api "$api/matching-refs/tags/$TAG" | jq -r --arg ref "$ref" '.[] | select(.ref == $ref) | .object.sha')
+          if [[ -z "$sha" ]]; then
+            sha=$(gh api --method POST "$api/refs" -f ref="$ref" -f sha="$GITHUB_SHA" --jq .object.sha)
+          fi
+          if [[ "$sha" != "$GITHUB_SHA" ]]; then
+            echo "::error::$TAG points to $sha, expected $GITHUB_SHA"
+            exit 1
+          fi
+
+  build:
+    needs: [plan, pin]
     permissions:
       contents: read
       id-token: write
