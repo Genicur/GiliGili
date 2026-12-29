@@ -1325,27 +1325,25 @@ final class GiliGiliVideoSurface: UIView {
                 return (false, "保存截图失败")
             }
         }
-        PHPhotoLibrary.requestAuthorization(for: .addOnly) { [weak self] status in
+        let finish: @Sendable (Bool) -> Void = { [weak self] savedToAlbum in
+            Task { @MainActor [weak self] in
+                guard self?.isDisposed == false else { return }
+                let result = savedToAlbum
+                    ? (true, "截图已保存到相册")
+                    : await Task.detached(priority: .utility, operation: saveFallback).value
+                guard let self, !self.isDisposed else { return }
+                self.emitEvent("screenshot", ["id": sessionId, "ok": result.0, "message": result.1])
+            }
+        }
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
             if status == .authorized || status == .limited {
                 PHPhotoLibrary.shared().performChanges({
                     PHAssetChangeRequest.creationRequestForAsset(from: image)
                 }) { success, _ in
-                    Task { @MainActor [weak self] in
-                        guard let self, !self.isDisposed else { return }
-                        if success {
-                            self.emitEvent("screenshot", ["id": sessionId, "ok": true, "message": "截图已保存到相册"])
-                        } else {
-                            let (ok, message) = saveFallback()
-                            self.emitEvent("screenshot", ["id": sessionId, "ok": ok, "message": message])
-                        }
-                    }
+                    finish(success)
                 }
             } else {
-                let (ok, message) = saveFallback()
-                Task { @MainActor [weak self] in
-                    guard let self, !self.isDisposed else { return }
-                    self.emitEvent("screenshot", ["id": sessionId, "ok": ok, "message": message])
-                }
+                finish(false)
             }
         }
     }
