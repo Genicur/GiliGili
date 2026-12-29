@@ -15,7 +15,7 @@ impl Search {
                 .bg(tokens::BG)
         };
         let embedded = self.embedded;
-        container
+        crate::kit::back::page(container)
             .child(
                 view()
                     .flex_1()

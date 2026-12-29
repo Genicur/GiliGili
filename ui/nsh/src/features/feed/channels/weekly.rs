@@ -1,3 +1,4 @@
+use crate::kit::back::on_back_press;
 use app_core::feed::WeeklyIssue;
 use nsh_core::prelude::*;
 use ui_model::weekly::{issue_label, issue_matches, year_options};

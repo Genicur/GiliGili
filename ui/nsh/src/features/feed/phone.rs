@@ -62,7 +62,7 @@ impl Browser {
                 PhoneContentKind::Feed
             }
         });
-        let workspace = view().flex_1().min_w_0().min_h_0();
+        let workspace = kit::back::route(view()).flex_1().min_w_0().min_h_0();
         let row = view().flex_1().min_h_0().flex_row().child(when(
             move || !b.geometry.get().bottom && !in_subpage.get(),
             move || dynamic(move || b.rail(false, search_open_id)),
@@ -86,7 +86,7 @@ impl Browser {
                             )
                         })
                         .otherwise(move || {
-                            when(embedded_search, move || b.global_search()).otherwise(move || {
+                            b.with_search(embedded_search, move || {
                                 view()
                                     .flex_1()
                                     .min_w_0()
@@ -241,6 +241,33 @@ impl Browser {
                 },
                 move || dynamic(move || b.rail(true, search_open_id)),
             ))
+    }
+
+    fn with_search(
+        self,
+        open: impl Fn() -> bool + Copy + 'static,
+        content: impl FnOnce() -> View,
+    ) -> View {
+        view()
+            .flex_1()
+            .child(
+                content()
+                    .accessibility_elements_hidden(open)
+                    .pointer_events(move || {
+                        if open() {
+                            PointerEvents::None
+                        } else {
+                            PointerEvents::Auto
+                        }
+                    })
+                    .style_when(
+                        move || open() && !kit::back::previewing(),
+                        |s| s.invisible(),
+                    ),
+            )
+            .child(when(open, move || {
+                self.global_search().absolute().inset_0()
+            }))
     }
 
     fn phone_content(self, kind: PhoneContentKind, pager: Stored<Option<Pager>>) -> View {

@@ -185,6 +185,7 @@ pub(super) fn page(
     browser: Option<feed::Browser>,
 ) -> View {
     let grid_link: GridLink = stored(std::rc::Rc::new(grid_link));
+    kit::back::stationary(move || nav.is_open());
     let (link, launch) = match route {
         DetailRoute::Closed => return view(),
         DetailRoute::Restoring { target, previous } => match previous.take() {

@@ -40,10 +40,14 @@ pub(crate) fn skeleton_pulse(ctx: Memo<UiContext>) -> impl FnOnce(View) -> View 
 }
 
 pub(crate) fn panel(ctx: Memo<UiContext>) -> View {
-    sheet(ctx, ctx.get_untracked().into())
+    view().map(dialog(ctx))
 }
 
 pub(crate) fn sheet(ctx: Memo<UiContext>, presentation: SheetPresentation) -> View {
+    super::back::layer(enter_sheet(ctx, presentation), presentation.into())
+}
+
+pub(crate) fn enter_sheet(ctx: Memo<UiContext>, presentation: SheetPresentation) -> View {
     if ctx.get_untracked().is_tv() || untracked(reduce_motion) {
         return view();
     }
@@ -60,7 +64,10 @@ pub(crate) fn dialog(ctx: Memo<UiContext>) -> impl FnOnce(View) -> View {
         if ctx.get_untracked().is_tv() || untracked(reduce_motion) {
             return v;
         }
-        v.bind_motion(&motion().entering(spec(MotionChannel::TranslateY, 6., 0.56, 135.)))
+        super::back::layer(
+            v.bind_motion(&motion().entering(spec(MotionChannel::TranslateY, 6., 0.56, 135.))),
+            super::back::Layer::Dialog,
+        )
     }
 }
 

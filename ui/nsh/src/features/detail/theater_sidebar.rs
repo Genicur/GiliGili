@@ -1858,7 +1858,7 @@ impl Details {
                             }));
                         }
                         let palette = Palette { overlay };
-                        enter_motion()
+                        crate::kit::back::layer(enter_motion(), crate::kit::back::Layer::Drawer)
                             .test_id("player-sidebar")
                             .absolute()
                             .top(move || px(self.theater_layout().y))

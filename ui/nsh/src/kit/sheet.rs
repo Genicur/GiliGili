@@ -170,14 +170,9 @@ pub fn adaptive_sheet_with_height(
         }
         layout
     });
-    sheet(
-        ctx,
-        config,
-        layout,
-        crate::kit::transition::sheet(ctx, layout.get_untracked().presentation),
-        on_dismiss,
-        body,
-    )
+    super::back::sheet(ctx, layout, |panel| {
+        sheet(ctx, config, layout, panel, on_dismiss, body)
+    })
 }
 
 pub fn confirmation_key(key: &str, focus: Signal<bool>, choose: impl Fn(bool)) {

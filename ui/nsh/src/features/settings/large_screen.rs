@@ -158,6 +158,14 @@ impl Editor {
                 .then_some(section)
         });
         view()
+            .map(|v| {
+                kit::back::layer(
+                    v,
+                    kit::back::Layer::PaneWhen(computed(move || {
+                        ctx.get().is_tablet() || matches!(self.category.get(), Category::Detail(_))
+                    })),
+                )
+            })
             .map(crate::kit::transition::changes(
                 ctx,
                 move || self.category.get(),

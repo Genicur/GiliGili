@@ -960,6 +960,7 @@ pub(super) fn page(
         r.load(saved.autoplay);
     });
     on_leave(Rc::new(move || r.leave()));
+    kit::back::stationary(|| true);
     on_back_press(move || {
         r.back();
         true
@@ -3147,7 +3148,8 @@ impl Room {
         if event.phase == TouchPhase::Start {
             self.pinch_by_touch.replace(false);
             if !self.can_stage_touch()
-                || (self.shell.policy_untracked().is_touch()
+                || (point.pointer_type == PointerType::Touch
+                    && self.shell.policy_untracked().touch_gestures_enabled()
                     && in_edge_guard(
                         point.page.x.0,
                         self.shell.ui_ctx.get_untracked().viewport.width.0,

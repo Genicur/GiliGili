@@ -200,7 +200,7 @@ pub(super) fn page(
             }
         }
     });
-    crate::kit::transition::navigate(shell.ui_ctx, returning)
+    kit::back::page(crate::kit::transition::navigate(shell.ui_ctx, returning))
         .test_id("article")
         .absolute()
         .inset_0()

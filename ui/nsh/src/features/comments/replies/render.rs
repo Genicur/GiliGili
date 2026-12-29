@@ -586,6 +586,16 @@ impl Panel {
                 )
                 .child(reader),
         )
+        .map(|v| {
+            crate::kit::back::layer(
+                v,
+                if self.shell.policy_untracked().is_phone() {
+                    crate::kit::back::Layer::Bottom
+                } else {
+                    crate::kit::back::Layer::Drawer
+                },
+            )
+        })
         .into_element()
     }
 

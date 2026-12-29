@@ -481,7 +481,7 @@ fn page_content(page: AccountPage) -> View {
     let ctx = shell.ui_ctx;
     let in_login = move || page.mode.with(AccountMode::is_login);
 
-    crate::kit::transition::page(ctx)
+    kit::back::page(crate::kit::transition::page(ctx))
         .absolute()
         .inset_0()
         .bg(tokens::BG)

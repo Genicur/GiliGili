@@ -1028,21 +1028,21 @@ pub(crate) fn page(shell: Shell) -> View {
             });
         }
     });
+    let can_back = computed(move || {
+        shell.web.visible()
+            || b.detail.is_open()
+            || b.detail.audio_queue_open.get()
+            || b.gallery.visible()
+            || b.sheet.get().is_some()
+            || b.search.get()
+            || b.phone_downloads.get()
+            || b.away.get()
+            || (shell.tv && matches!(b.focus.get(), Focus::Rail(_)))
+            || (shell.family == UiFamily::Phone && b.route.with(chart))
+            || (shell.family == UiFamily::LargeScreen && b.can_travel(false))
+            || !matches!(b.route.get(), Browse::Home(_))
+    });
     if shell.system_menu {
-        let can_back = computed(move || {
-            shell.web.visible()
-                || b.detail.is_open()
-                || b.detail.audio_queue_open.get()
-                || b.gallery.visible()
-                || b.sheet.get().is_some()
-                || b.search.get()
-                || b.phone_downloads.get()
-                || b.away.get()
-                || (shell.tv && matches!(b.focus.get(), Focus::Rail(_)))
-                || (shell.family == UiFamily::Phone && b.route.with(chart))
-                || (shell.family == UiFamily::LargeScreen && b.can_travel(false))
-                || !matches!(b.route.get(), Browse::Home(_))
-        });
         effect(move || host_post("giligili.canBack", Value::Bool(can_back.get())));
     }
     effect(move || {
@@ -1100,6 +1100,12 @@ pub(crate) fn page(shell: Shell) -> View {
         }
         b.key(key);
     });
+    let root = kit::back::root(
+        root,
+        shell.ui_ctx,
+        move || can_back.get(),
+        move || !can_back.get() || shell.web.visible() || b.gallery.visible(),
+    );
     on_back_press(move || b.back());
 
     // B12: Hide Browse container with `.invisible()` (View.INVISIBLE on Android)
@@ -1156,6 +1162,7 @@ pub(crate) fn page(shell: Shell) -> View {
                 .style_when(
                     move || {
                         opaque_covered()
+                            && !kit::back::previewing()
                             && (!matches!(b.sheet.get(), Some(Sheet::Index(_)))
                                 || index_opaque.get())
                     },
@@ -1196,6 +1203,16 @@ pub(crate) fn page(shell: Shell) -> View {
             let close = move || b.sheet.set(None);
             b.sheet.get().map(|sheet| {
                 untracked(|| {
+                    let surface = if matches!(sheet, Sheet::Index(_)) {
+                        kit::back::page(index::surface(index_opaque))
+                    } else if b.page_open()
+                        && !rail_page()
+                        && !matches!(sheet, Sheet::Account | Sheet::AccountFor(_))
+                    {
+                        kit::back::page(kit::transition::page(ctx).bg(tokens::BG))
+                    } else {
+                        view()
+                    };
                     let content = match sheet {
                         Sheet::Find => b.find().into_element(),
                         Sheet::Library(mode) => library::page(b, mode).into_element(),
@@ -1289,19 +1306,7 @@ pub(crate) fn page(shell: Shell) -> View {
                         }
                         Sheet::Account => account::page(shell, Some(b), true, close).into_element(),
                     };
-                    if matches!(sheet, Sheet::Index(_)) {
-                        index::surface(index_opaque)
-                    } else if b.page_open()
-                        && !rail_page()
-                        && !matches!(sheet, Sheet::Account | Sheet::AccountFor(_))
-                    {
-                        crate::kit::transition::page(ctx).bg(tokens::BG)
-                    } else {
-                        view()
-                    }
-                    .absolute()
-                    .inset_0()
-                    .child(content)
+                    surface.absolute().inset_0().child(content)
                 })
             })
         }))

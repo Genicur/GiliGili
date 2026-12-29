@@ -544,14 +544,13 @@ impl Player {
             self.cancel_hold();
             guide.pinch_by_touch.replace(false);
             let duration = self.duration_ms_untracked();
-            if (bar.is_some() && duration == 0)
-                || (bar.is_none()
-                    && self.shell.policy_untracked().is_touch()
-                    && in_edge_guard(
-                        point.page.x.0,
-                        self.shell.ui_ctx.get_untracked().viewport.width.0,
-                    ))
-            {
+            let edge = point.pointer_type == PointerType::Touch
+                && self.shell.policy_untracked().touch_gestures_enabled()
+                && in_edge_guard(
+                    point.page.x.0,
+                    self.shell.ui_ctx.get_untracked().viewport.width.0,
+                );
+            if (bar.is_some() && duration == 0) || (bar.is_none() && edge) {
                 guide.gesture.replace(ActiveGesture::Idle {
                     suppress_click: false,
                 });
@@ -563,6 +562,7 @@ impl Player {
             let width = bar.unwrap_or_else(|| self.width.get_untracked()).max(1.);
             let next = if bar.is_some() {
                 ActiveGesture::Bar {
+                    edge: edge.then_some(point.page.x.0),
                     id: point.id,
                     width,
                     duration,
@@ -599,6 +599,18 @@ impl Player {
         if gesture_id != point.id {
             self.end_sample();
             return;
+        }
+        if let ActiveGesture::Bar {
+            edge: Some(start), ..
+        } = gesture
+        {
+            if (point.page.x.0 - start).abs() >= 8. {
+                self.end_sample();
+                return;
+            }
+            if event.phase != TouchPhase::End {
+                return;
+            }
         }
         let target = gesture.update(point.page.x.0, point.page.y.0, point.location.x.0);
         let moved = !matches!(gesture, ActiveGesture::Pending { .. });
@@ -941,6 +953,7 @@ enum ActiveGesture {
         suppress_click: bool,
     },
     Bar {
+        edge: Option<f32>,
         id: u32,
         width: f32,
         duration: u64,
@@ -1089,6 +1102,7 @@ mod tests {
     #[test]
     fn bar_clamps_to_media_and_short_clip_fits_a_swipe() {
         let mut bar = ActiveGesture::Bar {
+            edge: None,
             id: 1,
             width: 1000.,
             duration: 200_000,

@@ -17,6 +17,7 @@ pub(super) mod sleep_timer;
 mod statistics;
 pub(crate) mod web;
 
+use crate::kit::back::on_back_press;
 use crate::*;
 
 fn video_item(card: &mobile_client::catalog::Card, cover: Option<String>) -> kit::media::Video {

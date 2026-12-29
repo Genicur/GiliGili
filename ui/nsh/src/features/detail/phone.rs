@@ -1735,6 +1735,45 @@ mod tests {
     }
 
     #[test]
+    fn progress_edges_allow_taps_but_never_seek_during_back_swipes() -> Result<(), String> {
+        use nsh_testing::{TouchAction, TouchPointer};
+
+        let (_private, mut ui) = start_portrait_phone()?;
+        emit_video_size(&mut ui, 1920, 1080)?;
+        let track = "id:player-progress";
+        ui.wait_for(track)?;
+        let size = ui.screen().layout(track)?.ok_or("progress")?.bounds.size;
+        let at = |x| point(px(x), size.height * 0.5);
+        let down = |x| TouchAction::Down {
+            target: track.into(),
+            position: Some(at(x)),
+        };
+        let seeks = |ui: &Headless| {
+            ui.screen().commands().iter().filter(|(_, cmd)| {
+                matches!(cmd, nsh_core::Command::Native { name, .. } if name.as_ref() == "seek")
+            }).count()
+        };
+        for x in [4., size.width.0 - 4.] {
+            ui.clear_commands();
+            ui.touch(&[TouchPointer::new(
+                1,
+                vec![
+                    down(x),
+                    TouchAction::Move {
+                        position: at(size.width.0 * 0.5),
+                    },
+                    TouchAction::Move { position: at(x) },
+                    TouchAction::Up,
+                ],
+            )])?;
+            assert_eq!(seeks(&ui), 0);
+            ui.touch(&[TouchPointer::new(1, vec![down(x), TouchAction::Up])])?;
+            assert_eq!(seeks(&ui), 1);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn portrait_menu_preserves_fitting_video_and_releases_space_for_tall_video()
     -> Result<(), String> {
         let (_private, mut ui) = start_portrait_phone()?;

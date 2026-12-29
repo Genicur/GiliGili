@@ -316,15 +316,13 @@ pub(crate) fn choice_panel(
         min_width: 260.,
     }
     .layout(ctx, count);
-    let panel = sheet_surface(
-        crate::kit::transition::panel(ctx),
-        layout,
-        tokens::radius::XL,
-    )
-    .child(header)
-    .child(view().flex_1().min_h_0().child(rows));
+    super::back::sheet(ctx, layout, |surface| {
+        let panel = sheet_surface(surface, layout, tokens::radius::XL)
+            .child(header)
+            .child(view().flex_1().min_h_0().child(rows));
 
-    sheet_backdrop(id, layout, dismiss, panel)
+        sheet_backdrop(id, layout, dismiss, panel)
+    })
 }
 
 #[derive(Clone, Copy)]
