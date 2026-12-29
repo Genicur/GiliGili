@@ -622,7 +622,7 @@ fn tablet_dynamic_detail_uses_balanced_resizable_split_with_comments_header() ->
 
 #[component]
 fn RepostDynamicPhoneFixture() -> impl IntoElement {
-    use app_core::dynamics::{DynamicId, Segment, Stats};
+    use app_core::dynamics::{DynamicId, Segment, Stats, Topic};
     crate::with_shell(|shell| {
         let outer_id = DynamicId(NonZeroU64::new(200).unwrap());
         let orig_id = DynamicId(NonZeroU64::new(201).unwrap());
@@ -633,6 +633,12 @@ fn RepostDynamicPhoneFixture() -> impl IntoElement {
         let grid_link: GridLink = stored(Rc::new(move |place, path| {
             if let catalog::Browse::Creator(q) = place {
                 opened.set(format!("creator:{}", q.at.uid));
+            } else if let catalog::Browse::Social(social::Query {
+                stream: social::Stream::Topic { id, .. },
+                ..
+            }) = place
+            {
+                opened.set(format!("topic:{id}"));
             }
             nav.restore(path);
         }));
@@ -668,7 +674,10 @@ fn RepostDynamicPhoneFixture() -> impl IntoElement {
                     motion: None,
                 })
                 .collect(),
-            topic: None,
+            topic: Some(Topic {
+                id: NonZeroU64::new(56).unwrap(),
+                name: "新春周边".into(),
+            }),
             original: None,
             media: None,
             stats: Stats::default(),
@@ -706,7 +715,10 @@ fn RepostDynamicPhoneFixture() -> impl IntoElement {
             caption: None,
             commercial: false,
             pictures: Vec::new(),
-            topic: None,
+            topic: Some(Topic {
+                id: NonZeroU64::new(55).unwrap(),
+                name: "#鸣潮#".into(),
+            }),
             original: Some(Box::new(original)),
             media: None,
             stats: Stats {
@@ -845,5 +857,9 @@ fn phone_repost_dynamic_detail_matches_desktop_header_quote_links_fold_and_grid(
 
     ui.press("id:article-repost-author-0")?;
     ui.wait_for("text:creator:302")?;
+    ui.press("role:link[#鸣潮#]")?;
+    ui.wait_for("text:topic:55")?;
+    ui.press("role:link[#新春周边#]")?;
+    ui.wait_for("text:topic:56")?;
     Ok(())
 }

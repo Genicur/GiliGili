@@ -3,6 +3,7 @@ use crate::kit::{
     controls::divider,
     focus::{focus_ring_only, shows_focus},
 };
+use crate::policy::Experience;
 use mobile_client::{
     article::Image as Picture,
     social::{PostMedia, PostPreview},
@@ -272,7 +273,7 @@ fn post_view(
     let width = (column_width - if grid { 34. } else { 32. }).max(1.);
     let show_more = desktop || c.card_shows_overflow_button();
     let extras = inline_attachments(id, post, busy, desktop, activate);
-    model(post, desktop, show_more, true, true).render_with_extras(
+    model(post, c.experience, show_more, true).render_with_extras(
         id,
         d::Layout {
             width,
@@ -299,7 +300,7 @@ fn large_post(
     activate: impl Fn(Action) + Copy + 'static,
 ) -> View {
     let scale = TypeScale::for_distance(ctx.get_untracked().distance);
-    model(post, false, true, false, false).render(
+    model(post, Experience::Tv, true, false).render(
         id,
         d::Layout {
             width,
@@ -382,11 +383,12 @@ fn plain_runs(
 
 fn model(
     post: &PostPreview,
-    desktop: bool,
+    experience: Experience,
     show_more: bool,
     show_detail: bool,
-    allow_web: bool,
 ) -> d::Card<Action> {
+    let desktop = experience == Experience::Tablet;
+    let allow_web = experience != Experience::Tv;
     let byline = [
         Some(post.published.as_str()),
         post.action.as_deref(),
@@ -418,7 +420,7 @@ fn model(
     let topic = post
         .topic
         .as_ref()
-        .filter(|t| !t.name.trim().is_empty())
+        .filter(|t| experience != Experience::Phone && !t.name.trim().is_empty())
         .map(|t| (t.name.clone(), Action::Topic(t.clone())));
     let mut card = d::Card {
         byline,
@@ -541,7 +543,7 @@ fn model(
         })
         .collect();
     card.original = post.original.as_ref().map(|p| {
-        let mut original = model(p, desktop, false, false, allow_web);
+        let mut original = model(p, experience, false, false);
         original.open = Some(Action::Open(Target::Reading(p.source)));
         original.more = None;
         original.detail = None;

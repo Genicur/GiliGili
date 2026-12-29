@@ -1520,7 +1520,7 @@ impl Reader {
         let doc = self.document.get();
         let tv = self.shell.tv;
         let is_dynamic = doc.dynamic.is_some();
-        let topic = doc.dynamic.as_ref().and_then(|d| d.topic.clone());
+        let topic = doc.dynamic.as_ref().and_then(|d| d.topic.as_ref());
         let uid = doc.author.as_ref().map(|a| a.id);
         view()
             .w_full()
@@ -1577,27 +1577,19 @@ impl Reader {
                     interactive.then(|| self.author_button()),
                 )
             }))
-            .child(topic.map(|tag| {
-                let topic_id = tag.id;
-                let label = format!("#{}#", tag.name.trim_matches('#'));
-                view().flex_row().child(
-                    view()
-                        .test_id("article-topic-chip")
-                        .flex_row()
-                        .items_center()
-                        .gap(px(3.))
-                        .px(px(8.))
-                        .py(px(3.))
-                        .rounded_full()
-                        .bg(tokens::SELECTION)
-                        .role(AccessibilityRole::Button)
-                        .label(label.clone())
-                        .on_press(move || {
-                            self.follow(Target::Social(social::Link::Topic(topic_id)));
-                        })
-                        .child(text(label).text_size(px(12.)).text_color(tokens::ACCENT)),
-                )
-            }))
+            .child(topic.and_then(|tag| self.topic(tag, None)))
+    }
+
+    fn topic(self, tag: &app_core::dynamics::Topic, repost_id: Option<&str>) -> Option<View> {
+        let id = tag.id;
+        reader::topic(
+            &tag.name,
+            self.shell.policy_untracked().is_phone(),
+            repost_id,
+            move || {
+                self.follow(Target::Social(social::Link::Topic(id)));
+            },
+        )
     }
 
     fn font_size(self) -> f32 {
@@ -1614,7 +1606,6 @@ impl Reader {
             Some(Block::Repost { meta, blocks }) => {
                 let source = meta.source;
                 let author_uid = meta.author.as_ref().map(|a| a.id);
-                let topic_id = meta.topic.as_ref().map(|t| t.id);
                 let header = reader::RepostHeader {
                     author: meta
                         .author
@@ -1622,11 +1613,6 @@ impl Reader {
                         .map(|a| (a.name.clone(), a.avatar.clone())),
                     published: meta.published.clone(),
                     title: meta.title.clone(),
-                    topic: meta
-                        .topic
-                        .as_ref()
-                        .filter(|t| !t.name.trim().is_empty())
-                        .map(|t| t.name.trim_matches('#').to_owned()),
                 };
                 let body_end = blocks
                     .iter()
@@ -1710,8 +1696,9 @@ impl Reader {
                     move || self.font_size(),
                     move || self.follow(Target::Reading(source)),
                     author_uid.map(|uid| move || self.follow(Target::Creator(uid.into()))),
-                    topic_id
-                        .map(|tid| move || self.follow(Target::Social(social::Link::Topic(tid)))),
+                    meta.topic
+                        .as_ref()
+                        .and_then(|tag| self.topic(tag, Some(&id))),
                     children,
                 )
             }

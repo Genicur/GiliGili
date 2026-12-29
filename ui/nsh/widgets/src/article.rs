@@ -218,12 +218,71 @@ pub fn paragraph_with_lines<A: Clone + 'static>(
         .child(body)
 }
 
+pub fn topic(
+    name: &str,
+    phone: bool,
+    repost_id: Option<&str>,
+    open: impl Fn() + 'static,
+) -> Option<View> {
+    let name = name.trim().trim_matches('#').trim();
+    if name.is_empty() {
+        return None;
+    }
+    let label = format!("#{name}#");
+    let id = match repost_id {
+        Some(id) => format!("article-repost-topic-{id}"),
+        None if phone => "article-topic-link".into(),
+        None => "article-topic-chip".into(),
+    };
+    let target = view().test_id(&id).on_press(open);
+    let content = if phone {
+        target
+            .role(AccessibilityRole::Link)
+            .label(label.clone())
+            .flex_shrink(1.)
+            .min_w_0()
+            .hit_slop(EdgeInsets::all(px(6.)))
+            .active(|v| v.opacity(0.65))
+            .child(text(label).text_size(px(14.)).text_color(ACCENT))
+    } else if repost_id.is_some() {
+        target
+            .flex_none()
+            .flex_row()
+            .items_center()
+            .gap(px(3.))
+            .px(px(7.))
+            .py(px(2.))
+            .rounded(px(radius::PILL))
+            .bg(SELECTION)
+            .role(AccessibilityRole::Button)
+            .label(format!("话题 {name}"))
+            .child(icon(SOCIAL, 11., || ACCENT.rgba()))
+            .child(
+                text(name.to_owned())
+                    .text_size(px(11.5))
+                    .text_color(ACCENT)
+                    .number_of_lines(1),
+            )
+    } else {
+        target
+            .flex_row()
+            .items_center()
+            .px(px(8.))
+            .py(px(3.))
+            .rounded_full()
+            .bg(SELECTION)
+            .role(AccessibilityRole::Button)
+            .label(label.clone())
+            .child(text(label).text_size(px(12.)).text_color(ACCENT))
+    };
+    Some(view().flex_row().child(content))
+}
+
 #[derive(Default, Clone, PartialEq)]
 pub struct RepostHeader {
     pub author: Option<(String, Option<String>)>,
     pub published: Option<String>,
     pub title: String,
-    pub topic: Option<String>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -234,7 +293,7 @@ pub fn repost_card(
     font: impl Fn() -> f32 + Copy + 'static,
     open_post: impl Fn() + 'static,
     open_author: Option<impl Fn() + 'static>,
-    open_topic: Option<impl Fn() + 'static>,
+    topic: Option<View>,
     children: impl IntoIterator<Item = View>,
 ) -> View {
     let avatar_size = if tv { 22. } else { 18. };
@@ -305,32 +364,6 @@ pub fn repost_card(
                 )
                 .child(icon(CHEVRON_RIGHT, meta_size, || MUTED.rgba())),
         );
-    let topic_chip = header.topic.map(|tag| {
-        view().flex_row().child(
-            view()
-                .test_id(&format!("article-repost-topic-{id}"))
-                .flex_none()
-                .flex_row()
-                .items_center()
-                .gap(px(3.))
-                .px(px(7.))
-                .py(px(2.))
-                .rounded(px(radius::PILL))
-                .bg(SELECTION)
-                .when_some(open_topic, |v, press| {
-                    v.role(AccessibilityRole::Button)
-                        .label(format!("话题 {tag}"))
-                        .on_press(press)
-                })
-                .child(icon(SOCIAL, 11., || ACCENT.rgba()))
-                .child(
-                    text(tag)
-                        .text_size(px(11.5))
-                        .text_color(ACCENT)
-                        .number_of_lines(1),
-                ),
-        )
-    });
     let title_view = (!header.title.trim().is_empty()).then(|| {
         text(header.title)
             .text_size(move || px(font() * 1.03))
@@ -352,7 +385,7 @@ pub fn repost_card(
         .label("查看原动态")
         .on_press(open_post)
         .child(header_row)
-        .child(topic_chip)
+        .child(topic)
         .child(title_view)
         .children(children)
 }
