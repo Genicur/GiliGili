@@ -86,6 +86,8 @@ struct Platform {
     #[serde(default)]
     incoming: bool,
     #[serde(default)]
+    foreground_links: bool,
+    #[serde(default)]
     clipboard: bool,
     #[serde(default)]
     qr_scan: bool,
@@ -157,6 +159,7 @@ struct Shell {
     orientation_epoch: Stored<u64>,
     manual_rotate: Stored<bool>,
     incoming: bool,
+    foreground_links: bool,
     clipboard: bool,
     qr_scan: bool,
     voice_search: bool,
@@ -235,6 +238,10 @@ type LoadResult = Result<Box<dyn Any + Send>, RequestError>;
 type Load = Box<dyn FnOnce(&app_core::Application) -> LoadResult + Send>;
 
 impl Shell {
+    fn supports_clipboard_links(self) -> bool {
+        self.incoming && self.clipboard && self.foreground_links && !self.tv
+    }
+
     fn policy(self) -> policy::UiContext {
         self.ui_ctx.get()
     }
@@ -319,7 +326,7 @@ impl Shell {
         source: &mut Value,
         records_progress: bool,
         title: impl FnOnce() -> String,
-    ) {
+    ) -> bool {
         let (publish, media, step) = self.preferences.with_untracked(|p| {
             (
                 p.publish_media_title(records_progress),
@@ -332,6 +339,7 @@ impl Shell {
         source["pauseOnDisconnect"] =
             (self.family == UiFamily::Phone || media.pause_on_disconnect).into();
         source["skipSeconds"] = step.into();
+        publish
     }
 
     fn can_balance_volume(self) -> bool {
@@ -852,6 +860,7 @@ fn with_shell(page: fn(Shell) -> View) -> impl IntoElement {
                     multi_window: initial_multi_window,
                     can_rotate: initial_rotation,
                     incoming,
+                    foreground_links,
                     clipboard,
                     qr_scan,
                     voice_search,
@@ -918,21 +927,10 @@ fn with_shell(page: fn(Shell) -> View) -> impl IntoElement {
                 let background_download = background_download && offline && !tv;
                 if background_download {
                     client.set_background_downloads(true);
-                    let updates = client.background_download_stream();
+                    let mut updates = client.background_download_stream();
                     spawn(async move {
-                        while let Some(progress) = updates.next().await {
-                            host_post(
-                                "giligili.backgroundDownload",
-                                serde_json::json!({
-                                    "active": progress.active,
-                                    "backgroundRunning": progress.background_running,
-                                    "waitingForWifi": progress.waiting_for_wifi,
-                                    "activeCount": progress.active_count,
-                                    "title": progress.current_title,
-                                    "bytes": progress.bytes,
-                                    "total": progress.total,
-                                }),
-                            );
+                        while let Some(progress) = updates.next_change().await {
+                            host_post("giligili.backgroundDownload", serde_json::json!(progress));
                         }
                     });
                     let control_client = client.clone();
@@ -971,6 +969,7 @@ fn with_shell(page: fn(Shell) -> View) -> impl IntoElement {
                     orientation_epoch,
                     manual_rotate: stored(false),
                     incoming,
+                    foreground_links,
                     clipboard,
                     qr_scan: qr_scan && !tv,
                     voice_search: voice_search && tv,

@@ -51,6 +51,7 @@ impl NetworkState {
 pub struct BackgroundProgress {
     pub active: bool,
     pub background_running: bool,
+    pub transferring: bool,
     pub waiting_for_wifi: bool,
     pub active_count: usize,
     pub current_title: Option<String>,
@@ -212,6 +213,7 @@ impl Queue {
         });
         BackgroundProgress {
             active,
+            transferring: current.is_some_and(|entry| entry.state == State::Downloading),
             background_running: active
                 && !self.lifecycle.is_foreground()
                 && self.background_download_active(),
@@ -1124,7 +1126,7 @@ mod tests {
         ))
         .unwrap();
         client.set_background_downloads(true);
-        let stream = client.background_download_stream();
+        let mut stream = client.background_download_stream();
         client.set_network(NetworkState::new(NetworkKind::Wifi, false));
         client.set_visible(true);
         client.start_downloads();
@@ -1134,8 +1136,8 @@ mod tests {
         assert!(rows.iter().any(|row| row.state == State::Complete));
         assert!(rows.iter().any(|row| row.state == State::Paused));
         assert_eq!(
-            stream.0.try_recv().unwrap(),
-            downloads.background_progress().unwrap()
+            futures_executor::block_on(stream.next_change()),
+            Some(downloads.background_progress().unwrap().into())
         );
         downloads.set_paused(false).unwrap();
         client.suspend_background_downloads();
@@ -1651,6 +1653,7 @@ mod tests {
         let progress = queue.background_progress();
         assert!(progress.active);
         assert!(progress.background_running);
+        assert!(progress.transferring);
         assert_eq!(progress.active_count, 2);
 
         queue.network = NetworkState::new(NetworkKind::Cellular, true);

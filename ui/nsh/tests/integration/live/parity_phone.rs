@@ -11,11 +11,7 @@ fn phone_live_exposes_interaction_bar_and_audio_only_toggle() -> Result<(), Stri
     })?;
     expect(&mut ui, "id:rail-home")?;
     ui.answer_dialogs_myself();
-    ui.send_url_scheme("https://live.bilibili.com/42");
-    ui.wait_until("live offer", Duration::from_secs(5), |s| {
-        !s.dialogs().is_empty()
-    })?;
-    ui.answer_dialog(nsh_testing::DialogAnswer::Press("打开".into()))?;
+    accept_incoming(&mut ui, "https://live.bilibili.com/42")?;
     expect(&mut ui, "id:live-room")?;
 
     expect(&mut ui, "id:live-listen")?;
@@ -55,6 +51,7 @@ fn phone_live_exposes_interaction_bar_and_audio_only_toggle() -> Result<(), Stri
     expect(&mut ui, "id:live-more-audio-only")?;
     expect(&mut ui, "id:live-more-medals")?;
     expect(&mut ui, "id:live-more-shields")?;
+    ui.settle();
     ui.press("id:live-more-audio-only")?;
     expect(&mut ui, "id:live-audio-only")?;
     expect(&mut ui, "id:live-restore-video")?;

@@ -4,13 +4,9 @@ use nsh_core::prelude::*;
 use nsh_testing::Headless;
 
 pub use crate::shared::{
-    card_widths, expect, key, media_controls, navigation, open_cdn, open_setting, wait_selected,
+    accept_incoming, card_widths, expect, key, media_controls, media_id, navigation, open_cdn,
+    open_setting, wait_selected,
 };
-
-pub fn media_id(screen: &nsh_testing::Screen) -> Option<i64> {
-    let view = screen.native_component("id:native-player").ok()??;
-    view.props.get("source")?.get("id")?.as_i64()
-}
 
 pub fn wait_media(ui: &mut Headless, after: i64) -> Result<i64, &'static str> {
     ui.wait_until("media source", Duration::from_secs(20), |screen| {
@@ -69,11 +65,7 @@ pub fn guest_live_in(
 
 pub fn open_upload(ui: &mut Headless, url: &str) -> Result<i64, &'static str> {
     ui.answer_dialogs_myself();
-    ui.send_url_scheme(url);
-    ui.wait_until("offer", Duration::from_secs(5), |s| !s.dialogs().is_empty())
-        .map_err(|_| "link")?;
-    ui.answer_dialog(nsh_testing::DialogAnswer::Press("打开".into()))
-        .map_err(|_| "accept")?;
+    accept_incoming(ui, url)?;
     wait_media(ui, 0)
 }
 

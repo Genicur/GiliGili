@@ -471,9 +471,14 @@ impl Panel {
             self.committing.set(false);
             match result {
                 Ok(Some(n)) => {
+                    if n != 0 {
+                        self.detail.shell.request_download_notifications().await;
+                    }
                     self.close();
                     self.detail.player.message(if n == 0 {
                         "所选分集已在离线列表中".to_owned()
+                    } else if self.detail.shell.background_download {
+                        format!("已加入 {n} 集，可在离线列表查看进度")
                     } else {
                         format!("已加入 {n} 集，退到后台会暂停")
                     });

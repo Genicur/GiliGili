@@ -794,6 +794,7 @@ dependencies = [
 name = "danmaku-core"
 version = "0.1.25"
 dependencies = [
+ "aho-corasick",
  "app-core",
  "regex",
  "serde",
@@ -2396,6 +2397,7 @@ dependencies = [
  "adapter",
  "app-core",
  "async-channel",
+ "base64 0.22.1",
  "chrono",
  "cosmic-text",
  "danmaku-core",

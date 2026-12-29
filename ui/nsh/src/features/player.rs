@@ -1158,6 +1158,7 @@ pub(super) struct Player {
     stall: Task,
     request: Task,
     source: Signal<Value>,
+    artwork: Task,
     quality: Signal<String>,
     access: Signal<PlaybackAccess>,
     progress: Stored<Option<(u64, bool)>>,

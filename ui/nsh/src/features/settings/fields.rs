@@ -29,6 +29,7 @@ pub(super) enum Setting {
     PauseDisconnect,
     SystemControls,
     PrivateTitle,
+    ClipboardLinks,
     TrackButtons,
     Comment(Control),
     Rate,
@@ -256,7 +257,8 @@ impl Setting {
             Self::ResetBuffers => ("settings-reset-buffers", "恢复默认缓冲设置"),
             Self::PauseDisconnect => ("settings-pause-disconnect", "音频设备断开时自动暂停"),
             Self::SystemControls => ("settings-system-media", "接入系统媒体控制"),
-            Self::PrivateTitle => ("settings-private-title", "隐藏锁屏和通知中的标题"),
+            Self::PrivateTitle => ("settings-private-title", "隐藏锁屏和通知中的播放信息"),
+            Self::ClipboardLinks => ("settings-clipboard-links", "回到应用时识别 B 站链接"),
             Self::TrackButtons => ("settings-track-buttons", "媒体键「上一曲 / 下一曲」"),
             Self::Comment(Control::Weight) => (comment_setting(Control::Weight).0, "智能云屏蔽"),
             Self::Comment(control) => (comment_setting(control).0, control.label()),
@@ -453,7 +455,10 @@ impl Setting {
             Self::SystemControls => {
                 "关闭后不在系统中显示播放状态。主动开启后台音频时仍保留播放通知。"
             }
-            Self::PrivateTitle => "不记进度时始终隐藏标题。下次播放生效。",
+            Self::PrivateTitle => "隐藏标题、UP 主和封面。不记进度时始终隐藏。下次播放生效。",
+            Self::ClipboardLinks => {
+                "仅在前台识别新复制的链接，系统可能询问粘贴权限。确认前不会联网，关闭后仍可分享或手动粘贴。"
+            }
             Self::TrackButtons => "没有播放队列时使用快进快退。",
             Self::EndBehavior => "「跟随来源」仅在队列中连播。",
             Self::WatchLaterAutoRemove => "视频播放完成后自动从稍后再看列表移出。",
@@ -697,6 +702,7 @@ impl Setting {
             Self::SystemControls => {
                 toggle(p.system_media.enabled, |p, b| p.system_media.enabled = b)
             }
+            Self::ClipboardLinks => toggle(p.clipboard_links, |p, b| p.clipboard_links = b),
             Self::PrivateTitle => toggle(p.system_media.hide_metadata, |p, b| {
                 p.system_media.hide_metadata = b
             }),

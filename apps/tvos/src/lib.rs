@@ -139,6 +139,7 @@ pub unsafe extern "C" fn giligili_install(
         "pip": !TV,
         "can_rotate": !TV,
         "incoming": !TV,
+        "foreground_links": !TV,
         "clipboard": !TV,
         "qr_scan": !TV,
         "screenshot": !TV,
@@ -172,6 +173,14 @@ pub unsafe extern "C" fn giligili_install(
     let parent_id = std::ptr::from_ref(parent) as usize;
     #[cfg(target_os = "ios")]
     {
+        host.handle("giligili.clipboardLinks", move |call| {
+            unsafe extern "C" {
+                fn giligili_clipboard_enabled(parent: usize, enabled: bool);
+            }
+            let enabled = call.data().as_bool() == Some(true);
+            unsafe { giligili_clipboard_enabled(parent_id, enabled) };
+            call.resolve(Value::Null);
+        });
         host.handle("giligili.exportSettings", move |call| {
             documents::export(parent_id, call)
         });
@@ -292,20 +301,29 @@ pub unsafe extern "C" fn giligili_install(
         unsafe { giligili_save_media(id, path_c.as_ptr(), is_video) };
     });
     host.handle("giligili.backgroundDownload", |call| {
-        let active = call
-            .data()
-            .get("active")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        let waiting = call
-            .data()
-            .get("waitingForWifi")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
+        let data = call.data();
+        let remaining = data
+            .get("remaining")
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok())
+            .unwrap_or(0);
+        let phase = data.get("phase").and_then(Value::as_str);
+        let percent = if phase == Some("transferring") {
+            data.get("percent")
+                .and_then(Value::as_u64)
+                .filter(|n| *n < 100)
+                .map_or(-1, |n| n as i32)
+        } else {
+            -1
+        };
         unsafe extern "C" {
-            fn giligili_background_download_state(active: bool, waiting_for_wifi: bool);
+            fn giligili_background_download_state(
+                remaining: u32,
+                waiting_for_wifi: bool,
+                percent: i32,
+            );
         }
-        unsafe { giligili_background_download_state(active, waiting) };
+        unsafe { giligili_background_download_state(remaining, phase == Some("waiting"), percent) };
         call.resolve(Value::Bool(true));
     });
     host.handle("giligili.webSession", |call| {
@@ -352,6 +370,8 @@ pub unsafe extern "C" fn giligili_install(
             "giligili.saveMedia",
             "giligili.clearAppData",
             "giligili.webSession",
+            "giligili.clipboardLinks",
+            "giligili.clipboardSuggestion",
             "giligili.backgroundDownload",
             "giligili.backgroundDownloadControl",
             "giligili.canBack"
@@ -530,5 +550,20 @@ pub unsafe extern "C" fn giligili_close(host: *mut AppView) {
     if !host.is_null() {
         // SAFETY: Paired with the successful Box::into_raw in giligili_install.
         drop(unsafe { Box::from_raw(host) });
+    }
+}
+
+#[cfg(target_os = "ios")]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn giligili_clipboard_suggestion(host: *mut AppView, url: *const c_char) {
+    if host.is_null() || url.is_null() {
+        return;
+    }
+    let (view, url) = unsafe { (&*host, CStr::from_ptr(url)) };
+    if let Ok(url) = url.to_str() {
+        let _ = view.host().send(
+            "giligili.clipboardSuggestion",
+            Value::String(url.to_owned()),
+        );
     }
 }

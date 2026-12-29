@@ -11,10 +11,12 @@ pub mod creator;
 pub mod downloads;
 pub mod history;
 pub mod incoming;
+pub mod island;
 pub mod library;
 pub mod live;
 pub mod live_chat;
 pub mod maintenance;
+pub mod media_artwork;
 pub mod messages;
 pub mod mine;
 pub mod overlay;
@@ -666,14 +668,6 @@ pub fn suspend_background_downloads() {
     }
 }
 
-pub struct BackgroundDownloadStream(async_channel::Receiver<BackgroundProgress>);
-
-impl BackgroundDownloadStream {
-    pub async fn next(&self) -> Option<BackgroundProgress> {
-        self.0.recv().await.ok()
-    }
-}
-
 impl Client {
     pub async fn open(files: PathBuf, cache: PathBuf, offline: bool) -> Result<Self, RequestError> {
         Self::open_with_replay(files, cache, offline, false).await
@@ -984,12 +978,10 @@ impl Client {
         }
     }
 
-    pub fn background_download_stream(&self) -> BackgroundDownloadStream {
-        let (tx, rx) = bounded(8);
-        self.set_background_download_observer(Arc::new(move |progress| {
-            let _ = tx.try_send(progress);
-        }));
-        BackgroundDownloadStream(rx)
+    pub fn background_download_stream(&self) -> island::Downloads {
+        let (observer, stream) = island::Downloads::channel();
+        self.set_background_download_observer(Arc::new(observer));
+        stream
     }
 
     pub fn set_visible(&self, visible: bool) {
