@@ -151,10 +151,10 @@ impl Following {
         {
             return;
         }
-        self.fetch(b, NonZeroU32::MIN);
+        self.fetch(b, NonZeroU32::MIN, refresh);
     }
 
-    fn fetch(self, b: Browser, page: NonZeroU32) {
+    fn fetch(self, b: Browser, page: NonZeroU32, refresh: bool) {
         self.status.set(Status::Loading);
         let priority = if page == NonZeroU32::MIN && self.rooms.with_untracked(Vec::is_empty) {
             Priority::Interactive
@@ -164,7 +164,18 @@ impl Following {
         b.shell.load(
             self.request,
             priority,
-            move |app| live::page(app, Section::Following, page),
+            move |app| {
+                live::page_with_mode(
+                    app,
+                    Section::Following,
+                    page,
+                    if refresh {
+                        SnapshotLoad::Refresh
+                    } else {
+                        SnapshotLoad::Open
+                    },
+                )
+            },
             move |result| match result {
                 Ok(data) => {
                     self.apply(data, page == NonZeroU32::MIN);
@@ -235,7 +246,7 @@ impl Following {
         if self.status.get_untracked() == Status::Idle
             && let Some(next) = self.next.get()
         {
-            self.fetch(b, next);
+            self.fetch(b, next, false);
         }
     }
 
@@ -427,7 +438,7 @@ impl Following {
                                     "重试",
                                     || false,
                                     || false,
-                                    move || self.fetch(b, page),
+                                    move || self.fetch(b, page, true),
                                 ))
                             }))
                             .when(!phone, |v| {

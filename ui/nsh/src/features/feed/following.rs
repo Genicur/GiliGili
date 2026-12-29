@@ -145,7 +145,7 @@ impl Following {
         } else {
             let show = self.authors.with_untracked(Option::is_none);
             let (authors, preview) = client
-                .read(Priority::page(!show), move |app| {
+                .read(Priority::Background, move |app| {
                     let authors = social::Authors::fetch(app)?;
                     let preview = show.then(|| authors.preview());
                     Ok((authors, preview))
@@ -155,7 +155,9 @@ impl Following {
             authors
         };
         client
-            .read(Priority::Background, move |app| authors.with_live(app))
+            .read(Priority::Background, move |app| {
+                authors.with_live(app, refresh)
+            })
             .await
     }
 

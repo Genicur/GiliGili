@@ -101,6 +101,7 @@ fn strip_authors(
 pub(crate) fn invalidate_following(app: &Application, uid: NonZeroU64) {
     snapshots::mine_following(uid).remove(app.snapshots());
     snapshots::followed_authors(uid).remove(app.snapshots());
+    snapshots::live_following(uid).remove(app.snapshots());
 }
 
 pub struct Authors {
@@ -134,20 +135,26 @@ impl Authors {
         strip_authors(self.page.clone(), &[])
     }
 
-    pub fn with_live(self, app: &Application) -> Result<FollowingStrip, RequestError> {
+    pub fn with_live(
+        self,
+        app: &Application,
+        refresh: bool,
+    ) -> Result<FollowingStrip, RequestError> {
         let account = app.playback_account_for(Purpose::Main)?;
-        let cookie = account
-            .cookie
-            .as_ref()
-            .filter(|_| account.uid == Some(self.uid))
-            .ok_or_else(sign_in)?;
+        if account.uid != Some(self.uid) {
+            return Err(sign_in());
+        }
+        let mode = if refresh {
+            SnapshotLoad::Refresh
+        } else {
+            SnapshotLoad::Open
+        };
         let context = app_core::network::ReadContext::current();
         let rooms = app_core::live_browse::followed_rooms(|number| {
             if context.cancelled() {
                 return None;
             }
-            app.live_directory()
-                .live_following(number, cookie)
+            crate::live::followed_page(app, &account, number, mode)
                 .inspect_err(|error| {
                     log::warn!("followed live status unavailable ({})", error.diagnostic())
                 })

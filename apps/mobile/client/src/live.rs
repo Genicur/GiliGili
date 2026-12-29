@@ -9,7 +9,8 @@ use std::{
 
 use app_core::{
     Application, RequestError,
-    accounts::{Identity, Purpose},
+    accounts::{Identity, PlaybackAccount, Purpose},
+    live_browse::LiveRoomPage,
     live_interaction::{
         FanMedal, LiveInteraction, MedalDisplay, MedalDisplayOption, MedalPage, TraceSession,
     },
@@ -115,7 +116,75 @@ pub fn areas_with_mode(
     Ok((areas, false))
 }
 
+fn first_rooms(
+    app: &Application,
+    key: snapshots::Snapshot<LiveRoomPage>,
+    mode: SnapshotLoad,
+    fetch: impl FnOnce() -> Result<LiveRoomPage, RequestError>,
+) -> Result<LiveRoomPage, RequestError> {
+    let store = app.snapshots();
+    let revision = store.revision();
+    if let (Some(page), false) = mode.plan(|| key.read(store)) {
+        return Ok(page);
+    }
+    let page = fetch()?;
+    if page.rooms.len() <= 100 && !app_core::network::ReadContext::current().cancelled() {
+        let mut rooms = page.rooms.clone();
+        for room in &mut rooms {
+            for url in [&mut room.cover, &mut room.first_frame] {
+                *url = url
+                    .as_deref()
+                    .and_then(app_core::image_url)
+                    .filter(app_core::bili_image_host)
+                    .map(|mut image| {
+                        image.set_query(None);
+                        image.into()
+                    });
+            }
+        }
+        key.write_at(
+            store,
+            revision,
+            &LiveRoomPage {
+                rooms,
+                has_next: page.has_next,
+            },
+        );
+    }
+    Ok(page)
+}
+
+pub(crate) fn followed_page(
+    app: &Application,
+    account: &PlaybackAccount,
+    number: NonZeroU32,
+    mode: SnapshotLoad,
+) -> Result<LiveRoomPage, RequestError> {
+    let (Some(uid), Some(cookie)) = (account.uid, account.cookie.as_ref()) else {
+        return Err(RequestError::SignIn(
+            "登录主账号后可查看关注的直播。".into(),
+        ));
+    };
+    let fetch = || app.live_directory().live_following(number, cookie);
+    let page = if number == NonZeroU32::MIN {
+        first_rooms(app, snapshots::live_following(uid), mode, fetch)?
+    } else {
+        fetch()?
+    };
+    app.verify_reader(Purpose::Main, Identity::Saved(uid))?;
+    Ok(page)
+}
+
 pub fn page(app: &Application, browse: Browse, number: NonZeroU32) -> Result<Page, RequestError> {
+    page_with_mode(app, browse, number, SnapshotLoad::Refresh)
+}
+
+pub fn page_with_mode(
+    app: &Application,
+    browse: Browse,
+    number: NonZeroU32,
+    mode: SnapshotLoad,
+) -> Result<Page, RequestError> {
     let page = match browse {
         Browse::All => {
             let areas = areas(app)?;
@@ -134,11 +203,7 @@ pub fn page(app: &Application, browse: Browse, number: NonZeroU32) -> Result<Pag
         }
         Browse::Following => {
             let account = app.playback_account_for(Purpose::Main)?;
-            let cookie = account
-                .cookie
-                .as_ref()
-                .ok_or_else(|| RequestError::SignIn("登录主账号后可查看关注的直播。".into()))?;
-            app.live_directory().live_following(number, cookie)?
+            followed_page(app, &account, number, mode)?
         }
         Browse::Hot => {
             let (session, buvid) = app.selected_session(Purpose::Recommendations)?;
@@ -157,12 +222,28 @@ pub fn page(app: &Application, browse: Browse, number: NonZeroU32) -> Result<Pag
             number,
             app.search_cookie(false)?.as_ref(),
         )?,
-        Browse::Area { parent, child } => app.live_directory().live_area_rooms(
-            parent,
-            child,
-            number,
-            app.search_cookie(false)?.as_ref(),
-        )?,
+        Browse::Area { parent, child } => {
+            let reader = app.playback_account_for(Purpose::Recommendations)?;
+            let fetch = || {
+                app.live_directory()
+                    .live_area_rooms(parent, child, number, reader.cookie.as_ref())
+            };
+            let page = if number == NonZeroU32::MIN {
+                first_rooms(
+                    app,
+                    snapshots::live_area(reader.uid, parent, child),
+                    mode,
+                    fetch,
+                )?
+            } else {
+                fetch()?
+            };
+            app.verify_reader(
+                Purpose::Recommendations,
+                reader.uid.map_or(Identity::Guest, Identity::Saved),
+            )?;
+            page
+        }
     };
     let next = if page.has_next && !page.rooms.is_empty() {
         Some(

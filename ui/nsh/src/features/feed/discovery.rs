@@ -468,7 +468,13 @@ impl Home {
                     });
                     let Some((source, priority)) = job else { break };
                     active.insert(source);
-                    requests.push(load_block(&client, &areas, source, priority));
+                    requests.push(load_block(
+                        &client,
+                        &areas,
+                        source,
+                        priority,
+                        mode == Load::Refresh,
+                    ));
                 }
                 let Some((source, result)) = requests.next().await else {
                     break;
@@ -573,11 +579,17 @@ async fn load_block(
     areas: &[LiveArea],
     source: Source,
     priority: Priority,
+    refresh: bool,
 ) -> (Source, Option<live::Page>) {
+    let mode = if refresh {
+        SnapshotLoad::Refresh
+    } else {
+        SnapshotLoad::Open
+    };
     let read = |section| async move {
         client
             .read(priority, move |app| {
-                live::page(app, section, NonZeroU32::MIN)
+                live::page_with_mode(app, section, NonZeroU32::MIN, mode)
             })
             .await
             .map_err(|e| log::warn!("live block {source:?}: {}", e.diagnostic()))

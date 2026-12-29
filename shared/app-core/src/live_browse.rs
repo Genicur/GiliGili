@@ -16,12 +16,13 @@ pub struct LiveSubarea {
     pub name: String,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct LiveRoomPage {
     pub rooms: Vec<LiveRoomCard>,
     pub has_next: bool,
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct LiveRoomCard {
     pub room: NonZeroU64,
     pub title: String,

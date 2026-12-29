@@ -1,4 +1,9 @@
-use std::{borrow::Cow, marker::PhantomData, num::NonZeroU64, time::Duration};
+use std::{
+    borrow::Cow,
+    marker::PhantomData,
+    num::{NonZeroU32, NonZeroU64},
+    time::Duration,
+};
 
 use serde::{Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
@@ -174,6 +179,7 @@ enum SnapshotKey {
     Fixed(&'static str),
     Weekly(u32),
     Folder(NonZeroU64),
+    LiveArea(NonZeroU32, Option<NonZeroU32>),
 }
 
 impl SnapshotKey {
@@ -181,6 +187,9 @@ impl SnapshotKey {
         match self {
             Self::Fixed(key) => Cow::Borrowed(key),
             Self::Folder(id) => Cow::Owned(format!("favorite-folder-{id}")),
+            Self::LiveArea(parent, child) => {
+                Cow::Owned(format!("live-area-{parent}-{}", child.map_or(0, NonZeroU32::get)))
+            }
             Self::Weekly(number) => Cow::Owned(format!("weekly-{number}")),
         }
     }
@@ -283,6 +292,26 @@ pub const fn featured(kind: BrowseKind) -> Snapshot<CardPage> {
         1,
         FEATURED,
     )
+}
+
+const LIVE_ROOMS: SnapshotPolicy = SnapshotPolicy::new(Duration::from_secs(60), Duration::from_secs(60));
+
+pub fn live_area(
+    uid: Option<NonZeroU64>,
+    parent: NonZeroU32,
+    child: Option<NonZeroU32>,
+) -> Snapshot<crate::live_browse::LiveRoomPage> {
+    Snapshot {
+        scope: reader_scope(uid),
+        key: SnapshotKey::LiveArea(parent, child),
+        schema_version: 1,
+        policy: LIVE_ROOMS,
+        value: PhantomData,
+    }
+}
+
+pub const fn live_following(uid: NonZeroU64) -> Snapshot<crate::live_browse::LiveRoomPage> {
+    Snapshot::new(SnapshotScope::Account(uid), "live-following", 1, LIVE_ROOMS)
 }
 
 pub const LIVE_AREAS: Snapshot<Vec<LiveArea>> =
