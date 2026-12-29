@@ -339,6 +339,23 @@ impl Queue {
         Ok(queue)
     }
 
+    pub fn collection_start(
+        collection: &app_core::Collection,
+        history: &app_core::list::EpisodeHistory,
+        order: Order,
+    ) -> Continuation {
+        let target = history.continuation();
+        if order != Order::Reverse || matches!(target, Continuation::Resume { .. }) {
+            return target;
+        }
+        Continuation::Next(
+            history
+                .latest()
+                .and_then(|index| index.checked_sub(1))
+                .unwrap_or_else(|| collection.episodes.len().saturating_sub(1)),
+        )
+    }
+
     pub fn collection(collection: &app_core::Collection, target: Continuation) -> Option<Self> {
         let offset = target
             .index()
@@ -454,6 +471,7 @@ impl Trail {
         part: NonZeroU32,
         queue: Option<&mut Queue>,
         related: &[Card],
+        collection_order: Order,
     ) -> Finish {
         use EndBehavior::*;
         let behavior = EndBehavior::resolve(
@@ -487,7 +505,9 @@ impl Trail {
             if behavior == RepeatList {
                 return Finish::Replay;
             }
-        } else if let Some(next) = detail.collection_neighbor(part, true, behavior == RepeatList) {
+        } else if let Some(next) =
+            detail.collection_neighbor(part, true, behavior == RepeatList, collection_order)
+        {
             return Finish::Queue(Target::Online(next.playback_link(true)));
         } else if let Some(next) = detail.after_part(part, behavior == RepeatList) {
             return match next {

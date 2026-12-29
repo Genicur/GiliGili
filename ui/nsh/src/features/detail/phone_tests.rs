@@ -1581,6 +1581,52 @@ fn PhoneWithSectionsAndWarning() -> impl IntoElement {
 }
 
 #[test]
+fn phone_collection_keeps_controls_in_one_row_and_reverses_episodes() -> Result<(), String> {
+    let (_dir, mut ui) = start_fixture::<PhoneWithSectionsAndWarning>(320., 740., 320)?;
+    ui.wait_for("id:detail-collection")?;
+    ui.press("id:detail-collection")?;
+    ui.wait_for("id:phone-detail-subheader")?;
+    assert!(
+        ui.screen()
+            .matches("id:phone-detail-subheader >> text:实战合集")?
+    );
+    let bounds = |ui: &Headless, id: &str| -> Result<_, String> {
+        Ok(ui.screen().layout(id)?.ok_or_else(|| id.to_owned())?.bounds)
+    };
+    let header = bounds(&ui, "id:phone-detail-subheader")?;
+    for id in [
+        "id:find-episode",
+        "id:play-collection",
+        "id:collection-order",
+    ] {
+        let control = bounds(&ui, id)?;
+        assert!((control.origin.y.0 - header.origin.y.0).abs() <= 1.);
+        assert!(control.origin.x.0 + control.size.width.0 <= 320.);
+    }
+    let first = bounds(&ui, "text:合集第一集")?;
+    let second = bounds(&ui, "text:合集第二集")?;
+    assert!(first.origin.y.0 - header.origin.y.0 < 72.);
+    assert!((44.0..=70.0).contains(&(second.origin.y.0 - first.origin.y.0)));
+    assert!(ui.shows("正序"));
+    ui.press("id:collection-order")?;
+    ui.wait_for("text:倒序")?;
+    assert!(
+        bounds(&ui, "text:合集第二集")?.origin.y.0 < bounds(&ui, "text:合集第一集")?.origin.y.0
+    );
+    assert!(ui.shows("1/2"));
+    ui.press("id:find-episode")?;
+    ui.wait_for("text:定位当前播放")?;
+    assert!(ui.shows("#1   合集第一集") && ui.shows("#2   合集第二集"));
+    ui.press("text:定位当前播放")?;
+    ui.press("id:collection-order")?;
+    ui.wait_for("text:正序")?;
+    assert!(
+        bounds(&ui, "text:合集第一集")?.origin.y.0 < bounds(&ui, "text:合集第二集")?.origin.y.0
+    );
+    Ok(())
+}
+
+#[test]
 fn phone_section_rows_show_full_width_collection_and_parts_info_bars() -> Result<(), String> {
     let (_dir, mut ui) = start_fixture::<PhoneWithSectionsAndWarning>(390., 844., 390)?;
     ui.wait_for("id:detail-sections")?;

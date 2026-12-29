@@ -1656,7 +1656,7 @@ impl Details {
                 .video
                 .collection
                 .as_ref()
-                .map_or(0, |c| 1 + c.episodes.len()),
+                .map_or(0, |c| self.episode_offset(tab) + c.episodes.len()),
             Tab::Seasons => self.data.get().series().map_or(0, |s| s.info.seasons.len()),
             Tab::Chapters => 1 + untracked(move || self.player.chapter_count()),
         }
@@ -1835,7 +1835,7 @@ impl Details {
 
     fn active_row(self, tab: Tab) -> Option<usize> {
         self.active_episode(tab)
-            .map(|row| row + usize::from(tab == Tab::Collection))
+            .map(|row| row + self.episode_offset(tab))
     }
 
     fn drawer_key(self, key: &str, current: FullscreenDrawerTab) {
@@ -2594,7 +2594,10 @@ impl Details {
     }
 
     fn locatable(self) -> bool {
-        matches!(self.tab.get(), Tab::Parts | Tab::Collection | Tab::Seasons) && self.count() > 1
+        let tab = self.tab.get();
+        matches!(tab, Tab::Parts | Tab::Collection | Tab::Seasons)
+            && !self.phone_collection(tab)
+            && self.count() > 1
     }
 
     fn browser_body(
@@ -3083,18 +3086,19 @@ impl Details {
                 }
             }
             Tab::Collection => {
-                if i == 0 {
-                    self.collection_history
-                        .with(|history| history.continuation().label())
-                } else {
-                    data.get()
-                        .video
-                        .collection
-                        .as_ref()
-                        .and_then(|c| c.episodes.get(i - 1))
-                        .map(|e| format!("{i}  ·  {}", e.title))
-                        .unwrap_or_default()
-                }
+                let Some(row) = i.checked_sub(self.episode_offset(backing)) else {
+                    return self
+                        .collection_history
+                        .with(|history| history.continuation().label());
+                };
+                let index = self.collection_position(row);
+                data.get()
+                    .video
+                    .collection
+                    .as_ref()
+                    .and_then(|c| c.episodes.get(index))
+                    .map(|e| format!("{}  ·  {}", index + 1, e.title))
+                    .unwrap_or_default()
             }
             _ => String::new(),
         }

@@ -9,15 +9,23 @@ use ui_model::playlist::{END_BEHAVIORS, ORDERS, playback_position};
 
 use super::*;
 
+#[derive(Clone, PartialEq, Eq)]
+enum CollectionKey {
+    Id(std::num::NonZeroU64),
+    First(app_core::links::VideoId),
+}
+
 #[derive(Clone, Copy)]
 pub(in crate::features) struct Playlist {
     pub queue: Stored<Option<Queue>>,
+    reversed: Signal<Option<CollectionKey>>,
 }
 
 impl Playlist {
     pub(in crate::features) fn new() -> Self {
         Self {
             queue: stored(None),
+            reversed: signal(None),
         }
     }
 
@@ -64,12 +72,51 @@ impl Intent {
 }
 
 impl Player {
+    fn collection_key(self) -> Option<CollectionKey> {
+        let data = self.detail.get();
+        let collection = data.video.collection.as_ref()?;
+        if let Some(id) = collection.id {
+            Some(CollectionKey::Id(id))
+        } else {
+            Some(CollectionKey::First(
+                collection.episodes.first()?.link.id.clone(),
+            ))
+        }
+    }
+
+    pub(in crate::features) fn collection_order(self) -> Order {
+        if self
+            .playlist
+            .reversed
+            .with(|key| key.is_some() && *key == self.collection_key())
+        {
+            Order::Reverse
+        } else {
+            Order::Forward
+        }
+    }
+
+    pub(in crate::features) fn reverse_collection(self) {
+        let key = if self.collection_order() == Order::Forward {
+            self.collection_key()
+        } else {
+            None
+        };
+        self.playlist.reversed.set(key);
+        self.update_media_navigation();
+    }
+
     fn collection_neighbor(self, forward: bool) -> Option<Target> {
         if self.playlist.queued() {
             return None;
         }
         let data = self.detail.get();
-        let episode = data.collection_neighbor(self.part.get_untracked(), forward, false)?;
+        let episode = data.collection_neighbor(
+            self.part.get_untracked(),
+            forward,
+            false,
+            self.collection_order(),
+        )?;
         Some(Target::Online(episode.playback_link(false)))
     }
 
@@ -174,6 +221,7 @@ impl Player {
                         self.part.get_untracked(),
                         queue.as_mut(),
                         cards,
+                        self.collection_order(),
                     )
                 })
             })
@@ -355,12 +403,16 @@ impl Player {
         }
         // Only the capabilities advertised to platform media controls change.
         // Keep the same source ID, playhead and decoder.
+        self.update_media_navigation();
+        self.message(format!("播放顺序 · {title}"));
+    }
+
+    fn update_media_navigation(self) {
         self.source.update(|source| {
             if source.is_object() {
                 self.media_navigation(source);
             }
         });
-        self.message(format!("播放顺序 · {title}"));
     }
 
     pub(in crate::features) fn select_episode(self, target: Target) {

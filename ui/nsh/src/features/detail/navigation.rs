@@ -625,7 +625,12 @@ impl Details {
     }
 
     pub(super) fn play_collection(self, queue: Queue) {
-        if let Some(previous) = self.bookmark(Focus::Row(0)) {
+        let focus = if self.phone_collection(self.tab.get_untracked()) {
+            Focus::Tab(0)
+        } else {
+            Focus::Row(0)
+        };
+        if let Some(previous) = self.bookmark(focus) {
             self.nav
                 .set_theater_continuation(previous.theater_sidebar.clone());
             let target = queue.target();

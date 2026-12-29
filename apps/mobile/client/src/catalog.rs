@@ -1362,7 +1362,8 @@ mod tests {
         };
         let mut trail = Trail::default();
         let mut queue = Queue::collection(&collection, Continuation::First).unwrap();
-        let mut finish = |mode, part| trail.finish(mode, &detail, part, Some(&mut queue), &[]);
+        let mut finish =
+            |mode, part| trail.finish(mode, &detail, part, Some(&mut queue), &[], Order::Forward);
         assert!(matches!(
             finish(Some(EndBehavior::Stop), first),
             Finish::Stop
@@ -1383,11 +1384,11 @@ mod tests {
             let mut queue = Queue::collection(&collection, Continuation::First).unwrap();
             queue.set_order(order);
             assert!(matches!(
-                trail.finish(None, &detail, first, Some(&mut queue), &[]),
+                trail.finish(None, &detail, first, Some(&mut queue), &[], Order::Forward),
                 Finish::Local(Destination::Part(n)) if n == second
             ));
             assert_eq!(queue.list().current_index(), 0);
-            let next = trail.finish(None, &detail, second, Some(&mut queue), &[]);
+            let next = trail.finish(None, &detail, second, Some(&mut queue), &[], Order::Forward);
             if order == Order::Reverse {
                 assert!(matches!(next, Finish::Stop));
             } else {
@@ -1399,7 +1400,7 @@ mod tests {
         collection.episodes[0].link.part = Some(first);
         let mut queue = Queue::collection(&collection, Continuation::First).unwrap();
         assert!(matches!(
-            trail.finish(None, &detail, first, Some(&mut queue), &[]),
+            trail.finish(None, &detail, first, Some(&mut queue), &[], Order::Forward),
             Finish::Queue(Target::Online(link)) if link == entry.playback_link(true)
         ));
     }
@@ -1407,7 +1408,7 @@ mod tests {
     #[test]
     fn collection_navigation_advances_and_wraps_only_when_requested() {
         use crate::playlist::{Finish, Trail};
-        use media_core::playlist::EndBehavior;
+        use media_core::playlist::{EndBehavior, Order};
         let mut detail = fixture_detail();
         let part = NonZeroU32::MIN;
         let current = app_core::Episode {
@@ -1430,25 +1431,85 @@ mod tests {
             title: "Group".into(),
             episodes: vec![current, second.clone()],
         });
-        assert!(detail.collection_neighbor(part, true, false).is_none());
+        assert!(
+            detail
+                .collection_neighbor(part, true, false, Order::Forward)
+                .is_none()
+        );
         detail.video.parts.truncate(1);
         let mut trail = Trail::default();
         assert!(matches!(
-            trail.finish(None, &detail, part, None, &[]),
+            trail.finish(None, &detail, part, None, &[], Order::Forward),
             Finish::Stop
         ));
+        assert!(matches!(
+            trail.finish(Some(EndBehavior::Advance), &detail, part, None, &[], Order::Forward),
+            Finish::Queue(Target::Online(link)) if link == second.playback_link(true)
+        ));
         assert!(
-            matches!(trail.finish(Some(EndBehavior::Advance),&detail,part,None,&[]),Finish::Queue(Target::Online(link)) if link==second.playback_link(true))
+            detail
+                .collection_neighbor(part, true, false, Order::Reverse)
+                .is_none()
         );
+        assert!(matches!(
+            trail.finish(Some(EndBehavior::RepeatList), &detail, part, None, &[], Order::Reverse),
+            Finish::Queue(Target::Online(link)) if link == second.playback_link(true)
+        ));
         detail.video.collection.as_mut().unwrap().episodes.reverse();
-        assert!(detail.collection_neighbor(part, true, false).is_none());
+        assert!(matches!(
+            trail.finish(Some(EndBehavior::Advance), &detail, part, None, &[], Order::Reverse),
+            Finish::Queue(Target::Online(link)) if link == second.playback_link(true)
+        ));
+        assert!(
+            detail
+                .collection_neighbor(part, true, false, Order::Forward)
+                .is_none()
+        );
         assert_eq!(
-            detail.collection_neighbor(part, false, false).unwrap().cid,
+            detail
+                .collection_neighbor(part, false, false, Order::Forward)
+                .unwrap()
+                .cid,
             second.cid
         );
-        assert!(
-            matches!(trail.finish(Some(EndBehavior::RepeatList),&detail,part,None,&[]),Finish::Queue(Target::Online(link)) if link==second.playback_link(true))
-        );
+        assert!(matches!(
+            trail.finish(Some(EndBehavior::RepeatList), &detail, part, None, &[], Order::Forward),
+            Finish::Queue(Target::Online(link)) if link == second.playback_link(true)
+        ));
+    }
+
+    #[test]
+    fn reverse_collection_keeps_episode_numbers_and_starts_at_the_last_upload() {
+        use crate::playlist::{Queue, lookup::Index};
+        use media_core::playlist::Order;
+
+        let mut detail = fixture_detail();
+        let collection = app_core::Collection {
+            id: None,
+            owner: None,
+            title: "Group".into(),
+            episodes: ["One", "Two", "Three"]
+                .map(|title| app_core::Episode {
+                    link: detail.requested.clone(),
+                    cid: None,
+                    title: title.into(),
+                    cover: None,
+                    duration: None,
+                })
+                .to_vec(),
+        };
+        let start =
+            Queue::collection_start(&collection, &detail.collection_history, Order::Reverse);
+        let mut queue = Queue::collection(&collection, start).unwrap();
+        queue.set_order(Order::Reverse);
+        assert_eq!(queue.list().current().title(), "Three");
+        assert_eq!(queue.list().next_index(), Some(1));
+
+        detail.video.collection = Some(collection);
+        let directory = Index::Collection(Arc::new(detail), Order::Reverse);
+        assert_eq!(directory.search("#3"), [0]);
+        assert_eq!(directory.search("1"), [2]);
+        assert_eq!(directory.search("One"), [2]);
     }
 
     #[test]

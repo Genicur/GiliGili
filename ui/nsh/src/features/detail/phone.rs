@@ -1374,6 +1374,60 @@ impl Details {
 }
 
 impl Details {
+    fn phone_subheader(self, tab: Tab) -> View {
+        let collection = tab == Tab::Collection;
+        let data = self.data.get();
+        let title = data
+            .video
+            .collection
+            .as_ref()
+            .map(|c| c.title.trim())
+            .filter(|title| collection && !title.is_empty())
+            .unwrap_or_else(|| tab.label());
+        let back = view()
+            .h(px(44.))
+            .flex_1()
+            .min_w_0()
+            .flex_row()
+            .items_center()
+            .gap(px(6.))
+            .pl(px(12.))
+            .role(AccessibilityRole::Button)
+            .label("返回简介")
+            .on_press(move || {
+                self.shell.note_touch_input();
+                self.select_tab(0);
+            })
+            .child(icon(BACK, 18., || tokens::INK.rgba()))
+            .child(
+                label(title.to_owned(), 15., tokens::INK)
+                    .flex_1()
+                    .font_weight(FontWeight::MEDIUM),
+            )
+            .child(collection.then(|| {
+                label(move || self.section_summary(tab).2, 13., tokens::MUTED).flex_none()
+            }));
+        view()
+            .test_id("phone-detail-subheader")
+            .flex_col()
+            .flex_none()
+            .child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .pr(px(6.))
+                    .child(focus_chrome(
+                        back,
+                        self.shell.ui_ctx,
+                        move || self.focus.get() == Focus::Tab(0),
+                        || false,
+                        tokens::radius::SM,
+                    ))
+                    .child(collection.then(|| self.collection_tools())),
+            )
+            .child(hairline())
+    }
+
     pub(super) fn phone_workspace(self, panel: Option<Panel>) -> View {
         let header = if panel.is_some() {
             view().flex_none().child(
@@ -1381,37 +1435,7 @@ impl Details {
                     move || matches!(self.tab.get(), Tab::About | Tab::Comments),
                     move || self.phone_tabs(),
                 )
-                .otherwise(move || {
-                    let base = view()
-                        .h(px(44.))
-                        .flex_row()
-                        .items_center()
-                        .gap(px(6.))
-                        .px(px(12.))
-                        .role(AccessibilityRole::Button)
-                        .label("返回简介")
-                        .on_press(move || {
-                            self.shell.note_touch_input();
-                            self.select_tab(0);
-                        })
-                        .child(icon(BACK, 18., || tokens::INK.rgba()))
-                        .child(
-                            label(move || self.tab.get().label(), 15., tokens::INK)
-                                .font_weight(FontWeight::MEDIUM),
-                        );
-                    view()
-                        .test_id("phone-detail-subheader")
-                        .flex_col()
-                        .flex_none()
-                        .child(focus_chrome(
-                            base,
-                            self.shell.ui_ctx,
-                            move || self.focus.get() == Focus::Tab(0),
-                            || false,
-                            tokens::radius::SM,
-                        ))
-                        .child(hairline())
-                }),
+                .otherwise(move || dynamic(move || self.phone_subheader(self.tab.get()))),
             )
         } else {
             self.detail_tabs()
