@@ -164,7 +164,7 @@ jobs:
               success) break ;;
               "") sleep 10 ;;
               missing)
-                previous_commit=$(git log -1 --first-parent --format=%H -- . ':(exclude,top,glob)*.md' ':!docs/**')
+                previous_commit=$(git log -1 --first-parent --format=%H -- . ':(exclude,top,glob)*.md' ':!docs/**' ':!website/**' ':!.github/workflows/website.yml')
                 [[ "$previous_commit" != "$commit" ]]
                 commit=$previous_commit ;;
               *) echo "CI for $commit ended with $result"; exit 1 ;;

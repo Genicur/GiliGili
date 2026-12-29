@@ -23,7 +23,7 @@ fn all_previews() -> PreviewPlatforms {
 
 fn affected(path: &str) -> Jobs {
     let under = |roots: &[&str]| roots.iter().any(|p| path.starts_with(p));
-    if path.starts_with("docs/")
+    if under(&["docs/", "website/"])
         || (!path.contains('/') && path.ends_with(".md"))
         || matches!(
             path,
@@ -38,6 +38,7 @@ fn affected(path: &str) -> Jobs {
                 | ".github/select-runners"
                 | ".github/workflows/release.yml"
                 | ".github/workflows/preview.yml"
+                | ".github/workflows/website.yml"
                 | ".github/workflows/release-publish.yml"
                 | ".github/workflows/flatpak.yml"
                 | ".github/workflows/microsoft-store.yml"
@@ -355,6 +356,7 @@ mod tests {
     fn select_affected_platforms() {
         for (path, jobs) in [
             ("docs/readme.md", Jobs::new()),
+            ("website/src/pages/index.astro", Jobs::new()),
             ("README.md", Jobs::new()),
             (".gitignore", Jobs::new()),
             ("LICENSE", Jobs::new()),
