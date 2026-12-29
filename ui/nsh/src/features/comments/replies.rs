@@ -799,12 +799,9 @@ impl Panel {
                         self.rebuild();
                         self.reveal();
                     }
-                    Action::Reply => {
-                        self.discussion
-                            .reply(Some(self.root_id), id, row.author.name, move || {
-                                self.login()
-                            })
-                    }
+                    Action::Reply => self
+                        .discussion
+                        .reply(Some(self.root_id), &row, move || self.login()),
                     Action::Like | Action::Dislike => self.discussion.write(
                         Edit::Vote {
                             id,

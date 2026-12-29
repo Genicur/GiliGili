@@ -163,7 +163,6 @@ impl Discussion {
         let scale = tokens::TypeScale::for_distance(ctx.get_untracked().distance);
         let body = if desktop { 14. } else { scale.body.max(15.) };
         let vote = row.vote;
-        let author = row.author.name.clone();
         let posted = if desktop {
             prose::posted(row.posted_at)
         } else {
@@ -230,6 +229,7 @@ impl Discussion {
         card.quote = panel.and_then(|p| p.quote(row));
         if writable {
             card = Self::actions(card, row, root.is_none());
+            card.replying = Some(computed(move || self.phone.replying_to(root.is_some(), id)));
         } else {
             card.meta.push_str(&format!(" · {} 赞", number(row.likes)));
         }
@@ -263,12 +263,18 @@ impl Discussion {
                     None,
                     login,
                 ),
-                CardAction::Reply => self.reply(root, id, author.clone(), login),
-                CardAction::More => {
+                CardAction::Reply | CardAction::More => {
                     self.shell.note_touch_input();
+                    let activate = |row: &Comment| {
+                        if kind == CardAction::Reply {
+                            self.reply(root, row, login);
+                        } else {
+                            self.comment_menu(row, root, press, login);
+                        }
+                    };
                     if let Some(panel) = panel {
                         if let Some(row) = panel.menu_row(id) {
-                            self.comment_menu(&row, root, press, login);
+                            activate(&row);
                         }
                     } else if let Some((index, row)) = self.rows.with_untracked(|rows| {
                         rows.iter()
@@ -279,7 +285,7 @@ impl Discussion {
                         if let Some(sharing) = self.sharing {
                             sharing.with(|s| (s.focus)(index));
                         }
-                        self.comment_menu(&row, root, press, login);
+                        activate(&row);
                     }
                 }
                 _ => press(),

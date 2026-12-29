@@ -47,6 +47,7 @@ icons!(
     COPY: "copy", EDIT: "edit-pencil", COMPOSE: "page-edit", LOG_IN: "log-in", ERASE: "trash", DONE: "check",
     SAVE: "bookmark", SAVE_SOLID: "bookmark-solid", LIST: "list", SHIELD: "shield",
     SOUND: "sound-high", MUTE: "sound-off", HEADSET: "headset", AIRPLAY: "airplay", HD_DISPLAY: "hd-display", TIMER: "timer",
+    SUN: "sun-light", CHECK_CIRCLE: "check-circle", WARNING_CIRCLE: "warning-circle",
     ACTIVITY: "activity", BROADCAST: "antenna-signal", ANIME: "tv", FILM: "cinema-old",
     LIVE: "antenna-signal", FILTER: "filter-list", STATS: "stats-report", CLOCK: "clock",
     NEXT: "skip-next", PREV: "skip-prev",

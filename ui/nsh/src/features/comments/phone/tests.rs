@@ -317,6 +317,24 @@ fn phone_comments_keep_guest_actions_local_and_reset_draft_on_account_change() -
 }
 
 #[test]
+fn reply_context_stays_on_one_line_and_respects_folded_comments() {
+    let mut row = item();
+    row.message = " 第一行\n第二行 ".into();
+    assert_eq!(super::composer::reply_excerpt(&row), "第一行 第二行");
+    row.folded = true;
+    assert_eq!(super::composer::reply_excerpt(&row), "评论已折叠");
+    row.folded = false;
+    row.message.clear();
+    row.pictures.push(app_core::comments::Picture {
+        url: String::new(),
+        width: 1,
+        height: 1,
+        motion: None,
+    });
+    assert_eq!(super::composer::reply_excerpt(&row), "[图片]");
+}
+
+#[test]
 fn timestamps_are_relative_and_never_negative() {
     assert_eq!(relative(0, 123), "");
     assert_eq!(relative(200, 123), "刚刚");
@@ -558,7 +576,24 @@ fn composer_tools_and_comment_management_actions_work_end_to_end() -> Result<(),
     assert!(ui.screen().id("label:回复 路人评论者").is_ok());
     ui.press("id:comment-reply-102")?;
     ui.wait_for("text:回复 @路人评论者")?;
+    assert_eq!(ui.screen().count("text:路人评论内容")?, 2);
+    assert!(
+        ui.screen()
+            .accessibility_state("id:comment-reply-102")?
+            .selected
+    );
+    assert!(
+        !ui.screen()
+            .accessibility_state("id:comment-reply-101")?
+            .selected
+    );
     ui.press("label:取消回复")?;
+    assert!(ui.screen().id("id:comment-reply-excerpt").is_err());
+    assert!(
+        !ui.screen()
+            .accessibility_state("id:comment-reply-102")?
+            .selected
+    );
     ui.send_host_event("giligili.seedEmotes", json!(true))?;
     ui.send_host_event("giligili.seedAttachment", json!(true))?;
     ui.wait_for("id:comment-attachment-0")?;

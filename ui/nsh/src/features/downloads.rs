@@ -1103,7 +1103,11 @@ impl Manager {
                 return;
             }
             (Focus::Row(key, true), "ok") => {
-                self.confirm(key);
+                if self.shell.policy().is_tv() {
+                    self.confirm(key);
+                } else {
+                    self.offer(Some(key));
+                }
                 return;
             }
             (focus, direction) => {

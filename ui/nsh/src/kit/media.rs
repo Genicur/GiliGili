@@ -133,26 +133,80 @@ impl VideoCover {
         }
     }
 
-    fn history_progress(self, size: impl Fn() -> f32 + 'static) -> impl IntoElement {
-        text(move || {
-            self.data.with(|v| {
-                if v.finished() {
-                    "已看完".to_owned()
-                } else {
-                    v.watched(true).unwrap_or_else(|| "刚刚开始".to_owned())
-                }
-            })
-        })
-        .flex_none()
-        .number_of_lines(1)
-        .text_size(move || px(size()))
-        .text_color(move || {
-            if self.data.with(|v| v.finished()) {
-                tokens::status::SUCCESS.rgba()
+    fn history_actions(self, index: Rc<dyn Fn() -> usize>, options: Rc<dyn Fn()>) -> View {
+        let data = self.data;
+        let size = move || px(TypeScale::for_distance(self.ctx.get().distance).meta);
+        let complete =
+            computed(move || data.with(|v| v.progress == Some(WatchProgress::Completed)));
+        let ink = move || {
+            if complete.get() {
+                tokens::MUTED
             } else {
-                tokens::MUTED.rgba()
+                tokens::ACCENT
             }
-        })
+            .rgba()
+        };
+        view()
+            .flex_row()
+            .items_center()
+            .gap(px(6.))
+            .child(
+                view()
+                    .pointer_events(PointerEvents::None)
+                    .flex_row()
+                    .items_center()
+                    .gap(px(4.))
+                    .px(px(8.))
+                    .py(px(4.))
+                    .rounded_full()
+                    .bg(move || {
+                        if complete.get() {
+                            tokens::transparent()
+                        } else {
+                            tokens::SELECTION.rgba()
+                        }
+                    })
+                    .child(dynamic(move || {
+                        icon(if complete.get() { REPEAT } else { PLAY_SOLID }, 14., ink)
+                    }))
+                    .child(
+                        text(move || {
+                            data.with(|v| match v.progress {
+                                Some(WatchProgress::Completed) => "重新播放".to_owned(),
+                                Some(WatchProgress::Elapsed(time)) if !time.is_zero() => {
+                                    format!("继续 {}", clock(time.as_secs()))
+                                }
+                                _ => "开始观看".to_owned(),
+                            })
+                        })
+                        .number_of_lines(1)
+                        .tabular_nums()
+                        .text_size(size)
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(ink),
+                    ),
+            )
+            .child(view().flex_1().min_w_0().child(when(
+                move || complete.get(),
+                move || {
+                    text("已看完")
+                        .number_of_lines(1)
+                        .text_size(size)
+                        .text_color(tokens::MUTED)
+                },
+            )))
+            .child(
+                more_button("记录选项", move || options())
+                    .bind_test_id(move || format!("history-more-{}", index()))
+                    .right_0()
+                    .size(px(32.))
+                    .hit_slop(EdgeInsets::all(px(6.)))
+                    .items_center()
+                    .justify_center()
+                    .child(icon(MORE_HORIZ, 18., || tokens::MUTED.rgba())),
+            )
+            .pr(px(36.))
+            .min_h(px(32.))
     }
 
     pub fn playlist_entry(self, selected: impl Fn() -> bool + Copy + 'static) -> View {
@@ -283,7 +337,19 @@ impl VideoCover {
                 }
             })
             .child(
-                VideoCard::progress(move || data.with(|v| v.fraction()), 2.).bg(move || {
+                VideoCard::progress(
+                    move || {
+                        data.with(|v| {
+                            if matches!(format, Format::Row) && v.history && !ctx.get().is_tv() {
+                                0.
+                            } else {
+                                v.fraction()
+                            }
+                        })
+                    },
+                    2.,
+                )
+                .bg(move || {
                     if !large && data.with(|video| video.finished()) {
                         tokens::status::SUCCESS.rgba()
                     } else {
@@ -633,6 +699,7 @@ impl VideoRow {
         index: impl Fn() -> usize + Copy + 'static,
         focused: impl Fn() -> bool + Copy + 'static,
         can_open_creator: impl Fn() -> bool + Copy + 'static,
+        history_actions: impl Fn() -> bool + Copy + 'static,
         press: impl Fn() + 'static,
         options: impl Fn() + Copy + 'static,
         creator: impl Fn() + Copy + 'static,
@@ -645,6 +712,7 @@ impl VideoRow {
             Some(RowCreator {
                 index: Rc::new(index),
                 enabled: Rc::new(can_open_creator),
+                history_actions: Rc::new(history_actions),
                 options: Rc::new(options),
                 open: Rc::new(creator),
             }),
@@ -712,6 +780,15 @@ impl VideoRow {
                 .text_size(move || px(scale().card_title))
                 .font_weight(FontWeight::MEDIUM);
         }
+        let actions = creator.as_ref().map(|row| {
+            let enabled = row.history_actions.clone();
+            let index = row.index.clone();
+            let options = row.options.clone();
+            when(
+                move || data.with(|v| v.history) && enabled(),
+                move || self.cover.history_actions(index.clone(), options.clone()),
+            )
+        });
         let owner_line: AnyElement = if let Some(creator) = creator {
             let policy = ctx.get_untracked();
             let index = creator.index;
@@ -726,7 +803,14 @@ impl VideoRow {
                     .text_size(move || px(scale().meta))
             };
             view()
-                .flex_1()
+                .flex_shrink(1.)
+                .flex_grow(move || {
+                    if data.with(|v| v.history) {
+                        0_f32
+                    } else {
+                        1_f32
+                    }
+                })
                 .min_w_0()
                 .flex_row()
                 .items_center()
@@ -770,7 +854,7 @@ impl VideoRow {
                     )
                     .otherwise(move || {
                         text(move || data.get().metadata())
-                            .flex_1()
+                            .flex_shrink(1.)
                             .min_w_0()
                             .number_of_lines(1)
                             .text_color(tokens::MUTED)
@@ -821,26 +905,35 @@ impl VideoRow {
             Some(
                 view()
                     .gap(px(3.))
-                    .child(when(
-                        move || !ctx.get().is_tv() && data.with(|v| v.history && v.badge.is_some()),
-                        move || {
-                            text(move || data.get().badge.clone().unwrap_or_default())
-                                .text_size(move || px(scale().meta))
-                                .text_color(tokens::MUTED)
-                                .number_of_lines(1)
-                        },
-                    ))
                     .child(
                         view()
                             .flex_row()
                             .items_center()
-                            .gap(px(5.))
                             .child(owner_line)
                             .child(when(
-                                move || !ctx.get().is_tv() && data.with(|v| v.history),
-                                move || self.cover.history_progress(move || scale().meta),
+                                move || {
+                                    !ctx.get().is_tv()
+                                        && data.with(|v| v.history && v.badge.is_some())
+                                },
+                                move || {
+                                    text(move || {
+                                        data.with(|v| {
+                                            let time = v.badge.as_deref().unwrap_or_default();
+                                            if v.owner.is_empty() {
+                                                time.to_owned()
+                                            } else {
+                                                format!("  ·  {time}")
+                                            }
+                                        })
+                                    })
+                                    .text_size(move || px(scale().meta))
+                                    .text_color(tokens::MUTED)
+                                    .number_of_lines(1)
+                                    .max_w(relative(0.55))
+                                },
                             )),
-                    ),
+                    )
+                    .children(actions),
             ),
             stats.map(|t| {
                 t.number_of_lines(1)
@@ -858,6 +951,7 @@ impl VideoRow {
 struct RowCreator {
     index: Rc<dyn Fn() -> usize>,
     enabled: Rc<dyn Fn() -> bool>,
+    history_actions: Rc<dyn Fn() -> bool>,
     options: Rc<dyn Fn()>,
     open: Rc<dyn Fn()>,
 }

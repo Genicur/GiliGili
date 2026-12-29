@@ -197,6 +197,20 @@ impl Browser {
                     || (library::uses_rows(ctx.get(), r) && self.history.list_mode.get())
             })
         };
+        let history_actions = move || {
+            !ctx.get().is_tv()
+                && self.route.with(library::history)
+                && !self.history.editing.get()
+                && !self.cloud_history.selecting.get()
+                && read().is_some_and(|c| {
+                    matches!(c.target, Target::Online(_))
+                        || (self.route.with(|r| matches!(r, Browse::History(_)))
+                            && matches!(
+                                c.target,
+                                Target::Series(_) | Target::TimedSeries(..) | Target::Offline(_)
+                            ))
+                })
+        };
         let is_follow_card = move || {
             read().is_some_and(|c| self.rows.with(|r| r.follows.contains_key(&c.target.key())))
         };
@@ -297,6 +311,7 @@ impl Browser {
                             index,
                             focused,
                             can_open_creator,
+                            history_actions,
                             move || {
                                 self.shell.note_touch_input();
                                 self.show(index())
@@ -405,6 +420,7 @@ impl Browser {
                     !ctx.get().is_tv()
                         && self.shell.secure_storage
                         && self.route.with(library::cloud_history)
+                        && !(list_mode() && history_actions())
                         && self.cloud_history.can_manage(self)
                         && !self.cloud_history.selecting.get()
                         && read().is_some_and(|c| c.history_key.is_some())
