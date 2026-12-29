@@ -4,6 +4,7 @@ use app_core::pgc::SeasonKind;
 pub use app_core::system_media::SystemMedia;
 
 use serde::{Deserialize, Serialize};
+use danmaku_core::preferences::{DEFAULT_FONT_SCALE, MAX_FONT_SCALE, MIN_FONT_SCALE};
 
 use app_core::streams::{
     AudioQuality, AudioQualityPreference, Codec, LiveQuality, LiveQualityPreference,
@@ -536,7 +537,8 @@ pub struct LiveDisplay {
     pub chat_medals: ChatMedals,
     pub auto_wear_medal: bool,
     pub danmaku_opacity: u16,
-    pub danmaku_size: u16,
+    #[serde(flatten, with = "live_danmaku_scale")]
+    pub danmaku_scale: u16,
     pub danmaku_area: u16,
     pub danmaku_duration: u16,
     pub super_chat: SuperChatDisplay,
@@ -553,7 +555,7 @@ impl Default for LiveDisplay {
             chat_medals: ChatMedals::All,
             auto_wear_medal: false,
             danmaku_opacity: 80,
-            danmaku_size: 22,
+            danmaku_scale: DEFAULT_FONT_SCALE,
             danmaku_area: 50,
             danmaku_duration: 7,
             super_chat: SuperChatDisplay::Active,
@@ -565,10 +567,39 @@ impl Default for LiveDisplay {
     }
 }
 
+const LIVE_DANMAKU_PX: u16 = 22;
+
+mod live_danmaku_scale {
+    use super::{DEFAULT_FONT_SCALE, LIVE_DANMAKU_PX, MAX_FONT_SCALE, MIN_FONT_SCALE};
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(percent: &u16, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_map([("danmaku_scale", percent)])
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(de: D) -> Result<u16, D::Error> {
+        #[derive(Deserialize)]
+        struct Stored {
+            danmaku_scale: Option<u16>,
+            danmaku_size: Option<u16>,
+        }
+        let saved = Stored::deserialize(de)?;
+        Ok(saved
+            .danmaku_scale
+            .or_else(|| saved.danmaku_size.map(|px| px.saturating_mul(100) / LIVE_DANMAKU_PX))
+            .unwrap_or(DEFAULT_FONT_SCALE)
+            .clamp(MIN_FONT_SCALE, MAX_FONT_SCALE))
+    }
+}
+
 impl LiveDisplay {
+    pub fn danmaku_font_size(&self) -> f32 {
+        f32::from(LIVE_DANMAKU_PX) * f32::from(self.danmaku_scale) / 100.
+    }
+
     fn normalize(&mut self) {
         self.danmaku_opacity = self.danmaku_opacity.min(100);
-        self.danmaku_size = self.danmaku_size.clamp(12, 36);
+        self.danmaku_scale = self.danmaku_scale.clamp(MIN_FONT_SCALE, MAX_FONT_SCALE);
         self.danmaku_area = self.danmaku_area.clamp(10, 100);
         self.danmaku_duration = self.danmaku_duration.clamp(3, 15);
         self.super_chat_width = self.super_chat_width.clamp(160, 420);
@@ -606,6 +637,24 @@ mod tests {
         AudioQuality, AudioQualityPreference, Buffer, CdnKind, LiveQuality, LiveQualityPreference,
         MediaChange, MediaPrefs, MiniPlayerWidth, PlayerSidebarTab, PlayerSidebarWidth,
     };
+
+    #[test]
+    fn live_danmaku_preserves_legacy_sizes_and_scales_from_22_pixels() {
+        use super::LiveDisplay;
+        let legacy: LiveDisplay = serde_json::from_str(r#"{"danmaku_size":34}"#).unwrap();
+        assert_eq!(legacy.danmaku_scale, 154);
+        let current: LiveDisplay = serde_json::from_str(r#"{"danmaku_scale":34}"#).unwrap();
+        assert_eq!(current.danmaku_scale, 50);
+        let mut prefs = LiveDisplay::default();
+        assert_eq!(prefs.danmaku_scale, 100);
+        for (percent, size) in [(50, 11.), (100, 22.), (200, 44.)] {
+            prefs.danmaku_scale = percent;
+            prefs.normalize();
+            assert_eq!(prefs.danmaku_font_size(), size);
+            let saved = serde_json::to_string(&prefs).unwrap();
+            assert_eq!(serde_json::from_str::<LiveDisplay>(&saved).unwrap(), prefs);
+        }
+    }
 
     #[test]
     fn gpu_buffer_preferences_preserve_auto_zero_and_platform_overrides() {

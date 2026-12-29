@@ -452,7 +452,7 @@ final class GiliGiliVideoOverlay: UIView {
         }
         let s = payload.style
         let nextStyle = GiliGiliLiveStyle(
-            scale: max(30, min(300, s?.scale ?? 100)),
+            scale: max(50, min(200, s?.scale ?? 100)),
             weight: max(100, min(900, s?.weight ?? 600)),
             lineHeight: max(10, min(30, s?.lineHeight ?? 16)),
             outline: max(0, min(50, s?.outline ?? 15)),
@@ -1361,7 +1361,7 @@ private actor GiliGiliOverlayPreparation {
         }
         let style = timeline.style
         let base = max(22, min(36, size.height / 22))
-        let fontSize = base * CGFloat(max(30, min(300, style?.scale ?? 100))) / 100
+        let fontSize = base * CGFloat(max(50, min(200, style?.scale ?? 100))) / 100
         let defaultFont = CTFontCreateUIFontForLanguage(.system, fontSize, nil)
             ?? CTFontCreateWithName("Helvetica" as CFString, fontSize, nil)
         let weight: UIFont.Weight

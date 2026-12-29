@@ -835,7 +835,7 @@ jobs:
           if [[ $MSYSTEM == MINGW64 ]]; then
             packages+=(gcc)
           fi
-          pacman -S --needed --noconfirm "${packages[@]/#/$MINGW_PACKAGE_PREFIX-}"
+          bash scripts/desktop/windows/install-msys2 "${packages[@]/#/$MINGW_PACKAGE_PREFIX-}"
 
       - name: Configure MinGW
         shell: pwsh

@@ -630,7 +630,7 @@ impl LiveView {
                                 palette,
                                 cx,
                             ),
-                            self.danmaku_popover(available, palette, cx),
+                            self.danmaku_popover(available, palette, window, cx),
                             Some(self.player_chat_editor(available[0], window, cx)),
                         ))
                     })
@@ -1134,7 +1134,8 @@ impl LiveView {
         &self,
         available: [f32; 2],
         palette: Palette,
-        cx: &Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let focus = self.danmaku_settings_focus.clone();
         let trigger =
@@ -1156,13 +1157,38 @@ impl LiveView {
             let scale = cx.global::<ui_core::services::CurrentSettings>().0.scale();
             let width = (available[0] - 40.).clamp(1., 292. * scale);
             let height = (available[1] - CONTROLS_HEIGHT * scale - 24.).max(96.);
-            player::popover_scroll(id, width, height).child(self.display_panel(style, palette, cx))
+            player::popover_scroll(id, width, height)
+                .child(self.display_panel(style, palette, window, cx))
         });
         self.playback_popover(Panel::Danmaku, trigger, content, cx)
     }
 
-    fn display_panel(&self, style: bool, palette: Palette, cx: &Context<Self>) -> Div {
+    fn display_panel(
+        &self,
+        style: bool,
+        palette: Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let prefs = self.prefs.live_display;
+        let size = (!style).then(|| {
+            player::danmaku_slider(
+                ui_core::preferences::danmaku::Numeric::WindowSize,
+                "弹幕字号",
+                prefs.danmaku_scale,
+                palette,
+                window,
+                cx,
+                |view, value, released, cx| {
+                    if released {
+                        view.edit_display(|prefs| prefs.danmaku_scale = value, cx);
+                    } else {
+                        view.prefs.live_display.danmaku_scale = value;
+                        cx.notify();
+                    }
+                },
+            )
+        });
         let values = |id: &'static str,
                       label: &'static str,
                       suffix: &'static str,
@@ -1250,14 +1276,7 @@ impl LiveView {
                 [25, 50, 80, 100],
                 |prefs, value| prefs.danmaku_opacity = value,
             ))
-            .child(values(
-                "live-dm-size",
-                "弹幕字号",
-                "",
-                prefs.danmaku_size,
-                [16, 22, 28, 34],
-                |prefs, value| prefs.danmaku_size = value,
-            ))
+            .children(size)
             .child(values(
                 "live-dm-duration",
                 "滚动时长",

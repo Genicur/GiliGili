@@ -170,6 +170,7 @@ impl SettingsView {
             current,
             |view, style, window, cx| {
                 view.edit_settings(window, cx, |settings| settings.danmaku.set_style(style));
+                view.sync_danmaku_sizes(window, cx);
             },
             cx,
         );
@@ -181,23 +182,49 @@ impl SettingsView {
         let show_style = rows.matches(defaults, STYLE);
         let controls = show_style.then(|| editable_presets(presets, (!direct).then_some(custom)));
         let numbers = [
-            (Numeric::WindowSize, "danmaku-font-size"),
-            (Numeric::FullscreenSize, "danmaku-fullscreen-font-size"),
             (Numeric::Weight, "danmaku-font-weight"),
             (Numeric::Outline, "danmaku-outline"),
             (Numeric::LineHeight, "danmaku-line-height"),
         ];
         let expanded = direct || show_style && rows.expanded(Detail::Danmaku, cx);
-        let fields = numbers
-            .into_iter()
-            .filter(|(kind, _)| {
-                expanded || !rows.query.is_empty() && kind.setting().label.contains(rows.query)
-            })
-            .map(|(kind, id)| {
+        let visible = |kind: Numeric| {
+            expanded || !rows.query.is_empty() && kind.setting().label.contains(rows.query)
+        };
+        let mut fields = Vec::new();
+        for (kind, slider) in &self.danmaku_sizes {
+            let kind = *kind;
+            if !visible(kind) {
+                continue;
+            }
+            let setting = kind.setting();
+            let value = slider.read(cx).value().end().round() as u16;
+            let default = setting.value(&Prefs::default());
+            let control = self.slider_with_reset(
+                SliderReset {
+                    slider,
+                    label: setting.label,
+                    readout: (setting.format)(value),
+                    tooltip: None,
+                    reset_id: if kind == Numeric::WindowSize {
+                        "reset-danmaku-font-size"
+                    } else {
+                        "reset-danmaku-fullscreen-font-size"
+                    },
+                    reset_label: "恢复默认字号",
+                    is_default: value == default,
+                },
+                palette,
+                move |view, window, cx| view.set_danmaku_size(kind, default, window, cx),
+                cx,
+            );
+            fields.push((setting.label, control.into_any_element()));
+        }
+        for (kind, id) in numbers {
+            if visible(kind) {
                 let (_, label, _, control) = number(defaults, kind, id);
-                (label, control)
-            })
-            .collect::<Vec<_>>();
+                fields.push((label, control));
+            }
+        }
         let details = (!fields.is_empty()).then(|| crate::ui::settings::grouped_controls(fields));
         if let Some(row) = disclosure_row(STYLE, controls, details, palette, cx) {
             rows.push(defaults, row.id(STYLE));

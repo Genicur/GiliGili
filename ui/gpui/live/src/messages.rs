@@ -254,7 +254,7 @@ impl LiveView {
                 overlay: overlay.clone(),
                 cues: self.messages.cues.clone(),
                 style: Style {
-                    font_size: f32::from(prefs.danmaku_size),
+                    font_size: prefs.danmaku_font_size(),
                     font_weight: 600,
                     outline: ui_core::preferences::danmaku::Style::STANDARD_OUTLINE,
                     line_height: 1.5,
