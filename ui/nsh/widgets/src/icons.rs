@@ -40,7 +40,7 @@ macro_rules! icons {
 
 icons!(
     INFO: "info-circle", THUMB: "thumbs-up", LIKED: "thumbs-up-solid", STAR: "star", STAR_SOLID: "star-solid", HEART: "heart", HEART_SOLID: "heart-solid", SHARE: "share-ios",
-    COMMENT: "chat-bubble-empty", SCAN_LINE: "scan-qr-code", MEDAL: "medal", NOTES: "notes", QR_CODE: "qr-code", CPU: "cpu", NETWORK: "network-right",
+    COMMENT: "chat-bubble-empty", REPLY: "chat-bubble", SCAN_LINE: "scan-qr-code", MEDAL: "medal", NOTES: "notes", QR_CODE: "qr-code", CPU: "cpu", NETWORK: "network-right",
     PLUS: "plus", CHEVRON_UP: "nav-arrow-up", CHEVRON_DOWN: "nav-arrow-down",
     TROPHY: "trophy", CALENDAR: "calendar", FLAME: "fire-flame",
     MEDIA_IMAGE: "media-image",

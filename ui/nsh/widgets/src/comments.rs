@@ -312,7 +312,7 @@ impl Action {
             Self::Like => ("like", THUMB, "点赞"),
             Self::Dislike if selected => ("dislike", DISLIKED, "取消点踩"),
             Self::Dislike => ("dislike", DOWN, "点踩"),
-            Self::Reply => ("reply", UNDO, "回复"),
+            Self::Reply => ("reply", REPLY, "回复"),
             Self::More => ("more", MORE_HORIZ, "更多操作"),
             Self::Thread => ("thread", COMMENT, "查看回复"),
             Self::Author => ("author", PROFILE, "作者主页"),
