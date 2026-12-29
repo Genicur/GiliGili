@@ -3609,6 +3609,40 @@ impl DetailView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let Some(choices) = self.interaction_controls(layout, window, cx) else {
+            return self.player_stage(layout, false, window, cx);
+        };
+        match layout {
+            PlayerLayout::Inline(_) => div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .child(self.player_stage(layout, true, window, cx))
+                .child(choices.mt(ui::rem(10.))),
+            PlayerLayout::Expanded(mut expanded) => {
+                let owner = cx.entity();
+                interactive::expanded_with_choices(
+                    expanded.stage[1],
+                    choices,
+                    move |size, window, cx| {
+                        expanded.stage = [size.width.into(), size.height.into()];
+                        owner.update(cx, |view, cx| {
+                            view.player_stage(PlayerLayout::Expanded(expanded), true, window, cx)
+                        })
+                    },
+                )
+            }
+        }
+        .into_any_element()
+    }
+
+    fn player_stage(
+        &mut self,
+        layout: PlayerLayout,
+        showing_choices: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let size = layout.stage();
         let fullscreen_layout = layout.fullscreen();
         let fullscreen = fullscreen_layout.is_some();
@@ -3621,7 +3655,6 @@ impl DetailView {
         } else {
             div().relative().size_full().bg(rgb(player_color::STRIP))
         };
-        let frame = frame.when(fullscreen, |frame| frame.size_full());
         if self.player_window.shows_placeholder() {
             return ui::theme::PlayerTheme::scope(frame.child(self.pip_placeholder(cx)), cx);
         }
@@ -3946,8 +3979,8 @@ impl DetailView {
                 .right_2()
                 .child(badge.bg(gpui_kit::rgba(player_color::OVERLAY)))
         }));
-        let foreground = [self.interaction_controls(cx), self.cast_panel(cx)];
-        let foreground_clear = foreground.iter().all(Option::is_none);
+        let cast_panel = self.cast_panel(cx);
+        let foreground_clear = !showing_choices && cast_panel.is_none();
         let content = card
             .when(fullscreen, |card| card.size_full())
             .child(self.vod_overlay(layout, foreground_clear, window, cx))
@@ -3956,7 +3989,7 @@ impl DetailView {
                 hint.when(fullscreen, |hint| hint.top(ui::rem(player::FULLSCREEN_HEADER_HEIGHT)))
             }))
             .children(self.danmaku_feedback(cx))
-            .children(foreground.into_iter().flatten());
+            .children(cast_panel);
         ui::theme::PlayerTheme::scope(
             frame
                 .child(content)
