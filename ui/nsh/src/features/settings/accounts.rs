@@ -1023,12 +1023,14 @@ impl Editor {
                                                             .px(px(6.))
                                                             .py(px(2.))
                                                             .rounded(px(tokens::radius::XS))
-                                                            .bg(tokens::SELECTION)
+                                                            .bg(tokens::Tone::AuthorBadgeTint)
                                                             .child(
                                                                 text("主账号")
                                                                     .text_size(px(11.))
                                                                     .font_weight(FontWeight::MEDIUM)
-                                                                    .text_color(tokens::ACCENT)
+                                                                    .text_color(
+                                                                        tokens::Tone::AuthorBadge,
+                                                                    )
                                                                     .number_of_lines(1),
                                                             )
                                                     })),

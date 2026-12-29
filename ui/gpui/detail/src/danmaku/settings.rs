@@ -65,25 +65,12 @@ impl DetailView {
             .child(divider().child(player::danmaku_setting("显示类型").child(
                 player::danmaku_presets(palette).children(BLOCK_TYPES.map(|(kind, label)| {
                     let shown = !state.blocks_type(kind);
-                    let glyph = match kind {
-                        danmaku_core::preferences::BlockType::Scroll => Some("danmaku-scroll"),
-                        danmaku_core::preferences::BlockType::Top => Some("danmaku-top"),
-                        danmaku_core::preferences::BlockType::Bottom => Some("danmaku-bottom"),
-                        _ => None,
-                    };
                     player::danmaku_preset(("block-danmaku", kind as usize), "", shown, palette)
                         .accessibility_label(format!("显示{label}弹幕"))
                         .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .children(glyph.map(|name| {
-                                    Icon::empty().path(format!("iconoir/{name}.svg")).size(ui::rem(14.))
-                                }))
-                                .child(div().child(label).when(!shown, |label| {
-                                    label.text_color(rgb(palette.muted)).line_through()
-                                })),
+                            div().child(label).when(!shown, |label| {
+                                label.text_color(rgb(palette.muted)).line_through()
+                            }),
                         )
                         .on_click(cx.listener(move |view, _, _, cx| {
                             if let Some(quick) = view.danmaku_quick_mut(cx) {

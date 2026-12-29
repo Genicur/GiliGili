@@ -297,7 +297,7 @@ fn account_identity(
                 .child(name.to_owned()),
         )
         .children(main.then(|| {
-            ui::badge(palette, "主账号", Some(palette.info), true)
+            ui::badge(palette, "主账号", Some(palette.author_badge), true)
                 .debug_selector(|| "main-account-badge".into())
         }));
     div()
