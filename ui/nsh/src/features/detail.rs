@@ -250,7 +250,7 @@ pub(super) fn page(
     let target = stored(link);
     let follow = match &launch {
         LaunchMode::Fresh { follow, .. } => *follow,
-        LaunchMode::Transfer(_) | LaunchMode::BackgroundAudio => None,
+        LaunchMode::Transfer(_) => None,
     };
     let advancing = matches!(&launch, LaunchMode::Transfer(slot) if slot.borrow().as_ref().is_some_and(player::Transfer::advancing));
     let launch = stored(Some(launch));
@@ -704,9 +704,7 @@ impl Details {
         let data = stored(detail);
         let related = signal_with(Vec::new(), SignalEquals::Never);
         let locator = locator::Locator::new(shell);
-        let background = matches!(launch, LaunchMode::BackgroundAudio);
         let (start_audio, launch_watch_later, transfer) = match launch {
-            LaunchMode::BackgroundAudio => (true, false, None),
             LaunchMode::Fresh {
                 start_audio,
                 watch_later,
@@ -742,9 +740,6 @@ impl Details {
             },
             related,
         );
-        if background && shell.background_audio {
-            player.background_on_start();
-        }
         let workspace = match shell.family {
             UiFamily::Phone => Workspace::Phone(
                 (data.get().is_upload() && data.get().video.aid.is_some())

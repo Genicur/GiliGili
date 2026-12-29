@@ -1655,8 +1655,9 @@ mod tests {
                 panel.set_guest_for_test();
             }
             d.discussion.test_fill_comments(12);
-            on_host_event("test.active", move |_| {
-                d.player.set_active_for_test();
+            on_host_event("test.active", move |value| {
+                d.player
+                    .set_active_for_test(media_core::playback::Mode::vod(value == "audio"));
             });
             let refreshed = signal(false);
             effect(move || {
@@ -1702,6 +1703,7 @@ mod tests {
                     "smallest_width_dp": 390,
                     "can_rotate": true,
                     "online_audio": true,
+                    "background_audio": true,
                     "offline": true,
                     "pip": false,
                     "secure_storage": true,
@@ -1757,6 +1759,40 @@ mod tests {
             }),
         )
         .map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn listening_starts_background_audio_when_playback_begins() -> Result<(), String> {
+        for os in [Os::Android, Os::Ios] {
+            let (_private, mut ui) = start_phone(os)?;
+            let report = |ui: &mut Headless, id: i64, playing: bool, active: bool| {
+                ui.clear_commands();
+                ui.native_event(
+                    "id:native-player",
+                    "status",
+                    json!({
+                        "id": id, "phase": "ready", "foreground": true, "playing": playing,
+                        "audioReady": true, "backgroundAudio": active, "durationMs": 120000
+                    }),
+                )?;
+                Ok::<_, String>(ui.screen().commands().iter().any(|(_, cmd)| {
+                    matches!(cmd, nsh_core::Command::Native { name, args }
+                        if name.as_ref() == "backgroundAudio" && args.as_i64() == Some(id))
+                }))
+            };
+            assert!(!report(&mut ui, 1, true, false)?);
+            ui.send_host_event("test.active", json!("audio"))?;
+            assert!(!report(&mut ui, 1, false, false)?);
+            assert!(!report(&mut ui, 2, true, false)?);
+            assert!(report(&mut ui, 1, true, false)?);
+            assert!(!report(&mut ui, 1, true, false)?);
+            assert!(!report(&mut ui, 1, false, true)?);
+            assert!(!report(&mut ui, 1, true, true)?);
+            assert!(!report(&mut ui, 1, false, false)?);
+            assert!(report(&mut ui, 1, true, false)?);
+            assert!(ui.screen().id("id:background-audio").is_err());
+        }
+        Ok(())
     }
 
     #[test]

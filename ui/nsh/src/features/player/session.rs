@@ -839,7 +839,7 @@ impl Player {
             && let Some(active_id) = self.session_id()
             && event.data.get("id").and_then(Value::as_i64) == Some(active_id)
         {
-            self.message("未能开启后台播放，请留在前台重试");
+            self.message("未能开启后台播放，请在前台暂停后继续播放以重试");
             return;
         }
         if event.name.as_ref() == "statistics" {
@@ -917,18 +917,6 @@ impl Player {
         let was_playing = old.playing;
         let old_ended = old.is_ended();
         let old_phase_label = old.phase_label();
-        let background_audio = old.background_audio;
-        if next.background_audio != background_audio
-            && next.foreground
-            && !next.is_released()
-            && !next.is_ended()
-        {
-            self.message(if next.background_audio {
-                "已开启后台播放 · 仅当前音轨"
-            } else {
-                "后台播放已关闭"
-            });
-        }
         if let NativeState::Error {
             category: NativeErrorCategory::AudioOutput,
             ref message,
@@ -1086,6 +1074,12 @@ impl Player {
             && self
                 .on_start
                 .with(|start| start.take_on_start(&next.playback_phase()));
+        let start_background = self.shell.background_audio
+            && next.playing_audio_in_foreground()
+            && !next.background_audio
+            && !old.playing_audio_in_foreground()
+            && self.mode.get_untracked().audio_only()
+            && untracked(lifecycle) != Lifecycle::Background;
         let duration_ms = next.duration_ms;
         self.session.set(SessionState::Active {
             session_id: active_id,
@@ -1094,6 +1088,9 @@ impl Player {
             native: next,
             pending_seek: next_pending_seek,
         });
+        if start_background {
+            self.video.command("backgroundAudio", json!(active_id));
+        }
         if !released && duration_ms > 0 {
             self.sync_heat(duration_ms);
         }
@@ -1440,14 +1437,15 @@ impl Player {
     }
 
     #[cfg(test)]
-    pub(in crate::features) fn set_active_for_test(self) {
+    pub(in crate::features) fn set_active_for_test(self, mode: Mode) {
+        self.mode.set(mode);
         self.request.cancel();
         self.resume_check.cancel();
         let clip = self.active_clip();
         let mut native = NativeStatus::initial(1, 0, true);
         native.state = NativeState::Playing;
         native.foreground = true;
-        native.first_frame = true;
+        native.first_frame = !mode.audio_only();
         native.duration_ms = 300_000;
         native.width = 1920;
         native.height = 1080;
@@ -1718,7 +1716,6 @@ impl Player {
             compact: stage_w < COMPACT_WIDTH,
             offline: self.offline.is_some(),
             audio_only: self.mode.get_untracked().audio_only(),
-            background_audio: self.shell.background_audio,
             pip: self.shell.pip,
             rotate: self.shell.can_rotate.get_untracked(),
             full,
@@ -2336,7 +2333,6 @@ impl Player {
             }
             Tool::OrientationLock => {}
             Tool::Lock => self.set_locked(!self.is_locked_untracked()),
-            Tool::Background => self.toggle_background(),
             Tool::Timer => self.set_surface(PlayerSurface::SleepTimer),
             Tool::Statistics => {
                 if self.session_id().is_none() {

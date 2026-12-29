@@ -869,6 +869,7 @@ final class GiliGiliVideoSurface: UIView {
             return
         }
         if backgroundAudioActive {
+            guard source.live else { return }
             backgroundAudioActive = false
             backgroundPauseTimer = nil
             updateAudio()

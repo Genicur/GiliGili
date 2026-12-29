@@ -9,15 +9,11 @@ use serde_json::json;
 use std::time::Duration;
 
 fn separated(s: &Screen) -> Option<bool> {
-    let background = s.layout("id:background-audio").ok()??;
     let cover = s.layout("id:audio-cover").ok()??;
     let progress = s.layout("id:player-progress").ok()??;
     Some(
-        !background.clipped
-            && !cover.clipped
+        !cover.clipped
             && !cover.hidden
-            && background.bounds.origin.y.0 + background.bounds.size.height.0
-                <= cover.bounds.origin.y.0
             && cover.bounds.origin.y.0 + cover.bounds.size.height.0 <= progress.bounds.origin.y.0,
     )
 }
@@ -38,7 +34,7 @@ fn shared_link_background_audio_waits_for_the_first_playing_track() -> Result<()
     expect(&mut ui, "id:audio-strip-toggle")?;
     ui.press("id:audio-strip-resume")?;
     let id = wait_media(&mut ui, 0)?;
-    expect(&mut ui, "id:background-audio")?;
+    assert!(ui.screen().id("id:background-audio").is_err());
     let player = ui
         .screen()
         .native_component("id:native-player")?
@@ -79,10 +75,7 @@ fn only_the_current_playing_audio_page_can_request_a_background_session() -> Res
     ui.send_host_event("giligili.shortcut", json!("a"))
         .map_err(|_| "audio")?;
     let id = wait_media(&mut ui, first)?;
-    expect(&mut ui, "id:background-audio")?;
-    ui.clear_commands();
-    ui.press("id:background-audio")
-        .map_err(|_| "start before ready")?;
+    assert!(ui.screen().id("id:background-audio").is_err());
     assert!(!issued(&ui, id));
     let report = |ui: &mut Headless, session: i64, active: bool| {
         ui.native_event(
@@ -95,18 +88,12 @@ fn only_the_current_playing_audio_page_can_request_a_background_session() -> Res
         )
         .map_err(|_| "status")
     };
+    report(&mut ui, first, false)?;
+    assert!(!issued(&ui, first) && !issued(&ui, id));
     report(&mut ui, id, false)?;
-    ui.press("id:background-audio").map_err(|_| "request")?;
     assert!(issued(&ui, id));
-    let selected = |ui: &Headless| {
-        ui.screen()
-            .accessibility_state("id:background-audio")
-            .is_ok_and(|s| s.selected)
-    };
-    report(&mut ui, first, true)?;
-    assert!(!selected(&ui));
+    ui.clear_commands();
     report(&mut ui, id, true)?;
-    assert!(selected(&ui));
     for (w, h) in [(432., 920.), (634., 800.), (1280., 800.), (960., 450.)] {
         ui.set_viewport(Size {
             width: px(w),
@@ -120,12 +107,14 @@ fn only_the_current_playing_audio_page_can_request_a_background_session() -> Res
             eprintln!("layout {w}x{h}");
             "audio layout"
         })?;
-        assert!(selected(&ui));
+        assert!(ui.screen().id("id:background-audio").is_err());
+        assert!(!issued(&ui, id));
     }
     ui.send_host_event("giligili.shortcut", json!("a"))
         .map_err(|_| "video")?;
-    wait_media(&mut ui, id)?;
-    assert!(ui.screen().id("id:background-audio").is_err());
+    let video = wait_media(&mut ui, id)?;
+    report(&mut ui, video, false)?;
+    assert!(!issued(&ui, video));
     key(&mut ui, "back")?;
     Ok(())
 }

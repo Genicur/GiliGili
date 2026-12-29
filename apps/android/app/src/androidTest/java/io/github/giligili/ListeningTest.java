@@ -127,7 +127,10 @@ final class ListeningTest {
                 video.setProp("source", source(3, uri));
             });
             await(() -> yes("playing") && yes("audioReady"), "final track");
-            command("backgroundAudio", 3);
+            runner.runOnMainSync(() -> {
+                video.command("backgroundAudio", 3);
+                video.command("backgroundAudio", 3);
+            });
             await(() -> yes("backgroundAudio"), "start for end");
             runner.runOnMainSync(() -> {
                 video.onHostPause();
@@ -143,12 +146,12 @@ final class ListeningTest {
                     && ((Number) state.get().get("positionMs")).longValue() < 3000, "manual replay");
             runner.runOnMainSync(() -> {
                 video.command("backgroundAudio", 3);
-                video.command("backgroundAudio", 3);
+                video.setProp("source", source(4, uri));
             });
-            runner.waitForIdleSync();
-            if (yes("backgroundAudio")) throw new AssertionError("stale start");
+            await(() -> ((Number) state.get().get("id")).longValue() == 4 && yes("playing")
+                    && !yes("backgroundAudio") && notification() == null, "discard stale start");
             runner.runOnMainSync(() -> {
-                video.command("backgroundAudio", 3);
+                video.command("backgroundAudio", 4);
                 video.command("pause", null);
             });
             await(() -> !yes("playing") && !yes("backgroundAudio")

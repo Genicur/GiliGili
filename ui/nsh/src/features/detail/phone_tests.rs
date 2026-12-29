@@ -152,7 +152,8 @@ fn render_fixture(shell: Shell, with_owner: bool) -> View {
         }
         Some("next-refresh") => d.player.set_danmaku_loader_for_test("全屏刷新后的弹幕"),
         Some("refreshable") => {
-            d.player.set_active_for_test();
+            d.player
+                .set_active_for_test(media_core::playback::Mode::Video);
             d.player.set_danmaku_loader_for_test("刷新后的弹幕");
         }
         Some("long-list") => {
@@ -262,7 +263,8 @@ fn render_fixture(shell: Shell, with_owner: bool) -> View {
         }
     });
     on_host_event("test.active", move |_| {
-        d.player.set_active_for_test();
+        d.player
+            .set_active_for_test(media_core::playback::Mode::Video);
     });
     d.render()
 }

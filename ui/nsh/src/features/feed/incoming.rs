@@ -222,7 +222,7 @@ impl Inbox {
             b.detail
                 .follow_incoming(target, listen, move |route, path| b.open_grid(route, path));
         } else if listen {
-            b.detail.listen_in_background(target);
+            b.detail.listen(target, None);
         } else {
             b.open(target);
         }

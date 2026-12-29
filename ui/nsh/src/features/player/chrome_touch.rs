@@ -422,10 +422,6 @@ impl Player {
                         },
                     ))
                     .child(when(
-                        move || self.shell.background_audio && self.audio_only(),
-                        move || self.background_button(),
-                    ))
-                    .child(when(
                         move || {
                             self.shell.pip
                                 && !self.audio_only()

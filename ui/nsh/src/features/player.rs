@@ -218,6 +218,10 @@ impl NativeStatus {
         }
     }
 
+    fn playing_audio_in_foreground(&self) -> bool {
+        self.foreground && self.audio_ready && self.state == NativeState::Playing
+    }
+
     fn output_ready(&self) -> bool {
         self.first_frame || self.audio_ready || self.rendered_frames > 0
     }
@@ -917,7 +921,6 @@ enum Tool {
     More,
     Fullscreen,
     Picture,
-    Background,
     Statistics,
     Timer,
     Rotate,
@@ -926,7 +929,7 @@ enum Tool {
 }
 
 impl Tool {
-    const ALL: [Tool; 23] = [
+    const ALL: [Tool; 22] = [
         Self::Play,
         Self::Next,
         Self::Rewind,
@@ -944,7 +947,6 @@ impl Tool {
         Self::More,
         Self::Fullscreen,
         Self::Picture,
-        Self::Background,
         Self::Statistics,
         Self::Timer,
         Self::Rotate,
@@ -967,7 +969,6 @@ struct Toolbar {
     small: bool,
     offline: bool,
     audio_only: bool,
-    background_audio: bool,
     pip: bool,
     rotate: bool,
     full: bool,
@@ -1018,7 +1019,6 @@ impl Toolbar {
             Tool::Danmaku => !self.audio_only,
             Tool::Subtitles => !self.audio_only && !self.compact && (self.tv || self.has_captions),
             Tool::Picture => !self.tv && self.pip && !self.audio_only,
-            Tool::Background => !self.tv && self.background_audio && self.audio_only,
             Tool::Rotate | Tool::OrientationLock => {
                 !self.tv && self.rotate && self.full && !self.audio_only
             }
@@ -1940,7 +1940,6 @@ mod tests {
             offline: true,
             audio_only: true,
             pip: true,
-            background_audio: true,
             ..Toolbar::default()
         };
         let cached = Toolbar {
@@ -1961,7 +1960,6 @@ mod tests {
         assert!(!audio.visible(Danmaku));
         assert!(!audio.visible(Picture));
         assert!(audio.visible(Sound));
-        assert!(audio.visible(Background));
     }
 
     #[test]

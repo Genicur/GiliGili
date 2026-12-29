@@ -643,6 +643,7 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
             return;
         }
         if (active.listeningState().isOpen()) {
+            if (!media.source.live) return;
             stopListening();
             updateSystem(false);
             emit();

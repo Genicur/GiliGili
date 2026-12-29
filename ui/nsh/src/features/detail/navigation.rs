@@ -54,7 +54,6 @@ impl RestorePayload {
 
 #[derive(Clone)]
 pub(crate) enum LaunchMode {
-    BackgroundAudio,
     Fresh {
         start_audio: bool,
         follow: Option<FollowResume>,
@@ -78,7 +77,7 @@ impl LaunchMode {
 
     fn unconsumed_fullscreen_transfer(&self) -> bool {
         match self {
-            Self::Fresh { .. } | Self::BackgroundAudio => false,
+            Self::Fresh { .. } => false,
             Self::Transfer(slot) => slot.borrow().as_ref().is_some_and(|t| t.full),
         }
     }
@@ -204,7 +203,7 @@ impl Navigation {
                 launch: LaunchMode::Fresh {
                     start_audio: true,
                     ..
-                } | LaunchMode::BackgroundAudio,
+                },
                 ..
             }
         );
@@ -279,11 +278,7 @@ impl Navigation {
             grid(route, self.depart());
         } else {
             self.capture();
-            if listen {
-                self.replace_with_mode(target, LaunchMode::BackgroundAudio);
-            } else {
-                self.replace(target);
-            }
+            self.replace_with_mode(target, LaunchMode::fresh(listen, None, false));
         }
     }
 
@@ -388,15 +383,6 @@ impl Navigation {
         self.begin(
             Target::Series(SeasonLink::Season(id)),
             LaunchMode::fresh(false, Some(resume), false),
-            ReturnPath::default(),
-            None,
-        );
-    }
-
-    pub fn listen_in_background(self, target: Target) {
-        self.begin(
-            target,
-            LaunchMode::BackgroundAudio,
             ReturnPath::default(),
             None,
         );

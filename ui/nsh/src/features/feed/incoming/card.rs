@@ -217,11 +217,7 @@ impl Inbox {
         if listen {
             buttons = buttons.child(action(
                 "incoming-listen",
-                if self.browser.shell.background_audio {
-                    "后台听视频"
-                } else {
-                    "听视频"
-                },
+                "听视频",
                 Some(HEADSET),
                 false,
                 move || self.accept(true),
