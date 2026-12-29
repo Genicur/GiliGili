@@ -583,6 +583,7 @@ pub(in crate::features) struct Browser {
     route: Signal<Browse>,
     rows: Stored<Rows>,
     tabs: Stored<Tabs>,
+    prepared_home: Stored<Option<Recent<(FeedPrefs, snapshots::Opening)>>>,
     home_tabs: ScrollableTabs,
     sections: channels::Sections,
     search_tabs: ScrollableTabs,
@@ -800,6 +801,7 @@ fn browser(shell: Shell) -> Browser {
         shell,
         route,
         rows,
+        prepared_home: stored(None),
         tabs: stored(Tabs {
             active: Tab::Feed(home),
             last_feed: home,
@@ -1832,15 +1834,27 @@ impl Browser {
                 _ => 1,
             })
         });
-        let selection = prefs.clone();
-        let mode = if mode == Load::Open {
-            SnapshotLoad::Open
+        let prepared = self.prepared_home.replace(None).filter(|entry| {
+            mode == Load::Open
+                && entry
+                    .get(self.shell.identity_epoch.get_untracked())
+                    .is_some_and(|(selection, opening)| {
+                        selection == &prefs && opening.ticket.home() == tab
+                    })
+        });
+        let opening = if let Some(entry) = prepared {
+            entry.value.1
         } else {
-            SnapshotLoad::Refresh
+            let selection = prefs.clone();
+            let mode = if mode == Load::Open {
+                SnapshotLoad::Open
+            } else {
+                SnapshotLoad::Refresh
+            };
+            client
+                .read_local(move |app| snapshots::open(app, tab, mode, &selection))
+                .await?
         };
-        let opening = client
-            .read_local(move |app| snapshots::open(app, tab, mode, &selection))
-            .await?;
         if let Some(page) = opening.cached {
             log::info!("home snapshot stale={}", opening.stale);
             if self.shell.initial_page.get().is_some() {
@@ -1859,15 +1873,26 @@ impl Browser {
                 );
             }
             self.display(page, Load::Open);
+            if opening.stale {
+                self.load.set(FeedLoad::Idle);
+            }
         }
         if !opening.refresh {
             return Ok(None);
         }
-        let mut page = client
-            .read(Priority::Interactive, move |app| {
+        let mut page = match client
+            .read(Priority::page(opening.stale), move |app| {
                 snapshots::fetch(app, opening.ticket, prefs, refresh)
             })
-            .await?;
+            .await
+        {
+            Ok(page) => page,
+            Err(error) if opening.stale && self.count.get_untracked() > 0 => {
+                log::warn!("home revalidate: {}", error.diagnostic());
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        };
         if tab == Home::Weekly && self.shell.family == UiFamily::LargeScreen {
             self.sections
                 .issues(std::mem::take(&mut page.weekly_issues));
@@ -1880,15 +1905,17 @@ impl Browser {
         Ok((!opening.stale || !engaged).then_some(page))
     }
 
-    fn display(self, mut loaded: catalog::Loaded, mode: Load) {
+    fn filter_blocked(self, page: &mut catalog::Page) {
         if self.route.with_untracked(Browse::filters_creators) {
             self.shell.platform_blocks.with(|blocked| {
-                loaded
-                    .page
-                    .items
+                page.items
                     .retain(|card| card.owner_id.is_none_or(|uid| !blocked.contains(&uid)));
             });
         }
+    }
+
+    fn display(self, mut loaded: catalog::Loaded, mode: Load) {
+        self.filter_blocked(&mut loaded.page);
         let append = mode == Load::More;
         if !append
             && matches!(

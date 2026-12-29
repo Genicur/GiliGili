@@ -754,15 +754,22 @@ impl Browser {
             geometry.feature_first(ctx, count);
         }
         let offset = saved.filter(|(g, _)| *g == geometry).map_or(0., |(_, y)| y);
+        let preview_count = signal(count);
         let preview = Browser {
             route: signal(route),
-            geometry: computed(move || geometry),
+            geometry: computed(move || {
+                let mut layout = geometry;
+                if tab == Tab::Feed(Home::Recommended) {
+                    layout.feature_first(ctx, preview_count.get());
+                }
+                layout
+            }),
             rows: stored(Rows {
                 items,
                 discovery,
                 ..Default::default()
             }),
-            count: signal(count),
+            count: preview_count,
             list: element_ref(),
             revision: signal(0),
             load: signal(if count == 0 {
@@ -775,6 +782,53 @@ impl Browser {
             }),
             ..self
         };
+        if saved.is_none()
+            && let Tab::Feed(home) = tab
+        {
+            preview.prepare_home(home);
+        }
         preview.grid_content(false, false, tab.header(), Some(offset))
+    }
+
+    fn prepare_home(self, tab: Home) {
+        let shell = self.shell;
+        let owner = shell.identity_epoch.get_untracked();
+        let epoch = snapshots::epoch();
+        let client = shell.client.get();
+        let prefs = shell.preferences.with_untracked(|p| p.feed.clone());
+        cleanup(move || {
+            self.prepared_home.replace(None);
+        });
+        spawn(async move {
+            let selection = prefs.clone();
+            let Ok(mut opening) = client
+                .read_local(move |app| snapshots::open(app, tab, SnapshotLoad::Open, &selection))
+                .await
+            else {
+                return;
+            };
+            if shell.identity_epoch.get_untracked() != owner
+                || epoch != snapshots::epoch()
+                || shell.preferences.with_untracked(|p| p.feed != prefs)
+            {
+                return;
+            }
+            if let Some(loaded) = &mut opening.cached {
+                self.filter_blocked(&mut loaded.page);
+                let layout = self.geometry.get_untracked();
+                let rows = (shell.policy_untracked().content_height() / layout.estimated.max(1.))
+                    .ceil() as usize;
+                let count = (rows * layout.columns.max(1)).min(loaded.page.items.len());
+                self.rows.with(|r| {
+                    r.items
+                        .extend(loaded.page.items.iter().take(count).cloned().map(Rc::new))
+                });
+                self.count.set(count);
+                self.revision.update(|n| *n += 1);
+                self.load.set(FeedLoad::Idle);
+            }
+            self.prepared_home
+                .replace(Some(Recent::new(owner, epoch, (prefs, opening))));
+        });
     }
 }
