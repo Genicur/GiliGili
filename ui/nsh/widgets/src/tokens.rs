@@ -107,6 +107,7 @@ pub mod space {
 pub mod radius {
     pub const XS: f32 = 4.;
     pub const SM: f32 = 6.;
+    pub const SEGMENT: f32 = SM - 1.;
     pub const MD: f32 = 8.;
     pub const LG: f32 = 10.;
     pub const XL: f32 = 12.;

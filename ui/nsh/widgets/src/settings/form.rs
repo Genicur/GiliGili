@@ -114,10 +114,6 @@ pub fn segments(
     } else {
         SEGMENT_HEIGHT
     };
-    let last = labels.len().saturating_sub(1);
-    let top_right = if two_columns { 1 } else { last };
-    let bottom_left = if two_columns { last / 2 * 2 } else { 0 };
-    let radius = px(tokens::radius::SM - 1.);
     view()
         .flex_row()
         .items_center()
@@ -142,10 +138,7 @@ pub fn segments(
                 .px(px(if stacked { 2. } else { SEGMENT_PADDING }))
                 .min_h(px(height))
                 .gap(px(if vertical_swatch { 2. } else { SWATCH_GAP }))
-                .when(i == 0, |v| v.rounded_tl(radius))
-                .when(i == last, |v| v.rounded_br(radius))
-                .when(i == top_right, |v| v.rounded_tr(radius))
-                .when(i == bottom_left, |v| v.rounded_bl(radius))
+                .rounded(px(tokens::radius::SEGMENT))
                 .when(!two_columns, |v| {
                     v.hit_slop(controls::touch_insets_for_height(height, Some(0.)))
                 })

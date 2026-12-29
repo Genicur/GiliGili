@@ -68,25 +68,51 @@ const CHECK_PADDING: f32 = 6.;
 const CHECK_ICON: f32 = 12.;
 const CHECK_GAP: f32 = 3.;
 
-fn check_width(ctx: impl ControlContext, caption: &str) -> f32 {
-    let style = ctx.controls();
-    let size = style.typography.label * font_scale();
-    let text = measure_text(&format!("500 {size}px sans-serif"), caption).0;
-    let inset = CHECK_ICON + CHECK_GAP + 2. * CHECK_PADDING;
-    (text + inset + 2. * focus_border_width(ctx))
-        .ceil()
-        .max(48.)
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum CheckStyle {
+    Button,
+    Segment,
 }
 
-pub fn checks_fit<'a>(
-    ctx: impl ControlContext,
-    names: impl Iterator<Item = &'a str>,
-    available: f32,
-) -> bool {
-    names
-        .map(|name| check_width(ctx, name) + tokens::space::XS)
-        .sum::<f32>()
-        <= available
+impl CheckStyle {
+    fn padding(self) -> f32 {
+        match self {
+            Self::Button => CHECK_PADDING,
+            Self::Segment => tokens::space::LG,
+        }
+    }
+
+    pub fn fits<'a>(
+        self,
+        ctx: impl ControlContext,
+        names: impl Iterator<Item = &'a str>,
+        available: f32,
+    ) -> bool {
+        let size = ctx.controls().typography.label * font_scale();
+        let font = format!("500 {size}px sans-serif");
+        let (mark, gap) = match self {
+            Self::Button => (CHECK_ICON + CHECK_GAP, tokens::space::XS),
+            Self::Segment => (0., 0.),
+        };
+        let inset = mark + 2. * (self.padding() + focus_border_width(ctx));
+        names
+            .map(|name| (measure_text(&font, name).0 + inset).ceil().max(48.) + gap)
+            .sum::<f32>()
+            <= available
+    }
+
+    pub fn render(
+        self,
+        ctx: Memo<impl ControlContext>,
+        caption: &'static str,
+        focused: impl Fn() -> bool + Copy + 'static,
+        checked: impl Fn() -> bool + Copy + 'static,
+        enabled: impl Fn() -> bool + Copy + 'static,
+        press: impl Fn() + 'static,
+    ) -> View {
+        let state = Control::new(ctx, move || enabled() && focused(), checked, enabled);
+        check_button_inner(&state, caption, state.press(press), self)
+    }
 }
 
 pub(crate) fn phone_hit_slop(ctx: impl ControlContext) -> EdgeInsets {
@@ -107,28 +133,16 @@ pub fn check_button(
     enabled: impl Fn() -> bool + Copy + 'static,
     press: impl Fn() + 'static,
 ) -> View {
-    let state = Control::new(ctx, move || enabled() && focused(), checked, enabled);
-    check_button_inner(&state, caption, state.press(press), false)
-}
-
-pub fn check_segment(
-    ctx: Memo<impl ControlContext>,
-    caption: &'static str,
-    focused: impl Fn() -> bool + Copy + 'static,
-    checked: impl Fn() -> bool + Copy + 'static,
-    enabled: impl Fn() -> bool + Copy + 'static,
-    press: impl Fn() + 'static,
-) -> View {
-    let state = Control::new(ctx, move || enabled() && focused(), checked, enabled);
-    check_button_inner(&state, caption, state.press(press), true)
+    CheckStyle::Button.render(ctx, caption, focused, checked, enabled, press)
 }
 
 fn check_button_inner(
     state: &Control,
     caption: &'static str,
     press: Listener<PressEvent>,
-    joined: bool,
+    style: CheckStyle,
 ) -> View {
+    let joined = style == CheckStyle::Segment;
     let ink = state.bind(move |s| {
         if !s.active() {
             tokens::MUTED.rgba()
@@ -145,9 +159,8 @@ fn check_button_inner(
         .accessibility_state(state.bind(|s| switch_state(s.active(), s.ring(), s.enabled())))
         .min_w(px(48.))
         .h(px(30.))
-        .px(px(CHECK_PADDING))
+        .px(px(style.padding()))
         .hit_slop(state.bind(|s| touch_insets(s.style(), 30., Some(4.))))
-        .gap(px(CHECK_GAP))
         .child(
             text(caption)
                 .text_size(state.bind(|s| px(s.style().typography.label)))
@@ -155,9 +168,16 @@ fn check_button_inner(
                 .number_of_lines(1)
                 .text_color(ink),
         )
-        .child(state.check_mark(|_| CHECK_ICON));
+        .when(!joined, |v| {
+            v.gap(px(CHECK_GAP)).child(state.check_mark(|_| CHECK_ICON))
+        });
+    let radius = if joined {
+        tokens::radius::SEGMENT
+    } else {
+        tokens::radius::SM
+    };
     state
-        .chrome(base, tokens::radius::SM.into_reactive())
+        .chrome(base, radius.into_reactive())
         .border_color(state.bind(|s| {
             if s.ring() {
                 tokens::FOCUS_RING.rgba()

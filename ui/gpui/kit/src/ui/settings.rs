@@ -30,6 +30,7 @@ const HELP_LINE_HEIGHT: Rems = rems(17. / 14.);
 
 pub use super::{CONTROL_HEIGHT, CONTROL_RADIUS_PX};
 pub const CONTROL_RADIUS: Rems = rems(CONTROL_RADIUS_PX / 14.);
+pub const SEGMENT_RADIUS: Rems = super::rem(CONTROL_RADIUS_PX - 1.);
 pub const SELECT_WIDTH: Rems = rems(11.);
 
 pub fn reading_scale(viewport: f32, scale: f32) -> f32 {
@@ -541,12 +542,10 @@ pub struct SegmentColors {
 }
 
 impl SegmentColors {
-    pub fn new(cx: &App) -> Self {
-        let theme = cx.theme();
-        let palette = Palette::wallpaper(cx);
+    pub fn from_palette(palette: Palette) -> Self {
         Self {
-            ink: palette.map_or(theme.foreground, |p| rgb(p.panel_ink()).into()),
-            muted: palette.map_or(theme.muted_foreground, |p| rgb(p.panel_muted()).into()),
+            ink: rgb(palette.panel_ink()).into(),
+            muted: rgb(palette.panel_muted()).into(),
         }
     }
 
@@ -573,7 +572,6 @@ pub fn preference_segments(
 ) -> Div {
     let tab = preference_tab(selected, disabled, cx);
     let change = std::rc::Rc::new(change);
-    let mut labels = labels.into_iter().enumerate().peekable();
     let mut tabs = Tabs::new(id)
         .flex()
         .flex_auto()
@@ -582,15 +580,12 @@ pub fn preference_segments(
         .min_h(CONTROL_HEIGHT)
         .border_1()
         .border_color(cx.theme().input)
-        .rounded(super::rem(4.))
+        .rounded(CONTROL_RADIUS)
         .bg(input_surface(cx));
-    while let Some((index, label)) = labels.next() {
-        let label = label.into();
+    for (index, label) in labels.into_iter().enumerate() {
         let change = change.clone();
-        tabs = tabs.child(
-            tab(index, label, labels.peek().is_none())
-                .on_click(move |_, window, cx| change(&index, window, cx)),
-        );
+        tabs = tabs
+            .child(tab(index, label.into()).on_click(move |_, window, cx| change(&index, window, cx)));
     }
     div().flex().max_w_full().child(tabs)
 }
@@ -599,10 +594,16 @@ fn preference_tab(
     selected: Option<usize>,
     disabled: bool,
     cx: &App,
-) -> impl Fn(usize, SharedString, bool) -> Tab {
+) -> impl Fn(usize, SharedString) -> Tab {
     let theme = cx.theme();
-    let colors = SegmentColors::new(cx);
-    move |index, label, last| {
+    let colors = Palette::wallpaper(cx).map_or(
+        SegmentColors {
+            ink: theme.foreground,
+            muted: theme.muted_foreground,
+        },
+        SegmentColors::from_palette,
+    );
+    move |index, label| {
         let chosen = selected == Some(index);
         Tab::new(("choice", index))
             .accessibility_label(label.clone())
@@ -617,8 +618,7 @@ fn preference_tab(
             .text_color(colors.muted)
             .border_1()
             .border_color(transparent_black())
-            .when(index == 0, |tab| tab.rounded_l(super::rem(3.)))
-            .when(last, |tab| tab.rounded_r(super::rem(3.)))
+            .rounded(SEGMENT_RADIUS)
             .when(chosen, |tab| {
                 tab.bg(colors.selected())
                     .text_color(colors.ink)

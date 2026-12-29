@@ -27,7 +27,7 @@ fn group(ui: &Headless, ids: &[&str], columns: usize) -> Result<(), String> {
             }
             right = Some(bounds.origin.x.0 + bounds.size.width.0);
             if columns < ids.len() {
-                assert!(bounds.size.height.0 >= 44.);
+                assert!(bounds.size.height.0 >= 44., "{id}: {layout:?}");
             }
             assert!(ui.screen().accessibility_state(id)?.checked.is_some());
         }
@@ -51,10 +51,16 @@ fn phone_and_tablet_groups_reflow_without_changing_independent_choices() -> Resu
         .map(|i| format!("id:settings-skip-option-{i}"))
         .find(|id| ui.screen().selected(id).unwrap_or(false))
         .ok_or("missing selected seek step")?;
-    let fill = ui
+    let selected_style = ui
         .screen()
         .view_style(&selected)?
-        .and_then(|style| style.background_color)
+        .ok_or("missing seek step style")?;
+    assert_eq!(
+        selected_style.corner_radii,
+        [px(ui_nsh_widgets::tokens::radius::SEGMENT); 4]
+    );
+    let fill = selected_style
+        .background_color
         .ok_or("missing selected segment background")?;
     assert_eq!(fill >> 8, ui_model::design::INK);
     assert!((1..=32).contains(&(fill & 255)));
@@ -69,12 +75,16 @@ fn phone_and_tablet_groups_reflow_without_changing_independent_choices() -> Resu
     ];
     ui.wait_for(ids[4])?;
     group(&ui, &ids, 3)?;
-    assert_eq!(
-        ui.screen()
-            .view_style(ids[4])?
-            .and_then(|style| style.background_color),
-        Some(fill)
-    );
+    let checked = ui
+        .screen()
+        .view_style(ids[4])?
+        .ok_or("missing advanced option style")?;
+    assert_eq!(checked.background_color, Some(fill));
+    assert_eq!(checked.corner_radii, selected_style.corner_radii);
+    let center = |id: &str| -> Result<_, String> {
+        Ok(ui.screen().layout(id)?.ok_or(id)?.bounds.center().x.0)
+    };
+    assert!((center(ids[4])? - center("id:settings-dm-advanced >> text:高级")?).abs() <= 1.);
     assert_eq!(
         ui.screen().accessibility_state(ids[4])?.checked,
         Some(Checked::True)

@@ -1,5 +1,5 @@
 use super::*;
-use crate::kit::controls::{check_button, check_segment, checks_fit, control_row};
+use crate::kit::controls::{CheckStyle, control_row};
 
 impl Setting {
     pub(super) fn danmaku_visibility(self) -> Option<&'static str> {
@@ -58,7 +58,7 @@ impl Editor {
         if matches!(fields.first(), Some(Attachment(_))) {
             let width = self.row_usable_width();
             let names = fields.iter().copied().map(Setting::short_label);
-            if width >= 560. && !checks_fit(ctx, names, width * 0.62) {
+            if width >= 560. && !CheckStyle::Button.fits(ctx, names, width * 0.62) {
                 return None;
             }
         }
@@ -74,18 +74,17 @@ impl Editor {
         let ctx = self.shell.ui_ctx;
         let (unavailable, help) = self.setting_help(items[0], input);
         let width = self.row_usable_width();
+        let style = if matches!(items[0], Setting::Attachment(_)) {
+            CheckStyle::Button
+        } else {
+            CheckStyle::Segment
+        };
         let stacked = width < 560.
-            || !checks_fit(
+            || !style.fits(
                 ctx.get(),
                 items.iter().copied().map(Setting::short_label),
                 width * 0.62,
             );
-        let separate = matches!(items[0], Setting::Attachment(_));
-        let check = if separate {
-            check_button
-        } else {
-            check_segment
-        };
         let button = |item: Setting| {
             let focus = move || self.focused(FocusArea::Item(item));
             let visibility = item.danmaku_visibility();
@@ -97,30 +96,31 @@ impl Editor {
                 }
             };
             let target = self.setting_target(item);
-            check(
-                ctx,
-                item.short_label(),
-                focus,
-                checked,
-                move || !unavailable && !self.busy.get(),
-                move || {
-                    self.shell.note_touch_input();
-                    self.focus_item(item);
-                    self.activate(item);
-                },
-            )
-            .label(visibility.unwrap_or_else(|| item.title()))
-            .test_id(item.id())
-            .element_ref(&target)
-            .border_color(move || {
-                if focus() || self.highlight.get() == Some(item) {
-                    tokens::FOCUS_RING.rgba()
-                } else {
-                    tokens::transparent()
-                }
-            })
+            style
+                .render(
+                    ctx,
+                    item.short_label(),
+                    focus,
+                    checked,
+                    move || !unavailable && !self.busy.get(),
+                    move || {
+                        self.shell.note_touch_input();
+                        self.focus_item(item);
+                        self.activate(item);
+                    },
+                )
+                .label(visibility.unwrap_or_else(|| item.title()))
+                .test_id(item.id())
+                .element_ref(&target)
+                .border_color(move || {
+                    if focus() || self.highlight.get() == Some(item) {
+                        tokens::FOCUS_RING.rgba()
+                    } else {
+                        tokens::transparent()
+                    }
+                })
         };
-        let row = if separate {
+        let row = if style == CheckStyle::Button {
             view()
                 .flex_row()
                 .items_center()
@@ -135,7 +135,7 @@ impl Editor {
                 && items.len() >= 4
                 && items
                     .iter()
-                    .any(|item| !checks_fit(ctx.get(), std::iter::once(item.short_label()), slot));
+                    .any(|item| !style.fits(ctx.get(), std::iter::once(item.short_label()), slot));
             joined_switches(items, stacked, wrap, button)
         };
         control_row(ctx, None, title, help, row, || false, stacked)
@@ -181,7 +181,6 @@ fn joined_switches(
         settings::SEGMENT_HEIGHT
     };
     let vertical = px((tokens::MIN_TOUCH_TARGET - height) * 0.5);
-    let radius = px(tokens::radius::SM - 1.);
     let mut group = view()
         .flex_col()
         .when(stacked, |v| v.w_full())
@@ -203,11 +202,6 @@ fn joined_switches(
                     top: vertical,
                     bottom: vertical,
                     ..Default::default()
-                })
-                .rounded(|| px(0.))
-                .when(!wrap && i == 0, |v| v.rounded_tl(radius).rounded_bl(radius))
-                .when(!wrap && i + 1 == row.len(), |v| {
-                    v.rounded_tr(radius).rounded_br(radius)
                 })
                 .when(i > 0, |v| {
                     v.child(

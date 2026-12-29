@@ -9,7 +9,7 @@ use gpui_kit::{
         slider::SliderState,
     },
     component::{
-        ActiveTheme, Disableable, Icon, Selectable, Sizable,
+        ActiveTheme, Disableable, Selectable, Sizable,
         button::{Button, ButtonCustomVariant, ButtonVariants},
         input::Input,
         slider::Slider,
@@ -254,52 +254,33 @@ pub(super) fn toggle_segment(
     palette: Palette,
     cx: &App,
 ) -> Button {
-    let check_size = 11.;
-    let gap = 3.;
-    let colors = ui::settings::SegmentColors::new(cx);
+    let colors = ui::settings::SegmentColors::from_palette(palette);
     let style = ButtonCustomVariant::new(cx)
         .foreground(if selected { colors.ink } else { colors.muted })
         .hover_foreground(colors.ink)
         .hover(colors.hover(selected))
         .active(colors.pressed());
-    Button::new(id)
+    Styled::rounded(Button::new(id), ui::settings::SEGMENT_RADIUS)
         .small()
         .custom(style)
         .toggled(selected)
         .accessibility_label(accessible_label)
-        .rounded(px(0.))
         .flex_auto()
         .min_w_0()
         .h_full()
-        .px(ui::rem(5.))
+        .px(ui::rem(12.))
         .when(selected, |button| button.bg(colors.selected()))
         .child(
             div()
-                .flex()
                 .min_w_0()
-                .items_center()
-                .gap(ui::rem(gap))
+                .truncate()
                 .text_size(ui::rem(12.))
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .when(selected, |label| label.font_weight(FontWeight::MEDIUM))
-                        .child(label),
-                )
-                .when(selected, |row| {
-                    row.child(
-                        Icon::new(IconName::Check)
-                            .size(ui::rem(check_size))
-                            .text_color(rgb(palette.panel_selection())),
-                    )
-                })
-                .when(!selected, |row| row.px(ui::rem((check_size + gap) / 2.))),
+                .when(selected, |label| label.font_weight(FontWeight::MEDIUM))
+                .child(label),
         )
 }
 
 pub(super) fn multi_select(buttons: impl IntoIterator<Item = Button>, cx: &App) -> Div {
-    let mut buttons = buttons.into_iter().enumerate().peekable();
     let mut group = div()
         .flex()
         .items_center()
@@ -308,9 +289,9 @@ pub(super) fn multi_select(buttons: impl IntoIterator<Item = Button>, cx: &App) 
         .h(CONTROL_HEIGHT)
         .border_1()
         .border_color(cx.theme().input)
-        .rounded(ui::rem(4.))
+        .rounded(CONTROL_RADIUS)
         .bg(ui::settings::input_surface(cx));
-    while let Some((index, button)) = buttons.next() {
+    for (index, button) in buttons.into_iter().enumerate() {
         if index > 0 {
             group = group.child(
                 div()
@@ -321,11 +302,7 @@ pub(super) fn multi_select(buttons: impl IntoIterator<Item = Button>, cx: &App) 
                     .bg(cx.theme().foreground.alpha(0.16)),
             );
         }
-        group = group.child(
-            button
-                .when(index == 0, |button| button.rounded_l(ui::rem(3.)))
-                .when(buttons.peek().is_none(), |button| button.rounded_r(ui::rem(3.))),
-        );
+        group = group.child(button);
     }
     group
 }
