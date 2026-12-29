@@ -79,14 +79,13 @@ runs:
       if: steps.library.outputs.cache-hit != 'true' && runner.os == 'Windows'
       shell: msys2 {0}
       run: |
-        pacman -S --needed --noconfirm make diffutils tar xz curl
         packages=(vulkan-headers ninja pkgconf python python-jinja libass lcms2 zimg libiconv zlib shaderc spirv-cross)
         if [[ $MSYSTEM == CLANGARM64 ]]; then
           packages+=(clang llvm lld)
         else
           packages+=(nasm)
         fi
-        pacman -S --needed --noconfirm "${packages[@]/#/$MINGW_PACKAGE_PREFIX-}"
+        bash scripts/desktop/windows/install-msys2 make diffutils tar xz curl "${packages[@]/#/$MINGW_PACKAGE_PREFIX-}"
 
     - name: Cache libmpv sources
       if: steps.library.outputs.cache-hit != 'true' && runner.environment == 'github-hosted'
