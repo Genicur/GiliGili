@@ -15,7 +15,7 @@ pub(super) enum Replay {
 }
 
 pub fn screenshots(prefs: &NetworkPrefs, cache: Arc<dyn ResponseCache>) -> impl Remote + use<> {
-    let mut api = Api::with_network(prefs, cache, crate::MediaBudget::Standard);
+    let mut api = Api::with_network(prefs, cache, crate::MediaBudget::Standard, "0.0.0");
     api.transport.replay = Some(Replay::Screenshots);
     api
 }
@@ -25,13 +25,13 @@ pub fn offline(
     cache: Arc<dyn ResponseCache>,
     budget: crate::MediaBudget,
 ) -> impl Remote + use<> {
-    let mut api = Api::with_network(prefs, cache, budget);
+    let mut api = Api::with_network(prefs, cache, budget, "0.0.0");
     api.transport.replay = Some(Replay::Offline);
     api
 }
 
 pub fn connect(prefs: &NetworkPrefs, cache: Arc<dyn ResponseCache>) -> impl Remote + use<> {
-    let mut api = Api::with_network(prefs, cache, crate::MediaBudget::Standard);
+    let mut api = Api::with_network(prefs, cache, crate::MediaBudget::Standard, "0.0.0");
     api.transport.replay = Some(Replay::Memory);
     api
 }

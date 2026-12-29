@@ -45,6 +45,7 @@ fn guest_tracks_and_cues() -> Result<(), &'static str> {
                 &NetworkPrefs::default(),
                 storage::cache::Cache::open_or_memory(8 << 20),
                 adapter::MediaBudget::Compact,
+                env!("CARGO_PKG_VERSION"),
             );
             let video = &detail.video;
             let cid = video.part(Some(part)).map_err(|_| "unknown part")?.cid;

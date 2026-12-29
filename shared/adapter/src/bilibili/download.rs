@@ -1844,7 +1844,8 @@ mod tests {
         });
 
         let prefs = app_core::NetworkPrefs { retry_count: 0, ..Default::default() };
-        let mut api = Api::with_network(&prefs, Arc::new(NoCache), crate::MediaBudget::Standard);
+        let mut api =
+            Api::with_network(&prefs, Arc::new(NoCache), crate::MediaBudget::Standard, "0.0.0");
         api.transport = crate::bilibili::network::Transport::for_local_http_test(&prefs);
         let base = format!("http://{addr}");
         let episode = Episode {

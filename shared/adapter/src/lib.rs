@@ -38,6 +38,7 @@ pub fn connect(
     prefs: &NetworkPrefs,
     cache: Arc<dyn ResponseCache>,
     budget: MediaBudget,
+    version: &'static str,
 ) -> impl Remote + use<> {
-    bilibili::Api::with_network(prefs, cache, budget)
+    bilibili::Api::with_network(prefs, cache, budget, version)
 }

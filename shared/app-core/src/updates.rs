@@ -34,8 +34,8 @@ impl UpdateChannel {
         Some(Self::Preview)
     }
 
-    pub fn installed() -> Self {
-        Version::parse(env!("CARGO_PKG_VERSION"))
+    pub fn installed(version: &str) -> Self {
+        Version::parse(version)
             .ok()
             .and_then(|version| Self::for_version(&version))
             .unwrap_or(Self::Stable)
@@ -289,6 +289,13 @@ mod tests {
             })
             .collect();
         select_update(releases, &current.parse().unwrap(), channel)
+    }
+
+    #[test]
+    fn installed_channel_uses_the_application_version() {
+        assert_eq!(UpdateChannel::installed("0.2.0-preview.3"), UpdateChannel::Preview);
+        assert_eq!(UpdateChannel::installed("0.2.0"), UpdateChannel::Stable);
+        assert_eq!(UpdateChannel::installed("0.2.0-dev"), UpdateChannel::Stable);
     }
 
     #[test]

@@ -128,6 +128,7 @@ pub(super) fn begin(
     connect: impl FnOnce(&NetworkPrefs) -> Result<Application, String> + Send + 'static,
     restore_session: bool,
 ) -> (gpui_kit::Application, Startup) {
+    ui_core::preferences::init_update_channel(env!("CARGO_PKG_VERSION"));
     let after_reset = Arc::new(LazyLock::new(move || {
         let reset_error = local.run_pending_reset().err().map(|error| {
             local.record_error("应用数据重置未完成", &error);

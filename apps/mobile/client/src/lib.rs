@@ -732,7 +732,12 @@ impl Client {
             .with_snapshots(PageSnapshots::open_or_memory())
         } else {
             Application::new(
-                adapter::connect(&prefs, cache, adapter::MediaBudget::Compact),
+                adapter::connect(
+                    &prefs,
+                    cache,
+                    adapter::MediaBudget::Compact,
+                    env!("CARGO_PKG_VERSION"),
+                ),
                 storage::Repositories,
                 MobileWebDav,
                 LocalFiles,
@@ -743,7 +748,12 @@ impl Client {
         let app = {
             let _ = offline_replay;
             Application::new(
-                adapter::connect(&prefs, cache, adapter::MediaBudget::Compact),
+                adapter::connect(
+                    &prefs,
+                    cache,
+                    adapter::MediaBudget::Compact,
+                    env!("CARGO_PKG_VERSION"),
+                ),
                 storage::Repositories,
                 MobileWebDav,
                 LocalFiles,

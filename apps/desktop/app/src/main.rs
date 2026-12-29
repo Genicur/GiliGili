@@ -25,7 +25,12 @@ fn main() {
         |prefs| {
             let cache = Cache::open_or_memory(prefs.cache_max_bytes);
             Ok(Application::new(
-                adapter::connect(prefs, cache, adapter::MediaBudget::Standard),
+                adapter::connect(
+                    prefs,
+                    cache,
+                    adapter::MediaBudget::Standard,
+                    env!("CARGO_PKG_VERSION"),
+                ),
                 storage::Repositories,
                 WebDav,
                 LocalFiles,

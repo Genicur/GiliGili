@@ -84,7 +84,7 @@ dependencies = [
 
 [[package]]
 name = "adapter"
-version = "0.1.25"
+version = "0.1.0"
 dependencies = [
  "app-core",
  "async-channel",
@@ -297,7 +297,7 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "app-core"
-version = "0.1.25"
+version = "0.1.0"
 dependencies = [
  "async-channel",
  "chrono",
@@ -1583,7 +1583,7 @@ dependencies = [
 
 [[package]]
 name = "danmaku-core"
-version = "0.1.25"
+version = "0.1.0"
 dependencies = [
  "aho-corasick",
  "app-core",
@@ -4981,7 +4981,7 @@ dependencies = [
 
 [[package]]
 name = "media-core"
-version = "0.1.25"
+version = "0.1.0"
 dependencies = [
  "async-channel",
  "async-io",
@@ -4994,7 +4994,7 @@ dependencies = [
 
 [[package]]
 name = "media-mpv"
-version = "0.1.25"
+version = "0.1.0"
 dependencies = [
  "libmpv2",
  "libmpv2-sys",
@@ -5005,7 +5005,7 @@ dependencies = [
 
 [[package]]
 name = "media-mpv-desktop"
-version = "0.1.25"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -5039,7 +5039,7 @@ dependencies = [
 
 [[package]]
 name = "media-output"
-version = "0.1.25"
+version = "0.1.0"
 dependencies = [
  "async-channel",
  "gpui_video_frame",
@@ -5072,7 +5072,7 @@ dependencies = [
 
 [[package]]
 name = "memory-allocator"
-version = "0.1.25"
+version = "0.1.0"
 dependencies = [
  "libc",
  "rustix",
@@ -6351,7 +6351,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "platform"
-version = "0.1.25"
+version = "0.1.0"
 dependencies = [
  "app-core",
  "async-channel",
@@ -8007,7 +8007,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "storage"
-version = "0.1.25"
+version = "0.1.0"
 dependencies = [
  "app-core",
  "chrono",
@@ -8838,7 +8838,7 @@ dependencies = [
 
 [[package]]
 name = "ui-account"
-version = "0.1.25"
+version = "0.1.0"
 dependencies = [
  "app-core",
  "async-channel",
@@ -8854,7 +8854,7 @@ dependencies = [
 
 [[package]]
 name = "ui-comments"
-version = "0.1.25"
+version = "0.1.0"
 dependencies = [
  "app-core",
  "gpui-kit",
@@ -8868,7 +8868,7 @@ dependencies = [
 
 [[package]]
 name = "ui-core"
-version = "0.1.25"
+version = "0.1.0"
 dependencies = [
  "app-core",
  "async-channel",
@@ -8890,7 +8890,7 @@ dependencies = [
 
 [[package]]
 name = "ui-detail"
-version = "0.1.25"
+version = "0.1.0"
 dependencies = [
  "app-core",
  "chrono",
@@ -8915,7 +8915,7 @@ dependencies = [
 
 [[package]]
 name = "ui-downloads"
-version = "0.1.25"
+version = "0.1.0"
 dependencies = [
  "app-core",
  "async-channel",
@@ -8927,7 +8927,7 @@ dependencies = [
 
 [[package]]
 name = "ui-dynamics"
-version = "0.1.25"
+version = "0.1.0"
 dependencies = [
  "app-core",
  "chrono",
@@ -8946,7 +8946,7 @@ dependencies = [
 
 [[package]]
 name = "ui-kit"
-version = "0.1.25"
+version = "0.1.0"
 dependencies = [
  "app-core",
  "async-channel",
@@ -8977,7 +8977,7 @@ dependencies = [
 
 [[package]]
 name = "ui-library"
-version = "0.1.25"
+version = "0.1.0"
 dependencies = [
  "app-core",
  "chrono",
@@ -8990,7 +8990,7 @@ dependencies = [
 
 [[package]]
 name = "ui-live"
-version = "0.1.25"
+version = "0.1.0"
 dependencies = [
  "app-core",
  "async-channel",
@@ -9008,7 +9008,7 @@ dependencies = [
 
 [[package]]
 name = "ui-messages"
-version = "0.1.25"
+version = "0.1.0"
 dependencies = [
  "app-core",
  "chrono",
@@ -9023,7 +9023,7 @@ dependencies = [
 
 [[package]]
 name = "ui-model"
-version = "0.1.25"
+version = "0.1.0"
 dependencies = [
  "app-core",
  "chrono",
@@ -9041,7 +9041,7 @@ dependencies = [
 
 [[package]]
 name = "ui-search"
-version = "0.1.25"
+version = "0.1.0"
 dependencies = [
  "app-core",
  "chrono",

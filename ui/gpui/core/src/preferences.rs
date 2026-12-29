@@ -767,13 +767,19 @@ fn legacy_watch_sync_choice() -> Option<bool> {
     Some(false)
 }
 
+static INSTALLED_CHANNEL: std::sync::OnceLock<UpdateChannel> = std::sync::OnceLock::new();
+
+pub fn init_update_channel(version: &str) {
+    INSTALLED_CHANNEL.get_or_init(|| UpdateChannel::installed(version));
+}
+
 impl Default for Settings {
     fn default() -> Self {
         let (home_card_width, list_card_width) = CardDensity::default().widths();
         Self {
             window: WindowPrefs::default(),
             auto_check_updates: true,
-            update_channel: UpdateChannel::installed(),
+            update_channel: INSTALLED_CHANNEL.get().copied().unwrap_or(UpdateChannel::Stable),
             shortcuts: ShortcutBindings::default(),
             navigation: NavigationPrefs::default(),
             theme: ThemeSettings::default(),

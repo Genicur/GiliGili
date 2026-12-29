@@ -124,6 +124,7 @@ type RelationListsCache = cache::KeyedReads<
 #[derive(Clone)]
 pub(crate) struct Api {
     budget: crate::MediaBudget,
+    version: &'static str,
     transport: Transport,
     cache: Arc<dyn ResponseCache>,
     recent_details: Arc<cache::RecentDetails>,
@@ -224,9 +225,11 @@ impl Api {
         prefs: &NetworkPrefs,
         cache: Arc<dyn ResponseCache>,
         budget: crate::MediaBudget,
+        version: &'static str,
     ) -> Self {
         Self {
             budget,
+            version,
             transport: Transport::new(prefs),
             cache,
             recent_details: Arc::default(),
@@ -1689,6 +1692,7 @@ mod tests {
                     &prefs,
                     Arc::new(StubCache(AtomicU64::new(1))),
                     crate::MediaBudget::Standard,
+                    "0.0.0",
                 );
                 api.transport.api_origin = Some(format!("http://{}", self.addr));
                 api

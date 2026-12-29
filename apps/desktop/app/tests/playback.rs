@@ -262,7 +262,12 @@ fn worker(input: Input) -> Result<()> {
                 return Ok(app);
             }
             let app = app_core::Application::new(
-                adapter::connect(&prefs, cache, adapter::MediaBudget::Standard),
+                adapter::connect(
+                    &prefs,
+                    cache,
+                    adapter::MediaBudget::Standard,
+                    env!("CARGO_PKG_VERSION"),
+                ),
                 storage::Repositories,
                 backup::WebDav,
                 offline::LocalFiles,

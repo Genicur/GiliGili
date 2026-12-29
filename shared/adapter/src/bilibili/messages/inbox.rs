@@ -596,8 +596,12 @@ mod tests {
         });
 
         let prefs = NetworkPrefs { retry_count: 0, ..Default::default() };
-        let mut api =
-            crate::bilibili::Api::with_network(&prefs, Arc::new(NoCache), crate::MediaBudget::Standard);
+        let mut api = crate::bilibili::Api::with_network(
+            &prefs,
+            Arc::new(NoCache),
+            crate::MediaBudget::Standard,
+            "0.0.0",
+        );
         api.transport = crate::bilibili::network::Transport::for_local_http_test(&prefs);
         let session = Session::new(
             Account {

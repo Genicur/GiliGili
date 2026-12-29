@@ -29,6 +29,7 @@ pub fn guest() -> Result<(Roots, Application), &'static str> {
         &NetworkPrefs::default(),
         cache,
         adapter::MediaBudget::Compact,
+        env!("CARGO_PKG_VERSION"),
     );
     Ok((
         roots,

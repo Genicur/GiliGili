@@ -368,7 +368,7 @@ impl Default for Preferences {
             watch_later_auto_remove: false,
             wifi_only_download: false,
             auto_check_updates: true,
-            update_channel: UpdateChannel::installed(),
+            update_channel: UpdateChannel::installed(env!("CARGO_PKG_VERSION")),
         }
     }
 }
@@ -1094,7 +1094,10 @@ mod tests {
         assert!(!defaults.wifi_only_download);
         assert!(!defaults.watch_later_auto_remove);
         assert!(defaults.auto_check_updates);
-        assert_eq!(defaults.update_channel, UpdateChannel::installed());
+        assert_eq!(
+            defaults.update_channel,
+            UpdateChannel::installed(env!("CARGO_PKG_VERSION"))
+        );
 
         let prefs = Preferences::decode(json!({
             "muted": true,
@@ -1127,13 +1130,19 @@ mod tests {
         assert!(!prefs.wifi_only_download);
         assert!(!prefs.watch_later_auto_remove);
         assert!(prefs.auto_check_updates);
-        assert_eq!(prefs.update_channel, UpdateChannel::installed());
+        assert_eq!(
+            prefs.update_channel,
+            UpdateChannel::installed(env!("CARGO_PKG_VERSION"))
+        );
         let legacy = Preferences::decode(json!({"muted": true})).unwrap();
         assert!(legacy.muted);
         assert!(!legacy.wifi_only_download);
         assert!(!legacy.watch_later_auto_remove);
         assert!(legacy.auto_check_updates);
-        assert_eq!(legacy.update_channel, UpdateChannel::installed());
+        assert_eq!(
+            legacy.update_channel,
+            UpdateChannel::installed(env!("CARGO_PKG_VERSION"))
+        );
         let continuous = Preferences::decode(json!({"continuous": true})).unwrap();
         assert_eq!(continuous.end_behavior, Some(EndBehavior::Advance));
         let reset = Preferences::default()
