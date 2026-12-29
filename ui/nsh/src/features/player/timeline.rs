@@ -9,6 +9,7 @@ use nsh_core::{ResizeMode, element::ImageSrc};
 
 use super::*;
 use crate::features::output::{self, PinchGesture, in_edge_guard};
+use crate::policy::Experience;
 
 #[derive(Clone, Copy)]
 pub(super) struct Watched {
@@ -736,7 +737,8 @@ impl Player {
     pub(super) fn heat_strip(self, offset: f32) -> impl IntoElement {
         dynamic(move || {
             self.guide.heat.get().map(|picture| {
-                timeline::heat_strip(picture, offset, if self.shell.tv { 22. } else { 18. })
+                let height = heat_strip_height(self.shell.policy().experience);
+                timeline::heat_strip(picture, offset, height)
             })
         })
     }
@@ -1031,6 +1033,14 @@ impl ActiveGesture {
     }
 }
 
+fn heat_strip_height(experience: Experience) -> f32 {
+    match experience {
+        Experience::Phone => 14.,
+        Experience::Tablet => 18.,
+        Experience::Tv => 22.,
+    }
+}
+
 fn graph(heat: &Heatmap, duration_ms: u64) -> Option<String> {
     timeline::heat_graph(heat.points(), heat.interval(), duration_ms as f64 / 1000.)
 }
@@ -1134,10 +1144,9 @@ mod tests {
                         .on_press(move || guide.sync_heat(3000)),
                 )
                 .child(dynamic(move || {
-                    guide
-                        .heat
-                        .get()
-                        .map(|pic| timeline::heat_strip(pic, 9., 18.))
+                    guide.heat.get().map(|pic| {
+                        timeline::heat_strip(pic, 9., heat_strip_height(Experience::Phone))
+                    })
                 }))
         }
 
