@@ -2,6 +2,7 @@ use gpui_kit::{
     AnyElement, Context, Div, FontWeight, Rems, SharedString, Stateful,
     component::searchable_list::SearchableListItem, div, prelude::*, relative,
 };
+use ui_core::preferences::FoldLimit;
 use crate::{
     Card, SettingsView, SettingsDetail, SettingsEvent, Settings, FeedSettings, dynamics,
     controls::{multi_select, toggle_segment},
@@ -20,14 +21,12 @@ const FIELD_GAP: f32 = 12.;
 const WIDTH: f32 = 320.;
 pub(super) const CONTROL_WIDTH: Rems = ui::rem(WIDTH);
 pub(super) const HALF_WIDTH: Rems = ui::rem((WIDTH - FIELD_GAP) / 2.);
-const LINE_PRESETS: [u16; 3] = [3, 6, 10];
-const DEPTH_PRESETS: [u16; 3] = [1, 2, 3];
 const USERS: &str = "用户黑名单";
 
 #[derive(Clone, PartialEq)]
 struct FoldChoice {
     label: &'static str,
-    unit: &'static str,
+    limit: FoldLimit,
     value: u16,
 }
 
@@ -35,11 +34,7 @@ impl SearchableListItem for FoldChoice {
     type Value = u16;
 
     fn title(&self) -> SharedString {
-        if self.value == 0 {
-            "不折叠".into()
-        } else {
-            format!("{} {}", self.value, self.unit).into()
-        }
+        self.limit.label(self.value).into()
     }
 
     fn value(&self) -> &u16 {
@@ -63,11 +58,6 @@ impl SearchableListItem for FoldChoice {
                 .into_any_element(),
         )
     }
-}
-
-fn fold_values(presets: [u16; 3], current: u16) -> impl Iterator<Item = u16> {
-    let custom = (current != 0 && !presets.contains(&current)).then_some(current);
-    presets.into_iter().chain(custom).chain([0])
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -246,16 +236,15 @@ impl SettingsView {
 
     pub(super) fn comment_folding(&self, cx: &Context<Self>) -> Div {
         let picker = |label: &'static str,
-                      unit: &'static str,
-                      presets,
+                      limit: FoldLimit,
                       current,
                       field: fn(&mut Settings) -> &mut u16| {
-            let option = |value| FoldChoice { label, unit, value };
+            let option = |value| FoldChoice { label, limit, value };
             div().flex_1().min_w_0().child(
                 SettingsChoice::new(
                     label,
                     label,
-                    fold_values(presets, current).map(option),
+                    limit.choices(current).map(option),
                     (current, option(current).title()),
                     move |view, next, window, cx| view.edit_settings(window, cx, |s| *field(s) = next),
                     cx,
@@ -269,10 +258,10 @@ impl SettingsView {
             .w(CONTROL_WIDTH)
             .max_w_full()
             .gap(ui::rem(FIELD_GAP))
-            .child(picker("长评论", "行", LINE_PRESETS, prefs.fold_lines, |s| {
+            .child(picker("长评论", FoldLimit::Lines, prefs.fold_lines, |s| {
                 &mut s.comments.fold_lines
             }))
-            .child(picker("回复", "层", DEPTH_PRESETS, prefs.fold_depth, |s| {
+            .child(picker("回复", FoldLimit::Depth, prefs.fold_depth, |s| {
                 &mut s.comments.fold_depth
             }))
     }
@@ -466,11 +455,11 @@ mod tests {
     #[test]
     fn folding_choices_keep_saved_values_without_duplicating_presets() {
         let saved = Settings::default().comments;
-        assert_eq!(fold_values(LINE_PRESETS, saved.fold_lines).collect::<Vec<_>>(), [3, 6, 10, 0]);
-        assert_eq!(fold_values(DEPTH_PRESETS, saved.fold_depth).collect::<Vec<_>>(), [1, 2, 3, 0]);
-        assert_eq!(fold_values(LINE_PRESETS, 0).collect::<Vec<_>>(), [3, 6, 10, 0]);
-        assert_eq!(fold_values(LINE_PRESETS, 7).collect::<Vec<_>>(), [3, 6, 10, 7, 0]);
-        assert_eq!(fold_values(DEPTH_PRESETS, 30).collect::<Vec<_>>(), [1, 2, 3, 30, 0]);
+        assert_eq!(FoldLimit::Lines.choices(saved.fold_lines).collect::<Vec<_>>(), [3, 6, 10, 0]);
+        assert_eq!(FoldLimit::Depth.choices(saved.fold_depth).collect::<Vec<_>>(), [1, 2, 3, 0]);
+        assert_eq!(FoldLimit::Lines.choices(0).collect::<Vec<_>>(), [3, 6, 10, 0]);
+        assert_eq!(FoldLimit::Lines.choices(7).collect::<Vec<_>>(), [3, 6, 10, 7, 0]);
+        assert_eq!(FoldLimit::Depth.choices(30).collect::<Vec<_>>(), [1, 2, 3, 30, 0]);
     }
 
     #[test]

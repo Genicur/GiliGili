@@ -99,7 +99,7 @@ impl Editor {
             .py(px(5.))
     }
 
-    pub(super) fn switch_row(self, item: Setting) -> Option<(&'static [Setting], usize)> {
+    pub(super) fn grouped_row(self, item: Setting) -> Option<(&'static [Setting], usize)> {
         if self.shell.tv {
             return None;
         }
@@ -109,7 +109,12 @@ impl Editor {
             .groups(self.shell.policy_untracked().experience)
             .iter()
             .find(|(_, fields)| fields.contains(&item))?;
-        let (_, items) = self.switches(title, fields)?;
+        let items =
+            if matches!(fields, [Setting::FoldLines, Setting::FoldDepth]) && self.paired_folds() {
+                fields
+            } else {
+                self.switches(title, fields)?.1
+            };
         Some((items, items.iter().position(|&s| s == item)?))
     }
 }

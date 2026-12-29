@@ -1067,11 +1067,28 @@ impl Editor {
         )
     }
 
+    fn paired_folds(self) -> bool {
+        self.shell.ui_ctx.get().is_tablet()
+            && self.row_usable_width() >= 320. * font_scale().max(1.)
+    }
+
     fn settings_group(self, cat: Category) -> View {
         let ctx = self.shell.ui_ctx;
         let input = ctx.get().input;
         let mut content = view().w_full().items_center();
         let group = |title: &'static str, items: &[Setting]| {
+            if matches!(items, [Setting::FoldLines, Setting::FoldDepth]) && self.paired_folds() {
+                let pair = view()
+                    .w_full()
+                    .flex_row()
+                    .children(items.iter().map(|&item| {
+                        view()
+                            .flex_1()
+                            .min_w_0()
+                            .child(self.setting_row(item, input, false))
+                    }));
+                return settings::section(ctx, Some("评论折叠"), [pair], None, raised);
+            }
             let switches = self.switches(title, items);
             let separate = items.len() - switches.map_or(0, |(_, fields)| fields.len());
             let rows = items[..separate]
@@ -1129,6 +1146,8 @@ impl Editor {
         let title = match setting {
             Setting::Hold if self.shell.family == UiFamily::Phone => "长按倍速",
             Setting::Skip if self.shell.family == UiFamily::Phone => "快进快退",
+            Setting::FoldLines if self.paired_folds() => "长评论",
+            Setting::FoldDepth if self.paired_folds() => "树形回复",
             _ => setting.title(),
         };
         let (unavailable, note) = self.setting_help(setting, input);
@@ -2183,6 +2202,31 @@ mod tests {
                 .description(InputMode::Touch, false, false)
                 .contains("WebDAV")
         );
+    }
+
+    #[test]
+    fn imported_playback_and_comment_options_keep_the_saved_selection() {
+        let mut prefs = Preferences::default();
+        for (rate, label) in [
+            (HoldRate::Fixed(250), "2.5×"),
+            (HoldRate::Fixed(400), "4×"),
+            (HoldRate::Double, "当前×2"),
+        ] {
+            prefs.hold_rate = rate;
+            let field = Setting::Hold.field(&prefs);
+            let selected = field.selected();
+            assert_eq!(field.value(), label);
+            assert_eq!(Setting::Hold.apply(&prefs, selected).hold_rate, rate);
+        }
+        prefs.comments.fold_lines = 7;
+        prefs.comments.fold_depth = 30;
+        for (setting, value) in [(Setting::FoldLines, "7 行"), (Setting::FoldDepth, "30 层")] {
+            let field = setting.field(&prefs);
+            assert_eq!(field.count(), 5);
+            assert_eq!(field.value(), value);
+            let updated = setting.apply(&prefs, 0);
+            assert_eq!(setting.field(&updated).count(), 4);
+        }
     }
 
     #[test]

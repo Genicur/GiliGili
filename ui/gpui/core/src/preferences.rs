@@ -441,6 +441,7 @@ impl ThemeSettings {
 }
 
 pub use app_core::comments::{InteractionPrefs, Preferences as CommentPrefs};
+pub use ui_model::comments::FoldLimit;
 
 pub use app_core::favorites::Preferences as VideoPrefs;
 

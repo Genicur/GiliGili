@@ -45,6 +45,8 @@ impl Hit {
             | Setting::SponsorCopyUserId
             | Setting::SponsorRegenerateUserId => "空降助手 SponsorBlock 私人用户 ID 提交 投票",
             Setting::Rules => "正则 关键词 UID 用户 黑名单",
+            Setting::FoldLines => "评论折叠 长评论 不折叠",
+            Setting::FoldDepth => "评论折叠 回复折叠 不折叠",
             Setting::More(Detail::Blacklist) => "本机 仅在搜索中屏蔽 平台 黑名单 UID UP 主",
             Setting::AddBlock(_) => "添加 UID 用户",
             Setting::More(Detail::Cloud) => "哔哩哔哩 B站 弹幕屏蔽 同步 云端",

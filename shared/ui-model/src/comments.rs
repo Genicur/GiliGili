@@ -20,6 +20,31 @@ use crate::content_links;
 
 pub const DEFAULT_FOLD_DEPTH: u16 = 3;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FoldLimit {
+    Lines,
+    Depth,
+}
+
+impl FoldLimit {
+    pub fn choices(self, current: u16) -> impl Iterator<Item = u16> {
+        let presets = match self {
+            Self::Lines => [3, 6, 10],
+            Self::Depth => [1, 2, DEFAULT_FOLD_DEPTH],
+        };
+        let custom = (current != 0 && !presets.contains(&current)).then_some(current);
+        presets.into_iter().chain(custom).chain([0])
+    }
+
+    pub fn label(self, value: u16) -> String {
+        match (self, value) {
+            (_, 0) => "不折叠".into(),
+            (Self::Lines, n) => format!("{n} 行"),
+            (Self::Depth, n) => format!("{n} 层"),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct CommentBody<'a> {
     pub fragments: Vec<Fragment<'a>>,

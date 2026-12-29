@@ -9,6 +9,7 @@ use mobile_client::preferences::appearance::{
 use mobile_client::preferences::feed::TextField;
 use mobile_client::preferences::navigation::MineStart;
 use mobile_client::preferences::subtitles::CaptionStyle;
+use ui_model::comments::FoldLimit;
 use ui_model::navigation::{FeedTab, FilmTab, LiveTab, PgcMode, with_last_tab};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -538,10 +539,10 @@ impl Setting {
             Self::CommercialPost => toggle(p.dynamics.hide_commercial, |p, v| {
                 p.dynamics.hide_commercial = v
             }),
-            Self::FoldLines => folding(p.comments.fold_lines, "行", |p, v| {
+            Self::FoldLines => folding(p.comments.fold_lines, FoldLimit::Lines, |p, v| {
                 p.comments.fold_lines = v
             }),
-            Self::FoldDepth => folding(p.comments.fold_depth, "层", |p, v| {
+            Self::FoldDepth => folding(p.comments.fold_depth, FoldLimit::Depth, |p, v| {
                 p.comments.fold_depth = v
             }),
             Self::MentionLimit => choices(
@@ -869,11 +870,17 @@ impl Setting {
             Self::WatchLaterAutoRemove => toggle(p.watch_later_auto_remove, |p, b| {
                 p.watch_later_auto_remove = b
             }),
-            Self::Hold => choices(
-                p.hold_rate,
-                HOLD_RATES.map(|rate| (HoldRate::Fixed(rate), format_rate(rate))),
-                |p, v| p.hold_rate = v,
-            ),
+            Self::Hold => {
+                let saved = match p.hold_rate {
+                    HoldRate::Fixed(rate) if HOLD_RATES.contains(&rate) => None,
+                    HoldRate::Fixed(rate) => Some((p.hold_rate, format_rate(rate))),
+                    HoldRate::Double => Some((p.hold_rate, "当前×2".into())),
+                };
+                let presets = HOLD_RATES.map(|rate| (HoldRate::Fixed(rate), format_rate(rate)));
+                choices(p.hold_rate, presets.into_iter().chain(saved), |p, v| {
+                    p.hold_rate = v
+                })
+            }
             Self::Rate => choices(
                 p.rate_percent,
                 p.playback_rates(tv, p.rate_percent)
@@ -1093,17 +1100,10 @@ fn toggle(checked: bool, write: impl Fn(&mut Preferences, bool) + 'static) -> Fi
     Field::Switch(checked, Some(Box::new(write)))
 }
 
-fn folding(current: u16, unit: &str, write: fn(&mut Preferences, u16)) -> Field {
+fn folding(current: u16, limit: FoldLimit, write: fn(&mut Preferences, u16)) -> Field {
     choices(
         current,
-        (0..=30).map(|n| {
-            let label = if n == 0 {
-                "不折叠".into()
-            } else {
-                format!("{n} {unit}")
-            };
-            (n, label)
-        }),
+        limit.choices(current).map(|n| (n, limit.label(n))),
         write,
     )
 }
@@ -1170,8 +1170,6 @@ impl Setting {
                 | Self::VodDuration
                 | Self::LiveSize
                 | Self::LiveDuration
-                | Self::FoldLines
-                | Self::FoldDepth
                 | Self::MentionLimit
                 | Self::CaptionWeight
                 | Self::CaptionOutline

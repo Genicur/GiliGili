@@ -207,7 +207,7 @@ impl Editor {
     pub(super) fn large_key(self, key: &str, mut focus: FocusArea) -> bool {
         if let FocusArea::Item(item) = focus
             && matches!(key, "left" | "right" | "up" | "down")
-            && let Some((items, at)) = self.switch_row(item)
+            && let Some((items, at)) = self.grouped_row(item)
         {
             let last = items.len() - 1;
             match key {
