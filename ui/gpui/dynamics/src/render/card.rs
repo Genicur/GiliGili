@@ -662,7 +662,7 @@ impl DynamicsView {
             let inline_menu = !vertical_video && matches!(media.kind, MediaKind::Video { .. });
             let (cover_action, inline_action) = match later {
                 Some(later) if has_cover => (Some(later.overlay(scale)), None),
-                Some(later) => (None, Some(later.button())),
+                Some(later) => (None, Some(later.inline_button())),
                 None => (None, None),
             };
             let info = if stacked_video {

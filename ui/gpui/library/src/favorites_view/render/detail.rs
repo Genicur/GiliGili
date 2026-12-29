@@ -481,7 +481,7 @@ impl FavoritesView {
                         row = row.actions(Some(
                             RowActions::default()
                                 .children(quick)
-                                .children(remove.as_ref().map(CardRemoval::button)),
+                                .children(remove.as_ref().map(|remove| remove.button(view.layout))),
                         ));
                     }
                     row = row.menu(CardMenu::managed(video, item.target.as_ref(), remove));

@@ -390,7 +390,10 @@ pub fn reaction(
             None,
         )
     } else {
-        pop_icon(move || button.glyph(selected()), selected, size, ink).into_element()
+        pop_icon(selected, size, move |size| {
+            icon(button.glyph(selected()), size, ink)
+        })
+        .into_element()
     };
     let content = view().child(mark).child(
         text(caption)

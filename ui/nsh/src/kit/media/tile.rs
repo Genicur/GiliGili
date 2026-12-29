@@ -153,7 +153,7 @@ impl VideoTile {
                     .items_center()
                     .justify_center()
                     .bg(move || tokens::status::DANGER_TINT.rgba().opacity(0.92))
-                    .child(icon(ERASE, 20., || tokens::status::DANGER.rgba()))
+                    .child(icon_bold(ERASE, 20., || tokens::status::DANGER.rgba()))
             }));
 
         let primary = if large {

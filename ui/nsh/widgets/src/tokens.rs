@@ -87,8 +87,7 @@ pub mod player {
     pub const LIGHT_BACKDROP_ALPHA: f32 = 0.36;
     pub const COVER_SCRIM_ALPHA: f32 = 0.68;
     pub const COVER_ICON_BG_ALPHA: f32 = 0.34;
-    pub const COVER_ICON_ALPHA: f32 = 0.72;
-    pub const COVER_ICON_ACTIVE_ALPHA: f32 = 0.88;
+    pub const COVER_ICON: u32 = 0xffffff;
 }
 
 /// Spacing scale (dp).

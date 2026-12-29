@@ -61,10 +61,6 @@ pub fn mica_opacities(dark: bool, alpha: f32) -> [f32; 3] {
     [light * strength, 0.035 * strength, shade * strength]
 }
 
-pub fn sidebar_icon(svg: &str) -> String {
-    svg.replace(r#"stroke-width="1.5""#, r#"stroke-width="2""#)
-}
-
 pub fn toolbar_tab_width(label: &str) -> f32 {
     14. * label.chars().count() as f32 + 18.
 }

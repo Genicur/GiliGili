@@ -427,7 +427,16 @@ pub fn search_input(input: &Entity<InputState>, cx: &App) -> Input {
 }
 
 pub fn icon_button(id: impl Into<ElementId>, icon: IconName, label: &'static str) -> Button {
-    super::icons::motion::button(Button::new(id).ghost().small(), icon)
+    action_button(id, icon, label, false).small()
+}
+
+pub(crate) fn action_button(
+    id: impl Into<ElementId>,
+    icon: IconName,
+    label: &'static str,
+    on_cover: bool,
+) -> Button {
+    super::icons::motion::button_icon(Button::new(id).ghost(), icon, on_cover)
         .tooltip(label)
         .accessibility_label(label)
 }
@@ -453,6 +462,12 @@ pub enum MediaLayout {
 pub(super) const GRID_TITLE_LINE: f32 = 19.;
 
 impl MediaLayout {
+    pub fn action_button(self, id: impl Into<ElementId>, icon: IconName, label: &'static str) -> Button {
+        action_button(id, icon, label, self == Self::Grid)
+            .small()
+            .size(CONTROL_HEIGHT)
+    }
+
     pub fn switch<V: 'static>(
         self,
         id: &'static str,
@@ -1170,9 +1185,9 @@ pub fn attachment_cover(url: &String, badge: Option<AttachmentBadge>) -> Div {
                 .text_xs()
                 .font_features(super::tabular_numbers())
                 .child(match badge {
-                    AttachmentBadge::Play => {
-                        Icon::new(IconName::Play).size(super::rem(13.)).into_any_element()
-                    }
+                    AttachmentBadge::Play => super::icons::bold_icon(IconName::Play)
+                        .size(super::rem(13.))
+                        .into_any_element(),
                     AttachmentBadge::Duration(duration) => duration_label(duration).into_any_element(),
                 })
         }))

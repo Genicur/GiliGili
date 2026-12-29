@@ -467,9 +467,7 @@ impl Browser {
                             self.shell.note_touch_input();
                             self.remove_watch_later(index());
                         })
-                        .child(icon(CLOSE, 13., || {
-                            rgb(tokens::player::INK).opacity(tokens::player::COVER_ICON_ALPHA)
-                        }))
+                        .child(icon_bold(CLOSE, 13., || rgb(tokens::player::COVER_ICON)))
                 },
             ))
             .child(when(
@@ -507,9 +505,7 @@ impl Browser {
                                 self.cloud_history.delete_single(self, key);
                             }
                         })
-                        .child(icon(CLOSE, 13., || {
-                            rgb(tokens::player::INK).opacity(tokens::player::COVER_ICON_ALPHA)
-                        }))
+                        .child(icon_bold(CLOSE, 13., || rgb(tokens::player::COVER_ICON)))
                 },
             ))
             .child(when(

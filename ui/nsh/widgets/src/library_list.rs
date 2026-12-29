@@ -195,7 +195,7 @@ pub fn selection_overlay(
                 .items_center()
                 .justify_center()
                 .child(when(checked, move || {
-                    crate::icons::icon(crate::icons::DONE, 17., || tokens::ON_ACCENT.rgba())
+                    crate::icons::icon_bold(crate::icons::DONE, 17., || tokens::ON_ACCENT.rgba())
                 }))
         }))
 }

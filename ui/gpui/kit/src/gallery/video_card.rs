@@ -12,11 +12,11 @@ use app_core::{
     video::{VideoAccount, VideoTarget},
 };
 use gpui_kit::{
-    Anchor, AnyElement, App, ClickEvent, Context, Div, Element, FocusHandle, IntoElement, RenderOnce,
-    Stateful, WeakEntity, Window,
+    Anchor, AnyElement, App, ClickEvent, Context, Div, Element, ElementId, FocusHandle, IntoElement,
+    RenderOnce, Stateful, WeakEntity, Window,
     assets::IconName,
     component::{
-        Disableable,
+        Disableable, Sizable, Size,
         button::Button,
         menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem},
     },
@@ -33,7 +33,7 @@ use ui_core::{
     network::{Priority, ReadExecutor, ReadTask},
 };
 
-use crate::ui::{self, feedback::Feedback, icons::menu_icon, page::RowActions};
+use crate::ui::{self, feedback::Feedback, icons::menu_icon, page::MediaLayout};
 
 use super::{CoverActivation, VideoCover};
 
@@ -68,9 +68,10 @@ impl CardRemoval {
         Self { label, disabled, click: Rc::new(click) }
     }
 
-    pub fn button(&self) -> Button {
+    pub fn button(&self, layout: MediaLayout) -> Button {
         let click = self.click.clone();
-        RowActions::icon_button("card-remove", IconName::Trash, self.label)
+        layout
+            .action_button("card-remove", IconName::Trash, self.label)
             .disabled(self.disabled)
             .on_click(move |event, window, cx| {
                 cx.stop_propagation();
@@ -560,11 +561,12 @@ impl VideoCardMenu {
 
     pub fn favorite_button(
         &self,
+        layout: MediaLayout,
         quick_folder: Option<NonZeroU64>,
         disabled: bool,
         cx: &App,
     ) -> AnyElement {
-        let button = RowActions::icon_button("card-favorite", IconName::Bookmark, "收藏");
+        let button = layout.action_button("card-favorite", IconName::Bookmark, "收藏");
         if disabled {
             return button.disabled(true).into_any_element();
         }
@@ -854,12 +856,22 @@ impl LaterAction {
     }
 
     pub fn button(self) -> Button {
+        self.action_button(true)
+    }
+
+    pub fn inline_button(self) -> Button {
+        self.action_button(false)
+    }
+
+    fn action_button(self, on_cover: bool) -> Button {
         let icon = if self.added {
             IconName::Check
         } else {
             IconName::SquarePlay
         };
-        RowActions::icon_button("watch-later", icon, self.label())
+        ui::page::action_button("watch-later", icon, self.label(), on_cover)
+            .small()
+            .size(ui::CONTROL_HEIGHT)
             .disabled(self.pending)
             .on_click(move |_, window, cx| {
                 cx.stop_propagation();
@@ -886,6 +898,15 @@ pub struct CardOverlay {
 
 impl CardOverlay {
     pub const GROUP: &'static str = "card-overlay";
+
+    pub fn icon_button(
+        id: impl Into<ElementId>,
+        icon: IconName,
+        label: &'static str,
+        scale: f32,
+    ) -> Button {
+        ui::page::action_button(id, icon, label, true).with_size(Size::Size(px(28. * scale)))
+    }
 
     pub fn new(button: Button, scale: f32) -> Self {
         Self {

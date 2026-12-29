@@ -326,7 +326,7 @@ impl VideoCover {
                     } else {
                         32.
                     };
-                    icon(glyph, size, move || {
+                    icon_bold(glyph, size, move || {
                         (if grid { tokens::ACCENT } else { tokens::MUTED }).rgba()
                     })
                 }))

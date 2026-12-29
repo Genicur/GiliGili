@@ -467,7 +467,9 @@ impl FavoritesView {
                 .on_click(cx.listener(move |view, _: &bool, _, cx| view.toggle_note(id, cx)));
             return row
                 .selection(Some(RowSelection::checkbox_only(checkbox, checked)))
-                .actions(remove.map(|remove| RowActions::default().child(remove.button())))
+                .actions(
+                    remove.map(|remove| RowActions::default().child(remove.button(MediaLayout::List))),
+                )
                 .render(card);
         }
         let actions = remove.map(|remove| {
@@ -501,7 +503,7 @@ impl FavoritesView {
             } else {
                 actions
             };
-            actions.child(remove.button())
+            actions.child(remove.button(MediaLayout::List))
         });
         row.actions(actions).render(card)
     }

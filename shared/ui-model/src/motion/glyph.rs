@@ -82,6 +82,10 @@ enum Curve {
 }
 use Curve::*;
 
+pub fn bold_svg(svg: &str) -> String {
+    svg.replace(r#"stroke-width="1.5""#, r#"stroke-width="2""#)
+}
+
 type Markup = [OnceLock<String>; 2];
 
 fn svg(bold: bool, shapes: impl Iterator<Item = &'static str>) -> String {

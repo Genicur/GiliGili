@@ -14,7 +14,7 @@ use gpui_kit::{
 use ui_core::motion::brand;
 use ui_core::space::levels;
 
-const SIDEBAR_PREFIX: &str = "sidebar/";
+const BOLD_PREFIX: &str = "bold/";
 pub const RATING_STAR: &str = "rating-star.svg";
 pub const RATING_SPARKLE: &str = "rating-sparkle.svg";
 
@@ -319,14 +319,14 @@ impl AssetSource for Icons {
             return Ok(Some(Cow::Borrowed(bytes)));
         }
         if let Some(name) = path
-            .strip_prefix(SIDEBAR_PREFIX)
+            .strip_prefix(BOLD_PREFIX)
             .and_then(|path| path.strip_prefix("icons/"))
         {
             let Some(bytes) = icon(name) else {
                 return Ok(None);
             };
             let svg = std::str::from_utf8(bytes)?;
-            return Ok(Some(Cow::Owned(ui_core::design::sidebar_icon(svg).into_bytes())));
+            return Ok(Some(Cow::Owned(ui_core::motion::glyph::bold_svg(svg).into_bytes())));
         }
         if let Some(name) = path.strip_prefix("iconoir/").or_else(|| path.strip_prefix("icons/")) {
             if name == "LICENSE" {
@@ -366,8 +366,8 @@ pub fn menu_icon(name: IconName) -> Icon {
     Icon::new(name).size(super::rem(16.)).mr_1()
 }
 
-pub fn sidebar_icon(name: IconName) -> Icon {
-    Icon::default().path(format!("{SIDEBAR_PREFIX}{}", name.path()))
+pub fn bold_icon(name: IconName) -> Icon {
+    Icon::default().path(format!("{BOLD_PREFIX}{}", name.path()))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

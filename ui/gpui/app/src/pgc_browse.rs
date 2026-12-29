@@ -1712,13 +1712,14 @@ impl MainView {
             .with_target(LinkTarget::parse(&item.card.target.address()).as_ref());
         let visit = Rc::downgrade(page);
         let id = item.id;
-        let play = ui::toolbar::icon_button("follow-play", IconName::Play, "继续观看", 28. * scale)
-            .on_click(cx.listener(move |view, _, window, cx| {
+        let play = CardOverlay::icon_button("follow-play", IconName::Play, "继续观看", scale).on_click(
+            cx.listener(move |view, _, window, cx| {
                 cx.stop_propagation();
                 if view.active_page(&visit).is_some() {
                     view.activate_follow(kind, id, FollowAction::Resume, window, cx);
                 }
-            }));
+            }),
+        );
         menu.attach(
             tile.group(CardOverlay::GROUP)
                 .child(CardOverlay::new(play, scale).selected(selected)),

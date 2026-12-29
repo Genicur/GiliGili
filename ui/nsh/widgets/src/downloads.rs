@@ -429,7 +429,7 @@ pub fn task_row(
         .items_center()
         .justify_center()
         .child(dynamic(move || {
-            icon(DOWNLOAD, if tv() { 36. } else { 25. }, || {
+            icons::icon_bold(DOWNLOAD, if tv() { 36. } else { 25. }, || {
                 tokens::MUTED.rgba()
             })
         }))

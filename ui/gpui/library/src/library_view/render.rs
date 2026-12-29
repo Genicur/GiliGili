@@ -760,14 +760,14 @@ impl LibraryView {
                         .as_ref()
                         .filter(|_| prefs.quick_favorite)
                         .and_then(|account| prefs.default_folders.get(&account.uid).copied());
-                    video.favorite_button(quick_folder, self.actions.working(), cx)
+                    video.favorite_button(layout, quick_folder, self.actions.working(), cx)
                 }),
             ),
         };
         let actions = (quick.is_some() || remove.is_some()).then(|| {
             RowActions::default()
                 .children(quick)
-                .children(remove.as_ref().map(CardRemoval::button))
+                .children(remove.as_ref().map(|remove| remove.button(layout)))
         });
         (cover, CardMenu::managed(video, item.target.as_ref(), remove), actions)
     }

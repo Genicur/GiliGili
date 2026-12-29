@@ -638,7 +638,13 @@ impl MainView {
             } else {
                 page::media_card(("offline", index), title, subtitle, cover, width, palette)
             };
-            let (menu, actions) = view.cached_controls(entry, media, None, queue.refreshing(), cx);
+            let layout = if compact {
+                MediaLayout::List
+            } else {
+                MediaLayout::Grid
+            };
+            let (menu, actions) =
+                view.cached_controls(entry, layout, media, None, queue.refreshing(), cx);
             let card = actions.attach(card, palette);
             Some(menu.attach(card.when(available, |card| {
                 card.role(Role::Link)
@@ -1181,7 +1187,7 @@ impl MainView {
         let selecting = cache.selection.is_some();
         let mut row = row;
         if !selecting {
-            let (menu, actions) = self.cached_controls(entry, media, Some(inspect), busy, cx);
+            let (menu, actions) = self.cached_controls(entry, layout, media, Some(inspect), busy, cx);
             row = row.actions(Some(actions)).menu(Some(menu));
         }
         let content = row.content(title, &subtitle, Some(cover));
@@ -1453,6 +1459,7 @@ impl MainView {
     fn cached_controls(
         &self,
         entry: &Entry,
+        layout: MediaLayout,
         media: Option<MediaAvailability>,
         inspect: Option<bool>,
         busy: bool,
@@ -1460,18 +1467,20 @@ impl MainView {
     ) -> (CardMenu, page::RowActions) {
         let quick = if media == Some(MediaAvailability::Incomplete) {
             let retry = entry.key();
-            page::RowActions::icon_button("retry-cache", IconName::Download, "重新下载")
+            layout
+                .action_button("retry-cache", IconName::Download, "重新下载")
                 .disabled(busy)
                 .on_click(move |_, _, cx| {
                     downloads::global(cx).update(cx, |queue, cx| queue.retry_cached(&retry, cx))
                 })
         } else {
             let directory = entry.directory();
-            page::RowActions::icon_button("cache-folder", IconName::FolderOpen, cache_folder_label())
+            layout
+                .action_button("cache-folder", IconName::FolderOpen, cache_folder_label())
                 .on_click(move |_, _, cx| cx.open_with_system(&directory))
         };
         let remove = self.cache_removal(entry, busy, cx);
-        let actions = page::RowActions::default().child(quick).child(remove.button());
+        let actions = page::RowActions::default().child(quick).child(remove.button(layout));
         (self.cache_row_menu(entry, inspect, busy, remove, cx), actions)
     }
 

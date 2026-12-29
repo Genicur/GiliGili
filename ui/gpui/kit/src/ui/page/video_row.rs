@@ -489,7 +489,7 @@ mod tests {
                 };
                 let rows = [
                     ("history", quick(), Some("12:34"), true),
-                    ("later", Some(video.favorite_button(None, false, cx)), None, true),
+                    ("later", Some(video.favorite_button(self.0, None, false, cx)), None, true),
                     ("favorites", quick(), Some("昨天 · 20播放"), false),
                     ("single", None, None, false),
                 ];
@@ -505,7 +505,7 @@ mod tests {
                         let actions = RowActions::default().children(quick).child(
                             div()
                                 .debug_selector(move || format!("{id}-remove"))
-                                .child(remove.button()),
+                                .child(remove.button(self.0)),
                         );
                         row.actions(Some(actions))
                             .render(content)
@@ -565,7 +565,8 @@ mod tests {
                     .on_click(cx.listener(|view, _, _, _| view.opens += 1));
                 let action = |id: &'static str, icon| {
                     div().debug_selector(move || id.into()).child(
-                        RowActions::icon_button(id, icon, id)
+                        MediaLayout::Grid
+                            .action_button(id, icon, id)
                             .disabled(self.disabled)
                             .on_click(cx.listener(move |view, _, _, _| view.actions.push(id))),
                     )

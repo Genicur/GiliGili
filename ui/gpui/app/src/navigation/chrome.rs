@@ -838,7 +838,7 @@ impl RenderOnce for NavigationIcon {
             ui::icons::motion::symbol(glyph, self.size, self.bold, self.hovered && !self.selected)
         } else {
             let icon = if self.bold {
-                ui::icons::sidebar_icon(name)
+                ui::icons::bold_icon(name)
             } else {
                 Icon::new(name)
             };

@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::{
     AnyElement, App, Pixels, RenderOnce, Transformation, Window,
     assets::IconName,
-    component::{Icon, Size, button::Button},
+    component::{ActiveTheme, Icon, Sizable, Size, button::Button},
     div, point,
     prelude::*,
     radians, size,
@@ -20,18 +20,47 @@ pub(super) fn lookup(file: &str) -> Option<&'static Glyph> {
 }
 
 pub fn button(button: Button, name: IconName) -> Button {
-    match named(name) {
-        Some(glyph) => button.icon_with(move |hovered, size| {
-            MotionIcon {
+    button_icon(button, name, false)
+}
+
+pub(crate) fn button_icon(button: Button, name: IconName, on_cover: bool) -> Button {
+    let glyph = named(name);
+    if !on_cover && glyph.is_none() {
+        return button.icon(name);
+    }
+    button.icon_with(move |hovered, size| {
+        let icon = match glyph {
+            Some(glyph) => MotionIcon {
                 glyph,
                 size: Sizing::Button(size),
-                bold: false,
+                bold: on_cover,
                 hovered,
                 toggle: false,
             }
+            .into_any_element(),
+            None => super::bold_icon(name).with_size(size).into_any_element(),
+        };
+        if on_cover {
+            CoverIcon(icon).into_any_element()
+        } else {
+            icon
+        }
+    })
+}
+
+#[derive(IntoElement)]
+struct CoverIcon(AnyElement);
+
+impl RenderOnce for CoverIcon {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if !cx.theme().is_dark() {
+            return self.0;
+        }
+        div()
+            .flex_none()
+            .text_color(gpui_kit::white().opacity(window.text_style().color.a))
+            .child(self.0)
             .into_any_element()
-        }),
-        None => button.icon(name),
     }
 }
 

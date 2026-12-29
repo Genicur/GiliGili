@@ -96,7 +96,7 @@ pub fn icon_bold(
     size: f32,
     tint: impl Fn() -> Rgba + 'static,
 ) -> impl IntoElement {
-    let bold = source.replace(r#"stroke-width="1.5""#, r#"stroke-width="2""#);
+    let bold = glyph::bold_svg(source);
     svg(ImageSrc::svg_markup(&bold))
         .size(px(size))
         .flex_none()
@@ -152,11 +152,10 @@ pub fn rotating_chevron(
         .child(icon(CHEVRON_DOWN, size, tint))
 }
 
-pub fn pop_icon(
-    glyph: impl Fn() -> &'static str + Copy + 'static,
+pub(crate) fn pop_icon<E: IntoElement>(
     active: impl Fn() -> bool + Copy + 'static,
     size: f32,
-    tint: impl Fn() -> Rgba + Copy + 'static,
+    draw: impl Fn(f32) -> E + 'static,
 ) -> impl IntoElement {
     let scale = animated_value(1.);
     let previous = stored(untracked(active));
@@ -192,7 +191,7 @@ pub fn pop_icon(
         .items_center()
         .justify_center()
         .bind_scale(&scale)
-        .child(dynamic(move || icon(glyph(), size, tint)))
+        .child(dynamic(move || draw(size)))
 }
 
 pub fn toggle_icon(
