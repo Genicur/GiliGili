@@ -35,6 +35,12 @@ impl Default for PlaybackSettings {
     }
 }
 
+pub const MIN_RESUME_POSITION: Duration = Duration::from_secs(5);
+
+pub fn resumable_position(position: Duration) -> Option<Duration> {
+    (position >= MIN_RESUME_POSITION).then_some(position)
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ResumePoint {
     pub cid: NonZeroU64,
@@ -335,4 +341,18 @@ pub trait History:
     + MessageHistory
     + Send
 {
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resumable_position_requires_minimum_threshold() {
+        assert_eq!(resumable_position(Duration::ZERO), None);
+        assert_eq!(resumable_position(Duration::from_millis(500)), None);
+        assert_eq!(resumable_position(Duration::from_millis(4_999)), None);
+        assert_eq!(resumable_position(MIN_RESUME_POSITION), Some(MIN_RESUME_POSITION));
+        assert_eq!(resumable_position(Duration::from_secs(42)), Some(Duration::from_secs(42)));
+    }
 }

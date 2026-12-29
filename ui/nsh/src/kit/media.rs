@@ -184,7 +184,9 @@ impl VideoCover {
                         text(move || {
                             data.with(|v| match v.progress {
                                 Some(WatchProgress::Completed) => "重新播放".to_owned(),
-                                Some(WatchProgress::Elapsed(time)) if !time.is_zero() => {
+                                Some(WatchProgress::Elapsed(time))
+                                    if app_core::history::resumable_position(time).is_some() =>
+                                {
                                     format!("继续 {}", clock(time.as_secs()))
                                 }
                                 _ => "开始观看".to_owned(),

@@ -1292,7 +1292,10 @@ impl Detail {
             && let Ok(part) = self.video.part(Some(saved.part))
             && part.cid == saved.cid
         {
-            return Ok((part.number, saved.position));
+            return Ok((
+                part.number,
+                app_core::history::resumable_position(saved.position).unwrap_or_default(),
+            ));
         }
         let part = self
             .video
@@ -1595,6 +1598,15 @@ mod tests {
         assert!(detail.start().is_err());
 
         let mut detail = fixture_detail();
+        detail.resume = Some(ResumePoint {
+            part: NonZeroU32::new(2).unwrap(),
+            cid: NonZeroU64::new(2).unwrap(),
+            position: Duration::from_millis(800),
+        });
+        assert_eq!(
+            detail.start().unwrap(),
+            (NonZeroU32::new(2).unwrap(), Duration::ZERO)
+        );
         detail.resume = Some(ResumePoint {
             part: NonZeroU32::new(2).unwrap(),
             cid: NonZeroU64::new(2).unwrap(),

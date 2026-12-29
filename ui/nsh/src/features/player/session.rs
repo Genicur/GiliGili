@@ -288,17 +288,23 @@ impl Player {
                                 timer(mobile_client::watch::RESUME_TIMEOUT),
                             )
                             .await;
+                        let is_resume_origin = detail.requested.start.is_none()
+                            || p.playlist.queued()
+                            || detail
+                                .series()
+                                .is_some_and(|series| series.info.viewing.start == Some(pos));
+                        let pos = if is_resume_origin {
+                            app_core::history::resumable_position(pos).unwrap_or_default()
+                        } else {
+                            pos
+                        };
                         let play = play && !p.session.with_untracked(SessionState::pause_on_open);
                         p.open(part, pos, play);
-                        if !pos.is_zero()
+                        if is_resume_origin
                             && detail.local().is_none()
-                            && (detail.requested.start.is_none()
-                                || p.playlist.queued()
-                                || detail
-                                    .series()
-                                    .is_some_and(|series| series.info.viewing.start == Some(pos)))
+                            && let Some(resumed) = app_core::history::resumable_position(pos)
                         {
-                            p.resume_notice.set(Some(pos.as_secs()));
+                            p.resume_notice.set(Some(resumed.as_secs()));
                         }
                     });
                 }
@@ -617,6 +623,9 @@ impl Player {
                     });
                 }
                 Ok(Some((playback, source))) => {
+                    if app_core::history::resumable_position(source.position).is_none() {
+                        self.resume_notice.set(None);
+                    }
                     let clip = playback.clip().clone();
                     let should_play = self.session.with_untracked(SessionState::is_requested);
                     self.present_session(
@@ -647,7 +656,8 @@ impl Player {
             let position = detail
                 .part_history
                 .part_resume(&detail.video, Some(number))
-                .map_or(Duration::ZERO, |point| point.position);
+                .and_then(|point| app_core::history::resumable_position(point.position))
+                .unwrap_or(Duration::ZERO);
             self.open(number, position, true);
         }
     }

@@ -552,7 +552,7 @@ impl DetailView {
             self.volume
                 .restore_mute(controls.muted, self.media_prefs.volume, window, cx);
         }
-        self.play_from(start, true, resume.private, window, cx);
+        self.play_from(start, super::StartOrigin::Restore, resume.private, window, cx);
         true
     }
 
