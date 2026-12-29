@@ -4,24 +4,17 @@ use crate::{
     kit::search::{field_action, search_input},
     tokens::ControlContext,
 };
-use mobile_client::live::{self, Browse as Section, LiveArea};
+use mobile_client::live::{Browse as Section, LiveArea};
 
 pub(super) fn page(b: Browser) -> View {
     let request = Task::new();
     let result = signal(None);
     let fetch = move || {
         result.set(None);
-        b.shell.load(
-            request,
-            Priority::Interactive,
-            live::areas,
-            move |response| {
-                result.set(Some(response.map(Rc::new).map_err(|error| {
-                    log::warn!("live areas: {}", error.diagnostic());
-                    describe(&error)
-                })));
-            },
-        );
+        request.start(async move {
+            let areas = b.live_home.directory(b, Priority::Interactive, false).await;
+            result.set(Some(areas));
+        });
     };
     fetch();
     directory(b, result, fetch)

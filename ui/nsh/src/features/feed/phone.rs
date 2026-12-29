@@ -736,6 +736,23 @@ impl Browser {
                 page.map(|p| (p.geometry, p.offset)),
             )
         });
+        if tab == Tab::Live
+            && saved.is_none()
+            && self.live_home.areas.with_untracked(|a| a.is_empty())
+        {
+            let epoch = self.shell.identity_epoch.get_untracked();
+            spawn(async move {
+                if let Ok(areas) = self
+                    .live_home
+                    .directory(self, Priority::Background, false)
+                    .await
+                    && self.shell.identity_epoch.get_untracked() == epoch
+                    && self.live_home.areas.with_untracked(|a| a.is_empty())
+                {
+                    self.live_home.areas.set(areas);
+                }
+            });
+        }
         let ctx = self.shell.policy_untracked();
         let count = items.len();
         let mut geometry = Geometry::for_pane(

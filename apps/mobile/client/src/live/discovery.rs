@@ -141,15 +141,15 @@ pub fn samples(areas: &[LiveArea]) -> Vec<Area> {
         .collect()
 }
 
-pub fn ranked<'a>(
-    groups: impl Iterator<Item = &'a [LiveRoomCard]>,
+pub fn ranked(
+    groups: impl IntoIterator<Item = Vec<LiveRoomCard>>,
     balanced: bool,
-) -> Vec<&'a LiveRoomCard> {
+) -> Vec<LiveRoomCard> {
     let mut rooms = Vec::new();
-    for group in groups {
-        let mut live: Vec<_> = group.iter().filter(|r| r.live).collect();
-        live.sort_by_key(|r| std::cmp::Reverse(r.online));
-        rooms.extend(live.into_iter().enumerate());
+    for mut group in groups {
+        group.retain(|r| r.live);
+        group.sort_by_key(|r| std::cmp::Reverse(r.online));
+        rooms.extend(group.into_iter().enumerate());
     }
     rooms.sort_by_key(|(rank, r)| {
         (
@@ -185,7 +185,7 @@ mod tests {
         let a = [room(1, 90, true), room(2, 100, true), room(3, 110, false)];
         let b = [room(4, 50, true), room(1, 20, true)];
         let ids = |balanced| {
-            ranked([&a[..], &b[..]].into_iter(), balanced)
+            ranked([a.to_vec(), b.to_vec()], balanced)
                 .iter()
                 .map(|r| r.room.get())
                 .collect::<Vec<_>>()

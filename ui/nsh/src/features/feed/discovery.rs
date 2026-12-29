@@ -3,15 +3,27 @@ use crate::{
     picker::{Choice, Picker},
     theme::icons,
 };
+use futures_util::{
+    FutureExt, StreamExt,
+    future::{LocalBoxFuture, WeakShared},
+    stream::{self, FuturesUnordered},
+};
 use mobile_client::live::{
     self, Browse as Section, LiveArea, LiveRoomCard, LiveSort,
     discovery::{self as model, Area, Layout, Source},
 };
-use std::num::{NonZeroU32, NonZeroU64};
+use std::{
+    num::{NonZeroU32, NonZeroU64},
+    ops::Range,
+    time::{Duration, Instant},
+};
+
+type Directory = LocalBoxFuture<'static, Result<Rc<Vec<LiveArea>>, String>>;
 
 #[derive(Clone, Copy)]
 pub(super) struct Home {
     pub areas: Signal<Rc<Vec<LiveArea>>>,
+    directory: Stored<Option<WeakShared<Directory>>>,
     hidden: Stored<HashSet<NonZeroU64>>,
     write: Task,
     saving: Signal<bool>,
@@ -23,7 +35,9 @@ pub(super) struct Snapshot {
     areas: HashMap<NonZeroU64, Area>,
     balanced: bool,
     balanced_order: Vec<Rc<Card>>,
-    through: usize,
+    window: Range<usize>,
+    lookahead: Option<Source>,
+    popular_at: Option<Instant>,
     next: Option<NonZeroU32>,
     ranking: bool,
 }
@@ -34,7 +48,7 @@ struct Block {
     limit: usize,
     pool: Vec<Rc<Card>>,
     offset: usize,
-    range: std::ops::Range<usize>,
+    range: Range<usize>,
     status: Status,
 }
 
@@ -47,10 +61,75 @@ enum Status {
 
 impl Snapshot {
     pub fn pending(&self) -> bool {
+        self.demand().next().is_some()
+    }
+
+    fn demand(&self) -> impl Iterator<Item = Source> + '_ {
         self.blocks
             .iter()
-            .take(self.through)
-            .any(|g| g.status == Status::Pending)
+            .take(self.window.end)
+            .skip(self.window.start)
+            .filter(|g| g.status == Status::Pending)
+            .map(|g| g.source)
+    }
+
+    fn viewport(&mut self, lines: &[Line], first: usize, last: usize, forward: bool) -> bool {
+        if self.ranking {
+            return false;
+        }
+        let block_at = |index| {
+            self.blocks.iter().position(|block| match lines.get(index) {
+                Some(Line::Heading(s) | Line::Notice(Some(s), _)) => *s == block.source,
+                Some(Line::Cards(i, _)) => block.range.contains(i),
+                _ => false,
+            })
+        };
+        let start = block_at(first).unwrap_or(0);
+        let end = block_at(last.min(lines.len().saturating_sub(1))).unwrap_or(start);
+        self.lookahead = self
+            .blocks
+            .get(end + 1)
+            .filter(|block| {
+                forward
+                    && lines
+                        .iter()
+                        .skip(last + 1)
+                        .take(2)
+                        .any(|line| *line == Line::Heading(block.source))
+            })
+            .map(|block| block.source);
+        let jumped = start >= self.window.end || end < self.window.start;
+        self.window = start..end + 1 + usize::from(self.lookahead.is_some());
+        jumped
+    }
+
+    fn reuse_popular(&mut self, home: &Self) -> bool {
+        let Some(loaded) = home
+            .popular_at
+            .filter(|t| t.elapsed() < Duration::from_secs(60))
+        else {
+            return false;
+        };
+        let Some(popular) = home
+            .blocks
+            .iter()
+            .find(|g| g.source == Source::Popular && !g.pool.is_empty())
+        else {
+            return false;
+        };
+        self.popular_at = Some(loaded);
+        self.balanced_order.clone_from(&popular.pool);
+        for card in &popular.pool {
+            if let Some(id) = card.active_live_room()
+                && let Some(area) = home.areas.get(&id)
+            {
+                self.areas.insert(id, *area);
+            }
+        }
+        self.blocks[0].pool.clone_from(&popular.pool);
+        self.blocks[0].status = Status::Ready;
+        self.order(self.balanced);
+        true
     }
 
     pub fn badge(&self, b: Browser, id: NonZeroU64, index: usize) -> Option<String> {
@@ -71,7 +150,7 @@ impl Snapshot {
         Self {
             ranking,
             balanced: !ranking,
-            through: 2,
+            window: 0..1,
             blocks: sources
                 .into_iter()
                 .map(|(source, limit)| Block {
@@ -154,6 +233,7 @@ impl Home {
     pub fn new() -> Self {
         Self {
             areas: signal(Rc::default()),
+            directory: stored(None),
             hidden: stored(HashSet::new()),
             write: Task::new(),
             saving: signal(false),
@@ -161,8 +241,46 @@ impl Home {
     }
 
     pub fn clear(self) {
+        self.directory.replace(None);
         self.areas.set(Rc::default());
         self.hidden.with(HashSet::clear);
+    }
+
+    pub async fn directory(
+        self,
+        b: Browser,
+        priority: Priority,
+        refresh: bool,
+    ) -> Result<Rc<Vec<LiveArea>>, String> {
+        if !refresh {
+            let areas = self.areas.get_untracked();
+            if !areas.is_empty() {
+                return Ok(areas);
+            }
+            if let Some(request) = self.directory.get().and_then(|weak| weak.upgrade()) {
+                return request.await;
+            }
+        }
+        let client = b.shell.client.get();
+        let mode = if refresh {
+            SnapshotLoad::Refresh
+        } else {
+            SnapshotLoad::Open
+        };
+        let request = async move {
+            let result = client
+                .read(priority, move |app| live::areas_with_mode(app, mode))
+                .await;
+            let (areas, _) = result.map_err(|error| {
+                log::warn!("live directory: {}", error.diagnostic());
+                describe(&error)
+            })?;
+            Ok(Rc::new(areas))
+        }
+        .boxed_local()
+        .shared();
+        self.directory.replace(request.downgrade());
+        request.await
     }
 
     pub fn save(self, b: Browser, layout: Layout, close: bool) {
@@ -266,6 +384,14 @@ impl Home {
             {
                 snapshot.balanced = previous;
             }
+            let reused = ranking
+                && mode == Load::Open
+                && b.previous.with(|stack| {
+                    stack
+                        .front()
+                        .and_then(|origin| origin.grid.rows.discovery.as_ref())
+                        .is_some_and(|home| snapshot.reuse_popular(home))
+                });
             b.rows.replace(Rows {
                 discovery: Some(snapshot),
                 ..Default::default()
@@ -276,151 +402,143 @@ impl Home {
                 .set_grid_layout(b.geometry.get_untracked().columns.max(1), 5);
             b.list.scroll_to_offset(px(0.), false);
             b.scrolled(0.);
-            b.prefetched_until.replace(0);
+            b.visible.replace(None);
             self.apply(b);
+            if reused {
+                return;
+            }
         }
         self.resume(b, mode)
     }
 
-    pub fn visible(self, b: Browser, lines: Memo<Vec<Line>>, last: usize) {
-        let headings = lines.with_untracked(|lines| {
-            lines
-                .iter()
-                .take(last + 3)
-                .filter(|l| matches!(l, Line::Heading(_)))
-                .count()
-        });
-        let pending = b.rows.with(|r| {
-            let Some(snapshot) = r.discovery.as_mut() else {
-                return false;
-            };
-            snapshot.through = snapshot.through.max(headings);
-            snapshot.pending()
-        });
+    pub fn visible(self, b: Browser, lines: &[Line], first: usize, last: usize, forward: bool) {
+        let Some((pending, jumped)) = b.rows.with(|r| {
+            let snapshot = r.discovery.as_mut()?;
+            let jumped = snapshot.viewport(lines, first, last, forward);
+            Some((snapshot.pending(), jumped))
+        }) else {
+            return;
+        };
+        if jumped
+            && b.load.with_untracked(|load| {
+                matches!(
+                    load,
+                    FeedLoad::Loading {
+                        mode: Load::Open,
+                        ..
+                    }
+                )
+            })
+        {
+            b.request.cancel();
+            b.load.set(FeedLoad::Idle);
+        }
         if pending && !b.load.with_untracked(FeedLoad::is_loading) {
             self.resume(b, Load::Open)
         }
     }
 
     pub fn resume(self, b: Browser, mode: Load) {
-        let append = mode == Load::More;
         let client = b.shell.client.get();
         b.load.set(FeedLoad::Loading {
             mode,
             refreshing: mode == Load::Refresh,
         });
         b.request.start(async move {
-            if self.areas.with_untracked(|a| a.is_empty()) || mode == Load::Refresh {
-                let result = client
-                    .read(Priority::Interactive, move |app| {
-                        live::areas_with_mode(
-                            app,
-                            if mode == Load::Refresh {
-                                SnapshotLoad::Refresh
-                            } else {
-                                SnapshotLoad::Open
-                            },
-                        )
-                    })
-                    .await;
-                match result {
-                    Ok((areas, _)) => self.areas.set(Rc::new(areas)),
-                    Err(e) => log::warn!("live directory: {}", e.diagnostic()),
-                }
+            if mode == Load::More && !self.append(b, &client).await {
+                return;
+            }
+            if mode != Load::More
+                && (self.areas.with_untracked(|a| a.is_empty()) || mode == Load::Refresh)
+                && let Ok(areas) = self
+                    .directory(b, Priority::Interactive, mode == Load::Refresh)
+                    .await
+            {
+                self.areas.set(areas);
             }
             let areas = self.areas.get_untracked();
+            let mut active = HashSet::new();
+            let mut requests = FuturesUnordered::new();
             loop {
-                let source = b.rows.with(|r| {
-                    let s = r.discovery.as_ref()?;
-                    if append {
-                        return s.next.map(|_| Source::Platform);
-                    }
-                    s.blocks
-                        .iter()
-                        .take(s.through)
-                        .find(|g| g.status == Status::Pending)
-                        .map(|g| g.source)
-                });
-                let Some(source) = source else { break };
-                let mut groups = vec![];
-                let mut next = None;
-                let mut failure = None;
-                let sections = match source {
-                    Source::Popular => model::samples(&areas)
-                        .into_iter()
-                        .map(|Area { parent, child }| Section::Area { parent, child })
-                        .collect(),
-                    Source::Area(Area { parent, child }) => vec![Section::Area { parent, child }],
-                    Source::Platform => vec![Section::Hot],
-                };
-                let page = if append {
-                    b.rows
-                        .with(|r| r.discovery.as_ref().and_then(|s| s.next))
-                        .unwrap_or(NonZeroU32::MIN)
-                } else {
-                    NonZeroU32::MIN
-                };
-                for section in sections {
-                    match client
-                        .read(Priority::Interactive, move |app| {
-                            live::page(app, section, page)
-                        })
-                        .await
-                    {
-                        Ok(data) => {
-                            if source == Source::Platform {
-                                next = data.next
-                            }
-                            groups.push(data.rooms);
-                        }
-                        Err(e) => {
-                            log::warn!("live block {source:?}: {}", e.diagnostic());
-                            failure = Some(describe(&e));
-                        }
-                    }
-                }
-                if append && let Some(message) = failure {
-                    b.load.set(FeedLoad::Failed {
-                        mode: Load::More,
-                        message,
-                        needs_sign_in: false,
+                while requests.len() < 2 {
+                    let job = b.rows.with(|r| {
+                        let snapshot = r.discovery.as_ref()?;
+                        let source = snapshot.demand().find(|s| !active.contains(s))?;
+                        Some((source, Priority::page(snapshot.lookahead == Some(source))))
                     });
-                    return;
+                    let Some((source, priority)) = job else { break };
+                    active.insert(source);
+                    requests.push(load_block(&client, &areas, source, priority));
                 }
+                let Some((source, result)) = requests.next().await else {
+                    break;
+                };
+                active.remove(&source);
                 b.rows.with(|r| {
                     let Some(s) = r.discovery.as_mut() else {
                         return;
                     };
-                    if groups.is_empty() {
-                        if let Some(g) = s.blocks.iter_mut().find(|g| g.source == source) {
-                            g.status = Status::Failed
-                        }
-                    } else if source == Source::Popular {
-                        let ranked = model::ranked(groups.iter().map(Vec::as_slice), true);
-                        s.set(source, ranked.into_iter().cloned(), &areas, false);
-                        if s.ranking {
-                            s.balanced_order = s.blocks[0].pool.clone();
-                            s.order(s.balanced)
-                        }
-                    } else {
+                    if let Some(data) = result {
                         if source == Source::Platform {
-                            s.next = next
+                            s.next = data.next;
                         }
-                        s.set(source, groups.into_iter().flatten(), &areas, append);
+                        s.set(source, data.rooms.into_iter(), &areas, false);
+                        if source == Source::Popular {
+                            s.popular_at = Some(Instant::now());
+                            if s.ranking {
+                                s.balanced_order = s.blocks[0].pool.clone();
+                                s.order(s.balanced);
+                            }
+                        }
+                    } else if let Some(g) = s.blocks.iter_mut().find(|g| g.source == source) {
+                        g.status = Status::Failed;
                     }
                 });
-                let before = b.count.get_untracked();
                 self.apply(b);
-                if append {
-                    if before == b.count.get_untracked() {
-                        b.rows
-                            .with(|r| r.tail.finish_append(next.map(Cursor::Page), true));
-                    }
-                    break;
-                }
             }
             b.load.set(FeedLoad::Idle)
         });
+    }
+
+    async fn append(self, b: Browser, client: &Client) -> bool {
+        let Some(page) = b.rows.with(|r| r.discovery.as_ref()?.next) else {
+            return true;
+        };
+        let result = client
+            .read(Priority::Interactive, move |app| {
+                live::page(app, Section::Hot, page)
+            })
+            .await;
+        let data = match result {
+            Ok(data) => data,
+            Err(error) => {
+                log::warn!("live platform: {}", error.diagnostic());
+                b.load.set(FeedLoad::Failed {
+                    mode: Load::More,
+                    message: describe(&error),
+                    needs_sign_in: false,
+                });
+                return false;
+            }
+        };
+        let before = b.count.get_untracked();
+        let next = b.rows.with(|r| {
+            let s = r.discovery.as_mut()?;
+            s.next = data.next;
+            s.set(
+                Source::Platform,
+                data.rooms.into_iter(),
+                &self.areas.get_untracked(),
+                true,
+            );
+            s.next
+        });
+        self.apply(b);
+        if before == b.count.get_untracked() {
+            b.rows
+                .with(|r| r.tail.finish_append(next.map(Cursor::Page), true));
+        }
+        true
     }
 
     pub fn label(self, a: Area) -> String {
@@ -450,6 +568,43 @@ impl Home {
     }
 }
 
+async fn load_block(
+    client: &Client,
+    areas: &[LiveArea],
+    source: Source,
+    priority: Priority,
+) -> (Source, Option<live::Page>) {
+    let read = |section| async move {
+        client
+            .read(priority, move |app| {
+                live::page(app, section, NonZeroU32::MIN)
+            })
+            .await
+            .map_err(|e| log::warn!("live block {source:?}: {}", e.diagnostic()))
+            .ok()
+    };
+    let data = match source {
+        Source::Popular => {
+            let mut groups = stream::iter(model::samples(areas))
+                .map(|Area { parent, child }| read(Section::Area { parent, child }))
+                .enumerate()
+                .map(|(i, request)| async move { request.await.map(|page| (i, page.rooms)) })
+                .buffer_unordered(2)
+                .filter_map(std::future::ready)
+                .collect::<Vec<_>>()
+                .await;
+            groups.sort_unstable_by_key(|(index, _)| *index);
+            (!groups.is_empty()).then(|| live::Page {
+                rooms: model::ranked(groups.into_iter().map(|(_, rooms)| rooms), true),
+                next: None,
+            })
+        }
+        Source::Area(Area { parent, child }) => read(Section::Area { parent, child }).await,
+        Source::Platform => read(Section::Hot).await,
+    };
+    (source, data)
+}
+
 impl Snapshot {
     fn order(&mut self, balanced: bool) {
         self.balanced = balanced;
@@ -469,7 +624,7 @@ pub(super) enum Line {
     Following,
     Heading(Source),
     Cards(usize, usize),
-    Notice(Option<Source>),
+    Notice(Option<Source>, usize),
 }
 
 pub(super) fn lines(b: Browser) -> Vec<Line> {
@@ -484,12 +639,12 @@ pub(super) fn lines(b: Browser) -> Vec<Line> {
         out.push(Line::Following);
     }
     b.rows.with(|r| {
-        let mut section = |source: Option<Source>, range: std::ops::Range<usize>| {
+        let mut section = |source: Option<Source>, range: Range<usize>, pending: usize| {
             if let Some(s) = source {
                 out.push(Line::Heading(s))
             }
             if range.is_empty() {
-                out.push(Line::Notice(source))
+                out.extend((0..pending.max(1).div_ceil(columns)).map(|i| Line::Notice(source, i)))
             }
             for i in range.clone().step_by(columns) {
                 out.push(Line::Cards(i, columns.min(range.end - i)));
@@ -500,13 +655,18 @@ pub(super) fn lines(b: Browser) -> Vec<Line> {
                 section(
                     (!snapshot.ranking).then_some(block.source),
                     block.range.clone(),
+                    if block.status == Status::Pending {
+                        block.limit.min(6)
+                    } else {
+                        0
+                    },
                 );
             }
             if snapshot.blocks.is_empty() {
-                out.push(Line::Notice(None))
+                out.push(Line::Notice(None, 0))
             }
         } else {
-            section(None, 0..count);
+            section(None, 0..count, 0);
         }
     });
     out
@@ -991,7 +1151,7 @@ pub(super) fn line(b: Browser, at: Position, lines: Memo<Vec<Line>>, preview: bo
             Line::Shortcuts => shortcuts(b),
             Line::Following => view().child(b.live_following.header(b, !preview)),
             Line::Heading(s) => heading(b, s),
-            Line::Notice(s) => notice(b, s),
+            Line::Notice(s, _) => notice(b, s),
             Line::Cards(start, n) => {
                 let geo = b.geometry.get();
                 view()
@@ -1096,24 +1256,80 @@ impl Home {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn rooms(ids: std::ops::RangeInclusive<u64>) -> impl Iterator<Item = LiveRoomCard> {
+        ids.map(|id| LiveRoomCard {
+            room: NonZeroU64::new(id).unwrap(),
+            title: id.to_string(),
+            live: true,
+            streamer_id: None,
+            streamer: None,
+            cover: None,
+            first_frame: None,
+            online: Some(id),
+            area: None,
+        })
+    }
+
+    #[test]
+    fn viewport_skips_distant_blocks_and_anticipates_downward_scroll() {
+        let layout = Layout::default();
+        let mut page = Snapshot::new(&layout, false);
+        let a = Source::Area(layout.pins[0]);
+        let b = Source::Area(layout.pins[1]);
+        let lines = [
+            Line::Shortcuts,
+            Line::Heading(Source::Popular),
+            Line::Notice(Some(Source::Popular), 0),
+            Line::Notice(Some(Source::Popular), 1),
+            Line::Heading(a),
+            Line::Notice(Some(a), 0),
+            Line::Notice(Some(a), 1),
+            Line::Heading(b),
+            Line::Notice(Some(b), 0),
+            Line::Heading(Source::Platform),
+        ];
+        page.viewport(&lines, 0, 3, false);
+        assert_eq!(page.demand().collect::<Vec<_>>(), [Source::Popular]);
+        assert!(!page.viewport(&lines, 1, 3, true));
+        assert_eq!(page.lookahead, Some(a));
+        assert_eq!(page.demand().collect::<Vec<_>>(), [Source::Popular, a]);
+        assert!(page.viewport(&lines, 8, 9, true));
+        assert_eq!(page.lookahead, None);
+        assert_eq!(page.demand().collect::<Vec<_>>(), [b, Source::Platform]);
+        page.viewport(&lines, 5, 6, false);
+        assert_eq!(page.demand().collect::<Vec<_>>(), [a]);
+    }
+
+    #[test]
+    fn ranking_reuses_fresh_candidates_without_mutating_the_home_order() {
+        let layout = Layout::default();
+        let mut home = Snapshot::new(&layout, false);
+        home.set(Source::Popular, rooms(1..=8), &[], false);
+        home.popular_at = Some(Instant::now());
+        let mut ranking = Snapshot::new(&layout, true);
+        assert!(ranking.reuse_popular(&home));
+        assert!(!ranking.pending());
+        assert!(Rc::ptr_eq(
+            &ranking.blocks[0].pool[7],
+            &home.blocks[0].pool[0]
+        ));
+        ranking.order(true);
+        assert_eq!(ranking.project(HashSet::new()).len(), 8);
+        assert_eq!(home.project(HashSet::new()).len(), 4);
+        assert!(Rc::ptr_eq(
+            &ranking.blocks[0].pool[0],
+            &home.blocks[0].pool[0]
+        ));
+        home.popular_at = Instant::now().checked_sub(Duration::from_secs(61));
+        assert!(!Snapshot::new(&layout, true).reuse_popular(&home));
+    }
+
     #[test]
     fn live_home_projects_unique_rooms_in_display_order_and_supports_shortcut_only_layout() {
         let mut layout = Layout::default();
         let area = Source::Area(layout.pins[0]);
         let mut page = Snapshot::new(&layout, false);
-        let rooms = |ids: std::ops::RangeInclusive<u64>| {
-            ids.map(|id| LiveRoomCard {
-                room: NonZeroU64::new(id).unwrap(),
-                title: id.to_string(),
-                live: true,
-                streamer_id: None,
-                streamer: None,
-                cover: None,
-                first_frame: None,
-                online: Some(id),
-                area: None,
-            })
-        };
         page.set(Source::Popular, rooms(1..=8), &[], false);
         page.set(area, rooms(4..=12), &[], false);
         page.set(Source::Platform, rooms(6..=13), &[], false);

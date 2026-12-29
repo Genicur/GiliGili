@@ -3902,8 +3902,9 @@ impl Browser {
                     .viewable
                     .map(|(first, last)| {
                         if phone_live {
-                            self.live_home.visible(self, live_lines, last);
+                            let forward = v.previous.is_some_and(|(prev, _)| first > prev);
                             return live_lines.with_untracked(|lines| {
+                                self.live_home.visible(self, lines, first, last, forward);
                                 let mut cards =
                                     lines.iter().take(last + 1).skip(first).filter_map(|line| {
                                         match line {
