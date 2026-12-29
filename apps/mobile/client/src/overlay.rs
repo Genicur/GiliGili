@@ -298,14 +298,12 @@ pub struct Style {
 impl Style {
     pub fn new(settings: &Comments, fullscreen: bool) -> Self {
         let p = settings.prefs();
-        let standard = danmaku_core::preferences::Prefs::default();
-        let (size, default) = if fullscreen {
-            (p.fullscreen_font_size, standard.fullscreen_font_size)
-        } else {
-            (p.font_size, standard.font_size)
-        };
         Self {
-            scale: size * 100 / default,
+            scale: if fullscreen {
+                p.font_scale.fullscreen_scale
+            } else {
+                p.font_scale.window_scale
+            },
             weight: p.font_weight,
             line_height: p.line_height,
             outline: p.outline,

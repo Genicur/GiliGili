@@ -595,7 +595,7 @@ public final class VideoOverlay extends ViewGroup {
         JSONObject style = root.optJSONObject("style");
         if (style == null) style = new JSONObject();
         LiveStyleKey styleKey = new LiveStyleKey(
-                bounded(style, "scale", 100, 30, 300),
+                bounded(style, "scale", 100, 50, 200),
                 bounded(style, "weight", 600, 100, 900),
                 bounded(style, "lineHeight", 16, 10, 30),
                 bounded(style, "outline", 15, 0, 50),
@@ -875,7 +875,7 @@ public final class VideoOverlay extends ViewGroup {
         JSONObject style = root.optJSONObject("style");
         if (style == null) style = new JSONObject();
         float base = baseSize(height, density, fontScale);
-        float size = base * bounded(style, "scale", 100, 30, 300) / 100f;
+        float size = base * bounded(style, "scale", 100, 50, 200) / 100f;
         float lane = size * bounded(style, "lineHeight", 16, 10, 30) / 10f;
         float opacity = bounded(style, "opacity", 100, 0, 100) / 100f;
         float outline = bounded(style, "outline", 15, 0, 50) / 15f;

@@ -24,7 +24,7 @@ use http::HeaderValue;
 use ui_core::danmaku::{CloudRules, Matcher, RuleSync};
 
 use ui_core::{
-    preferences::danmaku::{BlockType, Numeric, Prefs, Rule},
+    preferences::danmaku::{BlockType, FontScale, Numeric, Prefs, Rule},
     snapshot::{Load, Read},
 };
 use ui_kit::ui::player::danmaku::{
@@ -785,12 +785,14 @@ impl DanmakuState {
 
     fn style(&self, fullscreen: bool) -> Style {
         let prefs = &self.prefs;
+        let (kind, base) = if fullscreen {
+            (Numeric::FullscreenSize, FontScale::FULLSCREEN_PX)
+        } else {
+            (Numeric::WindowSize, FontScale::WINDOW_PX)
+        };
+        let scale = self.numeric(kind, kind.setting().value(prefs));
         Style {
-            font_size: f32::from(if fullscreen {
-                self.numeric(Numeric::FullscreenSize, prefs.fullscreen_font_size)
-            } else {
-                self.numeric(Numeric::WindowSize, prefs.font_size)
-            }),
+            font_size: f32::from(base) * f32::from(scale) / 100.,
             font_weight: prefs.font_weight,
             outline: f32::from(prefs.outline) / 10.,
             line_height: f32::from(prefs.line_height) / 10.,
@@ -1269,26 +1271,30 @@ mod tests {
     #[test]
     fn saving_quick_settings_only_updates_edited_defaults_and_clears_the_draft() {
         let mut prefs = Prefs {
-            fullscreen_font_size: 30,
+            font_scale: FontScale { window_scale: 100, fullscreen_scale: 115 },
             blocked: [BlockType::Top, BlockType::Advanced].into(),
             rules: vec![Rule::Keyword("剧透".into())],
             ..Prefs::default()
         };
         let mut changes = DefaultChanges {
-            numeric: [(Numeric::Opacity, 75), (Numeric::WindowSize, prefs.font_size)].into(),
+            numeric: [
+                (Numeric::Opacity, 75),
+                (Numeric::WindowSize, prefs.font_scale.window_scale),
+            ]
+            .into(),
             blocked: [(BlockType::Top, false), (BlockType::Bottom, true)].into(),
             merge: Some(true),
             avoid_subjects: Some(false),
         };
 
         changes.retain_differences(&prefs);
-        prefs.font_size = 24;
+        prefs.font_scale.window_scale = 114;
         prefs.avoid_subjects = true;
         DanmakuPreferences::SaveDefaults(changes.clone()).apply(&mut prefs);
 
         assert_eq!(prefs.opacity, 75);
-        assert_eq!(prefs.font_size, 24);
-        assert_eq!(prefs.fullscreen_font_size, 30);
+        assert_eq!(prefs.font_scale.window_scale, 114);
+        assert_eq!(prefs.font_scale.fullscreen_scale, 115);
         assert_eq!(prefs.blocked, [BlockType::Bottom, BlockType::Advanced].into());
         assert_eq!(prefs.rules, vec![Rule::Keyword("剧透".into())]);
         assert!(prefs.merge);

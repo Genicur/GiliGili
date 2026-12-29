@@ -1,6 +1,11 @@
 use super::Comments;
-use danmaku_core::preferences::{AREA_PRESETS, BlockType, Numeric, Prefs, Style};
-use std::sync::Arc;
+use danmaku_core::preferences::{
+    AREA_PRESETS, BlockType, MAX_FONT_SCALE, MIN_FONT_SCALE, Numeric, Prefs, Style,
+};
+use std::sync::{Arc, LazyLock};
+
+static FONT_SCALES: LazyLock<Vec<u16>> =
+    LazyLock::new(|| (MIN_FONT_SCALE..=MAX_FONT_SCALE).collect());
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Control {
@@ -136,14 +141,8 @@ impl Control {
 
     fn numeric(self) -> Option<(Numeric, &'static [u16])> {
         Some(match self {
-            Self::WindowSize => (
-                Numeric::WindowSize,
-                &[13, 15, 17, 18, 19, 20, 21, 22, 23, 25, 27, 30, 33, 37],
-            ),
-            Self::FullscreenSize => (
-                Numeric::FullscreenSize,
-                &[16, 18, 20, 22, 24, 25, 26, 27, 28, 30, 32, 36, 40, 46],
-            ),
+            Self::WindowSize => (Numeric::WindowSize, &FONT_SCALES),
+            Self::FullscreenSize => (Numeric::FullscreenSize, &FONT_SCALES),
             Self::FontWeight => (
                 Numeric::Weight,
                 &[100, 200, 300, 400, 500, 600, 700, 800, 900],
@@ -183,10 +182,7 @@ impl Control {
     }
 
     fn format(self, kind: Numeric, value: u16) -> String {
-        if matches!(self, Self::WindowSize | Self::FullscreenSize) {
-            let base = kind.setting().value(&Prefs::default());
-            format!("{}%", value * 100 / base)
-        } else if self == Self::Duration {
+        if self == Self::Duration {
             Prefs::format_scroll_speed(value)
         } else {
             (kind.setting().format)(value)
@@ -296,6 +292,30 @@ impl Control {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_and_player_send_the_same_font_scale_to_the_overlay() {
+        use crate::overlay::Style;
+
+        for (control, full) in [
+            (Control::WindowSize, false),
+            (Control::FullscreenSize, true),
+        ] {
+            let mut config = Comments::default();
+            assert_eq!(control.slider_range(), (50, 200));
+            assert_eq!(control.value(&config), "100%");
+            assert_eq!(control.labels(&config).len(), 151);
+            for percent in 50..=200 {
+                control.apply(&mut config, usize::from(percent - 50));
+                assert_eq!(control.slider_value(&config), percent);
+                assert_eq!(Style::new(&config, full).scale, percent);
+                assert_eq!(Style::new(&config, !full).scale, 100);
+                control.set_slider(&mut config, 250 - percent);
+                assert_eq!(control.selected(&config), usize::from(200 - percent));
+                assert_eq!(control.value(&config), format!("{}%", 250 - percent));
+            }
+        }
+    }
 
     #[test]
     fn defaults_preserve_unrelated_session_edits_and_refresh_rules() {
