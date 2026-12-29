@@ -339,8 +339,7 @@ impl Sections {
 
     fn active(self, entry: Entry, route: &Browse) -> bool {
         match (entry, route) {
-            (Entry::Rank(rank), Browse::Home(Home::Ranking)) => rank == RankCategory::All,
-            (Entry::Rank(rank), Browse::Channel(Channel::Rank(current))) => rank == *current,
+            (Entry::Rank(rank), _) => ranking::category(route) == Some(rank),
             (Entry::Follow(query), Browse::Channel(Channel::Following(current))) => {
                 query == *current
             }
@@ -391,14 +390,7 @@ impl Sections {
             return;
         };
         match entry {
-            Entry::Rank(rank) => self.go(
-                b,
-                if rank == RankCategory::All {
-                    Browse::Home(Home::Ranking)
-                } else {
-                    Browse::Channel(Channel::Rank(rank))
-                },
-            ),
+            Entry::Rank(rank) => ranking::visit(b, rank),
             Entry::Follow(query) => self.go(b, Browse::Channel(Channel::Following(query))),
             Entry::FollowUpdates => {
                 if let Browse::Channel(Channel::Following(query)) = route {

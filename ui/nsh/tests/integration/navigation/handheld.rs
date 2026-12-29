@@ -8,6 +8,76 @@ use nsh_testing::{DragOptions, Headless, windowed_root};
 use serde_json::{Value, json};
 use std::time::Duration;
 
+fn check_rank_tabs(ui: &mut Headless) -> Result<(), String> {
+    ui.wait_for("id:rank-All")?;
+    for id in [
+        "chart-back",
+        "rank-All",
+        "rank-Game",
+        "rank-Tech",
+        "rank-Knowledge",
+        "rank-directory",
+    ] {
+        assert!(position(ui.screen(), &format!("id:{id}")).is_some(), "{id}");
+    }
+    assert!(selected(ui.screen(), "id:rank-All"));
+    assert!(ui.screen().id("id:rank-Music").is_err());
+    let left = point(px(-156.), px(3.));
+    ui.drag("id:videos", left, DragOptions::default())?;
+    assert!(selected(ui.screen(), "id:rank-Game"));
+    ui.press("id:rank-directory")?;
+    ui.wait_for("id:rank-option-Music")?;
+    ui.press("id:rank-option-Music")?;
+    assert!(selected(ui.screen(), "id:rank-Music"));
+    ui.drag("id:videos", point(px(156.), px(3.)), DragOptions::default())?;
+    assert!(selected(ui.screen(), "id:rank-Knowledge"));
+    assert!(ui.screen().id("id:rank-Music").is_err());
+    ui.press("id:rank-All")?;
+    ui.press("id:rank-directory")?;
+    ui.press("id:rank-edit")?;
+    assert!(
+        ui.screen()
+            .accessibility_state("id:rank-option-All")?
+            .disabled
+    );
+    ui.press("id:rank-option-Knowledge")?;
+    ui.press("id:rank-option-Music")?;
+    ui.drag(
+        "id:rank-option-Tech",
+        point(px(-98.), px(0.)),
+        DragOptions::default(),
+    )?;
+    ui.press("id:rank-done")?;
+    ui.wait_for("id:rank-Music")?;
+    assert!(ui.screen().id("id:rank-Knowledge").is_err());
+    ui.drag("id:videos", left, DragOptions::default())?;
+    assert!(selected(ui.screen(), "id:rank-Tech"));
+    ui.press("id:rank-Music")?;
+    for (width, height) in [(660., 320.), (320., 660.)] {
+        ui.set_viewport(Size {
+            width: px(width),
+            height: px(height),
+        })?;
+        assert!(selected(ui.screen(), "id:rank-Music"));
+        assert!(position(ui.screen(), "id:rank-directory").is_some());
+    }
+    ui.press("id:rank-directory")?;
+    ui.press("id:rank-edit")?;
+    for rank in ["Anime", "Guochuang", "Douga", "Dance"] {
+        ui.press(&format!("id:rank-option-{rank}"))?;
+    }
+    assert!(
+        ui.screen()
+            .accessibility_state("id:rank-option-Food")?
+            .disabled
+    );
+    ui.back()?;
+    assert!(ui.screen().id("id:rank-sheet").is_err());
+    assert!(ui.screen().id("id:rank-Guochuang").is_err());
+    assert!(selected(ui.screen(), "id:rank-Music"));
+    Ok(())
+}
+
 #[test]
 fn handheld_navigation_survives_rotation_split_screen_and_settings() -> Result<(), String> {
     let private = mobile_client::IsolatedProcessGuard::new().map_err(|e| e.to_string())?;
@@ -144,7 +214,7 @@ fn handheld_navigation_survives_rotation_split_screen_and_settings() -> Result<(
         assert!(position(ui.screen(), &id).is_some());
         widths.push(ui.screen().layout(&id)?.unwrap().bounds.size.width.0);
         ui.press(&id)?;
-        ui.wait_for("id:chart-title")?;
+        ui.wait_for("id:chart-back")?;
         for hidden in [
             "id:home-tab-1",
             "id:channel-bar",
@@ -156,14 +226,11 @@ fn handheld_navigation_survives_rotation_split_screen_and_settings() -> Result<(
         }
         ui.drag("id:videos", left, DragOptions::default())?;
         ui.drag("id:videos", right, DragOptions::default())?;
-        assert!(position(ui.screen(), "id:chart-title").is_some());
         if i == 0 {
-            ui.press("id:chart-title")?;
-            ui.wait_for("text:排行榜分区")?;
-            ui.back()?;
-            assert!(position(ui.screen(), "id:chart-title").is_some());
+            check_rank_tabs(&mut ui)?;
             ui.press("id:chart-back")?;
         } else {
+            assert!(position(ui.screen(), "id:chart-title").is_some());
             ui.back()?;
         }
         assert!(selected(ui.screen(), "id:home-tab-1"));

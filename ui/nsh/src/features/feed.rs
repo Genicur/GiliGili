@@ -28,6 +28,7 @@ mod navigation;
 pub(in crate::features) mod notifications;
 mod phone;
 mod phone_tabs;
+mod ranking;
 #[cfg(test)]
 mod space_dm_test;
 mod travel;
@@ -101,7 +102,8 @@ enum Sheet {
     Social,
     Post(usize),
     Find,
-    Channels(channels::Directory),
+    Ranks,
+    Weeks,
     Section(usize),
     Playlist(Option<usize>),
     Card(usize),
@@ -1266,7 +1268,8 @@ pub(crate) fn page(shell: Shell) -> View {
                         Sheet::Post(i) => social::post_menu(b, i).into_element(),
                         Sheet::Index(page) => index::page(b, page).into_element(),
                         Sheet::Section(i) => b.sections.options(b, i).into_element(),
-                        Sheet::Channels(directory) => channels::page(b, directory).into_element(),
+                        Sheet::Ranks => ranking::sheet(b).into_element(),
+                        Sheet::Weeks => channels::weeks(b).into_element(),
                         Sheet::MineCard(rail, index) => b.mine_actions(rail, index).into_element(),
                         Sheet::Card(index) => actions::page(b, index).into_element(),
                         Sheet::Follow(index) => b.anime.follow_sheet(b, index).into_element(),
@@ -2143,6 +2146,8 @@ impl Browser {
             }
             if let Browse::Channel(Channel::Following(query)) = route {
                 channels::swipe_following(self, query, swipe);
+            } else {
+                ranking::swipe(self, &route, swipe);
             }
             return;
         }
@@ -2708,6 +2713,9 @@ impl Browser {
                 self.offer_queue(None)
             }
             i if i >= MEDIA_TOOL => self.select_mine_section(i - MEDIA_TOOL),
+            DIRECTORY_TOOL if self.route.with_untracked(Browse::tab) == Some(Home::Ranking) => {
+                self.sheet.set(Some(Sheet::Ranks))
+            }
             DIRECTORY_TOOL => self.sheet.set(Some(Sheet::FavoriteDirectory)),
             RECORD_TOOL => self.sheet.set(Some(Sheet::Recording)),
             FIND_TOOL => self.sheet.set(Some(Sheet::Find)),
@@ -2891,7 +2899,10 @@ impl Browser {
                 None
             };
         let guest = timeline && self.load.with_untracked(FeedLoad::needs_sign_in);
-        let mut tools: Vec<usize> = if timeline_tab.is_some() {
+        let phone_rank = self.shell.family == UiFamily::Phone && route.tab() == Some(Home::Ranking);
+        let mut tools: Vec<usize> = if phone_rank {
+            vec![BACK_TOOL, DIRECTORY_TOOL]
+        } else if timeline_tab.is_some() {
             Vec::new()
         } else if self.shell.family == UiFamily::Phone && library::favorites::active(ctx, &route) {
             let mut list = vec![BACK_TOOL];
@@ -2965,6 +2976,7 @@ impl Browser {
             {
                 BACK_TOOL
             }
+            _ if tools.contains(&DIRECTORY_TOOL) => DIRECTORY_TOOL,
             _ if tools.contains(&SEARCH_TOOL) => SEARCH_TOOL,
             _ => BACK_TOOL,
         };
@@ -2977,7 +2989,7 @@ impl Browser {
                 index
             })
         };
-        let inline = timeline_tab.is_some() || untracked(|| self.inline_sections());
+        let inline = phone_rank || timeline_tab.is_some() || untracked(|| self.inline_sections());
         let toolbar = || {
             let mut row: Vec<_> = tools.iter().copied().map(Focus::Tool).collect();
             if let Some((_, last)) = filter {
@@ -3054,8 +3066,9 @@ impl Browser {
             (_, "menu") if desktop && section.is_some() => {
                 Focus::Section(section.map_or(0, |s| s.0))
             }
-            (_, "menu") if channels::has_picker(&route) && !desktop => {
-                return channels::open(self);
+            (_, "menu") if phone_rank => return self.sheet.set(Some(Sheet::Ranks)),
+            (_, "menu") if !desktop && route.tab() == Some(Home::Weekly) => {
+                return self.sheet.set(Some(Sheet::Weeks));
             }
             (Focus::Section(i), "ok") => return self.sections.activate(self, i),
             (Focus::Section(0), "left") => rail_focus,

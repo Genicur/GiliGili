@@ -10,7 +10,7 @@ pub use ui_model::split_sidebar::SidebarMemory;
 
 use app_core::{
     RequestError,
-    feed::preferences::FeedPrefs,
+    feed::{RankCategory, preferences::FeedPrefs},
     segments::{self, Policy},
     streams::{
         AudioQuality, AudioQualityPreference, Codec, LiveQualityPreference, VideoQualityPreference,
@@ -29,6 +29,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 
 const VERSION: u64 = 1;
+pub const MAX_RANK_PINS: usize = 7;
 pub const BUFFER_MIB: [u16; 6] = [8, 16, 32, 64, 96, 128];
 pub const BUFFER_SECONDS: [u16; 11] = [3, 5, 8, 10, 12, 16, 20, 30, 45, 60, 90];
 #[cfg(not(any(target_os = "ios", target_os = "tvos")))]
@@ -242,6 +243,7 @@ pub struct Preferences {
     pub dynamics: app_core::dynamics::Filters,
     pub feed: FeedPrefs,
     pub navigation: navigation::Navigation,
+    pub phone_rank_pins: Vec<RankCategory>,
     pub live_home: crate::live::discovery::Layout,
     pub network: Network,
     pub appearance: appearance::Appearance,
@@ -309,6 +311,11 @@ impl Default for Preferences {
             dynamics: Default::default(),
             feed: FeedPrefs::default(),
             navigation: navigation::Navigation::default(),
+            phone_rank_pins: vec![
+                RankCategory::Game,
+                RankCategory::Tech,
+                RankCategory::Knowledge,
+            ],
             live_home: Default::default(),
             network: Network::default(),
             appearance: Default::default(),
@@ -542,6 +549,16 @@ impl Preferences {
         }
         self.appearance.normalize(self.visuals);
         self.navigation.normalize();
+        let mut pins = Vec::new();
+        for rank in self.phone_rank_pins {
+            if rank != RankCategory::All && !pins.contains(&rank) {
+                pins.push(rank);
+                if pins.len() == MAX_RANK_PINS {
+                    break;
+                }
+            }
+        }
+        self.phone_rank_pins = pins;
         self.live_home.normalize();
         self.comments.normalize();
         self.sidebars.normalize();
@@ -598,6 +615,7 @@ impl Preferences {
             dynamics: field(&map, "dynamics", default.dynamics),
             feed: field(&map, "feed", default.feed),
             navigation: field(&map, "navigation", default.navigation),
+            phone_rank_pins: field(&map, "phone_rank_pins", default.phone_rank_pins),
             live_home: field(&map, "live_home", default.live_home),
             network: field(&map, "network", default.network),
             appearance: field(&map, "appearance", default.appearance),
@@ -706,6 +724,26 @@ mod tests {
     use super::*;
     use app_core::streams::VideoQuality;
     use serde_json::json;
+
+    #[test]
+    fn phone_rank_pins_preserve_custom_order_and_an_empty_selection() -> Result<(), RequestError> {
+        use RankCategory::*;
+        let mut prefs = Preferences::decode(json!({}))?;
+        assert_eq!(prefs.phone_rank_pins, [Game, Tech, Knowledge]);
+        prefs.phone_rank_pins = vec![Music, All, Game, Music, Food, Tech, Ent, Car, Tv, Movie];
+        let saved = Preferences::decode(prefs.encode(json!({}))?)?;
+        assert_eq!(
+            saved.phone_rank_pins,
+            [Music, Game, Food, Tech, Ent, Car, Tv]
+        );
+        prefs.phone_rank_pins.clear();
+        assert!(
+            Preferences::decode(prefs.encode(json!({}))?)?
+                .phone_rank_pins
+                .is_empty()
+        );
+        Ok(())
+    }
 
     #[test]
     fn live_home_preserves_hidden_sources_and_order_on_restart() {

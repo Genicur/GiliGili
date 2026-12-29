@@ -105,6 +105,9 @@ impl Browser {
         .test_id("chart-back");
         let title = dynamic(move || {
             let route = self.route.get();
+            if route.tab() == Some(Home::Ranking) {
+                return None;
+            }
             let (title, caption) = self.chart_title(&route);
             let label = caption.as_ref().map_or_else(
                 || title.clone(),
@@ -145,7 +148,7 @@ impl Browser {
                         .number_of_lines(1),
                 );
             }
-            let inner = if !channels::has_picker(&route) {
+            let inner = if route.tab() != Some(Home::Weekly) {
                 row
             } else {
                 let focused = move || self.focused(Focus::Filter(0));
@@ -155,7 +158,7 @@ impl Browser {
                         .accessibility_state(move || selection(shows_focus(ctx.get(), focused())))
                         .on_press(move || {
                             self.shell.note_touch_input();
-                            channels::open(self);
+                            self.sheet.set(Some(Sheet::Weeks));
                         })
                         .child(icon(CHEVRON_DOWN, 15., || tokens::MUTED.rgba())),
                     ctx,
@@ -164,13 +167,15 @@ impl Browser {
                     tokens::radius::SM,
                 )
             };
-            view()
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .flex_row()
-                .items_center()
-                .child(inner)
+            Some(
+                view()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex_row()
+                    .items_center()
+                    .child(inner),
+            )
         });
         view()
             .w_full()
@@ -188,6 +193,10 @@ impl Browser {
                     .h(move || px(ctx.get().top_bar_height()))
                     .child(back)
                     .child(title)
+                    .child(when(
+                        move || self.route.with(Browse::tab) == Some(Home::Ranking),
+                        move || ranking::header(self),
+                    ))
                     .child(dynamic(move || {
                         if let Browse::Channel(Channel::Following(query)) = self.route.get() {
                             let list = self.anime.list_mode.get();
@@ -264,9 +273,6 @@ impl Browser {
     fn chart_title(self, route: &Browse) -> (String, Option<String>) {
         use app_core::pgc_browse::{BrowseKind, IndexCategory};
         let title = match route {
-            Browse::Channel(Channel::Rank(category)) => {
-                format!("排行榜 · {}", category.label())
-            }
             Browse::Channel(Channel::Weekly(issue)) => {
                 return ui_model::weekly::compact_heading(Some(issue));
             }
@@ -276,7 +282,6 @@ impl Browser {
                     .rows
                     .with(|rows| ui_model::weekly::compact_heading(rows.issue.as_ref()));
             }
-            Browse::Home(Home::Ranking) => "排行榜 · 全站".into(),
             Browse::Channel(Channel::Following(query)) => match query.kind {
                 BrowseKind::Anime => "我的追番".into(),
                 BrowseKind::Film => "我的追剧".into(),

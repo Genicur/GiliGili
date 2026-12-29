@@ -1,12 +1,15 @@
 use super::*;
 use nsh_core::{TouchEvent, TouchPhase};
 
-fn slide(old: &Browse, new: &Browse) -> Option<f32> {
+fn slide(b: Browser, old: &Browse, new: &Browse) -> Option<f32> {
     fn primary(route: &Browse) -> bool {
         !phone_subpage(route)
             && (Tab::of(route).is_some()
                 || social::phone_index(route).is_some()
                 || route == &Browse::Mine)
+    }
+    if let (Some(from), Some(to)) = (ranking::range(b, old), ranking::range(b, new)) {
+        return Some(crate::kit::transition::ordered(&from.0, &to.0));
     }
     if let Some(delta) = subpage_slide(old, new) {
         return Some(delta);
@@ -195,7 +198,7 @@ impl Browser {
                                             .map(crate::kit::transition::changes_when(
                                                 ctx,
                                                 move || route.get(),
-                                                slide,
+                                                move |old, new| slide(b, old, new),
                                             ))
                                             .pl(move || {
                                                 if b.geometry.get().bottom || in_subpage.get() {
