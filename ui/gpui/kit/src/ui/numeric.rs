@@ -318,7 +318,7 @@ impl RenderOnce for Readout {
                     cx.subscribe_in(&input, window, move |edit, input, event, window, cx| {
                         let restore = matches!(event, InputEvent::PressEnter { .. });
                         if (!restore && !matches!(event, InputEvent::Blur))
-                            || edit.input.as_ref() != Some(&input)
+                            || edit.input.as_ref() != Some(input)
                         {
                             return;
                         }
@@ -361,7 +361,7 @@ mod tests {
 
     impl Render for Field {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            let view = cx.weak_entity();
+            let view = cx.entity();
             let value = self.0.last().copied().unwrap_or(110.);
             div()
                 .child(
@@ -369,8 +369,7 @@ mod tests {
                         view.update(cx, |view, cx| {
                             view.0.push(n);
                             cx.notify();
-                        })
-                        .unwrap();
+                        });
                     })
                     .debug_selector(|| "value".into()),
                 )
