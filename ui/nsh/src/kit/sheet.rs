@@ -227,7 +227,17 @@ pub fn confirmation_dialog(
             .flex_1()
             .h(move || px(ControlScale::for_distance(ctx.get().distance).button))
         }));
-    modal_backdrop(ui_nsh_widgets::sheet::modal_scrim, move || press(false))
+    confirmation_surface(ctx, title, message, actions, move || press(false))
+}
+
+pub(crate) fn confirmation_surface(
+    ctx: Memo<UiContext>,
+    title: impl IntoReactive<SharedString>,
+    message: Option<SharedString>,
+    actions: View,
+    dismiss: impl Fn() + 'static,
+) -> View {
+    modal_backdrop(ui_nsh_widgets::sheet::modal_scrim, dismiss)
         .pt(move || px(ctx.get().overscan_padding().top + tokens::space::SM))
         .pb(move || px(ctx.get().overscan_padding().bottom + tokens::space::SM))
         .pl(move || px(ctx.get().overscan_padding().left + tokens::space::LG))

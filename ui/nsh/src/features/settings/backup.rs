@@ -1,5 +1,8 @@
 use super::*;
-use crate::kit::sheet::confirmation_dialog;
+use crate::kit::{
+    controls::{ButtonVariant, button},
+    sheet::{confirmation_dialog, confirmation_surface},
+};
 use mobile_client::backup::{self, Operation};
 use nsh_core::picker::{FilePickRequest, PickedStatus};
 
@@ -16,6 +19,13 @@ pub(super) enum Confirm {
     Restore,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ResetChoice {
+    Backup,
+    Cancel,
+    Reset,
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Panel {
     pub(super) address: Signal<String>,
@@ -23,6 +33,7 @@ pub(super) struct Panel {
     password: Stored<String>,
     has_password: Signal<bool>,
     candidate: Stored<Option<(Preferences, Preferences)>>,
+    reset_choice: Signal<ResetChoice>,
 }
 
 impl Panel {
@@ -33,6 +44,7 @@ impl Panel {
             password: stored(String::new()),
             has_password: signal(false),
             candidate: stored(None),
+            reset_choice: signal(ResetChoice::Cancel),
         }
     }
 
@@ -124,7 +136,74 @@ impl Editor {
 
     pub(super) fn ask(self, confirm: Confirm) {
         self.yes.set(false);
+        if confirm == Confirm::Reset && !self.shell.tv {
+            self.backup.reset_choice.set(ResetChoice::Cancel);
+        }
         self.open_overlay(Overlay::Confirm(confirm));
+    }
+
+    fn choose_reset(self, choice: ResetChoice) {
+        if self.busy.get_untracked()
+            || self.overlay.get_untracked() != Some(Overlay::Confirm(Confirm::Reset))
+        {
+            return;
+        }
+        self.confirm_action(choice == ResetChoice::Reset);
+        if choice == ResetChoice::Backup {
+            self.open_detail(Detail::Backup);
+        }
+    }
+
+    pub(super) fn reset_key(self, key: &str) {
+        use ResetChoice::*;
+        let selected = self.backup.reset_choice;
+        let current = selected.get_untracked();
+        match key {
+            "left" | "shiftTab" => selected.set(if current == Reset { Cancel } else { Backup }),
+            "right" | "tab" => selected.set(if current == Backup { Cancel } else { Reset }),
+            "back" => self.choose_reset(Cancel),
+            "ok" => self.choose_reset(current),
+            _ => {}
+        }
+    }
+
+    fn reset_dialog(
+        self,
+        title: &'static str,
+        message: &'static str,
+        action: &'static str,
+    ) -> View {
+        let ctx = self.shell.ui_ctx;
+        let press = move |choice| {
+            self.shell.note_touch_input();
+            self.choose_reset(choice);
+        };
+        let item = |label: &'static str, variant, choice| {
+            button(
+                ctx,
+                None,
+                label,
+                variant,
+                move || self.shell.keys.get() && self.backup.reset_choice.get() == choice,
+                || false,
+                move || !self.busy.get(),
+                move || press(choice),
+            )
+            .px(px(tokens::space::SM))
+            .h(move || px(ControlScale::for_distance(ctx.get().distance).button))
+        };
+        let actions = view()
+            .flex_row()
+            .gap(px(tokens::space::SM))
+            .child(
+                item("先导出备份", ButtonVariant::Ghost, ResetChoice::Backup)
+                    .test_id("settings-reset-backup"),
+            )
+            .child(item("取消", ButtonVariant::Outlined, ResetChoice::Cancel).flex_1())
+            .child(item(action, ButtonVariant::Destructive, ResetChoice::Reset).flex_1());
+        confirmation_surface(ctx, title, Some(message.into()), actions, move || {
+            press(ResetChoice::Cancel)
+        })
     }
 
     pub(super) fn confirm_dialog(self, confirm: Confirm) -> View {
@@ -196,6 +275,9 @@ impl Editor {
                 "恢复",
             ),
         };
+        if confirm == Confirm::Reset && !self.shell.tv {
+            return self.reset_dialog(title, message, action).test_id(id);
+        }
         confirmation_dialog(
             self.shell,
             title,

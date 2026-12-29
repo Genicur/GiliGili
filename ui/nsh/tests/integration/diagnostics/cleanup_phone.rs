@@ -39,9 +39,17 @@ fn phone_exposes_error_log_and_clear_all_data_controls() -> Result<(), String> {
     ui.back()?;
     ui.wait_for("id:settings-diagnostics")?;
     ui.wait_for("id:settings-reset")?;
+    ui.press("id:settings-reset")?;
+    ui.wait_for("id:settings-reset-backup")?;
+    ui.press("id:settings-reset-backup")?;
+    ui.wait_for("id:backup-settings")?;
+    ui.wait_for("id:settings-export")?;
+    ui.back()?;
+    ui.wait_for("id:settings-reset")?;
     ui.wait_for("id:settings-clear-all-data")?;
     ui.press("id:settings-clear-all-data")?;
     ui.wait_for("id:settings-confirm-clear-all-data")?;
+    assert!(ui.screen().id("id:settings-reset-backup").is_err());
     ui.back()?;
     Ok(())
 }

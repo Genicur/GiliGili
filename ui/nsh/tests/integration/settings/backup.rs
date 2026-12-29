@@ -48,6 +48,24 @@ fn tablet_backup_validates_files_confirms_changes_and_forgets_credentials() -> R
     key(&mut ui, "back")?;
     ui.press("id:settings-reset")?;
     ui.wait_for("id:settings-confirm-reset")?;
+    key(&mut ui, "left")?;
+    wait_selected(&mut ui, "id:settings-reset-backup")?;
+    key(&mut ui, "ok")?;
+    ui.wait_for("id:backup-settings")?;
+    ui.wait_for("id:settings-export")?;
+    key(&mut ui, "back")?;
+    ui.press("id:settings-reset")?;
+    ui.wait_for("id:settings-confirm-reset")?;
+    key(&mut ui, "ok")?;
+    assert!(ui.screen().id("id:settings-confirm-reset").is_err());
+    assert_eq!(
+        Preferences::load()
+            .map_err(|_| "cancel reset")?
+            .skip_seconds,
+        15
+    );
+    ui.press("id:settings-reset")?;
+    ui.wait_for("id:settings-confirm-reset")?;
     key(&mut ui, "right")?;
     key(&mut ui, "ok")?;
     ui.wait_for("text:已重置")?;

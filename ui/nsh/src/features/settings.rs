@@ -1916,6 +1916,7 @@ impl Editor {
             SurfaceAction::Overlay(overlay) => match overlay {
                 Overlay::Messages(_) => self.message_key(key),
                 Overlay::Cloud => self.cloud_key(key),
+                Overlay::Confirm(Confirm::Reset) if !self.shell.tv => self.reset_key(key),
                 Overlay::Confirm(_) => {
                     crate::kit::sheet::confirmation_key(key, self.yes, move |yes| {
                         self.confirm_action(yes)
