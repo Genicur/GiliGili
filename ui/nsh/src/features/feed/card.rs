@@ -53,7 +53,7 @@ impl Browser {
         preview: bool,
     ) -> View {
         let ctx = self.shell.ui_ctx;
-        let focused = move || self.focused(Focus::Card(index()));
+        let focused = move || !preview && self.focused(Focus::Card(index()));
         let ranked = move || {
             self.shell.family == UiFamily::Phone
                 && self.route.with(Browse::tab) == Some(Home::Ranking)
@@ -212,19 +212,6 @@ impl Browser {
             })
         });
         let tile = VideoTile { cover, metrics };
-        if preview {
-            return tile.grid(
-                index,
-                move || TileState {
-                    has_menu: has_menu(),
-                    single_line: single.get(),
-                    ..Default::default()
-                },
-                || {},
-                || {},
-                || {},
-            );
-        }
         let reveal_slot = (!self.in_home_pager()).then(|| {
             let reveal_slot = self.grid_reveal.dynamic_slot();
             effect(move || {
@@ -442,7 +429,7 @@ impl Browser {
                 };
                 let index = index();
                 self.later
-                    .button(self, index, &link.id)
+                    .button(self, (!preview).then_some(index), &link.id)
                     .map(|button| button.test_id(&format!("watch-later-toggle-{index}")))
             }))
         } else {
@@ -571,7 +558,6 @@ mod tests {
     use serde_json::json;
 
     #[component]
-                    card.views = Some(id * 100);
     fn PhoneCards() -> impl IntoElement {
         crate::with_shell(|shell| {
             let b = browser(shell);
@@ -585,6 +571,7 @@ mod tests {
                         format!("短标题{id}")
                     };
                     card.owner = format!("作者{id}");
+                    card.views = Some(id * 100);
                     card.owner_id = (id != 2)
                         .then(|| std::num::NonZeroU64::new(id * 100))
                         .flatten();
@@ -627,17 +614,6 @@ mod tests {
         )?;
         cfg.host
             .handle("giligili.codecs", |call| call.resolve(json!(["video/avc"])));
-        let title = ui.screen().span_style("text:短标题2")?;
-        let owner = ui.screen().span_style("text:作者2")?;
-        let views = ui.screen().span_style("text:200")?;
-        assert_eq!(title.font_size, px(13.5));
-        assert_eq!(ui.screen().span_style("text:短标题1")?.font_size, px(16.));
-        assert_eq!(
-            owner.color,
-            Rgba::from(title.color)
-                .blend(Rgba::from(views.color).opacity(0.4))
-                .into()
-        );
         let mut ui = Headless::start(cfg).map_err(|e| e.to_string())?;
         ui.first_render()?;
         ui.wait_for("id:video-card-4")?;
@@ -651,6 +627,17 @@ mod tests {
         let left = bounds(&ui, "id:video-card-1")?;
         let right = bounds(&ui, "id:video-card-2")?;
         let mixed = bounds(&ui, "id:video-card-3")?;
+        let title = ui.screen().span_style("text:短标题2")?;
+        let owner = ui.screen().span_style("text:作者2")?;
+        let views = ui.screen().span_style("text:200")?;
+        assert_eq!(title.font_size, px(13.5));
+        assert_eq!(ui.screen().span_style("text:短标题1")?.font_size, px(16.));
+        assert_eq!(
+            owner.color,
+            Rgba::from(title.color)
+                .blend(Rgba::from(views.color).opacity(0.4))
+                .into()
+        );
         assert_eq!(first.origin.x, left.origin.x);
         assert!(first.size.width.0 >= left.size.width.0 * 2.);
         assert_eq!(left.origin.y, right.origin.y);

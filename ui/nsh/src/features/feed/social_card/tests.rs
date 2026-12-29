@@ -168,6 +168,7 @@ fn Fixture() -> impl IntoElement {
                                 assert_eq!(video, &VideoId::Av(NonZeroU64::MIN));
                                 Some(
                                     ui_nsh_widgets::VideoCard::watch_later_button(
+                                        ui_model::design::WATCH_LATER_BG_ALPHA,
                                         move || saved.get(),
                                         || false,
                                         move || {

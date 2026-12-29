@@ -10,6 +10,7 @@ pub struct VideoCard;
 
 impl VideoCard {
     pub fn watch_later_button(
+        background_alpha: f32,
         saved: impl Fn() -> bool + Copy + 'static,
         busy: impl Fn() -> bool + Copy + 'static,
         press: impl Fn() + 'static,
@@ -48,7 +49,7 @@ impl VideoCard {
                     .rounded(px(radius::SM))
                     .items_center()
                     .justify_center()
-                    .bg(rgb(player::SCRIM).opacity(player::COVER_ICON_BG_ALPHA))
+                    .bg(rgb(player::SCRIM).opacity(background_alpha))
                     .pointer_events(PointerEvents::None)
                     .group_hover(|v| v.bg(rgb(player::SCRIM).opacity(0.6)))
                     .group_active(|v| v.bg(rgb(player::SCRIM).opacity(0.78)))

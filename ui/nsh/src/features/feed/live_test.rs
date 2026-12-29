@@ -226,6 +226,17 @@ fn LiveHarness() -> impl IntoElement {
                 );
                 b.focus.set(Focus::Author(0));
             }
+            Some("recommendations") => {
+                let page = catalog::Page {
+                    items: (1..=3)
+                        .flat_map(|id| tests::sample_page(id).items)
+                        .collect(),
+                    next: None,
+                };
+                let dismissed = page.items[2].target.key();
+                b.navigate(Browse::Home(Home::Recommended), Some(page));
+                b.dismiss_recommendation(dismissed, None);
+            }
             Some("uncached") => {
                 let mut page = live_page(101..=112, None);
                 page.items[0].cover =
@@ -681,17 +692,6 @@ fn tv_following_live_restores_focus_by_content_and_navigates_areas() -> Result<(
 }
 
 #[test]
-fn phone_live_gallery_scrolls_independently_and_opens_followed_rooms() -> Result<(), String> {
-    let (_private, mut ui) = start_harness(false, 390., 844., 412)?;
-    ui.wait_for("id:live-following-1")?;
-    let card = ui.screen().layout("id:video-card-0")?.unwrap().bounds;
-    let gallery = ui.screen().layout("id:live-following")?.unwrap().bounds;
-    let history = ui.screen().layout("id:live-history")?.unwrap().bounds;
-    let directory = ui
-        .screen()
-        .layout("id:live-directory-open")?
-        .unwrap()
-#[test]
 fn phone_live_swipes_between_following_and_history_without_stacking_pages() -> Result<(), String> {
     let (_private, mut ui) = start_harness(false, 390., 844., 412)?;
     ui.wait_for("id:live-following-all")?;
@@ -711,6 +711,17 @@ fn phone_live_swipes_between_following_and_history_without_stacking_pages() -> R
     Ok(())
 }
 
+#[test]
+fn phone_live_gallery_scrolls_independently_and_opens_followed_rooms() -> Result<(), String> {
+    let (_private, mut ui) = start_harness(false, 390., 844., 412)?;
+    ui.wait_for("id:live-following-1")?;
+    let card = ui.screen().layout("id:video-card-0")?.unwrap().bounds;
+    let gallery = ui.screen().layout("id:live-following")?.unwrap().bounds;
+    let history = ui.screen().layout("id:live-history")?.unwrap().bounds;
+    let directory = ui
+        .screen()
+        .layout("id:live-directory-open")?
+        .unwrap()
         .bounds;
     assert!(directory.origin.x < history.origin.x);
     assert!(history.origin.y + history.size.height <= gallery.origin.y);
@@ -978,6 +989,35 @@ fn phone_index_combines_options_and_restores_year_endpoints_on_reopen() -> Resul
 }
 
 #[test]
+fn phone_home_keeps_recommendation_actions_through_the_drag() -> Result<(), String> {
+    let (_root, mut ui) = start_harness(false, 390., 844., 412)?;
+    ui.send_host_event("test.live", json!("recommendations"))?;
+    let buttons = [
+        "id:watch-later-toggle-0",
+        "id:watch-later-toggle-1",
+        "id:feed-undo-2",
+    ];
+    ui.wait_for(buttons[1])?;
+    ui.press("id:home-tab-live")?;
+    ui.wait_for("text:关注直播间 101")?;
+    assert_eq!(ui.screen().count(buttons[0])?, 0);
+    ui.drag_and_hold(
+        "id:videos",
+        point(px(-280.), px(1.)),
+        nsh_testing::DragOptions::default(),
+    )?;
+    ui.wait_for("id:home-preview")?;
+    assert_eq!(ui.screen().count("id:watch-later-toggle-2")?, 0);
+    let bounds =
+        |ui: &Headless| buttons.map(|id| ui.screen().layout(id).unwrap().expect(id).bounds);
+    let preview = bounds(&ui);
+    ui.drop_held()?;
+    assert!(ui.screen().accessibility_state("id:home-tab-0")?.selected);
+    assert_eq!(preview, bounds(&ui));
+    Ok(())
+}
+
+#[test]
 fn phone_home_keeps_pending_covers_visible_when_the_drag_settles() -> Result<(), String> {
     use std::sync::{Arc, Mutex};
     let (_root, mut ui) = start_harness(false, 390., 844., 412)?;
@@ -1021,6 +1061,11 @@ fn phone_home_keeps_pending_covers_visible_when_the_drag_settles() -> Result<(),
             nsh_testing::DragOptions::default(),
         )?;
         ui.wait_for("id:home-preview")?;
+        let controls = |ui: &Headless| {
+            ["id:card-more-0", "id:live-history", "id:live-following-all"]
+                .map(|id| ui.screen().layout(id).unwrap().expect(id).bounds)
+        };
+        let preview_controls = controls(&ui);
         let preview = images.lock().unwrap().clone();
         ui.drop_held()?;
         assert!(
@@ -1029,6 +1074,7 @@ fn phone_home_keeps_pending_covers_visible_when_the_drag_settles() -> Result<(),
                 .selected
         );
         assert_eq!(ui.screen().count("id:home-preview")?, 0);
+        assert_eq!(preview_controls, controls(&ui));
         let log = images.lock().unwrap();
         for name in ["pager-grid", "pager-rail"] {
             let before = preview

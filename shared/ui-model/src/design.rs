@@ -295,7 +295,8 @@ pub mod player {
     pub const BORDER: u32 = 0x363d44;
 }
 
-pub const COVER_TIME: u32 = 0x111315d9;
+pub const WATCH_LATER_BG_ALPHA: f32 = 0.18;
+pub const COVER_TIME: u32 = 0x1113158c;
 
 #[cfg(test)]
 mod tests {

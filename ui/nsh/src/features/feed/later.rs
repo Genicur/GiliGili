@@ -161,13 +161,16 @@ impl Later {
         })
     }
 
-    pub(super) fn button(self, b: Browser, index: usize, video: &VideoId) -> Option<View> {
+    pub(super) fn button(
+        self,
+        b: Browser,
+        active_index: Option<usize>,
+        video: &VideoId,
+    ) -> Option<View> {
         if !b.shell.secure_storage {
             return None;
         }
         let key = stored(video.bvid()?.into_owned());
-        let video = video.clone();
-        effect(move || self.load(b));
         let saved = move || key.with(|id| self.saved(b.shell.identity_epoch.get(), id));
         let busy = move || {
             self.membership
@@ -176,7 +179,18 @@ impl Later {
                     .pending
                     .with(|keys| keys.contains(&(b.shell.identity_epoch.get(), key.get())))
         };
+        let Some(index) = active_index else {
+            return Some(ui_nsh_widgets::VideoCard::watch_later_button(
+                ui_model::design::WATCH_LATER_BG_ALPHA,
+                saved,
+                busy,
+                || {},
+            ));
+        };
+        let video = video.clone();
+        effect(move || self.load(b));
         Some(ui_nsh_widgets::VideoCard::watch_later_button(
+            ui_model::design::WATCH_LATER_BG_ALPHA,
             saved,
             busy,
             move || {

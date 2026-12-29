@@ -829,7 +829,10 @@ impl LaterAction {
     }
 
     pub fn overlay(self, scale: f32) -> CardOverlay {
-        CardOverlay::new(self.button(), scale)
+        CardOverlay {
+            background_alpha: Some(ui_core::design::WATCH_LATER_BG_ALPHA),
+            ..CardOverlay::new(self.button(), scale)
+        }
     }
 
     fn label(&self) -> &'static str {
@@ -865,6 +868,7 @@ impl LaterAction {
 #[derive(IntoElement)]
 pub struct CardOverlay {
     button: Button,
+    background_alpha: Option<f32>,
     selected: bool,
     scale: f32,
     focus: Option<(FocusHandle, FocusHandle)>,
@@ -874,7 +878,13 @@ impl CardOverlay {
     pub const GROUP: &'static str = "card-overlay";
 
     pub fn new(button: Button, scale: f32) -> Self {
-        Self { button, scale, selected: false, focus: None }
+        Self {
+            button,
+            scale,
+            background_alpha: None,
+            selected: false,
+            focus: None,
+        }
     }
 
     pub fn selected(mut self, selected: bool) -> Self {
@@ -907,12 +917,13 @@ impl RenderOnce for CardOverlay {
             .when(window.last_input_was_touch(), |button| button.min_w(px(36.)).min_h(px(36.)))
             .track_focus(&focus);
         let inset = px(6. * self.scale);
+        let fill = palette.card_action_fill();
         div()
             .absolute()
             .top(inset)
             .right(inset)
             .rounded_md()
-            .bg(palette.card_action_fill())
+            .bg(self.background_alpha.map_or(fill, |alpha| fill.alpha(alpha)))
             .when(!visible, |overlay| {
                 overlay
                     .opacity(0.)
@@ -1022,7 +1033,8 @@ fn check_watch_later_overlay(nested: bool) {
             let bounds = gpui_kit::Bounds::new(point(px(66.), px(6.)), gpui_kit::size(px(28.), px(28.)))
                 .scale(window.scale_factor());
             window.painted_quads().iter().any(|quad| {
-                quad.bounds == bounds && quad.background == ui::Palette::LIGHT.card_action_fill().into()
+                quad.bounds == bounds
+                    && quad.background == ui::Palette::LIGHT.card_action_fill().alpha(0.18).into()
             })
         })
     };
