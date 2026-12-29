@@ -13,8 +13,10 @@ use gpui_kit::{
 };
 use ui_account::AccountView;
 use ui_core::{
-    accounts::AccountChanges, incognito::Incognito, playback::CdnSample,
-    preferences::changes::DataRestored,
+    accounts::AccountChanges,
+    incognito::Incognito,
+    playback::CdnSample,
+    preferences::{changes::DataRestored, danmaku::Numeric},
 };
 use ui_kit::ui::{Palette, wallpaper::PreparedWallpaper};
 
@@ -194,6 +196,7 @@ pub struct SettingsView {
     width: f32,
     pub(crate) settings: Settings,
     pub(crate) toolbar_height: Entity<gpui_kit::base::slider::SliderState>,
+    pub(crate) danmaku_sizes: [(Numeric, Entity<gpui_kit::base::slider::SliderState>); 2],
     pub(crate) danmaku_scroll_speed: Entity<gpui_kit::base::slider::SliderState>,
     pub(crate) settings_error: Option<String>,
     pub(crate) persistence: SettingsPersistence,
@@ -280,7 +283,7 @@ impl SettingsView {
                     ),
                 ))
         });
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             cx.subscribe_in(&toolbar_height, window, |view, _, event, window, cx| match event {
                 SliderEvent::Change(value) => {
                     cx.emit(SettingsEvent::PreviewToolbarHeight(Some(value.end().round() as u8)));
@@ -319,6 +322,25 @@ impl SettingsView {
             #[cfg(any(target_os = "linux", windows))]
             cx.observe_global::<desktop::VideoAssociation>(|_, cx| cx.notify()),
         ];
+        let danmaku_sizes = [Numeric::WindowSize, Numeric::FullscreenSize].map(|kind| {
+            let setting = kind.setting();
+            let slider = cx.new(|_| {
+                SliderState::new()
+                    .min(f32::from(setting.minimum))
+                    .max(f32::from(setting.maximum))
+                    .step(f32::from(setting.step))
+                    .default_value(f32::from(setting.value(&settings.danmaku)))
+            });
+            subscriptions.push(cx.subscribe_in(&slider, window, move |view, _, event, window, cx| {
+                match event {
+                    SliderEvent::Change(_) => cx.notify(),
+                    SliderEvent::Release(value) => {
+                        view.set_danmaku_size(kind, value.end().round() as u16, window, cx);
+                    }
+                }
+            }));
+            (kind, slider)
+        });
         Self {
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             uninstall: None,
@@ -333,6 +355,7 @@ impl SettingsView {
             custom_density: false,
             subpages_open: false,
             toolbar_height,
+            danmaku_sizes,
             danmaku_scroll_speed,
             wallpaper: crate::appearance::WallpaperEditor::new(
                 settings.wallpaper.clone(),
@@ -503,6 +526,29 @@ impl SettingsView {
         }
     }
 
+    pub(crate) fn set_danmaku_size(
+        &mut self,
+        kind: Numeric,
+        percent: u16,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let setting = kind.setting();
+        if setting.value(&self.settings.danmaku) != percent {
+            self.edit_settings(window, cx, |settings| setting.set(&mut settings.danmaku, percent));
+        }
+        self.sync_danmaku_sizes(window, cx);
+    }
+
+    pub(crate) fn sync_danmaku_sizes(&self, window: &mut Window, cx: &mut Context<Self>) {
+        for (kind, slider) in &self.danmaku_sizes {
+            let value = f32::from(kind.setting().value(&self.settings.danmaku));
+            if slider.read(cx).value().end() != value {
+                slider.update(cx, |slider, cx| slider.set_value(value, window, cx));
+            }
+        }
+    }
+
     pub(crate) fn set_danmaku_scroll_duration(
         &mut self,
         duration: u16,
@@ -532,12 +578,16 @@ impl SettingsView {
         }
         self.danmaku_rule_editor.discard_stale(&settings.danmaku.rules);
         let height_changed = self.settings.window.toolbar_height != settings.window.toolbar_height;
+        let size_changed = self.settings.danmaku.font_scale != settings.danmaku.font_scale;
         let scroll_changed = self.settings.danmaku.scroll_duration != settings.danmaku.scroll_duration;
         let screenshot_changed = self.settings.media.screenshot != settings.media.screenshot;
         self.settings = settings.clone();
         self.sync_rule_lists(window, cx);
         if height_changed {
             self.sync_toolbar_height(window, cx);
+        }
+        if size_changed {
+            self.sync_danmaku_sizes(window, cx);
         }
         if scroll_changed {
             self.sync_danmaku_scroll_speed(window, cx);
@@ -558,6 +608,7 @@ impl SettingsView {
             self.theme_editor = None;
             self.settings = cx.global::<CurrentSettings>().0.clone();
             self.sync_toolbar_height(window, cx);
+            self.sync_danmaku_sizes(window, cx);
             self.sync_danmaku_scroll_speed(window, cx);
             self.settings_error = None;
             self.danmaku_rule_editor = RuleEditor::default();
