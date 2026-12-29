@@ -668,15 +668,6 @@ pub fn warm_finished_recommendation_cover(url: &str, cx: &mut App) {
     feed_cover::warm_recommendation(url, cx);
 }
 
-pub fn related_cover(url: Option<&String>, window: &Window) -> Div {
-    sidebar_cover(
-        url,
-        rem(96.).to_pixels(window.rem_size()),
-        rem(54.).to_pixels(window.rem_size()),
-        window,
-    )
-}
-
 pub fn sidebar_cover(url: Option<&String>, width: Pixels, height: Pixels, window: &Window) -> Div {
     let size = cover_size(width, height, window.scale_factor());
     div()

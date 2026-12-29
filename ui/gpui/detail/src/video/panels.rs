@@ -146,6 +146,24 @@ impl RelatedCardSite {
         }
     }
 
+    fn video_cover(self, url: Option<&String>, window: &Window) -> Div {
+        let width = if matches!(self, Self::PageSidebar) {
+            108.
+        } else {
+            96.
+        };
+        let width = ui::rem(width).to_pixels(window.rem_size());
+        ui::sidebar_cover(url, width, width * 9. / 16., window)
+    }
+
+    fn row(self, row: Div) -> Div {
+        let row = row.items_center();
+        match self {
+            Self::PageSidebar => row.gap_2p5().p_0p5().pr_1(),
+            Self::PageContent(_) | Self::PlayerSidebar => row.gap_3().p_1(),
+        }
+    }
+
     fn columns(self) -> usize {
         match self {
             Self::PageContent(width) if width >= ui_core::design::RELATED_GRID_MIN_WIDTH => 2,
@@ -160,20 +178,13 @@ fn related_list() -> Div {
 
 fn related_loading(site: RelatedCardSite, cover: impl Fn() -> Div, cx: &Context<DetailView>) -> Div {
     related_grid(related_list(), &[0.88, 0.72, 0.8, 0.65], site.columns(), |_, width| {
-        ui::player::shell::loading_row(cover(), [*width, 0.4], cx)
-            .items_center()
-            .p_1()
+        site.row(ui::player::shell::loading_row(cover(), [*width, 0.4], cx))
     })
 }
 
-fn related_tile(id: impl Into<ElementId>, palette: Palette) -> Stateful<Div> {
-    div()
+fn related_tile(site: RelatedCardSite, id: impl Into<ElementId>, palette: Palette) -> Stateful<Div> {
+    site.row(div().flex().min_w_0())
         .id(id)
-        .flex()
-        .items_center()
-        .gap_3()
-        .min_w_0()
-        .p_1()
         .rounded_md()
         .border_1()
         .border_color(rgb(palette.accent).opacity(0.))
@@ -845,7 +856,7 @@ impl DetailView {
             let site = RelatedCardSite::PlayerSidebar;
             let related = self.related_content(site, window, cx).unwrap_or_else(|| {
                 if matches!(self.detail, Load::Loading) {
-                    related_loading(site, || ui::related_cover(None, window), cx)
+                    related_loading(site, || site.video_cover(None, window), cx)
                 } else {
                     ui::notice(palette, "暂无相关推荐", None)
                 }
@@ -1103,7 +1114,7 @@ impl DetailView {
         }
         Some(match &self.tools.related {
             Read::Idle => return None,
-            Read::Loading { .. } => related_loading(site, || ui::related_cover(None, window), cx),
+            Read::Loading { .. } => related_loading(site, || site.video_cover(None, window), cx),
             Read::Ready(cards) => self.related_video_cards(cards, site, window, cx),
             Read::Failed(error) => ui::request_notice(
                 site.palette(self),
@@ -1158,7 +1169,7 @@ impl DetailView {
                         .rounded_md()
                         .overflow_hidden()
                         .child(ui::sized_cover_with_radius(card.cover.as_ref(), cover_size, px(6.)));
-                    related_tile(format!("related-season-{id}"), palette)
+                    related_tile(site, format!("related-season-{id}"), palette)
                         .focus_visible(move |row| row.border_color(rgb(palette.accent)))
                         .child(cover)
                         .child(related_copy(&card.title, subtitle, palette).children(
@@ -1237,13 +1248,13 @@ impl DetailView {
             let later = video.later(cx).overlay(ui::scale(window)).selected(is_selected);
             let menu = video.menu();
             let owner = menu.metadata_row(related_subtitle(&card.owner, palette));
-            let element = related_tile(format!("related-{}", card.bvid), palette)
+            let element = related_tile(site, format!("related-{}", card.bvid), palette)
                 .group(CardOverlay::GROUP)
                 .when(matches!(site, RelatedCardSite::PageContent(_)), |row| {
                     row.focus_visible(move |row| row.border_color(accent))
                 })
                 .when(is_selected, |row| row.border_color(accent).bg(accent.opacity(0.12)))
-                .child(ui::related_cover(card.cover.as_ref(), window).relative().child(later))
+                .child(site.video_cover(card.cover.as_ref(), window).relative().child(later))
                 .child(related_copy(&card.title, Some(owner), palette))
                 .when(is_selected, |row| {
                     row.relative().children(
