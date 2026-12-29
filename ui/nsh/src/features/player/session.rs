@@ -2146,20 +2146,8 @@ impl Player {
                 if self.phone_grid(menu) {
                     return self.phone_grid_key(Some(menu), key);
                 }
-                if menu == Menu::Speed
-                    && !self.shell.tv
-                    && (self.popover_tool(menu).is_some() || self.is_fullscreen_untracked())
-                {
-                    let index = self.item.get_untracked();
-                    match key {
-                        "left" | "up" | "shiftTab" => self.item.set(index.saturating_sub(1)),
-                        "right" | "down" | "tab" => self
-                            .item
-                            .set((index + 1).min(self.rates.with(|rates| rates.len()) - 1)),
-                        "ok" => self.choose(menu, index),
-                        "back" | "menu" => self.menu_back(menu),
-                        _ => {}
-                    }
+                if menu == Menu::Speed && !self.shell.tv {
+                    self.speed_key(key);
                     return true;
                 }
                 if menu == Menu::AudioDelay {
@@ -2520,6 +2508,9 @@ impl Player {
         focus: Option<usize>,
         parent: Option<MoreToolAction>,
     ) {
+        if menu == Menu::Speed && !self.shell.tv {
+            self.triggers.hold_source.set(None);
+        }
         let labels = self.options(menu);
         if labels.is_empty() && !self.phone_quality(menu) {
             return;
@@ -2571,11 +2562,7 @@ impl Player {
         if self.active_menu_untracked() != Some(menu) {
             return;
         }
-        if menu == Menu::Speed
-            && self.shell.family != UiFamily::Phone
-            && (self.popover_tool(menu).is_some()
-                || (!self.shell.tv && self.is_fullscreen_untracked()))
-        {
+        if menu == Menu::Speed && self.shell.tv && self.popover_tool(menu).is_some() {
             if let Some(rate) = self.rates.with(|rates| rates.get(index).copied()) {
                 self.item.set(index);
                 self.apply_rate(rate);

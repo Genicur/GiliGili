@@ -142,6 +142,10 @@ fn tablet_personalization_applies_immediately_and_restores_presets() -> Result<(
     let effect = saved()?.appearance.backdrop;
     assert_eq!(effect.surface, Some(0));
     assert_eq!((effect.blur, effect.mask, effect.chrome), (0, 0, 0));
+    ui.press("id:settings-wallpaper-surface-reset")?;
+    ui.wait_for("id:settings-wallpaper-surface >> text:25%")?;
+    assert_eq!(saved()?.appearance.backdrop.surface, None);
+    assert_eq!(saved()?.appearance.backdrop.mask, 0);
     ui.press("id:settings-font")?;
     ui.answer_pick(vec![file("broken.ttf", "font/ttf", b"invalid".to_vec())])?;
     ui.wait_for("text:请选择 24 MiB 以内的有效 TTF 或 OTF 字体。")?;

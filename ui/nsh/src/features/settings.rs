@@ -11,6 +11,7 @@ mod large_screen;
 mod messages;
 mod navigation;
 mod network;
+mod numeric;
 mod personal;
 
 mod preview;
@@ -419,6 +420,7 @@ pub(super) enum CopyStatus {
 struct Editor {
     rail: PageRail,
     shell: Shell,
+    defaults: Stored<Preferences>,
     overlay: Signal<Option<Overlay>>,
     rules: rules::Rules,
     feed: feed::Panel,
@@ -465,6 +467,7 @@ fn editor(shell: Shell, browser: Option<Browser>) -> Editor {
     Editor {
         rail: PageRail::new(browser, Primary::Settings, move || busy.get()),
         shell,
+        defaults: stored(Preferences::default()),
         overlay,
         rules: rules::Rules::new(shell, overlay),
         feed: feed::Panel::new(shell),
@@ -1571,7 +1574,7 @@ impl Editor {
                     | Setting::Density
                     | Setting::Visual(Visual::Colors)
                     | Setting::Source
-                    | Setting::Comment(Control::Style)
+                    | Setting::Comment(Control::Style | Control::Area)
                     | Setting::CaptionPosition
                     | Setting::Hold
                     | Setting::Skip

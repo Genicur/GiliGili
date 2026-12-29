@@ -30,7 +30,6 @@ use gpui_kit::{
         ActiveTheme, Disableable, Icon, Selectable, Sizable, Size,
         button::{Button, ButtonCustomVariant, ButtonVariants},
         kbd::Kbd,
-        slider::Slider,
         tooltip::{ManagedTooltipExt as _, Tooltip},
     },
     div, point,
@@ -40,7 +39,7 @@ use gpui_kit::{
 use media_core::playback::Phase;
 use ui_core::{services::CurrentSettings, shortcuts::Shortcut};
 
-use super::{Palette, rem, theme::player as color};
+use super::{Palette, numeric, rem, theme::player as color};
 
 pub use panel::CachedPanel;
 pub use fullscreen::{FULLSCREEN_HEADER_HEIGHT, FullscreenHeader};
@@ -235,19 +234,39 @@ pub fn danmaku_setting(label: impl IntoElement) -> Div {
         .child(div().w(rem(74.)).flex_none().child(label))
 }
 
+#[derive(Clone, Copy)]
+pub enum QuickNumber {
+    Danmaku(danmaku_core::preferences::Numeric),
+    Linear {
+        id: &'static str,
+        range: (u16, u16, u16),
+        unit: &'static str,
+    },
+}
+
 pub fn danmaku_slider<T: 'static>(
-    kind: danmaku_core::preferences::Numeric,
+    kind: QuickNumber,
     label: &'static str,
-    value: u16,
+    (value, default): (u16, u16),
     palette: Palette,
     window: &mut Window,
     cx: &mut Context<T>,
-    change: impl Fn(&mut T, u16, bool, &mut Context<T>) + 'static,
+    change: impl Fn(&mut T, u16, bool, &mut Context<T>) + Copy + 'static,
 ) -> Div {
-    use danmaku_core::preferences::{Numeric, NumericSetting, Prefs};
-    let setting = kind.setting();
-    let NumericSetting { minimum, maximum, step, format, .. } = setting;
-    let speed = kind == Numeric::ScrollDuration;
+    use danmaku_core::preferences::{Numeric, Prefs};
+    let speed = matches!(kind, QuickNumber::Danmaku(Numeric::ScrollDuration));
+    let (id, (minimum, maximum, step), display) = match kind {
+        QuickNumber::Danmaku(kind) => {
+            let setting = kind.setting();
+            let display = if speed {
+                Prefs::format_scroll_speed(value)
+            } else {
+                (setting.format)(value)
+            };
+            (setting.label, (setting.minimum, setting.maximum, setting.step), display)
+        }
+        QuickNumber::Linear { id, range, unit } => (id, range, format!("{value}{unit}")),
+    };
     let position = move |value| {
         if speed {
             Prefs::scroll_speed_slider_position(value)
@@ -258,7 +277,7 @@ pub fn danmaku_slider<T: 'static>(
     let selected = f32::from(position(value));
     let view = cx.weak_entity();
     let slider = window
-        .use_keyed_state(("danmaku-quick-slider", kind as usize), cx, |_, cx| {
+        .use_keyed_state(id, cx, |_, cx| {
             let slider = cx.new(|_| {
                 SliderState::new()
                     .min(f32::from(minimum))
@@ -283,37 +302,40 @@ pub fn danmaku_slider<T: 'static>(
     if slider.read(cx).value().end() != selected {
         slider.update(cx, |slider, cx| slider.set_value(selected, window, cx));
     }
-    let display = if speed {
-        Prefs::format_scroll_speed(value)
-    } else {
-        format(value)
-    };
-    let tooltip = speed.then(|| Prefs::scroll_speed_tooltip(value));
-    let label_el = div()
-        .id(("danmaku-quick-label", kind as usize))
-        .when_some(tooltip.clone(), |el, tip| {
-            el.managed_tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+    let readout = numeric::readout(
+        "value",
+        label,
+        display,
+        palette,
+        cx.processor(move |view, number, _, cx| {
+            let next = match kind {
+                QuickNumber::Danmaku(kind) => kind.from_display(number),
+                QuickNumber::Linear { range, .. } => ui_core::settings::snap_numeric(number, range),
+            };
+            change(view, next, true, cx);
+        }),
+    );
+    let row = danmaku_setting(label)
+        .id(id)
+        .h(rem(28.))
+        .when(speed, |row| {
+            row.managed_tooltip(move |window, cx| {
+                Tooltip::new(Prefs::scroll_speed_tooltip(value)).build(window, cx)
+            })
         })
-        .child(label);
-    let slider_el = div()
-        .id(("danmaku-quick-slider-wrap", kind as usize))
-        .flex_1()
-        .min_w_0()
-        .px_1()
-        .when_some(tooltip.clone(), |el, tip| {
-            el.managed_tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-        })
-        .child(Slider::new(&slider).accessibility_label(label).bg(rgb(palette.accent)));
-    let readout_el = div()
-        .id(("danmaku-quick-readout", kind as usize))
-        .w(rem(44.))
-        .flex_none()
-        .text_right()
-        .when_some(tooltip, |el, tip| {
-            el.managed_tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-        })
-        .child(display);
-    danmaku_setting(label_el).h(rem(28.)).child(slider_el).child(readout_el)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .px(rem(6.))
+                .child(numeric::slider(&slider, label, palette).accessibility_id(id)),
+        )
+        .child(readout)
+        .child(
+            numeric::reset("reset", format!("恢复默认{label}"), value == default)
+                .on_click(cx.listener(move |view, _, _, cx| change(view, default, true, cx))),
+        );
+    div().child(row)
 }
 
 pub fn danmaku_presets(palette: Palette) -> Div {
@@ -1135,11 +1157,23 @@ pub fn audio_delay_panel<V: 'static>(
                 .text_sm()
                 .text_color(rgb(palette.ink))
                 .child("当前偏移")
+                .child(div().flex_1())
                 .child(
-                    div()
-                        .font_features(super::tabular_numbers())
-                        .when(adjusted, |value| value.text_color(rgb(palette.accent)))
-                        .child(format_audio_delay_ms(current)),
+                    numeric::readout(
+                        (prefix, 5_usize),
+                        "音画同步偏移（毫秒）",
+                        format_audio_delay_ms(current),
+                        palette,
+                        cx.processor(move |view, value: f64, _, cx| {
+                            on_set(view, normalize_audio_delay_ms(value.round() as i32), cx);
+                        }),
+                    )
+                    .w(rem(84.)),
+                )
+                .child(
+                    numeric::reset((prefix, 4_usize), "恢复同步 · 0 ms", !adjusted)
+                        .debug_selector(move || format!("{prefix}-reset"))
+                        .on_click(cx.listener(move |view, _, _, cx| on_set(view, 0, cx))),
                 ),
         )
         .child(
@@ -1158,18 +1192,6 @@ pub fn audio_delay_panel<V: 'static>(
         .child(super::caption(palette).px_2().text_xs().child(format!(
             "声音偏慢调负值 (−)，偏快调正值 (+)，范围 {AUDIO_DELAY_MIN_MS} ~ +{AUDIO_DELAY_MAX_MS} ms"
         )))
-        .child(
-            div().pt_1().border_t_1().border_color(rgb(palette.border)).child(
-                menu_row(
-                    super::button((prefix, 4_usize), "恢复同步", false)
-                        .debug_selector(move || format!("{prefix}-reset"))
-                        .disabled(!adjusted)
-                        .on_click(cx.listener(move |view, _, _, cx| on_set(view, 0, cx))),
-                    "refresh",
-                )
-                .child(super::caption(palette).text_xs().child("0 ms")),
-            ),
-        )
 }
 
 #[cfg(test)]
@@ -1190,9 +1212,9 @@ mod tests {
             fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
                 window.set_rem_size(crate::ui::BASE_REM_SIZE);
                 div().child(div().w(px(300.)).child(danmaku_slider(
-                    Numeric::WindowSize,
+                    QuickNumber::Danmaku(Numeric::WindowSize),
                     "弹幕字号",
-                    self.current,
+                    (self.current, 100),
                     Palette::LIGHT.player(),
                     window,
                     cx,

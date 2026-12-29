@@ -80,5 +80,22 @@ fn cloud_scale_previews_then_saves_and_remains_adjustable_after_rotation() -> Re
     ui.wait_until("accessibility step saved", Duration::from_secs(4), |_| {
         saved_level() == Ok(10)
     })?;
+    ui.wait_for("id:settings-dm-weight >> text:10 级")?;
+    let width = ui.screen().layout(SLIDER)?.ok_or(SLIDER)?.bounds.size.width;
+    let input = "id:settings-dm-weight-input";
+    for (before, typed, expected, label) in [("10", "0", 0, "关闭"), ("0", "15", 11, "11 级")] {
+        ui.press("id:settings-dm-weight-value")?;
+        ui.wait_for(input)?;
+        assert_eq!(ui.screen().input_text(input)?, Some(before));
+        ui.clear(input)?;
+        ui.type_text(input, typed)?;
+        ui.submit(input)?;
+        ui.wait_for(&format!("id:settings-dm-weight >> text:{label}"))?;
+        assert_eq!(saved_level()?, expected);
+        assert_eq!(
+            ui.screen().layout(SLIDER)?.ok_or(SLIDER)?.bounds.size.width,
+            width
+        );
+    }
     Ok(())
 }

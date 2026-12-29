@@ -860,6 +860,9 @@ impl DetailView {
             .when(panel == ControlPanel::DanmakuStyle, |popover| {
                 Self::danmaku_popover(popover, px(width))
             })
+            .when(panel == ControlPanel::Speed && !keyboard, |popover| {
+                popover.offset(px(vod::TIMELINE_HEIGHT - vod::RAIL_TOP + 6.))
+            })
             .when(
                 panel == ControlPanel::Tools && self.control_menu.active() == Some(ControlPanel::Info),
                 |popover| popover.offset(INFO_POPOVER_OFFSET),

@@ -593,18 +593,24 @@ mod live_danmaku_scale {
 }
 
 impl LiveDisplay {
+    pub const OPACITY_RANGE: (u16, u16, u16) = (0, 100, 1);
+    pub const DURATION_RANGE: (u16, u16, u16) = (3, 15, 1);
+    pub const SUPER_CHAT_WIDTH_RANGE: (u16, u16, u16) = (160, 420, 1);
+    pub const SUPER_CHAT_SCALE_RANGE: (u16, u16, u16) = (70, 160, 1);
+
     pub fn danmaku_font_size(&self) -> f32 {
         f32::from(LIVE_DANMAKU_PX) * f32::from(self.danmaku_scale) / 100.
     }
 
     fn normalize(&mut self) {
-        self.danmaku_opacity = self.danmaku_opacity.min(100);
+        let clamp = |value: u16, (min, max, _)| value.clamp(min, max);
+        self.danmaku_opacity = clamp(self.danmaku_opacity, Self::OPACITY_RANGE);
         self.danmaku_scale = self.danmaku_scale.clamp(MIN_FONT_SCALE, MAX_FONT_SCALE);
         self.danmaku_area = self.danmaku_area.clamp(10, 100);
-        self.danmaku_duration = self.danmaku_duration.clamp(3, 15);
-        self.super_chat_width = self.super_chat_width.clamp(160, 420);
-        self.super_chat_opacity = self.super_chat_opacity.min(100);
-        self.super_chat_scale = self.super_chat_scale.clamp(70, 160);
+        self.danmaku_duration = clamp(self.danmaku_duration, Self::DURATION_RANGE);
+        self.super_chat_width = clamp(self.super_chat_width, Self::SUPER_CHAT_WIDTH_RANGE);
+        self.super_chat_opacity = clamp(self.super_chat_opacity, Self::OPACITY_RANGE);
+        self.super_chat_scale = clamp(self.super_chat_scale, Self::SUPER_CHAT_SCALE_RANGE);
     }
 }
 

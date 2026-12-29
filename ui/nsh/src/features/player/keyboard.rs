@@ -108,7 +108,7 @@ impl Player {
         self.speed.set(rate);
         self.command("rate", json!(rate));
         if self.active_menu_untracked() != Some(Menu::Speed)
-            || self.popover_tool(Menu::Speed).is_none()
+            || self.shell.tv && self.popover_tool(Menu::Speed).is_none()
         {
             self.message(format!("播放速度 · {formatted}"));
         }

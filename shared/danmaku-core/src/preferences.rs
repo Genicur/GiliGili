@@ -361,6 +361,28 @@ define_numeric_settings! {
     Cloud => cloud_level, "智能云屏蔽", 0..=11, 1, cloud_level;
 }
 
+impl Numeric {
+    pub fn from_display(self, value: f64) -> u16 {
+        let setting = self.setting();
+        let steps = (setting.minimum..=setting.maximum).step_by(usize::from(setting.step));
+        if self == Self::ScrollDuration {
+            let base = f64::from(Prefs::default().scroll_duration);
+            let distance = |duration: u16| (base / f64::from(duration) - value).abs();
+            return steps
+                .min_by(|a, b| distance(*a).total_cmp(&distance(*b)))
+                .unwrap_or(setting.minimum);
+        }
+        let raw = match self {
+            Self::Outline => value * f64::from(Style::STANDARD.outline) / 100.,
+            Self::FixedDuration | Self::LineHeight => value * 10.,
+            _ => value,
+        };
+        let step = f64::from(setting.step);
+        let offset = ((raw - f64::from(setting.minimum)) / step).round() * step;
+        setting.minimum.saturating_add(offset as u16).min(setting.maximum)
+    }
+}
+
 fn percentage(value: u16) -> String {
     format!("{value}%")
 }
@@ -380,6 +402,18 @@ fn cloud_level(value: u16) -> String {
 #[cfg(test)]
 mod tests {
     use super::{FontScale, Prefs, Rule, RuleKind, Style, matching_rules};
+
+    #[test]
+    fn numeric_edits_follow_displayed_units_and_steps() {
+        use super::Numeric;
+        assert_eq!(Numeric::ScrollDuration.from_display(2.), 35);
+        assert_eq!(Numeric::ScrollDuration.from_display(0.), 200);
+        assert_eq!(Numeric::FixedDuration.from_display(3.6), 35);
+        assert_eq!(Numeric::Outline.from_display(133.), 20);
+        assert_eq!(Numeric::LineHeight.from_display(1.6), 16);
+        assert_eq!(Numeric::Opacity.from_display(82.), 80);
+        assert_eq!(Numeric::WindowSize.from_display(250.), 200);
+    }
 
     #[test]
     fn searching_rules_preserves_source_indices_and_treats_patterns_as_text() {

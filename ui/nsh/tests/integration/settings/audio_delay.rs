@@ -89,6 +89,16 @@ fn settings_audio_delay_persists_across_tv_tablet_and_phone() -> Result<(), Stri
         assert!(phone.shows("+100 ms"));
         phone.press("id:settings-audio-delay-decrease")?;
         phone.wait_for("id:settings-audio-delay >> text:+75 ms")?;
+        phone.press("id:settings-audio-delay-value")?;
+        phone.wait_for("id:settings-audio-delay-input")?;
+        phone.clear("id:settings-audio-delay-input")?;
+        phone.type_text("id:settings-audio-delay-input", "-117")?;
+        phone.submit("id:settings-audio-delay-input")?;
+        phone.wait_for("id:settings-audio-delay >> text:-125 ms")?;
+        assert_eq!(
+            Preferences::load().map_err(|_| "load")?.audio_delay_ms,
+            -125
+        );
         phone.press("id:settings-audio-delay-reset")?;
         phone.wait_for("id:settings-audio-delay >> text:0 ms（同步）")?;
         assert_eq!(Preferences::load().map_err(|_| "load")?.audio_delay_ms, 0);

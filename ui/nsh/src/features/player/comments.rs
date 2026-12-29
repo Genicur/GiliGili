@@ -12,6 +12,10 @@ impl Player {
     }
 
     pub(super) fn menu_back(self, menu: Menu) {
+        if menu == Menu::Speed && self.triggers.hold_source.get_untracked().is_some() {
+            self.switch_speed(false);
+            return;
+        }
         if menu == Menu::AudioDelay {
             self.flush_audio_delay();
         }

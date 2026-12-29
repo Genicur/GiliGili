@@ -29,8 +29,8 @@ use crate::{
 use super::{
     Card,
     controls::{
-        CONTROL_WIDTH, SliderReset, choice, disclosure_row, editable_presets, multi_select, segmented,
-        segmented_control, step_control, toggle_segment,
+        CONTROL_WIDTH, Adjustment, Unit, choice, disclosure_row, editable_presets, multi_select,
+        segmented, segmented_control, toggle_segment,
     },
     watching::{Detail, WatchRows},
 };
@@ -170,7 +170,6 @@ impl SettingsView {
             current,
             |view, style, window, cx| {
                 view.edit_settings(window, cx, |settings| settings.danmaku.set_style(style));
-                view.sync_danmaku_sizes(window, cx);
             },
             cx,
         );
@@ -182,6 +181,8 @@ impl SettingsView {
         let show_style = rows.matches(defaults, STYLE);
         let controls = show_style.then(|| editable_presets(presets, (!direct).then_some(custom)));
         let numbers = [
+            (Numeric::WindowSize, "reset-danmaku-font-size"),
+            (Numeric::FullscreenSize, "reset-danmaku-fullscreen-font-size"),
             (Numeric::Weight, "danmaku-font-weight"),
             (Numeric::Outline, "danmaku-outline"),
             (Numeric::LineHeight, "danmaku-line-height"),
@@ -191,34 +192,6 @@ impl SettingsView {
             expanded || !rows.query.is_empty() && kind.setting().label.contains(rows.query)
         };
         let mut fields = Vec::new();
-        for (kind, slider) in &self.danmaku_sizes {
-            let kind = *kind;
-            if !visible(kind) {
-                continue;
-            }
-            let setting = kind.setting();
-            let value = slider.read(cx).value().end().round() as u16;
-            let default = setting.value(&Prefs::default());
-            let control = self.slider_with_reset(
-                SliderReset {
-                    slider,
-                    label: setting.label,
-                    readout: (setting.format)(value),
-                    tooltip: None,
-                    reset_id: if kind == Numeric::WindowSize {
-                        "reset-danmaku-font-size"
-                    } else {
-                        "reset-danmaku-fullscreen-font-size"
-                    },
-                    reset_label: "恢复默认字号",
-                    is_default: value == default,
-                },
-                palette,
-                move |view, window, cx| view.set_danmaku_size(kind, default, window, cx),
-                cx,
-            );
-            fields.push((setting.label, control.into_any_element()));
-        }
         for (kind, id) in numbers {
             if visible(kind) {
                 let (_, label, _, control) = number(defaults, kind, id);
@@ -232,7 +205,7 @@ impl SettingsView {
         let motion = crate::SettingsDetail::DanmakuMotion;
         if rows.matches(defaults, motion.title())
             || self
-                .motion_rows(palette, cx)
+                .motion_rows(cx)
                 .iter()
                 .any(|(_, label, _, _)| rows.matches(defaults, label))
         {
@@ -320,28 +293,36 @@ impl SettingsView {
     ) -> crate::watching::Row {
         let setting = kind.setting();
         let value = setting.value(&self.settings.danmaku);
+        let speed = kind == Numeric::ScrollDuration;
+        let label = if speed { SCROLL_SPEED } else { setting.label };
+        let control = Adjustment {
+            id,
+            label,
+            value,
+            default: setting.value(&Prefs::default()),
+            range: (setting.minimum, setting.maximum, setting.step),
+            unit: Unit::Danmaku(kind),
+        }
+        .control(
+            move |view, next, window, cx| {
+                if setting.value(&view.settings.danmaku) != next {
+                    view.edit_settings(window, cx, |settings| setting.set(&mut settings.danmaku, next));
+                }
+            },
+            cx,
+        );
         (
             card,
-            setting.label,
-            "",
-            step_control(
-                id,
-                setting.label,
-                value,
-                (setting.minimum, setting.maximum, setting.step),
-                (setting.format)(value),
-                move |view, next, window, cx| {
-                    view.edit_settings(window, cx, |settings| {
-                        setting.set(&mut settings.danmaku, next);
-                    });
-                },
-                cx,
-            )
-            .when(kind == Numeric::Opacity, |stepper| stepper.w(CONTROL_WIDTH))
-            .into_any_element(),
+            label,
+            if speed {
+                "默认 1× 为 7 秒滚过屏幕"
+            } else {
+                ""
+            },
+            control.into_any_element(),
         )
     }
-    pub(super) fn motion_rows(&self, palette: Palette, cx: &Context<Self>) -> Vec<crate::watching::Row> {
+    pub(super) fn motion_rows(&self, cx: &Context<Self>) -> Vec<crate::watching::Row> {
         let prefs = &self.settings.danmaku;
         let defaults = Card::DanmakuDefaults;
         let toggle =
@@ -370,37 +351,13 @@ impl SettingsView {
             ),
         ];
         let mut rows = vec![
-            (
-                defaults,
-                SCROLL_SPEED,
-                "默认 1× 为 7 秒滚过屏幕",
-                self.danmaku_scroll_speed_control(palette, cx).into_any_element(),
-            ),
+            self.danmaku_number(defaults, Numeric::ScrollDuration, "reset-danmaku-scroll-speed", cx),
             self.danmaku_number(defaults, Numeric::FixedDuration, "danmaku-fixed-duration", cx),
         ];
         rows.extend(toggles);
         rows
     }
 
-    fn danmaku_scroll_speed_control(&self, palette: Palette, cx: &Context<Self>) -> gpui_kit::Div {
-        let position = self.danmaku_scroll_speed.read(cx).value().end().round() as u16;
-        let duration = Prefs::scroll_speed_slider_position(position);
-        let default = Prefs::default().scroll_duration;
-        self.slider_with_reset(
-            SliderReset {
-                slider: &self.danmaku_scroll_speed,
-                label: SCROLL_SPEED,
-                readout: Prefs::format_scroll_speed(duration),
-                tooltip: Some(Prefs::scroll_speed_tooltip(duration)),
-                reset_id: "reset-danmaku-scroll-speed",
-                reset_label: "恢复默认速度",
-                is_default: duration == default,
-            },
-            palette,
-            move |view, window, cx| view.set_danmaku_scroll_duration(default, window, cx),
-            cx,
-        )
-    }
     fn danmaku_area(&self, setting: NumericSetting, cx: &Context<Self>) -> gpui_kit::Div {
         let value = setting.value(&self.settings.danmaku);
         let selected = AREA_PRESETS.iter().position(|&area| area == value);

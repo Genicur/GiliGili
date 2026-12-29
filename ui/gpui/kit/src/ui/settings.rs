@@ -191,7 +191,7 @@ pub fn grouped_controls(fields: impl IntoIterator<Item = (&'static str, AnyEleme
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(div().min_w(super::rem(52.)).text_size(LABEL_SIZE).child(label))
+                .child(div().w(super::rem(82.)).flex_none().text_size(LABEL_SIZE).child(label))
                 .child(control)
         }))
 }

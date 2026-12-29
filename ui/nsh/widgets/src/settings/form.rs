@@ -12,8 +12,8 @@ pub fn stepper(
     ctx: Memo<impl ControlContext>,
     id: &'static str,
     title: &'static str,
-    value: impl Fn() -> String + 'static,
-    reset: Option<&'static str>,
+    readout: View,
+    reset: Option<View>,
     enabled: impl Fn(isize) -> bool + Copy + 'static,
     change: impl Fn(isize) + Copy + 'static,
 ) -> View {
@@ -37,19 +37,6 @@ pub fn stepper(
         .flex_row()
         .items_center()
         .gap(px(tokens::space::XS))
-        .children(reset.map(|label| {
-            controls::render_icon_button(
-                ctx,
-                crate::icons::UNDO,
-                label,
-                Some(34.),
-                || false,
-                || false,
-                move || enabled(0),
-                move || change(0),
-            )
-            .test_id(&format!("{id}-reset"))
-        }))
         .child(
             view()
                 .flex_row()
@@ -63,22 +50,15 @@ pub fn stepper(
                     view()
                         .self_stretch()
                         .justify_center()
-                        .min_w(move || px(76. * font_scale()))
                         .border_l(tokens::hairline_width)
                         .border_r(tokens::hairline_width)
                         .border_color(tokens::hairline)
                         .items_center()
-                        .child(
-                            text(value)
-                                .tabular_nums()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_size(move || px(ctx.get().controls().typography.label))
-                                .text_color(tokens::INK)
-                                .number_of_lines(1),
-                        ),
+                        .child(readout),
                 )
                 .child(step("+", "增加", 1)),
         )
+        .children(reset)
 }
 
 pub fn segments_width(labels: &[String], swatch: bool) -> f32 {
@@ -332,14 +312,14 @@ pub fn field(
         .on_change(move |s: &str| draft.set(s.to_owned()))
 }
 
-const TRACK_HEIGHT: f32 = 5.;
-pub const THUMB_SIZE: f32 = 14.;
+const TRACK_HEIGHT: f32 = 4.;
+pub const THUMB_SIZE: f32 = 15.;
 
 pub fn slider_track<S: Styled>(style: S) -> S {
     style
         .h(px(TRACK_HEIGHT))
         .rounded_full()
-        .bg(|| tokens::ACCENT.rgba().opacity(0.20))
+        .bg(|| tokens::INK.rgba().opacity(0.2))
 }
 
 pub fn slider_thumb<S: Styled>(style: S) -> S {
@@ -347,8 +327,6 @@ pub fn slider_thumb<S: Styled>(style: S) -> S {
         .size(px(THUMB_SIZE))
         .rounded_full()
         .bg(tokens::ACCENT)
-        .border(tokens::hairline_width)
-        .border_color(tokens::hairline_strong)
         .transition_transform()
         .duration(tokens::motion::FEEDBACK_MS)
         .ease_out()
@@ -358,7 +336,7 @@ pub(super) fn slider_index(fraction: f32, count: usize) -> usize {
     (fraction.clamp(0., 1.) * count.saturating_sub(1) as f32).round() as usize
 }
 
-pub(super) fn slider_readout_min_width(compact: bool) -> f32 {
+pub fn slider_readout_min_width(compact: bool) -> f32 {
     if compact { 58. } else { 64. }
 }
 
@@ -372,7 +350,7 @@ pub enum SliderStyle {
 impl SliderStyle {
     pub fn width(self) -> f32 {
         match self {
-            Self::Compact => 184.,
+            Self::Compact => 226.,
             Self::Standard | Self::Levels => 322.,
         }
     }
@@ -495,13 +473,14 @@ pub fn slider(
     saved: impl Fn() -> String + Copy + 'static,
     enabled: impl Fn() -> bool + Copy + 'static,
     commit: impl Fn(usize) + Copy + 'static,
+    trailing: impl FnOnce(Memo<String>) -> View,
 ) -> View {
     let count = labels.len();
     let width = stored(0.);
-    let compact = style == SliderStyle::Compact;
-    let (height, inset) = match style {
-        SliderStyle::Levels => (tokens::MIN_TOUCH_TARGET, LEVEL_INSET),
-        _ => (34., THUMB_SIZE * 0.5),
+    let (inset, gap) = match style {
+        SliderStyle::Levels => (LEVEL_INSET, 12.),
+        SliderStyle::Compact => (THUMB_SIZE * 0.5, 3.),
+        SliderStyle::Standard => (THUMB_SIZE * 0.5, 7.),
     };
     let available = move || count > 1 && enabled();
     let index = computed(move || {
@@ -544,7 +523,7 @@ pub fn slider(
     view()
         .flex_row()
         .items_center()
-        .gap(px(if compact && !stacked { 8. } else { 12. }))
+        .gap(px(gap))
         .when(stacked, |v| v.w_full())
         .when(!stacked, |v| v.w(px(style.width())))
         .max_w_full()
@@ -552,10 +531,9 @@ pub fn slider(
         .child(
             view()
                 .flex_1()
-                .h(px(height))
+                .h(px(tokens::MIN_TOUCH_TARGET))
                 .px(px(inset))
                 .group()
-                .hit_slop(controls::touch_insets_for_height(height, Some(0.)))
                 .justify_center()
                 .accessible(true)
                 .role(AccessibilityRole::Adjustable)
@@ -641,31 +619,5 @@ pub fn slider(
                         ),
                 }),
         )
-        .child(
-            view()
-                .test_id("settings-slider-readout")
-                .flex_none()
-                .min_w(px(if style == SliderStyle::Levels {
-                    44.
-                } else {
-                    slider_readout_min_width(compact)
-                }))
-                .accessibility_elements_hidden(true)
-                .items_end()
-                .child(
-                    text(move || readout.get())
-                        .tabular_nums()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_size(px(13.))
-                        .text_color(move || {
-                            if draft.get().is_some() {
-                                tokens::ACCENT
-                            } else {
-                                tokens::INK
-                            }
-                            .rgba()
-                        })
-                        .number_of_lines(1),
-                ),
-        )
+        .child(trailing(readout))
 }

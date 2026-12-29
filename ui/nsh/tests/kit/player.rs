@@ -2,7 +2,7 @@ use nsh_core::{platform::Os, prelude::*};
 use nsh_engine::EngineConfig;
 use nsh_testing::{DragOptions, Headless, windowed_root};
 use ui_nsh::{
-    kit::sheet::{Popover, percent_slider},
+    kit::sheet::{Popover, volume_slider},
     policy::{DeviceKind, reactive_context},
 };
 
@@ -37,14 +37,13 @@ fn VideoMenu() -> impl IntoElement {
             }
             .view(
                 ctx,
-                percent_slider(
+                volume_slider(
                     ctx,
-                    "音量",
+                    "level",
                     move || level.get(),
                     || false,
                     move |v| level.set(v),
-                )
-                .test_id("level"),
+                ),
                 |_| {},
                 dismiss,
             )
@@ -79,12 +78,21 @@ fn overlay_tracks_the_trigger_across_resize_and_keeps_drag_in_the_slider() -> Re
         );
     }
     ui.drag(
-        "label:音量",
+        "label:播放器音量",
         point(px(-54.), px(0.)),
         DragOptions::default(),
     )?;
     assert!(!ui.shows("音量 50"));
     assert!(ui.screen().id("id:options").is_ok());
+    ui.press("id:level-value")?;
+    ui.wait_for("id:level-input")?;
+    ui.clear("id:level-input")?;
+    ui.type_text("id:level-input", "42.8")?;
+    ui.submit("id:level-input")?;
+    ui.wait_for("text:音量 43")?;
+    ui.press("id:level-reset")?;
+    ui.wait_for("text:音量 100")?;
+    assert!(ui.screen().id("id:level-reset").is_err());
     ui.press("label:关闭")?;
     assert!(ui.screen().id("id:options").is_err());
     Ok(())

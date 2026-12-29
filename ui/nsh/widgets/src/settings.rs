@@ -8,6 +8,8 @@ use nsh_core::prelude::*;
 
 mod form;
 pub use form::*;
+mod numeric;
+pub use numeric::*;
 mod preview;
 pub use preview::*;
 #[cfg(test)]

@@ -1219,6 +1219,7 @@ fn SliderSample() -> impl IntoElement {
             || "标准".into(),
             || true,
             |_| {},
+            |readout| view().child(text(move || readout.get())),
         ))
         .child(view().label("预览").on_press(move || draft.set(Some(2))))
         .child(view().label("取消预览").on_press(move || draft.set(None)))

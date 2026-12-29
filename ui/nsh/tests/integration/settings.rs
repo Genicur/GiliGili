@@ -20,6 +20,7 @@ mod messages;
 mod multi_select;
 mod nested_modals;
 mod network;
+mod numeric;
 mod overlay_preferences;
 mod overlays;
 mod personal;

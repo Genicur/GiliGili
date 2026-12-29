@@ -1,7 +1,7 @@
 mod popover;
 use nsh_core::prelude::*;
-pub(crate) use popover::step_slider;
-pub use popover::{Popover, percent_slider};
+pub use popover::{Popover, volume_slider};
+pub(crate) use popover::{audio_delay_controls, audio_delay_key, slider_track, step_slider};
 use ui_nsh_widgets::sheet::{HANDLE_HEIGHT, SheetLayout, modal_backdrop, sheet};
 pub use ui_nsh_widgets::sheet::{SheetConfig, SheetPresentation, option_row, sheet_key, sheet_row};
 pub(crate) use ui_nsh_widgets::sheet::{back_row, styled_row};

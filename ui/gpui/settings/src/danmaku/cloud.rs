@@ -151,19 +151,21 @@ impl RenderOnce for CloudScale {
                     })),
             )
             .child(
-                div()
-                    .w(rem(36.))
-                    .flex_none()
-                    .text_right()
-                    .text_size(rem(12.5))
-                    .whitespace_nowrap()
-                    .text_color(rgb(palette.panel_muted()))
-                    .when(level > 0, |label| {
-                        label
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(palette.panel_ink()))
-                    })
-                    .child(readout),
+                ui::numeric::readout(
+                    "cloud-level",
+                    setting.label,
+                    readout,
+                    palette,
+                    move |value, window, cx| {
+                        ui::numeric::adjust_slider(
+                            &slider,
+                            f32::from(Numeric::Cloud.from_display(value)),
+                            window,
+                            cx,
+                        );
+                    },
+                )
+                .w(rem(40.)),
             )
     }
 }

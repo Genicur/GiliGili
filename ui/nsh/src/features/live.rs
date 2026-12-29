@@ -1753,9 +1753,9 @@ impl Room {
         });
     }
 
-    fn step_audio_delay(self, delta: i32) {
-        let current = self.shell.preferences.with_untracked(|p| p.audio_delay_ms);
-        self.set_audio_delay(current.saturating_add(delta));
+    fn reset_audio_delay(self) {
+        self.set_audio_delay(0);
+        self.notify("音画同步已重置".into());
     }
 
     fn flush_audio_delay(self) {
@@ -2259,22 +2259,15 @@ impl Room {
             }
             LiveOverlay::Menu { kind, .. } => {
                 if kind == LiveMenuKind::AudioDelay {
-                    use media_core::playback::{AUDIO_DELAY_COARSE_STEP_MS, AUDIO_DELAY_STEP_MS};
-                    let at = self.menu_focus.get_untracked();
-                    match key {
-                        "up" | "shiftTab" => self.menu_focus.set(0),
-                        "down" | "tab" => self.menu_focus.set(1),
-                        "left" if at == 0 => self.step_audio_delay(-AUDIO_DELAY_STEP_MS),
-                        "right" if at == 0 => self.step_audio_delay(AUDIO_DELAY_STEP_MS),
-                        "pageUp" => self.step_audio_delay(-AUDIO_DELAY_COARSE_STEP_MS),
-                        "pageDown" => self.step_audio_delay(AUDIO_DELAY_COARSE_STEP_MS),
-                        "ok" if at == 1 => {
-                            self.set_audio_delay(0);
-                            self.notify("音画同步已重置".into());
-                        }
-                        "ok" | "menu" | "back" => self.back(),
-                        _ => {}
-                    }
+                    crate::kit::sheet::audio_delay_key(
+                        key,
+                        self.shell.tv,
+                        self.menu_focus,
+                        self.shell.preferences.with_untracked(|p| p.audio_delay_ms),
+                        |ms| self.set_audio_delay(ms),
+                        || self.reset_audio_delay(),
+                        || self.back(),
+                    );
                     return;
                 }
                 if (self.use_popover() || !self.shell.tv) && kind == LiveMenuKind::Volume {
@@ -2534,106 +2527,21 @@ impl Room {
         let popup = self.use_popover();
         let has_parent = parent.is_some();
         if kind == LiveMenuKind::AudioDelay {
-            use media_core::playback::{
-                AUDIO_DELAY_COARSE_STEP_MS, AUDIO_DELAY_MAX_MS, AUDIO_DELAY_MIN_MS,
-                AUDIO_DELAY_STEP_MS, format_audio_delay_ms, normalize_audio_delay_ms,
-            };
-            let steps = ((AUDIO_DELAY_MAX_MS - AUDIO_DELAY_MIN_MS) / AUDIO_DELAY_STEP_MS) as u16;
-            let current = move || self.shell.preferences.with(|p| p.audio_delay_ms);
-            let step_buttons = (!self.shell.tv).then(|| {
-                let btn = |id: &'static str, label: &'static str, delta: i32| {
-                    kit::controls::button(
-                        ctx,
-                        None,
-                        label,
-                        kit::controls::ButtonVariant::Ghost,
-                        || false,
-                        || false,
-                        move || {
-                            let cur = current();
-                            normalize_audio_delay_ms(cur.saturating_add(delta)) != cur
-                        },
-                        move || {
-                            self.shell.note_touch_input();
-                            self.step_audio_delay(delta);
-                        },
-                    )
-                    .test_id(id)
-                    .h(px(32.))
-                };
-                view()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(4.))
-                    .px(px(12.))
-                    .pb(px(6.))
-                    .child(btn(
-                        "live-audio-delay-minus-100",
-                        "-100",
-                        -AUDIO_DELAY_COARSE_STEP_MS,
-                    ))
-                    .child(btn(
-                        "live-audio-delay-minus-25",
-                        "-25",
-                        -AUDIO_DELAY_STEP_MS,
-                    ))
-                    .child(btn("live-audio-delay-plus-25", "+25", AUDIO_DELAY_STEP_MS))
-                    .child(btn(
-                        "live-audio-delay-plus-100",
-                        "+100",
-                        AUDIO_DELAY_COARSE_STEP_MS,
-                    ))
-            });
-            let body = view()
-                .px(px(4.))
-                .child(
-                    crate::kit::sheet::step_slider(
-                        ctx,
-                        "音画同步",
-                        steps,
-                        move || {
-                            ((current() - AUDIO_DELAY_MIN_MS) / AUDIO_DELAY_STEP_MS)
-                                .clamp(0, i32::from(steps)) as u16
-                        },
-                        move || format_audio_delay_ms(current()),
-                        move || self.menu_focus.get() == 0,
-                        move |step| {
-                            self.shell.note_touch_input();
-                            self.set_audio_delay(
-                                AUDIO_DELAY_MIN_MS + i32::from(step) * AUDIO_DELAY_STEP_MS,
-                            );
-                        },
-                    )
-                    .test_id("live-audio-delay"),
-                )
-                .children(step_buttons)
-                .child(
-                    view().px(px(12.)).pb(px(6.)).child(
-                        text("声音偏慢调负值 (−)，声音偏快调正值 (+)")
-                            .text_size(move || px(TypeScale::for_distance(ctx.get().distance).meta))
-                            .text_color(tokens::MUTED),
-                    ),
-                )
-                .child(
-                    sheet_row(
-                        ctx,
-                        None,
-                        "恢复同步",
-                        Some(SharedString::from("0 ms")),
-                        move || self.menu_focus.get() == 1,
-                        || false,
-                        false,
-                        true,
-                        move || {
-                            self.shell.note_touch_input();
-                            self.set_audio_delay(0);
-                            self.notify("音画同步已重置".into());
-                        },
-                    )
-                    .test_id("live-audio-delay-reset"),
-                );
-            let rows = if self.shell.tv { 4 } else { 5 };
+            let body = crate::kit::sheet::audio_delay_controls(
+                ctx,
+                "live-audio-delay",
+                move || self.shell.preferences.with(|p| p.audio_delay_ms),
+                self.menu_focus,
+                move |ms| {
+                    self.shell.note_touch_input();
+                    self.set_audio_delay(ms);
+                },
+                move || {
+                    self.shell.note_touch_input();
+                    self.reset_audio_delay();
+                },
+            );
+            let rows = if self.shell.tv { 4 } else { 3 };
             return if popup {
                 self.menu_popover(title, self.more_button, rows, kind, has_parent, body)
             } else {
@@ -2645,17 +2553,16 @@ impl Room {
             };
         }
         if (popup || !self.shell.tv) && kind == LiveMenuKind::Volume {
-            let slider = crate::kit::sheet::percent_slider(
+            let slider = crate::kit::sheet::volume_slider(
                 ctx,
-                "播放器音量",
+                "live-volume",
                 move || self.levels.volume.get().level,
                 || true,
                 move |v| {
                     self.shell.note_touch_input();
                     self.levels.set_level(v, self.video);
                 },
-            )
-            .test_id("live-volume");
+            );
             if self.shell.tv {
                 return self.menu_popover(title, self.volume_button, 2, kind, has_parent, slider);
             }
@@ -4823,11 +4730,29 @@ mod tests {
         tablet.wait_for("id:live-more-audio-delay")?;
         tablet.press("id:live-more-audio-delay")?;
         tablet.wait_for("id:live-audio-delay")?;
-        tablet.press("id:live-audio-delay-minus-25")?;
-        assert_eq!(live_audio_delay(&tablet)?, -25);
-        tablet.press("id:live-audio-delay-minus-100")?;
+        assert!(tablet.screen().id("id:live-audio-delay-reset").is_err());
+        tablet.press("id:live-audio-delay-value")?;
+        tablet.wait_for("id:live-audio-delay-input")?;
+        tablet.clear("id:live-audio-delay-input")?;
+        tablet.type_text("id:live-audio-delay-input", "-117")?;
+        tablet.submit("id:live-audio-delay-input")?;
         assert_eq!(live_audio_delay(&tablet)?, -125);
-        tablet.press("id:live-audio-delay-plus-100")?;
+        tablet.send_host_event("giligili.key", json!("pageUp"))?;
+        assert_eq!(live_audio_delay(&tablet)?, -225);
+        tablet.send_host_event("giligili.key", json!("pageDown"))?;
+        assert_eq!(live_audio_delay(&tablet)?, -125);
+        tablet.send_host_event("giligili.key", json!("pageDown"))?;
+        assert_eq!(live_audio_delay(&tablet)?, -25);
+        tablet.send_host_event("giligili.key", json!("right"))?;
+        assert_eq!(live_audio_delay(&tablet)?, 0);
+        assert!(tablet.screen().id("id:live-audio-delay-reset").is_err());
+        tablet.send_host_event("giligili.key", json!("down"))?;
+        tablet.send_host_event("giligili.key", json!("left"))?;
+        assert_eq!(live_audio_delay(&tablet)?, -25);
+        tablet.send_host_event("giligili.key", json!("down"))?;
+        tablet.send_host_event("giligili.key", json!("ok"))?;
+        assert_eq!(live_audio_delay(&tablet)?, 0);
+        tablet.send_host_event("giligili.key", json!("left"))?;
         assert_eq!(live_audio_delay(&tablet)?, -25);
         tablet.press("id:live-audio-delay-reset")?;
         assert_eq!(live_audio_delay(&tablet)?, 0);

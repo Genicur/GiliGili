@@ -22,6 +22,7 @@ mod recovery;
 mod sequence;
 pub(super) use sequence::Playlist;
 mod session;
+mod speed;
 mod story;
 mod time;
 mod timeline;
@@ -1644,7 +1645,10 @@ impl Player {
         })
     }
 
-    pub(super) fn menu_layer(self) -> impl IntoElement {
+    pub(super) fn menu_layer(
+        self,
+        layout: Memo<crate::layouts::detail::Layout>,
+    ) -> impl IntoElement {
         let ctx = self.shell.ui_ctx;
         dynamic(move || {
             if self.shell.in_pip.get() {
@@ -1694,6 +1698,9 @@ impl Player {
                     move |index| self.choose_more_quick(index),
                     move |index| self.choose_more_tool(index),
                 )),
+                PlayerSurface::Menu {
+                    kind: Menu::Speed, ..
+                } if !self.shell.tv => Some(untracked(|| self.speed_panel(layout))),
                 PlayerSurface::Menu { kind: menu, .. } => {
                     if menu == Menu::Time
                         && let Some(layer) = self.time_overlay()

@@ -66,26 +66,37 @@ impl Player {
 
     fn adjust(self, c: Control, name: &'static str) -> View {
         let (lo, hi) = c.slider_range();
+        let step = c.slider_step();
         let speed = c == Control::Duration;
-        let current = move || self.danmaku.with(|p| c.slider_value(p).clamp(lo, hi));
+        let id = match c {
+            Opacity => "player-danmaku-opacity",
+            Control::Duration => "player-danmaku-speed",
+            _ => "player-danmaku-size",
+        };
+        let index = move |v: u16| {
+            let raw = v.clamp(lo, hi);
+            let offset = if speed { hi - raw } else { raw - lo };
+            (offset + step / 2) / step
+        };
+        let current = move || self.danmaku.with(|p| c.slider_value(p));
+        let default = move || self.shell.preferences.with(|p| c.slider_value(&p.danmaku));
+        let apply = move |v| {
+            self.shell.note_touch_input();
+            self.edit_comment(|p| c.set_slider(p, v))
+        };
         named(name).child(
             step_slider(
                 self.shell.ui_ctx,
+                id,
                 name,
-                hi - lo,
-                move || {
-                    if speed {
-                        hi - current()
-                    } else {
-                        current() - lo
-                    }
-                },
-                move || self.danmaku.with(|p| c.value(p)),
-                || false,
-                move |v| {
-                    self.shell.note_touch_input();
-                    self.edit_comment(|p| c.set_slider(p, if speed { hi - v } else { lo + v }))
-                },
+                (hi - lo) / step,
+                move || index(current()),
+                move || c.slider_label(current()),
+                |_| false,
+                move |v| index(c.slider_from_display(v)),
+                move |i| apply(if speed { hi - i * step } else { lo + i * step }),
+                move || current() != default(),
+                move || apply(default()),
             )
             .flex_1()
             .px(px(0.))
@@ -365,12 +376,10 @@ impl Player {
                                 })),
                         )
                         .child(
-                            step_slider(
+                            kit::sheet::volume_slider(
                                 self.shell.ui_ctx,
-                                "播放器音量",
-                                100,
+                                "player-volume",
                                 level,
-                                move || format!("{}%", level()),
                                 || false,
                                 move |v| {
                                     self.shell.note_touch_input();
@@ -379,8 +388,7 @@ impl Player {
                             )
                             .flex_1()
                             .px(px(0.))
-                            .h(px(36.))
-                            .test_id("player-volume"),
+                            .h(px(36.)),
                         ),
                 )
                 .children(self.light_available().then(|| {
@@ -396,14 +404,21 @@ impl Player {
                             .child(
                                 step_slider(
                                     self.shell.ui_ctx,
+                                    "player-brightness",
                                     "亮度",
-                                    100,
-                                    light,
+                                    95,
+                                    move || light().saturating_sub(5),
                                     move || format!("{}%", light()),
-                                    || false,
+                                    |_| false,
+                                    |v| ui_model::settings::snap_numeric(v, (5, 100, 1)) - 5,
                                     move |v| {
                                         self.shell.note_touch_input();
-                                        self.levels.light.set(Some(v.max(5) as u8));
+                                        self.levels.light.set(Some((v + 5) as u8));
+                                    },
+                                    move || self.levels.light.get().is_some(),
+                                    move || {
+                                        self.shell.note_touch_input();
+                                        self.levels.light.set(None);
                                     },
                                 )
                                 .flex_1()

@@ -232,14 +232,14 @@ impl SettingsView {
 
     fn screenshot_quality_control(&self, palette: Palette, cx: &Context<Self>) -> Div {
         let quality = self.screenshot_settings.quality.read(cx).value().end().round() as u8;
-        self.slider_with_reset(
+        Self::slider_with_reset(
             SliderReset {
                 slider: &self.screenshot_settings.quality,
                 label: "截图图片质量",
                 readout: format!("{quality}%"),
                 tooltip: None,
                 reset_id: "reset-screenshot-quality",
-                reset_label: "恢复默认质量",
+                reset_label: "恢复默认质量".into(),
                 is_default: quality == ScreenshotPrefs::DEFAULT_QUALITY,
             },
             palette,

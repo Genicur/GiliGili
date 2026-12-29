@@ -131,6 +131,21 @@ impl Control {
             .map_or(0, |(kind, _)| kind.setting().value(config.prefs()))
     }
 
+    pub fn slider_step(self) -> u16 {
+        self.numeric().map_or(1, |(kind, _)| kind.setting().step)
+    }
+
+    pub fn slider_from_display(self, value: f64) -> u16 {
+        let (min, max) = self.slider_range();
+        self.numeric()
+            .map_or(0, |(kind, _)| kind.from_display(value).clamp(min, max))
+    }
+
+    pub fn slider_label(self, raw: u16) -> String {
+        self.numeric()
+            .map_or_else(String::new, |(kind, _)| self.format(kind, raw))
+    }
+
     pub fn set_slider(self, config: &mut Comments, value: u16) {
         if let Some((kind, _)) = self.numeric() {
             let (min, max) = self.slider_range();

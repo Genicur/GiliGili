@@ -54,6 +54,7 @@ pub use list_images::ListImages;
 pub mod keycaps;
 pub mod link_preview;
 pub mod motion;
+pub mod numeric;
 pub mod page;
 pub mod picture_input;
 pub mod player;

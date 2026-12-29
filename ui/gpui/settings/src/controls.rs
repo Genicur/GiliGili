@@ -1,18 +1,17 @@
-use std::path::PathBuf;
+use std::{path::PathBuf, rc::Rc};
 
 use gpui_kit::{
     App, Context, Div, Entity, Focusable, FontWeight, IntoElement, PathPromptOptions, SharedString,
-    Stateful, Subscription, Window,
+    RenderOnce, Stateful, Subscription, Window,
     assets::IconName,
     base::{
         input::{InputEvent, InputState},
-        slider::SliderState,
+        slider::{SliderEvent, SliderState},
     },
     component::{
         ActiveTheme, Disableable, Selectable, Sizable,
         button::{Button, ButtonCustomVariant, ButtonVariants},
         input::Input,
-        slider::Slider,
         switch::Switch,
         tooltip::{ManagedTooltipExt as _, Tooltip},
     },
@@ -23,9 +22,12 @@ use gpui_kit::{
 
 use crate::{
     SettingsView,
-    preferences::Settings,
+    preferences::{
+        Settings,
+        danmaku::{Numeric, Prefs},
+    },
     ui::{
-        self, Palette,
+        self, Palette, numeric,
         settings::{
             CONTROL_HEIGHT, CONTROL_RADIUS, SettingRow, RowLayout, action_flow, hint, inset_input,
             settings_switch,
@@ -44,61 +46,185 @@ pub(super) struct SliderReset<'a> {
     pub(super) readout: String,
     pub(super) tooltip: Option<String>,
     pub(super) reset_id: &'static str,
-    pub(super) reset_label: &'static str,
+    pub(super) reset_label: SharedString,
     pub(super) is_default: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Unit {
+    Suffix(&'static str),
+    Danmaku(Numeric),
+}
+
+impl Unit {
+    fn position(self, value: u16) -> u16 {
+        if matches!(self, Self::Danmaku(Numeric::ScrollDuration)) {
+            Prefs::scroll_speed_slider_position(value)
+        } else {
+            value
+        }
+    }
+
+    fn display(self, value: u16) -> String {
+        match self {
+            Self::Suffix(unit) => format!("{value}{unit}"),
+            Self::Danmaku(Numeric::ScrollDuration) => Prefs::format_scroll_speed(value),
+            Self::Danmaku(kind) => (kind.setting().format)(value),
+        }
+    }
+
+    fn typed(self, value: f64) -> f32 {
+        match self {
+            Self::Suffix(_) => value as f32,
+            Self::Danmaku(kind) => f32::from(self.position(kind.from_display(value))),
+        }
+    }
+}
+
+pub(super) struct Adjustment {
+    pub(super) id: &'static str,
+    pub(super) label: &'static str,
+    pub(super) value: u16,
+    pub(super) default: u16,
+    pub(super) range: (u16, u16, u16),
+    pub(super) unit: Unit,
+}
+
+impl Adjustment {
+    pub(super) fn control(
+        self,
+        change: impl Fn(&mut SettingsView, u16, &mut Window, &mut Context<SettingsView>) + 'static,
+        cx: &Context<SettingsView>,
+    ) -> Div {
+        div().w(CONTROL_WIDTH).max_w_full().child(PreferenceSlider {
+            spec: self,
+            commit: Rc::new(
+                cx.listener(move |view, &value: &u16, window, cx| change(view, value, window, cx)),
+            ),
+        })
+    }
+}
+
+type Commit = dyn Fn(&u16, &mut Window, &mut App);
+
+#[derive(IntoElement)]
+struct PreferenceSlider {
+    spec: Adjustment,
+    commit: Rc<Commit>,
+}
+
+struct Drag {
+    slider: Entity<SliderState>,
+    adjusting: bool,
+}
+
+impl RenderOnce for PreferenceSlider {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Adjustment {
+            id,
+            label,
+            range: (min, max, step),
+            value,
+            default,
+            unit,
+        } = self.spec;
+        let current = f32::from(unit.position(value));
+        let drag = window.use_keyed_state(
+            (gpui_kit::ElementId::from(id), "preference-slider"),
+            cx,
+            |window, cx: &mut Context<Drag>| {
+                let commit = self.commit.clone();
+                let slider = cx.new(|_| {
+                    SliderState::new()
+                        .min(f32::from(min))
+                        .max(f32::from(max))
+                        .step(f32::from(step))
+                        .default_value(current)
+                });
+                cx.subscribe_in(&slider, window, move |drag, _, event, window, cx| {
+                    drag.adjusting = matches!(event, SliderEvent::Change(_));
+                    if let SliderEvent::Release(value) = event {
+                        commit(&unit.position(value.end().round() as u16), window, cx);
+                    }
+                    cx.notify();
+                })
+                .detach();
+                Drag { slider, adjusting: false }
+            },
+        );
+        let drag = drag.read(cx);
+        let slider = drag.slider.clone();
+        if !drag.adjusting && slider.read(cx).value().end() != current {
+            slider.update(cx, |state, cx| state.set_value(current, window, cx));
+        }
+        let shown = unit.position(slider.read(cx).value().end().round() as u16);
+        let speed = matches!(unit, Unit::Danmaku(Numeric::ScrollDuration));
+        slider_row(
+            SliderReset {
+                slider: &slider,
+                label,
+                readout: unit.display(shown),
+                tooltip: speed.then(|| Prefs::scroll_speed_tooltip(shown)),
+                reset_id: id,
+                reset_label: format!("恢复默认{label}").into(),
+                is_default: shown == default,
+            },
+            unit,
+            Palette::current(window, cx),
+            move |window, cx| (self.commit)(&default, window, cx),
+        )
+    }
+}
+
+fn slider_row(
+    config: SliderReset<'_>,
+    unit: Unit,
+    palette: Palette,
+    reset: impl Fn(&mut Window, &mut App) + 'static,
+) -> Div {
+    let slider = div()
+        .id((config.reset_id, 0usize))
+        .flex_1()
+        .min_w_0()
+        .px(ui::rem(6.))
+        .when_some(config.tooltip, |el, tip| {
+            el.managed_tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        })
+        .child(numeric::slider(config.slider, config.label, palette));
+    let editor = config.slider.clone();
+    let readout = numeric::readout(
+        (config.reset_id, 1usize),
+        config.label,
+        config.readout,
+        palette,
+        move |value, window, cx| numeric::adjust_slider(&editor, unit.typed(value), window, cx),
+    );
+    div()
+        .flex()
+        .items_center()
+        .gap(ui::rem(7.))
+        .w_full()
+        .max_w_full()
+        .child(slider)
+        .child(readout)
+        .child(
+            numeric::reset(config.reset_id, config.reset_label, config.is_default)
+                .on_click(move |_, window, cx| reset(window, cx)),
+        )
 }
 
 impl SettingsView {
     pub(super) fn slider_with_reset(
-        &self,
         config: SliderReset<'_>,
         palette: Palette,
         reset: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
         cx: &Context<Self>,
     ) -> Div {
-        let slider = div()
-            .id((config.reset_id, 0usize))
-            .flex_1()
-            .min_w_0()
-            .pr_1()
-            .when_some(config.tooltip.clone(), |el, tip| {
-                el.managed_tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-            })
-            .child(
-                Slider::new(config.slider)
-                    .accessibility_label(config.label)
-                    .bg(rgb(palette.primary_fill())),
-            );
-        let readout = div()
-            .id((config.reset_id, 1usize))
-            .w(rems(3.25))
-            .flex_none()
-            .whitespace_nowrap()
-            .font_features(ui::tabular_numbers())
-            .text_sm()
-            .text_right()
-            .when_some(config.tooltip, |el, tip| {
-                el.managed_tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-            })
-            .child(config.readout);
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .w(LAYOUT_CONTROL_WIDTH)
-            .max_w_full()
-            .child(slider)
-            .child(readout)
-            .child(
-                Button::new(config.reset_id)
-                    .small()
-                    .ghost()
-                    .icon(IconName::RefreshCw)
-                    .tooltip(config.reset_label)
-                    .accessibility_label(config.reset_label)
-                    .disabled(config.is_default)
-                    .on_click(cx.listener(move |view, _, window, cx| reset(view, window, cx))),
-            )
+        let view = cx.weak_entity();
+        slider_row(config, Unit::Suffix(""), palette, move |window, cx| {
+            let _ = view.update(cx, |view, cx| reset(view, window, cx));
+        })
+        .w(CONTROL_WIDTH)
     }
 
     pub(super) fn pick_directory(
@@ -135,14 +261,14 @@ impl SettingsView {
     pub(super) fn toolbar_height_control(&self, palette: Palette, cx: &Context<Self>) -> Div {
         use platform::desktop::WindowPrefs;
         let height = self.toolbar_height.read(cx).value().end().round() as u8;
-        self.slider_with_reset(
+        Self::slider_with_reset(
             SliderReset {
                 slider: &self.toolbar_height,
                 label: "顶部栏高度",
                 readout: format!("{height} px"),
                 tooltip: None,
                 reset_id: "reset-toolbar-height",
-                reset_label: "恢复默认高度",
+                reset_label: "恢复默认高度".into(),
                 is_default: height == WindowPrefs::DEFAULT_TOOLBAR_HEIGHT,
             },
             palette,
@@ -570,7 +696,7 @@ pub(super) fn step_control(
     change: impl Fn(&mut SettingsView, u16, &mut Window, &mut Context<SettingsView>) + 'static,
     cx: &Context<SettingsView>,
 ) -> Div {
-    let change = std::rc::Rc::new(change);
+    let change = Rc::new(change);
     let (minimum, maximum, step) = range;
     let adjust = |increase, name, icon| {
         let next = if increase {
@@ -583,16 +709,18 @@ pub(super) fn step_control(
             .disabled(next == value)
             .on_click(cx.listener(move |view, _, window, cx| change(view, next, window, cx)))
     };
+    let typed = change.clone();
+    let owner = cx.weak_entity();
+    let edit = numeric::centered_readout((id, 0usize), label, display, None, move |n, window, cx| {
+        let next = ui_core::settings::snap_numeric(n, range);
+        if next != value {
+            let _ = owner.update(cx, |view, cx| typed(view, next, window, cx));
+        }
+    });
     stepper_frame(
         id,
         adjust(false, "减小", IconName::Minus),
-        div()
-            .text_sm()
-            .text_center()
-            .whitespace_nowrap()
-            .line_height(ui::rem(18.))
-            .font_family(cx.theme().mono_font_family.clone())
-            .child(display),
+        edit,
         adjust(true, "增大", IconName::Plus),
         cx,
     )
@@ -605,6 +733,50 @@ mod tests {
     use gpui_kit::{Modifiers, TestAppContext, TestDispatcher, component::Root, px};
 
     const ENTRY_WIDTH: f32 = 600.;
+
+    #[test]
+    fn numeric_preference_snaps_edits_and_restores_an_off_step_default() {
+        use gpui_kit::test::TestQueryExt;
+        use media_core::playback::SubtitleOptions;
+
+        struct Margin(u16);
+        impl Render for Margin {
+            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                window.set_rem_size(ui::BASE_REM_SIZE);
+                div().w(CONTROL_WIDTH).child(PreferenceSlider {
+                    spec: Adjustment {
+                        id: "margin",
+                        label: "底部边距",
+                        value: self.0,
+                        default: SubtitleOptions::default().bottom_margin,
+                        range: (0, SubtitleOptions::MAX_MARGIN, 5),
+                        unit: Unit::Suffix(" px"),
+                    },
+                    commit: Rc::new(cx.listener(|view, &value, _, cx| {
+                        view.0 = value;
+                        cx.notify();
+                    })),
+                })
+            }
+        }
+        let mut app = TestAppContext::build(TestDispatcher::new(0), None);
+        app.update(gpui_kit::init);
+        let view = app.update(|cx| {
+            cx.set_global(Palette::DARK);
+            cx.new(|_| Margin(30))
+        });
+        let (_, cx) = app.add_window_view(|window, cx| Root::new(view.clone(), window, cx));
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        let value = cx.update(|w, _| w.find_by_label("微调底部边距 · 30 px").bounds().center());
+        cx.simulate_click(value, Modifiers::default());
+        cx.simulate_input("43");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(cx.read(|cx| view.read(cx).0), 45);
+        let reset = cx.update(|w, _| w.find_by_label("恢复默认底部边距").bounds().center());
+        cx.simulate_click(reset, Modifiers::default());
+        assert_eq!(cx.read(|cx| view.read(cx).0), SubtitleOptions::default().bottom_margin);
+    }
 
     const CASES: [(&str, &str, &str, &str); 3] = [
         ("retry", "retry-unit", "550", "ms"),

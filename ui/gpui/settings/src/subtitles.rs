@@ -3,7 +3,7 @@ use media_core::playback::{SubtitleOptions, SubtitlePolicy};
 
 use crate::{
     Card, SettingsView,
-    controls::{CONTROL_WIDTH, disclosure_row, editable_presets, segmented, step_control},
+    controls::{CONTROL_WIDTH, disclosure_row, editable_presets, segmented, Adjustment, Unit},
     ui::{
         Palette,
         player::subtitles::caption as subtitle_caption,
@@ -178,12 +178,15 @@ impl SettingsView {
                 } else {
                     " px"
                 };
-                let control = step_control(
-                    label,
+                let control = Adjustment {
+                    id: label,
                     label,
                     value,
-                    field.range(),
-                    format!("{value}{unit}"),
+                    default: *field.field(&mut SubtitleOptions::default()),
+                    range: field.range(),
+                    unit: Unit::Suffix(unit),
+                }
+                .control(
                     move |view, next, _, cx| {
                         if let Typography::Size { fullscreen } = field {
                             view.subtitle_fullscreen_preview = fullscreen;
@@ -199,12 +202,15 @@ impl SettingsView {
         if let Some(row) = disclosure_row(SIZE, controls, details, palette, cx) {
             rows.push(card, row.id(SIZE));
         }
-        let opacity = step_control(
-            "subtitle-opacity",
-            OPACITY,
-            options.opacity,
-            (0, SubtitleOptions::MAX_OPACITY, 5),
-            format!("{}%", options.opacity),
+        let opacity = Adjustment {
+            id: "subtitle-opacity",
+            label: OPACITY,
+            value: options.opacity,
+            default: SubtitleOptions::default().opacity,
+            range: (0, SubtitleOptions::MAX_OPACITY, 5),
+            unit: Unit::Suffix("%"),
+        }
+        .control(
             |view, next, _, cx| {
                 view.edit_player_options(cx, |o| o.subtitles.opacity = next);
             },

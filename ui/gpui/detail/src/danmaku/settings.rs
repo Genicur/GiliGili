@@ -222,19 +222,16 @@ impl DetailView {
     ) -> Div {
         let setting = kind.setting();
         let danmaku = &self.danmaku;
-        let value = danmaku.numeric(kind, setting.value(&danmaku.prefs));
+        let default = setting.value(&danmaku.prefs);
+        let value = danmaku.numeric(kind, default);
         player::danmaku_slider(
-            kind,
+            player::QuickNumber::Danmaku(kind),
             label,
-            value,
+            (value, default),
             self.palette.player(),
             window,
             cx,
-            move |view, value, released, cx| {
-                if !released {
-                    view.set_danmaku_quick_number(kind, value, cx);
-                }
-            },
+            move |view, value, _, cx| view.set_danmaku_quick_number(kind, value, cx),
         )
     }
 
@@ -300,7 +297,18 @@ impl DetailView {
                         "降低",
                         value.saturating_sub(step).max(minimum),
                     ))
-                    .child(div().w(ui::rem(36.)).text_center().child(format(value)))
+                    .child(
+                        ui::numeric::centered_readout(
+                            "danmaku-cloud-level",
+                            label,
+                            format(value),
+                            self.palette.player(),
+                            cx.processor(move |view, number, _, cx| {
+                                view.set_danmaku_quick_number(kind, kind.from_display(number), cx);
+                            }),
+                        )
+                        .w(ui::rem(46.)),
+                    )
                     .child(stepper(
                         "danmaku-cloud-up",
                         "+",
@@ -346,6 +354,9 @@ impl DetailView {
     }
 
     fn set_danmaku_quick_number(&mut self, kind: Numeric, value: u16, cx: &mut Context<Self>) {
+        if self.danmaku.numeric(kind, kind.setting().value(&self.danmaku.prefs)) == value {
+            return;
+        }
         if let Some(quick) = self.danmaku_quick_mut(cx) {
             quick.defaults.numeric.insert(kind, value);
             if kind == Numeric::Cloud {

@@ -11,8 +11,8 @@ use gpui_kit::{
 use crate::{
     Card, InterfaceFonts, SettingsView,
     controls::{
-        disclosure_row, edit_button, edit_toggle, editable_presets, inset_panel, segmented,
-        segmented_control, toggle_chip,
+        Adjustment, Unit, disclosure_row, edit_button, edit_toggle, editable_presets, inset_panel,
+        segmented, segmented_control, toggle_chip,
     },
     preferences::{AppearanceMode, CardDensity, DarkTheme, LightTheme, ThemeColors, ThemePreset},
     ui::Palette,
@@ -198,27 +198,34 @@ impl SettingsView {
         let width = show_width.then(|| {
             let range = CardDensity::WIDTH_RANGE;
             let limits = (*range.start(), *range.end(), 1);
-            let browse = Self::stepper(
-                "home-width",
-                "浏览卡片最小宽度",
-                |s| &mut s.home_card_width,
-                self.settings.home_card_width,
-                limits,
-                " px",
+            let (browse_default, search_default) = CardDensity::default().widths();
+            let browse = Adjustment {
+                id: "home-width",
+                label: "浏览卡片最小宽度",
+                value: self.settings.home_card_width,
+                default: browse_default,
+                range: limits,
+                unit: Unit::Suffix(" px"),
+            }
+            .control(
+                |view, next, window, cx| view.edit_settings(window, cx, |s| s.home_card_width = next),
                 cx,
             );
-            let search = Self::stepper(
-                "list-width",
-                "搜索卡片最小宽度",
-                |s| &mut s.list_card_width,
-                self.settings.list_card_width,
-                limits,
-                " px",
+            let search = Adjustment {
+                id: "list-width",
+                label: "搜索卡片最小宽度",
+                value: self.settings.list_card_width,
+                default: search_default,
+                range: limits,
+                unit: Unit::Suffix(" px"),
+            }
+            .control(
+                |view, next, window, cx| view.edit_settings(window, cx, |s| s.list_card_width = next),
                 cx,
             );
             let controls = action_flow().gap_4().max_w_full().justify_end().children(
-                [("浏览", browse), ("搜索", search)].map(|(name, stepper)| {
-                    div().flex().items_center().gap_2().text_sm().child(name).child(stepper)
+                [("浏览", browse), ("搜索", search)].map(|(name, slider)| {
+                    div().flex().items_center().gap_2().text_sm().child(name).child(slider)
                 }),
             );
             SettingRow::new(WIDTH_LABEL, controls).render(cx)

@@ -1379,6 +1379,46 @@ fn touch_video_toggles_sound_in_place_and_holds_for_volume() -> Result<(), Strin
 }
 
 #[test]
+fn player_speed_panel_tracks_video_and_snaps_typed_rates() -> Result<(), String> {
+    for (width, height, smallest) in [(320., 690., 320), (844., 390., 390), (1280., 800., 800)] {
+        let (_dir, mut ui) = start_fixture::<PhoneWithOwner>(width, height, smallest)?;
+        ui.wait_for("id:player-more")?;
+        if width > height {
+            ui.send_host_event("test.full", json!(true))?;
+        }
+        ui.send_host_event("test.active", json!(true))?;
+        if ui.screen().id("id:player-rate").is_ok() {
+            ui.press("id:player-rate")?;
+        } else {
+            ui.press("id:player-more")?;
+            ui.wait_for("id:more-speed")?;
+            ui.press("id:more-speed")?;
+        }
+        ui.wait_for("id:player-speed-value >> text:1×")?;
+        let stage = ui.screen().layout("id:player-stage")?.ok_or("stage")?;
+        let panel = ui.screen().layout("id:player-options")?.ok_or("panel")?;
+        assert!(stage.bounds.bottom() <= panel.bounds.origin.y + px(1.));
+        assert!(panel.bounds.bottom() <= px(height + 1.));
+        assert!(ui.screen().id("id:player-speed-reset").is_err());
+        ui.press("id:player-speed-value")?;
+        ui.wait_for("id:player-speed-input")?;
+        ui.clear("id:player-speed-input")?;
+        ui.type_text("id:player-speed-input", "1.41")?;
+        ui.submit("id:player-speed-input")?;
+        ui.wait_for("id:player-speed-value >> text:1.5×")?;
+        ui.press("id:player-speed-reset")?;
+        ui.wait_for("id:player-speed-value >> text:1×")?;
+        ui.press("id:player-speed-hold")?;
+        ui.wait_for("text:长按倍速")?;
+        send_key(&mut ui, "back")?;
+        ui.wait_for("id:player-speed-default")?;
+        send_key(&mut ui, "back")?;
+        ui.wait_for_gone("id:player-options", Duration::from_secs(2))?;
+    }
+    Ok(())
+}
+
+#[test]
 fn phone_player_tools_and_quality_use_compact_controls() -> Result<(), String> {
     let (_dir, mut ui) = start_fixture::<PhoneWithOwner>(390., 844., 390)?;
     ui.wait_for("id:player-more")?;

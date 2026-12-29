@@ -10,7 +10,7 @@ use gpui_kit::{
     },
     div,
     prelude::*,
-    px, rems, rgb,
+    px, rems,
 };
 use media_core::playback::{
     AUDIO_DELAY_COARSE_STEP_MS, AUDIO_DELAY_STEP_MS, DEFAULT_RATES, HoldRate, PlayerOptions,
@@ -218,7 +218,7 @@ impl SettingsView {
                         [
                             self.volume_limit_row(cx),
                             self.balance_row(cx),
-                            self.audio_delay_row(palette, cx),
+                            self.audio_delay_row(cx),
                         ]
                     },
                     cx,
@@ -291,7 +291,7 @@ impl SettingsView {
                 vec![
                     self.volume_limit_row(cx),
                     self.balance_row(cx),
-                    self.audio_delay_row(palette, cx),
+                    self.audio_delay_row(cx),
                 ],
             ],
         };
@@ -323,7 +323,7 @@ impl SettingsView {
         )
     }
 
-    fn audio_delay_row(&self, palette: Palette, cx: &Context<Self>) -> Row {
+    fn audio_delay_row(&self, cx: &Context<Self>) -> Row {
         let current = normalize_audio_delay_ms(self.settings.media.audio_delay_ms);
         let adjusted = current != 0;
         let step = |id: &'static str, label: &'static str, delta: i32| {
@@ -346,11 +346,20 @@ impl SettingsView {
                     });
                 }))
         };
-        let readout = if adjusted {
-            format_audio_delay_ms(current)
-        } else {
-            "0 ms（同步）".into()
-        };
+        let readout = ui::numeric::centered_readout(
+            "audio-delay-ms",
+            AUDIO_DELAY_TITLE,
+            format_audio_delay_ms(current),
+            None,
+            cx.processor(|view, value: f64, window, cx| {
+                let next = normalize_audio_delay_ms(value.round() as i32);
+                if next != view.settings.media.audio_delay_ms {
+                    view.edit_settings(window, cx, |s| s.media.audio_delay_ms = next);
+                }
+            }),
+        )
+        .w(ui::rem(84.))
+        .h(ui::rem(26.));
         let control = div()
             .flex()
             .flex_wrap()
@@ -368,33 +377,18 @@ impl SettingsView {
                     .p(px(1.))
                     .child(step("audio-delay-minus-100", "-100", -AUDIO_DELAY_COARSE_STEP_MS))
                     .child(step("audio-delay-minus-25", "-25", -AUDIO_DELAY_STEP_MS))
-                    .child(
-                        div()
-                            .min_w(rems(6.5))
-                            .px_2()
-                            .text_sm()
-                            .text_center()
-                            .whitespace_nowrap()
-                            .font_features(ui::tabular_numbers())
-                            .when(adjusted, |label| label.text_color(rgb(palette.accent)))
-                            .child(readout),
-                    )
+                    .child(readout)
                     .child(step("audio-delay-plus-25", "+25", AUDIO_DELAY_STEP_MS))
                     .child(step("audio-delay-plus-100", "+100", AUDIO_DELAY_COARSE_STEP_MS)),
             )
             .child(
-                Button::new("audio-delay-reset")
-                    .ghost()
-                    .small()
-                    .icon(IconName::RotateCcw)
-                    .tooltip("恢复同步 (0 ms)")
-                    .accessibility_label("恢复同步")
-                    .disabled(!adjusted)
-                    .on_click(cx.listener(|view, _, window, cx| {
+                ui::numeric::reset("audio-delay-reset", "恢复同步 · 0 ms", !adjusted).on_click(
+                    cx.listener(|view, _, window, cx| {
                         view.edit_settings(window, cx, |settings| {
                             settings.media.audio_delay_ms = 0;
                         });
-                    })),
+                    }),
+                ),
             );
         (
             Card::PlaybackBehavior,
@@ -450,7 +444,7 @@ impl SettingsView {
             ),
             self.volume_limit_row(cx),
             self.balance_row(cx),
-            self.audio_delay_row(palette, cx),
+            self.audio_delay_row(cx),
             flag(
                 "最小化时暂停，恢复窗口后继续播放（仅音频除外）",
                 options.pause_hidden,

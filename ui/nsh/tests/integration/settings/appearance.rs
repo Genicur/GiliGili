@@ -49,10 +49,21 @@ fn changing_appearance_recolors_the_open_page_and_existing_navigation() -> Resul
             .accessibility_state("id:settings-mode-option-1")?
             .selected
     );
-    ui.press("id:settings-text-size-increase")?;
+    assert!(ui.screen().id("id:settings-text-size-reset").is_err());
+    ui.press("id:settings-text-size-value")?;
+    ui.wait_for("id:settings-text-size-input")?;
+    ui.type_text("id:settings-text-size-input", "106")?;
+    ui.submit("id:settings-text-size-input")?;
     ui.wait_for("id:settings-text-size >> text:105%")?;
     ui.press("id:settings-text-size-reset")?;
     ui.wait_for("id:settings-text-size >> text:跟随系统")?;
+    assert_eq!(
+        Preferences::load()
+            .map_err(|_| "appearance")?
+            .appearance
+            .font_scale,
+        None
+    );
     ui.press("id:settings-light-theme")?;
     ui.press("id:setting-choice-3")?;
     let (mint, _) = LightTheme::Mint.palette();

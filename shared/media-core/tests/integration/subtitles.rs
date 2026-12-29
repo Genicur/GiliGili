@@ -8,6 +8,9 @@ fn subtitle_delay_maps_cues_in_both_directions_and_stops_at_the_limits() {
     let zero = SubtitleDelay::default();
     let later = zero.step(Direction::Forward);
     let earlier = zero.step(Direction::Backward);
+    assert_eq!(SubtitleDelay::from_seconds(0.14), later);
+    assert_eq!(SubtitleDelay::from_seconds(-0.05), earlier);
+    assert_eq!(SubtitleDelay::from_seconds(-0.04), zero);
     let start = Duration::from_millis(100);
     assert_eq!(later.playback_time(Duration::ZERO), start);
     assert_eq!(later.subtitle_time(start), Some(Duration::ZERO));
@@ -18,6 +21,7 @@ fn subtitle_delay_maps_cues_in_both_directions_and_stops_at_the_limits() {
     for (direction, limit) in [(Direction::Backward, -10.), (Direction::Forward, 10.)] {
         let delay = (0..110).fold(zero, |delay, _| delay.step(direction));
         assert_eq!(delay.seconds(), limit);
+        assert_eq!(SubtitleDelay::from_seconds(limit * 10.), delay);
     }
 }
 

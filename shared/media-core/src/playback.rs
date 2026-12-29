@@ -85,6 +85,12 @@ impl SubtitleDelay {
     pub const STEP: Self = Self(100);
     const LIMIT_MS: i16 = 10_000;
 
+    pub fn from_seconds(seconds: f64) -> Self {
+        let ticks = (seconds * 1000. / f64::from(Self::STEP.0)).round() as i16;
+        let limit = Self::LIMIT_MS / Self::STEP.0;
+        Self(ticks.clamp(-limit, limit) * Self::STEP.0)
+    }
+
     pub fn step(self, direction: Direction) -> Self {
         let next = match direction {
             Direction::Backward => self.0 - Self::STEP.0,

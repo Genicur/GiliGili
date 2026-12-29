@@ -1183,16 +1183,12 @@ impl Setting {
     pub(super) fn stepper(self) -> bool {
         matches!(
             self,
-            Self::FontSize
-                | Self::AudioDelay
+            Self::AudioDelay
                 | Self::VodSize
                 | Self::VodDuration
                 | Self::LiveSize
                 | Self::LiveDuration
                 | Self::MentionLimit
-                | Self::CaptionWeight
-                | Self::CaptionOutline
-                | Self::Comment(Control::FontWeight)
         )
     }
 
@@ -1210,7 +1206,7 @@ impl Setting {
                 Visual::Blur | Visual::Mask | Visual::ChromeOpacity | Visual::SurfaceOpacity
             ) | Self::Comment(
                 Control::Opacity
-                    | Control::Area
+                    | Control::FontWeight
                     | Control::Weight
                     | Control::Duration
                     | Control::FixedDuration
@@ -1218,7 +1214,10 @@ impl Setting {
                     | Control::FullscreenSize
                     | Control::Outline
                     | Control::LineHeight
-            ) | Self::CaptionOpacity
+            ) | Self::FontSize
+                | Self::CaptionWeight
+                | Self::CaptionOutline
+                | Self::CaptionOpacity
                 | Self::CaptionScale
                 | Self::FullscreenScale
                 | Self::CaptionInset
@@ -1257,98 +1256,6 @@ impl Editor {
                 if !active {
                     self.choose_option(setting, i);
                 }
-            },
-        )
-    }
-
-    pub(super) fn range(
-        self,
-        setting: Setting,
-        field: Field,
-        stacked: bool,
-        compact: bool,
-    ) -> View {
-        let Field::Menu { labels, .. } = field else {
-            return view();
-        };
-        let draft = signal(None::<usize>);
-        if let Setting::Visual(item) = setting {
-            effect(move || {
-                if let Some(index) = draft.get() {
-                    let mut value = self
-                        .shell
-                        .preferences
-                        .with_untracked(|p| p.appearance.backdrop);
-                    item.adjust(&mut value, index as u8);
-                    crate::theme::local::preview_backdrop(value);
-                }
-            });
-        }
-        settings::slider(
-            setting.title(),
-            labels,
-            stacked,
-            setting.slider_style(compact),
-            move || self.shell.preferences.with(|p| setting.field(p).selected()),
-            draft,
-            move || self.shell.preferences.with(|p| setting.value(p)),
-            move || !self.busy.get(),
-            move |i| {
-                self.focus_item(setting);
-                if self
-                    .shell
-                    .preferences
-                    .with_untracked(|p| setting.field(p).selected())
-                    != i
-                {
-                    self.choose_option(setting, i);
-                }
-            },
-        )
-    }
-
-    pub(super) fn stepper(self, item: Setting) -> View {
-        let index = computed(move || {
-            self.shell.preferences.with(|p| {
-                let field = item.field(p);
-                (field.selected(), field.count())
-            })
-        });
-        let reset = match item {
-            Setting::FontSize => Some("跟随系统"),
-            Setting::AudioDelay => Some("恢复音画同步"),
-            _ => None,
-        };
-        let target = move |delta: isize| {
-            let (current, count) = index.get();
-            if delta == 0 {
-                if item == Setting::AudioDelay {
-                    count / 2
-                } else {
-                    0
-                }
-            } else if item == Setting::FontSize {
-                let start = if current == 0 {
-                    FONT_SCALES.partition_point(|v| *v < 100) + 1
-                } else {
-                    current
-                };
-                start.saturating_add_signed(delta).clamp(1, count - 1)
-            } else {
-                current.saturating_add_signed(delta).min(count - 1)
-            }
-        };
-        settings::stepper(
-            self.shell.ui_ctx,
-            item.id(),
-            item.title(),
-            move || self.shell.preferences.with(|p| item.value(p)),
-            reset,
-            move |delta| !self.busy.get() && target(delta) != index.get().0,
-            move |delta| {
-                self.shell.note_touch_input();
-                self.focus_item(item);
-                self.choose_option(item, target(delta));
             },
         )
     }

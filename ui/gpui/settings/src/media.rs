@@ -31,7 +31,7 @@ use crate::ui::{
 
 use super::{
     Card, choice,
-    controls::{CONTROL_WIDTH, step_control},
+    controls::{Adjustment, Unit, CONTROL_WIDTH, step_control},
     watching::{WatchRows, Row},
     segmented,
 };
@@ -174,13 +174,16 @@ impl SettingsView {
             Card::PlaybackBehavior,
             "最高音量",
             "",
-            Self::stepper(
-                "volume-limit",
-                "最高音量",
-                |settings| &mut settings.media.volume.limit,
-                self.settings.media.volume.limit,
-                Volume::LIMIT_RANGE,
-                "%",
+            Adjustment {
+                id: "volume-limit",
+                label: "最高音量",
+                value: self.settings.media.volume.limit,
+                default: Volume::default().limit,
+                range: Volume::LIMIT_RANGE,
+                unit: Unit::Suffix("%"),
+            }
+            .control(
+                |view, next, window, cx| view.edit_settings(window, cx, |s| s.media.volume.limit = next),
                 cx,
             )
             .into_any_element(),

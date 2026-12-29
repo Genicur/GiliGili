@@ -188,7 +188,7 @@ impl Player {
     pub(super) fn phone_grid(self, menu: Menu) -> bool {
         self.phone_quality(menu)
             || (self.shell.family == UiFamily::Phone
-                && matches!(menu, Menu::Speed | Menu::Caption(captions::Panel::Tracks)))
+                && matches!(menu, Menu::Caption(captions::Panel::Tracks)))
     }
 
     fn phone_cells(self, menu: Menu) -> (usize, usize) {
@@ -202,7 +202,6 @@ impl Player {
             };
             let cols = match menu {
                 Menu::Video => quality_columns(count),
-                Menu::Speed => COLS,
                 _ if labels[..count]
                     .iter()
                     .any(|label| label.chars().count() > 14) =>
