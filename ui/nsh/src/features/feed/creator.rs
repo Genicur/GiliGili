@@ -360,89 +360,22 @@ impl Header {
         }
     }
 
-    fn secondary_actions(
-        self,
-        browser: Browser,
-        uid: NonZeroU64,
-        room: Option<NonZeroU64>,
-    ) -> Option<View> {
-        let ctx = browser.shell.ui_ctx;
-        let other = browser.main_uid() != Some(uid);
-        let show_whisper = !browser.shell.tv && other && browser.shell.secure_storage;
-        let show_more = browser.shell.clipboard || browser.shell.secure_storage;
-        if !(show_whisper || room.is_some() || show_more) {
-            return None;
-        }
-        let whisper = show_whisper.then(|| {
-            let press = move || {
-                browser.shell.note_touch_input();
-                browser.sheet.set(Some(Sheet::Chat(uid)));
-            };
-            ui_nsh_widgets::space::scrim_button(
-                ctx,
-                Some(CHAT),
-                "私信",
-                || false,
-                || false,
-                || true,
-                press,
-            )
-            .test_id("creator-whisper")
-        });
-        let live = room.map(|room| {
-            let focused = move || {
-                let shelf = browser.route.with(|route| match route {
-                    Browse::Creator(q) => q.at.shelf,
-                    _ => Shelf::Videos,
-                });
-                browser.focused(Focus::Filter(
-                    self.tabs(browser, shelf).items.len() + usize::from(shelf.playable()),
-                ))
-            };
-            let press = move || browser.open(Target::Live(room));
-            ui_nsh_widgets::space::scrim_button(
-                ctx,
-                Some(LIVE),
-                "直播中",
-                focused,
-                || false,
-                || true,
-                press,
-            )
-            .test_id("creator-live")
-        });
-        let more = show_more.then(|| {
-            let press = move || {
-                browser.shell.note_touch_input();
-                browser.sheet.set(Some(Sheet::Space));
-            };
-            ui_nsh_widgets::space::scrim_icon_button(ctx, MORE_HORIZ, "空间操作", || false, press)
-                .test_id("creator-actions")
-        });
-        Some(
-            ui_nsh_widgets::space::scrim_actions()
-                .test_id("creator-banner-actions")
-                .child(whisper)
-                .child(live)
-                .child(more),
-        )
-    }
-
     fn banner_actions(
         self,
         browser: Browser,
         uid: NonZeroU64,
         room: Option<NonZeroU64>,
+        top: bool,
     ) -> Option<View> {
         let ctx = browser.shell.ui_ctx;
         let other = browser.main_uid() != Some(uid);
-        let show_follow = other && browser.shell.secure_storage;
+        let show_follow = !top && other && browser.shell.secure_storage;
         let show_whisper = !browser.shell.tv && other && browser.shell.secure_storage;
         let show_more = browser.shell.clipboard || browser.shell.secure_storage;
         if !(show_follow || show_whisper || room.is_some() || show_more) {
             return None;
         }
-        let follow = browser.follows.creator_button(browser, uid, true);
+        let follow = show_follow.then(|| browser.follows.creator_button(browser, uid, true));
         let whisper = show_whisper.then(|| {
             let press = move || {
                 browser.shell.note_touch_input();
@@ -489,8 +422,9 @@ impl Header {
             ui_nsh_widgets::space::scrim_icon_button(ctx, MORE_HORIZ, "空间操作", || false, press)
                 .test_id("creator-actions")
         });
-        let show_dock_stats =
-            move || ctx.get().content_height() > 460. && self.data.with(|p| !p.stats.is_empty());
+        let show_dock_stats = move || {
+            !top && ctx.get().content_height() > 460. && self.data.with(|p| !p.stats.is_empty())
+        };
         Some(
             ui_nsh_widgets::space::scrim_actions()
                 .test_id("creator-banner-actions")
@@ -630,19 +564,23 @@ impl Header {
                         move || {
                             dynamic(move || {
                                 let (uid, room) = actions_key.get()?;
-                                self.banner_actions(browser, uid, room)
+                                self.banner_actions(browser, uid, room, false)
                             })
                         },
                     );
                     let top_actions = when(
                         move || attached.get(),
                         move || {
-                            view().absolute().top(px(10.)).right(px(10.)).child(dynamic(
-                                move || {
-                                    let (uid, room) = actions_key.get()?;
-                                    self.secondary_actions(browser, uid, room)
-                                },
-                            ))
+                            dynamic(move || {
+                                let (uid, room) = actions_key.get()?;
+                                let actions = self.banner_actions(browser, uid, room, true)?;
+                                Some(
+                                    actions
+                                        .absolute()
+                                        .top(px(tokens::space::XS))
+                                        .right(px(tokens::space::XS)),
+                                )
+                            })
                         },
                     );
                     let banner = ui_nsh_widgets::space::reactive_banner(

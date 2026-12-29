@@ -860,8 +860,17 @@ fn phone_creator_space_separates_tabs_filters_stats_and_medals_notices() -> Resu
                 <= banner.bounds.origin.y.0 + banner.bounds.size.height.0 + 1.,
         "portrait secondary actions dock inside banner top-right"
     );
+    assert!(
+        ui.screen()
+            .view_style("id:creator-banner-actions")?
+            .is_some_and(|style| {
+                style.background_color.is_none() && style.border_widths == [px(0.); 4]
+            })
+    );
     for id in ["id:creator-whisper", "id:creator-actions"] {
         let cell = ui.screen().layout(id)?.ok_or(id)?;
+        assert!(cell.bounds.size.height.0 >= tokens::MIN_TOUCH_TARGET);
+        assert!(cell.bounds.size.width.0 >= tokens::MIN_TOUCH_TARGET);
         assert!(
             cell.bounds.origin.y.0 >= banner.bounds.origin.y.0 - 1.
                 && cell.bounds.origin.y.0 + cell.bounds.size.height.0
@@ -1003,8 +1012,13 @@ fn phone_and_tablet_space_subfilters_switch_between_segmented_and_filter_strip()
         assert!(own.shows("图文"));
 
         let more = own.screen().layout("id:space-more")?.ok_or("space-more")?;
-        assert_eq!(more.bounds.size.width, px(34.));
-        assert_eq!(more.bounds.size.height, px(34.));
+        assert!(more.bounds.size.width.0 >= tokens::MIN_TOUCH_TARGET);
+        assert_eq!(more.bounds.size.width, more.bounds.size.height);
+        assert!(
+            own.screen()
+                .view_style("id:space-more")?
+                .is_some_and(|s| s.background_color.is_none())
+        );
 
         own.send_host_event("test.cmd", json!("open-rich-uploads"))?;
         own.wait_for("id:own-space-subfilters >> id:space-subfilters-strip")?;
@@ -1417,7 +1431,7 @@ fn CreatorBannerLightLandscapeFixture() -> impl IntoElement {
             .test_id("banner-meta"),
     );
     let actions = ui_nsh_widgets::space::scrim_actions()
-        .test_id("banner-glass")
+        .test_id("banner-actions")
         .child(
             ui_nsh_widgets::space::scrim_button(
                 ctx,
@@ -1428,7 +1442,7 @@ fn CreatorBannerLightLandscapeFixture() -> impl IntoElement {
                 || true,
                 || {},
             )
-            .test_id("glass-follow"),
+            .test_id("banner-follow"),
         )
         .child(
             ui_nsh_widgets::space::scrim_button(
@@ -1440,11 +1454,11 @@ fn CreatorBannerLightLandscapeFixture() -> impl IntoElement {
                 || true,
                 || {},
             )
-            .test_id("glass-whisper"),
+            .test_id("banner-whisper"),
         )
         .child(
             ui_nsh_widgets::space::scrim_icon_button(ctx, MORE_HORIZ, "空间操作", || false, || {})
-                .test_id("glass-more"),
+                .test_id("banner-more"),
         );
     view().size_full().child(
         ui_nsh_widgets::space::banner(None, false, identity, Some(actions))
@@ -1546,7 +1560,7 @@ fn level_badges_keep_their_aspect_ratios_at_phone_and_tv_sizes() -> Result<(), S
 }
 
 #[test]
-fn creator_banner_actions_match_frosted_glass_in_landscape_and_native_below_banner_in_portrait()
+fn creator_banner_actions_use_the_image_for_contrast_and_keep_native_footer_buttons()
 -> Result<(), String> {
     let light = light_glacier_palette();
 
@@ -1561,18 +1575,11 @@ fn creator_banner_actions_match_frosted_glass_in_landscape_and_native_below_bann
         CreatorBannerLightLandscapeFixture,
     >());
     let lbatch = land.commit().ok_or("missing landscape batch")?;
-    let glass = find_id(&lbatch, "banner-glass")?;
-    let glass_style = style_of(&lbatch, glass)?;
-    assert_eq!(
-        glass_style.background_color,
-        rgb(tokens::player::SCRIM).opacity(0.56).to_packed()
-    );
-    assert_ne!(glass_style.background_color, light.chrome.to_packed());
-    assert_eq!(
-        glass_style.borders.colors[0],
-        rgb(0xffffff).opacity(0.14).to_packed()
-    );
-    assert_eq!(glass_style.borders.widths.top, px(1.));
+    let actions = find_id(&lbatch, "banner-actions")?;
+    if let Ok(style) = style_of(&lbatch, actions) {
+        assert_eq!(style.background_color, tokens::transparent().to_packed());
+        assert_eq!(style.borders.widths.top, px(0.));
+    }
     let has_white_follow_ink = lbatch.items.iter().any(|item| match item {
         nsh_core::MountItem::Text { text, .. } if text.text == "已关注" => text
             .spans

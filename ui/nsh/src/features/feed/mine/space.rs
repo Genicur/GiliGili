@@ -4,7 +4,6 @@ use super::*;
 use crate::{
     kit::{
         controls,
-        focus::{focus_border_width, shows_focus},
         tabs::{ScrollableTabs, TabItem},
     },
     picker::{Choice, Picker},
@@ -837,62 +836,14 @@ impl Space {
                 }
                 Action::More => {
                     metrics = metrics.child(
-                        view()
-                            .flex_none()
-                            .size(px(34.))
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(tokens::radius::PILL))
-                            .hit_slop(move || {
-                                if ctx.get().is_phone() {
-                                    EdgeInsets {
-                                        top: px(5.),
-                                        bottom: px(5.),
-                                        left: px(5.),
-                                        right: px(5.),
-                                    }
-                                } else {
-                                    EdgeInsets::default()
-                                }
-                            })
-                            .bg(move || {
-                                if shows_focus(ctx.get(), focused()) {
-                                    tokens::FOCUS_SURFACE.rgba()
-                                } else {
-                                    rgb(tokens::player::SCRIM).opacity(0.62)
-                                }
-                            })
-                            .border(move || {
-                                px(if shows_focus(ctx.get(), focused()) {
-                                    focus_border_width(ctx.get())
-                                } else {
-                                    1.
-                                })
-                            })
-                            .border_color(move || {
-                                if shows_focus(ctx.get(), focused()) {
-                                    tokens::FOCUS_RING.rgba()
-                                } else {
-                                    rgb(white).opacity(0.28)
-                                }
-                            })
-                            .hover(|s| s.bg(rgb(tokens::player::SCRIM).opacity(0.76)))
-                            .active(|s| s.opacity(0.76))
-                            .role(AccessibilityRole::Button)
-                            .label("更多空间操作")
-                            .accessibility_state(move || {
-                                selection(shows_focus(ctx.get(), focused()))
-                            })
-                            .on_press(press)
-                            .tooltip(controls::icon_hint("更多空间操作"))
-                            .test_id("space-more")
-                            .child(icon(MORE_HORIZ, 18., move || {
-                                if shows_focus(ctx.get(), focused()) {
-                                    tokens::ACCENT.rgba()
-                                } else {
-                                    rgb(white)
-                                }
-                            })),
+                        ui_nsh_widgets::space::scrim_icon_button(
+                            ctx,
+                            MORE_HORIZ,
+                            "更多空间操作",
+                            focused,
+                            press,
+                        )
+                        .test_id("space-more"),
                     )
                 }
                 _ => {}
