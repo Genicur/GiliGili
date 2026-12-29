@@ -42,7 +42,7 @@ use ui_core::snapshot::{Load, Read};
 use ui_core::accounts::AccountChanges;
 use ui_core::actions::OpenContentLink;
 use ui_core::actions::ShareMessage;
-use ui_kit::gallery::{VideoCardMenu, VideoCreator};
+use ui_kit::gallery::{CardOverlay, VideoCardMenu, VideoCreator};
 use ui_kit::ui::{self, theme::Palette};
 use ui_core::detail::CoinChoice;
 
@@ -183,7 +183,7 @@ fn related_tile(id: impl Into<ElementId>, palette: Palette) -> Stateful<Div> {
         .hover(move |row| row.bg(palette.hover_fill()))
 }
 
-fn related_copy(title: &str, subtitle: Option<&str>, palette: Palette) -> Div {
+fn related_copy(title: &str, subtitle: Option<Div>, palette: Palette) -> Div {
     div()
         .flex()
         .flex_col()
@@ -202,14 +202,16 @@ fn related_copy(title: &str, subtitle: Option<&str>, palette: Palette) -> Div {
                 .line_height(ui::rem(22.))
                 .child(title.to_owned()),
         )
-        .children(subtitle.map(|subtitle| {
-            ui::caption(palette)
-                .text_sm()
-                .font_features(ui::tabular_numbers())
-                .text_color(rgb(palette.meta))
-                .truncate()
-                .child(subtitle.to_owned())
-        }))
+        .children(subtitle)
+}
+
+fn related_subtitle(text: &str, palette: Palette) -> Div {
+    ui::caption(palette)
+        .text_sm()
+        .font_features(ui::tabular_numbers())
+        .text_color(rgb(palette.meta))
+        .truncate()
+        .child(text.to_owned())
 }
 
 fn related_grid<T, E: IntoElement>(
@@ -1144,6 +1146,7 @@ impl DetailView {
                         }
                     });
                     let meta = join_metadata([rating, stat]);
+                    let subtitle = card.subtitle.as_deref().map(|text| related_subtitle(text, palette));
                     let cover = div()
                         .relative()
                         .w(cover_width)
@@ -1155,7 +1158,7 @@ impl DetailView {
                     related_tile(format!("related-season-{id}"), palette)
                         .focus_visible(move |row| row.border_color(rgb(palette.accent)))
                         .child(cover)
-                        .child(related_copy(&card.title, card.subtitle.as_deref(), palette).children(
+                        .child(related_copy(&card.title, subtitle, palette).children(
                             (meta.is_some() || card.badge.is_some()).then(|| {
                                 div()
                                     .flex()
@@ -1207,7 +1210,9 @@ impl DetailView {
         };
         let columns = site.columns();
         let render_card = |index: usize, card: &VideoCard| {
-            let data = card.clone();
+            let is_selected = selected == Some(index);
+            let open = card.clone();
+            let play = card.clone();
             let target = VideoLink {
                 id: VideoId::Bv(card.bvid.clone()),
                 part: None,
@@ -1218,18 +1223,26 @@ impl DetailView {
                 &card.title,
                 card.cover.as_deref(),
                 VideoCreator::known(card.owner_id, &card.owner),
-            );
+            )
+            .on_play(cx.listener(move |_, _, _, cx| {
+                cx.emit(OpenRelated {
+                    card: play.clone(),
+                    action: site.action(RelatedAction::Play),
+                })
+            }));
             let opener = video.window_opener();
+            let later = video.later(cx).overlay(ui::scale(window)).selected(is_selected);
+            let menu = video.menu();
+            let owner = menu.metadata_row(related_subtitle(&card.owner, palette));
             let element = related_tile(format!("related-{}", card.bvid), palette)
+                .group(CardOverlay::GROUP)
                 .when(matches!(site, RelatedCardSite::PageContent(_)), |row| {
                     row.focus_visible(move |row| row.border_color(accent))
                 })
-                .when(selected == Some(index), |row| {
-                    row.border_color(accent).bg(accent.opacity(0.12))
-                })
-                .child(ui::related_cover(card.cover.as_ref(), window))
-                .child(related_copy(&card.title, Some(&card.owner), palette))
-                .when(selected == Some(index), |row| {
+                .when(is_selected, |row| row.border_color(accent).bg(accent.opacity(0.12)))
+                .child(ui::related_cover(card.cover.as_ref(), window).relative().child(later))
+                .child(related_copy(&card.title, Some(owner), palette))
+                .when(is_selected, |row| {
                     row.relative().children(
                         self.list_hints
                             .cap(FixedAction::Sidebar(SidebarCommand::Open), cx)
@@ -1241,22 +1254,11 @@ impl DetailView {
                         return;
                     }
                     cx.emit(OpenRelated {
-                        card: data.clone(),
+                        card: open.clone(),
                         action: site.action(RelatedAction::Open),
                     })
                 }));
-            let data = card.clone();
-            let video = video.on_play(cx.listener(move |_, _, _, cx| {
-                cx.emit(OpenRelated {
-                    card: data.clone(),
-                    action: site.action(RelatedAction::Play),
-                })
-            }));
-            video.attach(
-                element.pr(ui::rem(38.)),
-                cx.global::<ui_core::services::CurrentSettings>().0.scale(),
-                cx,
-            )
+            menu.bind(element)
         };
         let list = related_list().when_some(selected, |list, index| {
             let pending = self.reveal_related_row.clone();

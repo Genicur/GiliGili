@@ -543,6 +543,7 @@ impl LibraryView {
             .flatten()
             .collect::<Vec<_>>()
             .join(" · ");
+            let (cover, menu, actions) = view.entry_controls(item, cover, MediaLayout::Grid, cx);
             let content = ui::page::media_card(
                 ("preview", index),
                 &entry_title(item),
@@ -552,7 +553,6 @@ impl LibraryView {
                 view.palette,
             );
             let content = view.entry_link(content, item, cx);
-            let (menu, actions) = view.entry_controls(item, cx);
             let content = content.when_some(actions, |card, actions| actions.attach(card, view.palette));
             Some(match menu {
                 Some(menu) => menu.attach(content),
@@ -690,10 +690,11 @@ impl LibraryView {
         } else {
             thumbnail(image, item.duration, item.progress, self.palette)
         };
-        let (menu, actions) = self.entry_controls(item, cx);
+        let (cover, menu, actions) = self.entry_controls(item, cover, self.layout, cx);
         let row = video
             .row(("library-entry", index))
             .compact(true)
+            .metadata(if history && grid { None } else { viewed })
             .menu(menu)
             .actions(actions.map(|actions| {
                 if grid {
@@ -726,48 +727,49 @@ impl LibraryView {
                 cx.listener(move |view, &checked: &bool, _, cx| view.set_selected(&key, checked, cx)),
             )
         });
-        let metadata = if history && grid { None } else { viewed };
-        row.metadata(metadata)
-            .selection(selection)
-            .render(content)
-            .when(!grid, |row| {
-                row.on_hover(cx.listener(move |view, &hovered, _, cx| {
-                    if hovered || view.hovered == Some(index) {
-                        view.hovered = hovered.then_some(index);
-                        cx.notify();
-                    }
-                }))
-            })
+        row.selection(selection).render(content).when(!grid, |row| {
+            row.on_hover(cx.listener(move |view, &hovered, _, cx| {
+                if hovered || view.hovered == Some(index) {
+                    view.hovered = hovered.then_some(index);
+                    cx.notify();
+                }
+            }))
+        })
     }
 
     fn entry_controls(
         &self,
         item: &ListItem,
+        cover: Div,
+        layout: MediaLayout,
         cx: &Context<Self>,
-    ) -> (Option<CardMenu>, Option<RowActions>) {
+    ) -> (Div, Option<CardMenu>, Option<RowActions>) {
         if self.selection.is_some() {
-            return (None, None);
+            return (cover, None, None);
         }
         let video = self.entry_video(item, cx);
         let remove = self.entry_removal(item, cx);
-        let quick = video.as_ref().map(|video| match self.list {
-            LibraryList::History => video.later(cx).button().into_any_element(),
-            LibraryList::WatchLater => {
-                let prefs = &cx.global::<CurrentSettings>().0.video;
-                let quick_folder = self
-                    .account
-                    .as_ref()
-                    .filter(|_| prefs.quick_favorite)
-                    .and_then(|account| prefs.default_folders.get(&account.uid).copied());
-                video.favorite_button(quick_folder, self.actions.working(), cx)
-            }
-        });
+        let (cover, quick) = match self.list {
+            LibraryList::History => crate::watch_later(layout, cover, video.as_ref(), cx),
+            LibraryList::WatchLater => (
+                cover,
+                video.as_ref().map(|video| {
+                    let prefs = &cx.global::<CurrentSettings>().0.video;
+                    let quick_folder = self
+                        .account
+                        .as_ref()
+                        .filter(|_| prefs.quick_favorite)
+                        .and_then(|account| prefs.default_folders.get(&account.uid).copied());
+                    video.favorite_button(quick_folder, self.actions.working(), cx)
+                }),
+            ),
+        };
         let actions = (quick.is_some() || remove.is_some()).then(|| {
             RowActions::default()
                 .children(quick)
                 .children(remove.as_ref().map(CardRemoval::button))
         });
-        (CardMenu::managed(video, item.target.as_ref(), remove), actions)
+        (cover, CardMenu::managed(video, item.target.as_ref(), remove), actions)
     }
 
     fn entry_link(&self, content: Stateful<Div>, item: &ListItem, cx: &Context<Self>) -> Stateful<Div> {

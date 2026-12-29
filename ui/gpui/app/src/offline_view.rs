@@ -1176,7 +1176,8 @@ impl MainView {
             metrics,
             palette,
         )
-        .compact(true);
+        .compact(true)
+        .metadata(metadata);
         let selecting = cache.selection.is_some();
         let mut row = row;
         if !selecting {
@@ -1209,7 +1210,7 @@ impl MainView {
                     view.open_cached(key.clone(), playlist.to_vec(), window, cx)
                 }))
         });
-        let row = row.metadata(metadata).selection(selection).render(content);
+        let row = row.selection(selection).render(content);
         div().min_w_0().flex().flex_col().child(row).when(inspect, |row| {
             row.child(metadata_details(app.offline().metadata(entry), palette))
         })

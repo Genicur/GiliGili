@@ -270,6 +270,16 @@ impl CardMenu {
         self.trigger(ui::page::more_button("card-more").size(ui::rem(20.)).p_0())
     }
 
+    pub fn metadata_row(&self, label: Div) -> Div {
+        div()
+            .flex()
+            .items_center()
+            .min_w_0()
+            .gap_1()
+            .child(label.flex_1().min_w_0().truncate())
+            .child(self.more())
+    }
+
     pub fn attach(self, card: Stateful<Div>) -> AnyElement {
         let more = self.more().absolute().bottom_0().right_0();
         self.bind(card.relative().child(more))
