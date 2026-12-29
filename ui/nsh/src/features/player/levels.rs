@@ -14,8 +14,10 @@ impl Drag {
         self.0.step(dy)
     }
 
-    pub(super) fn channel(self) -> Channel {
-        self.0.channel()
+    pub(super) fn finish(self, player: Player) {
+        if player.levels.finish_drag(self.0, player.video) {
+            player.mute_changed();
+        }
     }
 
     pub fn cancel(self, player: Player) {
@@ -105,7 +107,7 @@ impl Player {
                 self.clear_hint.cancel();
                 self.hint.set(None);
                 self.end_sample();
-                if self.levels.adjust(delta) {
+                if self.levels.adjust(delta, self.video) {
                     self.mute_changed();
                 }
             }
@@ -127,7 +129,7 @@ impl Player {
     }
 
     pub(super) fn set_level(self, level: u16) {
-        if self.levels.set_level(level) {
+        if self.levels.set_level(level, self.video) {
             self.mute_changed();
         }
     }

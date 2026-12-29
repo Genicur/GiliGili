@@ -49,24 +49,22 @@ fn room_controls_keep_the_stream_and_ignore_horizontal_seek() -> Result<(), &'st
         }),
     )
     .map_err(|_| "frame")?;
-    ui.press("id:live-more").map_err(|_| "more")?;
-    ui.press("id:live-more-sound").map_err(|_| "sound")?;
-    expect(&mut ui, "id:live-options")?;
+    ui.long_press("id:live-mute").map_err(|_| "sound")?;
+    expect(&mut ui, "id:live-volume")?;
     key(&mut ui, "back")?;
-    expect(&mut ui, "id:live-more-sound")?;
     let chat = |ui: &Headless| {
         ui.screen()
-            .accessibility_state("id:live-more-chat")
+            .accessibility_state("id:live-chat-toggle")
             .ok()
             .and_then(|state| state.checked)
             .ok_or("chat switch")
     };
     let before = chat(&ui)?;
-    ui.press("id:live-more-chat")
+    ui.press("id:live-chat-toggle")
         .map_err(|_| "toggle messages")?;
-    ui.press("id:live-more").map_err(|_| "more")?;
     assert_ne!(chat(&ui)?, before);
-    ui.press("id:live-more-lock").map_err(|_| "live lock")?;
+    ui.send_host_event("giligili.shortcut", json!("l"))
+        .map_err(|_| "live lock")?;
     expect(&mut ui, "id:locked-stage")?;
     assert!(ui.screen().id("id:live-mute").is_err());
     ui.clear_commands();

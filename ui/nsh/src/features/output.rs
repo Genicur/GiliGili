@@ -1,5 +1,3 @@
-//! Session controls. Retain the explicit mute independently of gain. A
-//! vertical swipe must never change system media volume or clear user mute.
 use super::*;
 use media_core::playback::{FITS, PictureFit, ScrollAction, Volume, VolumeChange, VolumeSteps};
 use nsh_core::TouchPoint;
@@ -258,7 +256,8 @@ impl Levels {
         let mute = !untracked(|| self.silent());
         if self.volume.get_untracked().level == 0 {
             // The speaker button must restore audible gain after dragging to zero.
-            self.set_level(25);
+            self.steps.replace(VolumeSteps::default());
+            self.change(25, true);
             self.flush_volume();
         }
         if self.muted.get_untracked() == mute {
@@ -287,17 +286,31 @@ impl Levels {
         self.change(level, false)
     }
 
-    /// Whether the effective mute changed (may affect automatic captions).
-    pub fn set_level(self, level: u16) -> bool {
-        self.steps.replace(VolumeSteps::default());
-        self.change(level, true)
+    fn unmute_on_raise(self, previous: u16, video: ElementRef) -> bool {
+        if self.muted.get_untracked() && self.volume.get_untracked().level > previous {
+            self.muted.set(false);
+            video.command("mute", serde_json::Value::Bool(false));
+            return true;
+        }
+        false
     }
 
-    pub fn adjust(self, delta: f32) -> bool {
+    fn apply_level(self, level: u16, video: ElementRef) -> bool {
+        let previous = self.volume.get_untracked().level;
+        let changed = self.change(level, true);
+        self.unmute_on_raise(previous, video) || changed
+    }
+
+    pub fn set_level(self, level: u16, video: ElementRef) -> bool {
+        self.steps.replace(VolumeSteps::default());
+        self.apply_level(level, video)
+    }
+
+    pub fn adjust(self, delta: f32, video: ElementRef) -> bool {
         let mut steps = self.steps.get();
         let next = steps.step(self.volume.get_untracked(), delta);
         self.steps.replace(steps);
-        let changed = self.change(next, true);
+        let changed = self.apply_level(next, video);
         self.flash_volume();
         changed
     }
@@ -327,7 +340,16 @@ impl Levels {
         });
     }
 
-    pub fn commit_volume(self) {
+    pub fn finish_drag(self, drag: LevelDrag, video: ElementRef) -> bool {
+        self.hide_after(Duration::from_millis(250));
+        if drag.channel() != Channel::Volume {
+            return false;
+        }
+        self.commit_volume();
+        self.unmute_on_raise(drag.initial(), video)
+    }
+
+    fn commit_volume(self) {
         let next = self
             .volume
             .get_untracked()
@@ -398,10 +420,6 @@ impl Levels {
 
     pub fn finish(self) {
         self.hide_after(Duration::from_millis(800));
-    }
-
-    pub fn finish_touch(self) {
-        self.hide_after(Duration::from_millis(250));
     }
 
     fn hide_after(self, delay: Duration) {
@@ -545,6 +563,7 @@ mod tests {
     fn LevelsFixture() -> impl IntoElement {
         crate::with_shell(|shell| {
             let levels = Levels::new(shell, false, None);
+            let video = element_ref();
             on_host_event("test.preview", move |value| {
                 if let Some(level) = value.as_u64() {
                     levels.preview_level(level as u16);
@@ -555,12 +574,12 @@ mod tests {
             });
             on_host_event("test.set", move |value| {
                 if let Some(level) = value.as_u64() {
-                    levels.set_level(level as u16);
+                    levels.set_level(level as u16, video);
                 }
             });
             on_host_event("test.adjust", move |value| {
                 if let Some(delta) = value.as_f64() {
-                    levels.adjust(delta as f32);
+                    levels.adjust(delta as f32, video);
                 }
             });
             on_host_event("test.toggle", move |_| {

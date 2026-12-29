@@ -635,12 +635,7 @@ impl Player {
             });
             if let ActiveGesture::Vertical { vertical, .. } = gesture {
                 match vertical {
-                    Some(Vertical::Level(level)) => {
-                        if level.channel() == crate::features::output::Channel::Volume {
-                            self.levels.commit_volume();
-                        }
-                        self.levels.finish_touch();
-                    }
+                    Some(Vertical::Level(level)) => level.finish(self),
                     Some(Vertical::Caption(_)) => self.finish_caption_drag(),
                     Some(Vertical::Details(_)) => self.finish_details(false),
                     None => {}

@@ -859,18 +859,10 @@ pub(super) fn page(
             if has_next {
                 list.push(Tool::Next);
             }
-            match shell.family {
-                UiFamily::LargeScreen => list.extend([
-                    Tool::Refresh,
-                    Tool::Chat,
-                    Tool::Quality,
-                    Tool::Sound,
-                    Tool::More,
-                ]),
-                UiFamily::Phone => {
-                    list.extend([Tool::Sound, Tool::Quality, Tool::Chat, Tool::More])
-                }
+            if shell.family != UiFamily::Phone || phone::inline_refresh(policy) {
+                list.push(Tool::Refresh);
             }
+            list.extend([Tool::Chat, Tool::Quality, Tool::Sound, Tool::More]);
             if !policy.is_tv() {
                 if shell.pip {
                     list.push(Tool::Picture);
@@ -1713,7 +1705,7 @@ impl Room {
             output::wheel_action(event, [size.width.0, size.height.0])
         {
             self.shell.note_touch_input();
-            self.levels.adjust(delta);
+            self.levels.adjust(delta, self.video);
         }
     }
 
@@ -1778,7 +1770,7 @@ impl Room {
         }
     }
 
-    fn show_sound(self, parent: Option<MoreAction>) {
+    fn show_sound(self) {
         let current = self.levels.volume.get_untracked().level;
         let steps = self.levels.choices();
         let reset_light = self.levels.light.get_untracked().is_some()
@@ -1796,12 +1788,12 @@ impl Room {
                 .map(|&v| (Levels::label(v), String::new(), v == current)),
         );
         settings.extend(steps.into_iter().map(Setting::Volume));
-        let title = if self.levels.muted.get_untracked() {
+        let title = if self.shell.tv && self.levels.muted.get_untracked() {
             "播放器音量 · 已静音"
         } else {
             "播放器音量"
         };
-        self.open_menu(LiveMenuKind::Volume, parent, title, rows, settings);
+        self.open_menu(LiveMenuKind::Volume, None, title, rows, settings);
     }
 
     fn show_picker(self, parent: Option<MoreAction>) {
@@ -1928,6 +1920,12 @@ impl Room {
         );
 
         if shell.family == UiFamily::Phone {
+            if !phone::inline_refresh(shell.policy_untracked()) {
+                push(
+                    ToolEntry::action("live-more-refresh", REFRESH, "重新连接"),
+                    Some(MoreAction::Navigate(Tool::Refresh)),
+                );
+            }
             for (tool, id, icon, name) in [
                 (Tool::Previous, "live-more-prev", PREV, "上一个直播间"),
                 (Tool::Next, "live-more-next", NEXT, "下一个直播间"),
@@ -1991,7 +1989,7 @@ impl Room {
                 self.reveal();
             }
             Setting::Volume(level) => {
-                self.levels.set_level(level);
+                self.levels.set_level(level, self.video);
                 self.levels.flush_volume();
                 self.levels.flash_volume();
                 self.reveal();
@@ -2283,11 +2281,12 @@ impl Room {
                     match key {
                         "left" | "right" => {
                             let current = self.levels.volume.get_untracked().level;
-                            self.levels.set_level(if key == "left" {
+                            let next = if key == "left" {
                                 current.saturating_sub(5)
                             } else {
                                 (current + 5).min(100)
-                            });
+                            };
+                            self.levels.set_level(next, self.video);
                         }
                         "ok" | "menu" | "back" => self.back(),
                         _ => {}
@@ -2313,7 +2312,7 @@ impl Room {
                     if self.visible.get_untracked()
                         && self.focus.get_untracked() == Tool::Sound =>
                 {
-                    self.show_sound(None)
+                    self.show_sound()
                 }
                 "menu" => self.open_more_tools(None),
                 "pageDown" | "down" => self.change.with(|change| change(true)),
@@ -2377,14 +2376,7 @@ impl Room {
             self.focus.set(tool);
             if self.use_popover() {
                 match (tool, self.overlay.get_untracked()) {
-                    (
-                        Tool::Sound,
-                        LiveOverlay::Menu {
-                            kind: LiveMenuKind::Volume,
-                            ..
-                        },
-                    )
-                    | (Tool::More, LiveOverlay::MoreTools)
+                    (Tool::More, LiveOverlay::MoreTools)
                     | (
                         Tool::Quality,
                         LiveOverlay::Menu {
@@ -2398,11 +2390,7 @@ impl Room {
                     _ => {}
                 }
             }
-            if tool == Tool::Sound && !self.shell.tv {
-                self.show_sound(None);
-            } else {
-                self.activate(tool);
-            }
+            self.activate(tool);
         };
         match tool {
             Tool::Lock => {
@@ -2505,7 +2493,11 @@ impl Room {
                     }
                 })
                 .element_ref(&self.volume_button)
-                .on_long_press(move || self.activate(Tool::Sound))
+                .on_long_press(move || {
+                    self.shell.note_touch_input();
+                    self.focus.set(Tool::Sound);
+                    self.show_sound();
+                })
                 .into_element()
             }
             Tool::Quality => hud_chip(
@@ -2521,7 +2513,14 @@ impl Room {
                 move || self.audio_only.get(),
                 press,
             )
-            .max_w(move || px(if ctx.get().is_tv() { 144. } else { 92. }))
+            .max_w(move || {
+                px(if ctx.get().is_tv() {
+                    144.
+                } else {
+                    phone::QUALITY_WIDTH
+                })
+            })
+            .when(self.shell.family == UiFamily::Phone, |v| v.flex_shrink(1.))
             .element_ref(&self.quality_button)
             .test_id("live-quality")
             .into_element(),
@@ -2653,7 +2652,7 @@ impl Room {
                 || true,
                 move |v| {
                     self.shell.note_touch_input();
-                    self.levels.set_level(v);
+                    self.levels.set_level(v, self.video);
                 },
             )
             .test_id("live-volume");
@@ -3231,10 +3230,7 @@ impl Room {
                 ..
             } = gesture
             {
-                if drag.channel() == Channel::Volume {
-                    self.levels.commit_volume();
-                }
-                self.levels.finish_touch();
+                self.levels.finish_drag(drag, self.video);
             }
         } else {
             self.gesture.replace(gesture);
@@ -4258,12 +4254,16 @@ mod tests {
                     following: false,
                     blocked: false,
                 });
+            on_back_press(move || {
+                r.back();
+                true
+            });
             on_host_event("giligili.testLock", move |_| {
                 r.set_locked(true);
                 r.lock.hide_hint();
             });
             on_host_event("giligili.testResetVolume", move |_| {
-                r.levels.set_level(100);
+                r.levels.set_level(100, r.video);
                 r.levels.flush_volume();
             });
             shell.on_shortcut(move |key| {
@@ -4578,6 +4578,44 @@ mod tests {
         ui.wait_for("id:locked-stage")?;
         assert_eq!(prop_f64(&ui, "pictureFit")?, auto_fit);
         reset_live_volume(&mut ui)?;
+        Ok(())
+    }
+
+    #[test]
+    fn live_toggles_sound_on_press_and_opens_volume_on_hold() -> Result<(), String> {
+        let storage = crate::fixture_root();
+        for width in [320, 840] {
+            let (_dir, mut ui) = open_live_fixture(&storage, width)?;
+            ui.wait_for("id:live-mute")?;
+            let button = ui.screen().layout("id:live-mute")?.ok_or("live mute")?;
+            assert!(!button.hidden && !button.clipped);
+            if width == 320 {
+                let full = ui
+                    .screen()
+                    .layout("id:live-fullscreen")?
+                    .ok_or("fullscreen")?;
+                assert!(full.bounds.right().0 <= f32::from(width) - 12.);
+                ui.press("id:live-more")?;
+                ui.wait_for("id:live-more-refresh")?;
+                ui.back()?;
+                ui.wait_for_gone("id:live-more-refresh", Duration::from_secs(2))?;
+            }
+            ui.clear_commands();
+            for (button, muted) in [("id:live-mute", true), ("id:live-unmute", false)] {
+                ui.press(button)?;
+                assert!(ui.screen().id("id:live-options").is_err());
+                assert!(ui.screen().commands().iter().any(|(_, cmd)| {
+                    matches!(cmd, nsh_core::Command::Native { name, args }
+                        if name.as_ref() == "mute" && args.as_bool() == Some(muted))
+                }));
+                ui.clear_commands();
+            }
+            ui.long_press("id:live-mute")?;
+            ui.wait_for("id:live-volume")?;
+            assert!(!ui.screen().commands().iter().any(|(_, cmd)| {
+                matches!(cmd, nsh_core::Command::Native { name, .. } if name.as_ref() == "mute")
+            }));
+        }
         Ok(())
     }
 
