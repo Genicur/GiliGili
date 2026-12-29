@@ -888,6 +888,7 @@ impl Render for LibraryView {
             return self.preview_section(cx);
         }
         let busy = self.actions.working();
+        self.apply_pending();
         if matches!(self.list, LibraryList::History)
             && let super::ContentsState::Ready { contents: Contents::Entries(entries), .. } =
                 &mut self.contents
