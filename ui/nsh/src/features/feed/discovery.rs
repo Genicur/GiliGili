@@ -466,6 +466,7 @@ impl Snapshot {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Line {
     Shortcuts,
+    Following,
     Heading(Source),
     Cards(usize, usize),
     Notice(Option<Source>),
@@ -476,6 +477,12 @@ pub(super) fn lines(b: Browser) -> Vec<Line> {
     let count = b.count.get();
     b.revision.get();
     let mut out = vec![Line::Shortcuts];
+    if !b.route.with(subpage)
+        && b.shell.preferences.with(|p| p.live_home.following)
+        && b.live_following.visible()
+    {
+        out.push(Line::Following);
+    }
     b.rows.with(|r| {
         let mut section = |source: Option<Source>, range: std::ops::Range<usize>| {
             if let Some(s) = source {
@@ -612,6 +619,15 @@ fn chip(name: String, selected: bool, press: impl Fn() + 'static) -> View {
         )
 }
 
+fn icon_action(
+    b: Browser,
+    glyph: &'static str,
+    name: &'static str,
+    press: impl Fn() + 'static,
+) -> View {
+    kit::icon_button(b.shell.ui_ctx, glyph, name, || false, || false, press).opacity(0.7)
+}
+
 fn shortcuts(b: Browser) -> View {
     let home = b.live_home;
     view().bg(tokens::BG).child(dynamic(move || {
@@ -622,7 +638,7 @@ fn shortcuts(b: Browser) -> View {
             .flex_row()
             .gap(px(4.))
             .items_center()
-            .min_h(px(46.))
+            .min_h(px(48.))
             .border_b_1()
             .border_color(tokens::hairline);
         if section == Section::Ranking {
@@ -720,14 +736,14 @@ fn shortcuts(b: Browser) -> View {
             .child(strip)
             .child(view().w(px(1.)).h(px(18.)).bg(tokens::hairline))
             .child(
-                action("分区", "live-directory-open", move || {
+                icon_action(b, icons::VIEW_GRID, "直播分区", move || {
                     channels::open_index(b, Tab::Live)
                 })
-                .flex_row()
-                .items_center()
-                .gap(px(4.))
-                .child(icon(icons::VIEW_GRID, 16., || tokens::MUTED.rgba())),
-            );
+                .test_id("live-directory-open"),
+            )
+            .children((!detail).then(|| {
+                icon_action(b, HISTORY, "观看历史", move || history(b)).test_id("live-history")
+            }));
         let mut result = view().child(row);
         if let Some(a) = current {
             let newest = matches!(
@@ -795,6 +811,29 @@ fn shortcuts(b: Browser) -> View {
     }))
 }
 
+pub(super) fn section_title(name: String, open: Option<impl Fn() + 'static>) -> View {
+    view()
+        .flex_row()
+        .items_center()
+        .min_h(px(44.))
+        .min_w_0()
+        .flex_shrink(1.)
+        .gap(px(4.))
+        .child(
+            label(name.clone(), 16., tokens::INK)
+                .font_weight(tokens::TITLE_WEIGHT)
+                .flex_shrink(1.),
+        )
+        .when_some(open, |title, open| {
+            title
+                .role(AccessibilityRole::Button)
+                .label(name)
+                .active(|v| v.opacity(0.6))
+                .on_press(open)
+                .child(icon(CHEVRON_RIGHT, 14., || tokens::MUTED.rgba()))
+        })
+}
+
 fn heading(b: Browser, source: Source) -> View {
     let home = b.live_home;
     let name = match source {
@@ -805,32 +844,15 @@ fn heading(b: Browser, source: Source) -> View {
     let open = move || match source {
         Source::Popular => b.open_grid(Browse::Live(Section::Ranking, "此刻热门".into()), None),
         Source::Area(a) => home.enter(b, a, true, LiveSort::Popular),
-        _ => {}
+        Source::Platform => {}
     };
-    let mut title = view()
-        .flex_row()
-        .items_center()
-        .min_h(px(44.))
-        .gap(px(4.))
-        .child(
-            label(name.clone(), 16., tokens::INK)
-                .font_weight(tokens::TITLE_WEIGHT)
-                .flex_shrink(1.),
-        );
-    if source != Source::Platform {
-        title = title
-            .role(AccessibilityRole::Button)
-            .label(name)
-            .on_press(open)
-            .children(
-                (source == Source::Popular)
-                    .then(|| icon(CHEVRON_RIGHT, 14., || tokens::MUTED.rgba())),
-            );
-    }
     view()
         .flex_row()
         .items_center()
-        .child(title.min_w_0().flex_shrink(1.))
+        .child(section_title(
+            name,
+            (source != Source::Platform).then_some(open),
+        ))
         .child(view().flex_1())
         .child(when(
             move || {
@@ -844,7 +866,7 @@ fn heading(b: Browser, source: Source) -> View {
                 })
             },
             move || {
-                action("换一批", &format!("live-swap-{source:?}"), move || {
+                icon_action(b, REFRESH, "换一批", move || {
                     b.rows.with(|r| {
                         if let Some(g) = r
                             .discovery
@@ -857,16 +879,9 @@ fn heading(b: Browser, source: Source) -> View {
                     });
                     home.apply(b)
                 })
-                .flex_row()
-                .items_center()
-                .gap(px(4.))
-                .child(icon(REFRESH, 14., || tokens::MUTED.rgba()))
+                .test_id(&format!("live-swap-{source:?}"))
             },
         ))
-        .children(
-            matches!(source, Source::Area(_))
-                .then(|| action("更多", &format!("live-more-{source:?}"), open)),
-        )
 }
 
 fn notice(b: Browser, source: Option<Source>) -> View {
@@ -960,6 +975,7 @@ pub(super) fn line(b: Browser, at: Position, lines: Memo<Vec<Line>>, preview: bo
         let line = lines.with(|rows| rows.get(at.index()).copied())?;
         Some(match line {
             Line::Shortcuts => shortcuts(b),
+            Line::Following => view().child(b.live_following.header(b, !preview)),
             Line::Heading(s) => heading(b, s),
             Line::Notice(s) => notice(b, s),
             Line::Cards(start, n) => {

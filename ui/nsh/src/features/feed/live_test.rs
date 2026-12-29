@@ -686,6 +686,14 @@ fn phone_live_gallery_scrolls_independently_and_opens_followed_rooms() -> Result
     ui.wait_for("id:live-following-1")?;
     let card = ui.screen().layout("id:video-card-0")?.unwrap().bounds;
     let gallery = ui.screen().layout("id:live-following")?.unwrap().bounds;
+    let history = ui.screen().layout("id:live-history")?.unwrap().bounds;
+    let directory = ui
+        .screen()
+        .layout("id:live-directory-open")?
+        .unwrap()
+        .bounds;
+    assert!(directory.origin.x < history.origin.x);
+    assert!(history.origin.y + history.size.height <= gallery.origin.y);
     assert!(gallery.origin.y.0 + gallery.size.height.0 <= card.origin.y.0);
     ui.press("id:live-following-1")?;
     ui.wait_for("text:live-room-2")?;
@@ -732,6 +740,11 @@ fn phone_live_gallery_scrolls_independently_and_opens_followed_rooms() -> Result
     ui.send_host_event("test.live", json!("gallery_empty"))?;
     ui.wait_for("id:video-card-0")?;
     assert!(ui.screen().id("id:live-following").is_err());
+    assert!(!ui.shows("关注的主播暂未开播"));
+    assert_eq!(
+        ui.screen().layout("id:live-history")?.unwrap().bounds,
+        history
+    );
     assert!(
         ui.screen()
             .layout("id:video-card-0")?
@@ -741,6 +754,9 @@ fn phone_live_gallery_scrolls_independently_and_opens_followed_rooms() -> Result
             .y
             < card.origin.y
     );
+    ui.press("id:live-history")?;
+    ui.wait_for("id:chart-title")?;
+    assert!(ui.screen().selected("label:观看历史")?);
     Ok(())
 }
 

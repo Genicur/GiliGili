@@ -19,7 +19,6 @@ pub(super) enum Entry {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Status {
     Idle,
-    Empty,
     Loading,
     Failed(NonZeroU32),
 }
@@ -216,9 +215,6 @@ impl Following {
                     .filter(|_| rooms.len() > before && rooms.len() < MAX_CARDS),
             );
         });
-        if replace && !self.has_items() {
-            self.status.set(Status::Empty);
-        }
         if replace {
             self.reveal.reset_viewport();
             self.reveal.set_grid_layout(4, 1);
@@ -373,7 +369,16 @@ impl Following {
         )
     }
 
+    pub(super) fn visible(self) -> bool {
+        self.rooms.with(|items| !items.is_empty()) || matches!(self.status.get(), Status::Failed(_))
+    }
+
     pub(super) fn header(self, b: Browser, load_more: bool) -> impl IntoElement {
+        let phone = b.shell.family == UiFamily::Phone;
+        let open = move || {
+            b.shell.note_touch_input();
+            self.open_all(b);
+        };
         let ctx = b.shell.ui_ctx;
         let width = move || {
             if b.shell.family == UiFamily::LargeScreen {
@@ -389,8 +394,9 @@ impl Following {
             move || {
                 view()
                     .w_full()
-                    .pb(px(tokens::space::MD))
-                    .gap(px(tokens::space::SM))
+                    .when(!phone, |v| {
+                        v.pb(px(tokens::space::MD)).gap(px(tokens::space::SM))
+                    })
                     .test_id("live-following")
                     .style_when(compact, |v| v.flex_row().items_center().pb(px(2.)))
                     .child(
@@ -398,13 +404,20 @@ impl Following {
                             .flex_row()
                             .items_center()
                             .gap(px(tokens::space::XS))
-                            .child(icon(LIVE, 16., || tokens::ACCENT.rgba()))
-                            .child(
-                                text("关注直播")
-                                    .text_size(px(15.))
-                                    .font_weight(tokens::TITLE_WEIGHT)
-                                    .text_color(tokens::INK),
-                            )
+                            .child(if phone {
+                                discovery::section_title("关注直播".into(), Some(open))
+                                    .test_id("live-following-all")
+                            } else {
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(tokens::space::XS))
+                                    .child(icon(LIVE, 16., || tokens::ACCENT.rgba()))
+                                    .child(
+                                        label("关注直播", 15., tokens::INK)
+                                            .font_weight(tokens::TITLE_WEIGHT),
+                                    )
+                            })
                             .child(dynamic(move || {
                                 let Status::Failed(page) = self.status.get() else {
                                     return None;
@@ -418,37 +431,24 @@ impl Following {
                                     move || self.fetch(b, page),
                                 ))
                             }))
-                            .child(view().flex_1().style_when(compact, |v| v.flex_none()))
-                            .children((b.shell.family == UiFamily::Phone).then(|| {
-                                crate::kit::controls::icon_button(
-                                    ctx,
-                                    HISTORY,
-                                    "观看历史",
-                                    || false,
-                                    || false,
-                                    move || discovery::history(b),
+                            .when(!phone, |v| {
+                                v.child(view().flex_1()).child(
+                                    ui_nsh_widgets::controls::button(
+                                        ctx,
+                                        None,
+                                        "全部",
+                                        ui_nsh_widgets::controls::ButtonVariant::Subtle,
+                                        all_focused,
+                                        || false,
+                                        || true,
+                                        open,
+                                    )
+                                    .gap(px(3.))
+                                    .child(icon(CHEVRON_RIGHT, 12., || tokens::MUTED.rgba()))
+                                    .test_id("live-following-all")
+                                    .element_ref(&reveal_focused(ctx, all_focused)),
                                 )
-                                .test_id("live-history")
-                            }))
-                            .child(
-                                ui_nsh_widgets::controls::button(
-                                    ctx,
-                                    None,
-                                    "全部",
-                                    ui_nsh_widgets::controls::ButtonVariant::Subtle,
-                                    all_focused,
-                                    || false,
-                                    || true,
-                                    move || {
-                                        b.shell.note_touch_input();
-                                        self.open_all(b);
-                                    },
-                                )
-                                .gap(px(3.))
-                                .child(icon(CHEVRON_RIGHT, 12., || tokens::MUTED.rgba()))
-                                .test_id("live-following-all")
-                                .element_ref(&reveal_focused(ctx, all_focused)),
-                            ),
+                            }),
                     )
                     .child(
                         list(
@@ -478,45 +478,23 @@ impl Following {
                         })
                         .when(load_more, |list| list.on_load_more(move || self.more(b))),
                     )
-                    .child(when(move || !compact(), crate::kit::controls::divider))
+                    .when(!phone, |v| v.child(crate::kit::controls::divider()))
             },
         )
         .otherwise(move || {
             when(
-                move || {
-                    b.shell.family == UiFamily::Phone
-                        && matches!(self.status.get(), Status::Empty | Status::Failed(_))
-                },
+                move || phone && matches!(self.status.get(), Status::Failed(_)),
                 move || {
                     view()
                         .flex_row()
                         .items_center()
                         .test_id("live-following-status")
-                        .child(
-                            label(
-                                move || {
-                                    if self.status.get() == Status::Empty {
-                                        "关注的主播暂未开播"
-                                    } else {
-                                        "关注直播加载失败"
-                                    }
-                                },
-                                14.,
-                                tokens::MUTED,
-                            )
-                            .flex_1(),
-                        )
-                        .child(when(
-                            move || matches!(self.status.get(), Status::Failed(_)),
-                            move || {
-                                discovery::action("重试", "live-follow-retry", move || {
-                                    self.load(b, true)
-                                })
-                            },
+                        .child(label("关注直播加载失败", 14., tokens::MUTED).flex_1())
+                        .child(discovery::action(
+                            "重试",
+                            "live-follow-retry",
+                            move || self.load(b, true),
                         ))
-                        .child(discovery::action("历史", "live-history", move || {
-                            discovery::history(b)
-                        }))
                 },
             )
         })

@@ -3799,13 +3799,7 @@ impl Browser {
             self.shell.family == UiFamily::Phone && self.route.get() == Browse::Home(Home::Popular)
         };
         let items = if phone_live {
-            items.sticky_header_indices([0]).header(when(
-                move || {
-                    !self.route.with(discovery::subpage)
-                        && self.shell.preferences.with(|p| p.live_home.following)
-                },
-                move || self.live_following.header(self, preview_offset.is_none()),
-            ))
+            items.sticky_header_indices([0])
         } else if header == GridHeader::Live {
             items.header(self.live_following.header(self, preview_offset.is_none()))
         } else if popular() {
