@@ -2396,6 +2396,7 @@ dependencies = [
  "adapter",
  "app-core",
  "async-channel",
+ "base64 0.22.1",
  "chrono",
  "cosmic-text",
  "danmaku-core",

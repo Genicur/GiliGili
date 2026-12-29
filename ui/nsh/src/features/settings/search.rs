@@ -114,6 +114,7 @@ impl Hit {
             Setting::PauseDisconnect => "耳机 拔出 蓝牙 音频输出",
             Setting::SystemControls => "锁屏标题 通知 控制中心 耳机 媒体键",
             Setting::PrivateTitle => "隐藏播放信息 标题 隐私",
+            Setting::ClipboardLinks => "剪贴板 复制 粘贴 分享 短链接",
             Setting::TrackButtons => "耳机 上一首 下一首 快进 快退 切换选集",
             Setting::Visual(Visual::Wallpaper) => {
                 "图片 背景模糊 遮罩浓度 界面不透明度 面板不透明度 导航栏不透明度"

@@ -2,9 +2,8 @@
 
 use crate::common::*;
 use nsh_core::prelude::{Size, px};
-use nsh_testing::{DialogAnswer, Headless};
+use nsh_testing::Headless;
 use serde_json::json;
-use std::time::Duration;
 
 fn bounds(ui: &Headless, id: &'static str) -> Result<(f32, f32), &'static str> {
     let rect = ui.screen().layout(id).ok().flatten().ok_or(id)?.bounds;
@@ -25,13 +24,10 @@ fn portrait_stage_preserves_the_media_and_the_detail_tabs() -> Result<(), &'stat
     let (_private, mut ui) = guest_live_platform(false, true, false)?;
     resize(&mut ui, 410., 800.)?;
     ui.answer_dialogs_myself();
-    ui.send_url_scheme("https://www.bilibili.com/video/BV1et411b73Z?p=2&t=44");
-    ui.wait_until("preview", Duration::from_secs(5), |s| {
-        !s.dialogs().is_empty()
-    })
-    .map_err(|_| "preview")?;
-    ui.answer_dialog(DialogAnswer::Press("打开".into()))
-        .map_err(|_| "confirm")?;
+    accept_incoming(
+        &mut ui,
+        "https://www.bilibili.com/video/BV1et411b73Z?p=2&t=44",
+    )?;
     let id = wait_media(&mut ui, 0)?;
     let status = |ui: &mut Headless, width: u32, height: u32, ratio: f64| {
         ui.native_event(

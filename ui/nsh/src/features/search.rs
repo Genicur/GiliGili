@@ -56,6 +56,7 @@ pub(super) enum Area {
 }
 
 pub(super) enum Selection {
+    Link(mobile_client::incoming::Incoming),
     Content(Destination),
     Topics(String),
 }

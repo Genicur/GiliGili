@@ -56,6 +56,11 @@ final class GiliGiliScene: UIResponder, UIWindowSceneDelegate {
     }
 
     #if os(iOS)
+    func sceneDidBecomeActive(_ scene: UIScene) {
+        DownloadActivityPresenter.shared.resume()
+        (window?.rootViewController as? GiliGiliController)?.consumeSharedLink()
+    }
+
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
         guard let controller = window?.rootViewController as? GiliGiliController else { return }
         for context in URLContexts {
@@ -198,6 +203,8 @@ final class GiliGiliController: UIViewController {
     private var lastCanRotate: Bool?
     private var inPiP = false
     private var pendingURLs: [URL] = []
+    private var lastDirectLink = Date.distantPast
+    private let clipboard = ClipboardSuggestions()
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
     private var backgroundGraceTimer: Task<Void, Never>?
     #endif
@@ -353,6 +360,7 @@ final class GiliGiliController: UIViewController {
             accountOpen = open
             #if os(iOS)
             if open {
+                clipboard.cancel()
                 GiliGiliVideoSurface.stopAllPiP(in: view)
             }
             #endif
@@ -388,6 +396,7 @@ final class GiliGiliController: UIViewController {
     func setPiPActive(_ active: Bool) {
         guard inPiP != active else { return }
         inPiP = active
+        if active { clipboard.cancel() }
         if let host {
             giligili_pip_mode(host, active)
         }
@@ -411,6 +420,39 @@ final class GiliGiliController: UIViewController {
     }
 
     func receiveIncomingURL(_ url: URL) {
+        clipboard.skip()
+        lastDirectLink = Date()
+        enqueueIncomingURL(url)
+    }
+
+    func consumeSharedLink() {
+        let cutoff = lastDirectLink
+        Task { [weak self] in
+            let stored = await Task.detached { ShareInbox.shared()?.take(after: cutoff) }.value
+            guard let self, self.lastDirectLink == cutoff else { return }
+            if let stored {
+                self.clipboard.skip()
+                self.enqueueIncomingURL(stored)
+            } else if self.view.window?.windowScene?.activationState == .foregroundActive {
+                self.checkClipboard()
+            }
+        }
+    }
+
+    func enableClipboard(_ enabled: Bool) {
+        clipboard.enabled = enabled
+    }
+
+    private func checkClipboard() {
+        guard !accountOpen, !inPiP else { return }
+        clipboard.check { [weak self] link in
+            guard let self, let host = self.host, !self.accountOpen, !self.inPiP,
+                  self.view.window?.windowScene?.activationState == .foregroundActive else { return }
+            link.withCString { giligili_clipboard_suggestion(host, $0) }
+        }
+    }
+
+    private func enqueueIncomingURL(_ url: URL) {
         if host != nil {
             deliverIncomingURL(url)
         } else if pendingURLs.count < 8 {
@@ -433,6 +475,7 @@ final class GiliGiliController: UIViewController {
     }
 
     func beginBackgroundGrace() {
+        clipboard.background()
         endBackgroundGrace()
         if BackgroundDownloads.shared.enterBackground() {
             return

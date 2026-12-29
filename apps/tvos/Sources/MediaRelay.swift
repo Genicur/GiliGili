@@ -124,6 +124,7 @@ struct GiliGiliVideoSource: Equatable, Sendable {
     let referer: String
     let userAgent: String
     let title: String
+    let artist: String?
     let position: Int64
     let playing: Bool
     let speed: Float
@@ -240,6 +241,7 @@ struct GiliGiliVideoSource: Equatable, Sendable {
         pauseOnDisconnect = map["pauseOnDisconnect"] as? Bool ?? true
         systemMedia = map["systemMedia"] as? Bool ?? true
         title = SystemPlaybackPolicy.sanitizeTitle(map["title"] as? String, systemMedia: systemMedia)
+        artist = systemMedia ? (map["artist"] as? String).map { String($0.prefix(256)) } : nil
         hasPrevious = map["hasPrevious"] as? Bool ?? false
         hasNext = map["hasNext"] as? Bool ?? false
         seekTrackKeys = map["seekTrackKeys"] as? Bool ?? false
