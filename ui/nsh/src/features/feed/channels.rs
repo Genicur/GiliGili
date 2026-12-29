@@ -30,7 +30,7 @@ pub(super) fn rank_queue(route: &Browse) -> bool {
 
 pub(super) fn controls(route: &Browse) -> Option<(usize, usize)> {
     match route.tab()? {
-        Home::Ranking | Home::Weekly => Some((0, usize::from(!route.portrait()))),
+        Home::Ranking | Home::Weekly => Some((0, 0)),
         Home::Anime | Home::Film => match route {
             Browse::Channel(Channel::Following(_)) => None,
             Browse::Channel(Channel::Index(..)) => Some((1, 1)),
@@ -113,7 +113,6 @@ pub(super) fn start(
 
 fn select(b: Browser, tab: Home, index: usize) {
     let panel = match (tab, index) {
-        (Home::Ranking | Home::Weekly, 1) => return b.offer_queue(None),
         (Home::Ranking, _) => Directory::Ranks,
         (Home::Weekly, _) => Directory::Weeks,
         (Home::Anime | Home::Film, 0) => {

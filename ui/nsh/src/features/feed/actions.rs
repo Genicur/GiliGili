@@ -369,7 +369,7 @@ impl Menu {
                 Choice::new("听视频", "", false).icon(icons::HEADSET),
             ));
         }
-        if tv && !in_mine {
+        if !in_mine && (tv || self.browser.phone_chart()) {
             rows.push((
                 Action::Queue,
                 Choice::new("播放列表", "", false).icon(icons::PLAYLIST),
