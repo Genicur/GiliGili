@@ -1,4 +1,4 @@
-name: Android build runner
+name: Google Cloud Linux runner
 
 on:
   workflow_call:
@@ -22,7 +22,7 @@ jobs:
     outputs:
       runner: ${{ steps.check.outputs.runner || steps.ready.outputs.runner }}
     steps:
-      - name: Check credit window and Android runner
+      - name: Check credit window and cloud runner
         id: check
         env:
           CREDIT_UNTIL: ${{ vars.GCE_CI_CREDIT_UNTIL }}
@@ -50,7 +50,7 @@ jobs:
           create_credentials_file: false
           export_environment_variables: false
 
-      - name: Start Android runner and wait for registration
+      - name: Start cloud runner and wait for registration
         id: ready
         if: steps.auth.outcome == 'success'
         env:
