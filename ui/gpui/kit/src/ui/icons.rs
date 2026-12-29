@@ -163,6 +163,7 @@ icons! {
     "layout-dashboard" => "view-grid",
     "link" => "link",
     "link-2" => "link",
+    "list" => "list",
     "list-video" => "playlist-play",
     "loader" => "refresh",
     "loader-circle" => "refresh",
