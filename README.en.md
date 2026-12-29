@@ -10,12 +10,57 @@
 
 <p align="center">
   <a href="https://giligili.wenmou.top/">Website</a> ·
-  <a href="https://giligili.wenmou.top/#download">Download and install</a> ·
+  <a href="#installation">Download and install</a> ·
   <a href="https://github.com/mengdehong/GiliGili/releases">GitHub Releases</a> ·
   <a href="docs/BENCHMARK.md">Benchmarks</a>
 </p>
 
 [![GiliGili home screen, appearance settings, standard playback, and theater mode](docs/screenshot/overview.webp)](docs/screenshot/overview.webp)
+
+## Installation
+
+Download the package for your device from the [website](https://giligili.wenmou.top/#download) or [GitHub Releases](https://github.com/mengdehong/GiliGili/releases).
+
+### macOS
+
+Choose `giligili-macos-arm64.dmg` for Apple silicon or `giligili-macos-x64.dmg` for Intel Macs. Open the disk image and drag `GiliGili.app` into Applications.
+
+Apple has not notarized the current build. If [macOS blocks the app](https://support.apple.com/en-us/102445) on first launch, verify the download source and file integrity before running these commands in Terminal. The first command removes the quarantine attribute from the app bundle and its contents.
+
+```sh
+xattr -dr com.apple.quarantine "/Applications/GiliGili.app"
+open "/Applications/GiliGili.app"
+```
+
+### Windows
+
+Install from the [Microsoft Store](https://apps.microsoft.com/detail/9nwjwfppwdzq) or run `winget install 9NWJWFPPWDZQ`.
+
+For a manual installation, download and run `giligili-windows-x64.exe` or `giligili-windows-arm64.exe`. The standalone installer is unsigned, so your browser may block the download. Select **Keep** only if you trust the file.
+
+### Linux
+
+**Flatpak (x64)**
+
+```sh
+flatpak install --user --from https://download.giligili.wenmou.top/flatpak/top.wenmou.giligili.flatpakref
+```
+
+**AppImage**
+
+Run these commands in the download directory. On ARM64, use `giligili-linux-arm64.AppImage` in both commands.
+
+```sh
+chmod +x ./giligili-linux-x64.AppImage
+./giligili-linux-x64.AppImage
+```
+
+### Arch Linux
+
+Choose one of the following AUR packages. These examples use `paru`.
+
+- Install the prebuilt [giligili-bin](https://aur.archlinux.org/packages/giligili-bin) package with `paru -S giligili-bin`.
+- Build [giligili](https://aur.archlinux.org/packages/giligili) from source with `paru -S giligili`.
 
 ## Disclaimer and license
 
