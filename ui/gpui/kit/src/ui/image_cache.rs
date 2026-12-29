@@ -10,14 +10,13 @@ use gpui_kit::{
     Bounds, Pixels, App, AppContext, Asset, Entity, EntityId, Global, RenderImage, Window, WindowId,
 };
 
-use super::image_policy::{Budget, Motion, Uploads, Visibility, MAX_LOADS, MAX_LOADS_WHILE_WARMING};
+use super::image_policy::{
+    Budget, ImageRetry, Motion, Uploads, Visibility, MAX_FAILURES, MAX_LOADS, MAX_LOADS_WHILE_WARMING,
+};
 use ui_core::services::CachePolicy;
 use super::{CoverImage, CoverSource, CoverVariant, LocalImage, LocalImageSource, LocalStamp};
 use crate::gallery::pictures::{ThumbnailAsset, ThumbnailSource};
 use ui_core::navigation::VisitKey;
-
-const MAX_FAILURES: usize = 64;
-const RETRY_DELAY: Duration = Duration::from_secs(30);
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(crate) enum ImageKey {
@@ -135,7 +134,7 @@ impl WindowClaims {
 enum Status {
     Pending { scope: ReadScope, priority: Priority },
     Ready(usize),
-    Failed,
+    Failed(ImageRetry),
 }
 
 struct Entry {
@@ -169,7 +168,7 @@ impl ImageCache {
                 .values()
                 .filter_map(|entry| match entry.status {
                     Status::Ready(bytes) => Some(bytes as u64),
-                    Status::Pending { .. } | Status::Failed => None,
+                    Status::Pending { .. } | Status::Failed(_) => None,
                 })
                 .sum()
         })
@@ -456,20 +455,15 @@ impl ImageCache {
     ) -> bool {
         let now = Instant::now();
         let cache = cx.global::<Self>();
-        let expired = match cache.entries.get(key) {
-            Some(entry)
-                if matches!(entry.status, Status::Failed)
-                    && now.duration_since(entry.used) >= RETRY_DELAY =>
-            {
-                true
-            }
+        let previous = match cache.entries.get(key).map(|entry| &entry.status) {
+            Some(Status::Failed(retry)) if now >= retry.at => Some(*retry),
             Some(_) => return true,
-            None => false,
+            None => None,
         };
         if cache.pending >= MAX_LOADS {
             return false;
         }
-        if expired {
+        if previous.is_some() {
             Self::dispose(vec![key.clone()], cx, None);
         }
         let scene_read = cx.new(|_| ());
@@ -502,7 +496,7 @@ impl ImageCache {
                     .map(<[u8]>::len)
                     .sum()
             });
-            Self::loaded(&key, load_id, bytes, cx);
+            Self::loaded(&key, load_id, bytes, previous, cx);
         });
         true
     }
@@ -518,7 +512,7 @@ impl ImageCache {
                 *priority = Priority::Cover;
                 scope.promote(Priority::Cover);
             }
-            if !matches!(entry.status, Status::Failed) {
+            if !matches!(entry.status, Status::Failed(_)) {
                 entry.used = Instant::now();
             }
             let scene_read = entry.scene_read.clone();
@@ -532,7 +526,13 @@ impl ImageCache {
         });
     }
 
-    fn loaded(key: &ImageKey, load_id: EntityId, bytes: Option<usize>, cx: &mut App) {
+    fn loaded(
+        key: &ImageKey,
+        load_id: EntityId,
+        bytes: Option<usize>,
+        previous: Option<ImageRetry>,
+        cx: &mut App,
+    ) {
         let cache = cx.global_mut::<Self>();
         let Some(entry) = cache.entries.get_mut(key) else {
             return;
@@ -542,10 +542,13 @@ impl ImageCache {
         }
         cache.pending -= 1;
         let claimed = cache.windows.values().any(|claims| claims.images.contains(key));
-        entry.status = bytes.map_or(Status::Failed, Status::Ready);
-        if bytes.is_none() {
-            entry.used = Instant::now();
-        }
+        entry.status = match bytes {
+            Some(bytes) => Status::Ready(bytes),
+            None => {
+                entry.used = Instant::now();
+                Status::Failed(ImageRetry::failed(entry.used, previous))
+            }
+        };
         Self::wake_waiting(cx);
         if !claimed || bytes.is_none() {
             cx.defer(|cx| Self::trim(cx, None, false));
@@ -591,7 +594,7 @@ impl ImageCache {
                 Status::Pending { .. } if cancel_inactive && !active(key, entry) => {
                     evicted.push(key.clone());
                 }
-                Status::Failed if !active(key, entry) => failures.push((entry.used, key.clone())),
+                Status::Failed(_) if !active(key, entry) => failures.push((entry.used, key.clone())),
                 _ => {}
             }
         }
@@ -620,7 +623,7 @@ impl ImageCache {
                         freed_slot = true;
                     }
                     Status::Ready(bytes) => freed_pixels |= bytes != 0,
-                    Status::Failed => {}
+                    Status::Failed(_) => {}
                 }
                 if let ImageKey::Cover(source) = &key
                     && let Some(variants) = cache.variants.get_mut(&source.url)

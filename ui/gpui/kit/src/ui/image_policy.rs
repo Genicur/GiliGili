@@ -1,7 +1,7 @@
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use gpui_kit::{App, AppContext, Bounds, Entity, Pixels, Point, RenderImage, Window};
@@ -13,6 +13,23 @@ pub(super) const MAX_LOADS: usize = 16;
 pub(super) const MAX_LOADS_WHILE_WARMING: usize = MAX_LOADS / 2;
 const MAX_UPLOADS: usize = 8;
 pub(super) const FAST_UPLOADS: usize = MAX_UPLOADS / 2;
+pub(super) const MAX_FAILURES: usize = 64;
+
+#[derive(Clone, Copy)]
+pub(super) struct ImageRetry {
+    pub at: Instant,
+    delay: Duration,
+}
+
+impl ImageRetry {
+    pub fn failed(now: Instant, previous: Option<Self>) -> Self {
+        let limit = Duration::from_secs(30);
+        let delay = previous
+            .filter(|last| now.saturating_duration_since(last.at) < limit)
+            .map_or(Duration::from_secs(5), |last| (last.delay * 2).min(limit));
+        Self { at: now + delay, delay }
+    }
+}
 
 pub(super) struct Budget {
     pub feed: usize,
@@ -256,6 +273,20 @@ impl Uploads {
 mod tests {
     use super::*;
     use gpui_kit::{TestAppContext, TestDispatcher, point, px, size};
+
+    #[test]
+    fn image_retries_back_off_and_reset_after_a_quiet_period() {
+        let mut now = Instant::now();
+        let mut previous = None;
+        for seconds in [5, 10, 20, 30, 30] {
+            let retry = ImageRetry::failed(now, previous);
+            now += Duration::from_secs(seconds);
+            assert_eq!(retry.at, now);
+            previous = Some(retry);
+        }
+        now += Duration::from_secs(30);
+        assert_eq!(ImageRetry::failed(now, previous).at, now + Duration::from_secs(5));
+    }
 
     #[test]
     fn preload_only_the_nearby_band_on_each_axis() {

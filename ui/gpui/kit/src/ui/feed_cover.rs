@@ -1,12 +1,12 @@
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashMap, HashSet},
     mem,
     num::NonZeroU16,
     sync::{
         Arc,
         atomic::{AtomicU8, Ordering},
     },
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use super::{
@@ -19,12 +19,13 @@ use app_core::{
 };
 use gpui::{AppContext, BorrowAppContext, Entity};
 use gpui_kit::{App, Bounds, Div, EntityId, Global, ObjectFit, Pixels, RenderImage, Task, Window, WindowId};
-use super::image_policy::{Motion, Uploads, Visibility, FAST_UPLOADS, MAX_LOADS, MAX_LOADS_WHILE_WARMING};
+use super::image_policy::{
+    ImageRetry, Motion, Uploads, Visibility, FAST_UPLOADS, MAX_FAILURES, MAX_LOADS,
+    MAX_LOADS_WHILE_WARMING,
+};
 
 const RETAINED_HOME_COVERS: usize = 16;
 const MAX_DECODED: usize = 256;
-const MAX_FAILURES: usize = 64;
-const RETRY_DELAY: Duration = Duration::from_secs(30);
 
 const RETURN_SIZE: CoverSize = CoverSize {
     width: NonZeroU16::new(192).unwrap(),
@@ -280,7 +281,7 @@ struct FeedCovers {
     painted: Option<HashSet<Arc<str>>>,
     loading: HashMap<CoverKey, LoadingCover>,
     decoded: HashMap<CoverKey, DecodedCover>,
-    failed: VecDeque<(CoverKey, Instant)>,
+    failed: HashMap<CoverKey, ImageRetry>,
     recommendations: HashSet<CoverKey>,
     previews: Option<Task<()>>,
     waiting_for_capacity: HashSet<EntityId>,
@@ -380,11 +381,8 @@ impl FeedCovers {
         self.loading.keys().find(|pending| pending.compatible(key)).cloned()
     }
 
-    fn retry_allowed(&mut self, key: &CoverKey, now: Instant) -> bool {
-        while self.failed.front().is_some_and(|(_, retry)| *retry <= now) {
-            self.failed.pop_front();
-        }
-        !self.failed.iter().any(|(failed, _)| failed == key)
+    fn retry_allowed(&self, key: &CoverKey, now: Instant) -> bool {
+        self.failed.get(key).is_none_or(|retry| now >= retry.at)
     }
 
     fn ensure(cx: &mut App) {
@@ -677,6 +675,7 @@ impl FeedCovers {
         match (loading.state.cancelled(), image) {
             (true, _) => covers.forget_cover(&key),
             (false, Some((image, bytes))) => {
+                covers.failed.remove(&key);
                 covers.bytes += bytes;
                 for window in covers.windows.values_mut() {
                     if window.holds_compatible(&key) {
@@ -687,10 +686,13 @@ impl FeedCovers {
             }
             (false, None) => {
                 covers.forget_cover(&key);
-                if covers.failed.len() == MAX_FAILURES {
-                    covers.failed.pop_front();
+                let previous = covers.failed.remove(&key);
+                if covers.failed.len() == MAX_FAILURES
+                    && let Some((first, _)) = covers.failed.iter().min_by_key(|(_, retry)| retry.at)
+                {
+                    covers.failed.remove(&first.clone());
                 }
-                covers.failed.push_back((key, Instant::now() + RETRY_DELAY));
+                covers.failed.insert(key, ImageRetry::failed(Instant::now(), previous));
             }
         }
         let mut waiters = mem::take(&mut covers.waiting_for_capacity);
@@ -1039,6 +1041,38 @@ mod tests {
             gpui_kit::px(height),
             scale,
         ))
+    }
+
+    #[test]
+    fn successful_cover_retry_clears_the_failure_without_blocking_other_sizes() {
+        let app = gpui_kit::TestAppContext::build(gpui_kit::TestDispatcher::new(0), None);
+        app.update(|cx| {
+            FeedCovers::ensure(cx);
+            let key = CoverKey {
+                url: "cover".into(),
+                resolution: display(320., 180., 1.),
+            };
+            let complete = |image, cx: &mut App| {
+                cx.global_mut::<FeedCovers>().loading.insert(
+                    key.clone(),
+                    LoadingCover {
+                        _task: Task::ready(()),
+                        views: HashSet::new(),
+                        state: Arc::default(),
+                    },
+                );
+                FeedCovers::loaded(key.clone(), Instant::now(), image, cx);
+            };
+            let now = Instant::now();
+            complete(None, cx);
+            let covers = cx.global::<FeedCovers>();
+            assert!(!covers.retry_allowed(&key, now));
+            assert!(covers.retry_allowed(&key, covers.failed[&key].at));
+            let other = CoverKey { resolution: display(640., 360., 1.), ..key.clone() };
+            assert!(covers.retry_allowed(&other, now));
+            complete(Some(render_cover(DynamicImage::new_rgba8(320, 180))), cx);
+            assert!(cx.global::<FeedCovers>().retry_allowed(&key, now));
+        });
     }
 
     #[test]
