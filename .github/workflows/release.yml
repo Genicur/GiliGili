@@ -81,7 +81,6 @@ jobs:
         with:
           shared-key: tools-ci
           workspaces: tools/ci
-          cache-all-crates: 'true'
           cache-bin: 'false'
           save-if: false
       - id: resolve
@@ -311,17 +310,15 @@ jobs:
         run: |
           if [[ "$RUNNER_ENVIRONMENT" == self-hosted ]]; then
             cache_root="$(dirname "$RUNNER_TEMP")/giligili-ci-cache/mobile"
-            mkdir -p "$cache_root"/{nsh,target,mpv-target,libmpv,gradle} outputs/mobile/build
+            mkdir -p "$cache_root"/{nsh,target,libmpv,gradle} outputs/mobile/build
             rm -rf outputs/mobile/build/gradle
             ln -sfn "$cache_root/gradle" outputs/mobile/build/gradle
             export GILIGILI_NSH_SOURCE="${GILIGILI_NSH_SOURCE:-$cache_root/nsh}"
             export GILIGILI_MOBILE_TARGET_DIR="${GILIGILI_MOBILE_TARGET_DIR:-$cache_root/target}"
-            export GILIGILI_MOBILE_MPV_TARGET_DIR="${GILIGILI_MOBILE_MPV_TARGET_DIR:-$cache_root/mpv-target}"
             export GILIGILI_ANDROID_LIBMPV_DIR="${GILIGILI_ANDROID_LIBMPV_DIR:-$cache_root/libmpv}"
             {
               echo "GILIGILI_NSH_SOURCE=$GILIGILI_NSH_SOURCE"
               echo "GILIGILI_MOBILE_TARGET_DIR=$GILIGILI_MOBILE_TARGET_DIR"
-              echo "GILIGILI_MOBILE_MPV_TARGET_DIR=$GILIGILI_MOBILE_MPV_TARGET_DIR"
               echo "GILIGILI_ANDROID_LIBMPV_DIR=$GILIGILI_ANDROID_LIBMPV_DIR"
             } >> "$GITHUB_ENV"
           fi

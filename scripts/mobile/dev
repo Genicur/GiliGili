@@ -429,11 +429,11 @@ build_apk() {
     flock 9
     stage_java
     if [[ $variant == release && ${GILIGILI_TABLET_PREVIEW:-0} != 1 ]]; then
-        android_gradle :app:clean :app:assembleRelease :app:assembleTv
+        android_gradle :app:assembleRelease :app:assembleTv
         finish_apk release "$arch"
         finish_apk tv "$arch"
     else
-        android_gradle :app:clean ":app:assemble${variant^}"
+        android_gradle ":app:assemble${variant^}"
         finish_apk "$variant" "$arch" "${3:-}"
     fi
     exec 9>&-
