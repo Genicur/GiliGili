@@ -2,6 +2,17 @@ use super::*;
 use crate::kit::controls::{check_button, checks_fit, control_row};
 
 impl Setting {
+    pub(super) fn danmaku_visibility(self) -> Option<&'static str> {
+        match self {
+            Self::Comment(Control::Scroll) => Some("显示滚动弹幕"),
+            Self::Comment(Control::Top) => Some("显示顶部弹幕"),
+            Self::Comment(Control::Bottom) => Some("显示底部弹幕"),
+            Self::Comment(Control::Colored) => Some("显示彩色弹幕"),
+            Self::Comment(Control::Advanced) => Some("显示高级弹幕"),
+            _ => None,
+        }
+    }
+
     fn short_label(self) -> &'static str {
         match self {
             Self::VideoComments => "视频",
@@ -41,13 +52,17 @@ impl Editor {
                 Comment(Control::Bottom),
                 Comment(Control::Colored),
                 Comment(Control::Advanced),
-            ] => ("屏蔽弹幕类型", items),
+            ] => ("按类型显示", items),
             _ => return None,
         };
-        let width = self.row_usable_width();
-        let names = fields.iter().copied().map(Setting::short_label);
-        (fields.len() >= 2 && (width < 560. || checks_fit(ctx, names, width * 0.62)))
-            .then_some((title, fields))
+        if matches!(fields.first(), Some(Attachment(_))) {
+            let width = self.row_usable_width();
+            let names = fields.iter().copied().map(Setting::short_label);
+            if width >= 560. && !checks_fit(ctx, names, width * 0.62) {
+                return None;
+            }
+        }
+        (fields.len() >= 2).then_some((title, fields))
     }
 
     pub(super) fn switch_buttons(
@@ -58,10 +73,23 @@ impl Editor {
     ) -> View {
         let ctx = self.shell.ui_ctx;
         let (unavailable, help) = self.setting_help(items[0], input);
-        let stacked = self.row_usable_width() < 560.;
-        let buttons = items.iter().copied().map(|item| {
+        let width = self.row_usable_width();
+        let stacked = width < 560.
+            || !checks_fit(
+                ctx.get(),
+                items.iter().copied().map(Setting::short_label),
+                width * 0.62,
+            );
+        let button = |item: Setting| {
             let focus = move || self.focused(FocusArea::Item(item));
-            let checked = move || self.checked(item);
+            let visibility = item.danmaku_visibility();
+            let checked = move || {
+                if visibility.is_some() {
+                    !self.checked(item)
+                } else {
+                    self.checked(item)
+                }
+            };
             let target = self.setting_target(item);
             check_button(
                 ctx,
@@ -75,8 +103,7 @@ impl Editor {
                     self.activate(item);
                 },
             )
-            .when(stacked && items.len() >= 4, |v| v.w(relative(0.48)))
-            .label(item.title())
+            .label(visibility.unwrap_or_else(|| item.title()))
             .test_id(item.id())
             .element_ref(&target)
             .border_color(move || {
@@ -86,13 +113,25 @@ impl Editor {
                     tokens::transparent()
                 }
             })
-        });
-        let row = view()
-            .flex_row()
-            .items_center()
-            .gap(px(tokens::space::XS))
-            .when(stacked, |v| v.w_full().flex_wrap())
-            .children(buttons);
+        };
+        let row = if matches!(items[0], Setting::Attachment(_)) {
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(tokens::space::XS))
+                .when(stacked, |v| v.w_full().flex_wrap())
+                .children(items.iter().copied().map(|item| {
+                    button(item).when(stacked && items.len() >= 4, |v| v.w(relative(0.48)))
+                }))
+        } else {
+            let slot = width / items.len() as f32;
+            let wrap = stacked
+                && items.len() >= 4
+                && items
+                    .iter()
+                    .any(|item| !checks_fit(ctx.get(), std::iter::once(item.short_label()), slot));
+            joined_switches(items, stacked, wrap, button)
+        };
         control_row(ctx, None, title, help, row, || false, stacked)
             .px(move || px(settings::row_padding(ctx.get())))
             .min_h(px(48.))
@@ -117,4 +156,72 @@ impl Editor {
             };
         Some((items, items.iter().position(|&s| s == item)?))
     }
+}
+
+fn joined_switches(
+    items: &[Setting],
+    stacked: bool,
+    wrap: bool,
+    button: impl Fn(Setting) -> View,
+) -> View {
+    let columns = if wrap {
+        items.len().div_ceil(2)
+    } else {
+        items.len()
+    };
+    let height = if wrap {
+        tokens::MIN_TOUCH_TARGET
+    } else {
+        settings::SEGMENT_HEIGHT
+    };
+    let vertical = px((tokens::MIN_TOUCH_TARGET - height) * 0.5);
+    let radius = px(tokens::radius::SM - 1.);
+    let mut group = view()
+        .flex_col()
+        .when(stacked, |v| v.w_full())
+        .when(wrap, |v| v.overflow_hidden())
+        .rounded(px(tokens::radius::SM))
+        .bg(tokens::BG)
+        .border(tokens::hairline_width)
+        .border_color(tokens::BORDER);
+    for (index, row) in items.chunks(columns).enumerate() {
+        if index > 0 {
+            group = group.child(view().w_full().h(tokens::hairline_width).bg(tokens::BORDER));
+        }
+        let buttons = row.iter().enumerate().map(|(i, &item)| {
+            button(item)
+                .relative()
+                .when(stacked, |v| v.flex_1())
+                .h(px(height))
+                .hit_slop(move || EdgeInsets {
+                    top: vertical,
+                    bottom: vertical,
+                    ..Default::default()
+                })
+                .rounded(|| px(0.))
+                .when(!wrap && i == 0, |v| v.rounded_tl(radius).rounded_bl(radius))
+                .when(!wrap && i + 1 == row.len(), |v| {
+                    v.rounded_tr(radius).rounded_br(radius)
+                })
+                .when(i > 0, |v| {
+                    v.child(
+                        view()
+                            .absolute()
+                            .left_0()
+                            .top(px(tokens::space::XS))
+                            .bottom(px(tokens::space::XS))
+                            .w(tokens::hairline_width)
+                            .bg(tokens::BORDER)
+                            .pointer_events(PointerEvents::None),
+                    )
+                })
+        });
+        group = group.child(
+            view()
+                .flex_row()
+                .when(stacked, |v| v.w_full())
+                .children(buttons),
+        );
+    }
+    group
 }

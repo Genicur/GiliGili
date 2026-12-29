@@ -17,6 +17,7 @@ mod keyboard_search;
 mod large;
 mod media;
 mod messages;
+mod multi_select;
 mod nested_modals;
 mod network;
 mod overlay_preferences;

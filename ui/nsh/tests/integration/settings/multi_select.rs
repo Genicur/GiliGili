@@ -1,0 +1,129 @@
+use crate::common::*;
+use mobile_client::preferences::Preferences;
+use nsh_core::{
+    Checked,
+    prelude::{Size, px},
+};
+use nsh_testing::Headless;
+use std::time::Duration;
+
+fn group(ui: &Headless, ids: &[&str], columns: usize) -> Result<(), String> {
+    let mut top = None;
+    for row in ids.chunks(columns) {
+        let mut right: Option<f32> = None;
+        for &id in row {
+            let layout = ui.screen().layout(id)?.ok_or(id)?;
+            let bounds = layout.bounds;
+            assert!(
+                !layout.hidden && bounds.size.width.0 >= 44.,
+                "{id}: {layout:?}"
+            );
+            if let Some(x) = right {
+                assert_eq!(bounds.origin.y, top.ok_or("first item")?);
+                assert!((bounds.origin.x.0 - x).abs() <= 1., "{id}: {layout:?}");
+            } else {
+                assert!(top.is_none_or(|y| bounds.origin.y > y));
+                top = Some(bounds.origin.y);
+            }
+            right = Some(bounds.origin.x.0 + bounds.size.width.0);
+            if columns < ids.len() {
+                assert!(bounds.size.height.0 >= 44.);
+            }
+            assert!(ui.screen().accessibility_state(id)?.checked.is_some());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn phone_and_tablet_groups_reflow_without_changing_independent_choices() -> Result<(), String> {
+    let (root, mut ui) = guest_with_device(false, false, true, true, Some(412))?;
+    ui.set_viewport(Size {
+        width: px(300.),
+        height: px(1280.),
+    })?;
+    for id in [
+        "id:nav-mine",
+        "id:mine-settings",
+        "id:settings-viewing",
+        "id:settings-danmaku-options",
+    ] {
+        ui.wait_for(id)?;
+        ui.press(id)?;
+    }
+    let ids = [
+        "id:settings-dm-scroll",
+        "id:settings-dm-top",
+        "id:settings-dm-bottom",
+        "id:settings-dm-colored",
+        "id:settings-dm-advanced",
+    ];
+    ui.wait_for(ids[4])?;
+    group(&ui, &ids, 3)?;
+    assert_eq!(
+        ui.screen().accessibility_state(ids[4])?.checked,
+        Some(Checked::True)
+    );
+    let colored = ui.screen().accessibility_state(ids[3])?.checked;
+    ui.press(ids[4])?;
+    ui.wait_until("block advanced danmaku", Duration::from_secs(4), |screen| {
+        screen
+            .accessibility_state(ids[4])
+            .is_ok_and(|a| a.checked == Some(Checked::False))
+    })?;
+    ui.set_viewport(Size {
+        width: px(560.),
+        height: px(960.),
+    })?;
+    group(&ui, &ids, 5)?;
+    assert_eq!(
+        ui.screen().accessibility_state(ids[4])?.checked,
+        Some(Checked::False)
+    );
+    assert_eq!(ui.screen().accessibility_state(ids[3])?.checked, colored);
+    drop(ui);
+    let mut ui = guest_in(root.path(), false, false, true, true, Some(800))?;
+    ui.set_viewport(Size {
+        width: px(960.),
+        height: px(960.),
+    })?;
+    ui.wait_for("id:rail-settings")?;
+    ui.press("id:rail-settings")?;
+    ui.press("id:settings-content")?;
+    group(
+        &ui,
+        &[
+            "id:settings-search-suggestions",
+            "id:settings-search-hot",
+            "id:settings-search-discovery",
+            "id:settings-search-default",
+        ],
+        4,
+    )?;
+    ui.press("id:settings-discussion")?;
+    let sections = ["id:settings-video-comments", "id:settings-series-comments"];
+    let info = [
+        "id:settings-ip-location",
+        "id:settings-vip",
+        "id:settings-level",
+        "id:settings-author-liked",
+    ];
+    ui.wait_for(sections[0])?;
+    group(&ui, &sections, 2)?;
+    group(&ui, &info, 4)?;
+    let before = Preferences::load().map_err(|_| "load comments")?.comments;
+    ui.press(sections[0])?;
+    ui.wait_until("comment visibility saved", Duration::from_secs(4), |_| {
+        Preferences::load().is_ok_and(|p| p.comments.show_video != before.show_video)
+    })?;
+    ui.set_viewport(Size {
+        width: px(390.),
+        height: px(960.),
+    })?;
+    group(&ui, &sections, 2)?;
+    group(&ui, &info, 2)?;
+    let after = Preferences::load().map_err(|_| "reload comments")?.comments;
+    assert_eq!(after.show_bangumi, before.show_bangumi);
+    assert_ne!(after.show_video, before.show_video);
+    Ok(())
+}

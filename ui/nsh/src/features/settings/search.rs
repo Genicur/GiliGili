@@ -10,8 +10,13 @@ struct Hit {
     setting: Setting,
 }
 
-fn hit_title(hit: Hit, tablet: bool) -> &'static str {
-    if tablet {
+fn hit_title(hit: Hit, ctx: crate::policy::UiContext) -> &'static str {
+    if !ctx.is_tv()
+        && let Some(label) = hit.setting.danmaku_visibility()
+    {
+        return label;
+    }
+    if ctx.is_tablet() {
         match hit.setting {
             Setting::Remember if hit.page == Category::Accounts => return "启动时开启无痕模式",
             Setting::Space(mobile_client::creator::Section::Privacy) => return "个人空间隐私",
@@ -126,6 +131,7 @@ impl Hit {
             Setting::FontSize => "字号 缩放 字体 标准 大 超大",
             Setting::CardWidth(_) => "自定义 密度 列数 布局 网格",
             Setting::Shortcuts => "快捷键 速查 键盘 键位 帮助",
+            item if !tv => item.danmaku_visibility().unwrap_or_default(),
             _ => "",
         };
         let keys = format!(
@@ -235,8 +241,7 @@ impl Editor {
             }
         }
         if !q.is_empty() {
-            let tablet = ctx.is_tablet();
-            hits.sort_by_key(|h| !hit_title(*h, tablet).to_lowercase().contains(&q));
+            hits.sort_by_key(|h| !hit_title(*h, ctx).to_lowercase().contains(&q));
         }
         self.search.query.set(term.to_owned());
         self.search.results.set(hits);
@@ -358,7 +363,7 @@ impl Editor {
             option_row(
                 ctx,
                 None,
-                move || item().map_or("", |v| hit_title(v, ctx.get().is_tablet())),
+                move || item().map_or("", |v| hit_title(v, ctx.get())),
                 move || item().map_or_else(String::new, Hit::location),
                 move || search.selected.get() == Some(at.index()),
                 || false,
