@@ -138,13 +138,6 @@ impl Featured {
         }
         let epoch = shell.identity_epoch.get_untracked();
         let client = shell.client.get();
-        let prefetch = |items: &[RecentAnime]| {
-            for item in items.iter().take(6) {
-                if let Some(url) = catalog::cover_url(item.cover.as_deref(), 480, true) {
-                    drop(prefetch_image(url));
-                }
-            }
-        };
         let fix_focus = move || {
             if let Focus::Anime(entry) = b.focus.get_untracked()
                 && !self.entries(kind).contains(&Focus::Anime(entry))
@@ -156,16 +149,13 @@ impl Featured {
             let mut has_cached = false;
             if !refresh {
                 match client
-                    .read(Priority::Interactive, move |app| {
-                        series::cached_recent_follows(app, kind)
-                    })
+                    .read_local(move |app| series::cached_recent_follows(app, kind))
                     .await
                 {
                     Ok((Some(items), needs_refresh)) => {
                         if epoch != shell.identity_epoch.get_untracked() {
                             return;
                         }
-                        prefetch(&items);
                         self.items[i].set(Rc::new(items));
                         fix_focus();
                         has_cached = true;
@@ -185,11 +175,9 @@ impl Featured {
                     Err(e) => log::warn!("cached continue {kind:?}: {}", e.diagnostic()),
                 }
             }
-            let priority = if has_cached {
-                Priority::Background
-            } else {
-                Priority::Interactive
-            };
+            let priority = Priority::page(
+                has_cached || self.items[i].with_untracked(|items| !items.is_empty()),
+            );
             match client
                 .read(priority, move |app| series::recent_follows(app, kind, true))
                 .await
@@ -198,7 +186,6 @@ impl Featured {
                     if epoch != shell.identity_epoch.get_untracked() {
                         return;
                     }
-                    prefetch(&items);
                     self.loaded[i].replace(Some(Instant::now()));
                     self.items[i].set(Rc::new(items));
                 }
@@ -315,6 +302,15 @@ impl Featured {
             reveal.reset_viewport();
             reveal.begin_row(0, items.len(), visible_cols);
         }
+        let offset = signal(0.);
+        let covers = computed(move || {
+            let layout = geo.get();
+            crate::kit::media::rail_window(
+                offset.get(),
+                ctx.get().content_width(),
+                layout.width + layout.spacing,
+            )
+        });
         let cards: Vec<View> = items
             .iter()
             .enumerate()
@@ -328,13 +324,18 @@ impl Featured {
                     reveal.slot(0, i, identity, cover_url.is_some())
                 });
                 let items = items.clone();
+                let visible = computed(move || covers.with(|window| window.contains(&i)));
                 let cover = VideoCover::new(ctx, move || {
                     let item = &items[i];
                     Video {
                         title: item.title.clone(),
                         owner: item.progress.clone(),
                         badge: item.badge.clone(),
-                        cover: catalog::cover_url(item.cover.as_deref(), 480, true),
+                        cover: if visible.get() {
+                            catalog::cover_url(item.cover.as_deref(), 480, true)
+                        } else {
+                            None
+                        },
                         ..Default::default()
                     }
                 });
@@ -374,6 +375,7 @@ impl Featured {
             .w_full()
             .h(move || px(geo.get().estimated))
             .on_scroll(move |e: &ScrollEvent| {
+                offset.set(e.offset.x.0);
                 if e.offset.x.0 > 1.
                     && let Some(reveal) = reveal
                 {

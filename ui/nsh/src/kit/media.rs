@@ -2,6 +2,15 @@ mod rail;
 mod tile;
 
 pub use rail::MediaRail;
+
+pub(crate) fn rail_window(offset: f32, width: f32, stride: f32) -> std::ops::Range<usize> {
+    let stride = stride.max(1.);
+    let x = offset.max(0.);
+    let start = (x / stride).floor() as usize;
+    let end = ((x + width.max(1.)) / stride).ceil() as usize;
+    start.saturating_sub(1)..end.saturating_add(1)
+}
+
 pub(crate) use tile::CardPreview;
 pub use tile::{TileState, VideoTile};
 
@@ -121,7 +130,7 @@ pub struct VideoCover {
 #[derive(Clone, Copy)]
 enum Format {
     Grid(Memo<TileMetrics>),
-    Rail(f32),
+    Rail(f32, Option<Memo<bool>>),
     Row,
     Compact,
     Playlist,
@@ -273,7 +282,7 @@ impl VideoCover {
         let size = move || match format {
             Format::Grid(geo) if large => 11. * geo.get().scale,
             Format::Grid(_) | Format::Row => TypeScale::for_distance(ctx.get().distance).badge,
-            Format::Rail(size) => size,
+            Format::Rail(size, _) => size,
             Format::Compact => 11.,
             Format::Playlist => 0.,
         };
@@ -337,20 +346,24 @@ impl VideoCover {
                     },
                 ))
         };
+        let source = move || {
+            if let Format::Rail(_, Some(visible)) = format
+                && !visible.get()
+            {
+                return None;
+            }
+            data.with(|v| v.cover.clone())
+        };
         let art = if let Some(slot) = reveal {
             VideoCard::cover_image_observed(
-                move || data.with(|v| v.cover.clone()),
+                source,
                 placeholder,
                 fallback,
                 move || slot.on_load(),
                 move || slot.on_error(),
             )
         } else {
-            VideoCard::cover_image(
-                move || data.with(|v| v.cover.clone()),
-                placeholder,
-                fallback,
-            )
+            VideoCard::cover_image(source, placeholder, fallback)
         };
         let progress = VideoCard::progress(
             move || {
@@ -510,6 +523,19 @@ pub struct TileMetrics {
 
 impl TileMetrics {
     pub const INSET: f32 = 5.;
+
+    pub(crate) fn cover_size(self) -> (u16, bool) {
+        let display = self.width * pixel_ratio();
+        let width = if display <= 352. {
+            352
+        } else if display <= 480. {
+            480
+        } else {
+            640
+        };
+        (width, self.portrait)
+    }
+
     fn aspect_ratio(portrait: bool) -> f32 {
         if portrait { 0.75 } else { 16. / 9. }
     }

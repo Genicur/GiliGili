@@ -107,18 +107,7 @@ impl Browser {
         }
         let geo = self.geometry;
         let metrics = computed(move || geo.get().card_metrics(ctx.get(), index()));
-        let cover_size = computed(move || {
-            let layout = metrics.get();
-            let display = layout.width * pixel_ratio();
-            let width = if display <= 352. {
-                352
-            } else if display <= 480. {
-                480
-            } else {
-                640
-            };
-            (width, layout.portrait)
-        });
+        let cover_size = computed(move || metrics.get().cover_size());
         let cover = VideoCover::new(ctx, move || {
             let Some(card) = read() else {
                 return Default::default();

@@ -270,6 +270,9 @@ impl Browser {
     fn shelf_items(self, shelf: MediaRail, rail: Rail, items: &[Card]) -> Scroll {
         let state = self.mine_state;
         let row = super::state::reveal_row(rail);
+        let initial = state.offsets.get()[rail as usize];
+        let offset = signal(initial);
+        let covers = shelf.covers(offset);
         let visible_cols = shelf.visible_columns();
         state.reveal.begin_row(row, items.len(), visible_cols);
         let cards: Vec<View> = items
@@ -295,15 +298,19 @@ impl Browser {
                         self.shell.note_touch_input();
                         self.open_mine(entry)
                     },
-                    Some(slot),
+                    Some((
+                        slot,
+                        computed(move || covers.with(|window| window.contains(&i))),
+                    )),
                 )
             })
             .collect();
         state.reveal.flush();
         shelf.row(
             &format!("mine-strip-{}", rail.name()),
-            state.offsets.get()[rail as usize],
+            initial,
             move |x| {
+                offset.set(x);
                 state.offsets.with(|v| v[rail as usize] = x);
                 if x > 1. {
                     state.reveal.on_scroll();

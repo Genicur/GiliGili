@@ -168,6 +168,15 @@ impl Following {
             move |result| match result {
                 Ok(data) => {
                     self.apply(data, page == NonZeroU32::MIN);
+                    if b.shell.family == UiFamily::LargeScreen && page == NonZeroU32::MIN {
+                        self.rooms.with_untracked(|rooms| {
+                            for (_, video) in rooms.iter().take(8) {
+                                if let Some(url) = &video.cover {
+                                    drop(prefetch_image(url.clone()));
+                                }
+                            }
+                        });
+                    }
                     if b.shell.family == UiFamily::Phone {
                         b.live_home.apply(b);
                     }
@@ -218,16 +227,6 @@ impl Following {
         if replace {
             self.reveal.reset_viewport();
             self.reveal.set_grid_layout(4, 1);
-            let urls: Vec<String> = self.rooms.with_untracked(|rooms| {
-                rooms
-                    .iter()
-                    .take(8)
-                    .filter_map(|(_, video)| video.cover.clone())
-                    .collect()
-            });
-            for url in urls {
-                drop(prefetch_image(url));
-            }
             self.list.scroll_to_offset(px(0.), false);
         }
     }
