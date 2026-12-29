@@ -327,7 +327,8 @@ impl Shell {
         });
         source["title"] = Value::String(if publish { title() } else { "GiliGili".into() });
         source["systemMedia"] = media.enabled.into();
-        source["pauseOnDisconnect"] = media.pause_on_disconnect.into();
+        source["pauseOnDisconnect"] =
+            (self.family == UiFamily::Phone || media.pause_on_disconnect).into();
         source["skipSeconds"] = step.into();
     }
 
