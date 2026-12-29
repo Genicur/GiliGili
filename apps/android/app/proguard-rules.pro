@@ -4,3 +4,7 @@
 -keepclasseswithmembernames,includedescriptorclasses class io.github.giligili.VideoOverlay { native <methods>; }
 -keepclasseswithmembernames,includedescriptorclasses class io.github.giligili.VideoSurface { native <methods>; }
 -keepclasseswithmembernames,includedescriptorclasses class io.github.giligili.MpvPlayer { native <methods>; }
+-keep class * implements io.github.giligili.island.IslandAdapter { public <init>(); }
+-keep class * implements io.github.giligili.island.SceneAccess { public <init>(); }
+-keep class * implements io.github.giligili.island.TaskChannel$Provider { public <init>(); }
+-keepnames interface io.github.giligili.island.**

@@ -57,6 +57,18 @@ pub fn open_setting(ui: &mut Headless, id: &'static str) -> Result<(), &'static 
 }
 
 #[allow(dead_code)]
+pub fn wait_checked(
+    ui: &mut Headless,
+    id: &'static str,
+    expected: nsh_core::Checked,
+) -> Result<(), String> {
+    ui.wait_until(id, Duration::from_secs(4), |s| {
+        s.accessibility_state(id)
+            .is_ok_and(|a| a.checked == Some(expected))
+    })
+}
+
+#[allow(dead_code)]
 pub fn wait_selected(ui: &mut Headless, id: &'static str) -> Result<(), String> {
     ui.wait_until(id, Duration::from_secs(4), |s| {
         s.accessibility_state(id).is_ok_and(|a| a.selected)
@@ -142,7 +154,7 @@ pub fn guest_in(
     let root = windowed_root::<ui_nsh::App>()
         .app_id("io.github.giligili.test")
         .links(ui_nsh::incoming_links())
-        .capabilities_json(r#"{"clipboard":true,"picker":true,"host":["giligili.clipboardLinks","giligili.secure","giligili.environment","giligili.getEnvironment","giligili.key","giligili.keyUp","giligili.shortcut","giligili.codecs","giligili.fullscreen","giligili.rotate","giligili.canRotate","giligili.clearAppData","giligili.finish","giligili.canBack","giligili.pip","giligili.pipMode"],"network":{"hosts":["hdslb.com","*.hdslb.com"]}}"#);
+        .capabilities_json(r#"{"clipboard":true,"picker":true,"host":["giligili.clipboardSuggestion","giligili.clipboardLinks","giligili.secure","giligili.environment","giligili.getEnvironment","giligili.key","giligili.keyUp","giligili.shortcut","giligili.codecs","giligili.fullscreen","giligili.rotate","giligili.canRotate","giligili.clearAppData","giligili.finish","giligili.canBack","giligili.pip","giligili.pipMode"],"network":{"hosts":["hdslb.com","*.hdslb.com"]}}"#);
     let mut cfg = EngineConfig::new(root);
     cfg.environment.os = Os::Android;
     cfg.viewport = Size {
@@ -151,7 +163,7 @@ pub fn guest_in(
     };
     cfg.support_dir = Some(dir.join("runtime"));
     cfg.data_dir = Some(dir.join("state"));
-    let launch = json!({"tv":tv, "smallest_width_dp":smallest_width_dp, "can_rotate":false, "online_audio":true, "system_media":true, "audio_disconnect":true,"playback_tuning":true,"caption_drag":true, "background_audio":!tv, "pip":pip, "secure_storage":secure_storage, "system_menu":true, "offline":offline, "incoming":true,"clipboard":true,
+    let launch = json!({"tv":tv, "smallest_width_dp":smallest_width_dp, "can_rotate":false, "online_audio":true, "system_media":true, "audio_disconnect":true,"playback_tuning":true,"caption_drag":true, "background_audio":!tv, "pip":pip, "secure_storage":secure_storage, "system_menu":true, "offline":offline, "incoming":true,"foreground_links":!tv,"clipboard":true,
         "files":dir.join("files"),"cache":dir.join("cache")});
     cfg.host
         .send("giligili.environment", launch)

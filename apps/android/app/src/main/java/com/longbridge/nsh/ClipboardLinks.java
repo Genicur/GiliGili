@@ -43,7 +43,8 @@ final class ClipboardLinks {
                     CharSequence text = data.getItemAt(0).getText();
                     if (text != null && !text.isEmpty() && text.length() <= 4096) {
                         lastStamp = info.getTimestamp();
-                        app.openText(text.toString(), manual ? "" : "clipboard");
+                        if (manual) app.openText(text.toString(), "");
+                        else app.send("giligili.clipboardSuggestion", text.toString());
                         return;
                     }
                 }

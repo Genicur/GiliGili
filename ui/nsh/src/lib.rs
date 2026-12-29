@@ -86,7 +86,7 @@ struct Platform {
     #[serde(default)]
     incoming: bool,
     #[serde(default)]
-    capsule_style: policy::CapsuleStyle,
+    foreground_links: bool,
     #[serde(default)]
     clipboard: bool,
     #[serde(default)]
@@ -157,7 +157,7 @@ struct Shell {
     orientation_epoch: Stored<u64>,
     manual_rotate: Stored<bool>,
     incoming: bool,
-    capsule_style: policy::CapsuleStyle,
+    foreground_links: bool,
     clipboard: bool,
     qr_scan: bool,
     voice_search: bool,
@@ -237,10 +237,7 @@ type Load = Box<dyn FnOnce(&app_core::Application) -> LoadResult + Send>;
 
 impl Shell {
     fn supports_clipboard_links(self) -> bool {
-        self.incoming
-            && self.clipboard
-            && !self.tv
-            && try_os() == Some(nsh_core::platform::Os::Android)
+        self.incoming && self.clipboard && self.foreground_links && !self.tv
     }
 
     fn policy(self) -> policy::UiContext {
@@ -827,7 +824,7 @@ fn with_shell(page: fn(Shell) -> View) -> impl IntoElement {
                     multi_window: initial_multi_window,
                     can_rotate: initial_rotation,
                     incoming,
-                    capsule_style,
+                    foreground_links,
                     clipboard,
                     qr_scan,
                     voice_search,
@@ -893,21 +890,10 @@ fn with_shell(page: fn(Shell) -> View) -> impl IntoElement {
                 let background_download = background_download && offline && !tv;
                 if background_download {
                     client.set_background_downloads(true);
-                    let updates = client.background_download_stream();
+                    let mut updates = client.background_download_stream();
                     spawn(async move {
-                        while let Some(progress) = updates.next().await {
-                            host_post(
-                                "giligili.backgroundDownload",
-                                serde_json::json!({
-                                    "active": progress.active,
-                                    "backgroundRunning": progress.background_running,
-                                    "waitingForWifi": progress.waiting_for_wifi,
-                                    "activeCount": progress.active_count,
-                                    "title": progress.current_title,
-                                    "bytes": progress.bytes,
-                                    "total": progress.total,
-                                }),
-                            );
+                        while let Some(progress) = updates.next_change().await {
+                            host_post("giligili.backgroundDownload", serde_json::json!(progress));
                         }
                     });
                     let control_client = client.clone();
@@ -946,7 +932,7 @@ fn with_shell(page: fn(Shell) -> View) -> impl IntoElement {
                     orientation_epoch,
                     manual_rotate: stored(false),
                     incoming,
-                    capsule_style,
+                    foreground_links,
                     clipboard,
                     qr_scan: qr_scan && !tv,
                     voice_search: voice_search && tv,

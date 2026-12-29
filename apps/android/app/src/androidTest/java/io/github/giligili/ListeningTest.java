@@ -11,6 +11,7 @@ import android.media.session.PlaybackState;
 import android.net.Uri;
 import android.os.SystemClock;
 import androidx.media3.common.util.UnstableApi;
+import io.github.giligili.island.IslandTest;
 import java.nio.file.Files;
 import java.util.List;
 import java.util.Map;
@@ -35,14 +36,7 @@ final class ListeningTest {
     }
 
     private void play() throws Exception {
-        String url = "https://www.bilibili.com/video/BV1B7411m7LV?p=2";
-        String payload = MediaIsland.shareData(url, "Video", "Creator");
-        if (payload == null || !url.equals(new org.json.JSONObject(payload).getJSONObject("param_v2")
-                .getJSONObject("param_island").getJSONObject("shareData").getString("shareContent"))
-                || MediaIsland.shareData(url + "&tag=discard", "Video", "Creator") != null
-                || MediaIsland.shareData("https://video.bilivideo.com/video/av1", "", "") != null) {
-            throw new AssertionError("media share link");
-        }
+        IslandTest.run();
         var root = activity.getFilesDir().toPath().resolve("giligili");
         Files.createDirectories(root);
         var file = Files.createTempFile(root, "listen-", ".m4a");

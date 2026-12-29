@@ -31,6 +31,17 @@ use crate::{
 use menu::Menu;
 use mobile_client::catalog::Target;
 
+impl Shell {
+    pub(super) async fn request_download_notifications(self) {
+        if self.background_download
+            && try_os() == Some(nsh_core::platform::Os::Android)
+            && lifecycle() != Lifecycle::Background
+        {
+            let _ = request_notification_permission().await;
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Focus {
     Section,
@@ -888,6 +899,10 @@ impl Manager {
         self.error.set(None);
         self.operation_note.set(None);
         let client = self.shell.client.get();
+        let resuming = matches!(
+            operation,
+            Operation::Resume(_) | Operation::SetPaused(false)
+        );
         self.write.start(async move {
             let result = client
                 .write(move |_| match operation {
@@ -909,6 +924,7 @@ impl Manager {
                     self.operation_note.set(Some(format_batch_delete(report)));
                     self.exit_select();
                 }
+                Ok(None) if resuming => self.shell.request_download_notifications().await,
                 Ok(None) => {}
                 Err(_) => {
                     self.operation_note

@@ -48,6 +48,7 @@ impl NetworkState {
 pub struct BackgroundProgress {
     pub active: bool,
     pub background_running: bool,
+    pub transferring: bool,
     pub waiting_for_wifi: bool,
     pub active_count: usize,
     pub current_title: Option<String>,
@@ -206,6 +207,7 @@ impl Queue {
         });
         BackgroundProgress {
             active,
+            transferring: current.is_some_and(|entry| entry.state == State::Downloading),
             background_running: active
                 && !self.lifecycle.is_foreground()
                 && self.background_download_active(),
@@ -1530,6 +1532,7 @@ mod tests {
         let progress = queue.background_progress();
         assert!(progress.active);
         assert!(progress.background_running);
+        assert!(progress.transferring);
         assert_eq!(progress.active_count, 2);
 
         queue.network = NetworkState::new(NetworkKind::Cellular, true);

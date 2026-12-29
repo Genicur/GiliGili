@@ -120,6 +120,7 @@ build() {
     if [[ $OS == ios ]]; then
         plutil -replace CFBundleIdentifier -string "$APP" "$bundle/Info.plist"
         plutil -replace UIDeviceFamily -json '[1,2]' "$bundle/Info.plist"
+        plutil -insert NSSupportsLiveActivities -bool true "$bundle/Info.plist"
         plutil -insert NSCameraUsageDescription -string '用于扫描哔哩哔哩登录二维码以授权其他设备登录。' "$bundle/Info.plist"
         plutil -insert UISupportedInterfaceOrientations -json '["UIInterfaceOrientationPortrait","UIInterfaceOrientationLandscapeRight","UIInterfaceOrientationLandscapeLeft"]' "$bundle/Info.plist"
         plutil -insert 'UISupportedInterfaceOrientations~ipad' -json '["UIInterfaceOrientationPortrait","UIInterfaceOrientationPortraitUpsideDown","UIInterfaceOrientationLandscapeLeft","UIInterfaceOrientationLandscapeRight"]' "$bundle/Info.plist"
@@ -132,7 +133,7 @@ build() {
     fi
     local -a extra_frameworks=()
     if [[ $OS == ios ]]; then
-        extra_frameworks+=(-framework MediaPlayer -framework AVKit -framework Photos -framework BackgroundTasks -framework PhotosUI -framework Vision -framework UniformTypeIdentifiers)
+        extra_frameworks+=(-framework ActivityKit -framework MediaPlayer -framework AVKit -framework Photos -framework BackgroundTasks -framework PhotosUI -framework Vision -framework UniformTypeIdentifiers)
     else
         extra_frameworks+=(-framework MediaPlayer -Xlinker -needed_framework -Xlinker AVKit)
     fi
@@ -148,9 +149,29 @@ build() {
         -framework CoreGraphics -framework Foundation -lobjc -liconv -Xlinker -dead_strip -Xlinker -dead_strip_dylibs -o "$bundle/GiliGili"
     apps/tvos/Brand/build "$sdk" "$bundle"
     if [[ $OS == ios ]]; then
+        local widget="$bundle/PlugIns/DownloadWidget.appex"
+        mkdir -p "$widget"
+        plutil -replace CFBundleSupportedPlatforms.0 -string "$platform" -o "$widget/Info.plist" apps/tvos/DownloadWidget/Info.plist
+        cp "$bundle/AppIcon60x60@2x.png" "$widget/GiliGili.png"
+        local -a widget_opts=(-parse-as-library -application-extension -module-name DownloadWidget -Xlinker -e -Xlinker _NSExtensionMain)
+        if [[ "$target" == simulator ]]; then
+            local widget_entitlements="$MOBILE/build/tvos/ios-widget-simulator.plist"
+            plutil -create xml1 "$widget_entitlements"
+            plutil -insert application-identifier -string "GILIGILI01.$APP.downloads" "$widget_entitlements"
+            widget_opts+=(-Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker "$widget_entitlements")
+        fi
+        if [[ $variant == release ]]; then widget_opts+=(-Osize -whole-module-optimization); fi
+        xcrun --sdk "$sdk" swiftc -target "$swift" -swift-version 5 "${widget_opts[@]}" \
+            apps/tvos/Sources/DownloadAttributes.swift apps/tvos/DownloadWidget/DownloadWidget.swift \
+            -framework WidgetKit -framework SwiftUI -framework ActivityKit -o "$widget/DownloadWidget"
+        if [[ $variant == release ]]; then xcrun strip "$widget/DownloadWidget"; fi
         local appex="$bundle/PlugIns/ShareExtension.appex"
         mkdir -p "$appex"
         plutil -replace CFBundleSupportedPlatforms.0 -string "$platform" -o "$appex/Info.plist" apps/tvos/ShareExtension/Info.plist
+        if [[ -n "$build_number" ]]; then
+            plutil -replace CFBundleVersion -string "$build_number" "$widget/Info.plist"
+            plutil -replace CFBundleVersion -string "$build_number" "$appex/Info.plist"
+        fi
         plutil -insert GiliGiliShareGroup -string "$group" "$bundle/Info.plist"
         plutil -insert GiliGiliShareGroup -string "$group" "$appex/Info.plist"
         local -a ext_opts=(-parse-as-library -application-extension -module-name ShareExtension -Xlinker -e -Xlinker _NSExtensionMain)
@@ -170,6 +191,7 @@ build() {
             -Xlinker -dead_strip -Xlinker -dead_strip_dylibs -o "$appex/ShareExtension"
         if [[ $variant == release ]]; then xcrun strip "$appex/ShareExtension"; fi
         if [[ "$target" == simulator ]]; then
+            codesign --force --sign - --timestamp=none "$widget"
             codesign --force --sign - --timestamp=none "$appex"
         fi
     fi

@@ -1,5 +1,4 @@
 use super::*;
-use crate::policy::CapsuleStyle;
 use nsh_base::dialog;
 
 fn logo() -> impl IntoElement {
@@ -9,19 +8,12 @@ fn logo() -> impl IntoElement {
     .size(px(28.))
 }
 
-fn glass(style: CapsuleStyle, compact: bool) -> View {
-    let (tint, radius, stiffness, damping) = match style {
-        CapsuleStyle::Ios => (0x050609ed, 36., 355., 31.),
-        CapsuleStyle::Left => (0x11191bd9, 23., 525., 38.),
-        CapsuleStyle::HyperOs => (0x101123dc, 27., 465., 34.),
-        CapsuleStyle::ColorOs => (0x081524d9, 30., 420., 31.),
-        CapsuleStyle::Standard => (0x0b101bd9, 22., 480., 36.),
-    };
+fn glass(compact: bool) -> View {
     let base = view()
-        .rounded(px(if compact { 24. } else { radius }))
+        .rounded(px(if compact { 24. } else { 36. }))
         .overflow_hidden()
         .backdrop_blur(px(26.))
-        .bg(rgba(tint))
+        .bg(rgba(0x050609ed))
         .border_1()
         .border_color(rgba(0xffffff54))
         .bg_linear_to_b()
@@ -34,8 +26,8 @@ fn glass(style: CapsuleStyle, compact: bool) -> View {
     let _ = spring.spring(
         1.,
         Spring {
-            stiffness,
-            damping,
+            stiffness: 355.,
+            damping: 31.,
             mass: 1.,
             velocity: None,
             frame_rate: None,
@@ -77,61 +69,58 @@ impl Inbox {
                 self.dismiss();
             }
         });
-        let style = self.browser.shell.capsule_style;
-        let container = view()
+        view()
             .absolute()
             .inset_0()
             .pointer_events(PointerEvents::BoxNone)
-            .pt(|| safe_area().top + px(6.));
-        let container = if style == CapsuleStyle::Left {
-            container.items_start().pl(|| safe_area().left + px(12.))
-        } else {
-            container.items_center()
-        };
-        container.child(
-            glass(style, true)
-                .flex_row()
-                .items_center()
-                .on_pan_end(move |e: &PanEvent| {
-                    if !e.cancelled && (e.translation.y.0 < -24. || e.translation.x.0.abs() > 40.) {
-                        self.dismiss();
-                    }
-                })
-                .child(
-                    view()
-                        .h(px(44.))
-                        .flex_row()
-                        .items_center()
-                        .gap(px(8.))
-                        .pl(px(10.))
-                        .test_id("incoming-capsule")
-                        .role(AccessibilityRole::Button)
-                        .label("展开哔哩哔哩链接")
-                        .on_press(move || self.compact.set(false))
-                        .on_long_press(move || self.compact.set(false))
-                        .child(logo())
-                        .child(
-                            text(move || {
-                                self.pending.with(|p| match p {
-                                    Some(Prompt::Resolved(_, _)) => "解析完成",
-                                    Some(Prompt::Resolving) => "正在解析…",
-                                    Some(Prompt::Failed(_)) => "重试解析",
-                                    Some(Prompt::Unsupported) => "未识别链接",
-                                    _ => "B 站链接",
+            .pt(|| safe_area().top + px(6.))
+            .items_center()
+            .child(
+                glass(true)
+                    .flex_row()
+                    .items_center()
+                    .on_pan_end(move |e: &PanEvent| {
+                        if !e.cancelled
+                            && (e.translation.y.0 < -24. || e.translation.x.0.abs() > 40.)
+                        {
+                            self.dismiss();
+                        }
+                    })
+                    .child(
+                        view()
+                            .h(px(44.))
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.))
+                            .pl(px(10.))
+                            .test_id("incoming-capsule")
+                            .role(AccessibilityRole::Button)
+                            .label("展开哔哩哔哩链接")
+                            .on_press(move || self.compact.set(false))
+                            .on_long_press(move || self.compact.set(false))
+                            .child(logo())
+                            .child(
+                                text(move || {
+                                    self.pending.with(|p| match p {
+                                        Some(Prompt::Resolved(_, _)) => "解析完成",
+                                        Some(Prompt::Resolving) => "正在解析…",
+                                        Some(Prompt::Failed(_)) => "重试解析",
+                                        Some(Prompt::Unsupported) => "未识别链接",
+                                        _ => "B 站链接",
+                                    })
                                 })
-                            })
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(0xffffff))
-                            .text_size(px(14.)),
-                        )
-                        .child(icon(CHEVRON_DOWN, 15., || rgb(0xc2dcff))),
-                )
-                .child(self.close_button()),
-        )
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(0xffffff))
+                                .text_size(px(14.)),
+                            )
+                            .child(icon(CHEVRON_DOWN, 15., || rgb(0xc2dcff))),
+                    )
+                    .child(self.close_button()),
+            )
     }
 
     pub(super) fn surface(self) -> impl IntoElement {
-        let panel = glass(self.browser.shell.capsule_style, false)
+        let panel = glass(false)
             .w_full()
             .max_w(px(408.))
             .test_id("incoming-card")

@@ -24,10 +24,6 @@ struct Inbox {
 }
 
 pub(super) fn listen(browser: Browser) -> impl IntoElement {
-    if browser.shell.supports_clipboard_links() {
-        let enabled = computed(move || browser.shell.preferences.with(|p| p.clipboard_links));
-        effect(move || host_post("giligili.clipboardLinks", Value::Bool(enabled.get())));
-    }
     let inbox = Inbox {
         browser,
         pending: signal_with(None, SignalEquals::Never),
@@ -43,6 +39,19 @@ pub(super) fn listen(browser: Browser) -> impl IntoElement {
             )
             && !browser.history.confirming()
     });
+    if browser.shell.supports_clipboard_links() {
+        let enabled = computed(move || browser.shell.preferences.with(|p| p.clipboard_links));
+        on_host_event("giligili.clipboardSuggestion", move |value| {
+            if enabled.get_untracked()
+                && available.get_untracked()
+                && inbox.pending.with_untracked(Option::is_none)
+                && let Some(link) = value.as_str().and_then(parse)
+            {
+                inbox.offer(Some(link), true);
+            }
+        });
+        effect(move || host_post("giligili.clipboardLinks", Value::Bool(enabled.get())));
+    }
     effect(move || {
         if let Some(link) = browser.pasted_link.get() {
             browser.pasted_link.set(None);
@@ -57,13 +66,7 @@ pub(super) fn listen(browser: Browser) -> impl IntoElement {
     spawn(async move {
         loop {
             let share = next_open_text().await;
-            let link = parse(&share.text);
-            if share.subject == "clipboard"
-                && (link.is_none() || inbox.pending.get_untracked().is_some())
-            {
-                continue;
-            }
-            inbox.offer(link, share.subject == "clipboard");
+            inbox.offer(parse(&share.text), false);
         }
     });
     spawn(async move {

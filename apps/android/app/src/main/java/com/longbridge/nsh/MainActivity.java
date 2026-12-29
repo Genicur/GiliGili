@@ -202,7 +202,7 @@ public final class MainActivity extends Activity {
         launch.put("caption_drag", true);
         launch.put("background_audio", ListeningService.supported(this));
         launch.put("incoming", true);
-        if (!tv) launch.put("capsule_style", io.github.giligili.MediaIsland.style());
+        launch.put("foreground_links", !tv);
         launch.put("clipboard", true);
         launch.put("flv", true);
         launch.put("pip", pip.supported());
@@ -467,6 +467,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        if (!HostDevice.isTelevision(this)) io.github.giligili.island.IslandAdapters.refresh(this);
         DownloadService.onForeground(getApplicationContext());
         if (rotation != null) rotation.setActive(true);
         if (pip != null) pip.onResumed();
