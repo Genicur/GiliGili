@@ -1590,7 +1590,8 @@ fn phone_player_inline_danmaku_exposes_advanced_toggle() -> Result<(), String> {
     ui.wait_for("id:player-more-tools")?;
     ui.press("id:more-danmaku")?;
     ui.wait_for("id:player-options")?;
-    let advanced = ui.screen().layout("label:高级")?.ok_or("label:高级")?;
+    let label = "label:显示高级弹幕";
+    let advanced = ui.screen().layout(label)?.ok_or(label)?;
     assert!(!advanced.hidden && !advanced.clipped);
     ui.press("text:更多设置 ›")?;
     ui.wait_for("id:danmaku-settings")?;
