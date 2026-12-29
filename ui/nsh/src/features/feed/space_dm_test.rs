@@ -1075,6 +1075,7 @@ fn light_glacier_palette() -> tokens::UiPalette {
         hover: rgb(0xe4eff8),
         pressed: rgb(0xd7e7f4),
         accent: rgb(0x165d95),
+        accent_fill: None,
         player_accent: rgb(0x165d95),
         accent_hover: rgb(0x124f7e),
         accent_active: rgb(0x0f436b),

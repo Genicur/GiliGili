@@ -8958,7 +8958,6 @@ dependencies = [
  "image",
  "jpeg-decoder",
  "libwebp-sys",
- "material-colors",
  "media-core",
  "media-output",
  "memory-allocator",

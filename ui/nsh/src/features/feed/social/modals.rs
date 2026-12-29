@@ -214,7 +214,7 @@ pub(in crate::features) fn reservation_card(
                     } else if reserved {
                         tokens::SELECTION.rgba()
                     } else {
-                        tokens::ACCENT.rgba()
+                        tokens::ACCENT_FILL.rgba()
                     }
                 })
                 .disabled(busy)

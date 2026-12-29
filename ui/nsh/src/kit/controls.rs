@@ -83,7 +83,7 @@ pub(crate) fn send_button(
         .active(|s| s.bg(tokens::ACCENT_ACTIVE))
         .bg(move || {
             if ready() {
-                tokens::ACCENT
+                tokens::ACCENT_FILL
             } else {
                 tokens::HOVER
             }

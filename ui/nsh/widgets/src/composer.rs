@@ -180,7 +180,7 @@ impl Composer {
                     .h(px(34.))
                     .min_w(px(58.))
                     .px(px(6.))
-                    .bg(move || if ready() { ACCENT } else { HOVER }.rgba())
+                    .bg(move || if ready() { ACCENT_FILL } else { HOVER }.rgba())
                     .child(
                         text(move || if busy() { "发送中…" } else { "发送" })
                             .text_size(px(14.))

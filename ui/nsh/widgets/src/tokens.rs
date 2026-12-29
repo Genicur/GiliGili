@@ -13,11 +13,11 @@ pub enum ViewingDistance {
 }
 
 pub use Tone::{
-    Accent as ACCENT, AccentActive as ACCENT_ACTIVE, AccentHover as ACCENT_HOVER, Background as BG,
-    Border as BORDER, Chrome as CHROME, Divider as HAIRLINE_COLOR, Hover as HOVER, Ink as INK,
-    Input as INPUT, Meta as META, Muted as MUTED, OnAccent as ON_ACCENT,
-    PlayerAccent as PLAYER_ACCENT, Popover as POPOVER, Pressed as PRESSED,
-    SegmentThumb as SEGMENT_THUMB, SegmentThumbBorder as SEGMENT_THUMB_BORDER,
+    Accent as ACCENT, AccentActive as ACCENT_ACTIVE, AccentFill as ACCENT_FILL,
+    AccentHover as ACCENT_HOVER, Background as BG, Border as BORDER, Chrome as CHROME,
+    Divider as HAIRLINE_COLOR, Hover as HOVER, Ink as INK, Input as INPUT, Meta as META,
+    Muted as MUTED, OnAccent as ON_ACCENT, PlayerAccent as PLAYER_ACCENT, Popover as POPOVER,
+    Pressed as PRESSED, SegmentThumb as SEGMENT_THUMB, SegmentThumbBorder as SEGMENT_THUMB_BORDER,
     SegmentTrough as SEGMENT_TROUGH, Selection as SELECTION, Surface as SURFACE,
 };
 pub const MIN_TOUCH_TARGET: f32 = 44.;
@@ -276,7 +276,13 @@ pub fn hairline_strong() -> Rgba {
 
 /// Whisper-soft borderless accent tint for active/selected unfocused controls (`~13%` accent).
 pub fn active_fill_rgba() -> Rgba {
-    ACCENT.rgba().opacity(focus::ACTIVE_FILL_ALPHA)
+    crate::palette::with_palette(|p| {
+        if p.accent_fill.is_some() {
+            p.selection
+        } else {
+            p.accent.opacity(focus::ACTIVE_FILL_ALPHA)
+        }
+    })
 }
 
 pub fn transparent() -> Rgba {

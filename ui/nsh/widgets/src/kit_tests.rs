@@ -22,6 +22,7 @@ fn KitFixture() -> impl IntoElement {
         ..ControlStyle::default()
     });
     tokens::provide_palette(computed(move || UiPalette {
+        accent_fill: Some(rgb(0xff9cb4)),
         surface: if signed_in.get() {
             rgb(0x123456)
         } else {
@@ -148,11 +149,12 @@ fn tabs_keep_badges_separate_and_move_selection_on_press() -> Result {
 fn sign_in_notice_invokes_action() -> Result {
     let (mut core, batch) = mount()?;
     assert!(contains(&batch, "Private"));
-    core.component_event(
-        find(&batch, "Sign in")?.0,
-        EventKind::Press,
-        &EventPayload::None,
-    );
+    let button = find(&batch, "Sign in")?.0;
+    assert!(batch.items.iter().any(|item| matches!(
+        item, MountItem::ViewStyle { id, style }
+        if *id == button && style.background_color == rgb(0xff9cb4).to_packed()
+    )));
+    core.component_event(button, EventKind::Press, &EventPayload::None);
     assert!(contains(
         &core.commit().ok_or("sign-in action failed")?,
         "No items"
@@ -543,6 +545,7 @@ fn light_glacier_palette() -> UiPalette {
         hover: rgb(0xe0ebf4),
         pressed: rgb(0xd4e2ef),
         accent: rgb(0x165d95),
+        accent_fill: None,
         player_accent: rgb(0x5ab8ff),
         accent_hover: rgb(0x226da5),
         accent_active: rgb(0x124f80),

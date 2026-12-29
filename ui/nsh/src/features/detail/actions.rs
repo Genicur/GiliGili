@@ -2147,7 +2147,7 @@ impl Panel {
                         .justify_center()
                         .bg(move || {
                             if self.review_score.get().is_some() && !self.busy.get() {
-                                tokens::ACCENT.rgba()
+                                tokens::ACCENT_FILL.rgba()
                             } else {
                                 tokens::RAISED.rgba()
                             }

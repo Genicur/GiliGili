@@ -286,7 +286,7 @@ pub fn account_strip(
                             .px(px(10.))
                             .py(px(7.))
                             .rounded(px(5.))
-                            .bg(tokens::ACCENT),
+                            .bg(tokens::ACCENT_FILL),
                     );
             }
             let details = [

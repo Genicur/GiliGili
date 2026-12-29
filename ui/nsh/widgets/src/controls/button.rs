@@ -418,7 +418,7 @@ fn button_inner(
         }))
         .bg(state.bind(move |s| {
             if primary {
-                tokens::ACCENT.rgba()
+                tokens::ACCENT_FILL.rgba()
             } else if s.active() {
                 tokens::active_fill_rgba()
             } else if s.ring() {
@@ -440,7 +440,13 @@ fn button_inner(
                 }
             }))
         })
-        .active(|s| s.opacity(0.76))
+        .active(|s| {
+            if primary {
+                s.bg(tokens::ACCENT_ACTIVE)
+            } else {
+                s.opacity(0.76)
+            }
+        })
 }
 
 pub fn pill_button(

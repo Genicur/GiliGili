@@ -353,13 +353,13 @@ fn switch_indicator_inner(state: &Control) -> View {
     let tv = |s: &dyn ControlState| s.style().layout == ControlLayout::Tv;
     let travel = move |s: &dyn ControlState| if desktop(s) { 13. } else { height(s) * 0.8 };
     let colors = move |s: &dyn ControlState| {
-        switch_colors(
-            tokens::SURFACE.rgba(),
-            tokens::ACCENT.rgba(),
-            tokens::INK.rgba(),
-            s.active(),
-            tv(s),
-        )
+        crate::palette::with_palette(|p| {
+            if let Some(fill) = p.accent_fill {
+                (if s.active() { fill } else { p.input }, p.on_accent)
+            } else {
+                switch_colors(p.surface, p.accent, p.ink, s.active(), tv(s))
+            }
+        })
     };
     view()
         .flex_none()
