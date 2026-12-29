@@ -141,7 +141,7 @@ impl Browser {
                 )
                 .pb(move || px(ctx.get().overscan_padding().bottom))
                 .child(self.detail.audio_strip(self.shell));
-        let content = kit::back::pane(view())
+        let content = view()
             .flex_row()
             .flex_1()
             .min_w_0()

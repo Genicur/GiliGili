@@ -445,7 +445,7 @@ pub(super) fn page(
         .size_full()
         .bg(tokens::BG)
         .test_id("notifications")
-        .when(ctx.get_untracked().is_tablet(), kit::back::pane)
+        .when(ctx.get_untracked().is_tablet(), kit::back::page)
         .child(
             view()
                 .flex_1()

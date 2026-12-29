@@ -94,7 +94,7 @@ pub(crate) fn page(ctx: Memo<UiContext>) -> View {
 
 pub(crate) fn navigate(ctx: Memo<UiContext>, back: bool) -> View {
     let policy = ctx.get_untracked();
-    if policy.is_tv() || untracked(reduce_motion) {
+    if policy.is_tv() || untracked(reduce_motion) || super::back::returning() {
         return view();
     }
     let enter = if back {
@@ -163,6 +163,10 @@ fn on_change<V: Element, T: PartialEq + 'static>(
                 if current != &old
                     && let Some(x) = untracked(|| direction(&old, current))
                 {
+                    if super::back::returning() {
+                        transition.reset();
+                        return;
+                    }
                     let ms = if x == 0. {
                         95.
                     } else if x < 0. {

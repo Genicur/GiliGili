@@ -8,11 +8,6 @@ use ui_nsh_widgets::sheet::SheetLayout;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Layer {
-    Still(Memo<bool>),
-    PaneWhen(Memo<bool>),
-    Route,
-    Page,
-    Pane,
     Bottom,
     Drawer,
     Dialog,
@@ -27,17 +22,22 @@ impl From<SheetPresentation> for Layer {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Target {
+    Stationary(Memo<bool>),
+    Overlay(AnimatedValue),
+}
+
 type Handler = Rc<dyn Fn() -> bool>;
 
 #[derive(Clone, Copy)]
 struct Back {
     handlers: Stored<Vec<Handler>>,
-    layers: Stored<Vec<(AnimatedValue, Layer)>>,
-    active: Stored<Option<(AnimatedValue, Layer)>>,
+    layers: Stored<Vec<Target>>,
+    active: Stored<Option<AnimatedValue>>,
     drag: AnimatedValue,
     committing: Stored<bool>,
-    preview: Signal<bool>,
-    edge: Stored<f32>,
+    returning: Stored<bool>,
 }
 
 const DISTANCE: f32 = 200.;
@@ -57,12 +57,11 @@ pub(crate) fn root(
         active: stored(None),
         drag: animated_value(0.),
         committing: stored(false),
-        preview: signal(false),
-        edge: stored(1.),
+        returning: stored(false),
     };
     provide_context(back);
     nsh_core::prelude::on_back_press(move || back.press());
-    let start = move |edge| back.start(!blocked() && !reduce_motion(), edge);
+    let start = move || back.start(!blocked() && !reduce_motion());
     let window = computed(move || (ctx.get().viewport, lifecycle(), reduce_motion()));
     let previous = stored(window.get_untracked());
     effect(move || {
@@ -76,7 +75,7 @@ pub(crate) fn root(
             .pan_enabled(enabled)
             .pan_activation(PanActivation::default().edge(PanEdge::Left))
             .pan_values(Some(&back.drag), None)
-            .on_pan_start(move |_: &PanEvent| start(None))
+            .on_pan_start(move |_: &PanEvent| start())
             .on_pan_end(move |event: &PanEvent| {
                 if commits(event.translation.x.0, event.velocity_x, event.cancelled) {
                     back.press();
@@ -86,10 +85,9 @@ pub(crate) fn root(
             });
     }
     on_back_progress(move |event| match event.phase {
-        BackPhase::Start => start(event.edge),
+        BackPhase::Start => start(),
         BackPhase::Move if back.active.get().is_some() && !back.committing.get() => {
-            back.drag
-                .set(back.edge.get() * event.progress.0.clamp(0., 1.) * DISTANCE);
+            back.drag.set(event.progress.0.clamp(0., 1.) * DISTANCE);
         }
         BackPhase::Cancel => back.cancel(),
         _ => {}
@@ -103,41 +101,51 @@ fn commits(dx: f32, velocity: f32, cancelled: bool) -> bool {
 
 impl Back {
     fn reset(self) {
-        if let Some((gate, _)) = self.active.replace(None) {
+        if let Some(gate) = self.active.replace(None) {
             gate.set(0.);
         }
         self.committing.replace(false);
         self.drag.set(0.);
-        self.preview.set(false);
     }
 
-    fn top(self) -> Option<(AnimatedValue, Layer)> {
+    fn register(self, target: Target) {
+        self.layers.with(|layers| layers.push(target));
+        cleanup(move || {
+            self.layers.with(|v| v.retain(|t| *t != target));
+            if let Target::Overlay(gate) = target
+                && self.active.get() == Some(gate)
+            {
+                self.reset();
+            }
+        });
+    }
+
+    fn top(self) -> Option<AnimatedValue> {
         self.layers.with(|layers| {
-            layers.iter().rev().copied().find(|(_, layer)| match layer {
-                Layer::Still(visible) | Layer::PaneWhen(visible) => visible.get_untracked(),
-                _ => true,
-            })
+            for target in layers.iter().rev() {
+                match target {
+                    Target::Stationary(visible) if visible.get_untracked() => break,
+                    Target::Stationary(_) => continue,
+                    Target::Overlay(gate) => return Some(*gate),
+                }
+            }
+            None
         })
     }
 
-    fn start(self, animate: bool, edge: Option<PanEdge>) {
+    fn start(self, animate: bool) {
         self.reset();
-        if animate
-            && let Some(target) = self.top()
-            && !matches!(target.1, Layer::Still(_))
-        {
-            self.edge.replace(if edge == Some(PanEdge::Right) {
-                -1.
-            } else {
-                1.
-            });
-            target.0.set(1.);
+        if animate && let Some(target) = self.top() {
+            target.set(1.);
             self.active.replace(Some(target));
-            self.preview.set(target.1 == Layer::Page);
         }
     }
 
     fn cancel(self) {
+        if self.active.get().is_none() {
+            self.drag.set(0.);
+            return;
+        }
         let end = self.drag.timing(0., 125., Easing::EaseOut);
         spawn(async move {
             if end.await {
@@ -147,6 +155,10 @@ impl Back {
     }
 
     fn dispatch(self) -> bool {
+        self.returning.replace(true);
+        after_answer(move || {
+            self.returning.replace(false);
+        });
         self.handlers.get().iter().rev().any(|f| f())
     }
 
@@ -162,38 +174,26 @@ impl Back {
             self.reset();
             return true;
         }
-        if matches!(
-            target.1,
-            Layer::Page | Layer::Bottom | Layer::Drawer | Layer::Dialog
-        ) {
-            self.committing.replace(true);
-            let handlers = self.handlers.get();
-            let duration = if target.1 == Layer::Page { 155. } else { 130. };
-            let exit = self.drag.timing(
-                self.edge.get() * DISTANCE * 2.,
-                duration,
-                Easing::Bezier(0.2, 0., 0., 1.),
-            );
-            spawn(async move {
-                if exit.await && self.active.get() == Some(target) {
-                    self.reset();
-                    if lifecycle() != Lifecycle::Background
-                        && self.top() == Some(target)
-                        && self.handlers.with(|current| {
-                            current.len() == handlers.len()
-                                && current.iter().zip(&handlers).all(|(a, b)| Rc::ptr_eq(a, b))
-                        })
-                    {
-                        self.dispatch();
-                    }
+        self.committing.replace(true);
+        let handlers = self.handlers.get();
+        let exit = self
+            .drag
+            .timing(DISTANCE * 2., 130., Easing::Bezier(0.2, 0., 0., 1.));
+        spawn(async move {
+            if exit.await && self.active.get() == Some(target) {
+                self.reset();
+                if lifecycle() != Lifecycle::Background
+                    && self.top() == Some(target)
+                    && self.handlers.with(|current| {
+                        current.len() == handlers.len()
+                            && current.iter().zip(&handlers).all(|(a, b)| Rc::ptr_eq(a, b))
+                    })
+                {
+                    self.dispatch();
                 }
-            });
-            true
-        } else {
-            let handled = self.dispatch();
-            self.cancel();
-            handled
-        }
+            }
+        });
+        true
     }
 }
 
@@ -210,38 +210,30 @@ pub(crate) fn on_back_press(f: impl Fn() -> bool + 'static) {
     });
 }
 
-pub(crate) fn previewing() -> bool {
-    use_context::<Back>().is_some_and(|back| back.preview.get())
+pub(super) fn returning() -> bool {
+    use_context::<Back>().is_some_and(|back| back.returning.get())
 }
 
 pub(crate) fn stationary(visible: impl Fn() -> bool + 'static) {
-    let _ = register(Layer::Still(computed(visible)));
+    if let Some(back) = use_context::<Back>() {
+        back.register(Target::Stationary(computed(visible)));
+    }
 }
 
 pub(crate) fn page(view: View) -> View {
-    layer(view, Layer::Page)
+    stationary(|| true);
+    view
 }
 
-pub(crate) fn route(view: View) -> View {
-    layer(view, Layer::Route)
-}
-
-pub(crate) fn pane(view: View) -> View {
-    layer(view, Layer::Pane)
-}
-
-fn register(kind: Layer) -> Option<AnimatedNode> {
+fn overlay_progress() -> Option<AnimatedNode> {
     let back = use_context::<Back>()?;
     let gate = animated_value(0.);
-    let target = (gate, kind);
-    back.layers.with(|layers| layers.push(target));
-    cleanup(move || {
-        back.layers.with(|v| v.retain(|t| *t != target));
-        if back.active.get() == Some(target) {
-            back.reset();
-        }
-    });
-    Some(back.drag.mul(&gate).div(DISTANCE))
+    back.register(Target::Overlay(gate));
+    Some(
+        back.drag
+            .mul(&gate)
+            .interpolate(&[-2. * DISTANCE, 0., 2. * DISTANCE], &[2., 0., 2.]),
+    )
 }
 
 pub(crate) fn sheet(
@@ -251,7 +243,7 @@ pub(crate) fn sheet(
 ) -> View {
     let presentation = layout.get_untracked().presentation;
     let panel = super::transition::enter_sheet(ctx, presentation);
-    let Some(delta) = register(presentation.into()) else {
+    let Some(progress) = overlay_progress() else {
         return build(panel);
     };
     let vertical = animated_value(0.);
@@ -264,7 +256,6 @@ pub(crate) fn sheet(
             },
         );
     });
-    let progress = delta.interpolate(&[-2., 0., 2.], &[2., 0., 2.]);
     let offset = progress.interpolate(&[0., 1., 2.], &[0., 44., 126.]);
     let y = offset.mul(&vertical);
     build(panel.bind_translate_x(&offset.sub(&y)).bind_translate_y(&y))
@@ -272,28 +263,10 @@ pub(crate) fn sheet(
 }
 
 pub(crate) fn layer(view: View, kind: Layer) -> View {
-    let Some(delta) = register(kind) else {
+    let Some(progress) = overlay_progress() else {
         return view;
     };
-    let progress = delta.interpolate(&[-2., 0., 2.], &[2., 0., 2.]);
     match kind {
-        Layer::Still(_) => view,
-        Layer::Page | Layer::Route => {
-            let apple = kind == Layer::Page && try_os() == Some(Os::Ios);
-            let travel = if apple { 180. } else { 22. };
-            let scale = if apple { 1. } else { 0.965 };
-            let view = view
-                .bind_translate_x(&delta.mul(travel))
-                .bind_scale(&progress.interpolate(&[0., 1.], &[1., scale]));
-            if kind == Layer::Page {
-                view.bind_opacity(&progress.interpolate(&[0., 1., 2.], &[1., 1., 0.]))
-                    .rounded(move || px(if !apple && previewing() { 12. } else { 0. }))
-                    .overflow_hidden()
-            } else {
-                view
-            }
-        }
-        Layer::Pane | Layer::PaneWhen(_) => view.bind_translate_x(&delta.mul(16.)),
         Layer::Bottom | Layer::Drawer => {
             let movement = progress.interpolate(&[0., 1., 2.], &[0., 44., 126.]);
             let view = view.bind_opacity(&progress.interpolate(&[0., 1., 2.], &[1., 1., 0.]));
@@ -313,6 +286,7 @@ pub(crate) fn layer(view: View, kind: Layer) -> View {
 mod tests {
     use super::*;
     use crate::policy::{DeviceKind, InputMode, Inset};
+    use nsh_core::{MountItem, animation::AnimationOp};
     use nsh_engine::EngineConfig;
     use nsh_testing::{DragOptions, Headless, windowed_root};
 
@@ -339,9 +313,16 @@ mod tests {
         });
         root.child(
             page(view())
+                .map(crate::kit::transition::changes(
+                    ctx,
+                    move || returned.get(),
+                    crate::kit::transition::ordered,
+                ))
                 .size_full()
                 .child(view().test_id("edge").w(px(12.)).h(px(80.)))
-                .child(when(returned, || text("returned")))
+                .child(when(returned, move || {
+                    text("returned").on_press(move || returned.set(false))
+                }))
                 .child(when(open, move || {
                     on_back_press(move || {
                         open.set(false);
@@ -352,6 +333,53 @@ mod tests {
                         .size(px(100.))
                 })),
         )
+    }
+
+    fn watch_animations(ui: &mut Headless) -> std::sync::mpsc::Receiver<()> {
+        let (send, animations) = std::sync::mpsc::channel();
+        ui.observe(move |_, batch| {
+            for item in &batch.items {
+                if matches!(
+                    item,
+                    MountItem::Animation(
+                        AnimationOp::Start { .. } | AnimationOp::StartComposite { .. }
+                    )
+                ) {
+                    let _ = send.send(());
+                }
+            }
+        });
+        animations
+    }
+
+    #[test]
+    fn predictive_back_animates_only_the_drawer() -> Result<(), String> {
+        let mut config = EngineConfig::new(windowed_root::<Fixture>());
+        config.environment.os = Os::Android;
+        let mut ui = Headless::start(config).map_err(|e| e.to_string())?;
+        ui.first_render()?;
+        let animations = watch_animations(&mut ui);
+        let swipe = |ui: &mut Headless, edge, end| {
+            for (phase, progress) in [(BackPhase::Start, 0.), (BackPhase::Move, 0.7), (end, 0.7)] {
+                ui.engine().control().dispatch_event(
+                    nsh_core::ROOT_ID,
+                    nsh_core::EventKind::BackProgress,
+                    BackProgressEvent::new(phase, Percentage(progress), Some(edge)).payload(),
+                );
+            }
+            ui.settle()
+        };
+        assert!(swipe(&mut ui, PanEdge::Right, BackPhase::End));
+        ui.back()?;
+        assert!(!ui.screen().matches("id:drawer")?);
+        assert!(animations.try_iter().count() > 0);
+        assert!(swipe(&mut ui, PanEdge::Left, BackPhase::Cancel));
+        assert!(!ui.screen().matches("text:returned")?);
+        assert!(swipe(&mut ui, PanEdge::Right, BackPhase::End));
+        ui.back()?;
+        assert!(ui.screen().matches("text:returned")?);
+        assert!(animations.try_recv().is_err());
+        Ok(())
     }
 
     #[test]
@@ -367,6 +395,17 @@ mod tests {
         ui.drag("id:edge", point(px(142.), px(1.)), DragOptions::default())?;
         ui.wait_for_gone("id:drawer", std::time::Duration::from_secs(1))?;
         assert!(!ui.screen().matches("text:returned")?);
+        let animations = watch_animations(&mut ui);
+        ui.drag_and_hold("id:edge", point(px(32.), px(0.)), DragOptions::default())?;
+        ui.drop_held()?;
+        assert!(!ui.screen().matches("text:returned")?);
+        ui.drag_and_hold("id:edge", point(px(142.), px(0.)), DragOptions::default())?;
+        assert!(!ui.screen().matches("text:returned")?);
+        ui.drop_held()?;
+        ui.wait_for("text:returned")?;
+        assert!(animations.try_recv().is_err());
+        ui.press("text:returned")?;
+        assert!(animations.try_recv().is_ok());
         ui.back()?;
         ui.wait_for("text:returned")?;
         Ok(())

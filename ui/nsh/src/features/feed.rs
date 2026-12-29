@@ -1168,7 +1168,6 @@ pub(crate) fn page(shell: Shell) -> View {
                 .style_when(
                     move || {
                         opaque_covered()
-                            && !kit::back::previewing()
                             && (!matches!(b.sheet.get(), Some(Sheet::Index(_)))
                                 || index_opaque.get())
                     },
@@ -2150,9 +2149,9 @@ impl Browser {
                 return;
             }
             if let Browse::Channel(Channel::Following(query)) = route {
+                channels::swipe_following(self, query, swipe);
             } else if let Some(index) = discovery::personal_index(&route) {
                 discovery::swipe_personal(self, index, swipe);
-                channels::swipe_following(self, query, swipe);
             } else {
                 ranking::swipe(self, &route, swipe);
             }

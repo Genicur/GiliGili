@@ -65,7 +65,7 @@ impl Browser {
                 PhoneContentKind::Feed
             }
         });
-        let workspace = kit::back::route(view()).flex_1().min_w_0().min_h_0();
+        let workspace = view().flex_1().min_w_0().min_h_0();
         let row = view().flex_1().min_h_0().flex_row().child(when(
             move || !b.geometry.get().bottom && !in_subpage.get(),
             move || dynamic(move || b.rail(false, search_open_id)),
@@ -272,10 +272,7 @@ impl Browser {
                             PointerEvents::Auto
                         }
                     })
-                    .style_when(
-                        move || open() && !kit::back::previewing(),
-                        |s| s.invisible(),
-                    ),
+                    .style_when(open, |s| s.invisible()),
             )
             .child(when(open, move || {
                 self.global_search().absolute().inset_0()

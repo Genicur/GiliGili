@@ -1055,7 +1055,7 @@ impl Panel {
         if row.author_liked {
             meta.push("UP 主觉得很赞".into());
         }
-        crate::kit::back::pane(view())
+        crate::kit::back::page(view())
             .test_id("full-comment")
             .absolute()
             .inset_0()
