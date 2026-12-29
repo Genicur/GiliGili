@@ -20,6 +20,7 @@ use std::{
 };
 
 const RECENT_HISTORY_PAGES: usize = 12;
+const RECENT_HISTORY_ITEMS: usize = 240;
 const FOLLOW_CONCURRENCY: usize = 8;
 const MAX_PLANNED_FOLLOW_PAGES: u64 = 200;
 
@@ -293,7 +294,9 @@ pub struct FollowPage {
     pub total: Option<u64>,
 }
 
+#[derive(Clone)]
 pub struct PgcWatchPage {
+    pub scanned: usize,
     pub items: Vec<PgcWatch>,
     pub next: Option<HistoryPosition>,
 }
@@ -705,8 +708,9 @@ impl FollowLibrary {
     ) -> FollowWatchHistory {
         let mut history = FollowWatchHistory { watches: HashMap::new(), error: None };
         let mut positions = Vec::new();
+        let mut scanned = 0usize;
         for _ in 0..RECENT_HISTORY_PAGES {
-            if cancelled() {
+            if scanned >= RECENT_HISTORY_ITEMS || cancelled() {
                 break;
             }
             if let Some(seasons) = targets.seasons.get()
@@ -732,6 +736,7 @@ impl FollowLibrary {
                     break;
                 }
             };
+            scanned = scanned.saturating_add(result.scanned);
             for watch in result.items {
                 history.watches.entry(watch.season).or_insert(watch);
             }
@@ -1041,6 +1046,7 @@ mod tests {
         }
     }
 
+    #[derive(Default)]
     struct MockDirectory {
         pages: Vec<Vec<u64>>,
         reported_total: Option<u64>,
@@ -1159,7 +1165,11 @@ mod tests {
                 business: None,
             });
             let _ = call;
-            Ok(PgcWatchPage { items, next })
+            Ok(PgcWatchPage {
+                scanned: self.history_pages.get(page).map_or(0, Vec::len),
+                items,
+                next,
+            })
         }
     }
 
@@ -1209,6 +1219,26 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn sparse_watch_history_bounds_raw_entries_and_short_pages() {
+        let cookie = HeaderValue::from_static("test");
+        for (size, expected) in [(30, 8), (20, 12), (5, 12)] {
+            let directory = MockDirectory {
+                history_pages: vec![vec![(99, 10); size]; 14],
+                ..Default::default()
+            };
+            let history = FollowLibrary::watch_history(
+                &directory,
+                &cookie,
+                HashSet::from([NonZeroU64::MIN]),
+                || false,
+            );
+            assert!(history.watches.is_empty());
+            assert!(history.is_complete());
+            assert_eq!(directory.history_calls.load(Ordering::SeqCst), expected);
+        }
     }
 
     #[test]

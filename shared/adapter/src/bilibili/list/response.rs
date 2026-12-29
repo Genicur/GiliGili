@@ -143,6 +143,10 @@ struct HistoryTab {
 }
 
 impl History {
+    pub(super) fn len(&self) -> usize {
+        self.list.as_ref().map_or(0, Vec::len)
+    }
+
     pub(super) fn has_more(&self) -> bool {
         self.has_more
             .unwrap_or_else(|| self.list.as_ref().is_some_and(|rows| !rows.is_empty()))

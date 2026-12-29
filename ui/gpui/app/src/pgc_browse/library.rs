@@ -1597,7 +1597,9 @@ mod tests {
             _: Option<HistoryPosition>,
             _: &HeaderValue,
         ) -> Result<PgcWatchPage, RequestError> {
-            self.0.clone().map(|items| PgcWatchPage { items, next: None })
+            self.0
+                .clone()
+                .map(|items| PgcWatchPage { scanned: items.len(), items, next: None })
         }
 
         fn pgc_recommendations(

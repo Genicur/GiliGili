@@ -115,6 +115,12 @@ type FavoriteSubscriptionsCache = cache::KeyedReads<
     RequestError,
 >;
 
+type SeasonHistoryCache = cache::KeyedReads<
+    (cache::CredentialDigest, u64, app_core::list::HistoryPosition),
+    app_core::pgc_browse::PgcWatchPage,
+    RequestError,
+>;
+
 type RelationListsCache = cache::KeyedReads<
     (space::relations::CachedRelationList, NonZeroU64, cache::CredentialDigest),
     Arc<[space::relations::RawUser]>,
@@ -133,6 +139,7 @@ pub(crate) struct Api {
     favorite_subscriptions: Arc<FavoriteSubscriptionsCache>,
     watch_later_aids: Arc<cache::CookieReads<Arc<HashSet<NonZeroU64>>, RequestError>>,
     relation_lists: Arc<RelationListsCache>,
+    season_history: Arc<SeasonHistoryCache>,
     play_infos: Arc<cache::TimedReads<cache::PlayInfoKey, Arc<subtitles::WirePlayInfo>, RequestError>>,
 }
 
@@ -237,6 +244,7 @@ impl Api {
             blocklists: Arc::new(cache::CookieReads::new(Duration::from_secs(60))),
             favorite_subscriptions: Arc::new(cache::KeyedReads::new(Duration::from_secs(60), 16)),
             watch_later_aids: Arc::new(cache::CookieReads::new(Duration::from_secs(60))),
+            season_history: Arc::new(cache::KeyedReads::new(Duration::from_secs(60), 24)),
             relation_lists: Arc::new(cache::KeyedReads::new(Duration::from_secs(60), 16)),
             play_infos: Arc::new(cache::TimedReads::new(Duration::from_secs(15), 16)),
         }
@@ -396,6 +404,7 @@ impl app_core::Catalog for Api {
         self.favorite_subscriptions.clear();
         self.watch_later_aids.clear();
         self.relation_lists.clear();
+        self.season_history.clear();
         self.play_infos.clear();
     }
 

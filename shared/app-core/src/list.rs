@@ -198,14 +198,14 @@ impl WatchLaterQueue {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub struct HistoryPosition {
     pub item_id: u64,
     pub viewed_at: NonZeroU64,
     pub business: Option<HistoryBusiness>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub enum HistoryBusiness {
     Video,
     Season,

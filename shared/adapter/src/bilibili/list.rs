@@ -68,7 +68,7 @@ impl Api {
         position: Option<HistoryPosition>,
         cookie: &HeaderValue,
     ) -> Result<ListPage, RequestError> {
-        let mut data = self.history_response(category_name(category), position, cookie)?;
+        let mut data = self.history_response(category_name(category), position, cookie, PAGE_SIZE)?;
         let next = data.next_after(position).map(Cursor::History);
         Ok(ListPage {
             categories: if category.is_none() && position.is_none() {
@@ -86,7 +86,7 @@ impl Api {
         after: Option<HistoryPosition>,
         cookie: &HeaderValue,
     ) -> Result<RecentWatchPage, RequestError> {
-        let data = self.history_response("archive", after, cookie)?;
+        let data = self.history_response("archive", after, cookie, PAGE_SIZE)?;
         Ok(RecentWatchPage {
             next: data.next_after(after),
             entries: data.into_watch_activity(),
@@ -98,11 +98,17 @@ impl Api {
         after: Option<HistoryPosition>,
         cookie: &HeaderValue,
     ) -> Result<PgcWatchPage, RequestError> {
-        let data = self.history_response("archive", after, cookie)?;
-        Ok(PgcWatchPage {
-            next: data.next_after(after),
-            items: data.into_pgc_watches(),
-        })
+        let fetch = || {
+            let data = self.history_response("archive", after, cookie, 30)?;
+            Ok(PgcWatchPage {
+                scanned: data.len(),
+                next: data.next_after(after),
+                items: data.into_pgc_watches(),
+            })
+        };
+        let Some(position) = after else { return fetch() };
+        let key = (super::cache::credential(Some(cookie)), self.transport.revision(), position);
+        self.season_history.get(key, Instant::now, fetch)
     }
 
     fn history_response(
@@ -110,12 +116,13 @@ impl Api {
         category: &str,
         position: Option<HistoryPosition>,
         cookie: &HeaderValue,
+        page_size: u64,
     ) -> Result<History, RequestError> {
         self.list_get(
             "/x/web-interface/history/cursor",
             [
                 ("type", category.into()),
-                ("ps", PAGE_SIZE.to_string()),
+                ("ps", page_size.to_string()),
                 ("max", position.map_or(0, |position| position.item_id).to_string()),
                 ("view_at", position.map_or(0, |position| position.viewed_at.get()).to_string()),
                 (
