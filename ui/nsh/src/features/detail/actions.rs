@@ -44,6 +44,13 @@ struct DanmakuKey {
 }
 
 #[derive(Clone)]
+struct Triple {
+    status: Status,
+    target: app_core::video::VideoTarget,
+    episode: Option<std::num::NonZeroU64>,
+}
+
+#[derive(Clone)]
 enum Action {
     CopyRow(String),
     RowVote(DanmakuKey, bool),
@@ -61,7 +68,7 @@ enum Action {
     Compose,
     DanmakuList,
     Watch,
-    Triple(Status),
+    Triple(Triple),
     Folders,
     Dislike,
     Notes,
@@ -132,6 +139,7 @@ struct CoinSheet {
 #[derive(Clone, Copy)]
 pub(in crate::features::detail) struct Panel {
     status: Signal<State<Status>>,
+    pub(super) triple_motion: widgets::TripleMotion,
     follow: Signal<State<Follow>>,
     subscription: Signal<State<engagement::Subscription>>,
     watch_later: Signal<Option<bool>>,
@@ -177,6 +185,7 @@ impl Panel {
     pub(in crate::features::detail) fn new(shell: Shell) -> Self {
         Self {
             status: signal(State::Loading),
+            triple_motion: widgets::TripleMotion::default(),
             follow: signal(State::Loading),
             subscription: signal(State::Loading),
             watch_later: signal(None),
@@ -233,6 +242,7 @@ impl Panel {
         effect(move || {
             let epoch = d.shell.identity_epoch.get();
             untracked(|| {
+                self.triple_motion.reset();
                 self.folders.cancel();
                 self.coin_balance_task.cancel();
                 self.coin_picker.set(None);
@@ -1246,13 +1256,39 @@ impl Panel {
         self.present("更多操作", items);
     }
 
-    pub(super) fn prepare_triple(self, d: Details) -> Option<Status> {
+    pub(super) fn hold_to_triple(self, d: Details, target: View) -> View {
+        self.triple_motion.hold(
+            target,
+            move || {
+                d.shell.note_touch_input();
+                let request = self.prepare_triple(d)?;
+                crate::kit::trigger_haptic(
+                    d.shell.policy_untracked(),
+                    Haptic::Impact(HapticImpact::Light),
+                );
+                Some(request)
+            },
+            move |request| self.submit_triple(d, request),
+        )
+    }
+
+    fn prepare_triple(self, d: Details) -> Option<Triple> {
+        if self.busy.get_untracked() {
+            return None;
+        }
         match self.status.get_untracked() {
             State::Ready(s) if s.liked && s.coins > 0 && s.favorited => {
                 d.player.message("已完成三连");
                 None
             }
-            State::Ready(s) => Some(s),
+            State::Ready(status) => {
+                let data = d.data.get();
+                Some(Triple {
+                    status,
+                    target: data.video.target()?,
+                    episode: data.series().map(|s| s.selected),
+                })
+            }
             State::Guest => {
                 self.account_needed(d);
                 None
@@ -1265,16 +1301,31 @@ impl Panel {
         }
     }
 
-    pub(super) fn submit_triple(self, d: Details, s: Status) {
+    fn submit_triple(self, d: Details, request: Triple) {
+        let Triple {
+            status: s,
+            target,
+            episode,
+        } = request;
         let data = d.data.get();
-        let Some(target) = data.video.target() else {
+        if self.busy.get_untracked()
+            || self.status.get_untracked() != State::Ready(s)
+            || data.video.target().as_ref() != Some(&target)
+            || data.series().map(|s| s.selected) != episode
+        {
+            self.triple_motion.reset();
             return;
-        };
-        let episode = data.series().map(|s| s.selected);
+        }
+        self.triple_motion.pending();
         self.commit(
             d,
             move |app| engagement::triple(app, &target, episode, s),
             move |(updated, confirmed)| {
+                self.triple_motion.finish(
+                    updated.liked && !s.liked,
+                    updated.coins.saturating_sub(s.coins),
+                    updated.favorited && !s.favorited,
+                );
                 self.record(updated);
                 if confirmed && updated.liked && updated.coins > 0 && updated.favorited {
                     crate::kit::trigger_haptic(
@@ -1286,7 +1337,11 @@ impl Panel {
                     self.read_status(d);
                     "已提交三连，正在核对投币状态"
                 } else if updated.liked && updated.coins > 0 && updated.favorited {
-                    "三连成功"
+                    if s.liked || s.coins > 0 || s.favorited {
+                        "已补齐三连"
+                    } else {
+                        "三连成功"
+                    }
                 } else {
                     "三连未全部完成，请检查互动状态"
                 });
@@ -1648,6 +1703,9 @@ impl Panel {
                 return;
             }
             self.busy.set(false);
+            if result.is_err() {
+                self.triple_motion.reset();
+            }
             match result {
                 Ok(value) => done(value),
                 Err(RequestError::SignIn(_)) => self.account_needed(d),

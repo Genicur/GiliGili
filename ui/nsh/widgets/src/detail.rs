@@ -289,106 +289,8 @@ impl Action {
     }
 }
 
-pub fn hold_to_triple(
-    target: View,
-    accent: impl Fn() -> Rgba + Copy + 'static,
-    on_start: impl Fn() -> bool + 'static,
-    on_complete: impl Fn() + 'static,
-) -> View {
-    let charging = signal(false);
-    let progress = animated_value(0.);
-    let charge_task = stored(None::<Spawned<()>>);
-    let on_start = std::rc::Rc::new(on_start);
-    let on_complete = std::rc::Rc::new(on_complete);
-    let cancel_charge = move || {
-        if let Some(task) = charge_task.replace(None) {
-            task.cancel();
-        }
-        if !charging.get_untracked() {
-            return;
-        }
-        charging.set(false);
-        if reduce_motion() {
-            progress.set(0.);
-        } else {
-            let _ = progress.timing(0., 120., Easing::EaseOut);
-        }
-    };
-    cleanup(move || {
-        if let Some(task) = charge_task.replace(None) {
-            task.cancel();
-        }
-    });
-    target
-        .relative()
-        .long_press_delay(300.)
-        .on_long_press({
-            let on_start = on_start.clone();
-            let on_complete = on_complete.clone();
-            move || {
-                if charging.get_untracked() || !on_start() {
-                    return;
-                }
-                charging.set(true);
-                haptic(Haptic::Impact(HapticImpact::Light));
-                progress.set(0.);
-                let _ = progress.timing(1., 1000., Easing::Linear);
-                let on_complete = on_complete.clone();
-                if let Some(prev) = charge_task.replace(Some(spawn(async move {
-                    timer(std::time::Duration::from_millis(1000)).await;
-                    if charging.get_untracked() {
-                        charging.set(false);
-                        progress.set(0.);
-                        haptic(Haptic::Notification(HapticNotification::Success));
-                        on_complete();
-                    }
-                }))) {
-                    prev.cancel();
-                }
-            }
-        })
-        .on_press_up(move || cancel_charge())
-        .on_touch(move |e: &nsh_core::TouchEvent| {
-            if matches!(
-                e.phase,
-                nsh_core::TouchPhase::Cancel | nsh_core::TouchPhase::End
-            ) || e.points.len() != 1
-            {
-                cancel_charge();
-            }
-        })
-        .child(when(
-            move || charging.get(),
-            move || {
-                view()
-                    .pointer_events(PointerEvents::None)
-                    .accessibility_elements_hidden(true)
-                    .absolute()
-                    .left(px(6.))
-                    .right(px(6.))
-                    .bottom(px(3.))
-                    .items_center()
-                    .child(
-                        view()
-                            .test_id("triple-hold-progress")
-                            .w_full()
-                            .max_w(px(40.))
-                            .h(px(2.5))
-                            .rounded_full()
-                            .bg(move || accent().opacity(0.22))
-                            .overflow_hidden()
-                            .child(
-                                view()
-                                    .size_full()
-                                    .rounded_full()
-                                    .bg(accent)
-                                    .origin_left()
-                                    .bind_transform(nsh_core::TransformKind::ScaleX, &progress),
-                            ),
-                    )
-            },
-        ))
-}
+mod triple;
+pub use triple::TripleMotion;
 
 pub fn reaction_target(
     ctx: Memo<impl tokens::ControlContext>,
@@ -412,13 +314,17 @@ pub fn reaction_target(
             .min_w(px(40.))
             .px(px(6.))
             .py(px(4.))
-            .gap(px(if tablet { 2. } else { 4. })),
+            .gap(px(if tablet { 5. } else { 7. })),
         ctx,
         focused,
     )
+    .when(button == Action::Like, |v| {
+        v.active(|s| s.bg(tokens::transparent()))
+    })
 }
 
 pub fn reaction(
+    triple: TripleMotion,
     ctx: Memo<impl tokens::ControlContext>,
     button: Action,
     focused: impl Fn() -> bool + Copy + 'static,
@@ -444,7 +350,23 @@ pub fn reaction(
     };
     let motion = IconMotion::new();
     let artwork = crate::icons::artwork(button.glyph(false));
-    let mark = if let Some(glyph) = artwork {
+    let mark = if matches!(button, Action::Like | Action::Coin | Action::Favorite) {
+        triple
+            .icon(
+                button,
+                size,
+                selected,
+                move || {
+                    if tablet {
+                        tokens::INK.rgba()
+                    } else {
+                        tokens::MUTED.rgba()
+                    }
+                },
+                || tokens::ACCENT.rgba(),
+            )
+            .into_element()
+    } else if let Some(glyph) = artwork {
         let prev = stored(untracked(selected));
         effect(move || {
             let now = selected();
@@ -452,13 +374,20 @@ pub fn reaction(
                 motion.activate();
             }
         });
-        motion.draw_with(glyph, size, false, ink, move || {
-            if selected() && button.glyph(true) != button.glyph(false) {
-                button.glyph(true)
-            } else {
-                glyph.svg(false)
-            }
-        })
+        motion.draw_with(
+            glyph,
+            size,
+            false,
+            ink,
+            move || {
+                if selected() && button.glyph(true) != button.glyph(false) {
+                    button.glyph(true)
+                } else {
+                    glyph.svg(false)
+                }
+            },
+            None,
+        )
     } else {
         pop_icon(move || button.glyph(selected()), selected, size, ink).into_element()
     };

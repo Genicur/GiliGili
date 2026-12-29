@@ -248,6 +248,28 @@ impl HudAction {
     }
 }
 
+pub fn hud_reaction(
+    ctx: Memo<impl ControlContext>,
+    triple: crate::detail::TripleMotion,
+    button: crate::detail::Action,
+    active: impl Fn() -> bool + Copy + 'static,
+    on_press: impl Fn() + 'static,
+) -> View {
+    let name = button.info().1;
+    hud_target(ctx, || false, active, on_press)
+        .label(name)
+        .tooltip(icon_hint(name))
+        .child(dynamic(move || {
+            triple.icon(
+                button,
+                ctx.get().controls().scale.icon,
+                active,
+                || rgb(INK),
+                || tokens::PLAYER_ACCENT.rgba(),
+            )
+        }))
+}
+
 pub fn hud_action(
     ctx: Memo<impl ControlContext>,
     action: impl Fn() -> HudAction + Copy + 'static,

@@ -896,30 +896,11 @@ impl Details {
             .label(name)
             .on_press(press)
             .when(item == Focus::Action(Button::Like), |v| {
+                let Some(panel) = panel else { return v };
                 if tv {
-                    v.on_long_press(move || {
-                        if let Some(panel) = panel {
-                            panel.triple(self)
-                        }
-                    })
+                    v.on_long_press(move || panel.triple(self))
                 } else {
-                    let pending = stored(None);
-                    widgets::hold_to_triple(
-                        v,
-                        || tokens::ACCENT.rgba(),
-                        move || {
-                            self.shell.note_touch_input();
-                            let next = panel.and_then(|p| p.prepare_triple(self));
-                            let ok = next.is_some();
-                            pending.replace(next);
-                            ok
-                        },
-                        move || {
-                            if let (Some(panel), Some(status)) = (panel, pending.replace(None)) {
-                                panel.submit_triple(self, status);
-                            }
-                        },
-                    )
+                    panel.hold_to_triple(self, v)
                 }
             })
             .when(item == Focus::Action(Button::Favorite), |v| {
@@ -944,14 +925,32 @@ impl Details {
                 (!tv && item == Focus::Description).then(|| label(name, scale.meta, tokens::INK)),
             )
             .child((!is_follow).then(|| {
+                let size = if tv { 20. } else { 16. };
+                if let (
+                    Some(panel),
+                    Focus::Action(button @ (Button::Coin | Button::Like | Button::Favorite)),
+                ) = (panel, item)
+                {
+                    return panel
+                        .triple_motion
+                        .icon(
+                            button,
+                            size,
+                            active,
+                            || tokens::INK.rgba(),
+                            || tokens::ACCENT.rgba(),
+                        )
+                        .into_element();
+                }
                 dynamic(move || {
                     let source = match item {
                         Focus::Description if active() => CHEVRON_UP,
                         Focus::Action(button) => button.glyph(active()),
                         _ => glyph,
                     };
-                    icon(source, if tv { 20. } else { 16. }, tint)
+                    icon(source, size, tint)
                 })
+                .into_element()
             }))
             .child(is_follow.then(|| {
                 text(move || {

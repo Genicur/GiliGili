@@ -1279,18 +1279,16 @@ impl Details {
     }
 
     pub(super) fn portrait_actions(self) -> View {
-        use crate::kit::player_chrome::{HudAction, hud_action, hud_icon_button};
+        use crate::kit::player_chrome::{hud_icon_button, hud_reaction};
         let ctx = self.shell.ui_ctx;
         let mut row = view().flex_row().flex_none().items_center();
         if let Some(panel) = self.workspace.phone() {
             for button in [Button::Like, Button::Coin, Button::Favorite] {
-                let (_, label, _) = button.info();
-                let active = move || panel.active(button);
-                let action = hud_action(
+                let action = hud_reaction(
                     ctx,
-                    move || HudAction::new(button.glyph(active()), label),
-                    || false,
-                    active,
+                    panel.triple_motion,
+                    button,
+                    move || panel.active(button),
                     move || panel.tap(self, button),
                 );
                 row = row.child(self.reaction_hold(action, panel, button));
@@ -1317,6 +1315,7 @@ impl Details {
 
     fn action_button(self, panel: Panel, button: Button) -> View {
         let action = widgets::reaction(
+            panel.triple_motion,
             self.shell.ui_ctx,
             button,
             move || self.phone_focused(Item::Button(button)),
@@ -1342,25 +1341,7 @@ impl Details {
 
     fn reaction_hold(self, action: View, panel: Panel, button: Button) -> View {
         action
-            .when(button == Button::Like, |v| {
-                let pending = stored(None);
-                widgets::hold_to_triple(
-                    v,
-                    || tokens::ACCENT.rgba(),
-                    move || {
-                        self.shell.note_touch_input();
-                        let next = panel.prepare_triple(self);
-                        let ok = next.is_some();
-                        pending.replace(next);
-                        ok
-                    },
-                    move || {
-                        if let Some(status) = pending.replace(None) {
-                            panel.submit_triple(self, status);
-                        }
-                    },
-                )
-            })
+            .when(button == Button::Like, |v| panel.hold_to_triple(self, v))
             .when(button == Button::Favorite, |v| {
                 v.on_long_press(move || panel.manage_folders(self))
             })

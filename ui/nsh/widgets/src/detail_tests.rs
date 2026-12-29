@@ -26,6 +26,7 @@ fn DetailFixture() -> impl IntoElement {
             None,
             vec![
                 reaction(
+                    TripleMotion::default(),
                     computed(crate::tokens::ControlStyle::default),
                     Action::Like,
                     || false,

@@ -1962,36 +1962,112 @@ fn tablet_compact_list_scrolls_to_and_plays_a_recycled_row() -> Result<(), Strin
 fn HoldTripleFixture() -> impl IntoElement {
     let started = signal(0u32);
     let completed = signal(0u32);
+    let triple = widgets::TripleMotion::default();
+    let mark = move |button| {
+        triple.icon(
+            button,
+            22.,
+            move || completed.get() > 0,
+            || crate::tokens::MUTED.rgba(),
+            || crate::tokens::ACCENT.rgba(),
+        )
+    };
     view()
         .size_full()
-        .child(widgets::hold_to_triple(
-            view().test_id("like-btn").size(px(80.)),
-            || crate::tokens::ACCENT.rgba(),
-            move || {
-                started.update(|n| *n += 1);
-                true
-            },
-            move || completed.update(|n| *n += 1),
-        ))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .child(
+                    triple.hold(
+                        view()
+                            .test_id("like-btn")
+                            .size(px(80.))
+                            .child(mark(widgets::Action::Like)),
+                        move || {
+                            started.update(|n| *n += 1);
+                            Some(())
+                        },
+                        move |()| {
+                            completed.update(|n| *n += 1);
+                        },
+                    ),
+                )
+                .child(mark(widgets::Action::Coin))
+                .child(mark(widgets::Action::Favorite)),
+        )
+        .child(
+            view()
+                .test_id("confirm-triple")
+                .size(px(44.))
+                .on_press(move || triple.finish(true, 1, true)),
+        )
         .child(
             text(move || format!("started:{} done:{}", started.get(), completed.get()))
                 .test_id("triple-count"),
         )
 }
 
-#[test]
-fn hold_to_triple_cancels_when_released_before_full_charge() -> Result<(), String> {
+fn charging_triple() -> Result<Headless, String> {
     let mut cfg = EngineConfig::new(windowed_root::<HoldTripleFixture>());
+    cfg.clock = nsh_engine::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
     cfg.environment.os = Os::Android;
     cfg.viewport = Size::new(px(320.), px(200.));
     let mut ui = Headless::start(cfg).map_err(|e| e.to_string())?;
     ui.first_render()?;
+    ui.pause_clock()?;
 
-    ui.long_press("id:like-btn")?;
+    ui.drag_and_hold(
+        "id:like-btn",
+        point(px(0.), px(0.)),
+        DragOptions::default().hold(Duration::from_millis(600)),
+    )?;
+    Ok(ui)
+}
+
+#[test]
+fn hold_to_triple_stops_in_background() -> Result<(), String> {
+    let mut ui = charging_triple()?;
+    ui.set_environment("background", |e| e.lifecycle = Lifecycle::Background)?;
+    ui.run_for(Duration::from_millis(1200))?;
     assert!(ui.shows("started:1 done:0"));
-    assert!(ui.screen().id("id:triple-hold-progress").is_err());
-    ui.wait(Duration::from_millis(1100))?;
+    assert!(ui.screen().id("id:triple-coin-ring").is_err());
+    Ok(())
+}
+
+#[test]
+fn hold_to_triple_cancels_when_released_before_full_charge() -> Result<(), String> {
+    let mut ui = charging_triple()?;
     assert!(ui.shows("started:1 done:0"));
+    for id in [
+        "id:triple-like-ring",
+        "id:triple-coin-ring",
+        "id:triple-favorite-ring",
+    ] {
+        ui.screen().id(id)?;
+    }
+    ui.drop_held()?;
+    ui.run_for(Duration::from_millis(220))?;
+    assert!(ui.screen().id("id:triple-like-ring").is_err());
+    ui.run_for(Duration::from_millis(1100))?;
+    assert!(ui.shows("started:1 done:0"));
+    Ok(())
+}
+
+#[test]
+fn hold_to_triple_waits_for_confirmation_and_only_submits_once() -> Result<(), String> {
+    let mut ui = charging_triple()?;
+    ui.run_for(Duration::from_millis(1200))?;
+    assert!(ui.shows("started:1 done:1"));
+    ui.drop_held()?;
+    ui.screen().id("id:triple-favorite-ring")?;
+    ui.press("id:confirm-triple")?;
+    ui.run_for(Duration::from_millis(160))?;
+    assert!(ui.screen().id("id:triple-favorite-ring").is_err());
+    assert!(ui.shows("+1"));
+    ui.run_for(Duration::from_millis(600))?;
+    assert!(!ui.shows("+1"));
+    assert!(ui.shows("started:1 done:1"));
     Ok(())
 }
 

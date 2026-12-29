@@ -1455,7 +1455,20 @@ impl Details {
                     }
                 };
                 let content = view()
-                    .child(dynamic(move || icon(button.glyph(selected()), 19., tint)))
+                    .child(match button {
+                        Button::Like | Button::Coin | Button::Favorite => panel
+                            .triple_motion
+                            .icon(
+                                button,
+                                19.,
+                                selected,
+                                move || palette.muted(),
+                                move || palette.accent(),
+                            )
+                            .into_element(),
+                        _ => dynamic(move || icon(button.glyph(selected()), 19., tint))
+                            .into_element(),
+                    })
                     .child(
                         text(caption)
                             .text_size(px(11.5))
@@ -1483,25 +1496,7 @@ impl Details {
                         panel.tap(self, button);
                     }
                 })
-                .when(button == Button::Like, |v| {
-                    let pending = stored(None);
-                    widgets::hold_to_triple(
-                        v,
-                        move || palette.accent(),
-                        move || {
-                            self.shell.note_touch_input();
-                            let next = panel.prepare_triple(self);
-                            let ok = next.is_some();
-                            pending.replace(next);
-                            ok
-                        },
-                        move || {
-                            if let Some(status) = pending.replace(None) {
-                                panel.submit_triple(self, status);
-                            }
-                        },
-                    )
-                })
+                .when(button == Button::Like, |v| panel.hold_to_triple(self, v))
                 .when(button == Button::Favorite, |v| {
                     v.on_long_press(move || panel.manage_folders(self))
                 })

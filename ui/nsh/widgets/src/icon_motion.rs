@@ -83,7 +83,7 @@ impl IconMotion {
         bold: bool,
         tint: impl Fn() -> Rgba + Clone + 'static,
     ) -> AnyElement {
-        self.draw_with(glyph, size, bold, tint, move || glyph.svg(bold))
+        self.draw_with(glyph, size, bold, tint, move || glyph.svg(bold), None)
     }
 
     pub(crate) fn draw_with(
@@ -93,6 +93,7 @@ impl IconMotion {
         bold: bool,
         tint: impl Fn() -> Rgba + Clone + 'static,
         idle: impl Fn() -> &'static str + 'static,
+        primary: Option<&'static str>,
     ) -> AnyElement {
         dynamic(move || {
             let trigger = self.0.get();
@@ -125,7 +126,7 @@ impl IconMotion {
                 .flex_none()
                 .relative()
                 .pointer_events(PointerEvents::None)
-                .children(glyph.layers.iter().map(|layer| {
+                .children(glyph.layers.iter().enumerate().map(|(i, layer)| {
                     let samples = std::array::from_fn::<_, 25, _>(|i| layer.pose(i as f32 / 24.));
                     let axis = |get: fn(&Pose) -> f32, factor: f32| {
                         let values = samples.map(|p| get(&p) * factor);
@@ -135,7 +136,10 @@ impl IconMotion {
                         let times = std::array::from_fn::<_, 25, _>(|i| i as f32 / 24.);
                         Some(phase.interpolate(&times, &values))
                     };
-                    let mut part = svg(ImageSrc::svg_markup(layer.svg(bold)))
+                    let source = primary
+                        .filter(|_| i == 0)
+                        .unwrap_or_else(|| layer.svg(bold));
+                    let mut part = svg(ImageSrc::svg_markup(source))
                         .absolute()
                         .inset_0()
                         .size(px(size))
