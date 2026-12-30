@@ -1962,7 +1962,13 @@ mod tests {
         assert_eq!(bar.step(Some(Tool::Picture), true), Some(Tool::Theater));
         assert_eq!(bar.step(Some(Tool::Theater), true), Some(Tool::Fullscreen));
 
-        assert!(!Toolbar { compact: true, ..bar }.visible(Tool::Theater));
+        assert!(
+            !Toolbar {
+                compact: true,
+                ..bar
+            }
+            .visible(Tool::Theater)
+        );
         assert!(!Toolbar { full: true, ..bar }.visible(Tool::Theater));
         assert!(!Toolbar { phone: true, ..bar }.visible(Tool::Theater));
     }

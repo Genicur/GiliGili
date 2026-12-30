@@ -147,16 +147,10 @@ impl Player {
             .w(move || px(width()))
             .h(height)
             .py(px(if crate::terminal() { 0. } else { 6. }))
-            .child(
-                scroll()
-                    .w_full()
-                    .flex_1()
-                    .min_h_0()
-                    .child(dynamic(move || {
-                        let hold = self.triggers.hold_source.get().is_some();
-                        untracked(|| self.speed_controls(hold, width))
-                    })),
-            );
+            .child(scroll().w_full().flex_1().min_h_0().child(dynamic(move || {
+                let hold = self.triggers.hold_source.get().is_some();
+                untracked(|| self.speed_controls(hold, width))
+            })));
         ui_nsh_widgets::sheet::anchored_popover(
             self.triggers.anchor(tool),
             panel,

@@ -15,15 +15,15 @@ use app_core::{
     live_events::LiveDanmaku,
     live_interaction::{
         LiveInteraction, LiveLike, MedalDisplay, MedalDisplayOption, MedalPage, OutgoingDanmaku,
-        PendingTrace, RankEntry, RankPeriod, ReportReason as LiveReportReason, ShieldEdit,
-        ShieldUser, Shields, TraceSession,
+        PendingTrace, RankEntry, RankPeriod, ReportReason as LiveReportReason, ShieldEdit, ShieldUser,
+        Shields, TraceSession,
     },
     messages::{
         AssistantCursor, AssistantPage, ChatSettings, Conversation, ConversationId, EmoteSource,
-        History as ChatHistory, HistoryCursor, Inbox, InboxCursor, InboxEntry, InboxMenu,
-        InboxPosition, LikeCursor, LikePage, Message, MessageAction, MessageBody, MessageKeywords,
-        MessagePreference, MessageTarget, MessagesSession, NoticeActor, NoticeCursor, NoticeKind,
-        NoticePage, NoticeSubject, Notification, Outgoing as OutgoingMessage, ReadReceipt,
+        History as ChatHistory, HistoryCursor, Inbox, InboxCursor, InboxEntry, InboxMenu, InboxPosition,
+        LikeCursor, LikePage, Message, MessageAction, MessageBody, MessageKeywords, MessagePreference,
+        MessageTarget, MessagesSession, NoticeActor, NoticeCursor, NoticeKind, NoticePage,
+        NoticeSubject, Notification, Outgoing as OutgoingMessage, ReadReceipt,
         ReportReason as MessageReportReason, ServiceNotice, SessionGroup, SystemNoticeSegment,
         UnreadCounts,
     },
@@ -85,18 +85,9 @@ fn parse_relationship_json(data: &Value) -> Relationship {
     let groups = data
         .get("tag")
         .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|v| v.as_i64().map(GroupId))
-                .collect()
-        })
+        .map(|arr| arr.iter().filter_map(|v| v.as_i64().map(GroupId)).collect())
         .unwrap_or_default();
-    Relationship {
-        state,
-        special,
-        followed_at,
-        groups,
-    }
+    Relationship { state, special, followed_at, groups }
 }
 
 fn format_unix_ts(ts: i64) -> String {
@@ -129,9 +120,7 @@ impl LiveSpaceSession {
     ) -> Result<ContentPage, RequestError> {
         let pn = page.max(1);
         let kw: String = url::form_urlencoded::byte_serialize(keyword.trim().as_bytes()).collect();
-        let path = format!(
-            "/x/space/wbi/arc/search?mid={uid}&ps=30&pn={pn}&order=pubdate&keyword={kw}"
-        );
+        let path = format!("/x/space/wbi/arc/search?mid={uid}&ps=30&pn={pn}&order=pubdate&keyword={kw}");
         let referer = Self::space_referer(uid);
         let cookie = self.cookie();
         let (data, _) = call_bili_json_opts(
@@ -145,18 +134,14 @@ impl LiveSpaceSession {
             false,
             Some(&referer),
         )?;
-        let list = data
-            .get("list")
-            .and_then(|l| l.get("vlist"))
-            .and_then(Value::as_array);
+        let list = data.get("list").and_then(|l| l.get("vlist")).and_then(Value::as_array);
         let items: Vec<ContentItem> = list
             .map(|arr| {
                 arr.iter()
                     .filter_map(|v| {
                         let bvid = v.get("bvid").and_then(Value::as_str).and_then(Bvid::parse)?;
-                        let title = strip_html_tags(
-                            v.get("title").and_then(Value::as_str).unwrap_or("视频"),
-                        );
+                        let title =
+                            strip_html_tags(v.get("title").and_then(Value::as_str).unwrap_or("视频"));
                         let duration = v
                             .get("length")
                             .and_then(Value::as_str)
@@ -180,10 +165,7 @@ impl LiveSpaceSession {
                                 start: None,
                             })),
                             video_metadata: Some(VideoMetadata {
-                                creator: v
-                                    .get("author")
-                                    .and_then(Value::as_str)
-                                    .map(str::to_owned),
+                                creator: v.get("author").and_then(Value::as_str).map(str::to_owned),
                                 duration,
                                 views: v.get("play").and_then(parse_u64_field),
                                 published_at: v
@@ -245,11 +227,7 @@ impl SpaceSession for LiveSpaceSession {
         let cookie = self.cookie();
         let mut out = BTreeSet::new();
         for chunk in targets.chunks(20) {
-            let fids = chunk
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(",");
+            let fids = chunk.iter().map(ToString::to_string).collect::<Vec<_>>().join(",");
             let path = format!("/x/relation/relations?fids={fids}");
             if let Ok((data, _)) = call_bili_json_opts(
                 &self.api_base,
@@ -292,29 +270,21 @@ impl SpaceSession for LiveSpaceSession {
                 format!("/x/relation/followings?vmid={uid}&pn={page}&ps=20&order=desc"),
                 "list",
             ),
-            RelationList::Fans(uid) | RelationList::MutualFans(uid) => (
-                format!("/x/relation/followers?vmid={uid}&pn={page}&ps=20&order=desc"),
-                "list",
-            ),
-            RelationList::Mutual(uid) => (
-                format!("/x/relation/same/followings?vmid={uid}&pn={page}&ps=20"),
-                "list",
-            ),
-            RelationList::Group { group, .. } => (
-                format!("/x/relation/tag?tagid={}&pn={page}&ps=20", group.0),
-                "",
-            ),
-            RelationList::Blacklist => (format!("/x/relation/blacks?pn={page}&ps=20"), "list"),
-            RelationList::QuietFollowing(_) => {
-                (format!("/x/relation/whispers?pn={page}&ps=20"), "list")
+            RelationList::Fans(uid) | RelationList::MutualFans(uid) => {
+                (format!("/x/relation/followers?vmid={uid}&pn={page}&ps=20&order=desc"), "list")
             }
+            RelationList::Mutual(uid) => {
+                (format!("/x/relation/same/followings?vmid={uid}&pn={page}&ps=20"), "list")
+            }
+            RelationList::Group { group, .. } => {
+                (format!("/x/relation/tag?tagid={}&pn={page}&ps=20", group.0), "")
+            }
+            RelationList::Blacklist => (format!("/x/relation/blacks?pn={page}&ps=20"), "list"),
+            RelationList::QuietFollowing(_) => (format!("/x/relation/whispers?pn={page}&ps=20"), "list"),
             RelationList::SearchFollowing { owner, name } => {
-                let kw: String =
-                    url::form_urlencoded::byte_serialize(name.trim().as_bytes()).collect();
+                let kw: String = url::form_urlencoded::byte_serialize(name.trim().as_bytes()).collect();
                 (
-                    format!(
-                        "/x/relation/followings/search?vmid={owner}&pn={page}&ps=20&name={kw}"
-                    ),
+                    format!("/x/relation/followings/search?vmid={owner}&pn={page}&ps=20&name={kw}"),
                     "list",
                 )
             }
@@ -343,11 +313,7 @@ impl SpaceSession for LiveSpaceSession {
                         let uid = u.get("mid").and_then(parse_u64_field).and_then(NonZeroU64::new)?;
                         Some(RelationUser {
                             uid,
-                            name: u
-                                .get("uname")
-                                .and_then(Value::as_str)
-                                .unwrap_or("UP主")
-                                .to_owned(),
+                            name: u.get("uname").and_then(Value::as_str).unwrap_or("UP主").to_owned(),
                             avatar: u
                                 .get("face")
                                 .and_then(Value::as_str)
@@ -519,11 +485,7 @@ impl SpaceSession for LiveSpaceSession {
                 .map(|_| ())
             }
             RelationEdit::AssignGroups(target, groups) => {
-                let tagids = groups
-                    .iter()
-                    .map(|g| g.0.to_string())
-                    .collect::<Vec<_>>()
-                    .join(",");
+                let tagids = groups.iter().map(|g| g.0.to_string()).collect::<Vec<_>>().join(",");
                 let body = format!("fids={target}&tagids={tagids}&csrf={csrf}");
                 call_bili_json_opts(
                     &self.api_base,
@@ -555,10 +517,7 @@ impl SpaceSession for LiveSpaceSession {
             let outcome = self.edit_relations(owner, edit.for_target(target));
             completed.push((target, outcome));
         }
-        Ok(RelationBatchResult {
-            completed,
-            paused: None,
-        })
+        Ok(RelationBatchResult { completed, paused: None })
     }
 
     fn dynamic_posts(
@@ -572,8 +531,7 @@ impl SpaceSession for LiveSpaceSession {
         let cookie = self.cookie();
         let referer = format!("https://space.bilibili.com/{uid}/dynamic");
         let path = if !keyword.trim().is_empty() {
-            let kw: String =
-                url::form_urlencoded::byte_serialize(keyword.trim().as_bytes()).collect();
+            let kw: String = url::form_urlencoded::byte_serialize(keyword.trim().as_bytes()).collect();
             format!(
                 "/x/polymer/web-dynamic/v1/feed/space/search?host_mid={uid}&keyword={kw}&page={}",
                 page.max(1)
@@ -629,9 +587,9 @@ impl SpaceSession for LiveSpaceSession {
             CollectionId::Season(sid) => format!(
                 "/x/polymer/web-space/seasons_archives_list?mid={uid}&season_id={sid}&page_num={page}&page_size=30"
             ),
-            CollectionId::Series(sid) => format!(
-                "/x/series/archives?mid={uid}&series_id={sid}&pn={page}&ps=30"
-            ),
+            CollectionId::Series(sid) => {
+                format!("/x/series/archives?mid={uid}&series_id={sid}&pn={page}&ps=30")
+            }
             _ => return Ok(ContentPage::done(Vec::new())),
         };
         let (data, _) = call_bili_json_opts(
@@ -667,11 +625,11 @@ impl SpaceSession for LiveSpaceSession {
                             })),
                             video_metadata: Some(VideoMetadata {
                                 creator: None,
-                                duration: v.get("duration").and_then(Value::as_u64).map(Duration::from_secs),
-                                views: v
-                                    .get("stat")
-                                    .and_then(|s| s.get("view"))
-                                    .and_then(Value::as_u64),
+                                duration: v
+                                    .get("duration")
+                                    .and_then(Value::as_u64)
+                                    .map(Duration::from_secs),
+                                views: v.get("stat").and_then(|s| s.get("view")).and_then(Value::as_u64),
                                 published_at: v
                                     .get("pubdate")
                                     .and_then(Value::as_i64)
@@ -723,11 +681,7 @@ impl SpaceSession for LiveSpaceSession {
                         let aid = m.get("id").and_then(parse_u64_field).and_then(NonZeroU64::new);
                         let bvid = m.get("bvid").and_then(Value::as_str).and_then(Bvid::parse);
                         let target = bvid.map(|b| {
-                            LinkTarget::Video(VideoLink {
-                                id: VideoId::Bv(b),
-                                part: None,
-                                start: None,
-                            })
+                            LinkTarget::Video(VideoLink { id: VideoId::Bv(b), part: None, start: None })
                         });
                         Some(FavoriteResource {
                             owner_id: m
@@ -735,10 +689,7 @@ impl SpaceSession for LiveSpaceSession {
                                 .and_then(|u| u.get("mid"))
                                 .and_then(parse_u64_field)
                                 .and_then(NonZeroU64::new),
-                            id: aid.map(|id| ResourceId {
-                                id,
-                                kind: ResourceKind::Video,
-                            }),
+                            id: aid.map(|id| ResourceId { id, kind: ResourceKind::Video }),
                             title: m.get("title")?.as_str()?.to_owned(),
                             subtitle: m
                                 .get("upper")
@@ -751,18 +702,12 @@ impl SpaceSession for LiveSpaceSession {
                                 .and_then(Value::as_str)
                                 .and_then(|u| proxy_image_url(&self.media_base, u)),
                             target,
-                            duration: m
-                                .get("duration")
-                                .and_then(Value::as_u64)
-                                .map(Duration::from_secs),
+                            duration: m.get("duration").and_then(Value::as_u64).map(Duration::from_secs),
                             added_at: m
                                 .get("pubtime")
                                 .and_then(Value::as_i64)
                                 .and_then(|ts| DateTime::<Utc>::from_timestamp(ts, 0)),
-                            views: m
-                                .get("cnt_info")
-                                .and_then(|c| c.get("play"))
-                                .and_then(Value::as_u64),
+                            views: m.get("cnt_info").and_then(|c| c.get("play")).and_then(Value::as_u64),
                         })
                     })
                     .collect()
@@ -775,7 +720,10 @@ impl SpaceSession for LiveSpaceSession {
             .is_some_and(|c| pn.saturating_mul(20) < c);
         Ok(FavoritePage {
             complete: !has_more,
-            total: data.get("info").and_then(|i| i.get("media_count")).and_then(Value::as_u64),
+            total: data
+                .get("info")
+                .and_then(|i| i.get("media_count"))
+                .and_then(Value::as_u64),
             items,
             info: None,
             has_more,
@@ -810,11 +758,7 @@ impl SpaceSession for LiveSpaceSession {
             let room = lr.get("roomid").and_then(parse_u64_field).and_then(NonZeroU64::new)?;
             Some(SpaceLive {
                 room,
-                title: lr
-                    .get("title")
-                    .and_then(Value::as_str)
-                    .unwrap_or("直播间")
-                    .to_owned(),
+                title: lr.get("title").and_then(Value::as_str).unwrap_or("直播间").to_owned(),
                 online: lr.get("liveStatus").and_then(Value::as_u64) == Some(1),
             })
         });
@@ -843,11 +787,7 @@ impl SpaceSession for LiveSpaceSession {
             .collect();
         Ok(SpaceProfile {
             uid,
-            name: data
-                .get("name")
-                .and_then(Value::as_str)
-                .unwrap_or("UP主")
-                .to_owned(),
+            name: data.get("name").and_then(Value::as_str).unwrap_or("UP主").to_owned(),
             avatar: data
                 .get("face")
                 .and_then(Value::as_str)
@@ -856,11 +796,7 @@ impl SpaceSession for LiveSpaceSession {
                 .get("top_photo")
                 .and_then(Value::as_str)
                 .and_then(|u| proxy_image_url(&self.media_base, u)),
-            description: data
-                .get("sign")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_owned(),
+            description: data.get("sign").and_then(Value::as_str).unwrap_or("").to_owned(),
             level,
             following: Some(following),
             followers: Some(followers),
@@ -1007,10 +943,7 @@ impl OwnSpaceSession for LiveOwnSpaceSession {
                 let senior = nav.get("is_senior_member").and_then(Value::as_u64) == Some(1);
                 UserLevel::new(l, senior)
             });
-        let coin_balance = nav
-            .get("money")
-            .and_then(Value::as_f64)
-            .and_then(CoinBalance::new);
+        let coin_balance = nav.get("money").and_then(Value::as_f64).and_then(CoinBalance::new);
         let bcoin_balance = nav
             .get("wallet")
             .and_then(|w| w.get("bcoin_balance"))
@@ -1064,23 +997,20 @@ impl OwnSpaceSession for LiveOwnSpaceSession {
     fn save_profile(&self, fields: &ProfileFields) -> Result<(), RequestError> {
         let (cookie, csrf) = require_cookie_and_csrf(Some(&self.session), self.buvid.as_ref())?;
         let uname: String = url::form_urlencoded::byte_serialize(fields.uname.as_bytes()).collect();
-        let sign: String = url::form_urlencoded::byte_serialize(
-            fields.sign.as_deref().unwrap_or("").as_bytes(),
-        )
-        .collect();
-        let birthday: String = url::form_urlencoded::byte_serialize(
-            fields.birthday.as_deref().unwrap_or("").as_bytes(),
-        )
-        .collect();
+        let sign: String =
+            url::form_urlencoded::byte_serialize(fields.sign.as_deref().unwrap_or("").as_bytes())
+                .collect();
+        let birthday: String =
+            url::form_urlencoded::byte_serialize(fields.birthday.as_deref().unwrap_or("").as_bytes())
+                .collect();
         let sex = match fields.sex {
             Sex::Male => "男",
             Sex::Female => "女",
             Sex::Private => "保密",
         };
         let sex_enc: String = url::form_urlencoded::byte_serialize(sex.as_bytes()).collect();
-        let body = format!(
-            "uname={uname}&usersign={sign}&sex={sex_enc}&birthday={birthday}&csrf={csrf}"
-        );
+        let body =
+            format!("uname={uname}&usersign={sign}&sex={sex_enc}&birthday={birthday}&csrf={csrf}");
         call_bili_json_opts(
             &self.api_base,
             "api",
@@ -1297,7 +1227,10 @@ impl LiveInteraction for LiveInteractionSession {
         self.session.as_ref().map(|s| s.account().mid)
     }
 
-    fn emotes(&self, _room: NonZeroU64) -> Result<Vec<app_core::live_interaction::LiveEmote>, RequestError> {
+    fn emotes(
+        &self,
+        _room: NonZeroU64,
+    ) -> Result<Vec<app_core::live_interaction::LiveEmote>, RequestError> {
         Ok(Vec::new())
     }
 
@@ -1327,10 +1260,7 @@ impl LiveInteraction for LiveInteractionSession {
     }
 
     fn shields(&self, _room: NonZeroU64) -> Result<Shields, RequestError> {
-        Ok(Shields {
-            keywords: Vec::new(),
-            users: Vec::new(),
-        })
+        Ok(Shields { keywords: Vec::new(), users: Vec::new() })
     }
 
     fn edit_shield(
@@ -1356,10 +1286,7 @@ impl LiveInteraction for LiveInteractionSession {
         _anchor: Option<NonZeroU64>,
         _page: u32,
     ) -> Result<MedalPage, RequestError> {
-        Ok(MedalPage {
-            items: Vec::new(),
-            has_more: false,
-        })
+        Ok(MedalPage { items: Vec::new(), has_more: false })
     }
 
     fn wear(&self, _room: NonZeroU64, _medal: Option<NonZeroU64>) -> Result<(), RequestError> {
@@ -1367,10 +1294,7 @@ impl LiveInteraction for LiveInteractionSession {
     }
 
     fn medal_display(&self, _room: NonZeroU64) -> Result<MedalDisplay, RequestError> {
-        Ok(MedalDisplay {
-            hide_profile: None,
-            only_wearing: None,
-        })
+        Ok(MedalDisplay { hide_profile: None, only_wearing: None })
     }
 
     fn set_medal_display(
@@ -1401,11 +1325,7 @@ impl LiveInteraction for LiveInteractionSession {
         let Some(anchor_id) = anchor else {
             return Err(browser_unsupported("直播间点赞"));
         };
-        let uid = self
-            .session
-            .as_ref()
-            .map(|s| s.account().mid.get())
-            .unwrap_or(0);
+        let uid = self.session.as_ref().map(|s| s.account().mid.get()).unwrap_or(0);
         let body = format!(
             "click_time={count}&room_id={room}&uid={uid}&anchor_id={anchor_id}&csrf={csrf}&csrf_token={csrf}"
         );
@@ -1492,24 +1412,20 @@ impl MessagesSession for LiveMessagesSession {
                 arr.iter()
                     .rev()
                     .map(|m| {
-                        let sender = m
-                            .get("sender_uid")
-                            .and_then(parse_u64_field)
-                            .and_then(NonZeroU64::new);
+                        let sender =
+                            m.get("sender_uid").and_then(parse_u64_field).and_then(NonZeroU64::new);
                         let msg_type = m.get("msg_type").and_then(Value::as_i64).unwrap_or(1) as i32;
                         let msg_status = m.get("msg_status").and_then(Value::as_i64).unwrap_or(0) as i32;
                         let raw_content = m.get("content").and_then(Value::as_str).unwrap_or("");
-                        let body = parse_web_message_body(&self.media_base, msg_type, msg_status, raw_content);
+                        let body =
+                            parse_web_message_body(&self.media_base, msg_type, msg_status, raw_content);
                         Message {
                             sender,
                             timestamp: m.get("timestamp").and_then(Value::as_u64).unwrap_or(0),
                             body,
                             conversation: id,
                             owner,
-                            key: m
-                                .get("msg_key")
-                                .and_then(parse_u64_field)
-                                .and_then(NonZeroU64::new),
+                            key: m.get("msg_key").and_then(parse_u64_field).and_then(NonZeroU64::new),
                         }
                     })
                     .collect()
@@ -1530,8 +1446,7 @@ impl MessagesSession for LiveMessagesSession {
             _ => return Err(browser_unsupported("发送图片或分享卡片私信")),
         };
         let content = json!({ "content": text }).to_string();
-        let encoded_content: String =
-            url::form_urlencoded::byte_serialize(content.as_bytes()).collect();
+        let encoded_content: String = url::form_urlencoded::byte_serialize(content.as_bytes()).collect();
         let receiver_type = if id.is_direct() { 1 } else { 2 };
         let ts = (media_core::time::unix_ms() / 1000.0) as u64;
         let body = format!(
@@ -1561,10 +1476,7 @@ impl MessagesSession for LiveMessagesSession {
         &self,
         _cursor: Option<&AssistantCursor>,
     ) -> Result<AssistantPage, RequestError> {
-        Ok(AssistantPage {
-            messages: Vec::new(),
-            next: None,
-        })
+        Ok(AssistantPage { messages: Vec::new(), next: None })
     }
 
     fn unread(&self) -> Result<UnreadCounts, RequestError> {
@@ -1633,11 +1545,8 @@ impl MessagesSession for LiveMessagesSession {
                     .map(|arr| {
                         arr.iter()
                             .map(|row| {
-                                let text = row
-                                    .get("content")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or("")
-                                    .to_owned();
+                                let text =
+                                    row.get("content").and_then(Value::as_str).unwrap_or("").to_owned();
                                 Notification {
                                     kind: NoticeKind::System,
                                     actors: Vec::new(),
@@ -1702,9 +1611,7 @@ impl MessagesSession for LiveMessagesSession {
                     Some("https://message.bilibili.com/"),
                 )?;
                 let raw_list = if kind == NoticeKind::Like {
-                    data.get("total")
-                        .and_then(|t| t.get("items"))
-                        .and_then(Value::as_array)
+                    data.get("total").and_then(|t| t.get("items")).and_then(Value::as_array)
                 } else {
                     data.get("items").and_then(Value::as_array)
                 };
@@ -1712,10 +1619,24 @@ impl MessagesSession for LiveMessagesSession {
                     .map(|arr| {
                         arr.iter()
                             .map(|row| {
-                                let actors = if let Some(users) = row.get("users").and_then(Value::as_array) {
-                                    users
-                                        .iter()
-                                        .map(|u| NoticeActor {
+                                let actors =
+                                    if let Some(users) = row.get("users").and_then(Value::as_array) {
+                                        users
+                                            .iter()
+                                            .map(|u| NoticeActor {
+                                                name: u
+                                                    .get("nickname")
+                                                    .and_then(Value::as_str)
+                                                    .unwrap_or("用户")
+                                                    .to_owned(),
+                                                avatar: u
+                                                    .get("avatar")
+                                                    .and_then(Value::as_str)
+                                                    .and_then(|a| proxy_image_url(&self.media_base, a)),
+                                            })
+                                            .collect()
+                                    } else if let Some(u) = row.get("user").filter(|v| v.is_object()) {
+                                        vec![NoticeActor {
                                             name: u
                                                 .get("nickname")
                                                 .and_then(Value::as_str)
@@ -1725,23 +1646,10 @@ impl MessagesSession for LiveMessagesSession {
                                                 .get("avatar")
                                                 .and_then(Value::as_str)
                                                 .and_then(|a| proxy_image_url(&self.media_base, a)),
-                                        })
-                                        .collect()
-                                } else if let Some(u) = row.get("user").filter(|v| v.is_object()) {
-                                    vec![NoticeActor {
-                                        name: u
-                                            .get("nickname")
-                                            .and_then(Value::as_str)
-                                            .unwrap_or("用户")
-                                            .to_owned(),
-                                        avatar: u
-                                            .get("avatar")
-                                            .and_then(Value::as_str)
-                                            .and_then(|a| proxy_image_url(&self.media_base, a)),
-                                    }]
-                                } else {
-                                    Vec::new()
-                                };
+                                        }]
+                                    } else {
+                                        Vec::new()
+                                    };
                                 let item = row.get("item");
                                 let title = item
                                     .and_then(|i| i.get("title"))
@@ -1793,7 +1701,10 @@ impl MessagesSession for LiveMessagesSession {
                     .and_then(Value::as_bool)
                     .unwrap_or(true);
                 let next = (!is_end).then(|| {
-                    let id = cursor_obj.and_then(|c| c.get("id")).and_then(Value::as_u64).unwrap_or(0);
+                    let id = cursor_obj
+                        .and_then(|c| c.get("id"))
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0);
                     let time = cursor_obj.and_then(|c| c.get("time")).and_then(Value::as_u64);
                     NoticeCursor { kind, owner, id, time }
                 });
@@ -1819,10 +1730,7 @@ impl MessagesSession for LiveMessagesSession {
         _notice: &Notification,
         _cursor: Option<&LikeCursor>,
     ) -> Result<LikePage, RequestError> {
-        Ok(LikePage {
-            items: Vec::new(),
-            next: None,
-        })
+        Ok(LikePage { items: Vec::new(), next: None })
     }
 
     fn chat_settings(&self, _id: ConversationId) -> Result<ChatSettings, RequestError> {
@@ -1865,11 +1773,7 @@ impl MessagesSession for LiveMessagesSession {
     }
 
     fn keywords(&self) -> Result<MessageKeywords, RequestError> {
-        Ok(MessageKeywords {
-            words: Vec::new(),
-            max_length: 20,
-            max_count: 20,
-        })
+        Ok(MessageKeywords { words: Vec::new(), max_length: 20, max_count: 20 })
     }
 
     fn add_keyword(&self, _keyword: &str) -> Result<(), RequestError> {
@@ -2089,13 +1993,7 @@ fn parse_web_message_body(media_base: &str, msg_type: i32, msg_status: i32, raw:
             if title.is_empty() && text.is_empty() && details.is_empty() && actions.is_empty() {
                 MessageBody::Unsupported
             } else {
-                MessageBody::Service(ServiceNotice {
-                    title,
-                    text,
-                    details,
-                    actions,
-                    unavailable,
-                })
+                MessageBody::Service(ServiceNotice { title, text, details, actions, unavailable })
             }
         }
         4 | 7 | 9 | 11..=14 | 16 => {
@@ -2110,7 +2008,8 @@ fn parse_web_message_body(media_base: &str, msg_type: i32, msg_status: i32, raw:
                 .find_map(MessageTarget::parse)
                 .or_else(|| {
                     if msg_type == 11
-                        && let Some(bvid) = msg_value_text(&content, &["bvid"]).and_then(|s| Bvid::parse(&s))
+                        && let Some(bvid) =
+                            msg_value_text(&content, &["bvid"]).and_then(|s| Bvid::parse(&s))
                     {
                         return MessageTarget::parse(&format!("https://www.bilibili.com/video/{bvid}"));
                     }
@@ -2147,7 +2046,11 @@ fn parse_web_message_body(media_base: &str, msg_type: i32, msg_status: i32, raw:
                 });
             MessageBody::Card {
                 title: if title.is_empty() {
-                    String::from(if expired { "内容已失效" } else { "内容卡片" })
+                    String::from(if expired {
+                        "内容已失效"
+                    } else {
+                        "内容卡片"
+                    })
                 } else {
                     title
                 },
@@ -2221,19 +2124,12 @@ fn parse_web_inbox_page(
         })
         .flatten()
         .filter(|&ts| end_ts.is_none_or(|prev| ts < prev))
-        .map(|ts| InboxCursor {
-            group,
-            owner,
-            position: InboxPosition::Web(ts),
-        });
+        .map(|ts| InboxCursor { group, owner, position: InboxPosition::Web(ts) });
 
     let entries: Vec<InboxEntry> = raw_sessions
         .iter()
         .filter_map(|s| {
-            let talker = s
-                .get("talker_id")
-                .and_then(parse_u64_field)
-                .and_then(NonZeroU64::new)?;
+            let talker = s.get("talker_id").and_then(parse_u64_field).and_then(NonZeroU64::new)?;
             let session_type = s.get("session_type").and_then(parse_u64_field).unwrap_or(1);
             let is_group = session_type == 2;
             let id = if is_group {
@@ -2312,11 +2208,7 @@ fn parse_web_inbox_page(
         })
         .collect();
 
-    Inbox {
-        entries,
-        next,
-        menu: InboxMenu::default(),
-    }
+    Inbox { entries, next, menu: InboxMenu::default() }
 }
 
 fn privacy_wire_key(key: PrivacyKey) -> (&'static str, bool) {

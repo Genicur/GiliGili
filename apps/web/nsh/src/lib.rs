@@ -16,9 +16,7 @@ use nsh_core::element::{Appearance, Root};
 use serde_json::Value;
 
 use crate::{
-    executor::WebFiberExecutor,
-    live::build_live_application_with_guest_ready,
-    store::BrowserLocalStore,
+    executor::WebFiberExecutor, live::build_live_application_with_guest_ready, store::BrowserLocalStore,
 };
 
 pub use giligili_demo;

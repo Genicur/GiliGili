@@ -52,31 +52,71 @@ mod web_persist {
         #[wasm_bindgen(method, structural, getter, js_class = "IDBOpenDBRequest", catch)]
         fn result(this: &JsIdbOpenRequest) -> Result<JsIdbDatabase, JsValue>;
 
-        #[wasm_bindgen(method, structural, setter, js_class = "IDBOpenDBRequest", js_name = "onupgradeneeded")]
+        #[wasm_bindgen(
+            method,
+            structural,
+            setter,
+            js_class = "IDBOpenDBRequest",
+            js_name = "onupgradeneeded"
+        )]
         fn set_onupgradeneeded(this: &JsIdbOpenRequest, cb: &JsValue);
 
-        #[wasm_bindgen(method, structural, setter, js_class = "IDBOpenDBRequest", js_name = "onsuccess")]
+        #[wasm_bindgen(
+            method,
+            structural,
+            setter,
+            js_class = "IDBOpenDBRequest",
+            js_name = "onsuccess"
+        )]
         fn set_onsuccess(this: &JsIdbOpenRequest, cb: &JsValue);
 
-        #[wasm_bindgen(method, structural, setter, js_class = "IDBOpenDBRequest", js_name = "onerror")]
+        #[wasm_bindgen(
+            method,
+            structural,
+            setter,
+            js_class = "IDBOpenDBRequest",
+            js_name = "onerror"
+        )]
         fn set_onerror(this: &JsIdbOpenRequest, cb: &JsValue);
 
-        #[wasm_bindgen(method, structural, getter, js_class = "IDBDatabase", js_name = "objectStoreNames")]
+        #[wasm_bindgen(
+            method,
+            structural,
+            getter,
+            js_class = "IDBDatabase",
+            js_name = "objectStoreNames"
+        )]
         fn object_store_names(this: &JsIdbDatabase) -> JsDomStringList;
 
         #[wasm_bindgen(method, structural, js_class = "DOMStringList")]
         fn contains(this: &JsDomStringList, name: &str) -> bool;
 
-        #[wasm_bindgen(method, structural, js_class = "IDBDatabase", js_name = "createObjectStore", catch)]
+        #[wasm_bindgen(
+            method,
+            structural,
+            js_class = "IDBDatabase",
+            js_name = "createObjectStore",
+            catch
+        )]
         fn create_object_store(this: &JsIdbDatabase, name: &str) -> Result<JsValue, JsValue>;
 
         #[wasm_bindgen(method, structural, js_class = "IDBDatabase", catch)]
-        fn transaction(this: &JsIdbDatabase, store: &str, mode: &str) -> Result<JsIdbTransaction, JsValue>;
+        fn transaction(
+            this: &JsIdbDatabase,
+            store: &str,
+            mode: &str,
+        ) -> Result<JsIdbTransaction, JsValue>;
 
         #[wasm_bindgen(method, structural, js_class = "IDBDatabase")]
         fn close(this: &JsIdbDatabase);
 
-        #[wasm_bindgen(method, structural, js_class = "IDBTransaction", js_name = "objectStore", catch)]
+        #[wasm_bindgen(
+            method,
+            structural,
+            js_class = "IDBTransaction",
+            js_name = "objectStore",
+            catch
+        )]
         fn object_store(this: &JsIdbTransaction, name: &str) -> Result<JsIdbObjectStore, JsValue>;
 
         #[wasm_bindgen(method, structural, js_class = "IDBObjectStore", catch)]

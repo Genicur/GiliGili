@@ -677,10 +677,8 @@ impl UiContext {
             Experience::Tv => 0.,
             Experience::Tablet | Experience::Phone => {
                 let workspace = self.workspace_width();
-                let room = workspace
-                    - self.stage_minimum()
-                    - self.sidebar_minimum()
-                    - self.detail_gap();
+                let room =
+                    workspace - self.stage_minimum() - self.sidebar_minimum() - self.detail_gap();
                 let base = (room * 0.5).clamp(design::ITEM_GAP, design::PAGE_INSET);
                 if self.desktop_wide_sidebar && self.is_tablet() {
                     base.max((workspace - Self::DETAIL_MAX_WIDTH) * 0.5)
@@ -728,22 +726,19 @@ impl UiContext {
 
     pub fn detail_right_pane_width(&self, content: f32) -> f32 {
         let (min, max) = self.detail_limits(content);
-        let width =
-            self.is_tablet()
-                .then_some(self.sidebars.detail)
-                .flatten()
-                .map(f32::from)
-                .unwrap_or_else(|| match self.experience {
-                    Experience::Tv => ((content + self.rail_width()) * 0.35).min(464.),
-                    Experience::Tablet | Experience::Phone => (content * 0.30)
-                        .clamp(300., 380.)
-                        .max(
-                            content
-                                - self.detail_gap()
-                                - self.inline_stage_height_limit()
-                                    * media_core::playback::ASPECT_RATIO,
-                        ),
-                });
+        let width = self
+            .is_tablet()
+            .then_some(self.sidebars.detail)
+            .flatten()
+            .map(f32::from)
+            .unwrap_or_else(|| match self.experience {
+                Experience::Tv => ((content + self.rail_width()) * 0.35).min(464.),
+                Experience::Tablet | Experience::Phone => (content * 0.30).clamp(300., 380.).max(
+                    content
+                        - self.detail_gap()
+                        - self.inline_stage_height_limit() * media_core::playback::ASPECT_RATIO,
+                ),
+            });
         width.clamp(min, max)
     }
 
@@ -1578,6 +1573,9 @@ mod tests {
             None,
         )
         .with_desktop_wide_sidebar(true);
-        assert_eq!(ultrawide.detail_content_width(), UiContext::DETAIL_MAX_WIDTH);
+        assert_eq!(
+            ultrawide.detail_content_width(),
+            UiContext::DETAIL_MAX_WIDTH
+        );
     }
 }

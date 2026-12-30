@@ -1914,7 +1914,11 @@ impl Player {
                     ToolEntry::toggle(
                         "more-theater",
                         MEDIA_VIDEO,
-                        if active { "退出影院模式" } else { "影院模式" },
+                        if active {
+                            "退出影院模式"
+                        } else {
+                            "影院模式"
+                        },
                         active,
                     ),
                     Some(MoreToolAction::Theater),
@@ -2430,9 +2434,7 @@ impl Player {
             Tool::Picture
                 if !self.shell.in_pip.get_untracked()
                     && !self.with_native_untracked(|s| {
-                        s.is_some_and(|s| {
-                            s.first_frame && (s.playing || try_os() == Some(Os::Web))
-                        })
+                        s.is_some_and(|s| s.first_frame && (s.playing || try_os() == Some(Os::Web)))
                     }) =>
             {
                 self.message("开始播放后可进入画中画")

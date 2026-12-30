@@ -19,7 +19,9 @@ use app_core::{
         LoginOutcome, LoginRequest, Purpose, Session, account_cookie,
         auth::{AuthError, Authentication, QrChallenge, QrPoll},
     },
-    article::{Article, ArticleBlock, ArticleImage, ArticleSource, ArticleSpan, Articles, TextKind, Toggle},
+    article::{
+        Article, ArticleBlock, ArticleImage, ArticleSource, ArticleSpan, Articles, TextKind, Toggle,
+    },
     backup::{BackupTransfer, WebDavPrefs},
     cache::CacheStats,
     cast::{Casting, Device, Protocol},
@@ -30,12 +32,12 @@ use app_core::{
         Source as CommentSource, Subject, SubjectKind, Vote as CommentVote,
     },
     danmaku::{
-        AccountRule, Action as DanmakuAction, ActionResult, Advanced as DanmakuAdvanced,
-        BlockRule, BlockRules, Coordinate as DanmakuCoordinate, Danmaku, DanmakuService,
-        Draft as DanmakuDraft, Expression as DanmakuExpression, Index as DanmakuIndex,
-        Layer as DanmakuLayer, Mode as DanmakuMode, Picture as DanmakuPicture,
-        Polyline as DanmakuPolyline, RuleChange, Segment as DanmakuSegment, SendColor, SendMode,
-        SendSize, SentDanmaku, Trajectory as DanmakuTrajectory, UserHash, mask,
+        AccountRule, Action as DanmakuAction, ActionResult, Advanced as DanmakuAdvanced, BlockRule,
+        BlockRules, Coordinate as DanmakuCoordinate, Danmaku, DanmakuService, Draft as DanmakuDraft,
+        Expression as DanmakuExpression, Index as DanmakuIndex, Layer as DanmakuLayer,
+        Mode as DanmakuMode, Picture as DanmakuPicture, Polyline as DanmakuPolyline, RuleChange,
+        Segment as DanmakuSegment, SendColor, SendMode, SendSize, SentDanmaku,
+        Trajectory as DanmakuTrajectory, UserHash, mask,
     },
     download::{
         Catalog as DownloadCatalog, Downloads, Episode as DownloadEpisode, Group, Marker,
@@ -46,15 +48,13 @@ use app_core::{
         DynamicId, DynamicReactions, DynamicRead, DynamicWrite, FeedItem, FeedPage, FollowedAuthor,
         Media as DynamicMedia, MediaKind as DynamicMediaKind, Page as DynamicPage, Person, Post,
         Reaction, Reservation, ReservationControl, ReservationDraft, ReservationToggle,
-        ReservationUpdate, Segment as DynamicSegment, Source as DynamicSource,
-        Stats as DynamicStats, Topic, TopicAction, TopicDetail, TopicSort, Vote as DynamicVote,
-        VoteChoice, VoteDraft,
+        ReservationUpdate, Segment as DynamicSegment, Source as DynamicSource, Stats as DynamicStats,
+        Topic, TopicAction, TopicDetail, TopicSort, Vote as DynamicVote, VoteChoice, VoteDraft,
     },
     favorites::{
-        FavoriteCategories, FavoriteCategory, FavoriteEntry, FavoriteEntryPage,
-        FavoriteEntryTarget, FavoriteOrder, FavoritePage, FavoriteResource, FavoriteScope,
-        Favorites, Folder, FolderDraft, NoteKind, ResourceId, ResourceKind, Subscription,
-        SubscriptionId, SubscriptionPage, Transfer,
+        FavoriteCategories, FavoriteCategory, FavoriteEntry, FavoriteEntryPage, FavoriteEntryTarget,
+        FavoriteOrder, FavoritePage, FavoriteResource, FavoriteScope, Favorites, Folder, FolderDraft,
+        NoteKind, ResourceId, ResourceKind, Subscription, SubscriptionId, SubscriptionPage, Transfer,
     },
     feed::{
         AppFeedback, Card, CardTarget, FeedActions, FeedbackReason, Feeds, Page as FeedCardsPage,
@@ -78,28 +78,26 @@ use app_core::{
     live_events::{Events, LiveEvents},
     messages::ConversationId,
     offline::{
-        DownloadBandwidth, Entry, FetchContext, MediaAvailability, MediaResponse,
-        MediaTransport, Metadata, OfflineFiles, Progress as OfflineProgress, QueueStore,
-        RefreshChange, UpdateKind,
+        DownloadBandwidth, Entry, FetchContext, MediaAvailability, MediaResponse, MediaTransport,
+        Metadata, OfflineFiles, Progress as OfflineProgress, QueueStore, RefreshChange, UpdateKind,
     },
     pgc::{
-        EpisodeSection, FollowStatus, PlaybackEpisode, Rating, RelatedSeason, Season,
-        SeasonCatalog, SeasonChoice, SeasonEpisode, SeasonKind, SeasonLink, SeasonStats,
-        SeasonViewing, Seasons,
+        EpisodeSection, FollowStatus, PlaybackEpisode, Rating, RelatedSeason, Season, SeasonCatalog,
+        SeasonChoice, SeasonEpisode, SeasonKind, SeasonLink, SeasonStats, SeasonViewing, Seasons,
     },
     pgc_browse::{
         BrowseKind, CardPage, FilmCategory, FollowPage, FollowedSeason, IndexCategory, IndexField,
         IndexFilters, IndexGroup, IndexOption, PgcCard, PgcWatch, PgcWatchPage, SeasonDirectory,
     },
     pgc_reviews::{
-        OwnShortReview, Review, ReviewCursor, ReviewKind, ReviewPage, ReviewScore, ReviewSort,
-        Reviews, ShortReviewAction,
+        OwnShortReview, Review, ReviewCursor, ReviewKind, ReviewPage, ReviewScore, ReviewSort, Reviews,
+        ShortReviewAction,
     },
     search::{
         ArticleRegion, Category as SearchCategory, ContentSort, Filters as SearchFilters,
-        PublishedRange, Search, SearchDefault, SearchDefaultAction, SearchItem, SearchKind,
-        SearchLive, SearchPage, SearchSeason, SearchUser, SearchVideo, UserKind, UserSort,
-        VideoDuration, VideoRegion,
+        PublishedRange, Search, SearchDefault, SearchDefaultAction, SearchItem, SearchKind, SearchLive,
+        SearchPage, SearchSeason, SearchUser, SearchVideo, UserKind, UserSort, VideoDuration,
+        VideoRegion,
     },
     segments::{
         CommunitySegment, ConnectionError, Interval, PgcKind, PgcSegment, SegmentSpec, Segments,
@@ -114,14 +112,14 @@ use app_core::{
         AudioQuality, AudioTrack, AudioTranslation, CdnEndpoint, CdnMeasurement, Codec,
         LiveArea as StreamLiveArea, LiveContainer, LiveQuality, LiveRoom, LiveRoomInfo,
         LiveSourceMetadata, LiveStream, PlaybackAccess, PlaybackRestriction, QualityAvailability,
-        StreamCatalog, StreamOptions, StreamsPort, TranslationCode, TranslationLanguage,
-        VideoFormat, VideoManifest, VideoQuality, VideoSource, audio_rank, quality_distance,
+        StreamCatalog, StreamOptions, StreamsPort, TranslationCode, TranslationLanguage, VideoFormat,
+        VideoManifest, VideoQuality, VideoSource, audio_rank, quality_distance,
     },
     subtitles::{OnlineTrack, SubtitleFormat, Subtitles},
     timeline::{Chapter, Heatmap, SpriteGrid, Storyboard, Timeline, WatchedIntervals},
     updates::{
-        DownloadOutcome, DownloadProgress, Package, PackageKind, Release, UpdateChannel,
-        UpdatePlatform, Updates,
+        DownloadOutcome, DownloadProgress, Package, PackageKind, Release, UpdateChannel, UpdatePlatform,
+        Updates,
     },
     video::{
         CoinAmount, NotePage, Relation, Staff, Tag, TripleOutcome, VideoAccount, VideoActions,
@@ -227,9 +225,7 @@ pub(crate) fn call_bili_proxy_opts(
         if payload.is_empty() {
             return decode_bridge_reply(b"");
         }
-        Err(RequestError::Unavailable(String::from(
-            "浏览器实时代理仅在 Wasm 环境启用。",
-        )))
+        Err(RequestError::Unavailable(String::from("浏览器实时代理仅在 Wasm 环境启用。")))
     }
 }
 
@@ -343,17 +339,7 @@ fn call_bili_json(
     form_body: Option<&str>,
     wbi: bool,
 ) -> Result<(Value, Option<String>), RequestError> {
-    call_bili_json_opts(
-        api_base,
-        target,
-        method,
-        path_and_query,
-        cookie,
-        form_body,
-        wbi,
-        false,
-        None,
-    )
+    call_bili_json_opts(api_base, target, method, path_and_query, cookie, form_body, wbi, false, None)
 }
 
 fn encode_form_pairs<'a>(pairs: impl IntoIterator<Item = (&'a str, &'a str)>) -> String {
@@ -392,7 +378,9 @@ fn is_already_proxied(base: &str, trimmed: &str) -> bool {
         if base.is_empty() {
             return true;
         }
-        return trimmed == base || trimmed.starts_with(&format!("{base}/")) || trimmed.starts_with("/demo-media/");
+        return trimmed == base
+            || trimmed.starts_with(&format!("{base}/"))
+            || trimmed.starts_with("/demo-media/");
     }
     !base.is_empty() && (trimmed == base || trimmed.starts_with(&format!("{base}/")))
 }
@@ -424,9 +412,10 @@ fn proxy_media_url(media_base: &str, raw_url: &str) -> Option<String> {
 
 fn proxy_live_media_url(media_base: &str, raw_url: &str) -> Option<String> {
     let mut proxied = proxy_media_url(media_base, raw_url)?;
-    let has_ref = proxied
-        .split_once('?')
-        .is_some_and(|(_, q)| q.split('&').any(|part| part.split_once('=').map_or(part, |(k, _)| k) == "__ref"));
+    let has_ref = proxied.split_once('?').is_some_and(|(_, q)| {
+        q.split('&')
+            .any(|part| part.split_once('=').map_or(part, |(k, _)| k) == "__ref")
+    });
     if !has_ref {
         if proxied.contains('?') {
             proxied.push_str("&__ref=live");
@@ -553,10 +542,7 @@ fn parse_advanced_danmaku(content: &str, layer: DanmakuLayer) -> Option<DanmakuA
         _ => {
             let (x, end_x) = endpoints(coordinate(0), coordinate(7));
             let (y, end_y) = endpoints(coordinate(1), coordinate(8));
-            DanmakuTrajectory::Line {
-                from: [x, y],
-                to: [end_x, end_y],
-            }
+            DanmakuTrajectory::Line { from: [x, y], to: [end_x, end_y] }
         }
     };
     let alpha_at = |value: &str| {
@@ -635,12 +621,8 @@ fn parse_danmaku_rows(body: &str) -> Vec<Danmaku> {
                 7 => DanmakuMode::Advanced,
                 _ => DanmakuMode::Scroll,
             };
-            let color = u32::try_from(
-                row.get("color")
-                    .and_then(parse_u64_field)
-                    .unwrap_or(0xFFFFFF),
-            )
-            .unwrap_or(0xFFFFFF);
+            let color = u32::try_from(row.get("color").and_then(parse_u64_field).unwrap_or(0xFFFFFF))
+                .unwrap_or(0xFFFFFF);
             let id = row
                 .get("id")
                 .and_then(parse_u64_field)
@@ -661,10 +643,7 @@ fn parse_danmaku_rows(body: &str) -> Vec<Danmaku> {
                 .then(|| {
                     parse_advanced_danmaku(
                         &text,
-                        DanmakuLayer {
-                            segment: danmaku_segment_index(position),
-                            order: i,
-                        },
+                        DanmakuLayer { segment: danmaku_segment_index(position), order: i },
                     )
                     .map(Arc::new)
                 })
@@ -762,8 +741,7 @@ fn dyn_asset(media_base: &str, value: &Value) -> Option<String> {
 }
 
 fn dyn_picture(media_base: &str, item: &Value) -> Option<Picture> {
-    let url = dyn_asset(media_base, &item["url"])
-        .or_else(|| dyn_asset(media_base, &item["src"]))?;
+    let url = dyn_asset(media_base, &item["url"]).or_else(|| dyn_asset(media_base, &item["src"]))?;
     let motion = dyn_first_text(&[&item["live_url"], &item["live_video_url"]]).and_then(|u| {
         proxy_media_url(media_base, u)
             .and_then(|p| Url::parse(&p).ok())
@@ -782,17 +760,11 @@ fn dyn_picture(media_base: &str, item: &Value) -> Option<Picture> {
 }
 
 fn dyn_topic(item: &Value) -> Option<Topic> {
-    let name = dyn_text(&item["name"])?
-        .trim()
-        .trim_matches(['#', '＃'])
-        .trim();
+    let name = dyn_text(&item["name"])?.trim().trim_matches(['#', '＃']).trim();
     if name.is_empty() {
         return None;
     }
-    Some(Topic {
-        id: dyn_ident(&item["id"])?,
-        name: name.to_owned(),
-    })
+    Some(Topic { id: dyn_ident(&item["id"])?, name: name.to_owned() })
 }
 
 fn dyn_person(media_base: &str, item: &Value) -> Option<Person> {
@@ -819,26 +791,16 @@ fn dyn_segment(media_base: &str, node: &Value) -> Option<DynamicSegment> {
     let id = dyn_ident(&node["rid"]);
     let url = dyn_text(&node["jump_url"]).and_then(dyn_content_url);
     let make_link = |label: &str, url: Option<Url>| match url {
-        Some(url) => DynamicSegment::Link {
-            label: label.to_owned(),
-            url,
-        },
+        Some(url) => DynamicSegment::Link { label: label.to_owned(), url },
         None => DynamicSegment::Text(label.to_owned()),
     };
     match kind {
         "RICH_TEXT_NODE_TYPE_VOTE" => None,
-        "RICH_TEXT_NODE_TYPE_LOTTERY" => Some(DynamicSegment::Lottery {
-            label: label.to_owned(),
-            url,
-        }),
+        "RICH_TEXT_NODE_TYPE_LOTTERY" => Some(DynamicSegment::Lottery { label: label.to_owned(), url }),
         "RICH_TEXT_NODE_TYPE_EMOJI" => {
             let emoji = &node["emoji"];
-            let emoji_url = dyn_first_text(&[
-                &emoji["icon_url"],
-                &emoji["gif_url"],
-                &emoji["webp_url"],
-            ])
-            .and_then(|u| proxy_image_url(media_base, u));
+            let emoji_url = dyn_first_text(&[&emoji["icon_url"], &emoji["gif_url"], &emoji["webp_url"]])
+                .and_then(|u| proxy_image_url(media_base, u));
             let size = if dyn_number(&emoji["size"]).unwrap_or(1) >= 2 {
                 EmoteSize::Large
             } else {
@@ -869,9 +831,7 @@ fn dyn_segment(media_base: &str, node: &Value) -> Option<DynamicSegment> {
                     })
                 })
                 .or_else(|| {
-                    Some(DynamicSegment::Text(
-                        dyn_text(&node["orig_text"]).unwrap_or(label).to_owned(),
-                    ))
+                    Some(DynamicSegment::Text(dyn_text(&node["orig_text"]).unwrap_or(label).to_owned()))
                 })
         }
         "RICH_TEXT_NODE_TYPE_BV" | "RICH_TEXT_NODE_TYPE_AV" => {
@@ -1052,28 +1012,20 @@ fn dyn_reservation(card: &Value) -> Option<Reservation> {
     {
         ReservationControl::Link {
             url,
-            label: dyn_text(&button["jump_style"]["text"])
-                .unwrap_or("查看直播")
-                .to_owned(),
+            label: dyn_text(&button["jump_style"]["text"]).unwrap_or("查看直播").to_owned(),
         }
     } else if card["state"] == -1 || card["state"].as_str() == Some("-1") {
         ReservationControl::Unavailable(String::from("预约已结束"))
     } else if dyn_flag(&button["uncheck"]["disable"]) {
         ReservationControl::Unavailable(
-            dyn_text(&button["uncheck"]["text"])
-                .unwrap_or("暂不可预约")
-                .to_owned(),
+            dyn_text(&button["uncheck"]["text"]).unwrap_or("暂不可预约").to_owned(),
         )
     } else if let (Some(status), Some(checked_status)) = (btn_u32("status"), btn_u32("type")) {
         ReservationControl::Toggle(ReservationToggle {
             status,
             checked_status,
-            check_label: dyn_text(&button["check"]["text"])
-                .unwrap_or("已预约")
-                .to_owned(),
-            uncheck_label: dyn_text(&button["uncheck"]["text"])
-                .unwrap_or("预约")
-                .to_owned(),
+            check_label: dyn_text(&button["check"]["text"]).unwrap_or("已预约").to_owned(),
+            uncheck_label: dyn_text(&button["uncheck"]["text"]).unwrap_or("预约").to_owned(),
         })
     } else {
         ReservationControl::Unavailable(String::from("暂不可预约"))
@@ -1153,8 +1105,7 @@ fn apply_dynamic_opus(media_base: &str, post: &mut Post, item: &Value) {
             for node in dyn_array(&paragraph["text"]["nodes"]) {
                 let rich = &node["rich"];
                 post.commercial |= rich["type"].as_str() == Some(DYNAMIC_GOODS_NODE);
-                if post.vote.is_none() && rich["type"].as_str() == Some("RICH_TEXT_NODE_TYPE_VOTE")
-                {
+                if post.vote.is_none() && rich["type"].as_str() == Some("RICH_TEXT_NODE_TYPE_VOTE") {
                     post.vote = dyn_ident(&rich["rid"]);
                     post.vote_title =
                         dyn_first_text(&[&rich["orig_text"], &rich["text"]]).map(str::to_owned);
@@ -1198,10 +1149,8 @@ fn parse_dynamic_post(media_base: &str, item: &Value) -> Option<Post> {
     let vote_node = nodes
         .iter()
         .find(|n| n["type"].as_str() == Some("RICH_TEXT_NODE_TYPE_VOTE"));
-    let mut body: Vec<DynamicSegment> = nodes
-        .iter()
-        .filter_map(|n| dyn_segment(media_base, n))
-        .collect();
+    let mut body: Vec<DynamicSegment> =
+        nodes.iter().filter_map(|n| dyn_segment(media_base, n)).collect();
     if nodes.is_empty()
         && let Some(summary) = dyn_text(&description["text"])
     {
@@ -1241,8 +1190,8 @@ fn parse_dynamic_post(media_base: &str, item: &Value) -> Option<Post> {
         })
         .unwrap_or_default();
     let author = dyn_person(media_base, m_author);
-    let media = dyn_media(media_base, major, extra, author.as_ref())
-        .or_else(|| dyn_original_media(item, id));
+    let media =
+        dyn_media(media_base, major, extra, author.as_ref()).or_else(|| dyn_original_media(item, id));
 
     let comment_subject = dyn_ident(&basic["comment_id_str"])
         .or_else(|| dyn_ident(&basic["comment_id"]))
@@ -1285,12 +1234,10 @@ fn parse_dynamic_post(media_base: &str, item: &Value) -> Option<Post> {
             comments: dyn_number(&stat["comment"]["count"]).unwrap_or(0),
             forwards: dyn_number(&stat["forward"]["count"]).unwrap_or(0),
         },
-        pinned: dyn_flag(&m_author["is_top"])
-            || modules["module_tag"]["text"].as_str() == Some("置顶"),
+        pinned: dyn_flag(&m_author["is_top"]) || modules["module_tag"]["text"].as_str() == Some("置顶"),
         private: m_author["icon_badge"]["text"].as_str() == Some("仅自己可见")
             || dyn_flag(&basic["private_pub"]),
-        vote: dyn_ident(&extra["vote"]["vote_id"])
-            .or_else(|| dyn_ident(&vote_node?["rid"])),
+        vote: dyn_ident(&extra["vote"]["vote_id"]).or_else(|| dyn_ident(&vote_node?["rid"])),
         vote_title: vote_node
             .and_then(|n| dyn_first_text(&[&n["orig_text"], &n["text"]]))
             .or_else(|| dyn_first_text(&[&extra["vote"]["title"], &extra["vote"]["desc"]]))
@@ -1302,8 +1249,7 @@ fn parse_dynamic_post(media_base: &str, item: &Value) -> Option<Post> {
         full_text_in_opus: dyn_array(&opus["fold_action"])
             .iter()
             .any(|action| action.as_str() == Some("全文")),
-        comments_closed: dyn_flag(&stat["comment"]["forbidden"])
-            || dyn_flag(&basic["close_comment"]),
+        comments_closed: dyn_flag(&stat["comment"]["forbidden"]) || dyn_flag(&basic["close_comment"]),
         comments_selected: dyn_flag(&basic["up_choose_comment"]),
     })
 }
@@ -1329,10 +1275,7 @@ pub(crate) fn parse_dynamic_feed_for_source(
     offset: Option<&str>,
     source: DynamicSource,
 ) -> FeedPage {
-    let topic_feed = matches!(
-        source,
-        DynamicSource::Topic { .. } | DynamicSource::FoldedTopic { .. }
-    );
+    let topic_feed = matches!(source, DynamicSource::Topic { .. } | DynamicSource::FoldedTopic { .. });
     let root = if topic_feed {
         &data["topic_card_list"]
     } else {
@@ -1352,9 +1295,7 @@ pub(crate) fn parse_dynamic_feed_for_source(
             if entry["visible"].as_bool() == Some(false) || !dyn_matches_source(source, entry) {
                 return None;
             }
-            parse_dynamic_post(media_base, entry)
-                .map(Box::new)
-                .map(FeedItem::Post)
+            parse_dynamic_post(media_base, entry).map(Box::new).map(FeedItem::Post)
         })
         .collect();
     let next = match source {
@@ -1458,7 +1399,9 @@ fn decode_progress_ms(ms: i64) -> Option<WatchProgress> {
     if ms == -1 {
         Some(WatchProgress::Completed)
     } else if ms >= 0 {
-        u64::try_from(ms).ok().map(|v| WatchProgress::At(Duration::from_millis(v)))
+        u64::try_from(ms)
+            .ok()
+            .map(|v| WatchProgress::At(Duration::from_millis(v)))
     } else {
         None
     }
@@ -1505,17 +1448,12 @@ pub fn build_live_application_with_guest_ready(
     let persisted: PersistedLiveState = store.get_json("live_state").unwrap_or_default();
     let client_state = LiveClientState::from_persisted(persisted, store, guest_ready.clone());
     if !client_state.saved_accounts.is_empty()
-        || client_state
-            .buvid
-            .as_ref()
-            .is_some_and(|b| b.stored().contains(':'))
+        || client_state.buvid.as_ref().is_some_and(|b| b.stored().contains(':'))
     {
         guest_ready.store(true, Ordering::Release);
     }
     let state = Arc::new(Mutex::new(client_state));
-    let repos = LiveRepositories {
-        state: state.clone(),
-    };
+    let repos = LiveRepositories { state: state.clone() };
     let remote = LiveRemote {
         api_base: api_base_url.trim_end_matches('/').to_owned(),
         media_base: media_base_url.trim_end_matches('/').to_owned(),
@@ -1560,9 +1498,7 @@ impl ImageCache {
             self.total_bytes = 0;
         }
         if let Some(old) = self.entries.insert(key, bytes) {
-            self.total_bytes = self
-                .total_bytes
-                .saturating_sub(u64::try_from(old.len()).unwrap_or(0));
+            self.total_bytes = self.total_bytes.saturating_sub(u64::try_from(old.len()).unwrap_or(0));
         }
         self.total_bytes = self.total_bytes.saturating_add(len);
     }
@@ -1601,11 +1537,7 @@ impl LiveClientState {
                 && let Some(cookies) = Cookies::parse(&entry.cookie)
             {
                 saved_accounts.push(Session::new(
-                    Account {
-                        mid,
-                        name: entry.name,
-                        method: entry.method,
-                    },
+                    Account { mid, name: entry.name, method: entry.method },
                     cookies,
                     entry.access_key,
                 ));
@@ -1633,10 +1565,7 @@ impl LiveClientState {
                     resumes.insert(
                         (scope, bvid),
                         StoredResume {
-                            watch: LocalWatch {
-                                point: WatchPoint { cid, progress },
-                                part,
-                            },
+                            watch: LocalWatch { point: WatchPoint { cid, progress }, part },
                             updated_at: entry.updated_at,
                         },
                     );
@@ -1743,10 +1672,7 @@ impl LiveClientState {
         let blocked_authors = self
             .blocked_authors
             .iter()
-            .map(|b| PersistedBlockedAuthor {
-                uid: b.uid.get(),
-                name: b.name().to_owned(),
-            })
+            .map(|b| PersistedBlockedAuthor { uid: b.uid.get(), name: b.name().to_owned() })
             .collect();
         let sent_comments = self
             .sent_comments
@@ -1776,15 +1702,11 @@ struct LiveRepositories {
 
 impl Repositories for LiveRepositories {
     fn accounts(&self) -> Result<Box<dyn Accounts>, String> {
-        Ok(Box::new(LiveAccounts {
-            state: self.state.clone(),
-        }))
+        Ok(Box::new(LiveAccounts { state: self.state.clone() }))
     }
 
     fn history(&self) -> Result<Box<dyn History>, String> {
-        Ok(Box::new(LiveHistory {
-            state: self.state.clone(),
-        }))
+        Ok(Box::new(LiveHistory { state: self.state.clone() }))
     }
 }
 
@@ -1795,20 +1717,12 @@ struct LiveAccounts {
 impl AccountReader for LiveAccounts {
     fn selected(&self, purpose: Purpose) -> Result<Identity, String> {
         let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        Ok(guard
-            .selected
-            .get(&purpose)
-            .copied()
-            .unwrap_or(Identity::Guest))
+        Ok(guard.selected.get(&purpose).copied().unwrap_or(Identity::Guest))
     }
 
     fn session(&self, mid: NonZeroU64) -> Result<Option<Session>, String> {
         let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        Ok(guard
-            .saved_accounts
-            .iter()
-            .find(|s| s.account().mid == mid)
-            .cloned())
+        Ok(guard.saved_accounts.iter().find(|s| s.account().mid == mid).cloned())
     }
 
     fn buvid(&self, _identity: Identity) -> Result<Option<Buvid>, String> {
@@ -1820,11 +1734,7 @@ impl AccountReader for LiveAccounts {
 impl Accounts for LiveAccounts {
     fn accounts(&self) -> Result<Vec<Account>, String> {
         let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        Ok(guard
-            .saved_accounts
-            .iter()
-            .map(|s| s.account().clone())
-            .collect())
+        Ok(guard.saved_accounts.iter().map(|s| s.account().clone()).collect())
     }
 
     fn assign(&self, purposes: &[Purpose], identity: Identity) -> Result<(), String> {
@@ -1851,11 +1761,7 @@ impl Accounts for LiveAccounts {
         let assignment = self.preview_login(request)?;
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let mid = session.account().mid;
-        if let Some(slot) = guard
-            .saved_accounts
-            .iter_mut()
-            .find(|s| s.account().mid == mid)
-        {
+        if let Some(slot) = guard.saved_accounts.iter_mut().find(|s| s.account().mid == mid) {
             *slot = session.clone();
         } else {
             guard.saved_accounts.push(session.clone());
@@ -1942,11 +1848,7 @@ impl CommentHistory for LiveHistory {
     }
     fn sent_comment_links(&self, account: NonZeroU64) -> HistoryResult<Vec<String>> {
         let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        Ok(guard
-            .sent_comments
-            .get(&account)
-            .cloned()
-            .unwrap_or_default())
+        Ok(guard.sent_comments.get(&account).cloned().unwrap_or_default())
     }
     fn blocked_authors(&self) -> HistoryResult<Vec<BlockedAuthor>> {
         let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -1959,9 +1861,7 @@ impl CommentHistory for LiveHistory {
     fn block_author(&self, uid: NonZeroU64, name: &str) -> HistoryResult<()> {
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if !guard.blocked_authors.iter().any(|b| b.uid == uid) {
-            guard
-                .blocked_authors
-                .push(BlockedAuthor::new(uid, name.to_owned()));
+            guard.blocked_authors.push(BlockedAuthor::new(uid, name.to_owned()));
             guard.persist();
         }
         Ok(())
@@ -2019,10 +1919,9 @@ impl PlaybackHistory for LiveHistory {
     fn save_review(&self, identity: Identity, bvid: &Bvid, watch: LocalWatch) -> HistoryResult<()> {
         let updated_at = now_unix_secs();
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        guard.resumes.insert(
-            (resume_scope(identity), bvid.clone()),
-            StoredResume { watch, updated_at },
-        );
+        guard
+            .resumes
+            .insert((resume_scope(identity), bvid.clone()), StoredResume { watch, updated_at });
         guard.persist();
         Ok(())
     }
@@ -2045,11 +1944,7 @@ impl PlaybackHistory for LiveHistory {
         Ok(())
     }
     fn guest_history(&self, _keyword: &str, _before: Option<NonZeroU64>) -> HistoryResult<ListPage> {
-        Ok(ListPage {
-            items: Vec::new(),
-            next: None,
-            categories: None,
-        })
+        Ok(ListPage { items: Vec::new(), next: None, categories: None })
     }
     fn delete_guest_history(&self, _keys: Option<&[HistoryKey]>) -> HistoryResult<()> {
         Ok(())
@@ -2060,11 +1955,7 @@ impl PlaybackHistory for LiveHistory {
         _keyword: &str,
         _before: Option<NonZeroU64>,
     ) -> HistoryResult<ListPage> {
-        Ok(ListPage {
-            items: Vec::new(),
-            next: None,
-            categories: None,
-        })
+        Ok(ListPage { items: Vec::new(), next: None, categories: None })
     }
     fn delete_local_history(
         &self,
@@ -2087,12 +1978,7 @@ impl PlaybackHistory for LiveHistory {
         Ok(guard
             .resumes
             .get(&(resume_scope(identity), bvid.clone()))
-            .and_then(|stored| {
-                stored
-                    .watch
-                    .resume_point()
-                    .map(|pt| (stored.updated_at, pt))
-            }))
+            .and_then(|stored| stored.watch.resume_point().map(|pt| (stored.updated_at, pt))))
     }
     fn playback_activity(
         &self,
@@ -2125,10 +2011,7 @@ impl PlaybackHistory for LiveHistory {
     ) -> HistoryResult<()> {
         let updated_at = now_unix_secs();
         let watch = LocalWatch {
-            point: WatchPoint {
-                cid,
-                progress: WatchProgress::Completed,
-            },
+            point: WatchPoint { cid, progress: WatchProgress::Completed },
             part,
         };
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -2153,19 +2036,11 @@ impl PlaybackHistory for LiveHistory {
     }
     fn account_resume(&self, uid: NonZeroU64, bvid: &Bvid) -> HistoryResult<AccountResume> {
         let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let local = guard
-            .resumes
-            .get(&(Some(uid), bvid.clone()))
-            .map(|stored| stored.watch);
+        let local = guard.resumes.get(&(Some(uid), bvid.clone())).map(|stored| stored.watch);
         let last_synced = guard.synced_resumes.get(&(uid, bvid.clone())).copied();
         Ok(AccountResume { local, last_synced })
     }
-    fn save_account_resume(
-        &self,
-        uid: NonZeroU64,
-        bvid: &Bvid,
-        watch: LocalWatch,
-    ) -> HistoryResult<()> {
+    fn save_account_resume(&self, uid: NonZeroU64, bvid: &Bvid, watch: LocalWatch) -> HistoryResult<()> {
         let updated_at = now_unix_secs();
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         guard
@@ -2174,12 +2049,7 @@ impl PlaybackHistory for LiveHistory {
         guard.persist();
         Ok(())
     }
-    fn save_synced_resume(
-        &self,
-        uid: NonZeroU64,
-        bvid: &Bvid,
-        point: WatchPoint,
-    ) -> HistoryResult<()> {
+    fn save_synced_resume(&self, uid: NonZeroU64, bvid: &Bvid, point: WatchPoint) -> HistoryResult<()> {
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         guard.synced_resumes.insert((uid, bvid.clone()), point);
         guard.persist();
@@ -2521,9 +2391,7 @@ impl LiveRemote {
         }
         let should_fetch = {
             let mut gate = self.guest_gate.lock().unwrap_or_else(|e| e.into_inner());
-            let cooling_down = gate
-                .failed_at
-                .is_some_and(|t| t.elapsed() < Duration::from_secs(300));
+            let cooling_down = gate.failed_at.is_some_and(|t| t.elapsed() < Duration::from_secs(300));
             if gate.in_flight || cooling_down {
                 false
             } else {
@@ -2576,8 +2444,7 @@ impl LiveRemote {
         if !needs_guest {
             return cookie.cloned();
         }
-        if matches!(target, "api" | "live" | "search") && !path.starts_with("/x/frontend/finger/spi")
-        {
+        if matches!(target, "api" | "live" | "search") && !path.starts_with("/x/frontend/finger/spi") {
             return self.ensure_guest_cookie().or_else(|| cookie.cloned());
         }
         cookie.cloned()
@@ -2713,10 +2580,7 @@ impl LiveRemote {
 
     fn parse_video_card(&self, item: &Value) -> Option<Card> {
         let bvid_str = item.get("bvid").and_then(Value::as_str).unwrap_or("");
-        let aid_num = item
-            .get("aid")
-            .or_else(|| item.get("id"))
-            .and_then(parse_u64_field);
+        let aid_num = item.get("aid").or_else(|| item.get("id")).and_then(parse_u64_field);
         let bvid = Bvid::parse(bvid_str)
             .or_else(|| aid_num.and_then(NonZeroU64::new).and_then(Bvid::from_aid))?;
         let title = strip_html_tags(item.get("title").and_then(Value::as_str)?);
@@ -2751,11 +2615,7 @@ impl LiveRemote {
         let published = item.get("pubdate").and_then(Value::as_i64);
         let reason = item
             .get("rcmd_reason")
-            .and_then(|r| {
-                r.get("content")
-                    .and_then(Value::as_str)
-                    .or_else(|| r.as_str())
-            })
+            .and_then(|r| r.get("content").and_then(Value::as_str).or_else(|| r.as_str()))
             .filter(|s| !s.is_empty())
             .map(str::to_owned);
         Some(Card {
@@ -2765,10 +2625,7 @@ impl LiveRemote {
             owner,
             owner_id,
             aid: aid_num.and_then(NonZeroU64::new),
-            cid: item
-                .get("cid")
-                .and_then(parse_u64_field)
-                .and_then(NonZeroU64::new),
+            cid: item.get("cid").and_then(parse_u64_field).and_then(NonZeroU64::new),
             duration,
             views,
             danmaku,
@@ -2783,27 +2640,13 @@ impl LiveRemote {
     }
 
     fn parse_folder(&self, raw: &Value) -> Option<Folder> {
-        let id = raw
-            .get("id")
-            .and_then(parse_u64_field)
-            .and_then(NonZeroU64::new)?;
+        let id = raw.get("id").and_then(parse_u64_field).and_then(NonZeroU64::new)?;
         let attr = raw.get("attr").and_then(Value::as_u64).unwrap_or(0);
         Some(Folder {
             id,
-            owner: raw
-                .get("mid")
-                .and_then(parse_u64_field)
-                .and_then(NonZeroU64::new),
-            title: raw
-                .get("title")
-                .and_then(Value::as_str)
-                .unwrap_or("收藏夹")
-                .to_owned(),
-            intro: raw
-                .get("intro")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_owned(),
+            owner: raw.get("mid").and_then(parse_u64_field).and_then(NonZeroU64::new),
+            title: raw.get("title").and_then(Value::as_str).unwrap_or("收藏夹").to_owned(),
+            intro: raw.get("intro").and_then(Value::as_str).unwrap_or("").to_owned(),
             cover: raw
                 .get("cover")
                 .and_then(Value::as_str)
@@ -2830,13 +2673,8 @@ impl LiveRemote {
             .or_else(|| raw.get("bv_id"))
             .and_then(Value::as_str)
             .and_then(Bvid::parse);
-        let target = bvid.map(|b| {
-            LinkTarget::Video(VideoLink {
-                id: VideoId::Bv(b),
-                part: None,
-                start: None,
-            })
-        });
+        let target =
+            bvid.map(|b| LinkTarget::Video(VideoLink { id: VideoId::Bv(b), part: None, start: None }));
         Some(FavoriteResource {
             owner_id: raw
                 .get("upper")
@@ -2860,19 +2698,13 @@ impl LiveRemote {
                 .and_then(Value::as_str)
                 .and_then(|u| proxy_image_url(&self.media_base, u)),
             target,
-            duration: raw
-                .get("duration")
-                .and_then(Value::as_u64)
-                .map(Duration::from_secs),
+            duration: raw.get("duration").and_then(Value::as_u64).map(Duration::from_secs),
             added_at: raw
                 .get("fav_time")
                 .or_else(|| raw.get("pubtime"))
                 .and_then(Value::as_i64)
                 .and_then(|ts| DateTime::<Utc>::from_timestamp(ts, 0)),
-            views: raw
-                .get("cnt_info")
-                .and_then(|c| c.get("play"))
-                .and_then(Value::as_u64),
+            views: raw.get("cnt_info").and_then(|c| c.get("play")).and_then(Value::as_u64),
         })
     }
 
@@ -2912,26 +2744,19 @@ impl LiveRemote {
 
 fn parse_comment_emotes(media_base: &str, content: Option<&Value>) -> BTreeMap<String, Emote> {
     let mut emotes = BTreeMap::new();
-    if let Some(map) = content
-        .and_then(|c| c.get("emote"))
-        .and_then(Value::as_object)
-    {
+    if let Some(map) = content.and_then(|c| c.get("emote")).and_then(Value::as_object) {
         for (token, info) in map {
             if let Some(url) = info
                 .get("url")
                 .and_then(Value::as_str)
                 .and_then(|u| proxy_image_url(media_base, u))
             {
-                let size = if info
-                    .get("meta")
-                    .and_then(|m| m.get("size"))
-                    .and_then(Value::as_u64)
-                    == Some(2)
-                {
-                    EmoteSize::Large
-                } else {
-                    EmoteSize::Small
-                };
+                let size =
+                    if info.get("meta").and_then(|m| m.get("size")).and_then(Value::as_u64) == Some(2) {
+                        EmoteSize::Large
+                    } else {
+                        EmoteSize::Small
+                    };
                 emotes.insert(
                     token.clone(),
                     Emote {
@@ -2949,14 +2774,8 @@ fn parse_comment_emotes(media_base: &str, content: Option<&Value>) -> BTreeMap<S
 
 fn parse_comment_item_with_base(media_base: &str, item: &Value) -> Option<Comment> {
     let id = NonZeroU64::new(item.get("rpid")?.as_u64()?)?;
-    let root = item
-        .get("root")
-        .and_then(Value::as_u64)
-        .and_then(NonZeroU64::new);
-    let parent = item
-        .get("parent")
-        .and_then(Value::as_u64)
-        .and_then(NonZeroU64::new);
+    let root = item.get("root").and_then(Value::as_u64).and_then(NonZeroU64::new);
+    let parent = item.get("parent").and_then(Value::as_u64).and_then(NonZeroU64::new);
     let member = item.get("member");
     let author = CommentAuthor {
         id: member
@@ -3040,8 +2859,7 @@ fn parse_comment_item_with_base(media_base: &str, item: &Value) -> Option<Commen
                         let rid = NonZeroU64::new(r.get("rpid")?.as_u64()?)?;
                         if rid == id
                             || r.pointer("/folder/is_folded").and_then(Value::as_bool) == Some(true)
-                            || r.pointer("/reply_control/is_folded_reply")
-                                .and_then(Value::as_bool)
+                            || r.pointer("/reply_control/is_folded_reply").and_then(Value::as_bool)
                                 == Some(true)
                             || r.get("invisible").and_then(Value::as_bool) == Some(true)
                         {
@@ -3161,26 +2979,15 @@ impl Catalog for LiveRemote {
                 format!("https://www.bilibili.com/video/av{aid}/"),
             ),
         };
-        let (data, _) = self.bili_json_opts(
-            "api",
-            "GET",
-            &query,
-            cookie,
-            None,
-            false,
-            false,
-            Some(&referer),
-        )?;
+        let (data, _) =
+            self.bili_json_opts("api", "GET", &query, cookie, None, false, false, Some(&referer))?;
         let bvid = data
             .get("bvid")
             .and_then(Value::as_str)
             .and_then(Bvid::parse)
             .or_else(|| id.bvid().map(|b| b.into_owned()))
             .ok_or_else(|| RequestError::InvalidResponse(String::from("缺少视频 BVID。")))?;
-        let aid = data
-            .get("aid")
-            .and_then(Value::as_u64)
-            .and_then(NonZeroU64::new);
+        let aid = data.get("aid").and_then(Value::as_u64).and_then(NonZeroU64::new);
         let owner_obj = data.get("owner");
         let owner = owner_obj
             .and_then(|o| o.get("name"))
@@ -3212,16 +3019,9 @@ impl Catalog for LiveRemote {
                 arr.iter()
                     .filter_map(|s| {
                         Some(Staff {
-                            mid: s
-                                .get("mid")
-                                .and_then(Value::as_u64)
-                                .and_then(NonZeroU64::new),
+                            mid: s.get("mid").and_then(Value::as_u64).and_then(NonZeroU64::new),
                             name: s.get("name")?.as_str()?.to_owned(),
-                            role: s
-                                .get("title")
-                                .and_then(Value::as_str)
-                                .unwrap_or("成员")
-                                .to_owned(),
+                            role: s.get("title").and_then(Value::as_str).unwrap_or("成员").to_owned(),
                         })
                     })
                     .collect()
@@ -3244,34 +3044,21 @@ impl Catalog for LiveRemote {
                         Some(VideoPart {
                             number: NonZeroU32::new(u32::try_from(p.get("page")?.as_u64()?).ok()?)?,
                             cid: NonZeroU64::new(p.get("cid")?.as_u64()?)?,
-                            title: p
-                                .get("part")
-                                .and_then(Value::as_str)
-                                .unwrap_or("正片")
-                                .to_owned(),
-                            duration: p
-                                .get("duration")
-                                .and_then(Value::as_u64)
-                                .map(Duration::from_secs),
+                            title: p.get("part").and_then(Value::as_str).unwrap_or("正片").to_owned(),
+                            duration: p.get("duration").and_then(Value::as_u64).map(Duration::from_secs),
                         })
                     })
                     .collect()
             })
             .unwrap_or_default();
         if parts.is_empty()
-            && let Some(cid) = data
-                .get("cid")
-                .and_then(Value::as_u64)
-                .and_then(NonZeroU64::new)
+            && let Some(cid) = data.get("cid").and_then(Value::as_u64).and_then(NonZeroU64::new)
         {
             parts.push(VideoPart {
                 number: nz32(1),
                 cid,
                 title: String::from("正片"),
-                duration: data
-                    .get("duration")
-                    .and_then(Value::as_u64)
-                    .map(Duration::from_secs),
+                duration: data.get("duration").and_then(Value::as_u64).map(Duration::from_secs),
             });
         }
         Ok(VideoDetail {
@@ -3290,11 +3077,7 @@ impl Catalog for LiveRemote {
             stats,
             staff,
             warning: None,
-            description: data
-                .get("desc")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_owned(),
+            description: data.get("desc").and_then(Value::as_str).unwrap_or("").to_owned(),
             cover: data
                 .get("pic")
                 .and_then(Value::as_str)
@@ -3331,18 +3114,13 @@ impl Catalog for LiveRemote {
         self.cache_generation.load(Ordering::Relaxed)
     }
     fn clear_cache(&self) {
-        self.image_cache
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
+        self.image_cache.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.cache_generation.fetch_add(1, Ordering::Relaxed);
     }
     fn release_disk_backed_cache(&self) {}
     fn set_cache_max_bytes(&self, max_bytes: u64) {
-        self.image_cache
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .max_bytes = max_bytes.max(1024 * 1024);
+        self.image_cache.lock().unwrap_or_else(|e| e.into_inner()).max_bytes =
+            max_bytes.max(1024 * 1024);
     }
     fn set_persist_enabled(&self, _enabled: bool) {}
     fn user_agent(&self) -> &'static str {
@@ -3468,12 +3246,7 @@ impl Feeds for LiveRemote {
         let cards: Vec<Card> = data
             .get("item")
             .and_then(Value::as_array)
-            .map(|items| {
-                items
-                    .iter()
-                    .filter_map(|v| self.parse_video_card(v))
-                    .collect()
-            })
+            .map(|items| items.iter().filter_map(|v| self.parse_video_card(v)).collect())
             .unwrap_or_default();
         let next = (!cards.is_empty()).then(|| index.checked_add(1)).flatten();
         Ok(FeedCardsPage { cards, next })
@@ -3499,12 +3272,7 @@ impl Feeds for LiveRemote {
         let cards: Vec<Card> = data
             .get("list")
             .and_then(Value::as_array)
-            .map(|items| {
-                items
-                    .iter()
-                    .filter_map(|v| self.parse_video_card(v))
-                    .collect()
-            })
+            .map(|items| items.iter().filter_map(|v| self.parse_video_card(v)).collect())
             .unwrap_or_default();
         let has_more = !cards.is_empty()
             && data
@@ -3517,15 +3285,10 @@ impl Feeds for LiveRemote {
         })
     }
 
-    fn classics(
-        &self,
-        page: u32,
-        cookie: Option<&HeaderValue>,
-    ) -> Result<FeedCardsPage, RequestError> {
+    fn classics(&self, page: u32, cookie: Option<&HeaderValue>) -> Result<FeedCardsPage, RequestError> {
         let pn = page.max(1);
-        let path = format!(
-            "/x/web-interface/popular/precious?page={pn}&page_size=100&web_location=333.934"
-        );
+        let path =
+            format!("/x/web-interface/popular/precious?page={pn}&page_size=100&web_location=333.934");
         let (data, _) = self.bili_json_opts(
             "api",
             "GET",
@@ -3539,12 +3302,7 @@ impl Feeds for LiveRemote {
         let cards: Vec<Card> = data
             .get("list")
             .and_then(Value::as_array)
-            .map(|items| {
-                items
-                    .iter()
-                    .filter_map(|v| self.parse_video_card(v))
-                    .collect()
-            })
+            .map(|items| items.iter().filter_map(|v| self.parse_video_card(v)).collect())
             .unwrap_or_default();
         Ok(FeedCardsPage { cards, next: None })
     }
@@ -3597,12 +3355,7 @@ impl Feeds for LiveRemote {
                 Ok(data
                     .get("list")
                     .and_then(Value::as_array)
-                    .map(|items| {
-                        items
-                            .iter()
-                            .filter_map(|v| self.parse_video_card(v))
-                            .collect()
-                    })
+                    .map(|items| items.iter().filter_map(|v| self.parse_video_card(v)).collect())
                     .unwrap_or_default())
             }
             RankTarget::Season(kind) => {
@@ -3625,12 +3378,7 @@ impl Feeds for LiveRemote {
                 Ok(data
                     .get("list")
                     .and_then(Value::as_array)
-                    .map(|items| {
-                        items
-                            .iter()
-                            .filter_map(|v| self.parse_season_rank_card(v))
-                            .collect()
-                    })
+                    .map(|items| items.iter().filter_map(|v| self.parse_season_rank_card(v)).collect())
                     .unwrap_or_default())
             }
         }
@@ -3668,12 +3416,7 @@ impl Feeds for LiveRemote {
                             .unwrap_or("")
                             .to_owned();
                         let dates = parse_weekly_issue_dates(&name);
-                        Some(WeeklyIssue {
-                            number,
-                            name,
-                            subject,
-                            dates,
-                        })
+                        Some(WeeklyIssue { number, name, subject, dates })
                     })
                     .collect()
             })
@@ -3681,29 +3424,14 @@ impl Feeds for LiveRemote {
     }
 
     fn weekly(&self, number: u32, cookie: Option<&HeaderValue>) -> Result<Vec<Card>, RequestError> {
-        let path = format!(
-            "/x/web-interface/popular/series/one?number={number}&web_location=333.934"
-        );
+        let path = format!("/x/web-interface/popular/series/one?number={number}&web_location=333.934");
         let referer = format!("https://www.bilibili.com/v/popular/weekly?num={number}");
-        let (data, _) = self.bili_json_opts(
-            "api",
-            "GET",
-            &path,
-            cookie,
-            None,
-            true,
-            false,
-            Some(&referer),
-        )?;
+        let (data, _) =
+            self.bili_json_opts("api", "GET", &path, cookie, None, true, false, Some(&referer))?;
         Ok(data
             .get("list")
             .and_then(Value::as_array)
-            .map(|items| {
-                items
-                    .iter()
-                    .filter_map(|v| self.parse_video_card(v))
-                    .collect()
-            })
+            .map(|items| items.iter().filter_map(|v| self.parse_video_card(v)).collect())
             .unwrap_or_default())
     }
 
@@ -3714,16 +3442,8 @@ impl Feeds for LiveRemote {
     ) -> Result<Vec<Card>, RequestError> {
         let path = format!("/x/web-interface/archive/related?bvid={bvid}");
         let referer = format!("https://www.bilibili.com/video/{bvid}/");
-        let (data, _) = self.bili_json_opts(
-            "api",
-            "GET",
-            &path,
-            cookie,
-            None,
-            false,
-            false,
-            Some(&referer),
-        )?;
+        let (data, _) =
+            self.bili_json_opts("api", "GET", &path, cookie, None, false, false, Some(&referer))?;
         let mut seen = HashSet::new();
         Ok(data
             .as_array()
@@ -3750,20 +3470,10 @@ impl FeedActions for LiveRemote {
     ) -> Result<(), RequestError> {
         Err(unsupported("推荐反馈上报"))
     }
-    fn web_dislike(
-        &self,
-        _access_key: &str,
-        _aid: NonZeroU64,
-        _undo: bool,
-    ) -> Result<(), RequestError> {
+    fn web_dislike(&self, _access_key: &str, _aid: NonZeroU64, _undo: bool) -> Result<(), RequestError> {
         Err(unsupported("点踩推荐反馈"))
     }
-    fn watch_later(
-        &self,
-        cookie: &HeaderValue,
-        csrf: &str,
-        id: &VideoId,
-    ) -> Result<(), RequestError> {
+    fn watch_later(&self, cookie: &HeaderValue, csrf: &str, id: &VideoId) -> Result<(), RequestError> {
         let body = match id {
             VideoId::Bv(bvid) => format!("bvid={bvid}&csrf={csrf}"),
             VideoId::Av(aid) => format!("aid={aid}&csrf={csrf}"),
@@ -3812,11 +3522,7 @@ impl FeedActions for LiveRemote {
             .and_then(Value::as_array)
             .map(|arr| {
                 arr.iter()
-                    .filter_map(|u| {
-                        u.get("mid")
-                            .and_then(parse_u64_field)
-                            .and_then(NonZeroU64::new)
-                    })
+                    .filter_map(|u| u.get("mid").and_then(parse_u64_field).and_then(NonZeroU64::new))
                     .collect()
             })
             .unwrap_or_default())
@@ -3949,16 +3655,8 @@ impl Search for LiveRemote {
             _ => {}
         }
         let referer = format!("https://search.bilibili.com/{search_type}?keyword={encoded_kw}");
-        let (data, _) = self.bili_json_opts(
-            "api",
-            "GET",
-            &path,
-            cookie,
-            None,
-            true,
-            false,
-            Some(&referer),
-        )?;
+        let (data, _) =
+            self.bili_json_opts("api", "GET", &path, cookie, None, true, false, Some(&referer))?;
         let rows = data.get("result").and_then(Value::as_array);
         let items: Vec<SearchItem> = rows
             .map(|arr| {
@@ -4011,10 +3709,7 @@ impl Search for LiveRemote {
                                         .get("index_show")
                                         .and_then(Value::as_str)
                                         .map(str::to_owned),
-                                    synopsis: row
-                                        .get("desc")
-                                        .and_then(Value::as_str)
-                                        .map(str::to_owned),
+                                    synopsis: row.get("desc").and_then(Value::as_str).map(str::to_owned),
                                     score: row
                                         .get("media_score")
                                         .and_then(|s| s.get("score"))
@@ -4029,10 +3724,8 @@ impl Search for LiveRemote {
                             })
                         }
                         SearchCategory::Live => {
-                            let room = row
-                                .get("roomid")
-                                .and_then(parse_u64_field)
-                                .and_then(NonZeroU64::new)?;
+                            let room =
+                                row.get("roomid").and_then(parse_u64_field).and_then(NonZeroU64::new)?;
                             Some(SearchItem {
                                 target: LinkTarget::Page(
                                     Url::parse(&format!("https://live.bilibili.com/{room}")).ok()?,
@@ -4044,10 +3737,7 @@ impl Search for LiveRemote {
                                         row.get("live_status").and_then(Value::as_u64) == Some(1),
                                     ),
                                     viewers: row.get("online").and_then(Value::as_u64),
-                                    author: row
-                                        .get("uname")
-                                        .and_then(Value::as_str)
-                                        .map(str::to_owned),
+                                    author: row.get("uname").and_then(Value::as_str).map(str::to_owned),
                                     category: row
                                         .get("cate_name")
                                         .and_then(Value::as_str)
@@ -4058,17 +3748,12 @@ impl Search for LiveRemote {
                                     .or_else(|| row.get("uface"))
                                     .and_then(Value::as_str)
                                     .and_then(|u| proxy_image_url(&self.media_base, u)),
-                                uid: row
-                                    .get("uid")
-                                    .and_then(parse_u64_field)
-                                    .and_then(NonZeroU64::new),
+                                uid: row.get("uid").and_then(parse_u64_field).and_then(NonZeroU64::new),
                             })
                         }
                         SearchCategory::User => {
-                            let uid = row
-                                .get("mid")
-                                .and_then(parse_u64_field)
-                                .and_then(NonZeroU64::new)?;
+                            let uid =
+                                row.get("mid").and_then(parse_u64_field).and_then(NonZeroU64::new)?;
                             Some(SearchItem {
                                 target: LinkTarget::Page(
                                     Url::parse(&format!("https://space.bilibili.com/{uid}")).ok()?,
@@ -4077,10 +3762,7 @@ impl Search for LiveRemote {
                                 kind: SearchKind::User(SearchUser {
                                     followers: row.get("fans").and_then(Value::as_u64),
                                     videos: row.get("videos").and_then(Value::as_u64),
-                                    bio: row
-                                        .get("usign")
-                                        .and_then(Value::as_str)
-                                        .map(str::to_owned),
+                                    bio: row.get("usign").and_then(Value::as_str).map(str::to_owned),
                                 }),
                                 cover: row
                                     .get("upic")
@@ -4090,10 +3772,8 @@ impl Search for LiveRemote {
                             })
                         }
                         SearchCategory::Article => {
-                            let id = row
-                                .get("id")
-                                .and_then(parse_u64_field)
-                                .and_then(NonZeroU64::new)?;
+                            let id =
+                                row.get("id").and_then(parse_u64_field).and_then(NonZeroU64::new)?;
                             Some(SearchItem {
                                 target: LinkTarget::Page(ArticleSource::Read(id).url()),
                                 title: strip_html_tags(row.get("title")?.as_str()?),
@@ -4110,10 +3790,7 @@ impl Search for LiveRemote {
                                     .and_then(|a| a.first())
                                     .and_then(Value::as_str)
                                     .and_then(|u| proxy_image_url(&self.media_base, u)),
-                                uid: row
-                                    .get("mid")
-                                    .and_then(parse_u64_field)
-                                    .and_then(NonZeroU64::new),
+                                uid: row.get("mid").and_then(parse_u64_field).and_then(NonZeroU64::new),
                             })
                         }
                     })
@@ -4121,10 +3798,7 @@ impl Search for LiveRemote {
             })
             .unwrap_or_default();
         let num_pages = data.get("numPages").and_then(Value::as_u64).unwrap_or(1);
-        Ok(SearchPage {
-            items,
-            has_next: u64::from(page.get()) < num_pages,
-        })
+        Ok(SearchPage { items, has_next: u64::from(page.get()) < num_pages })
     }
 
     fn search_suggestions(
@@ -4178,11 +3852,7 @@ impl Search for LiveRemote {
             .and_then(Value::as_array)
             .map(|arr| {
                 arr.iter()
-                    .filter_map(|item| {
-                        item.get("keyword")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned)
-                    })
+                    .filter_map(|item| item.get("keyword").and_then(Value::as_str).map(str::to_owned))
                     .collect()
             })
             .unwrap_or_default())
@@ -4205,10 +3875,7 @@ impl Search for LiveRemote {
             true,
             false,
             Some("https://www.bilibili.com/"),
-        ) && let Some(label) = data
-            .get("show_name")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
+        ) && let Some(label) = data.get("show_name").and_then(Value::as_str).filter(|s| !s.is_empty())
         {
             let name = data
                 .get("name")
@@ -4287,10 +3954,9 @@ fn parse_support_format_availability(
     ugc: bool,
     authenticated: bool,
 ) -> QualityAvailability {
-    let need_vip = fmt.get("need_vip").and_then(|v| {
-        v.as_bool()
-            .or_else(|| v.as_u64().map(|n| n != 0))
-    });
+    let need_vip = fmt
+        .get("need_vip")
+        .and_then(|v| v.as_bool().or_else(|| v.as_u64().map(|n| n != 0)));
     let need_login = flag_enabled(fmt.get("need_login"));
     match need_vip {
         Some(true) => QualityAvailability::Membership,
@@ -4390,10 +4056,7 @@ fn parse_pgc_clip_segments(data: &Value) -> Vec<PgcSegment> {
                     };
                     let start = clip.get("start")?.as_f64()?;
                     let end = clip.get("end")?.as_f64()?;
-                    Some(PgcSegment {
-                        kind,
-                        interval: Interval::new(start, end)?,
-                    })
+                    Some(PgcSegment { kind, interval: Interval::new(start, end)? })
                 })
                 .collect()
         })
@@ -4432,19 +4095,14 @@ fn merge_vod_playurl_into_catalog(
         || data
             .get("accept_description")
             .and_then(Value::as_array)
-            .is_some_and(|arr| {
-                arr.iter()
-                    .any(|v| v.as_str().is_some_and(|s| s.contains("试看")))
-            });
+            .is_some_and(|arr| arr.iter().any(|v| v.as_str().is_some_and(|s| s.contains("试看"))));
     let area_limit = !ugc && flag_enabled(data.get("area_limit"));
     let need_pay = !ugc && flag_enabled(data.get("need_pay"));
     if area_limit {
         return Err(RequestError::PlaybackRestricted(PlaybackRestriction::Region));
     }
     if need_pay && !is_preview {
-        return Err(RequestError::PlaybackRestricted(
-            PlaybackRestriction::Purchase,
-        ));
+        return Err(RequestError::PlaybackRestricted(PlaybackRestriction::Purchase));
     }
     if is_preview && catalog.video.is_empty() {
         let restriction = if need_pay {
@@ -4508,13 +4166,10 @@ fn merge_vod_playurl_into_catalog(
                             .map_or_else(|| format!("画质 {q}"), |vq| vq.label().to_owned())
                     });
                 labels.insert(q, label.clone());
-                let availability =
-                    parse_support_format_availability(fmt, q, ugc, authenticated);
-                advertised.entry(q).or_insert(VideoFormat {
-                    quality: q,
-                    label,
-                    availability,
-                });
+                let availability = parse_support_format_availability(fmt, q, ugc, authenticated);
+                advertised
+                    .entry(q)
+                    .or_insert(VideoFormat { quality: q, label, availability });
             }
         }
     }
@@ -4524,10 +4179,8 @@ fn merge_vod_playurl_into_catalog(
         if let Some(audios) = dash.get("audio").and_then(Value::as_array) {
             audio_entries.extend(audios.iter());
         }
-        if let Some(dolby_audio) = dash
-            .get("dolby")
-            .and_then(|d| d.get("audio"))
-            .and_then(Value::as_array)
+        if let Some(dolby_audio) =
+            dash.get("dolby").and_then(|d| d.get("audio")).and_then(Value::as_array)
         {
             audio_entries.extend(dolby_audio.iter());
         }
@@ -4583,10 +4236,7 @@ fn merge_vod_playurl_into_catalog(
                     quality: q,
                     label: AudioQuality::from_code(q)
                         .map_or_else(|| format!("音质 {q}"), |aq| aq.label().to_owned()),
-                    bitrate_bps: a
-                        .get("bandwidth")
-                        .and_then(parse_u64_field)
-                        .and_then(NonZeroU64::new),
+                    bitrate_bps: a.get("bandwidth").and_then(parse_u64_field).and_then(NonZeroU64::new),
                     urls,
                 });
             }
@@ -4614,8 +4264,8 @@ fn merge_vod_playurl_into_catalog(
                     VideoQuality::from_code(q)
                         .map_or_else(|| format!("画质 {q}"), |vq| vq.label().to_owned())
                 });
-                let frame_rate =
-                    parse_frame_rate(v.get("frame_rate")).or_else(|| parse_frame_rate(v.get("frameRate")));
+                let frame_rate = parse_frame_rate(v.get("frame_rate"))
+                    .or_else(|| parse_frame_rate(v.get("frameRate")));
                 catalog.add_video(
                     q,
                     label,
@@ -4658,8 +4308,7 @@ fn merge_vod_playurl_into_catalog(
             return;
         }
         let label = labels.get(&q).cloned().unwrap_or_else(|| {
-            VideoQuality::from_code(q)
-                .map_or_else(|| format!("画质 {q}"), |vq| vq.label().to_owned())
+            VideoQuality::from_code(q).map_or_else(|| format!("画质 {q}"), |vq| vq.label().to_owned())
         });
         catalog.add_video(
             q,
@@ -4749,10 +4398,7 @@ fn parse_live_stream_from_playinfo(
 
     if let Some(protocols) = playurl.get("stream").and_then(Value::as_array) {
         for proto in protocols {
-            let proto_name = proto
-                .get("protocol_name")
-                .and_then(Value::as_str)
-                .unwrap_or("");
+            let proto_name = proto.get("protocol_name").and_then(Value::as_str).unwrap_or("");
             if !proto_name.is_empty() && proto_name != "http_hls" && proto_name != "http_stream" {
                 continue;
             }
@@ -4810,7 +4456,8 @@ fn parse_live_stream_from_playinfo(
                     accepted_qns.insert(current_qn);
                     if let Some(acc) = codec_obj.get("accept_qn").and_then(Value::as_array) {
                         for entry in acc {
-                            if let Some(qn) = parse_u64_field(entry).and_then(|n| u32::try_from(n).ok()) {
+                            if let Some(qn) = parse_u64_field(entry).and_then(|n| u32::try_from(n).ok())
+                            {
                                 accepted_qns.insert(qn);
                             }
                         }
@@ -4830,19 +4477,12 @@ fn parse_live_stream_from_playinfo(
     }
 
     let (quality, mut entries) = match requested_quality {
-        Some(req) => buckets
-            .into_iter()
-            .min_by_key(|(qn, _)| quality_distance(*qn, req)),
+        Some(req) => buckets.into_iter().min_by_key(|(qn, _)| quality_distance(*qn, req)),
         None => buckets.pop_last(),
     }
     .ok_or_else(unavailable)?;
 
-    entries.sort_by_key(|(_, meta)| {
-        (
-            live_container_rank(meta.container),
-            live_codec_rank(meta.codec),
-        )
-    });
+    entries.sort_by_key(|(_, meta)| (live_container_rank(meta.container), live_codec_rank(meta.codec)));
 
     let mut qualities: Vec<(u32, String)> = if labels.is_empty() {
         accepted_qns
@@ -4918,58 +4558,59 @@ impl StreamsPort for LiveRemote {
             None => format!("https://www.bilibili.com/video/{bvid}/"),
         };
 
-        let request_playurl = |qn: u32, fnval: u32, progressive_h5: bool| -> Result<Value, RequestError> {
-            let mut params = vec![
-                ("bvid", bvid.as_str().to_owned()),
-                ("cid", cid.to_string()),
-                ("qn", qn.to_string()),
-                ("fnval", fnval.to_string()),
-                ("fnver", String::from("0")),
-                ("fourk", String::from("1")),
-                ("voice_balance", String::from("1")),
-            ];
-            if fnval > 0 && try_look {
-                params.push(("try_look", String::from("1")));
-            }
-            if let Some(translation) = options.translation {
-                let code = translation.query_value();
-                if !code.is_empty() {
-                    params.push(("cur_language", code.to_owned()));
+        let request_playurl =
+            |qn: u32, fnval: u32, progressive_h5: bool| -> Result<Value, RequestError> {
+                let mut params = vec![
+                    ("bvid", bvid.as_str().to_owned()),
+                    ("cid", cid.to_string()),
+                    ("qn", qn.to_string()),
+                    ("fnval", fnval.to_string()),
+                    ("fnver", String::from("0")),
+                    ("fourk", String::from("1")),
+                    ("voice_balance", String::from("1")),
+                ];
+                if fnval > 0 && try_look {
+                    params.push(("try_look", String::from("1")));
                 }
-            }
-            let (endpoint, use_wbi) = match episode {
-                Some(PlaybackEpisode::Bangumi(ep_id)) => {
-                    params.push(("ep_id", ep_id.to_string()));
-                    ("/pgc/player/web/v2/playurl", false)
-                }
-                Some(PlaybackEpisode::Course { id, aid }) => {
-                    params.push(("ep_id", id.to_string()));
-                    params.push(("avid", aid.to_string()));
-                    ("/pugv/player/web/playurl", false)
-                }
-                None => {
-                    if progressive_h5 {
-                        params.push(("platform", String::from("html5")));
-                        params.push(("high_quality", String::from("1")));
+                if let Some(translation) = options.translation {
+                    let code = translation.query_value();
+                    if !code.is_empty() {
+                        params.push(("cur_language", code.to_owned()));
                     }
-                    params.push(("web_location", String::from("1315873")));
-                    ("/x/player/wbi/playurl", true)
                 }
+                let (endpoint, use_wbi) = match episode {
+                    Some(PlaybackEpisode::Bangumi(ep_id)) => {
+                        params.push(("ep_id", ep_id.to_string()));
+                        ("/pgc/player/web/v2/playurl", false)
+                    }
+                    Some(PlaybackEpisode::Course { id, aid }) => {
+                        params.push(("ep_id", id.to_string()));
+                        params.push(("avid", aid.to_string()));
+                        ("/pugv/player/web/playurl", false)
+                    }
+                    None => {
+                        if progressive_h5 {
+                            params.push(("platform", String::from("html5")));
+                            params.push(("high_quality", String::from("1")));
+                        }
+                        params.push(("web_location", String::from("1315873")));
+                        ("/x/player/wbi/playurl", true)
+                    }
+                };
+                let query = encode_form_pairs(params.iter().map(|(k, v)| (*k, v.as_str())));
+                let path = format!("{endpoint}?{query}");
+                let (data, _) = self.bili_json_opts(
+                    "api",
+                    "GET",
+                    &path,
+                    options.cookie,
+                    None,
+                    use_wbi,
+                    false,
+                    Some(&referer),
+                )?;
+                Ok(data)
             };
-            let query = encode_form_pairs(params.iter().map(|(k, v)| (*k, v.as_str())));
-            let path = format!("{endpoint}?{query}");
-            let (data, _) = self.bili_json_opts(
-                "api",
-                "GET",
-                &path,
-                options.cookie,
-                None,
-                use_wbi,
-                false,
-                Some(&referer),
-            )?;
-            Ok(data)
-        };
 
         let mut catalog = StreamCatalog {
             volume: None,
@@ -4999,9 +4640,7 @@ impl StreamsPort for LiveRemote {
         if let Some(expected) = options.translation
             && *expected != catalog.translation
         {
-            return Err(RequestError::Unavailable(String::from(
-                "哔哩哔哩未返回所选的原声翻译。",
-            )));
+            return Err(RequestError::Unavailable(String::from("哔哩哔哩未返回所选的原声翻译。")));
         }
 
         if catalog.video.is_empty()
@@ -5015,29 +4654,17 @@ impl StreamsPort for LiveRemote {
                 VideoQuality::HdrVivid.code()
             };
             if let Ok(fallback) = request_playurl(fallback_qn, 0, true) {
-                let _ = merge_vod_playurl_into_catalog(
-                    &vod_ctx,
-                    &fallback,
-                    &mut catalog,
-                    &mut advertised,
-                );
+                let _ =
+                    merge_vod_playurl_into_catalog(&vod_ctx, &fallback, &mut catalog, &mut advertised);
             }
         } else if options.authenticated
             && episode.is_none()
             && catalog.access == PlaybackAccess::Full
-            && !catalog
-                .video
-                .iter()
-                .any(|t| t.quality <= VideoQuality::P1080.code())
+            && !catalog.video.iter().any(|t| t.quality <= VideoQuality::P1080.code())
             && let Some((&standard_qn, _)) = advertised.range(..=VideoQuality::P1080.code()).next_back()
             && let Ok(standard) = request_playurl(standard_qn, 4048, false)
         {
-            let _ = merge_vod_playurl_into_catalog(
-                &vod_ctx,
-                &standard,
-                &mut catalog,
-                &mut advertised,
-            );
+            let _ = merge_vod_playurl_into_catalog(&vod_ctx, &standard, &mut catalog, &mut advertised);
         }
 
         if catalog.video.is_empty() {
@@ -5047,9 +4674,7 @@ impl StreamsPort for LiveRemote {
         }
 
         catalog.advertised_formats = advertised.into_values().collect();
-        catalog
-            .video
-            .sort_by_key(|track| std::cmp::Reverse(track.quality));
+        catalog.video.sort_by_key(|track| std::cmp::Reverse(track.quality));
         catalog
             .audio
             .sort_by_key(|track| std::cmp::Reverse(audio_rank(track.quality)));
@@ -5108,33 +4733,20 @@ impl StreamsPort for LiveRemote {
         if audio_only {
             play_path.push_str("&only_audio=1");
         }
-        let (pdata, _) = self.bili_json_opts(
-            "live",
-            "GET",
-            &play_path,
-            cookie,
-            None,
-            true,
-            false,
-            Some(&referer),
-        )?;
+        let (pdata, _) =
+            self.bili_json_opts("live", "GET", &play_path, cookie, None, true, false, Some(&referer))?;
         if flag_enabled(pdata.get("encrypted")) && !flag_enabled(pdata.get("pwd_verified")) {
             return Err(RequestError::Unavailable(String::from("此直播间需要密码。")));
         }
         if flag_enabled(pdata.get("is_hidden")) || flag_enabled(pdata.get("is_locked")) {
-            return Err(RequestError::Unavailable(String::from(
-                "此直播间暂时不可访问。",
-            )));
+            return Err(RequestError::Unavailable(String::from("此直播间暂时不可访问。")));
         }
         let real_room_id = pdata
             .get("room_id")
             .and_then(parse_u64_field)
             .and_then(NonZeroU64::new)
             .unwrap_or(room);
-        let anchor = pdata
-            .get("uid")
-            .and_then(parse_u64_field)
-            .and_then(NonZeroU64::new);
+        let anchor = pdata.get("uid").and_then(parse_u64_field).and_then(NonZeroU64::new);
         let area = live_area_from_ids(
             pdata.get("parent_area_id").and_then(parse_u64_field),
             pdata.get("area_id").and_then(parse_u64_field),
@@ -5171,16 +4783,8 @@ impl StreamsPort for LiveRemote {
     ) -> Result<LiveRoomInfo, RequestError> {
         let info_path = format!("/room/v1/Room/get_info?room_id={room}");
         let referer = format!("https://live.bilibili.com/{room}");
-        let (info_data, _) = self.bili_json_opts(
-            "live",
-            "GET",
-            &info_path,
-            cookie,
-            None,
-            false,
-            false,
-            Some(&referer),
-        )?;
+        let (info_data, _) =
+            self.bili_json_opts("live", "GET", &info_path, cookie, None, false, false, Some(&referer))?;
         let real_room_id = info_data
             .get("room_id")
             .and_then(parse_u64_field)
@@ -5195,10 +4799,7 @@ impl StreamsPort for LiveRemote {
         Ok(LiveRoomInfo {
             id: real_room_id,
             title,
-            anchor: info_data
-                .get("uid")
-                .and_then(parse_u64_field)
-                .and_then(NonZeroU64::new),
+            anchor: info_data.get("uid").and_then(parse_u64_field).and_then(NonZeroU64::new),
             area: live_area_from_ids(
                 info_data.get("parent_area_id").and_then(parse_u64_field),
                 info_data.get("area_id").and_then(parse_u64_field),
@@ -5242,10 +4843,7 @@ impl Comments for LiveRemote {
                     .or_else(|| episodes.first().map(|(aid, _)| *aid))
                     .ok_or_else(|| RequestError::Unavailable(String::from("无法获取剧集评论区。")))?;
                 Ok(CommentContent {
-                    subject: Subject {
-                        kind: SubjectKind::Video,
-                        oid,
-                    },
+                    subject: Subject { kind: SubjectKind::Video, oid },
                     title: season.title,
                     owner: None,
                     description: season.description,
@@ -5266,10 +4864,7 @@ impl Comments for LiveRemote {
                     .map(|(aid, _)| *aid)
                     .ok_or_else(|| RequestError::Unavailable(String::from("无法获取剧集评论区。")))?;
                 Ok(CommentContent {
-                    subject: Subject {
-                        kind: SubjectKind::Video,
-                        oid,
-                    },
+                    subject: Subject { kind: SubjectKind::Video, oid },
                     title: season.title,
                     owner: None,
                     description: season.description,
@@ -5290,10 +4885,7 @@ impl Comments for LiveRemote {
                     .map(|(aid, _)| *aid)
                     .ok_or_else(|| RequestError::Unavailable(String::from("无法获取剧集评论区。")))?;
                 Ok(CommentContent {
-                    subject: Subject {
-                        kind: SubjectKind::Video,
-                        oid,
-                    },
+                    subject: Subject { kind: SubjectKind::Video, oid },
                     title: season.title,
                     owner: None,
                     description: season.description,
@@ -5309,10 +4901,9 @@ impl Comments for LiveRemote {
             }
             CommentSource::Dynamic(id) => {
                 let post = self.dynamic_detail(DetailTarget::Dynamic(DynamicId(id)), cookie)?;
-                let subject = post.comment_subject.unwrap_or(Subject {
-                    kind: SubjectKind::Other(17),
-                    oid: id,
-                });
+                let subject = post
+                    .comment_subject
+                    .unwrap_or(Subject { kind: SubjectKind::Other(17), oid: id });
                 Ok(CommentContent {
                     subject,
                     title: if post.title.is_empty() {
@@ -5454,10 +5045,8 @@ impl Comments for LiveRemote {
             SubjectKind::Article => 12,
             SubjectKind::Other(code) => code,
         };
-        let path = format!(
-            "/x/v2/reply/detail?type={type_code}&oid={}&root={id}&rpid={id}",
-            subject.oid
-        );
+        let path =
+            format!("/x/v2/reply/detail?type={type_code}&oid={}&root={id}&rpid={id}", subject.oid);
         let (data, _) = self.bili_json_opts(
             "api",
             "GET",
@@ -5506,11 +5095,7 @@ impl Comments for LiveRemote {
             .ok_or_else(|| RequestError::InvalidResponse(String::from("缺少根评论数据。")))?;
         let raw_entries = data.get("replies").and_then(Value::as_array);
         let items: Vec<Comment> = raw_entries
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|v| self.parse_comment_item(v))
-                    .collect()
-            })
+            .map(|arr| arr.iter().filter_map(|v| self.parse_comment_item(v)).collect())
             .unwrap_or_default();
         let pagination = data.get("page");
         let current = pagination
@@ -5530,11 +5115,7 @@ impl Comments for LiveRemote {
             && size > 0
             && current.saturating_mul(size) < count;
         let next = has_more.then(|| page.checked_add(1)).flatten();
-        Ok(Replies {
-            root: root_comment,
-            items,
-            next,
-        })
+        Ok(Replies { root: root_comment, items, next })
     }
 
     fn comment_emote_packages(
@@ -5640,9 +5221,7 @@ impl Comments for LiveRemote {
         account: &CommentAccount,
     ) -> Result<Option<Comment>, RequestError> {
         if account.csrf.is_empty() {
-            return Err(RequestError::SignIn(String::from(
-                "当前登录缺少 CSRF 凭据，请重新登录。",
-            )));
+            return Err(RequestError::SignIn(String::from("当前登录缺少 CSRF 凭据，请重新登录。")));
         }
         let type_code = match subject.kind {
             SubjectKind::Video => 1,
@@ -5717,9 +5296,7 @@ impl Comments for LiveRemote {
         account: &CommentAccount,
     ) -> Result<(), RequestError> {
         if account.csrf.is_empty() {
-            return Err(RequestError::SignIn(String::from(
-                "当前登录缺少 CSRF 凭据，请重新登录。",
-            )));
+            return Err(RequestError::SignIn(String::from("当前登录缺少 CSRF 凭据，请重新登录。")));
         }
         let type_code = match subject.kind {
             SubjectKind::Video => 1,
@@ -5736,11 +5313,7 @@ impl Comments for LiveRemote {
         let endpoint = match action {
             CommentAction::Vote { previous, next } if previous == next => return Ok(()),
             CommentAction::Vote { previous, next } => {
-                let target = if next == CommentVote::None {
-                    previous
-                } else {
-                    next
-                };
+                let target = if next == CommentVote::None { previous } else { next };
                 fields.push(("action", u8::from(next != CommentVote::None).to_string()));
                 match target {
                     CommentVote::Like => "/x/v2/reply/action",
@@ -5957,10 +5530,7 @@ fn decode_dm_elem_pb(bytes: &[u8], order: usize) -> Result<Option<Danmaku>, ()> 
         .then(|| {
             parse_advanced_danmaku(
                 &text,
-                DanmakuLayer {
-                    segment: danmaku_segment_index(position),
-                    order,
-                },
+                DanmakuLayer { segment: danmaku_segment_index(position), order },
             )
             .map(Arc::new)
         })
@@ -5973,9 +5543,7 @@ fn decode_dm_elem_pb(bytes: &[u8], order: usize) -> Result<Option<Danmaku>, ()> 
         color,
         colorful: colorful == VIP_COLOR,
         likes: u64::try_from(likes).unwrap_or_default(),
-        user_hash: u32::from_str_radix(user_hash.trim(), 16)
-            .ok()
-            .map(UserHash::new),
+        user_hash: u32::from_str_radix(user_hash.trim(), 16).ok().map(UserHash::new),
         text,
         picture,
         advanced,
@@ -6001,10 +5569,7 @@ fn decode_dm_seg_mobile_reply_pb(bytes: &[u8]) -> Result<DanmakuSegment, ()> {
         }
     }
     comments.sort_by_key(|c| c.position);
-    Ok(DanmakuSegment {
-        closed: state == 1,
-        comments,
-    })
+    Ok(DanmakuSegment { closed: state == 1, comments })
 }
 
 fn decode_dm_expression_pb(bytes: &[u8]) -> Result<Option<DanmakuExpression>, ()> {
@@ -6086,11 +5651,7 @@ fn decode_dm_web_view_reply_pb(bytes: &[u8]) -> Result<DanmakuIndex, ()> {
             _ => {}
         }
     }
-    Ok(DanmakuIndex {
-        segments,
-        closed: state == 1,
-        expressions,
-    })
+    Ok(DanmakuIndex { segments, closed: state == 1, expressions })
 }
 
 impl DanmakuService for LiveRemote {
@@ -6131,11 +5692,7 @@ impl DanmakuService for LiveRemote {
         .map(|_| ())
     }
 
-    fn block_rules(
-        &self,
-        session: &Session,
-        buvid: Option<&Buvid>,
-    ) -> Result<BlockRules, RequestError> {
+    fn block_rules(&self, session: &Session, buvid: Option<&Buvid>) -> Result<BlockRules, RequestError> {
         let cookie = session.cookie_header(buvid);
         let (data, _) = self.bili_json_opts(
             "api",
@@ -6160,9 +5717,7 @@ impl DanmakuService for LiveRemote {
                             0 => BlockRule::Keyword(filter),
                             1 => BlockRule::Regex(filter),
                             2 => BlockRule::User(
-                                u32::from_str_radix(filter.trim(), 16)
-                                    .ok()
-                                    .map(UserHash::new)?,
+                                u32::from_str_radix(filter.trim(), 16).ok().map(UserHash::new)?,
                             ),
                             _ => return None,
                         };
@@ -6193,17 +5748,9 @@ impl DanmakuService for LiveRemote {
     ) -> Result<DanmakuIndex, RequestError> {
         let path = format!("/x/v2/dm/web/view?type=1&oid={cid}&pid={aid}");
         let referer = format!("https://www.bilibili.com/video/{bvid}/");
-        if let Ok(reply) = self.bili_proxy_opts(
-            "api",
-            "GET",
-            &path,
-            cookie,
-            None,
-            false,
-            false,
-            true,
-            Some(&referer),
-        ) && reply.status == 200
+        if let Ok(reply) =
+            self.bili_proxy_opts("api", "GET", &path, cookie, None, false, false, true, Some(&referer))
+            && reply.status == 200
             && let Ok(bytes) = BASE64.decode(reply.body.trim())
             && !bytes.is_empty()
             && !bytes.starts_with(b"{")
@@ -6281,10 +5828,7 @@ impl DanmakuService for LiveRemote {
             Some(&referer),
         )?;
         let comments = parse_danmaku_rows(&reply.body);
-        Ok(Some(DanmakuSegment {
-            closed: false,
-            comments,
-        }))
+        Ok(Some(DanmakuSegment { closed: false, comments }))
     }
 
     fn send_danmaku(
@@ -6441,10 +5985,7 @@ impl DanmakuService for LiveRemote {
             }
             (_, 0) => Ok(ActionResult::Applied),
             (_, c) => {
-                let msg = root
-                    .get("message")
-                    .and_then(Value::as_str)
-                    .unwrap_or("弹幕操作失败");
+                let msg = root.get("message").and_then(Value::as_str).unwrap_or("弹幕操作失败");
                 Err(map_bili_code_error(c, msg))
             }
         }
@@ -6478,9 +6019,8 @@ impl DanmakuService for LiveRemote {
     }
 
     fn decode_danmaku_segment(&self, bytes: &[u8]) -> Result<DanmakuSegment, RequestError> {
-        decode_dm_seg_mobile_reply_pb(bytes).map_err(|()| {
-            RequestError::InvalidResponse(String::from("哔哩哔哩返回的弹幕格式无效。"))
-        })
+        decode_dm_seg_mobile_reply_pb(bytes)
+            .map_err(|()| RequestError::InvalidResponse(String::from("哔哩哔哩返回的弹幕格式无效。")))
     }
 }
 
@@ -6497,27 +6037,14 @@ fn video_action_context_fields() -> [(&'static str, &'static str); 7] {
 }
 
 impl VideoActions for LiveRemote {
-    fn video_tags(
-        &self,
-        bvid: &Bvid,
-        cookie: Option<&HeaderValue>,
-    ) -> Result<Vec<Tag>, RequestError> {
+    fn video_tags(&self, bvid: &Bvid, cookie: Option<&HeaderValue>) -> Result<Vec<Tag>, RequestError> {
         let referer = format!("https://www.bilibili.com/video/{bvid}/");
         let path = format!("/x/web-interface/view/detail/tag?bvid={bvid}");
         let (data, _) = self
             .bili_json_opts("api", "GET", &path, cookie, None, false, false, Some(&referer))
             .or_else(|_| {
                 let fallback = format!("/x/tag/archive/tags?bvid={bvid}");
-                self.bili_json_opts(
-                    "api",
-                    "GET",
-                    &fallback,
-                    cookie,
-                    None,
-                    false,
-                    false,
-                    Some(&referer),
-                )
+                self.bili_json_opts("api", "GET", &fallback, cookie, None, false, false, Some(&referer))
             })?;
         Ok(data
             .as_array()
@@ -6525,10 +6052,7 @@ impl VideoActions for LiveRemote {
                 arr.iter()
                     .filter_map(|t| {
                         Some(Tag {
-                            id: t
-                                .get("tag_id")
-                                .and_then(parse_u64_field)
-                                .and_then(NonZeroU64::new)?,
+                            id: t.get("tag_id").and_then(parse_u64_field).and_then(NonZeroU64::new)?,
                             name: t
                                 .get("tag_name")?
                                 .as_str()
@@ -6550,21 +6074,9 @@ impl VideoActions for LiveRemote {
     ) -> Result<String, RequestError> {
         let referer = format!("https://www.bilibili.com/video/{bvid}/");
         let path = format!("/x/player/online/total?bvid={bvid}&cid={cid}");
-        let (data, _) = self.bili_json_opts(
-            "api",
-            "GET",
-            &path,
-            cookie,
-            None,
-            false,
-            false,
-            Some(&referer),
-        )?;
-        Ok(data
-            .get("total")
-            .and_then(Value::as_str)
-            .unwrap_or("0")
-            .to_owned())
+        let (data, _) =
+            self.bili_json_opts("api", "GET", &path, cookie, None, false, false, Some(&referer))?;
+        Ok(data.get("total").and_then(Value::as_str).unwrap_or("0").to_owned())
     }
 
     fn video_relation(
@@ -6573,10 +6085,7 @@ impl VideoActions for LiveRemote {
         account: &VideoAccount<'_>,
     ) -> Result<Relation, RequestError> {
         let referer = format!("https://www.bilibili.com/video/{}/", target.bvid);
-        let path = format!(
-            "/x/web-interface/archive/relation?aid={}&bvid={}",
-            target.aid, target.bvid
-        );
+        let path = format!("/x/web-interface/archive/relation?aid={}&bvid={}", target.aid, target.bvid);
         let (data, _) = self.bili_json_opts(
             "api",
             "GET",
@@ -6676,17 +6185,11 @@ impl VideoActions for LiveRemote {
         )?;
         let code = root.get("code").and_then(Value::as_i64).unwrap_or(-1);
         match code {
-            0 => Ok(root
-                .get("data")
-                .and_then(|d| d.get("like"))
-                .and_then(Value::as_bool)),
+            0 => Ok(root.get("data").and_then(|d| d.get("like")).and_then(Value::as_bool)),
             -104 => Err(RequestError::Unavailable(String::from("硬币余额不足。"))),
             34005 => Err(RequestError::Unavailable(String::from("已达此视频的投币上限。"))),
             _ => {
-                let msg = root
-                    .get("message")
-                    .and_then(Value::as_str)
-                    .unwrap_or("投币失败");
+                let msg = root.get("message").and_then(Value::as_str).unwrap_or("投币失败");
                 Err(map_bili_code_error(code, msg))
             }
         }
@@ -6719,10 +6222,7 @@ impl VideoActions for LiveRemote {
             return Err(RequestError::Unavailable(String::from("硬币余额不足。")));
         }
         if code != 0 {
-            let msg = root
-                .get("message")
-                .and_then(Value::as_str)
-                .unwrap_or("一键三连失败");
+            let msg = root.get("message").and_then(Value::as_str).unwrap_or("一键三连失败");
             return Err(map_bili_code_error(code, msg));
         }
         let data = root.get("data").unwrap_or(&Value::Null);
@@ -6772,16 +6272,8 @@ impl VideoActions for LiveRemote {
         remove: &[NonZeroU64],
     ) -> Result<(), RequestError> {
         let csrf = account.csrf()?;
-        let add_ids = add
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join(",");
-        let del_ids = remove
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join(",");
+        let add_ids = add.iter().map(ToString::to_string).collect::<Vec<_>>().join(",");
+        let del_ids = remove.iter().map(ToString::to_string).collect::<Vec<_>>().join(",");
         let aid = target.aid.to_string();
         let body = encode_form_pairs([
             ("rid", aid.as_str()),
@@ -6830,10 +6322,7 @@ impl LiveDirectory for LiveRemote {
                                     .and_then(Value::as_u64)
                                     .and_then(NonZeroU64::new),
                                 streamer: r.get("uname").and_then(Value::as_str).map(str::to_owned),
-                                area: r
-                                    .get("area_name")
-                                    .and_then(Value::as_str)
-                                    .map(str::to_owned),
+                                area: r.get("area_name").and_then(Value::as_str).map(str::to_owned),
                                 cover: r
                                     .get("cover")
                                     .or_else(|| r.get("system_cover"))
@@ -6881,10 +6370,7 @@ impl LiveDirectory for LiveRemote {
             .get("has_more")
             .and_then(Value::as_u64)
             .map_or(rooms.len() >= 24, |flag| flag == 1);
-        Ok(LiveRoomPage {
-            rooms,
-            has_next: has_more,
-        })
+        Ok(LiveRoomPage { rooms, has_next: has_more })
     }
 
     fn live_following(
@@ -6913,10 +6399,7 @@ impl LiveDirectory for LiveRemote {
                         Some(LiveRoomCard {
                             room: NonZeroU64::new(r.get("roomid")?.as_u64()?)?,
                             title: r.get("title")?.as_str()?.to_owned(),
-                            streamer_id: r
-                                .get("uid")
-                                .and_then(Value::as_u64)
-                                .and_then(NonZeroU64::new),
+                            streamer_id: r.get("uid").and_then(Value::as_u64).and_then(NonZeroU64::new),
                             streamer: r.get("uname").and_then(Value::as_str).map(str::to_owned),
                             area: r
                                 .get("area_name_v2")
@@ -6937,10 +6420,7 @@ impl LiveDirectory for LiveRemote {
             })
             .unwrap_or_default();
         let total = data.get("totalPage").and_then(Value::as_u64).unwrap_or(1);
-        Ok(LiveRoomPage {
-            rooms,
-            has_next: u64::from(page.get()) < total,
-        })
+        Ok(LiveRoomPage { rooms, has_next: u64::from(page.get()) < total })
     }
 
     fn live_areas(&self, cookie: Option<&HeaderValue>) -> Result<Vec<LiveArea>, RequestError> {
@@ -7018,15 +6498,9 @@ impl LiveDirectory for LiveRemote {
                         Some(LiveRoomCard {
                             room: NonZeroU64::new(r.get("roomid")?.as_u64()?)?,
                             title: r.get("title")?.as_str()?.to_owned(),
-                            streamer_id: r
-                                .get("uid")
-                                .and_then(Value::as_u64)
-                                .and_then(NonZeroU64::new),
+                            streamer_id: r.get("uid").and_then(Value::as_u64).and_then(NonZeroU64::new),
                             streamer: r.get("uname").and_then(Value::as_str).map(str::to_owned),
-                            area: r
-                                .get("area_name")
-                                .and_then(Value::as_str)
-                                .map(str::to_owned),
+                            area: r.get("area_name").and_then(Value::as_str).map(str::to_owned),
                             cover: r
                                 .get("cover")
                                 .and_then(Value::as_str)
@@ -7084,10 +6558,7 @@ fn merge_qr_cookies(set_cookie: Option<&str>, redirect_url: Option<&str>) -> Opt
             absorb(&k, &v);
         }
     }
-    let pairs: Vec<String> = merged
-        .into_iter()
-        .map(|(k, v)| format!("{k}={v}"))
-        .collect();
+    let pairs: Vec<String> = merged.into_iter().map(|(k, v)| format!("{k}={v}")).collect();
     Cookies::from_pairs(pairs.iter().map(String::as_str))
 }
 
@@ -7129,15 +6600,7 @@ impl LiveRemote {
             .filter(|s| !s.is_empty())
             .unwrap_or("B站用户")
             .to_owned();
-        Ok(Session::new(
-            Account {
-                mid,
-                name: uname,
-                method,
-            },
-            cookies,
-            None,
-        ))
+        Ok(Session::new(Account { mid, name: uname, method }, cookies, None))
     }
 }
 
@@ -7227,11 +6690,7 @@ impl Authentication for LiveRemote {
         self.verify_cookies_with_method(cookies, LoginMethod::Cookie)
     }
 
-    fn recheck_session(
-        &self,
-        session: &Session,
-        buvid: Option<&Buvid>,
-    ) -> Result<Session, AuthError> {
+    fn recheck_session(&self, session: &Session, buvid: Option<&Buvid>) -> Result<Session, AuthError> {
         let header = session.cookie_header(buvid);
         let (nav, _) = call_bili_json_opts(
             &self.api_base,
@@ -7267,11 +6726,7 @@ impl Authentication for LiveRemote {
             .filter(|s| !s.is_empty())
             .map_or_else(|| session.account().name.clone(), str::to_owned);
         Ok(Session::new(
-            Account {
-                mid,
-                name: uname,
-                method: session.account().method,
-            },
+            Account { mid, name: uname, method: session.account().method },
             session.cookies().clone(),
             session.access_key().map(str::to_owned),
         ))
@@ -7313,16 +6768,8 @@ impl Subtitles for LiveRemote {
     ) -> Result<Vec<OnlineTrack>, RequestError> {
         let path = format!("/x/player/wbi/v2?bvid={bvid}&cid={cid}");
         let referer = format!("https://www.bilibili.com/video/{bvid}/");
-        let (data, _) = self.bili_json_opts(
-            "api",
-            "GET",
-            &path,
-            cookie,
-            None,
-            true,
-            false,
-            Some(&referer),
-        )?;
+        let (data, _) =
+            self.bili_json_opts("api", "GET", &path, cookie, None, true, false, Some(&referer))?;
         let tracks = data
             .get("subtitle")
             .and_then(|s| s.get("subtitles"))
@@ -7350,16 +6797,9 @@ impl Subtitles for LiveRemote {
     ) -> Result<Option<NonZeroU64>, RequestError> {
         let path = format!("/x/player/wbi/v2?bvid={bvid}&cid={cid}");
         let referer = format!("https://www.bilibili.com/video/{bvid}/");
-        if let Ok((data, _)) = self.bili_json_opts(
-            "api",
-            "GET",
-            &path,
-            Some(cookie),
-            None,
-            true,
-            false,
-            Some(&referer),
-        ) {
+        if let Ok((data, _)) =
+            self.bili_json_opts("api", "GET", &path, Some(cookie), None, true, false, Some(&referer))
+        {
             return Ok(data
                 .get("last_play_cid")
                 .and_then(parse_u64_field)
@@ -7467,8 +6907,7 @@ fn parse_video_heat_response(raw: &str) -> Result<Option<Heatmap>, RequestError>
                 return Ok(None);
             };
             let params: WireHeatParams =
-                serde_json::from_value(module.params.ok_or_else(invalid)?)
-                    .map_err(|_| invalid())?;
+                serde_json::from_value(module.params.ok_or_else(invalid)?).map_err(|_| invalid())?;
             params.data
         }
         WireHeatResponse::Flat(data) => data,
@@ -7486,8 +6925,7 @@ fn parse_video_heat_response(raw: &str) -> Result<Option<Heatmap>, RequestError>
 
 fn timeline_sprite_url(raw: &str) -> Option<Url> {
     let url = normalize_https_url(raw)?;
-    (url.scheme() == "https" && url.port().is_none() && app_core::bili_image_host(&url))
-        .then_some(url)
+    (url.scheme() == "https" && url.port().is_none() && app_core::bili_image_host(&url)).then_some(url)
 }
 
 fn build_storyboard(data: &Value, pvdata_bytes: Option<&[u8]>) -> Option<Storyboard> {
@@ -7555,9 +6993,7 @@ impl Timeline for LiveRemote {
         cid: NonZeroU64,
         aid: NonZeroU64,
     ) -> Result<Option<Heatmap>, RequestError> {
-        let path = format!(
-            "/bvc.bilivideo.com/pbp/data?aid={aid}&bvid={bvid}&cid={cid}&r=loader"
-        );
+        let path = format!("/bvc.bilivideo.com/pbp/data?aid={aid}&bvid={bvid}&cid={cid}&r=loader");
         let referer = format!("https://www.bilibili.com/video/{bvid}/");
         let reply = call_bili_proxy_opts(
             &self.api_base,
@@ -7585,16 +7021,8 @@ impl Timeline for LiveRemote {
     ) -> Result<Vec<Chapter>, RequestError> {
         let path = format!("/x/player/wbi/v2?bvid={bvid}&cid={cid}");
         let referer = format!("https://www.bilibili.com/video/{bvid}/");
-        let (data, _) = self.bili_json_opts(
-            "api",
-            "GET",
-            &path,
-            cookie,
-            None,
-            true,
-            false,
-            Some(&referer),
-        )?;
+        let (data, _) =
+            self.bili_json_opts("api", "GET", &path, cookie, None, true, false, Some(&referer))?;
         let mut chapters: Vec<Chapter> = data
             .get("view_points")
             .and_then(Value::as_array)
@@ -7608,11 +7036,7 @@ impl Timeline for LiveRemote {
                     && start >= 0.0
                     && end > start
                     && !title.is_empty())
-                .then(|| Chapter {
-                    start,
-                    end,
-                    title: title.to_owned(),
-                })
+                .then(|| Chapter { start, end, title: title.to_owned() })
             })
             .take(128)
             .collect();
@@ -7629,16 +7053,7 @@ impl Timeline for LiveRemote {
         let path = format!("/x/player/videoshot?bvid={bvid}&cid={cid}&index=1");
         let referer = format!("https://www.bilibili.com/video/{bvid}/");
         let (data, _) = self
-            .bili_json_opts(
-                "api",
-                "GET",
-                &path,
-                cookie,
-                None,
-                false,
-                false,
-                Some(&referer),
-            )
+            .bili_json_opts("api", "GET", &path, cookie, None, false, false, Some(&referer))
             .ok()?;
         if let Some(sb) = build_storyboard(&data, None) {
             return Some(sb);
@@ -7664,10 +7079,7 @@ impl VideoInsights for LiveRemote {
         _page: NonZeroU32,
         _account: Option<&VideoAccount<'_>>,
     ) -> Result<NotePage, RequestError> {
-        Ok(NotePage {
-            notes: Vec::new(),
-            has_more: false,
-        })
+        Ok(NotePage { notes: Vec::new(), has_more: false })
     }
 }
 
@@ -7680,8 +7092,7 @@ impl Articles for LiveRemote {
         match source {
             ArticleSource::Opus(id) => {
                 let path = format!("/x/polymer/web-dynamic/v1/opus/detail?id={id}");
-                let (data, _) =
-                    call_bili_json(&self.api_base, "api", "GET", &path, cookie, None, true)?;
+                let (data, _) = call_bili_json(&self.api_base, "api", "GET", &path, cookie, None, true)?;
                 let item = data.get("item").unwrap_or(&data);
                 let modules = item.get("modules").and_then(Value::as_array);
                 let mut title = None;
@@ -7692,25 +7103,43 @@ impl Articles for LiveRemote {
                 let mut summary = String::new();
                 if let Some(mods) = modules {
                     for m in mods {
-                        if let Some(t) = m.get("module_title").and_then(|v| v.get("text")).and_then(Value::as_str) {
+                        if let Some(t) = m
+                            .get("module_title")
+                            .and_then(|v| v.get("text"))
+                            .and_then(Value::as_str)
+                        {
                             title = Some(t.to_owned());
                         }
                         if let Some(a) = m.get("module_author")
-                            && let Some(uid) = a.get("mid").and_then(parse_u64_field).and_then(NonZeroU64::new)
+                            && let Some(uid) =
+                                a.get("mid").and_then(parse_u64_field).and_then(NonZeroU64::new)
                         {
                             author = Some(Person {
                                 id: uid,
                                 name: a.get("name").and_then(Value::as_str).unwrap_or("UP主").to_owned(),
-                                avatar: a.get("face").and_then(Value::as_str).and_then(|u| proxy_image_url(&self.media_base, u)),
+                                avatar: a
+                                    .get("face")
+                                    .and_then(Value::as_str)
+                                    .and_then(|u| proxy_image_url(&self.media_base, u)),
                             });
                             published = a.get("pub_time").and_then(Value::as_str).map(str::to_owned);
                         }
-                        if let Some(paras) = m.get("module_content").and_then(|c| c.get("paragraphs")).and_then(Value::as_array) {
+                        if let Some(paras) = m
+                            .get("module_content")
+                            .and_then(|c| c.get("paragraphs"))
+                            .and_then(Value::as_array)
+                        {
                             for p in paras {
-                                if let Some(nodes) = p.get("text").and_then(|t| t.get("nodes")).and_then(Value::as_array) {
+                                if let Some(nodes) =
+                                    p.get("text").and_then(|t| t.get("nodes")).and_then(Value::as_array)
+                                {
                                     let mut spans = Vec::new();
                                     for n in nodes {
-                                        if let Some(word) = n.get("word").and_then(|w| w.get("words")).and_then(Value::as_str) {
+                                        if let Some(word) = n
+                                            .get("word")
+                                            .and_then(|w| w.get("words"))
+                                            .and_then(Value::as_str)
+                                        {
                                             if summary.len() < 120 {
                                                 summary.push_str(word);
                                             }
@@ -7727,9 +7156,15 @@ impl Articles for LiveRemote {
                                         });
                                     }
                                 }
-                                if let Some(pics) = p.get("pic").and_then(|x| x.get("pics")).and_then(Value::as_array) {
+                                if let Some(pics) =
+                                    p.get("pic").and_then(|x| x.get("pics")).and_then(Value::as_array)
+                                {
                                     for pic in pics {
-                                        if let Some(url) = pic.get("url").and_then(Value::as_str).and_then(|u| proxy_image_url(&self.media_base, u)) {
+                                        if let Some(url) = pic
+                                            .get("url")
+                                            .and_then(Value::as_str)
+                                            .and_then(|u| proxy_image_url(&self.media_base, u))
+                                        {
                                             if cover.is_none() {
                                                 cover = Some(url.clone());
                                             }
@@ -7752,21 +7187,12 @@ impl Articles for LiveRemote {
                     published,
                     blocks,
                     dynamic: Some(DynamicId(id)),
-                    subject: Some(Subject {
-                        kind: SubjectKind::Other(17),
-                        oid: id,
-                    }),
+                    subject: Some(Subject { kind: SubjectKind::Other(17), oid: id }),
                     album_id: None,
                     comments: None,
                     comments_closed: false,
-                    likes: Some(Toggle {
-                        active: false,
-                        count: None,
-                    }),
-                    favorites: Some(Toggle {
-                        active: false,
-                        count: None,
-                    }),
+                    likes: Some(Toggle { active: false, count: None }),
+                    favorites: Some(Toggle { active: false, count: None }),
                     forwards: None,
                     cover,
                     summary,
@@ -7776,23 +7202,20 @@ impl Articles for LiveRemote {
                 let path = format!("/x/article/viewinfo?id={cvid}");
                 let (data, _) =
                     call_bili_json(&self.api_base, "api", "GET", &path, cookie, None, false)?;
-                let title = data
-                    .get("title")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned);
-                let author = data
-                    .get("mid")
-                    .and_then(parse_u64_field)
-                    .and_then(NonZeroU64::new)
-                    .map(|uid| Person {
-                        id: uid,
-                        name: data
-                            .get("author_name")
-                            .and_then(Value::as_str)
-                            .unwrap_or("UP主")
-                            .to_owned(),
-                        avatar: None,
-                    });
+                let title = data.get("title").and_then(Value::as_str).map(str::to_owned);
+                let author =
+                    data.get("mid")
+                        .and_then(parse_u64_field)
+                        .and_then(NonZeroU64::new)
+                        .map(|uid| Person {
+                            id: uid,
+                            name: data
+                                .get("author_name")
+                                .and_then(Value::as_str)
+                                .unwrap_or("UP主")
+                                .to_owned(),
+                            avatar: None,
+                        });
                 let cover = data
                     .get("banner_url")
                     .and_then(Value::as_str)
@@ -7810,27 +7233,20 @@ impl Articles for LiveRemote {
                     blocks: vec![ArticleBlock::Text {
                         kind: TextKind::Paragraph,
                         spans: vec![ArticleSpan {
-                            text: String::from("请点击外部链接查看完整 HTML 专栏正文，或浏览图文 Opus 专栏。"),
+                            text: String::from(
+                                "请点击外部链接查看完整 HTML 专栏正文，或浏览图文 Opus 专栏。",
+                            ),
                             ..ArticleSpan::default()
                         }],
                     }],
                     dynamic,
-                    subject: Some(Subject {
-                        kind: SubjectKind::Article,
-                        oid: cvid,
-                    }),
+                    subject: Some(Subject { kind: SubjectKind::Article, oid: cvid }),
                     album_id: None,
-                    comments: data
-                        .get("stats")
-                        .and_then(|s| s.get("reply"))
-                        .and_then(Value::as_u64),
+                    comments: data.get("stats").and_then(|s| s.get("reply")).and_then(Value::as_u64),
                     comments_closed: false,
                     likes: Some(Toggle {
                         active: data.get("like").and_then(Value::as_u64) == Some(1),
-                        count: data
-                            .get("stats")
-                            .and_then(|s| s.get("like"))
-                            .and_then(Value::as_u64),
+                        count: data.get("stats").and_then(|s| s.get("like")).and_then(Value::as_u64),
                     }),
                     favorites: Some(Toggle {
                         active: data.get("favorite").and_then(Value::as_bool).unwrap_or(false),
@@ -7839,10 +7255,7 @@ impl Articles for LiveRemote {
                             .and_then(|s| s.get("favorite"))
                             .and_then(Value::as_u64),
                     }),
-                    forwards: data
-                        .get("stats")
-                        .and_then(|s| s.get("share"))
-                        .and_then(Value::as_u64),
+                    forwards: data.get("stats").and_then(|s| s.get("share")).and_then(Value::as_u64),
                     cover,
                     summary: String::new(),
                 })
@@ -7866,16 +7279,8 @@ impl Articles for LiveRemote {
             "/x/article/favorites/del"
         };
         let body = format!("id={id}&csrf={csrf}");
-        call_bili_json(
-            &self.api_base,
-            "api",
-            "POST",
-            path,
-            Some(account.cookie),
-            Some(&body),
-            false,
-        )
-        .map(|_| ())
+        call_bili_json(&self.api_base, "api", "POST", path, Some(account.cookie), Some(&body), false)
+            .map(|_| ())
     }
 }
 
@@ -7926,39 +7331,18 @@ impl DynamicRead for LiveRemote {
             path.push_str("&offset=");
             path.push_str(&encoded);
         }
-        let (root, _) = self.bili_json_raw_opts(
-            "api",
-            "GET",
-            &path,
-            cookie,
-            None,
-            true,
-            false,
-            Some(&referer),
-        )?;
+        let (root, _) =
+            self.bili_json_raw_opts("api", "GET", &path, cookie, None, true, false, Some(&referer))?;
         let code = root.get("code").and_then(Value::as_i64).unwrap_or(-1);
         if code == 4101132 {
-            return Ok(parse_dynamic_feed_for_source(
-                &self.media_base,
-                &Value::Null,
-                offset,
-                source,
-            ));
+            return Ok(parse_dynamic_feed_for_source(&self.media_base, &Value::Null, offset, source));
         }
         if code != 0 {
-            let msg = root
-                .get("message")
-                .and_then(Value::as_str)
-                .unwrap_or("动态加载失败");
+            let msg = root.get("message").and_then(Value::as_str).unwrap_or("动态加载失败");
             return Err(map_bili_code_error(code, msg));
         }
         let data = root.get("data").unwrap_or(&Value::Null);
-        Ok(parse_dynamic_feed_for_source(
-            &self.media_base,
-            data,
-            offset,
-            source,
-        ))
+        Ok(parse_dynamic_feed_for_source(&self.media_base, data, offset, source))
     }
 
     fn has_dynamic_feed_updates(
@@ -7968,9 +7352,8 @@ impl DynamicRead for LiveRemote {
         cookie: Option<&HeaderValue>,
     ) -> Result<Option<bool>, RequestError> {
         let encoded: String = url::form_urlencoded::byte_serialize(baseline.as_bytes()).collect();
-        let path = format!(
-            "/x/polymer/web-dynamic/v1/feed/all/update?type=all&update_baseline={encoded}"
-        );
+        let path =
+            format!("/x/polymer/web-dynamic/v1/feed/all/update?type=all&update_baseline={encoded}");
         if let Ok((data, _)) = self.bili_json_opts(
             "api",
             "GET",
@@ -8067,10 +7450,7 @@ impl DynamicRead for LiveRemote {
             .map(|arr| {
                 arr.iter()
                     .filter_map(|u| {
-                        let uid = u
-                            .get("mid")
-                            .and_then(parse_u64_field)
-                            .and_then(NonZeroU64::new)?;
+                        let uid = u.get("mid").and_then(parse_u64_field).and_then(NonZeroU64::new)?;
                         Some(FollowedAuthor {
                             person: Person {
                                 id: uid,
@@ -8080,10 +7460,7 @@ impl DynamicRead for LiveRemote {
                                     .and_then(Value::as_str)
                                     .and_then(|s| proxy_image_url(&self.media_base, s)),
                             },
-                            has_update: u
-                                .get("has_update")
-                                .and_then(Value::as_bool)
-                                .unwrap_or(false),
+                            has_update: u.get("has_update").and_then(Value::as_bool).unwrap_or(false),
                             room: None,
                         })
                     })
@@ -8109,10 +7486,7 @@ impl DynamicRead for LiveRemote {
                 arr.iter()
                     .filter_map(|t| {
                         Some(Topic {
-                            id: t
-                                .get("id")
-                                .and_then(parse_u64_field)
-                                .and_then(NonZeroU64::new)?,
+                            id: t.get("id").and_then(parse_u64_field).and_then(NonZeroU64::new)?,
                             name: t.get("name")?.as_str()?.to_owned(),
                         })
                     })
@@ -8143,10 +7517,7 @@ impl DynamicRead for LiveRemote {
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_owned(),
-            likes: item
-                .and_then(|t| t.get("like"))
-                .and_then(Value::as_u64)
-                .unwrap_or(0),
+            likes: item.and_then(|t| t.get("like")).and_then(Value::as_u64).unwrap_or(0),
             liked: item
                 .and_then(|t| t.get("is_like"))
                 .and_then(Value::as_bool)
@@ -8176,10 +7547,7 @@ impl DynamicRead for LiveRemote {
             .map(|arr| {
                 arr.iter()
                     .filter_map(|r| {
-                        let uid = r
-                            .get("mid")
-                            .and_then(parse_u64_field)
-                            .and_then(NonZeroU64::new)?;
+                        let uid = r.get("mid").and_then(parse_u64_field).and_then(NonZeroU64::new)?;
                         Some(Reaction {
                             person: Person {
                                 id: uid,
@@ -8189,11 +7557,7 @@ impl DynamicRead for LiveRemote {
                                     .and_then(Value::as_str)
                                     .and_then(|u| proxy_image_url(&self.media_base, u)),
                             },
-                            action: r
-                                .get("action")
-                                .and_then(Value::as_str)
-                                .unwrap_or("")
-                                .to_owned(),
+                            action: r.get("action").and_then(Value::as_str).unwrap_or("").to_owned(),
                             post: None,
                             text: None,
                         })
@@ -8205,11 +7569,7 @@ impl DynamicRead for LiveRemote {
             .get("has_more")
             .and_then(Value::as_bool)
             .filter(|&m| m)
-            .and_then(|_| {
-                data.get("offset")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-            });
+            .and_then(|_| data.get("offset").and_then(Value::as_str).map(str::to_owned));
         Ok(DynamicPage { items, next })
     }
 
@@ -8227,10 +7587,8 @@ impl DynamicRead for LiveRemote {
             for g in groups {
                 if let Some(items) = g.get("items").and_then(Value::as_array) {
                     for u in items {
-                        if let Some(uid) = u
-                            .get("uid")
-                            .and_then(parse_u64_field)
-                            .and_then(NonZeroU64::new)
+                        if let Some(uid) =
+                            u.get("uid").and_then(parse_u64_field).and_then(NonZeroU64::new)
                             && let Some(name) = u.get("name").and_then(Value::as_str)
                         {
                             out.push(Person {
@@ -8264,15 +7622,8 @@ impl DynamicRead for LiveRemote {
                 arr.iter()
                     .filter_map(|o| {
                         Some(VoteChoice {
-                            id: o
-                                .get("idx")
-                                .and_then(parse_u64_field)
-                                .and_then(NonZeroU64::new)?,
-                            text: o
-                                .get("desc")
-                                .and_then(Value::as_str)
-                                .unwrap_or("")
-                                .to_owned(),
+                            id: o.get("idx").and_then(parse_u64_field).and_then(NonZeroU64::new)?,
+                            text: o.get("desc").and_then(Value::as_str).unwrap_or("").to_owned(),
                             image: o
                                 .get("img_url")
                                 .and_then(Value::as_str)
@@ -8284,16 +7635,10 @@ impl DynamicRead for LiveRemote {
             })
             .unwrap_or_default();
         Ok(DynamicVote {
-            title: info
-                .get("title")
-                .and_then(Value::as_str)
-                .unwrap_or("投票")
-                .to_owned(),
+            title: info.get("title").and_then(Value::as_str).unwrap_or("投票").to_owned(),
             options,
-            max_choices: usize::try_from(
-                info.get("choice_cnt").and_then(Value::as_u64).unwrap_or(1),
-            )
-            .unwrap_or(1),
+            max_choices: usize::try_from(info.get("choice_cnt").and_then(Value::as_u64).unwrap_or(1))
+                .unwrap_or(1),
             ends_at: info.get("end_time").and_then(Value::as_i64),
             selected: info
                 .get("my_votes")
@@ -8555,9 +7900,7 @@ impl DynamicWrite for LiveRemote {
                 )
                 .map(|_| ())
             }
-            DynamicAction::Access(_) | DynamicAction::Report { .. } => {
-                Err(unsupported("该动态操作"))
-            }
+            DynamicAction::Access(_) | DynamicAction::Report { .. } => Err(unsupported("该动态操作")),
         }
     }
 
@@ -8576,25 +7919,14 @@ impl DynamicWrite for LiveRemote {
                 "/x/topic/like",
                 format!("topic_id={id}&action={}&csrf={csrf}", if like { 1 } else { 2 }),
             ),
-            TopicAction::Favorite(true) => (
-                "/x/topic/fav/sub/add",
-                format!("topic_id={id}&csrf={csrf}"),
-            ),
-            TopicAction::Favorite(false) => (
-                "/x/topic/fav/sub/cancel",
-                format!("topic_id={id}&csrf={csrf}"),
-            ),
+            TopicAction::Favorite(true) => {
+                ("/x/topic/fav/sub/add", format!("topic_id={id}&csrf={csrf}"))
+            }
+            TopicAction::Favorite(false) => {
+                ("/x/topic/fav/sub/cancel", format!("topic_id={id}&csrf={csrf}"))
+            }
         };
-        call_bili_json(
-            &self.api_base,
-            "api",
-            "POST",
-            path,
-            Some(cookie),
-            Some(&body),
-            false,
-        )
-        .map(|_| ())
+        call_bili_json(&self.api_base, "api", "POST", path, Some(cookie), Some(&body), false).map(|_| ())
     }
 }
 
@@ -8651,8 +7983,7 @@ impl Favorites for LiveRemote {
         cookie: &HeaderValue,
     ) -> Result<Vec<Folder>, RequestError> {
         let path = format!("/x/v3/fav/folder/created/list-all?up_mid={owner}");
-        let (data, _) =
-            call_bili_json(&self.api_base, "api", "GET", &path, Some(cookie), None, false)?;
+        let (data, _) = call_bili_json(&self.api_base, "api", "GET", &path, Some(cookie), None, false)?;
         Ok(data
             .get("list")
             .and_then(Value::as_array)
@@ -8688,7 +8019,8 @@ impl Favorites for LiveRemote {
         let media_id = match scope {
             FavoriteScope::Folder(id) => id,
             FavoriteScope::All(owner) => {
-                let c = cookie.ok_or_else(|| RequestError::SignIn(String::from("请先登录 B 站账号。")))?;
+                let c =
+                    cookie.ok_or_else(|| RequestError::SignIn(String::from("请先登录 B 站账号。")))?;
                 let folders = self.favorite_folders(owner, c)?;
                 let Some(first) = folders.first() else {
                     return Ok(FavoritePage {
@@ -8716,24 +8048,11 @@ impl Favorites for LiveRemote {
         let items = data
             .get("medias")
             .and_then(Value::as_array)
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|m| self.parse_favorite_resource(m))
-                    .collect()
-            })
+            .map(|arr| arr.iter().filter_map(|m| self.parse_favorite_resource(m)).collect())
             .unwrap_or_default();
-        let has_more = data
-            .get("has_more")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
+        let has_more = data.get("has_more").and_then(Value::as_bool).unwrap_or(false);
         let total = info.as_ref().map(|i| i.media_count);
-        Ok(FavoritePage {
-            complete: !has_more,
-            total,
-            items,
-            info,
-            has_more,
-        })
+        Ok(FavoritePage { complete: !has_more, total, items, info, has_more })
     }
 
     fn favorite_subscriptions(
@@ -8743,11 +8062,8 @@ impl Favorites for LiveRemote {
         cookie: &HeaderValue,
     ) -> Result<SubscriptionPage, RequestError> {
         let pn = page.max(1);
-        let path = format!(
-            "/x/v3/fav/folder/collected/list?pn={pn}&ps=20&up_mid={owner}&platform=web"
-        );
-        let (data, _) =
-            call_bili_json(&self.api_base, "api", "GET", &path, Some(cookie), None, false)?;
+        let path = format!("/x/v3/fav/folder/collected/list?pn={pn}&ps=20&up_mid={owner}&platform=web");
+        let (data, _) = call_bili_json(&self.api_base, "api", "GET", &path, Some(cookie), None, false)?;
         let items = data
             .get("list")
             .and_then(Value::as_array)
@@ -8770,10 +8086,7 @@ impl Favorites for LiveRemote {
                     .collect()
             })
             .unwrap_or_default();
-        let has_more = data
-            .get("has_more")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
+        let has_more = data.get("has_more").and_then(Value::as_bool).unwrap_or(false);
         Ok(SubscriptionPage { items, has_more })
     }
 
@@ -8790,21 +8103,11 @@ impl Favorites for LiveRemote {
         let items = data
             .get("medias")
             .and_then(Value::as_array)
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|m| self.parse_favorite_resource(m))
-                    .collect()
-            })
+            .map(|arr| arr.iter().filter_map(|m| self.parse_favorite_resource(m)).collect())
             .unwrap_or_default();
         let total = info.as_ref().map(|i| i.media_count);
         let has_more = total.is_some_and(|t| pn.saturating_mul(20) < t);
-        Ok(FavoritePage {
-            complete: !has_more,
-            total,
-            items,
-            info,
-            has_more,
-        })
+        Ok(FavoritePage { complete: !has_more, total, items, info, has_more })
     }
 
     fn save_favorite_folder(
@@ -8840,9 +8143,8 @@ impl Favorites for LiveRemote {
             Some(&body),
             false,
         )?;
-        self.parse_folder(&data).ok_or_else(|| {
-            RequestError::InvalidResponse(String::from("保存收藏夹响应解析失败。"))
-        })
+        self.parse_folder(&data)
+            .ok_or_else(|| RequestError::InvalidResponse(String::from("保存收藏夹响应解析失败。")))
     }
 
     fn upload_favorite_cover(
@@ -8897,11 +8199,7 @@ impl Favorites for LiveRemote {
         folders: &[NonZeroU64],
     ) -> Result<(), RequestError> {
         let csrf = account.csrf()?;
-        let sort = folders
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join(",");
+        let sort = folders.iter().map(ToString::to_string).collect::<Vec<_>>().join(",");
         let body = format!("sort={sort}&csrf={csrf}");
         call_bili_json(
             &self.api_base,
@@ -8969,19 +8267,10 @@ impl Favorites for LiveRemote {
             })
             .collect::<Vec<_>>()
             .join(",");
-        let add_ids = add
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join(",");
-        let del_ids = remove
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join(",");
-        let body = format!(
-            "resources={res_str}&add_media_ids={add_ids}&del_media_ids={del_ids}&csrf={csrf}"
-        );
+        let add_ids = add.iter().map(ToString::to_string).collect::<Vec<_>>().join(",");
+        let del_ids = remove.iter().map(ToString::to_string).collect::<Vec<_>>().join(",");
+        let body =
+            format!("resources={res_str}&add_media_ids={add_ids}&del_media_ids={del_ids}&csrf={csrf}");
         call_bili_json(
             &self.api_base,
             "api",
@@ -9024,16 +8313,8 @@ impl Favorites for LiveRemote {
             "src_media_id={source}&tar_media_id={destination}&mid={}&resources={res_str}&platform=web&csrf={csrf}",
             account.mid
         );
-        call_bili_json(
-            &self.api_base,
-            "api",
-            "POST",
-            path,
-            Some(account.cookie),
-            Some(&body),
-            false,
-        )
-        .map(|_| ())
+        call_bili_json(&self.api_base, "api", "POST", path, Some(account.cookie), Some(&body), false)
+            .map(|_| ())
     }
 
     fn set_favorite_subscription(
@@ -9050,16 +8331,8 @@ impl Favorites for LiveRemote {
             (SubscriptionId::Season(sid), false) => ("/x/v3/fav/season/unfav", "season_id", sid),
         };
         let body = format!("{param}={raw_id}&csrf={csrf}");
-        call_bili_json(
-            &self.api_base,
-            "api",
-            "POST",
-            path,
-            Some(account.cookie),
-            Some(&body),
-            false,
-        )
-        .map(|_| ())
+        call_bili_json(&self.api_base, "api", "POST", path, Some(account.cookie), Some(&body), false)
+            .map(|_| ())
     }
 
     fn share_favorite_folder(
@@ -9083,8 +8356,7 @@ impl FavoriteCategories for LiveRemote {
     ) -> Result<FavoriteEntryPage, RequestError> {
         match category {
             FavoriteCategory::Pgc(kind, status) => {
-                let follows =
-                    self.pgc_follows(kind, page, owner, cookie, Some(status))?;
+                let follows = self.pgc_follows(kind, page, owner, cookie, Some(status))?;
                 let items = follows
                     .items
                     .into_iter()
@@ -9092,24 +8364,13 @@ impl FavoriteCategories for LiveRemote {
                         title: f.card.title,
                         subtitle: f.progress_text.unwrap_or_default(),
                         cover: f.card.cover,
-                        link: Url::parse(&f.card.target.address())
-                            .ok()
-                            .map(LinkTarget::Page),
-                        action: Some(FavoriteEntryTarget::Pgc {
-                            season: f.id,
-                            status: f.status,
-                        }),
+                        link: Url::parse(&f.card.target.address()).ok().map(LinkTarget::Page),
+                        action: Some(FavoriteEntryTarget::Pgc { season: f.id, status: f.status }),
                     })
                     .collect();
-                Ok(FavoriteEntryPage {
-                    items,
-                    has_more: follows.has_next,
-                })
+                Ok(FavoriteEntryPage { items, has_more: follows.has_next })
             }
-            _ => Ok(FavoriteEntryPage {
-                items: Vec::new(),
-                has_more: false,
-            }),
+            _ => Ok(FavoriteEntryPage { items: Vec::new(), has_more: false }),
         }
     }
 
@@ -9157,9 +8418,8 @@ impl Library for LiveRemote {
                     app_core::list::WatchLaterFilter::All => 0,
                     app_core::list::WatchLaterFilter::Unfinished => 2,
                 };
-                let path = format!(
-                    "/x/v2/history/toview/web?ps=20&pn={pn}&key={kw}&viewed={viewed}&asc={asc}"
-                );
+                let path =
+                    format!("/x/v2/history/toview/web?ps=20&pn={pn}&key={kw}&viewed={viewed}&asc={asc}");
                 let (data, _) =
                     call_bili_json(&self.api_base, "api", "GET", &path, Some(cookie), None, false)?;
                 let items: Vec<ListItem> = data
@@ -9168,10 +8428,8 @@ impl Library for LiveRemote {
                     .map(|arr| {
                         arr.iter()
                             .filter_map(|v| {
-                                let aid = v
-                                    .get("aid")
-                                    .and_then(parse_u64_field)
-                                    .and_then(NonZeroU64::new)?;
+                                let aid =
+                                    v.get("aid").and_then(parse_u64_field).and_then(NonZeroU64::new)?;
                                 let bvid = v
                                     .get("bvid")
                                     .and_then(Value::as_str)
@@ -9231,11 +8489,7 @@ impl Library for LiveRemote {
                 let next = (u64::from(pn).saturating_mul(20) < count && !items.is_empty())
                     .then(|| NonZeroU32::new(pn + 1).map(ListCursor::Page))
                     .flatten();
-                Ok(ListPage {
-                    items,
-                    next,
-                    categories: None,
-                })
+                Ok(ListPage { items, next, categories: None })
             }
             List::History(category) => {
                 let mut path = if !keyword.trim().is_empty() {
@@ -9253,10 +8507,7 @@ impl Library for LiveRemote {
                         p.push_str(&cat.kind);
                     }
                     if let Some(ListCursor::History(pos)) = cursor {
-                        p.push_str(&format!(
-                            "&max={}&view_at={}",
-                            pos.item_id, pos.viewed_at
-                        ));
+                        p.push_str(&format!("&max={}&view_at={}", pos.item_id, pos.viewed_at));
                     }
                     p
                 };
@@ -9355,8 +8606,9 @@ impl Library for LiveRemote {
                                         .get("view_at")
                                         .and_then(Value::as_i64)
                                         .and_then(|ts| DateTime::<Utc>::from_timestamp(ts, 0)),
-                                    is_live: (business == "live")
-                                        .then(|| row.get("live_status").and_then(Value::as_u64) == Some(1)),
+                                    is_live: (business == "live").then(|| {
+                                        row.get("live_status").and_then(Value::as_u64) == Some(1)
+                                    }),
                                     queueable: business == "archive",
                                 })
                             })
@@ -9374,10 +8626,8 @@ impl Library for LiveRemote {
                         .flatten()
                 } else {
                     data.get("cursor").and_then(|c| {
-                        let view_at = c
-                            .get("view_at")
-                            .and_then(parse_u64_field)
-                            .and_then(NonZeroU64::new)?;
+                        let view_at =
+                            c.get("view_at").and_then(parse_u64_field).and_then(NonZeroU64::new)?;
                         let max = c.get("max").and_then(parse_u64_field).unwrap_or(0);
                         let biz = match c.get("business").and_then(Value::as_str) {
                             Some("archive") => Some(HistoryBusiness::Video),
@@ -9395,11 +8645,7 @@ impl Library for LiveRemote {
                     })
                 };
                 path.clear();
-                Ok(ListPage {
-                    items,
-                    next,
-                    categories,
-                })
+                Ok(ListPage { items, next, categories })
             }
         }
     }
@@ -9472,21 +8718,9 @@ impl Library for LiveRemote {
         .map(|_| ())
     }
 
-    fn watch_later_contains(
-        &self,
-        cookie: &HeaderValue,
-        aid: NonZeroU64,
-    ) -> Result<bool, RequestError> {
-        let page = self.content_list(
-            List::WatchLater(Default::default()),
-            "",
-            None,
-            cookie,
-        )?;
-        Ok(page
-            .items
-            .iter()
-            .any(|item| item.key == Some(ListKey::WatchLater(aid))))
+    fn watch_later_contains(&self, cookie: &HeaderValue, aid: NonZeroU64) -> Result<bool, RequestError> {
+        let page = self.content_list(List::WatchLater(Default::default()), "", None, cookie)?;
+        Ok(page.items.iter().any(|item| item.key == Some(ListKey::WatchLater(aid))))
     }
 
     fn delete_watch_later(
@@ -9495,11 +8729,7 @@ impl Library for LiveRemote {
         csrf: &str,
         aids: &[NonZeroU64],
     ) -> Result<(), RequestError> {
-        let joined = aids
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join(",");
+        let joined = aids.iter().map(ToString::to_string).collect::<Vec<_>>().join(",");
         let body = format!("resources={joined}&csrf={csrf}");
         call_bili_json(
             &self.api_base,
@@ -9546,37 +8776,19 @@ impl Library for LiveRemote {
         transfer: WatchLaterTransfer,
         uid: NonZeroU64,
     ) -> Result<(), RequestError> {
-        let res = aids
-            .iter()
-            .map(|a| format!("{a}:2"))
-            .collect::<Vec<_>>()
-            .join(",");
+        let res = aids.iter().map(|a| format!("{a}:2")).collect::<Vec<_>>().join(",");
         let path = match transfer {
             WatchLaterTransfer::Copy => "/x/v2/history/toview/copy",
             WatchLaterTransfer::Move => "/x/v2/history/toview/move",
         };
-        let body = format!(
-            "tar_media_id={destination}&mid={uid}&resources={res}&platform=web&csrf={csrf}"
-        );
-        call_bili_json(
-            &self.api_base,
-            "api",
-            "POST",
-            path,
-            Some(cookie),
-            Some(&body),
-            false,
-        )
-        .map(|_| ())
+        let body =
+            format!("tar_media_id={destination}&mid={uid}&resources={res}&platform=web&csrf={csrf}");
+        call_bili_json(&self.api_base, "api", "POST", path, Some(cookie), Some(&body), false).map(|_| ())
     }
 }
 
 impl SeasonCatalog for LiveRemote {
-    fn season(
-        &self,
-        link: SeasonLink,
-        cookie: Option<&HeaderValue>,
-    ) -> Result<Season, RequestError> {
+    fn season(&self, link: SeasonLink, cookie: Option<&HeaderValue>) -> Result<Season, RequestError> {
         let path = match link {
             SeasonLink::Season(id) => format!("/pgc/view/web/season?season_id={id}"),
             SeasonLink::Episode(id) => format!("/pgc/view/web/season?ep_id={id}"),
@@ -9653,10 +8865,7 @@ impl SeasonCatalog for LiveRemote {
         if let Some(eps) = data.get("episodes").and_then(Value::as_array) {
             let episodes: Vec<SeasonEpisode> = eps.iter().filter_map(parse_ep).collect();
             if !episodes.is_empty() {
-                sections.push(EpisodeSection {
-                    title: String::from("正片"),
-                    episodes,
-                });
+                sections.push(EpisodeSection { title: String::from("正片"), episodes });
             }
         }
         if let Some(secs) = data.get("section").and_then(Value::as_array) {
@@ -9668,11 +8877,7 @@ impl SeasonCatalog for LiveRemote {
                     .unwrap_or_default();
                 if !episodes.is_empty() {
                     sections.push(EpisodeSection {
-                        title: sec
-                            .get("title")
-                            .and_then(Value::as_str)
-                            .unwrap_or("花絮")
-                            .to_owned(),
+                        title: sec.get("title").and_then(Value::as_str).unwrap_or("花絮").to_owned(),
                         episodes,
                     });
                 }
@@ -9680,10 +8885,7 @@ impl SeasonCatalog for LiveRemote {
         }
         let selected = match link {
             SeasonLink::Episode(target_ep) => sections.iter().enumerate().find_map(|(si, sec)| {
-                sec.episodes
-                    .iter()
-                    .position(|e| e.id == target_ep)
-                    .map(|ei| (si, ei))
+                sec.episodes.iter().position(|e| e.id == target_ep).map(|ei| (si, ei))
             }),
             _ => (!sections.is_empty()).then_some((0, 0)),
         };
@@ -9720,25 +8922,14 @@ impl SeasonCatalog for LiveRemote {
             id,
             kind,
             category: u8::try_from(raw_type).ok().and_then(NonZeroU8::new),
-            media_id: data
-                .get("media_id")
-                .and_then(parse_u64_field)
-                .and_then(NonZeroU64::new),
-            title: data
-                .get("title")
-                .and_then(Value::as_str)
-                .unwrap_or("番剧")
-                .to_owned(),
+            media_id: data.get("media_id").and_then(parse_u64_field).and_then(NonZeroU64::new),
+            title: data.get("title").and_then(Value::as_str).unwrap_or("番剧").to_owned(),
             subtitle: data
                 .get("subtitle")
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned),
-            description: data
-                .get("evaluate")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_owned(),
+            description: data.get("evaluate").and_then(Value::as_str).unwrap_or("").to_owned(),
             cover: data
                 .get("cover")
                 .and_then(Value::as_str)
@@ -9755,22 +8946,12 @@ impl SeasonCatalog for LiveRemote {
             styles: data
                 .get("styles")
                 .and_then(Value::as_array)
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|s| s.as_str().map(str::to_owned))
-                        .collect()
-                })
+                .map(|arr| arr.iter().filter_map(|s| s.as_str().map(str::to_owned)).collect())
                 .unwrap_or_default(),
             rating,
             stats: SeasonStats {
-                views: data
-                    .get("stat")
-                    .and_then(|s| s.get("views"))
-                    .and_then(Value::as_u64),
-                danmakus: data
-                    .get("stat")
-                    .and_then(|s| s.get("danmakus"))
-                    .and_then(Value::as_u64),
+                views: data.get("stat").and_then(|s| s.get("views")).and_then(Value::as_u64),
+                danmakus: data.get("stat").and_then(|s| s.get("danmakus")).and_then(Value::as_u64),
                 follow_text: data
                     .get("stat")
                     .and_then(|s| s.get("follow_text"))
@@ -9854,15 +9035,8 @@ impl Seasons for LiveRemote {
         account: &VideoAccount<'_>,
     ) -> Result<FollowStatus, RequestError> {
         let path = format!("/pgc/view/web/season/user/status?season_id={season}");
-        let (data, _) = call_bili_json(
-            &self.api_base,
-            "api",
-            "GET",
-            &path,
-            Some(account.cookie),
-            None,
-            false,
-        )?;
+        let (data, _) =
+            call_bili_json(&self.api_base, "api", "GET", &path, Some(account.cookie), None, false)?;
         if data.get("follow").and_then(Value::as_u64) != Some(1) {
             return Ok(FollowStatus::Unfollowed);
         }
@@ -9882,14 +9056,12 @@ impl Seasons for LiveRemote {
     ) -> Result<(), RequestError> {
         let csrf = account.csrf()?;
         let (path, body) = match (previous, next) {
-            (_, FollowStatus::Unfollowed) => (
-                "/pgc/web/follow/del",
-                format!("season_id={season}&csrf={csrf}"),
-            ),
-            (FollowStatus::Unfollowed, _) => (
-                "/pgc/web/follow/add",
-                format!("season_id={season}&csrf={csrf}"),
-            ),
+            (_, FollowStatus::Unfollowed) => {
+                ("/pgc/web/follow/del", format!("season_id={season}&csrf={csrf}"))
+            }
+            (FollowStatus::Unfollowed, _) => {
+                ("/pgc/web/follow/add", format!("season_id={season}&csrf={csrf}"))
+            }
             (_, status) => {
                 let code = match status {
                     FollowStatus::Plan => 1,
@@ -9903,16 +9075,8 @@ impl Seasons for LiveRemote {
                 )
             }
         };
-        call_bili_json(
-            &self.api_base,
-            "api",
-            "POST",
-            path,
-            Some(account.cookie),
-            Some(&body),
-            false,
-        )
-        .map(|_| ())
+        call_bili_json(&self.api_base, "api", "POST", path, Some(account.cookie), Some(&body), false)
+            .map(|_| ())
     }
 
     fn season_episode_relation(
@@ -9921,15 +9085,8 @@ impl Seasons for LiveRemote {
         account: &VideoAccount<'_>,
     ) -> Result<Relation, RequestError> {
         let path = format!("/pgc/season/episode/community?ep_id={episode}");
-        let (data, _) = call_bili_json(
-            &self.api_base,
-            "api",
-            "GET",
-            &path,
-            Some(account.cookie),
-            None,
-            false,
-        )?;
+        let (data, _) =
+            call_bili_json(&self.api_base, "api", "GET", &path, Some(account.cookie), None, false)?;
         Ok(Relation {
             vote: if data.get("like").and_then(Value::as_u64) == Some(1) {
                 VideoVote::Like
@@ -9994,10 +9151,7 @@ impl SeasonDirectory for LiveRemote {
             false,
             Some("https://www.bilibili.com/"),
         )?;
-        let scanned = data
-            .get("list")
-            .and_then(Value::as_array)
-            .map_or(0, Vec::len);
+        let scanned = data.get("list").and_then(Value::as_array).map_or(0, Vec::len);
         let parsed = parse_recent_watch_page(&data, after);
         Ok(PgcWatchPage {
             scanned,
@@ -10159,8 +9313,7 @@ impl SeasonDirectory for LiveRemote {
         let path = format!(
             "/x/space/bangumi/follow/list?type={type_code}&follow_status={status_code}&pn={pn}&ps=15&vmid={uid}"
         );
-        let (data, _) =
-            call_bili_json(&self.api_base, "api", "GET", &path, Some(cookie), None, false)?;
+        let (data, _) = call_bili_json(&self.api_base, "api", "GET", &path, Some(cookie), None, false)?;
         let items: Vec<FollowedSeason> = data
             .get("list")
             .and_then(Value::as_array)
@@ -10202,11 +9355,7 @@ impl SeasonDirectory for LiveRemote {
             .unwrap_or_default();
         let total = data.get("total").and_then(Value::as_u64);
         let has_next = total.is_some_and(|t| pn.saturating_mul(15) < t);
-        Ok(FollowPage {
-            items,
-            has_next,
-            total,
-        })
+        Ok(FollowPage { items, has_next, total })
     }
 }
 
@@ -10259,20 +9408,13 @@ impl Reviews for LiveRemote {
                                 .and_then(|a| a.get("avatar"))
                                 .and_then(Value::as_str)
                                 .and_then(|u| proxy_image_url(&self.media_base, u)),
-                            likes: r
-                                .get("stat")
-                                .and_then(|s| s.get("likes"))
-                                .and_then(Value::as_u64),
+                            likes: r.get("stat").and_then(|s| s.get("likes")).and_then(Value::as_u64),
                             title: r
                                 .get("title")
                                 .and_then(Value::as_str)
                                 .filter(|s| !s.is_empty())
                                 .map(str::to_owned),
-                            content: r
-                                .get("content")
-                                .and_then(Value::as_str)
-                                .unwrap_or("")
-                                .to_owned(),
+                            content: r.get("content").and_then(Value::as_str).unwrap_or("").to_owned(),
                             date: r
                                 .get("ctime")
                                 .and_then(Value::as_i64)
@@ -10324,7 +9466,8 @@ impl LiveEvents for LiveRemote {
         user: Option<NonZeroU64>,
         cookie: Option<HeaderValue>,
     ) -> async_channel::Receiver<Events> {
-        let eff = self.effective_cookie("live", "/xlive/web-room/v1/index/getDanmuInfo", cookie.as_ref());
+        let eff =
+            self.effective_cookie("live", "/xlive/web-room/v1/index/getDanmuInfo", cookie.as_ref());
         start_live_events(self.api_base.clone(), room, user, eff)
     }
 }
@@ -10343,18 +9486,11 @@ fn parse_wire_progress(raw: Option<i64>) -> Option<Progress> {
 
 fn parse_episode_number_prefix(text: &str) -> Option<NonZeroU32> {
     let stripped = text.trim().strip_prefix('第')?;
-    let digits: String = stripped
-        .chars()
-        .take_while(char::is_ascii_digit)
-        .collect();
+    let digits: String = stripped.chars().take_while(char::is_ascii_digit).collect();
     digits.parse::<u32>().ok().and_then(NonZeroU32::new)
 }
 
-fn build_history_cursor_path(
-    category: &str,
-    after: Option<HistoryPosition>,
-    page_size: u64,
-) -> String {
+fn build_history_cursor_path(category: &str, after: Option<HistoryPosition>, page_size: u64) -> String {
     let max = after.map_or(0, |p| p.item_id);
     let view_at = after.map_or(0, |p| p.viewed_at.get());
     let business = match after.and_then(|p| p.business) {
@@ -10378,10 +9514,7 @@ fn parse_recent_watch_page(data: &Value, after: Option<HistoryPosition>) -> Rece
             let Some(hist) = row.get("history") else {
                 continue;
             };
-            let biz = hist
-                .get("business")
-                .and_then(Value::as_str)
-                .unwrap_or("archive");
+            let biz = hist.get("business").and_then(Value::as_str).unwrap_or("archive");
             let viewed = row
                 .get("view_at")
                 .and_then(parse_u64_field)
@@ -10404,10 +9537,7 @@ fn parse_recent_watch_page(data: &Value, after: Option<HistoryPosition>) -> Rece
                             _ => None,
                         }
                     });
-                let episode = hist
-                    .get("epid")
-                    .and_then(parse_u64_field)
-                    .and_then(NonZeroU64::new);
+                let episode = hist.get("epid").and_then(parse_u64_field).and_then(NonZeroU64::new);
                 if let (Some(season), Some(episode)) = (season, episode) {
                     entries.seasons.push(PgcWatch {
                         season,
@@ -10418,25 +9548,21 @@ fn parse_recent_watch_page(data: &Value, after: Option<HistoryPosition>) -> Rece
                             .and_then(parse_episode_number_prefix),
                         viewed_at: watched_at,
                         progress: parse_wire_progress(row.get("progress").and_then(Value::as_i64)),
-                        duration: row
-                            .get("duration")
-                            .and_then(parse_u64_field)
-                            .map(Duration::from_secs),
+                        duration: row.get("duration").and_then(parse_u64_field).map(Duration::from_secs),
                     });
                 }
             } else if biz == "archive" || biz.is_empty() {
-                let bvid = hist
-                    .get("bvid")
-                    .and_then(Value::as_str)
-                    .and_then(Bvid::parse)
-                    .or_else(|| {
-                        hist.get("oid")
-                            .and_then(parse_u64_field)
-                            .and_then(NonZeroU64::new)
-                            .and_then(Bvid::from_aid)
-                    });
-                let progress = match parse_wire_progress(row.get("progress").and_then(Value::as_i64))
-                {
+                let bvid =
+                    hist.get("bvid")
+                        .and_then(Value::as_str)
+                        .and_then(Bvid::parse)
+                        .or_else(|| {
+                            hist.get("oid")
+                                .and_then(parse_u64_field)
+                                .and_then(NonZeroU64::new)
+                                .and_then(Bvid::from_aid)
+                        });
+                let progress = match parse_wire_progress(row.get("progress").and_then(Value::as_i64)) {
                     Some(Progress::Completed) => Some(WatchProgress::Completed),
                     Some(Progress::Elapsed(t)) if !t.is_zero() => Some(WatchProgress::At(t)),
                     _ => None,
@@ -10449,10 +9575,7 @@ fn parse_recent_watch_page(data: &Value, after: Option<HistoryPosition>) -> Rece
                             .and_then(parse_u64_field)
                             .and_then(|p| u32::try_from(p).ok())
                             .and_then(NonZeroU32::new),
-                        cid: hist
-                            .get("cid")
-                            .and_then(parse_u64_field)
-                            .and_then(NonZeroU64::new),
+                        cid: hist.get("cid").and_then(parse_u64_field).and_then(NonZeroU64::new),
                         watched_at,
                         progress,
                     });
@@ -10465,17 +9588,17 @@ fn parse_recent_watch_page(data: &Value, after: Option<HistoryPosition>) -> Rece
         .get("has_more")
         .and_then(Value::as_bool)
         .unwrap_or_else(|| list.is_some_and(|rows| !rows.is_empty()));
-    let next = if has_more && let Some(rows) = list && let Some(last) = rows.last() {
+    let next = if has_more
+        && let Some(rows) = list
+        && let Some(last) = rows.last()
+    {
         let cursor = data.get("cursor");
         let last_hist = last.get("history");
-        let item_id = cursor
-            .and_then(|c| c.get("max"))
-            .and_then(parse_u64_field)
-            .or_else(|| {
-                last.get("kid")
-                    .or_else(|| last_hist.and_then(|h| h.get("oid")))
-                    .and_then(parse_u64_field)
-            });
+        let item_id = cursor.and_then(|c| c.get("max")).and_then(parse_u64_field).or_else(|| {
+            last.get("kid")
+                .or_else(|| last_hist.and_then(|h| h.get("oid")))
+                .and_then(parse_u64_field)
+        });
         let viewed_at = cursor
             .and_then(|c| c.get("view_at"))
             .and_then(parse_u64_field)
@@ -10495,11 +9618,7 @@ fn parse_recent_watch_page(data: &Value, after: Option<HistoryPosition>) -> Rece
         };
         match (item_id, viewed_at) {
             (Some(item_id), Some(viewed_at)) => {
-                let pos = HistoryPosition {
-                    item_id,
-                    viewed_at,
-                    business,
-                };
+                let pos = HistoryPosition { item_id, viewed_at, business };
                 (Some(pos) != after).then_some(pos)
             }
             _ => None,
@@ -10598,14 +9717,13 @@ fn season_heartbeat_fields(
     report: &WatchReport,
     beat: SeasonHeartbeat,
 ) -> Result<Vec<(&'static str, String)>, RequestError> {
-    let category = beat.target.category.ok_or_else(|| {
-        RequestError::Unavailable(String::from("缺少作品类型，无法同步分集进度。"))
-    })?;
+    let category = beat
+        .target
+        .category
+        .ok_or_else(|| RequestError::Unavailable(String::from("缺少作品类型，无法同步分集进度。")))?;
     let duration = beat.target.duration.as_secs();
     if duration == 0 {
-        return Err(RequestError::Unavailable(String::from(
-            "缺少分集时长，无法同步观看进度。",
-        )));
+        return Err(RequestError::Unavailable(String::from("缺少分集时长，无法同步观看进度。")));
     }
     let position = match report.point.progress {
         WatchProgress::At(time) => time.as_secs().min(duration),
@@ -10687,16 +9805,8 @@ impl WatchRemote for LiveRemote {
     ) -> Result<Option<WatchPoint>, RequestError> {
         let path = format!("/x/player/wbi/v2?bvid={bvid}&cid={cid}");
         let referer = format!("https://www.bilibili.com/video/{bvid}/");
-        let (data, _) = self.bili_json_opts(
-            "api",
-            "GET",
-            &path,
-            Some(cookie),
-            None,
-            true,
-            false,
-            Some(&referer),
-        )?;
+        let (data, _) =
+            self.bili_json_opts("api", "GET", &path, Some(cookie), None, true, false, Some(&referer))?;
         let resp_cid = data
             .get("cid")
             .and_then(parse_u64_field)
@@ -10704,12 +9814,9 @@ impl WatchRemote for LiveRemote {
             .ok_or_else(|| {
                 RequestError::InvalidResponse(String::from("哔哩哔哩返回的播放进度不完整。"))
             })?;
-        let login_mid = data
-            .get("login_mid")
-            .and_then(parse_u64_field)
-            .ok_or_else(|| {
-                RequestError::InvalidResponse(String::from("哔哩哔哩返回的播放进度不完整。"))
-            })?;
+        let login_mid = data.get("login_mid").and_then(parse_u64_field).ok_or_else(|| {
+            RequestError::InvalidResponse(String::from("哔哩哔哩返回的播放进度不完整。"))
+        })?;
         WireWatchPoint {
             cid: resp_cid,
             login_mid,
@@ -10726,16 +9833,8 @@ impl WatchRemote for LiveRemote {
     ) -> Result<Option<Progress>, RequestError> {
         let path = format!("/pgc/view/web/season?season_id={}", target.season);
         let referer = SeasonLink::Episode(target.episode).address();
-        let (data, _) = self.bili_json_opts(
-            "api",
-            "GET",
-            &path,
-            Some(cookie),
-            None,
-            false,
-            false,
-            Some(&referer),
-        )?;
+        let (data, _) =
+            self.bili_json_opts("api", "GET", &path, Some(cookie), None, false, false, Some(&referer))?;
         parse_season_progress_data(&data, target)
     }
 
@@ -10746,17 +9845,14 @@ impl WatchRemote for LiveRemote {
         csrf: &str,
     ) -> Result<(), RequestError> {
         if csrf.is_empty() {
-            return Err(RequestError::SignIn(String::from(
-                "当前登录缺少 CSRF 凭据，请重新登录。",
-            )));
+            return Err(RequestError::SignIn(String::from("当前登录缺少 CSRF 凭据，请重新登录。")));
         }
         match report.season {
             Some(beat) => {
                 let mut fields = season_heartbeat_fields(report, beat)?;
                 let query_pairs = season_heartbeat_query(&fields);
                 fields.push(("csrf", csrf.to_owned()));
-                let query =
-                    encode_form_pairs(query_pairs.iter().map(|(k, v)| (*k, v.as_str())));
+                let query = encode_form_pairs(query_pairs.iter().map(|(k, v)| (*k, v.as_str())));
                 let body = encode_form_pairs(fields.iter().map(|(k, v)| (*k, v.as_str())));
                 let path = format!("/x/click-interface/web/heartbeat?{query}");
                 self.bili_json_opts(
@@ -10840,8 +9936,7 @@ impl LinkResolver for LiveRemote {
             path.push('?');
             path.push_str(q);
         }
-        let (data, _) =
-            call_bili_json(&self.api_base, "shortlink", "GET", &path, None, None, false)?;
+        let (data, _) = call_bili_json(&self.api_base, "shortlink", "GET", &path, None, None, false)?;
         let resolved = data
             .get("url")
             .and_then(Value::as_str)
@@ -10976,11 +10071,7 @@ impl Updates for LiveRemote {
 }
 
 impl Sessions for LiveRemote {
-    fn messages(
-        &self,
-        session: Session,
-        buvid: Option<Buvid>,
-    ) -> app_core::messages::MessagesClient {
+    fn messages(&self, session: Session, buvid: Option<Buvid>) -> app_core::messages::MessagesClient {
         Arc::new(LiveMessagesSession {
             api_base: self.api_base.clone(),
             media_base: self.media_base.clone(),
@@ -10989,11 +10080,7 @@ impl Sessions for LiveRemote {
         })
     }
 
-    fn space(
-        &self,
-        session: Option<Session>,
-        buvid: Option<Buvid>,
-    ) -> app_core::space::SpaceClient {
+    fn space(&self, session: Option<Session>, buvid: Option<Buvid>) -> app_core::space::SpaceClient {
         Arc::new(LiveSpaceSession {
             api_base: self.api_base.clone(),
             media_base: self.media_base.clone(),
@@ -11002,11 +10089,7 @@ impl Sessions for LiveRemote {
         })
     }
 
-    fn own_space(
-        &self,
-        session: Session,
-        buvid: Option<Buvid>,
-    ) -> app_core::space::account::OwnSpace {
+    fn own_space(&self, session: Session, buvid: Option<Buvid>) -> app_core::space::account::OwnSpace {
         Arc::new(LiveOwnSpaceSession {
             api_base: self.api_base.clone(),
             media_base: self.media_base.clone(),
@@ -11158,10 +10241,7 @@ mod tests {
         };
         assert_eq!(
             done.into_point(uid, cid).unwrap(),
-            Some(WatchPoint {
-                cid,
-                progress: WatchProgress::Completed,
-            })
+            Some(WatchPoint { cid, progress: WatchProgress::Completed })
         );
 
         let wrong_user = WireWatchPoint {
@@ -11181,10 +10261,7 @@ mod tests {
             last_play_cid: Some(cid.get()),
             last_play_time: Some(1_000),
         };
-        assert!(matches!(
-            signed_out.into_point(uid, cid),
-            Err(RequestError::SignIn(_))
-        ));
+        assert!(matches!(signed_out.into_point(uid, cid), Err(RequestError::SignIn(_))));
 
         let target = SeasonWatch {
             season: nz64(12),
@@ -11252,15 +10329,12 @@ mod tests {
                 progress: WatchProgress::At(Duration::from_millis(756_999)),
             },
         };
-        let fields: BTreeMap<_, _> = season_heartbeat_fields(&report, beat)
-            .unwrap()
-            .into_iter()
-            .collect();
-        let query: BTreeMap<_, _> = season_heartbeat_query(
-            &season_heartbeat_fields(&report, beat).unwrap(),
-        )
-        .into_iter()
-        .collect();
+        let fields: BTreeMap<_, _> =
+            season_heartbeat_fields(&report, beat).unwrap().into_iter().collect();
+        let query: BTreeMap<_, _> =
+            season_heartbeat_query(&season_heartbeat_fields(&report, beat).unwrap())
+                .into_iter()
+                .collect();
         assert_eq!(fields["sub_type"], "5");
         assert_eq!(fields["played_time"], "756");
         assert_eq!(fields["max_play_progress_time"], "924");
@@ -11486,7 +10560,8 @@ mod tests {
         assert_eq!(cookies.get("bili_jct"), Some("csrf999"));
         assert_eq!(cookies.get("DedeUserID"), Some("42"));
 
-        let first = proxy_image_url("/bili-media", "//i0.hdslb.com/bfs/archive/a.jpg@100w.webp").unwrap();
+        let first =
+            proxy_image_url("/bili-media", "//i0.hdslb.com/bfs/archive/a.jpg@100w.webp").unwrap();
         assert_eq!(first, "/bili-media/i0.hdslb.com/bfs/archive/a.jpg");
         assert_eq!(proxy_image_url("/bili-media", &first).unwrap(), first);
 
@@ -11591,8 +10666,13 @@ mod tests {
         assert_eq!(page.items.len(), 4);
         assert_eq!(page.next.as_deref(), Some("cursor_2"));
 
-        let FeedItem::Post(av) = &page.items[0] else { panic!("expected av post"); };
-        let media = av.media.as_ref().expect("archive media must not be shadowed by null opus");
+        let FeedItem::Post(av) = &page.items[0] else {
+            panic!("expected av post");
+        };
+        let media = av
+            .media
+            .as_ref()
+            .expect("archive media must not be shadowed by null opus");
         assert_eq!(media.label, "实测投稿视频卡片");
         assert_eq!(media.cover.as_deref(), Some("/bili-media/i0.hdslb.com/bfs/archive/cover.jpg"));
         assert_eq!(
@@ -11600,17 +10680,23 @@ mod tests {
             Some("https://www.bilibili.com/video/BV1xx411c7mD/")
         );
 
-        let FeedItem::Post(opus) = &page.items[1] else { panic!("expected opus post"); };
+        let FeedItem::Post(opus) = &page.items[1] else {
+            panic!("expected opus post");
+        };
         assert_eq!(opus.title, "版本前瞻");
         assert_eq!(opus.body.len(), 1);
         assert_eq!(opus.pictures.len(), 1);
         assert_eq!(opus.pictures[0].url, "/bili-media/i0.hdslb.com/bfs/new_dyn/a.jpg");
 
-        let FeedItem::Post(draw) = &page.items[2] else { panic!("expected draw post"); };
+        let FeedItem::Post(draw) = &page.items[2] else {
+            panic!("expected draw post");
+        };
         assert_eq!(draw.pictures.len(), 1);
         assert_eq!(draw.pictures[0].url, "/bili-media/i0.hdslb.com/bfs/new_dyn/b.jpg");
 
-        let FeedItem::Post(live) = &page.items[3] else { panic!("expected live post"); };
+        let FeedItem::Post(live) = &page.items[3] else {
+            panic!("expected live post");
+        };
         let live_media = live.media.as_ref().expect("live_rcmd media parsed");
         assert_eq!(live_media.label, "正在直播");
         assert_eq!(
@@ -11618,18 +10704,15 @@ mod tests {
             Some("https://live.bilibili.com/21144080")
         );
 
-        let text_only = parse_dynamic_feed_for_source(
-            "/bili-media",
-            &data,
-            None,
-            DynamicSource::TextAndImage,
-        );
+        let text_only =
+            parse_dynamic_feed_for_source("/bili-media", &data, None, DynamicSource::TextAndImage);
         assert_eq!(text_only.items.len(), 3);
     }
 
     #[test]
     fn parses_mode7_advanced_danmaku_from_pb_and_json_rows() {
-        let payload = r#"[0.25,0.5,"1-0.2",4.5,"第一行\n第二行",30,60,0.85,0.9,1500,200,1,"SimHei",true]"#;
+        let payload =
+            r#"[0.25,0.5,"1-0.2",4.5,"第一行\n第二行",30,60,0.85,0.9,1500,200,1,"SimHei",true]"#;
         let mut elem = Vec::new();
         push_pb_varint(&mut elem, 1, 777);
         push_pb_varint(&mut elem, 2, 400_000);
@@ -11663,7 +10746,8 @@ mod tests {
             }
         );
 
-        let path_payload = r#"[0,0,"0.8",3,"路径",0,0,0,0,1000,0,0,"宋体",false,"M10,20L110,20L110,120"]"#;
+        let path_payload =
+            r#"[0,0,"0.8",3,"路径",0,0,0,0,1000,0,0,"宋体",false,"M10,20L110,20L110,120"]"#;
         let rows_json = json!([{
             "time": 12.0,
             "mode": 7,

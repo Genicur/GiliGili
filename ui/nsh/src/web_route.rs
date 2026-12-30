@@ -546,7 +546,10 @@ mod tests {
     fn parses_aliases_trailing_slashes_and_extra_query_params() {
         assert_eq!(parse("/dynamic/789"), parse("/opus/789"));
         assert_eq!(parse("/opus/789/"), parse("/opus/789"));
-        assert_eq!(parse("/?mode=demo&theme=dark"), Some(WebRoute::Home(Home::Recommended)));
+        assert_eq!(
+            parse("/?mode=demo&theme=dark"),
+            Some(WebRoute::Home(Home::Recommended))
+        );
         assert!(is_root_path("/"));
         assert!(is_root_path("/?mode=live"));
         assert!(!is_root_path("/popular"));
@@ -617,7 +620,13 @@ mod tests {
             "/search?q=B%E7%AB%99"
         );
         assert_eq!(
-            encode_state(&Browse::Social(SocialStream::Authors.into()), None, false, None).path,
+            encode_state(
+                &Browse::Social(SocialStream::Authors.into()),
+                None,
+                false,
+                None
+            )
+            .path,
             "/following"
         );
         assert_eq!(

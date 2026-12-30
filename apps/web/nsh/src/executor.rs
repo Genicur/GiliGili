@@ -109,7 +109,11 @@ mod pool {
             }
         }
 
-        pub(super) fn pop_eligible(&mut self, write_busy: bool, watch_busy: bool) -> Option<(Queue, Job)> {
+        pub(super) fn pop_eligible(
+            &mut self,
+            write_busy: bool,
+            watch_busy: bool,
+        ) -> Option<(Queue, Job)> {
             if let Some(job) = self.playback.pop_front() {
                 return Some((Queue::Playback, job));
             }
@@ -310,10 +314,7 @@ mod wasm_rt {
             if state.guest_ready.load(Ordering::Acquire) {
                 None
             } else {
-                state
-                    .app
-                    .clone()
-                    .map(|app| (app, state.guest_ready.clone()))
+                state.app.clone().map(|app| (app, state.guest_ready.clone()))
             }
         });
         if let Some((app, guest_ready)) = probe
@@ -416,10 +417,7 @@ mod wasm_rt {
         };
         STATE.with(|cell| {
             let mut state = cell.borrow_mut();
-            state
-                .slots
-                .get_mut(idx)
-                .map_or(0, FiberSlot::stack_top)
+            state.slots.get_mut(idx).map_or(0, FiberSlot::stack_top)
         })
     }
 
@@ -430,10 +428,7 @@ mod wasm_rt {
         };
         STATE.with(|cell| {
             let mut state = cell.borrow_mut();
-            state
-                .slots
-                .get_mut(idx)
-                .map_or(0, FiberSlot::init_asyncify_header)
+            state.slots.get_mut(idx).map_or(0, FiberSlot::init_asyncify_header)
         })
     }
 

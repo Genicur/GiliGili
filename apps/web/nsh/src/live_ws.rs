@@ -103,10 +103,8 @@ fn picture_url(raw: &str) -> Option<Url> {
         format!("https://{trimmed}")
     };
     let parsed = Url::parse(&candidate).ok()?;
-    (parsed.scheme() == "https"
-        && parsed.port().is_none()
-        && app_core::bili_image_host(&parsed))
-    .then_some(parsed)
+    (parsed.scheme() == "https" && parsed.port().is_none() && app_core::bili_image_host(&parsed))
+        .then_some(parsed)
 }
 
 fn emote_url(value: &Value) -> Option<Url> {
@@ -153,14 +151,8 @@ pub(crate) fn parse_danmu_hosts(data: &Value) -> Vec<DanmuHost> {
             .and_then(|p| u16::try_from(p).ok())
             .filter(|&p| p == 443 || p >= 1024)
             .unwrap_or(443);
-        if !out
-            .iter()
-            .any(|h: &DanmuHost| h.host == lower && h.wss_port == port)
-        {
-            out.push(DanmuHost {
-                host: lower,
-                wss_port: port,
-            });
+        if !out.iter().any(|h: &DanmuHost| h.host == lower && h.wss_port == port) {
+            out.push(DanmuHost { host: lower, wss_port: port });
             if out.len() >= 16 {
                 break;
             }
@@ -237,17 +229,9 @@ pub(crate) fn parse_super_chat(data: &Value) -> Option<SuperChat> {
         .and_then(|p| u32::try_from(p).ok())
         .unwrap_or(0);
     let message = data.get("message")?.as_str()?.to_owned();
-    let author = nonempty(&data["user_info"]["uname"])
-        .unwrap_or("用户")
-        .to_owned();
+    let author = nonempty(&data["user_info"]["uname"]).unwrap_or("用户").to_owned();
     let expires_at = UNIX_EPOCH.checked_add(Duration::from_secs(end_time))?;
-    Some(SuperChat {
-        id,
-        author,
-        message,
-        price,
-        expires_at,
-    })
+    Some(SuperChat { id, author, message, price, expires_at })
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
@@ -260,9 +244,7 @@ fn parse_danmu_msg(info: &[Value]) -> Option<LiveDanmaku> {
     let uid = positive_u64(&user["uid"]);
     let legacy_uid = positive_u64(&legacy_user[0]);
     let sender = uid.or(legacy_uid).map(|uid| {
-        let legacy_name = (legacy_uid == Some(uid))
-            .then(|| nonempty(&legacy_user[1]))
-            .flatten();
+        let legacy_name = (legacy_uid == Some(uid)).then(|| nonempty(&legacy_user[1])).flatten();
         DanmakuSender {
             uid,
             name: nonempty(&user["base"]["name"])
@@ -305,9 +287,7 @@ fn parse_danmu_msg(info: &[Value]) -> Option<LiveDanmaku> {
     });
     let reply_to = positive_u64(&extra["reply_mid"]).map(|uid| DanmakuSender {
         uid,
-        name: nonempty(&extra["reply_uname"])
-            .unwrap_or_default()
-            .to_owned(),
+        name: nonempty(&extra["reply_uname"]).unwrap_or_default().to_owned(),
     });
     let image = emote_url(&header[13]);
     let emotes = extra["emots"]
@@ -335,11 +315,7 @@ fn parse_danmu_msg(info: &[Value]) -> Option<LiveDanmaku> {
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-fn notice_danmaku(
-    text: String,
-    sender: Option<DanmakuSender>,
-    id: Option<String>,
-) -> LiveEvent {
+fn notice_danmaku(text: String, sender: Option<DanmakuSender>, id: Option<String>) -> LiveEvent {
     LiveEvent::Danmaku(Box::new(LiveDanmaku {
         text,
         sender,
@@ -592,27 +568,12 @@ fn fetch_danmu_join_info(
 ) -> Result<DanmuJoinInfo, RequestError> {
     let referer = format!("https://live.bilibili.com/{room}");
     let path = format!("/xlive/web-room/v1/index/getDanmuInfo?id={room}&type=0&web_location=444.8");
-    let (data, _) = call_bili_json_opts(
-        api_base,
-        "live",
-        "GET",
-        &path,
-        cookie,
-        None,
-        true,
-        false,
-        Some(&referer),
-    )?;
-    let token = data
-        .get("token")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_owned();
+    let (data, _) =
+        call_bili_json_opts(api_base, "live", "GET", &path, cookie, None, true, false, Some(&referer))?;
+    let token = data.get("token").and_then(Value::as_str).unwrap_or("").to_owned();
     let hosts = parse_danmu_hosts(&data);
     if hosts.is_empty() {
-        return Err(RequestError::Retryable(String::from(
-            "未获取到可用的直播弹幕服务器地址。",
-        )));
+        return Err(RequestError::Retryable(String::from("未获取到可用的直播弹幕服务器地址。")));
     }
     Ok(DanmuJoinInfo {
         room_id: room,
@@ -829,8 +790,7 @@ mod wasm_ws {
                 match parsed {
                     WsServerMessage::Connected => {
                         st.retry_delay_ms = MIN_RETRY_DELAY_MS;
-                        if st.sender.try_send(Ok(LiveEvent::Connected)).is_err()
-                            && st.sender.is_closed()
+                        if st.sender.try_send(Ok(LiveEvent::Connected)).is_err() && st.sender.is_closed()
                         {
                             st.shutdown();
                         }
@@ -857,10 +817,7 @@ mod wasm_ws {
                             }
                             _ => true,
                         };
-                        if accept
-                            && st.sender.try_send(Ok(event)).is_err()
-                            && st.sender.is_closed()
-                        {
+                        if accept && st.sender.try_send(Ok(event)).is_err() && st.sender.is_closed() {
                             st.shutdown();
                         }
                     }
@@ -1030,10 +987,7 @@ mod tests {
         assert_eq!(dm.id.as_deref(), Some("dm-999"));
         assert_eq!(dm.reply_to.as_ref().unwrap().uid.get(), 88);
         assert_eq!(dm.report.as_ref().unwrap().signature, "sig-abc");
-        assert_eq!(
-            dm.image.as_ref().unwrap().as_str(),
-            "https://i0.hdslb.com/bfs/emote/test.png"
-        );
+        assert_eq!(dm.image.as_ref().unwrap().as_str(), "https://i0.hdslb.com/bfs/emote/test.png");
     }
 
     #[test]
@@ -1052,8 +1006,7 @@ mod tests {
             }
         })
         .to_string();
-        let WsServerMessage::Event(LiveEvent::SuperChat(sc)) = parse_ws_server_message(&sc_raw)
-        else {
+        let WsServerMessage::Event(LiveEvent::SuperChat(sc)) = parse_ws_server_message(&sc_raw) else {
             panic!("expected SuperChat event");
         };
         assert_eq!(sc.id.get(), 555);
@@ -1076,8 +1029,7 @@ mod tests {
             }
         })
         .to_string();
-        let WsServerMessage::Event(LiveEvent::Danmaku(gift)) = parse_ws_server_message(&gift_raw)
-        else {
+        let WsServerMessage::Event(LiveEvent::Danmaku(gift)) = parse_ws_server_message(&gift_raw) else {
             panic!("expected SEND_GIFT event");
         };
         assert_eq!(gift.text, "投喂 辣条 × 3");
@@ -1092,8 +1044,7 @@ mod tests {
             }
         })
         .to_string();
-        let WsServerMessage::Event(LiveEvent::Danmaku(watched)) =
-            parse_ws_server_message(&watched_raw)
+        let WsServerMessage::Event(LiveEvent::Danmaku(watched)) = parse_ws_server_message(&watched_raw)
         else {
             panic!("expected WATCHED_CHANGE event");
         };
@@ -1105,8 +1056,7 @@ mod tests {
             "payload": {"cmd": "LIVE", "roomid": 100}
         })
         .to_string();
-        let WsServerMessage::Event(LiveEvent::Danmaku(live_ev)) =
-            parse_ws_server_message(&live_raw)
+        let WsServerMessage::Event(LiveEvent::Danmaku(live_ev)) = parse_ws_server_message(&live_raw)
         else {
             panic!("expected LIVE event");
         };
@@ -1117,17 +1067,13 @@ mod tests {
             "payload": {"cmd": "PREPARING", "roomid": 100}
         })
         .to_string();
-        let WsServerMessage::Event(LiveEvent::Danmaku(prep_ev)) =
-            parse_ws_server_message(&prep_raw)
+        let WsServerMessage::Event(LiveEvent::Danmaku(prep_ev)) = parse_ws_server_message(&prep_raw)
         else {
             panic!("expected PREPARING event");
         };
         assert_eq!(prep_ev.text, "主播已下播");
 
-        assert_eq!(
-            parse_ws_server_message(r#"{"type":"connected"}"#),
-            WsServerMessage::Connected
-        );
+        assert_eq!(parse_ws_server_message(r#"{"type":"connected"}"#), WsServerMessage::Connected);
         assert_eq!(
             parse_ws_server_message(r#"{"type":"popularity","count":4200}"#),
             WsServerMessage::Popularity(4200)

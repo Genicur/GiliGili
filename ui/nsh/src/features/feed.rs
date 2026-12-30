@@ -1437,7 +1437,10 @@ impl Browser {
             WebRoute::Dynamics => Some(if self.shell.tv {
                 social::tv_start()
             } else {
-                social::start(self.shell.caps.secure_storage, nsh_client::social::Filter::All)
+                social::start(
+                    self.shell.caps.secure_storage,
+                    nsh_client::social::Filter::All,
+                )
             }),
             WebRoute::Following => Some(if self.shell.caps.secure_storage && !self.shell.tv {
                 Browse::Social(nsh_client::social::Stream::Authors.into())
@@ -1446,10 +1449,7 @@ impl Browser {
             } else {
                 social::start(false, nsh_client::social::Filter::All)
             }),
-            WebRoute::Live => Some(Browse::Live(
-                nsh_client::live::Browse::Hot,
-                "热门".into(),
-            )),
+            WebRoute::Live => Some(Browse::Live(nsh_client::live::Browse::Hot, "热门".into())),
             WebRoute::Mine => Some(Browse::Mine),
             WebRoute::Favorites => Some(library::section(2)),
             WebRoute::History => Some(Self::initial_history(self.shell)),

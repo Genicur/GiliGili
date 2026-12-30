@@ -308,7 +308,9 @@ impl Editor {
                     return;
                 };
                 if side == Sidebar::Navigation {
-                    self.shell.sidebars.set_navigation_collapsed(value.is_none());
+                    self.shell
+                        .sidebars
+                        .set_navigation_collapsed(value.is_none());
                 }
                 side.set(&mut prefs.sidebars, value);
             }

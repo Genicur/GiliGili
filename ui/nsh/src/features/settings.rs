@@ -1851,10 +1851,7 @@ impl Editor {
                     }
                     .into(),
                 );
-                crate::host::post(
-                    crate::host::SET_WEB_DEVICE_MODE,
-                    Value::String(mode.into()),
-                );
+                crate::host::post(crate::host::SET_WEB_DEVICE_MODE, Value::String(mode.into()));
                 return;
             }
             _ => {}
