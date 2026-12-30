@@ -32,6 +32,17 @@ use std::{
 
 pub const PLAYBACK_PROMPT: &str = "请在测试设备上开始播放 ";
 
+pub(super) fn focused(raw: &str) -> bool {
+    raw.lines().any(|line| {
+        line.trim()
+            .strip_prefix("mCurrentFocus=Window{")
+            .and_then(|s| s.strip_suffix('}'))
+            .filter(|s| !s.contains(['{', '}']))
+            .and_then(|s| s.rsplit_once(char::is_whitespace))
+            .is_some_and(|(_, activity)| activity == ACTIVITY)
+    })
+}
+
 fn control_id(node: roxmltree::Node<'_, '_>, card_index: &mut usize) -> String {
     let id = node.attribute("resource-id").unwrap_or_default();
     if id == "video-card" {
