@@ -1,6 +1,6 @@
 use crate::{
     UserCard,
-    controls::{ButtonVariant, button, icon_hint, phone_hit_slop, selection},
+    controls::{icon_hint, phone_hit_slop, selection},
     focus::{focus_border_width, shows_focus},
     icons::icon,
     tokens::{self, ControlContext, ControlLayout},
@@ -508,78 +508,6 @@ pub fn scrim_icon_button(
         .child(dynamic(move || {
             icon(glyph, ctx.get().controls().scale.icon * 0.9, ink)
         }))
-}
-
-pub fn outlined_icon_button(
-    ctx: Memo<impl ControlContext>,
-    glyph: &'static str,
-    name: &'static str,
-    focused: impl Fn() -> bool + Copy + 'static,
-    press: impl Fn() + 'static,
-) -> View {
-    let ring = move || shows_focus(ctx.get(), focused());
-    let ink = move || {
-        if ring() {
-            tokens::ACCENT.rgba()
-        } else {
-            tokens::INK.rgba()
-        }
-    };
-    view()
-        .flex_none()
-        .size(move || px(ctx.get().controls().scale.pill_height))
-        .items_center()
-        .justify_center()
-        .rounded(move || px(ctx.get().controls().radii.small))
-        .hit_slop(move || phone_hit_slop(ctx.get()))
-        .role(AccessibilityRole::Button)
-        .label(name)
-        .tooltip(icon_hint(name))
-        .accessibility_state(move || selection(ring()))
-        .bg(move || {
-            if ring() {
-                tokens::FOCUS_SURFACE.rgba()
-            } else {
-                tokens::SURFACE.rgba()
-            }
-        })
-        .border(move || {
-            px(if ring() {
-                focus_border_width(ctx.get())
-            } else {
-                1.
-            })
-        })
-        .border_color(move || {
-            if ring() {
-                tokens::FOCUS_RING.rgba()
-            } else {
-                tokens::BORDER.rgba()
-            }
-        })
-        .hover(|s| s.bg(tokens::HOVER))
-        .active(|s| s.opacity(0.76))
-        .on_press(press)
-        .child(dynamic(move || {
-            icon(glyph, ctx.get().controls().scale.icon * 0.9, ink)
-        }))
-}
-
-pub fn whisper_button(
-    ctx: Memo<impl ControlContext>,
-    focused: impl Fn() -> bool + Copy + 'static,
-    press: impl Fn() + 'static,
-) -> View {
-    button(
-        ctx,
-        None,
-        "私信",
-        ButtonVariant::Ghost,
-        focused,
-        || false,
-        || true,
-        press,
-    )
 }
 
 #[derive(Default)]

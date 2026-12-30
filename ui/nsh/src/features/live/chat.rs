@@ -474,7 +474,7 @@ impl Chat {
                         })
                         .bg(move || {
                             if focused() {
-                                tokens::FOCUS_FILL.rgba()
+                                tokens::FOCUS_SURFACE.rgba()
                             } else {
                                 tokens::transparent()
                             }

@@ -33,8 +33,6 @@ pub const HAIRLINE_STRONG_ALPHA: f32 = 0.14;
 pub const FOCUS_RING: Tone = ACCENT_HOVER;
 /// Gentle neutral surface lift for focused items (never a loud blue spreadsheet fill).
 pub const FOCUS_SURFACE: Tone = HOVER;
-/// Backward-compatible alias for [`FOCUS_SURFACE`].
-pub const FOCUS_FILL: Tone = FOCUS_SURFACE;
 
 /// Focus ring and active-toggle dimension/alpha constants.
 pub mod focus {

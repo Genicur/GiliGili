@@ -10,8 +10,6 @@ pub mod player {
     pub const COVER_BADGE_ALPHA: f32 = (ui_model::design::COVER_TIME & 255) as f32 / 255.;
     /// Deep edge opacity for top/bottom video scrims so white text stays crisp over white frames.
     pub const HUD_BAR_ALPHA: f32 = 0.83;
-    /// Backward-compatible alias for [`TV_DRAWER_ALPHA`].
-    pub const DRAWER_ALPHA: f32 = TV_DRAWER_ALPHA;
     /// Floating circular overlay button fill (`rgba(15, 18, 22, 0.76)`).
     pub const FLOATING_BTN_BG: u32 = 0x0f1216;
     pub const FLOATING_BTN_ALPHA: f32 = 0.76;

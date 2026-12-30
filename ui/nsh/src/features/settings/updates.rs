@@ -303,7 +303,7 @@ impl Editor {
             })
             .bg(move || {
                 if focus_visible() {
-                    tokens::FOCUS_FILL.rgba()
+                    tokens::FOCUS_SURFACE.rgba()
                 } else {
                     tokens::transparent()
                 }
@@ -363,7 +363,7 @@ impl Editor {
             })
             .bg(move || {
                 if focus_visible() {
-                    tokens::FOCUS_FILL.rgba()
+                    tokens::FOCUS_SURFACE.rgba()
                 } else {
                     tokens::transparent()
                 }

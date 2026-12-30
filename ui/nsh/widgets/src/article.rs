@@ -299,74 +299,19 @@ pub fn repost_card(
     topic: Option<View>,
     children: impl IntoIterator<Item = View>,
 ) -> View {
-    let avatar_size = if tv { 22. } else { 18. };
-    let name_size = if tv { 17. } else { 13. };
-    let meta_size = if tv { 15. } else { 12. };
-    let published = header.published;
-    let author_part = if let Some((name, avatar)) = header.author {
-        let label = format!("查看{name}的空间");
-        view()
-            .flex_1()
-            .min_w_0()
-            .flex_row()
-            .items_center()
-            .gap(px(6.))
-            .child(UserCard::avatar(avatar, avatar_size))
-            .child(
-                view()
-                    .test_id(&format!("article-repost-author-{id}"))
-                    .min_w_0()
-                    .flex_shrink(1.)
-                    .when_some(open_author, |v, press| {
-                        v.role(AccessibilityRole::Button)
-                            .label(label)
-                            .on_press(press)
-                    })
-                    .child(
-                        text(name)
-                            .text_size(px(name_size))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(INK)
-                            .number_of_lines(1),
-                    ),
-            )
-            .child(published.map(|when| {
-                text(format!("· {when}"))
-                    .text_size(px(meta_size))
-                    .text_color(MUTED)
-                    .number_of_lines(1)
-                    .flex_shrink(1.)
-                    .min_w_0()
-            }))
-    } else {
-        view().flex_1().min_w_0().child(
-            text(published.unwrap_or_else(|| "原动态".into()))
-                .text_size(px(meta_size))
-                .text_color(MUTED)
-                .number_of_lines(1),
-        )
-    };
-    let header_row = view()
-        .w_full()
-        .flex_row()
-        .items_center()
-        .justify_between()
-        .gap(px(8.))
-        .child(author_part)
-        .child(
-            view()
-                .flex_none()
-                .flex_row()
-                .items_center()
-                .gap(px(2.))
-                .child(
-                    text("原动态")
-                        .text_size(px(meta_size))
-                        .text_color(MUTED)
-                        .number_of_lines(1),
-                )
-                .child(icon(CHEVRON_RIGHT, meta_size, || MUTED.rgba())),
-        );
+    let header_row = crate::dynamics::repost_header(
+        tv,
+        header
+            .author
+            .map(|(name, avatar)| crate::dynamics::RepostAuthor {
+                name,
+                avatar,
+                test_id: format!("article-repost-author-{id}"),
+                press: open_author,
+                menu: None::<fn()>,
+            }),
+        header.published,
+    );
     let title_view = (!header.title.trim().is_empty()).then(|| {
         text(header.title)
             .text_size(move || px(font() * 1.03))

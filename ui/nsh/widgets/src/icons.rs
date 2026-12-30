@@ -23,15 +23,10 @@ pub const PICTURE: &str = include_str!("../../../../assets/icons/custom/picture-
 pub const COINS: &str = include_str!("../../../../assets/icons/custom/coin-single.svg");
 pub const COINS_SOLID: &str = include_str!("../../../../assets/icons/custom/coin-single-solid.svg");
 pub const COINS_DOUBLE: &str = include_str!("../../../../assets/icons/custom/coin-double.svg");
-pub const COINS_DOUBLE_SOLID: &str =
-    include_str!("../../../../assets/icons/custom/coin-double-solid.svg");
 pub const DANMAKU_ON: &str = include_str!("../../../../assets/icons/custom/danmaku-on.svg");
 pub const DANMAKU_OFF: &str = include_str!("../../../../assets/icons/custom/danmaku-off.svg");
 pub const DANMAKU_SETTINGS: &str =
     include_str!("../../../../assets/icons/custom/danmaku-settings.svg");
-pub const DANMAKU_SCROLL: &str = include_str!("../../../../assets/icons/custom/danmaku-scroll.svg");
-pub const DANMAKU_TOP: &str = include_str!("../../../../assets/icons/custom/danmaku-top.svg");
-pub const DANMAKU_BOTTOM: &str = include_str!("../../../../assets/icons/custom/danmaku-bottom.svg");
 pub const WATCH_LATER: &str = include_str!("../../../../assets/icons/custom/watch-later.svg");
 pub const HISTORY: &str = include_str!("../../../../assets/icons/custom/history.svg");
 
@@ -43,19 +38,19 @@ macro_rules! icons {
 
 icons!(
     INFO: "info-circle", THUMB: "thumbs-up", LIKED: "thumbs-up-solid", STAR: "star", STAR_SOLID: "star-solid", HEART: "heart", HEART_SOLID: "heart-solid", SHARE: "share-ios",
-    COMMENT: "chat-bubble-empty", REPLY: "chat-bubble", SCAN_LINE: "scan-qr-code", MEDAL: "medal", NOTES: "notes", QR_CODE: "qr-code", CPU: "cpu", NETWORK: "network-right",
+    COMMENT: "chat-bubble-empty", REPLY: "chat-bubble", SCAN_LINE: "scan-qr-code", MEDAL: "medal", NOTES: "notes", QR_CODE: "qr-code", NETWORK: "network-right",
     PLUS: "plus", CHEVRON_UP: "nav-arrow-up", CHEVRON_DOWN: "nav-arrow-down",
     TROPHY: "trophy", CALENDAR: "calendar", FLAME: "fire-flame",
     MEDIA_IMAGE: "media-image",
     HOME: "home-simple", SEARCH: "search", REFRESH: "refresh",
     BACK: "nav-arrow-left", CLOSE: "xmark", PLAY: "play", PLAY_SOLID: "play-solid", PAUSE: "pause-solid", BIG: "expand",
-    SMALL: "collapse", CHAT: "chat-lines", CHAT_OFF: "chat-lines-off", SUBTITLE: "closed-captions-tag", EYE: "eye",
+    SMALL: "collapse", CHAT: "chat-lines", SUBTITLE: "closed-captions-tag", EYE: "eye",
     BELL: "bell", SETTINGS: "settings", DOWNLOAD: "download", DOWNLOAD_SOLID: "download-solid", PROFILE: "user-circle",
     COPY: "copy", EDIT: "edit-pencil", COMPOSE: "page-edit", LOG_IN: "log-in", ERASE: "trash", DONE: "check",
-    SAVE: "bookmark", SAVE_SOLID: "bookmark-solid", LIST: "list", SHIELD: "shield",
+    SAVE: "bookmark", LIST: "list", SHIELD: "shield",
     SOUND: "sound-high", MUTE: "sound-off", HEADSET: "headset", AIRPLAY: "airplay", HD_DISPLAY: "hd-display", TIMER: "timer",
     SUN: "sun-light", CHECK_CIRCLE: "check-circle", WARNING_CIRCLE: "warning-circle",
-    ACTIVITY: "activity", BROADCAST: "antenna-signal", ANIME: "tv", FILM: "cinema-old",
+    ACTIVITY: "activity", ANIME: "tv", FILM: "cinema-old",
     LIVE: "antenna-signal", FILTER: "filter-list", STATS: "stats-report", CLOCK: "clock",
     NEXT: "skip-next", PREV: "skip-prev",
     MOVE_UP: "arrow-up", MOVE_DOWN: "arrow-down", SWAP: "data-transfer-both", HIDDEN: "eye-closed",
@@ -64,11 +59,13 @@ icons!(
     REPEAT: "repeat", FRAME: "frame", CAMERA: "camera", MICROPHONE: "microphone", EMOJI: "emoji-satisfied",
     PANEL_RIGHT: "layout-right", MAXIMIZE: "maximize", VIEW_GRID: "view-grid", MENU: "menu",
     MEDIA_VIDEO: "media-video",
-    LINK: "link", PLAYLIST: "playlist-play", DISLIKE: "thumbs-down", DISLIKE_SOLID: "thumbs-down-solid", FUNNEL: "filter",
+    LINK: "link", PLAYLIST: "playlist-play", DISLIKE: "thumbs-down", FUNNEL: "filter",
     BLOCK: "prohibition", FOLDER: "folder", FLAG: "white-flag", KEYWORD: "text",
     UNDO: "undo-action", REVERSE: "sort-up", WIFI: "wifi", SHUFFLE: "shuffle", CHECKBOX: "check-square",
     SEND: "send-diagonal", EXTERNAL: "open-new-window", REMOVE: "minus",
 );
+
+pub const BROADCAST: &str = LIVE;
 
 /// Closed padlock glyph for control-lock active state.
 pub const LOCK: &str = include_str!("../../../../assets/icons/custom/lock.svg");

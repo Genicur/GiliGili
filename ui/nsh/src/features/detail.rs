@@ -4079,7 +4079,7 @@ impl Details {
                     ctx.get(),
                     self.terminal_app_focus(self.focus.get() == Focus::Row(at.index())),
                 ) {
-                    tokens::FOCUS_FILL.rgba()
+                    tokens::FOCUS_SURFACE.rgba()
                 } else if playing() {
                     tokens::SELECTION.rgba()
                 } else {
