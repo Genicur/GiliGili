@@ -1452,20 +1452,6 @@ struct PersistedLiveState {
     sent_comments: HashMap<u64, Vec<String>>,
 }
 
-pub fn build_live_application(
-    api_base_url: String,
-    media_base_url: String,
-    store: Arc<BrowserLocalStore>,
-) -> Application {
-    build_live_application_with_guest_ready(
-        api_base_url,
-        media_base_url,
-        store,
-        Arc::new(AtomicBool::new(false)),
-        WebDirectory::default(),
-    )
-}
-
 pub(crate) fn build_live_application_with_guest_ready(
     api_base_url: String,
     media_base_url: String,

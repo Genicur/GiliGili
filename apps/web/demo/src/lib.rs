@@ -20,14 +20,10 @@ pub const DEMO_USER_MID: u64 = 720_001;
 pub const DEMO_USER_NAME: &str = "海岸观测员";
 pub const COVER_COUNT: usize = 16;
 
-pub type CoverLoader = Arc<dyn Fn(&str) -> Option<Arc<[u8]>> + Send + Sync>;
-
 #[derive(Clone)]
 pub struct DemoConfig {
     pub media_base_url: String,
     pub signed_in: bool,
-    cover_loader: Option<CoverLoader>,
-    preloaded_covers: Vec<(String, Arc<[u8]>)>,
 }
 
 impl Default for DemoConfig {
@@ -41,44 +37,12 @@ impl DemoConfig {
         Self {
             media_base_url: media_base_url.into(),
             signed_in: true,
-            cover_loader: None,
-            preloaded_covers: Vec::new(),
         }
-    }
-
-    pub fn with_media_base_url(mut self, media_base_url: impl Into<String>) -> Self {
-        self.media_base_url = media_base_url.into();
-        self
     }
 
     pub fn with_signed_in(mut self, signed_in: bool) -> Self {
         self.signed_in = signed_in;
         self
-    }
-
-    pub fn with_cover_loader(
-        mut self,
-        loader: impl Fn(&str) -> Option<Arc<[u8]>> + Send + Sync + 'static,
-    ) -> Self {
-        self.cover_loader = Some(Arc::new(loader));
-        self
-    }
-
-    pub fn with_cover(mut self, key: impl Into<String>, bytes: Arc<[u8]>) -> Self {
-        self.preloaded_covers.push((key.into(), bytes));
-        self
-    }
-
-    pub fn cover_url(&self, index: usize) -> String {
-        cover_path(&self.media_base_url, index)
-    }
-
-    pub fn cover_urls(&self) -> [String; COVER_COUNT] {
-        std::array::from_fn(|index| cover_path(&self.media_base_url, index))
-    }
-
-    pub fn video_url(&self) -> String {
-        video_path(&self.media_base_url)
     }
 }
 
@@ -97,18 +61,11 @@ impl Default for DemoBackend {
 
 impl DemoBackend {
     pub fn new(config: DemoConfig) -> Self {
-        let mut registry = CoverRegistry {
-            fallback_loader: config.cover_loader,
-            ..CoverRegistry::default()
-        };
-        for (key, bytes) in config.preloaded_covers {
-            registry.register(key, bytes);
-        }
         let media_base_url = config.media_base_url.trim_end_matches('/').to_owned();
         let initial = build_initial_state(&media_base_url, config.signed_in);
         Self {
             state: Arc::new(Mutex::new(initial)),
-            covers: Arc::new(Mutex::new(registry)),
+            covers: Arc::new(Mutex::new(CoverRegistry::default())),
             media_base_url,
         }
     }
@@ -152,10 +109,6 @@ impl DemoBackend {
         Application::new(remote, repositories, DemoBackup::default(), DemoOfflineFiles)
             .with_snapshots(MemorySnapshots::default())
     }
-}
-
-pub fn demo_application(media_base_url: impl Into<String>) -> Application {
-    DemoBackend::with_media_base_url(media_base_url).application()
 }
 
 #[cfg(test)]

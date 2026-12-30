@@ -106,7 +106,7 @@ use media_core::{
 use url::Url;
 
 use crate::{
-    CoverLoader, DEMO_USER_MID, DEMO_USER_NAME,
+    DEMO_USER_MID, DEMO_USER_NAME,
     fixtures::{
         CommentThread, DemoState, RemoteHistoryEntry, cover_dimensions, cover_path, fixed_https_url,
         now_system, now_unix_secs, nz32, nz64, utc_at, video_path,
@@ -118,7 +118,6 @@ use crate::{
 pub(crate) struct CoverRegistry {
     pub by_key: HashMap<String, Arc<[u8]>>,
     pub by_index: [Option<Arc<[u8]>>; 16],
-    pub fallback_loader: Option<CoverLoader>,
 }
 
 impl CoverRegistry {
@@ -147,9 +146,6 @@ impl CoverRegistry {
             if let Some(raw) = embedded_cover_bytes(idx) {
                 return Some(Arc::from(raw));
             }
-        }
-        if let Some(loader) = &self.fallback_loader {
-            return loader(url).or_else(|| loader(stripped));
         }
         None
     }
