@@ -1,5 +1,4 @@
 ARG RUST_IMAGE=rust:1.100.0-bookworm
-ARG NODE_IMAGE=node:22-alpine
 
 FROM --platform=$BUILDPLATFORM ${RUST_IMAGE} AS builder
 
@@ -63,40 +62,34 @@ COPY shared/media-core shared/media-core
 COPY shared/ui-model shared/ui-model
 COPY ui/nsh ui/nsh
 COPY apps/web/demo apps/web/demo
-COPY apps/web/nsh/Cargo.toml apps/web/nsh/Cargo.lock apps/web/nsh/build.rs apps/web/nsh/build.sh apps/web/nsh/server.mjs apps/web/nsh/
+COPY apps/web/nsh/Cargo.toml apps/web/nsh/Cargo.lock apps/web/nsh/build.rs apps/web/nsh/build.sh apps/web/nsh/
 COPY apps/web/nsh/src apps/web/nsh/src
 COPY apps/web/nsh/web apps/web/nsh/web
 
 RUN bash apps/web/nsh/build.sh
 
-FROM ${NODE_IMAGE} AS runtime-base
+FROM ${RUST_IMAGE} AS server
+WORKDIR /src
+COPY shared/adapter/src/bilibili/wire.rs shared/adapter/src/bilibili/wire.rs
+COPY apps/web/server/Cargo.toml apps/web/server/Cargo.lock apps/web/server/
+COPY apps/web/server/src apps/web/server/src
+RUN cargo build --release --locked --manifest-path apps/web/server/Cargo.toml
 
-RUN mkdir -p /app/dist && chown -R node:node /app
-
+FROM debian:bookworm-slim AS runtime-base
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends ca-certificates curl && \
+    rm -rf /var/lib/apt/lists/*
+COPY --from=server /src/apps/web/server/target/release/giligili-web /usr/local/bin/giligili-web
 WORKDIR /app
-
-ENV NODE_ENV=production \
-    HOST=0.0.0.0 \
-    PORT=8787 \
-    NSH_DIST_DIR=/app/dist
-
+ENV HOST=0.0.0.0 PORT=8787 NSH_DIST_DIR=/app/dist
 EXPOSE 8787
-
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 8787) + '/healthz').then(r => r.ok ? r.json() : Promise.reject()).then(d => process.exit(d && d.ok && d.wasmBytes > 0 ? 0 : 1)).catch(() => process.exit(1))"
-
-USER node
-
-CMD ["node", "/app/server.mjs"]
+  CMD curl -fsS "http://127.0.0.1:${PORT}/healthz" | grep -Eq '"wasmBytes":[1-9][0-9]*'
+USER 1000:1000
+CMD ["giligili-web", "--no-open"]
 
 FROM runtime-base AS runtime-prebuilt
-
-ARG PREBUILT_PREFIX=apps/web/nsh
-
-COPY --chown=node:node ${PREBUILT_PREFIX}/server.mjs /app/server.mjs
-COPY --chown=node:node ${PREBUILT_PREFIX}/dist /app/dist
+COPY apps/web/nsh/dist /app/dist
 
 FROM runtime-base AS runtime
-
-COPY --from=builder --chown=node:node /src/apps/web/nsh/server.mjs /app/server.mjs
-COPY --from=builder --chown=node:node /src/apps/web/nsh/dist /app/dist
+COPY --from=builder /src/apps/web/nsh/dist /app/dist

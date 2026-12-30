@@ -21,25 +21,6 @@ use crate::{
 
 pub use giligili_demo;
 
-#[cfg(target_arch = "wasm32")]
-#[link(wasm_import_module = "env")]
-unsafe extern "C" {
-    fn __nsh_random_fill(ptr: *mut u8, len: usize) -> i32;
-}
-
-#[cfg(target_arch = "wasm32")]
-#[unsafe(no_mangle)]
-unsafe extern "Rust" fn __getrandom_v03_custom(
-    ptr: *mut u8,
-    len: usize,
-) -> Result<(), getrandom::Error> {
-    if unsafe { __nsh_random_fill(ptr, len) } == 0 {
-        Ok(())
-    } else {
-        Err(getrandom::Error::UNSUPPORTED)
-    }
-}
-
 struct AppRepositories(Application);
 
 impl Repositories for AppRepositories {

@@ -213,7 +213,7 @@ pub(crate) fn call_bili_proxy_opts(
         let resp_len = unsafe { giligili_bili_request(payload.as_ptr(), payload.len()) };
         if resp_len == 0 || resp_len > 20 * 1024 * 1024 {
             return Err(RequestError::Retryable(String::from(
-                "未能连接 B 站网页代理服务，请确认 companion server 已启动。",
+                "无法连接网页服务，请确认 GiliGili Web 正在运行。",
             )));
         }
         let mut buf = vec![0_u8; resp_len];

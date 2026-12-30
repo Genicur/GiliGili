@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark light">
+  <title>GiliGili 访问验证</title>
+  <style>
+    :root {
+      color-scheme: dark light;
+      --bg: #0f1115;
+      --card: #171a21;
+      --border: #2a2f3a;
+      --fg: #f3f4f6;
+      --muted: #9ca3af;
+      --accent: #fb7299;
+      --accent-hover: #f25d8e;
+      --err: #f87171;
+      --input-bg: #101318;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #f6f7f9;
+        --card: #ffffff;
+        --border: #e5e7eb;
+        --fg: #111827;
+        --muted: #6b7280;
+        --input-bg: #f9fafb;
+        --err: #dc2626;
+      }
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      min-height: 100%;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+      display: grid;
+      place-items: center;
+      padding: 20px;
+    }
+    main {
+      width: 100%;
+      max-width: 360px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 24px;
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 20px;
+      font-weight: 600;
+    }
+    p.sub {
+      margin: 0 0 18px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    form { display: grid; gap: 12px; }
+    input[type="password"] {
+      width: 100%;
+      padding: 10px 12px;
+      font-size: 15px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--input-bg);
+      color: var(--fg);
+      outline: none;
+    }
+    input[type="password"]:focus { border-color: var(--accent); }
+    button {
+      padding: 10px 14px;
+      font-size: 15px;
+      font-weight: 600;
+      border: 0;
+      border-radius: 8px;
+      background: var(--accent);
+      color: #fff;
+      cursor: pointer;
+    }
+    button:hover { background: var(--accent-hover); }
+    p.err {
+      margin: 0 0 12px;
+      font-size: 13px;
+      color: var(--err);
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>GiliGili 访问验证</h1>
+    <p class="sub">请输入家庭访问口令以继续浏览。</p>
+    ${errHtml}
+    <form method="post" action="/_gate/login">
+      <input type="hidden" name="next" value="${safeNext}">
+      <input type="password" name="passcode" placeholder="输入访问口令" autocomplete="current-password" required autofocus>
+      <button type="submit">进入</button>
+    </form>
+  </main>
+</body>
+</html>

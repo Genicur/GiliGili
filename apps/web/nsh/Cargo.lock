@@ -823,7 +823,6 @@ dependencies = [
  "async-channel",
  "base64 0.22.1",
  "chrono",
- "getrandom",
  "giligili-demo",
  "http",
  "log",

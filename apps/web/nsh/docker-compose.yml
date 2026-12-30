@@ -1,6 +1,5 @@
 # 家庭局域网自托管模板（NAS / 软路由 / 家庭服务器）
 # 启动方式（仓库根目录执行）：docker compose -f apps/web/nsh/docker-compose.yml up -d --build
-# 若本机已执行 apps/web/nsh/build.sh 生成 dist/，可将下方 target 改为 runtime-prebuilt 以秒级构建。
 services:
   giligili-web:
     build:
@@ -30,13 +29,3 @@ services:
       # 仅在前方部署受信任的局域网反向代理时开启
       # TRUST_PROXY: "1"
       # ALLOWED_ORIGIN: "https://giligili.home.arpa"
-    healthcheck:
-      test:
-        - CMD
-        - node
-        - -e
-        - "fetch('http://127.0.0.1:8787/healthz').then(r => r.ok ? r.json() : Promise.reject()).then(d => process.exit(d && d.ok && d.wasmBytes > 0 ? 0 : 1)).catch(() => process.exit(1))"
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 10s
