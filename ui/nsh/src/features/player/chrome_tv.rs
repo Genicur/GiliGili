@@ -1,10 +1,9 @@
 use super::*;
-use crate::kit::player_chrome::{hud_bar_container, status_overlay, top_scrim};
+use crate::kit::player_chrome::{hud_bar_container, top_scrim};
 use crate::tokens::TypeScale;
 
 impl Player {
     pub(super) fn chrome_tv(self, height: Signal<f32>) -> View {
-        let ctx = self.shell.ui_ctx;
         let visible = move || self.chrome.is_visible() || self.has_error();
         let overlay_open = move || match self.surface.get() {
             PlayerSurface::None => false,
@@ -45,15 +44,7 @@ impl Player {
             )
             .child(self.buffering_message())
             .child(self.partial_ending())
-            .child(dynamic(move || {
-                let (message, cta) = self.error_snapshot()?.notice();
-                Some(status_overlay(
-                    ctx,
-                    message,
-                    Some(cta),
-                    Some(Rc::new(move || self.command("play", Value::Null))),
-                ))
-            }))
+            .child(self.error_overlay())
             // Minimalist TV inline preview state: thin progress hairline + subtle focus badge.
             .child(when(
                 move || !is_full() && !self.has_error(),

@@ -28,17 +28,45 @@ use std::{
     },
 };
 
+struct PendingHostCalls {
+    next_id: AtomicU64,
+    calls: Mutex<Option<HashMap<u64, HostCall>>>,
+}
+
+impl PendingHostCalls {
+    const fn new() -> Self {
+        Self {
+            next_id: AtomicU64::new(1),
+            calls: Mutex::new(None),
+        }
+    }
+
+    fn insert(&self, call: HostCall) -> u64 {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let mut pending = self.calls.lock().unwrap_or_else(|e| e.into_inner());
+        pending.get_or_insert_with(HashMap::new).insert(id, call);
+        id
+    }
+
+    fn resolve(&self, request: u64, value: Value) {
+        let call = self
+            .calls
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_mut()
+            .and_then(|pending| pending.remove(&request));
+        if let Some(call) = call {
+            call.resolve(value);
+        }
+    }
+}
+
 static CAN_ROTATE: AtomicBool = AtomicBool::new(false);
-static ROTATE_ID: AtomicU64 = AtomicU64::new(1);
-static ROTATE_CALLS: Mutex<Option<HashMap<u64, HostCall>>> = Mutex::new(None);
-static PIP_ID: AtomicU64 = AtomicU64::new(1);
-static PIP_CALLS: Mutex<Option<HashMap<u64, HostCall>>> = Mutex::new(None);
-static CLEAR_ID: AtomicU64 = AtomicU64::new(1);
-static CLEAR_CALLS: Mutex<Option<HashMap<u64, HostCall>>> = Mutex::new(None);
-static SAVE_MEDIA_ID: AtomicU64 = AtomicU64::new(1);
-static SAVE_MEDIA_CALLS: Mutex<Option<HashMap<u64, HostCall>>> = Mutex::new(None);
-static WEB_SESSION_ID: AtomicU64 = AtomicU64::new(1);
-static WEB_SESSION_CALLS: Mutex<Option<HashMap<u64, HostCall>>> = Mutex::new(None);
+static ROTATE_CALLS: PendingHostCalls = PendingHostCalls::new();
+static PIP_CALLS: PendingHostCalls = PendingHostCalls::new();
+static CLEAR_CALLS: PendingHostCalls = PendingHostCalls::new();
+static SAVE_MEDIA_CALLS: PendingHostCalls = PendingHostCalls::new();
+static WEB_SESSION_CALLS: PendingHostCalls = PendingHostCalls::new();
 
 struct Log;
 impl log::Log for Log {
@@ -232,11 +260,7 @@ pub unsafe extern "C" fn giligili_install(
             call.resolve(Value::Bool(false));
             return;
         };
-        let id = ROTATE_ID.fetch_add(1, Ordering::Relaxed);
-        {
-            let mut pending = ROTATE_CALLS.lock().unwrap_or_else(|e| e.into_inner());
-            pending.get_or_insert_with(HashMap::new).insert(id, call);
-        }
+        let id = ROTATE_CALLS.insert(call);
         unsafe extern "C" {
             fn giligili_rotate_request(id: u64, parent: usize, bytes: *const u8, length: usize);
         }
@@ -251,11 +275,7 @@ pub unsafe extern "C" fn giligili_install(
             call.resolve(Value::Bool(false));
             return;
         };
-        let id = PIP_ID.fetch_add(1, Ordering::Relaxed);
-        {
-            let mut pending = PIP_CALLS.lock().unwrap_or_else(|e| e.into_inner());
-            pending.get_or_insert_with(HashMap::new).insert(id, call);
-        }
+        let id = PIP_CALLS.insert(call);
         unsafe extern "C" {
             fn giligili_pip_request(id: u64, parent: usize, active: bool);
         }
@@ -272,11 +292,7 @@ pub unsafe extern "C" fn giligili_install(
             call.resolve(Value::Bool(false));
             return;
         };
-        let id = CLEAR_ID.fetch_add(1, Ordering::Relaxed);
-        {
-            let mut pending = CLEAR_CALLS.lock().unwrap_or_else(|e| e.into_inner());
-            pending.get_or_insert_with(HashMap::new).insert(id, call);
-        }
+        let id = CLEAR_CALLS.insert(call);
         unsafe extern "C" {
             fn giligili_clear_app_data(id: u64, files: *const c_char, cache: *const c_char);
         }
@@ -300,11 +316,7 @@ pub unsafe extern "C" fn giligili_install(
             .get("video")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        let id = SAVE_MEDIA_ID.fetch_add(1, Ordering::Relaxed);
-        {
-            let mut pending = SAVE_MEDIA_CALLS.lock().unwrap_or_else(|e| e.into_inner());
-            pending.get_or_insert_with(HashMap::new).insert(id, call);
-        }
+        let id = SAVE_MEDIA_CALLS.insert(call);
         unsafe extern "C" {
             fn giligili_save_media(id: u64, path: *const c_char, is_video: bool);
         }
@@ -345,11 +357,7 @@ pub unsafe extern "C" fn giligili_install(
             call.resolve(Value::Bool(false));
             return;
         };
-        let id = WEB_SESSION_ID.fetch_add(1, Ordering::Relaxed);
-        {
-            let mut pending = WEB_SESSION_CALLS.lock().unwrap_or_else(|e| e.into_inner());
-            pending.get_or_insert_with(HashMap::new).insert(id, call);
-        }
+        let id = WEB_SESSION_CALLS.insert(call);
         unsafe extern "C" {
             fn giligili_web_session(id: u64, bytes: *const u8, length: usize);
         }
@@ -428,14 +436,7 @@ pub unsafe extern "C" fn giligili_pip_mode(host: *mut AppView, active: bool) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn giligili_clear_app_data_result(request: u64, ok: bool) {
-    let call = CLEAR_CALLS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_mut()
-        .and_then(|pending| pending.remove(&request));
-    if let Some(call) = call {
-        call.resolve(Value::Bool(ok));
-    }
+    CLEAR_CALLS.resolve(request, Value::Bool(ok));
 }
 
 #[unsafe(no_mangle)]
@@ -445,14 +446,7 @@ pub extern "C" fn giligili_suspend_background_downloads() {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn giligili_pip_result(request: u64, ok: bool) {
-    let call = PIP_CALLS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_mut()
-        .and_then(|pending| pending.remove(&request));
-    if let Some(call) = call {
-        call.resolve(Value::Bool(ok));
-    }
+    PIP_CALLS.resolve(request, Value::Bool(ok));
 }
 
 /// # Safety
@@ -483,14 +477,7 @@ pub unsafe extern "C" fn giligili_can_rotate(host: *mut AppView, allowed: bool) 
 
 #[unsafe(no_mangle)]
 pub extern "C" fn giligili_rotate_result(request: u64, ok: bool) {
-    let call = ROTATE_CALLS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_mut()
-        .and_then(|pending| pending.remove(&request));
-    if let Some(call) = call {
-        call.resolve(Value::Bool(ok));
-    }
+    ROTATE_CALLS.resolve(request, Value::Bool(ok));
 }
 
 /// # Safety
@@ -508,26 +495,12 @@ pub unsafe extern "C" fn giligili_save_media_result(
             .to_string_lossy()
             .into_owned()
     };
-    let call = SAVE_MEDIA_CALLS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_mut()
-        .and_then(|pending| pending.remove(&request));
-    if let Some(call) = call {
-        call.resolve(json!({"ok": ok, "message": text}));
-    }
+    SAVE_MEDIA_CALLS.resolve(request, json!({"ok": ok, "message": text}));
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn giligili_web_session_result(request: u64, ok: bool) {
-    let call = WEB_SESSION_CALLS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_mut()
-        .and_then(|pending| pending.remove(&request));
-    if let Some(call) = call {
-        call.resolve(Value::Bool(ok));
-    }
+    WEB_SESSION_CALLS.resolve(request, Value::Bool(ok));
 }
 
 /// # Safety

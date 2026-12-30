@@ -642,31 +642,24 @@ pub fn apply_reservation_update(reservation: &mut Reservation, update: &Reservat
     }
 }
 
-const MAX_UPLOAD_PICTURE_BYTES: usize = 20 * 1024 * 1024;
-
 pub fn validate_upload_picture(bytes: &[u8]) -> Result<&'static str, RequestError> {
     if bytes.is_empty() {
         return Err(RequestError::Unavailable("图片文件为空。".into()));
     }
-    if bytes.len() > MAX_UPLOAD_PICTURE_BYTES {
+    if bytes.len() > crate::messages::MAX_IMAGE_BYTES {
         return Err(RequestError::Unavailable(
             "单张图片大小不能超过 20 MiB。".into(),
         ));
     }
-    let format = image::guess_format(bytes)
-        .map_err(|_| RequestError::Unavailable("仅支持 PNG、JPG、GIF 或 WebP 图片。".into()))?;
-    let ext = match format {
-        image::ImageFormat::Png => ".png",
-        image::ImageFormat::Jpeg => ".jpg",
-        image::ImageFormat::Gif => ".gif",
-        image::ImageFormat::WebP => ".webp",
-        _ => {
-            return Err(RequestError::Unavailable(
-                "仅支持 PNG、JPG、GIF 或 WebP 图片。".into(),
-            ));
-        }
-    };
-    Ok(ext)
+    match image::guess_format(bytes) {
+        Ok(image::ImageFormat::Png) => Ok(".png"),
+        Ok(image::ImageFormat::Jpeg) => Ok(".jpg"),
+        Ok(image::ImageFormat::Gif) => Ok(".gif"),
+        Ok(image::ImageFormat::WebP) => Ok(".webp"),
+        _ => Err(RequestError::Unavailable(
+            "仅支持 PNG、JPG、GIF 或 WebP 图片。".into(),
+        )),
+    }
 }
 
 pub fn upload_picture_bytes(app: &Application, bytes: &[u8]) -> Result<Picture, RequestError> {

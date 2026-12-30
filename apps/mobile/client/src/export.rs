@@ -99,6 +99,22 @@ fn persist_export(
     Ok((path, filename))
 }
 
+fn write_export_bytes(
+    directory: &Path,
+    stem: &str,
+    ext: &str,
+    bytes: &[u8],
+) -> Result<(PathBuf, String), RequestError> {
+    fs::create_dir_all(directory)
+        .map_err(|error| RequestError::Unavailable(format!("无法创建导出目录：{error}")))?;
+    let mut temp = NamedTempFile::new_in(directory)
+        .map_err(|error| RequestError::Unavailable(format!("无法创建临时文件：{error}")))?;
+    temp.as_file_mut()
+        .write_all(bytes)
+        .map_err(|error| RequestError::Unavailable(format!("无法写入媒体文件：{error}")))?;
+    persist_export(directory, stem, ext, temp)
+}
+
 pub fn save_original_image_in_dir(
     directory: &Path,
     url: &str,
@@ -106,14 +122,7 @@ pub fn save_original_image_in_dir(
 ) -> Result<SavedMedia, RequestError> {
     let (ext, mime) = image_format_meta(bytes)?;
     let (stem, _) = media_stem_and_ext(url, "bilibili-image", ext);
-    fs::create_dir_all(directory)
-        .map_err(|error| RequestError::Unavailable(format!("无法创建导出目录：{error}")))?;
-    let mut temp = NamedTempFile::new_in(directory)
-        .map_err(|error| RequestError::Unavailable(format!("无法创建临时文件：{error}")))?;
-    temp.as_file_mut()
-        .write_all(bytes)
-        .map_err(|error| RequestError::Unavailable(format!("无法写入原图：{error}")))?;
-    let (path, filename) = persist_export(directory, &stem, ext, temp)?;
+    let (path, filename) = write_export_bytes(directory, &stem, ext, bytes)?;
     Ok(SavedMedia {
         path,
         filename,
@@ -463,33 +472,11 @@ pub fn save_png_in_dir(
     filename: &str,
     bytes: &[u8],
 ) -> Result<(PathBuf, String), RequestError> {
-    fs::create_dir_all(directory)
-        .map_err(|error| RequestError::Unavailable(format!("无法创建导出目录：{error}")))?;
     let stem = filename
         .strip_suffix(".png")
         .or_else(|| filename.strip_suffix(".PNG"))
         .unwrap_or(filename);
-    let mut path = ui_model::export::unique_path_candidate(directory, stem, "png", 0);
-    for index in 1..1000u32 {
-        if !path.exists() {
-            break;
-        }
-        path = ui_model::export::unique_path_candidate(directory, stem, "png", index);
-    }
-    let mut temp = NamedTempFile::new_in(directory)
-        .map_err(|error| RequestError::Unavailable(format!("无法创建临时图片文件：{error}")))?;
-    temp.as_file_mut()
-        .write_all(bytes)
-        .map_err(|error| RequestError::Unavailable(format!("无法写入 PNG 图片：{error}")))?;
-    let _: File = temp.persist(&path).map_err(|error| {
-        RequestError::Unavailable(format!("无法保存 PNG 图片：{}", error.error))
-    })?;
-    let actual_name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or(filename)
-        .to_owned();
-    Ok((path, actual_name))
+    write_export_bytes(directory, stem, "png", bytes)
 }
 
 fn post_row(post: &Post, depth: usize, images: Vec<RgbaImage>) -> ExportRow {

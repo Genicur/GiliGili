@@ -10,7 +10,6 @@ use app_core::{
 use std::collections::BTreeMap;
 
 pub const MAX_COMMENT_PICTURES: usize = 9;
-const MAX_UPLOAD_BYTES: usize = 20 * 1024 * 1024;
 
 pub const COMMENT_REPORT_REASONS: &[(u32, &str)] = &[
     (9, "违法违规"),
@@ -144,26 +143,6 @@ fn authorize(expected: Identity, actual: Identity) -> Result<(), RequestError> {
     Ok(())
 }
 
-fn validate_upload_image(bytes: &[u8]) -> Result<&'static str, RequestError> {
-    if bytes.is_empty() {
-        return Err(RequestError::Unavailable("图片文件为空。".into()));
-    }
-    if bytes.len() > MAX_UPLOAD_BYTES {
-        return Err(RequestError::Unavailable(
-            "单张图片大小不能超过 20 MiB。".into(),
-        ));
-    }
-    match image::guess_format(bytes) {
-        Ok(image::ImageFormat::Png) => Ok(".png"),
-        Ok(image::ImageFormat::Jpeg) => Ok(".jpg"),
-        Ok(image::ImageFormat::Gif) => Ok(".gif"),
-        Ok(image::ImageFormat::WebP) => Ok(".webp"),
-        _ => Err(RequestError::Unavailable(
-            "仅支持 PNG、JPEG、GIF 或 WebP 图片。".into(),
-        )),
-    }
-}
-
 fn filter_active_mentions(
     message: &str,
     mentions: BTreeMap<String, NonZeroU64>,
@@ -193,7 +172,7 @@ pub fn upload_picture_bytes(
     reader: Identity,
     bytes: &[u8],
 ) -> Result<Picture, RequestError> {
-    let ext = validate_upload_image(bytes)?;
+    let ext = crate::social::validate_upload_picture(bytes)?;
     let session = VideoIdentity::required(app)?;
     authorize(reader, Identity::Saved(session.mid()))?;
     let account = session.account();

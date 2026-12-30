@@ -627,33 +627,13 @@ pub fn send(
     client.send(id, Outgoing::Text(text.trim().to_owned()))
 }
 
-fn image_extension(bytes: &[u8]) -> Result<&'static str, RequestError> {
-    if bytes.is_empty() {
-        return Err(RequestError::Unavailable("图片文件为空。".into()));
-    }
-    if bytes.len() > MAX_IMAGE_BYTES {
-        return Err(RequestError::Unavailable(
-            "单张图片大小不能超过 20 MiB。".into(),
-        ));
-    }
-    match image::guess_format(bytes) {
-        Ok(image::ImageFormat::Png) => Ok(".png"),
-        Ok(image::ImageFormat::Jpeg) => Ok(".jpg"),
-        Ok(image::ImageFormat::WebP) => Ok(".webp"),
-        Ok(image::ImageFormat::Gif) => Ok(".gif"),
-        _ => Err(RequestError::Unavailable(
-            "请选择 PNG、JPEG、WebP 或 GIF 图片。".into(),
-        )),
-    }
-}
-
 pub fn send_image_bytes(
     app: &Application,
     owner: NonZeroU64,
     id: ConversationId,
     bytes: &[u8],
 ) -> Result<(), RequestError> {
-    let _ = image_extension(bytes)?;
+    let _ = crate::social::validate_upload_picture(bytes)?;
     let client = session(app, Some(owner))?;
     client.send(id, Outgoing::ImageBytes(bytes.to_vec()))
 }
@@ -1088,16 +1068,25 @@ mod tests {
 
     #[test]
     fn image_validation_accepts_supported_formats_and_rejects_invalid_bytes() {
-        assert!(image_extension(&[]).is_err());
-        assert!(image_extension(b"not an image").is_err());
+        assert!(crate::social::validate_upload_picture(&[]).is_err());
+        assert!(crate::social::validate_upload_picture(b"not an image").is_err());
         let png = [
             0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D, b'I', b'H', b'D', b'R',
         ];
-        assert_eq!(image_extension(&png).unwrap(), ".png");
+        assert_eq!(
+            crate::social::validate_upload_picture(&png).unwrap(),
+            ".png"
+        );
         let jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 0, 0x10, b'J', b'F', b'I', b'F'];
-        assert_eq!(image_extension(&jpeg).unwrap(), ".jpg");
+        assert_eq!(
+            crate::social::validate_upload_picture(&jpeg).unwrap(),
+            ".jpg"
+        );
         let gif = *b"GIF89a\x01\x00\x01\x00";
-        assert_eq!(image_extension(&gif).unwrap(), ".gif");
+        assert_eq!(
+            crate::social::validate_upload_picture(&gif).unwrap(),
+            ".gif"
+        );
     }
 
     #[test]

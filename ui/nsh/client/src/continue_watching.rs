@@ -610,59 +610,48 @@ pub fn merge(local: Option<&LocalData>, remote: Option<&RemoteData>) -> Vec<Item
                         );
                     }
                 }
-                Target::Series(link) | Target::TimedSeries(link, _) => match *link {
-                    SeasonLink::Season(sid) => {
-                        if let Some(existing) = candidates.get_mut(&DedupKey::Season(sid)) {
-                            if let Some(cloud_t) = cloud.viewed_at
-                                && existing.sort_at.is_none_or(|cur| cloud_t > cur)
-                            {
-                                existing.sort_at = Some(cloud_t);
+                Target::Series(link) | Target::TimedSeries(link, _) => {
+                    let season_candidate = |key| Candidate {
+                        item: Item {
+                            key,
+                            title: cloud.title.clone(),
+                            subtitle: cloud.owner.clone(),
+                            cover: cloud.cover.clone(),
+                            duration: cloud.duration,
+                            progress: cloud.progress,
+                            badge: Some("追番".into()),
+                            is_update: false,
+                            action: ResumeAction::Target(cloud.target.clone()),
+                        },
+                        sort_at: cloud.viewed_at,
+                        recency: None,
+                    };
+                    match *link {
+                        SeasonLink::Season(sid) => {
+                            if let Some(existing) = candidates.get_mut(&DedupKey::Season(sid)) {
+                                if let Some(cloud_t) = cloud.viewed_at
+                                    && existing.sort_at.is_none_or(|cur| cloud_t > cur)
+                                {
+                                    existing.sort_at = Some(cloud_t);
+                                }
+                            } else {
+                                candidates.insert(
+                                    DedupKey::Season(sid),
+                                    season_candidate(format!("season:{sid}")),
+                                );
                             }
-                        } else {
-                            candidates.insert(
-                                DedupKey::Season(sid),
-                                Candidate {
-                                    item: Item {
-                                        key: format!("season:{sid}"),
-                                        title: cloud.title.clone(),
-                                        subtitle: cloud.owner.clone(),
-                                        cover: cloud.cover.clone(),
-                                        duration: cloud.duration,
-                                        progress: cloud.progress,
-                                        badge: Some("追番".into()),
-                                        is_update: false,
-                                        action: ResumeAction::Target(cloud.target.clone()),
-                                    },
-                                    sort_at: cloud.viewed_at,
-                                    recency: None,
-                                },
-                            );
                         }
-                    }
-                    SeasonLink::Episode(ep) => {
-                        if followed_episodes.contains(&ep) {
-                            continue;
+                        SeasonLink::Episode(ep) => {
+                            if followed_episodes.contains(&ep) {
+                                continue;
+                            }
+                            candidates
+                                .entry(DedupKey::Episode(ep))
+                                .or_insert_with(|| season_candidate(format!("episode:{ep}")));
                         }
-                        candidates
-                            .entry(DedupKey::Episode(ep))
-                            .or_insert_with(|| Candidate {
-                                item: Item {
-                                    key: format!("episode:{ep}"),
-                                    title: cloud.title.clone(),
-                                    subtitle: cloud.owner.clone(),
-                                    cover: cloud.cover.clone(),
-                                    duration: cloud.duration,
-                                    progress: cloud.progress,
-                                    badge: Some("追番".into()),
-                                    is_update: false,
-                                    action: ResumeAction::Target(cloud.target.clone()),
-                                },
-                                sort_at: cloud.viewed_at,
-                                recency: None,
-                            });
+                        SeasonLink::Media(_) | SeasonLink::Lesson(_) | SeasonLink::Course(_) => {}
                     }
-                    SeasonLink::Media(_) | SeasonLink::Lesson(_) | SeasonLink::Course(_) => {}
-                },
+                }
                 _ => {}
             }
         }
