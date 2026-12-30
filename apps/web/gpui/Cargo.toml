@@ -32,7 +32,6 @@ image = { version = "0.25.10", default-features = false, features = ["gif", "jpe
 js-sys = "=0.3.107"
 media-core = { path = "../../../shared/media-core" }
 media-output = { path = "../../../apps/desktop/media-output" }
-serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 uuid = { version = "1", features = ["js", "serde", "v4"] }
 wasm-bindgen = "=0.2.130"

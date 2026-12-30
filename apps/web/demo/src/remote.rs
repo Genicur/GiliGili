@@ -197,6 +197,17 @@ pub(crate) struct DemoRemote {
 }
 
 impl DemoRemote {
+    fn demo_picture(&self, index: usize) -> Picture {
+        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let (width, height) = cover_dimensions(index);
+        Picture {
+            url: cover_path(&guard.media_base_url, index),
+            width,
+            height,
+            motion: None,
+        }
+    }
+
     fn resolve_cover(&self, url: &str) -> Result<Arc<[u8]>, RequestError> {
         let guard = self.covers.lock().unwrap_or_else(|e| e.into_inner());
         guard
@@ -1773,14 +1784,7 @@ impl Comments for DemoRemote {
         _path: &Path,
         _account: &CommentAccount,
     ) -> Result<Picture, RequestError> {
-        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let (width, height) = cover_dimensions(0);
-        Ok(Picture {
-            url: cover_path(&guard.media_base_url, 0),
-            width,
-            height,
-            motion: None,
-        })
+        Ok(self.demo_picture(0))
     }
 
     fn upload_comment_picture_bytes(
@@ -1789,14 +1793,7 @@ impl Comments for DemoRemote {
         _bytes: &[u8],
         _account: &CommentAccount,
     ) -> Result<Picture, RequestError> {
-        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let (width, height) = cover_dimensions(0);
-        Ok(Picture {
-            url: cover_path(&guard.media_base_url, 0),
-            width,
-            height,
-            motion: None,
-        })
+        Ok(self.demo_picture(0))
     }
 
     fn comment_action(
@@ -2168,14 +2165,7 @@ impl DynamicWrite for DemoRemote {
         _cookie: &HeaderValue,
         _path: &Path,
     ) -> Result<Picture, RequestError> {
-        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let (width, height) = cover_dimensions(2);
-        Ok(Picture {
-            url: cover_path(&guard.media_base_url, 2),
-            width,
-            height,
-            motion: None,
-        })
+        Ok(self.demo_picture(2))
     }
 
     fn upload_dynamic_picture_bytes(
@@ -2185,14 +2175,7 @@ impl DynamicWrite for DemoRemote {
         _filename: &str,
         _bytes: &[u8],
     ) -> Result<Picture, RequestError> {
-        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let (width, height) = cover_dimensions(2);
-        Ok(Picture {
-            url: cover_path(&guard.media_base_url, 2),
-            width,
-            height,
-            motion: None,
-        })
+        Ok(self.demo_picture(2))
     }
 
     fn dynamic_action(

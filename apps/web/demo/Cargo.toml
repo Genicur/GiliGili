@@ -24,6 +24,5 @@ async-channel = "2"
 chrono = { version = "0.4.45", features = ["serde"] }
 http = "1"
 media-core = { path = "../../../shared/media-core" }
-serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 url = { version = "2", features = ["serde"] }
