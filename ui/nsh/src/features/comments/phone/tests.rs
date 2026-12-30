@@ -355,7 +355,14 @@ fn phone_comments_keep_guest_actions_local_and_reset_draft_on_account_change() -
     let thread = ui.screen().layout("id:comment-thread-1")?.unwrap().bounds;
     assert!(more.origin.y.0 < like.origin.y.0);
     assert!(like.origin.x.0 < dislike.origin.x.0 && dislike.origin.x.0 < reply.origin.x.0);
-    assert!(thread.origin.y.0 > like.origin.y.0);
+    assert!((thread.origin.y.0 - reply.origin.y.0).abs() <= 1.);
+    assert!(thread.origin.x >= reply.origin.x + reply.size.width);
+    let preview = ui.screen().layout("id:comment-previews-1")?.unwrap().bounds;
+    assert!(preview.origin.y >= thread.origin.y + thread.size.height);
+    assert!(
+        (preview.origin.x.0 + preview.size.width.0 - thread.origin.x.0 - thread.size.width.0).abs()
+            <= 1.
+    );
     assert!(ui.screen().id("label:查看 9 条回复").is_ok());
     assert!(!ui.shows("共 9 条回复"));
     let field = ui.screen().layout("id:comment-input")?.unwrap().bounds;
@@ -377,6 +384,7 @@ fn phone_comments_keep_guest_actions_local_and_reset_draft_on_account_change() -
     assert!(!ui.shows("最新评论 · 1.2万"));
     assert!(ui.shows("评论 · 1.2万"));
     assert!(ui.screen().id("label:查看 9 条回复").is_ok());
+    assert!(ui.screen().id("id:comment-previews-1").is_err());
     let expand = ui.screen().layout("id:comment-expand-1")?.unwrap().bounds;
     assert!(expand.size.height.0 <= 24.);
     assert_eq!(
@@ -781,6 +789,8 @@ fn RichDisplayFixture() -> impl IntoElement {
             name: "辞九門".into(),
             level: 13,
         });
+        row.likes = 2516;
+        row.reply_count = 41;
         row.author_liked = true;
         row.author_replied = true;
         row.previews = vec![ReplyPreview {
@@ -844,10 +854,15 @@ fn phone_comment_shows_medal_level_author_liked_and_owner_reply_preview() -> Res
         "13",
         "UP 主觉得很赞",
         "辞九门Ya UP ：哦~那个那个",
-        "UP 主等人 共 9 条回复",
+        "UP 主等人 共 41 条回复",
     ] {
         assert!(ui.shows(expected), "{expected}");
     }
+    let liked = ui.screen().layout("text:UP 主觉得很赞")?.unwrap().bounds;
+    let like = ui.screen().layout("id:comment-like-1")?.unwrap().bounds;
+    let thread = ui.screen().layout("id:comment-thread-1")?.unwrap().bounds;
+    assert!(liked.origin.y + liked.size.height <= like.origin.y);
+    assert!((thread.origin.y.0 - like.origin.y.0).abs() <= 1.);
     assert!(ui_nsh_widgets::rich_text::line_height_for(15., true) > 15. * 2.4);
     Ok(())
 }

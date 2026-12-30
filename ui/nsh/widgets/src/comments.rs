@@ -444,7 +444,6 @@ impl Card {
                     _ => row_actions.push((kind, caption, selected)),
                 }
             }
-            let has_previews = self.previews.is_some();
             let badge_size = if phone { 11. } else { 11.5 };
             let author_badges = view()
                 .flex_1()
@@ -543,8 +542,58 @@ impl Card {
                 .child(self.quote)
                 .child(self.body)
                 .child(self.media);
+            if phone && self.author_liked {
+                content = content.child(
+                    view().flex_row().child(
+                        view()
+                            .px(px(6.))
+                            .py(px(2.))
+                            .rounded(px(radius::XS))
+                            .bg(HOVER)
+                            .child(label("UP 主觉得很赞", 11., MUTED)),
+                    ),
+                );
+            }
+            let thread_entry = thread_action.map(|caption| {
+                let text_label = self.thread_label.unwrap_or_else(|| {
+                    if caption.is_empty() {
+                        "查看回复".to_owned()
+                    } else {
+                        format!("查看 {caption} 条回复")
+                    }
+                });
+                let thread_btn = view()
+                    .test_id(&format!("comment-thread-{}", self.id))
+                    .flex_row()
+                    .items_center()
+                    .gap(px(3.))
+                    .h(px(24.))
+                    .when(phone, |v| v.ml(auto()))
+                    .when(desktop, |v| v.ml(px(8.)))
+                    .hit_slop(EdgeInsets {
+                        top: px(if phone { 8. } else { 5. }),
+                        bottom: px(if phone { 8. } else { 5. }),
+                        left: px(4.),
+                        right: px(6.),
+                    })
+                    .pl_0()
+                    .when(desktop, |v| v.pr(px(6.)))
+                    .rounded(px(radius::SM))
+                    .role(AccessibilityRole::Button)
+                    .label(text_label.clone())
+                    .on_press(on(Action::Thread))
+                    .child(label(text_label, 12.5, ACCENT).number_of_lines(1))
+                    .child(icon(CHEVRON_RIGHT, 12., || ACCENT.rgba()));
+                focus::focus_chrome(
+                    thread_btn,
+                    ctx,
+                    move || action_focus(Action::Thread),
+                    || false,
+                    radius::SM,
+                )
+            });
             let inline_author_liked = desktop && self.author_liked;
-            if !row_actions.is_empty() || inline_author_liked {
+            if !row_actions.is_empty() || thread_entry.is_some() || inline_author_liked {
                 let author_name = self.author.clone();
                 let ops = view()
                     .w_full()
@@ -567,7 +616,7 @@ impl Card {
                                 MUTED.rgba()
                             }
                         };
-                        let caption = if kind == Action::Reply {
+                        let caption = if kind == Action::Reply && !(phone && has_thread) {
                             "回复".to_owned()
                         } else {
                             caption
@@ -620,6 +669,7 @@ impl Card {
                             radius::SM,
                         )
                     }))
+                    .child(thread_entry)
                     .child(inline_author_liked.then(|| {
                         view()
                             .px(px(6.))
@@ -630,78 +680,18 @@ impl Card {
                     }));
                 content = content.child(ops);
             }
-            if phone && self.author_liked {
+            if has_thread && let Some(previews) = self.previews {
                 content = content.child(
-                    view().flex_row().child(
-                        view()
-                            .px(px(6.))
-                            .py(px(2.))
-                            .rounded(px(radius::XS))
-                            .bg(HOVER)
-                            .child(label("UP 主觉得很赞", 11., MUTED)),
-                    ),
+                    view()
+                        .test_id(&format!("comment-previews-{}", self.id))
+                        .w_full()
+                        .border_l(px(2.))
+                        .border_color(BORDER)
+                        .pl(px(10.))
+                        .py(px(2.))
+                        .on_press(on(Action::Thread))
+                        .child(previews),
                 );
-            }
-            if let Some(caption) = thread_action {
-                let text_label = self.thread_label.unwrap_or_else(|| {
-                    if caption.is_empty() {
-                        "查看回复".to_owned()
-                    } else {
-                        format!("查看 {caption} 条回复")
-                    }
-                });
-                let thread_btn = view()
-                    .test_id(&format!("comment-thread-{}", self.id))
-                    .flex_row()
-                    .items_center()
-                    .gap(px(3.))
-                    .h(px(if phone { 26. } else { 22. }))
-                    .hit_slop(EdgeInsets {
-                        top: px(4.),
-                        bottom: px(4.),
-                        left: px(4.),
-                        right: px(6.),
-                    })
-                    .pl_0()
-                    .pr(px(6.))
-                    .rounded(px(radius::SM))
-                    .role(AccessibilityRole::Button)
-                    .label(text_label.clone())
-                    .on_press(on(Action::Thread))
-                    .child(label(text_label, 12.5, ACCENT).number_of_lines(1))
-                    .child(icon(
-                        if has_previews || phone {
-                            CHEVRON_RIGHT
-                        } else {
-                            CHEVRON_DOWN
-                        },
-                        12.,
-                        || ACCENT.rgba(),
-                    ));
-                let thread_entry = focus::focus_chrome(
-                    thread_btn,
-                    ctx,
-                    move || action_focus(Action::Thread),
-                    || false,
-                    radius::SM,
-                );
-                if let Some(previews) = self.previews {
-                    content = content.child(
-                        view()
-                            .test_id(&format!("comment-previews-{}", self.id))
-                            .w_full()
-                            .border_l(px(2.))
-                            .border_color(BORDER)
-                            .pl(px(10.))
-                            .py(px(2.))
-                            .gap(px(4.))
-                            .on_press(on(Action::Thread))
-                            .child(previews)
-                            .child(view().flex_row().items_center().child(thread_entry)),
-                    );
-                } else {
-                    content = content.child(view().flex_row().items_center().child(thread_entry));
-                }
             }
             let item = view()
                 .w_full()

@@ -316,6 +316,7 @@ mod tests {
                     d.bound.set(Some(result.unwrap()));
                     let mut row = item();
                     row.likes = 5;
+                    row.author_liked = true;
                     d.rows.set(vec![Arc::new(row)]);
                 },
             );
@@ -398,9 +399,13 @@ mod tests {
             like.origin.x.0 < dislike.origin.x.0 && dislike.origin.x.0 < reply.origin.x.0,
             "operations row should order Like -> Dislike -> Reply: like={like:?}, dislike={dislike:?}, reply={reply:?}"
         );
+        assert!((thread.origin.y.0 - reply.origin.y.0).abs() <= 1.);
+        assert!(thread.origin.x >= reply.origin.x + reply.size.width);
+        let liked = ui.screen().layout("text:UP 主点赞")?.unwrap().bounds;
+        assert!(liked.origin.x >= thread.origin.x + thread.size.width);
         assert!(
-            thread.origin.y.0 > like.origin.y.0,
-            "view replies button should sit below operations row: thread={thread:?}, like={like:?}"
+            liked.origin.y >= thread.origin.y
+                && liked.origin.y < thread.origin.y + thread.size.height
         );
         assert!(
             !ui.screen()
