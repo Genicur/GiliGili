@@ -191,7 +191,7 @@ fn GridLoading() -> impl IntoElement {
                 view()
                     .w_full()
                     .h(px(grid.estimated_height))
-                    .bind_test_id(move || format!("card-{}", at.index()))
+                    .test_id(&format!("card-{}", at.index()))
             },
         )
         .content_padding_y(px(12.))

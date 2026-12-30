@@ -11,10 +11,10 @@ index 57a98e4..32400b4 100644
          Ok(value) => Some(value),
          Err(_) => {
 diff --git a/crates/nsh-platform-android/src/lib.rs b/crates/nsh-platform-android/src/lib.rs
-index cf77c57..6dc0a34 100644
+index 8c2e8f8..267aaf9 100644
 --- a/crates/nsh-platform-android/src/lib.rs
 +++ b/crates/nsh-platform-android/src/lib.rs
-@@ -205,6 +205,16 @@ pub fn with_env<R>(
+@@ -242,6 +242,16 @@ pub fn with_env<R>(
  ) -> jni::errors::Result<R> {
      java::try_with_env(f)
  }
@@ -32,16 +32,17 @@ index cf77c57..6dc0a34 100644
  
  /// Called by the VM when `System.loadLibrary("nsh")` runs.
 diff --git a/crates/nsh-platform-android/src/logger.rs b/crates/nsh-platform-android/src/logger.rs
-index d920a16..d0a5e2d 100644
+index 7ae5062..f2a1a96 100644
 --- a/crates/nsh-platform-android/src/logger.rs
 +++ b/crates/nsh-platform-android/src/logger.rs
-@@ -1,7 +1,35 @@
- //! `log` facade -> Android's log (`adb logcat -s nsh`), or the dev server's
- //! terminal while connected (development builds).
+@@ -11,9 +11,38 @@
  
--use std::ffi::{CString, c_char, c_int};
-+use std::{ffi::{CString, c_char, c_int}, sync::OnceLock};
-+
+ use std::{
+     ffi::{CString, c_char, c_int},
++    sync::OnceLock,
+     sync::atomic::{AtomicBool, Ordering},
+ };
+ 
 +static ERROR_SINK: OnceLock<fn(log::Level, &str, &str)> = OnceLock::new();
 +static SCOPE_HOOK: OnceLock<(fn(&'static str) -> bool, fn())> = OnceLock::new();
 +
@@ -69,10 +70,11 @@ index d920a16..d0a5e2d 100644
 +        }
 +    }
 +}
- 
++
  #[link(name = "log")]
  unsafe extern "C" {
-@@ -21,6 +49,11 @@ impl log::Log for Logger {
+     fn __android_log_write(prio: c_int, tag: *const c_char, text: *const c_char) -> c_int;
+@@ -32,6 +61,11 @@ impl log::Log for Logger {
              return;
          }
          let message = record.args().to_string();

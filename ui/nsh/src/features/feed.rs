@@ -956,7 +956,7 @@ pub(crate) fn page(shell: Shell) -> View {
     if !shell.tv {
         spawn(async move {
             loop {
-                let id = next_notification_press().await;
+                let id = next_notification_press().await.id;
                 let Some(target) = nsh_client::messages::NotificationTarget::decode(&id) else {
                     continue;
                 };

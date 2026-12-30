@@ -142,7 +142,6 @@ pub fn batch_caption(count: usize, action: &str) -> String {
 }
 
 pub fn selection_overlay(
-    id: impl Fn() -> String + 'static,
     label: impl Fn() -> String + 'static,
     enabled: impl Fn() -> bool + Copy + 'static,
     checked: impl Fn() -> bool + Copy + 'static,
@@ -151,7 +150,6 @@ pub fn selection_overlay(
     view()
         .absolute()
         .inset_0()
-        .bind_test_id(id)
         .role(AccessibilityRole::Button)
         .label(label)
         .disabled(move || !enabled())

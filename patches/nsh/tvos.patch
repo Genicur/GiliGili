@@ -1,6 +1,6 @@
 --- a/crates/nsh-platform-apple/Cargo.toml
 +++ b/crates/nsh-platform-apple/Cargo.toml
-@@ -17,7 +17,7 @@
+@@ -18,7 +18,7 @@ workspace = true
  cc.workspace = true
  
  # Empty off Apple platforms (like the platform crates off their targets).
@@ -9,16 +9,27 @@
  libc.workspace = true
  log.workspace = true
  nsh-core.workspace = true
-@@ -38,5 +38,5 @@
+@@ -39,5 +39,5 @@ unicode-bidi.workspace = true
  [target.'cfg(target_os = "macos")'.dependencies]
  objc2-app-kit.workspace = true
  
 -[target.'cfg(target_os = "ios")'.dependencies]
 +[target.'cfg(any(target_os = "ios", target_os = "tvos"))'.dependencies]
  objc2-ui-kit.workspace = true
+--- a/crates/nsh-platform-apple/build.rs
++++ b/crates/nsh-platform-apple/build.rs
+@@ -12,7 +12,7 @@ fn main() {
+     println!("cargo:rerun-if-changed=src/sound_calls.m");
+     println!("cargo:rerun-if-env-changed=SDKROOT");
+     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+-    if os != "macos" && os != "ios" {
++    if os != "macos" && os != "ios" && os != "tvos" {
+         return;
+     }
+     let host_is_apple = std::env::var("HOST").is_ok_and(|host| host.contains("apple"));
 --- a/crates/nsh-platform-apple/src/audio.rs
 +++ b/crates/nsh-platform-apple/src/audio.rs
-@@ -650,7 +650,7 @@
+@@ -720,7 +720,7 @@ impl Voice {
  
  /// On iOS, prefer `ambient` for an otherwise unconfigured session.
  fn session() {
@@ -27,7 +38,7 @@
      {
          static SET: OnceLock<()> = OnceLock::new();
          SET.get_or_init(|| {
-@@ -674,7 +674,7 @@
+@@ -744,7 +744,7 @@ fn session() {
      }
  }
  
@@ -38,7 +49,7 @@
  }
 --- a/crates/nsh-platform-apple/src/core_text.rs
 +++ b/crates/nsh-platform-apple/src/core_text.rs
-@@ -2778,7 +2778,7 @@
+@@ -3575,7 +3575,7 @@ mod tests {
                  false,
              )
          }
@@ -56,11 +67,11 @@
 -#![cfg(any(target_os = "macos", target_os = "ios"))]
 +#![cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
  
- pub mod audio;
- // `backgroundClip: "text"` painting of the macOS and iOS text views, no API
+ // Outlines with the same segments, for the iOS backend's animations, no API of
+ // apps': hidden from the docs, so it stays out of what NSH keeps compatible.
 --- a/crates/nsh-platform-apple/src/media_session.rs
 +++ b/crates/nsh-platform-apple/src/media_session.rs
-@@ -71,9 +71,9 @@
+@@ -71,9 +71,9 @@ impl Default for Session {
              metadata: None,
              playback: MediaSessionPlaybackState::None,
              actions: MediaSessionActions::default(),
@@ -72,7 +83,7 @@
              receiving_remote_events: false,
          })))
      }
-@@ -95,9 +95,9 @@
+@@ -95,9 +95,9 @@ struct State {
      metadata: Option<MediaMetadata>,
      playback: MediaSessionPlaybackState,
      actions: MediaSessionActions,
@@ -84,7 +95,7 @@
      receiving_remote_events: bool,
  }
  
-@@ -110,7 +110,7 @@
+@@ -110,7 +110,7 @@ impl Session {
              state.metadata = None;
              state.playback = MediaSessionPlaybackState::None;
              state.actions = MediaSessionActions::default();
@@ -93,7 +104,7 @@
              deactivate_ios_session(&mut state);
              state.id
          };
-@@ -158,14 +158,14 @@
+@@ -158,14 +158,14 @@ pub fn command(session: &Session, control: &EngineControl, command: &MediaSessio
  
  fn sync(session: &Session, control: &EngineControl) {
      let (id, active, metadata, playback, actions) = {
@@ -111,7 +122,7 @@
          if !active {
              deactivate_ios_session(&mut state);
          } else if state.playback == MediaSessionPlaybackState::Playing {
-@@ -422,7 +422,7 @@
+@@ -422,7 +422,7 @@ fn remove_targets(targets: &mut Vec<CommandTarget>, disable_commands: bool) {
  
  /// On iOS, Control Center and lock-screen Now Playing require an active
  /// playback `AVAudioSession` and remote-control event reception while playing.
@@ -120,7 +131,7 @@
  fn activate_ios_session(state: &mut State) {
      let _ = load(c"/System/Library/Frameworks/AVFoundation.framework/AVFoundation");
      if !state.activated_playback_category
-@@ -459,7 +459,7 @@
+@@ -459,7 +459,7 @@ fn activate_ios_session(state: &mut State) {
      }
  }
  
@@ -129,20 +140,9 @@
  fn deactivate_ios_session(state: &mut State) {
      if state.receiving_remote_events {
          state.receiving_remote_events = false;
---- a/crates/nsh-platform-apple/build.rs
-+++ b/crates/nsh-platform-apple/build.rs
-@@ -10,7 +10,7 @@
-     println!("cargo:rerun-if-changed=src/os_log.c");
-     println!("cargo:rerun-if-env-changed=SDKROOT");
-     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
--    if os != "macos" && os != "ios" {
-+    if os != "macos" && os != "ios" && os != "tvos" {
-         return;
-     }
-     let host_is_apple = std::env::var("HOST").is_ok_and(|host| host.contains("apple"));
 --- a/crates/nsh-platform-ios/Cargo.toml
 +++ b/crates/nsh-platform-ios/Cargo.toml
-@@ -72,8 +72,8 @@
+@@ -72,8 +72,8 @@ log.workspace = true
  nsh-dev = { workspace = true, features = ["client"], optional = true }
  nsh-testing = { workspace = true, features = ["agent"], optional = true }
  
@@ -153,7 +153,7 @@
  tokio.workspace = true
  nsh-platform-apple.workspace = true
  dispatch2.workspace = true
-@@ -92,6 +92,6 @@
+@@ -92,7 +92,7 @@ objc2-authentication-services.workspace = true
  rustc-hash.workspace = true
  libc.workspace = true
  
@@ -161,6 +161,7 @@
 +[target.'cfg(any(target_os = "ios", target_os = "tvos"))'.dev-dependencies]
  # A renderer for the GPU views' test (`gpu.rs`).
  nsh-gpu.workspace = true
+ # The texture of the tests' layer tree (`test_tree.rs`).
 --- a/crates/nsh-platform-ios/src/lib.rs
 +++ b/crates/nsh-platform-ios/src/lib.rs
 @@ -54,7 +54,7 @@

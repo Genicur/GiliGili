@@ -223,8 +223,7 @@ fn prepare_mobile(root: &Path, work: &Path, git_vars: &str) -> Result<()> {
         .current_dir(runtime)
         .args(["apply", "--no-index"])
         .arg(work.join("patches/nsh/core-test-id.patch"))
-        .arg(work.join("patches/nsh/android-bridge-diagnostics.patch"))
-        .arg(work.join("patches/nsh/android-wheel.patch")))
+        .arg(work.join("patches/nsh/android-bridge-diagnostics.patch")))
 }
 
 pub fn pre_push() -> Result<()> {

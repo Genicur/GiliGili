@@ -1062,6 +1062,18 @@ fn phone_index_combines_options_and_restores_year_endpoints_on_reopen() -> Resul
     Ok(())
 }
 
+fn preview_bounds(ui: &Headless, selectors: [&str; 3]) -> [Bounds<Points>; 3] {
+    let nodes = ui.screen().layout_nodes();
+    selectors.map(|selector| {
+        let id = selector.strip_prefix("id:").unwrap();
+        nodes
+            .iter()
+            .find(|node| node.test_id.as_deref() == Some(id) && !node.hidden)
+            .expect(selector)
+            .bounds
+    })
+}
+
 #[test]
 fn phone_home_keeps_recommendation_actions_through_the_drag() -> Result<(), String> {
     let (_root, mut ui) = start_harness(false, 390., 844., 412)?;
@@ -1081,13 +1093,19 @@ fn phone_home_keeps_recommendation_actions_through_the_drag() -> Result<(), Stri
         nsh_testing::DragOptions::default(),
     )?;
     ui.wait_for("id:home-preview")?;
-    assert_eq!(ui.screen().count("id:watch-later-toggle-2")?, 0);
-    let bounds =
-        |ui: &Headless| buttons.map(|id| ui.screen().layout(id).unwrap().expect(id).bounds);
-    let preview = bounds(&ui);
+    assert!(
+        !ui.screen()
+            .layout_nodes()
+            .iter()
+            .any(|node| node.test_id.as_deref() == Some("watch-later-toggle-2") && !node.hidden)
+    );
+    let preview = preview_bounds(&ui, buttons);
     ui.drop_held()?;
     assert!(ui.screen().accessibility_state("id:home-tab-0")?.selected);
-    assert_eq!(preview, bounds(&ui));
+    assert_eq!(
+        preview,
+        buttons.map(|id| ui.screen().layout(id).unwrap().expect(id).bounds)
+    );
     Ok(())
 }
 
@@ -1135,11 +1153,8 @@ fn phone_home_keeps_pending_covers_visible_when_the_drag_settles() -> Result<(),
             nsh_testing::DragOptions::default(),
         )?;
         ui.wait_for("id:home-preview")?;
-        let controls = |ui: &Headless| {
-            ["id:card-more-0", "id:live-history", "id:live-following-all"]
-                .map(|id| ui.screen().layout(id).unwrap().expect(id).bounds)
-        };
-        let preview_controls = controls(&ui);
+        let controls = ["id:card-more-0", "id:live-history", "id:live-following-all"];
+        let preview_controls = preview_bounds(&ui, controls);
         let preview = images.lock().unwrap().clone();
         ui.drop_held()?;
         assert!(
@@ -1148,7 +1163,10 @@ fn phone_home_keeps_pending_covers_visible_when_the_drag_settles() -> Result<(),
                 .selected
         );
         assert_eq!(ui.screen().count("id:home-preview")?, 0);
-        assert_eq!(preview_controls, controls(&ui));
+        assert_eq!(
+            preview_controls,
+            controls.map(|id| ui.screen().layout(id).unwrap().expect(id).bounds)
+        );
         let log = images.lock().unwrap();
         for name in ["pager-grid", "pager-rail"] {
             let before = preview
@@ -1196,18 +1214,20 @@ fn phone_home_drag_shows_only_the_neighbor_until_release() -> Result<(), String>
     assert_eq!(ui.screen().count(preview)?, 0);
     drag(&mut ui, -26.)?;
     assert_eq!(ui.screen().count(preview)?, 1);
-    assert!(ui.screen().id("id:popular-entry-1").is_ok());
+    let nodes = ui.screen().layout_nodes();
+    assert!(
+        nodes
+            .iter()
+            .any(|node| node.test_id.as_deref() == Some("popular-entry-1") && !node.hidden)
+    );
     let adjacent = ui.screen().id(preview)?;
     let active = ui.screen().id("id:home-page")?;
-    let pager = ui
-        .screen()
-        .layout_nodes()
-        .into_iter()
+    let pager = nodes
+        .iter()
         .find(|n| n.id == adjacent)
         .ok_or("missing preview")?
         .parent;
     let tab_live = ui.screen().id("id:home-tab-live")?;
-    let nodes = ui.screen().layout_nodes();
     let tab_bar = nodes
         .iter()
         .find(|n| n.id == tab_live)
@@ -1271,9 +1291,18 @@ fn phone_home_drag_shows_only_the_neighbor_until_release() -> Result<(), String>
         );
         assert_eq!(ui.screen().count(preview)?, 1);
         if to == "live" {
-            assert!(ui.shows("关注直播间 101"));
+            assert!(ui.screen().layout_nodes().iter().any(|node| {
+                !node.hidden
+                    && node
+                        .text
+                        .as_ref()
+                        .is_some_and(|label| label.text.text == "关注直播间 101")
+            }));
         }
         ui.drop_held()?;
+        if to == "live" {
+            assert!(ui.shows("关注直播间 101"));
+        }
         assert!(
             ui.screen()
                 .accessibility_state(&format!("id:home-tab-{to}"))?

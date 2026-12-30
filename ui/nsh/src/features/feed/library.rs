@@ -28,7 +28,6 @@ pub(super) fn selection_overlay(
     press: impl Fn() + 'static,
 ) -> View {
     ui_nsh_widgets::library_list::selection_overlay(
-        move || format!("{prefix}-select-{}", index()),
         move || {
             b.revision.get();
             b.rows.with(|r| {
@@ -44,6 +43,7 @@ pub(super) fn selection_overlay(
             press();
         },
     )
+    .bind_test_id(move || format!("{prefix}-select-{}", index()))
 }
 
 impl Browser {

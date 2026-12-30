@@ -1,6 +1,18 @@
+diff --git a/crates/nsh-platform-android/java/com/longbridge/nsh/ImageBytes.java b/crates/nsh-platform-android/java/com/longbridge/nsh/ImageBytes.java
+index 5cacf42..da11586 100644
+--- a/crates/nsh-platform-android/java/com/longbridge/nsh/ImageBytes.java
++++ b/crates/nsh-platform-android/java/com/longbridge/nsh/ImageBytes.java
+@@ -42,6 +42,7 @@ final class ImageBytes {
+                 new ByteArrayOutputStream(length > 0 ? (int) Math.min(length, MAX_RESERVED) : 1 << 16);
+         byte[] buffer = new byte[1 << 15];
+         for (int n; (n = in.read(buffer)) > 0; ) {
++            if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException("image cancelled");
+             long read = (long) out.size() + n;
+             if (read > limit) throw new TooLarge(limit, read);
+             out.write(buffer, 0, n);
 diff --git a/crates/nsh-platform-android/java/com/longbridge/nsh/ImageTasks.java b/crates/nsh-platform-android/java/com/longbridge/nsh/ImageTasks.java
 new file mode 100644
-index 000000000..fc651103f
+index 0000000..1bad7d2
 --- /dev/null
 +++ b/crates/nsh-platform-android/java/com/longbridge/nsh/ImageTasks.java
 @@ -0,0 +1,151 @@
@@ -21,7 +33,7 @@ index 000000000..fc651103f
 +/** Bounded image work. A cancelled queued job releases its inputs immediately. */
 +final class ImageTasks {
 +    static final int QUEUED = 64;
-+    static final long MAX_BYTES = 64L << 20;
++    static final long MAX_BYTES = ImageBytes.MAX_BYTES;
 +    static final int SOURCES = 128;
 +    private static final Object SOURCE_LOCK = new Object();
 +    private static final IdentityHashMap<byte[], Integer> SOURCE_ARRAYS = new IdentityHashMap<>();
@@ -35,10 +47,10 @@ index 000000000..fc651103f
 +    static final AtomicLong FAILURES = new AtomicLong();
 +    static final AtomicLong LIMITED_READS = new AtomicLong();
 +    static final AtomicLong PREPARE_ERRORS = new AtomicLong();
-+    private static final Pool READS = new Pool(6, "nsh-image-reads");
-+    private static final Pool DECODES = new Pool(4, "nsh-images");
++    private static final Pool READS = new Pool(6, "nsh-image-reads", 0);
++    private static final Pool DECODES = new Pool(4, "nsh-images", 8L << 20);
 +
-+    private static final Pool DISCONNECTS = new Pool(1, "nsh-image-disconnect");
++    private static final Pool DISCONNECTS = new Pool(1, "nsh-image-disconnect", 0);
 +
 +    private ImageTasks() {}
 +
@@ -96,10 +108,10 @@ index 000000000..fc651103f
 +        final AtomicLong active = new AtomicLong();
 +        final ThreadPoolExecutor executor;
 +
-+        Pool(int workers, String name) {
++        Pool(int workers, String name, long stackSize) {
 +            executor = new ThreadPoolExecutor(workers, workers, 0, TimeUnit.MILLISECONDS,
 +                    new ArrayBlockingQueue<>(QUEUED), r -> {
-+                        Thread thread = new Thread(r, name);
++                        Thread thread = new Thread(null, r, name, stackSize);
 +                        thread.setDaemon(true);
 +                        return thread;
 +                    }, new ThreadPoolExecutor.AbortPolicy());
@@ -156,7 +168,7 @@ index 000000000..fc651103f
 +    }
 +}
 diff --git a/crates/nsh-platform-android/java/com/longbridge/nsh/Images.java b/crates/nsh-platform-android/java/com/longbridge/nsh/Images.java
-index 2779da677..a15abde98 100644
+index 12949b5..185452f 100644
 --- a/crates/nsh-platform-android/java/com/longbridge/nsh/Images.java
 +++ b/crates/nsh-platform-android/java/com/longbridge/nsh/Images.java
 @@ -13,8 +13,6 @@ import java.nio.ByteBuffer;
@@ -168,13 +180,19 @@ index 2779da677..a15abde98 100644
  import java.util.concurrent.Future;
  import java.util.concurrent.atomic.AtomicLong;
  import java.util.function.Consumer;
-@@ -182,23 +180,6 @@ final class Images {
+@@ -188,29 +186,6 @@ final class Images {
      /** The only {@code content:} URIs an image source reads: MediaStore items, as the core grants them. */
      private static final String MEDIA_STORE = "content://media/";
  
+-    /**
+-     * The stack of a {@link #POOL} thread. Reading and drawing an SVG recurses once per level, and one 1024 levels deep
+-     * is still read ({@code MAX_DEPTH} in {@code nsh_core::svg}): a chain of patterns that long takes 4 to 6 MB in a
+-     * release build, and a thread has 1 MB by default. Only the pages a decode touches take memory.
+-     */
+-    private static final long DECODE_STACK = 8 << 20;
 -    /** Decodes, and reads of bytes the engine holds ({@code data:} URIs, blobs): work that never waits on I/O. */
 -    private static final ExecutorService POOL = Executors.newFixedThreadPool(4, r -> {
--        Thread t = new Thread(r, "nsh-images");
+-        Thread t = new Thread(null, r, "nsh-images", DECODE_STACK);
 -        t.setDaemon(true);
 -        return t;
 -    });
@@ -192,15 +210,15 @@ index 2779da677..a15abde98 100644
      /** Encoded images kept for `Image.prefetch` / `getSize` until a view decodes them. */
      private static final LruCache<String, byte[]> DATA = new LruCache<String, byte[]>(32 << 20) {
          @Override
-@@ -230,6 +211,7 @@ final class Images {
-         final List<Callback> waiters = new ArrayList<>();
+@@ -250,6 +225,7 @@ final class Images {
+         String stamp;
          /** A pixel buffer's copy into a bitmap ({@link #copyPixels}); null for other images, which download. */
          Future<?> task;
 +        volatile boolean cancelled;
          /** The copy's own native handle, released once: by the copy, or by a cancel that comes first. */
          final AtomicLong handle = new AtomicLong();
  
-@@ -273,7 +255,7 @@ final class Images {
+@@ -295,7 +271,7 @@ final class Images {
          }
  
          /**
@@ -209,7 +227,7 @@ index 2779da677..a15abde98 100644
           * from the images that show now for as long as the server takes: closing its connection does.
           */
          synchronized void cancel() {
-@@ -282,7 +264,7 @@ final class Images {
+@@ -304,7 +280,7 @@ final class Images {
              HttpURLConnection c = connection;
              connection = null;
              // Off the UI thread: it closes a socket.
@@ -218,7 +236,7 @@ index 2779da677..a15abde98 100644
          }
      }
  
-@@ -297,7 +279,7 @@ final class Images {
+@@ -319,7 +295,7 @@ final class Images {
  
      /** Fits SVG documents in a square icon slot on the image threads. */
      Future<?> loadSvgIcons(String[] documents, int size, Consumer<Bitmap[]> done) {
@@ -227,7 +245,7 @@ index 2779da677..a15abde98 100644
              Bitmap[] icons = new Bitmap[documents.length];
              int[] dimensions = new int[2 * documents.length];
              try {
-@@ -313,7 +295,7 @@ final class Images {
+@@ -335,7 +311,7 @@ final class Images {
                  // An icon that cannot be decoded falls back to the platform drawable.
              }
              main.post(() -> done.accept(icons));
@@ -236,7 +254,22 @@ index 2779da677..a15abde98 100644
      }
  
      /**
-@@ -373,11 +355,13 @@ final class Images {
+@@ -424,24 +400,26 @@ final class Images {
+      * one. Not on {@link #READS}, where it would wait behind downloads. One that is gone leaves its image.
+      */
+     private void check(String uri, String old, List<Callback> shown) {
+-        POOL.execute(() -> {
++        ImageTasks.decode(() -> {
+             String now = stamp(uri);
+             if (now == null || now.equals(old)) return;
+             main.post(() -> {
+                 STAMPS.put(uri, now);
+                 for (Callback callback : shown) callback.changed(uri);
+             });
+-        });
++        }, () -> {}, () -> {});
+     }
+ 
      /** Copies the pixel buffer of {@code request} into a bitmap on the image threads, then finishes it. */
      private void copyPixels(Inflight request) {
          request.handle.set(retain.getAsLong());
@@ -251,7 +284,7 @@ index 2779da677..a15abde98 100644
                  image = pixelImage(pixels, handle, request.uri, request.blurPx);
                  if (image == null) error = "no pixels for " + request.uri;
              } catch (Exception | OutOfMemoryError e) {
-@@ -385,11 +369,15 @@ final class Images {
+@@ -449,11 +427,15 @@ final class Images {
              } finally {
                  if (handle != 0) Native.release(handle);
              }
@@ -268,7 +301,7 @@ index 2779da677..a15abde98 100644
      }
  
      /** The bitmap of pixel buffer {@code uri}, blurred by {@code blurPx}; null when no source holds it any more. */
-@@ -438,7 +426,9 @@ final class Images {
+@@ -502,7 +484,9 @@ final class Images {
      private void fetch(String uri, Inflight request, InfoCallback info) {
          byte[] data = DATA.get(uri);
          if (data != null) {
@@ -279,7 +312,7 @@ index 2779da677..a15abde98 100644
              return;
          }
          Download download = downloads.get(uri);
-@@ -447,21 +437,29 @@ final class Images {
+@@ -511,7 +495,7 @@ final class Images {
              download.handle.set(retain.getAsLong());
              downloads.put(uri, download);
              Download started = download;
@@ -288,10 +321,11 @@ index 2779da677..a15abde98 100644
                  long handle = started.handle.getAndSet(0);
                  byte[] bytes = null;
                  String error = null;
-                 try {
+@@ -521,14 +505,23 @@ final class Images {
                      bytes = read(uri, started, handle);
--                } catch (Exception e) {
-+                } catch (Exception | OutOfMemoryError e) {
+                 } catch (Exception | OutOfMemoryError e) {
+                     // Out of memory as well: a download left in `downloads` keeps its waiters and all later ones waiting.
++                    if (e instanceof ImageBytes.TooLarge) ImageTasks.LIMITED_READS.incrementAndGet();
                      error = String.valueOf(e);
                  } finally {
                      if (handle != 0) Native.release(handle);
@@ -313,15 +347,18 @@ index 2779da677..a15abde98 100644
          }
          if (request != null) download.requests.add(request);
          if (info != null) download.infos.add(info);
-@@ -472,25 +470,36 @@ final class Images {
+@@ -539,28 +532,38 @@ final class Images {
          return uri.startsWith("data:") || uri.startsWith("blob:");
      }
  
 -    private void bytesReady(String uri, Download download, byte[] bytes, String error) {
 -        if (downloads.get(uri) != download) return;
 -        downloads.remove(uri);
--        if (bytes != null && !download.infos.isEmpty()) DATA.put(uri, bytes);
+-        // A file is read again: that is no download, and it may have been written since.
+-        if (bytes != null && !download.infos.isEmpty() && !isFile(uri)) DATA.put(uri, bytes);
+-        if (download.stamp != null) STAMPS.put(uri, download.stamp);
 -        for (Inflight request : download.requests) {
+-            request.stamp = download.stamp;
 -            if (bytes != null) serve(uri, bytes, request, null);
 -            else finish(request, null, error);
 -        }
@@ -333,8 +370,10 @@ index 2779da677..a15abde98 100644
 +        try {
 +            if (downloads.get(uri) != download) return;
 +            downloads.remove(uri);
-+            if (encoded != null && !download.infos.isEmpty()) DATA.put(uri, encoded.bytes);
++            if (encoded != null && !download.infos.isEmpty() && !isFile(uri)) DATA.put(uri, encoded.bytes);
++            if (download.stamp != null) STAMPS.put(uri, download.stamp);
 +            for (Inflight request : download.requests) {
++                request.stamp = download.stamp;
 +                if (encoded != null) serve(uri, encoded, request, null);
 +                else finish(request, null, error);
 +            }
@@ -360,20 +399,20 @@ index 2779da677..a15abde98 100644
              // An SVG's size takes parsing it, a photo's reading its EXIF orientation: measured on the image threads.
 -            POOL.submit(() -> {
 +            encoded.retain();
-+            ImageTasks.read(() -> {
++            ImageTasks.decode(() -> {
                  int[] size = new int[4];
                  try {
                      if (maybeSvg(bytes) && Native.svg(bytes, -1, 0, size, new float[2]) != null) {
-@@ -507,7 +516,7 @@ final class Images {
-                     if (pixels != null) info.done(pixels[0], pixels[1], null);
-                     else info.done(0, 0, "cannot read the size of " + uri);
-                 });
+@@ -576,7 +579,7 @@ final class Images {
+                     String error = String.valueOf(e);
+                     main.post(() -> info.done(0, 0, error));
+                 }
 -            });
 +            }, encoded::close, () -> fail(null, info, "image queue is full"));
              return;
          }
          if (request == null || inflight.get(request.key) != request) return;
-@@ -515,7 +524,10 @@ final class Images {
+@@ -584,7 +587,10 @@ final class Images {
          int svgPx = Math.max(request.maxPx, 0), blurPx = request.blurPx;
          int maxPx = unsized ? displayPx() : request.maxPx;
          int coverWidth = unsized ? 0 : request.coverWidth, coverHeight = unsized ? 0 : request.coverHeight;
@@ -385,7 +424,7 @@ index 2779da677..a15abde98 100644
              Image image = null;
              String error = null;
              try {
-@@ -526,11 +538,12 @@ final class Images {
+@@ -595,11 +601,12 @@ final class Images {
              } catch (Exception | OutOfMemoryError e) {
                  error = String.valueOf(e);
              }
@@ -399,7 +438,7 @@ index 2779da677..a15abde98 100644
      }
  
      /**
-@@ -538,7 +551,10 @@ final class Images {
+@@ -607,7 +614,10 @@ final class Images {
       * frame that shows it, instead of in that frame.
       */
      private static void uploadSoon(Image image) {
@@ -411,7 +450,7 @@ index 2779da677..a15abde98 100644
      }
  
      /** The pixel size in a bitmap's header, as the image is shown ({@link #decode}); null when it has none. */
-@@ -773,6 +789,7 @@ final class Images {
+@@ -821,6 +831,7 @@ final class Images {
          request.waiters.remove(callback);
          if (!request.waiters.isEmpty()) return;
          inflight.remove(key);
@@ -419,65 +458,11 @@ index 2779da677..a15abde98 100644
          if (request.task != null) {
              request.task.cancel(false);
              // A copy cancelled before it started never takes its handle.
-@@ -795,6 +812,7 @@ final class Images {
+@@ -843,6 +854,7 @@ final class Images {
      private void finish(Inflight request, Image image, String error) {
          if (inflight.get(request.key) != request) return;
          inflight.remove(request.key);
 +        if (image == null) ImageTasks.FAILURES.incrementAndGet();
          if (image != null && image.content instanceof Bitmap) {
              // Another surface may have finished the same variant while this one decoded.
-             Image cached = Native.cachedImage(request.key);
-@@ -895,11 +913,14 @@ final class Images {
-                     throw new java.io.IOException("HTTP " + status);
-                 }
-                 long total = Math.max(0, c.getContentLengthLong());
-+                checkBytes(total);
-                 InputStream in = c.getInputStream();
--                java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(total > 0 ? (int) Math.min(total, 1 << 26) : 1 << 16);
-+                java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(total > 0 ? (int) Math.min(total, 1 << 16) : 1 << 16);
-                 byte[] buffer = new byte[1 << 15];
-                 long last = 0;
-                 for (int n; (n = in.read(buffer)) > 0; ) {
-+                    if (download.cancelled() || Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException("image cancelled");
-+                    checkBytes((long) out.size() + n);
-                     out.write(buffer, 0, n);
-                     long now = android.os.SystemClock.uptimeMillis();
-                     long loaded = out.size();
-@@ -928,7 +949,7 @@ final class Images {
-             android.net.Uri item = android.net.Uri.parse(uri).buildUpon().scheme("content").authority("media").build();
-             try (InputStream in = resolver.openInputStream(item)) {
-                 if (in == null) throw new java.io.FileNotFoundException(uri);
--                return Net.readAll(in);
-+                return readBounded(in);
-             }
-         }
-         String path = uri;
-@@ -948,7 +969,27 @@ final class Images {
-             if (path == null) throw new java.io.FileNotFoundException(uri);
-         }
-         try (InputStream in = new FileInputStream(path)) {
--            return Net.readAll(in);
-+            return readBounded(in);
-+        }
-+    }
-+
-+    private static void checkBytes(long bytes) throws java.io.IOException {
-+        if (bytes > ImageTasks.MAX_BYTES) {
-+            ImageTasks.LIMITED_READS.incrementAndGet();
-+            throw new java.io.IOException("image exceeds byte limit");
-+        }
-+    }
-+
-+    private static byte[] readBounded(InputStream input) throws java.io.IOException {
-+        try (InputStream in = input) {
-+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
-+            byte[] buffer = new byte[1 << 15];
-+            for (int n; (n = in.read(buffer)) > 0; ) {
-+                if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException("image cancelled");
-+                checkBytes((long) out.size() + n);
-+                out.write(buffer, 0, n);
-+            }
-+            return out.toByteArray();
-         }
-     }
- 
+             String key = stamped(request.key, request.stamp);
