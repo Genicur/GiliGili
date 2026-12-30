@@ -144,7 +144,7 @@ fn phone_settings_align_compact_rows_inline_hold_and_speed_grid() -> Result<(), 
     ui.wait_for("id:settings-rate >> text:1×")?;
     ui.press("id:settings-search")?;
     ui.type_text("id:settings-query", "自定义倍速")?;
-    ui.press("id:find-settings-rates")?;
+    ui.press("id:settings-results >> text:自定义倍速列表")?;
     ui.wait_for("id:rates-reset")?;
     ui.press("id:rates-reset")?;
     wait_selected(&mut ui, "id:rate-option-5")?;

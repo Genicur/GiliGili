@@ -92,7 +92,7 @@ fn tv_exposes_volume_balance_with_dpad_and_hides_buffer_controls() -> Result<(),
 
     ui.press("id:settings-search")?;
     ui.type_text("id:settings-query", "响度")?;
-    ui.wait_for("id:find-settings-volume-balance")?;
+    ui.wait_for("id:settings-results >> text:自动平衡视频音量")?;
     key(&mut ui, "down")?;
     key(&mut ui, "ok")?;
     ui.wait_until(
@@ -105,11 +105,11 @@ fn tv_exposes_volume_balance_with_dpad_and_hides_buffer_controls() -> Result<(),
     ui.type_text("id:settings-query", "缓冲")?;
     ui.wait_for("text:没有匹配的设置")?;
     for hidden in [
-        "id:find-settings-vod-buffer-size",
-        "id:find-settings-vod-buffer-duration",
-        "id:find-settings-live-buffer-size",
-        "id:find-settings-live-buffer-duration",
-        "id:find-settings-reset-buffers",
+        "id:settings-results >> text:点播缓冲大小",
+        "id:settings-results >> text:点播缓冲时长",
+        "id:settings-results >> text:直播缓冲大小",
+        "id:settings-results >> text:直播缓冲时长",
+        "id:settings-results >> text:恢复默认缓冲设置",
     ] {
         assert!(
             ui.screen().id(hidden).is_err(),

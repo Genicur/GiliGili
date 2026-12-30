@@ -29,7 +29,7 @@ impl Details {
                     }
                 };
                 let item = view()
-                    .bind_test_id(move || format!("danmaku-row-{}", at.index()))
+                    .test_id("danmaku-row")
                     .role(AccessibilityRole::Button)
                     .min_h(px(if self.shell.tv { 48. } else { 40. }))
                     .px(px(6.))
@@ -88,12 +88,11 @@ impl Details {
                                     || true,
                                     move || panel.request_recall(self, at.index()),
                                 )
-                                .bind_test_id(move || format!("danmaku-recall-{}", at.index()))
                             },
                         ))
                         .child(
                             icon_button(ctx, MORE_HORIZ, "弹幕操作", || false, || false, more)
-                                .bind_test_id(move || format!("danmaku-more-{}", at.index())),
+                                .test_id("danmaku-more"),
                         )
                 } else {
                     item

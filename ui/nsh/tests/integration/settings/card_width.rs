@@ -25,7 +25,7 @@ fn tablet_widths_have_separate_values_and_reset_to_the_selected_preset() -> Resu
     ui.wait_for("id:settings-browse-width >> text:232 dp")?;
     ui.wait_for("id:settings-search-width >> text:160 dp")?;
     ui.press("id:settings-density")?;
-    ui.press("id:setting-choice-0")?;
+    ui.press("id:setting-choice >> nth=0")?;
     wait_selected(&mut ui, "id:settings-density-option-0")?;
     let saved = mobile_client::load_preferences().map_err(|_| "preset widths")?;
     assert!(!saved.card_widths.custom());

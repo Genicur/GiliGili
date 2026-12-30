@@ -65,8 +65,7 @@ fn vertical_adjustments_cancel_restore_and_lower_volume_without_unmuting_or_seek
         height: px(800.),
     })
     .map_err(|_| "narrow layout")?;
-    ui.long_press("id:player-mute")
-        .map_err(|_| "compact volume")?;
+    ui.long_press("label:静音").map_err(|_| "compact volume")?;
     expect(&mut ui, "text:声音与亮度")?;
     expect(&mut ui, "id:player-volume")?;
     key(&mut ui, "back")?;
@@ -76,7 +75,7 @@ fn vertical_adjustments_cancel_restore_and_lower_volume_without_unmuting_or_seek
     })
     .map_err(|_| "wide layout")?;
     assert_eq!(media_id(ui.screen()), Some(id));
-    ui.long_press("id:player-mute").map_err(|_| "volume")?;
+    ui.long_press("label:静音").map_err(|_| "volume")?;
     expect(&mut ui, "label:亮度恢复跟随系统")?;
     ui.press("id:player-choice-0").map_err(|_| "mute")?;
     key(&mut ui, "back")?;
@@ -97,7 +96,7 @@ fn vertical_adjustments_cancel_restore_and_lower_volume_without_unmuting_or_seek
     drag(&mut ui, 0.5, -110., TouchAction::Up)?;
     assert_eq!(read(&ui, "volume")?, volume);
     assert_eq!(read(&ui, "windowBrightness")?, brightness);
-    assert!(ui.screen().id("id:player-unmute").is_ok());
+    assert!(ui.screen().id("label:取消静音").is_ok());
     assert!(!ui.screen().commands().iter().any(|(_, cmd)| {
         matches!(cmd,Command::Native { name, .. } if matches!(name.as_ref(),"hold"|"seek"|"mute"|"toggle"))
     }));
@@ -109,7 +108,7 @@ fn vertical_adjustments_cancel_restore_and_lower_volume_without_unmuting_or_seek
             if pip { 0. } else { brightness }
         );
     }
-    ui.long_press("id:player-unmute").map_err(|_| "sound")?;
+    ui.long_press("label:取消静音").map_err(|_| "sound")?;
     expect(&mut ui, "id:player-options")?;
     for _ in 0..3 {
         key(&mut ui, "pageUp")?;
@@ -131,10 +130,10 @@ fn vertical_adjustments_cancel_restore_and_lower_volume_without_unmuting_or_seek
     let height = stage_size(&ui)?.height.0;
     drag(&mut ui, 0.8, height, TouchAction::Up)?;
     assert_eq!(read(&ui, "volume")?, 0.);
-    ui.press("id:player-unmute").map_err(|_| "unmute at zero")?;
+    ui.press("label:取消静音").map_err(|_| "unmute at zero")?;
     assert_eq!(read(&ui, "volume")?, 0.25);
-    expect(&mut ui, "id:player-mute")?;
-    assert!(ui.screen().id("id:player-unmute").is_err());
+    expect(&mut ui, "label:静音")?;
+    assert!(ui.screen().id("label:取消静音").is_err());
     let stage = "id:player-stage";
     let bounds = ui
         .screen()

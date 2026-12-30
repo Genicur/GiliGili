@@ -130,14 +130,16 @@ fn unsupported_entry_only_switches_to_video_after_explicit_play() -> Result<(), 
     report(&mut ui, first, 52341, true)?;
     ui.back().map_err(|_| "fold audio")?;
     ui.press("id:audio-strip-list").map_err(|_| "queue")?;
-    ui.press("id:audio-episode-1").map_err(|_| "blocked item")?;
+    ui.press("id:audio-episode >> nth=1")
+        .map_err(|_| "blocked item")?;
     ui.wait_for_within("text:本集没有独立音轨", Duration::from_secs(15))
         .map_err(|_| "expected audio restriction")?;
     assert!(ui.screen().id("id:native-player").is_err());
     assert!(ui.screen().id("id:audio-strip-toggle").is_err());
     ui.press("id:audio-strip-list")
         .map_err(|_| "reopen queue")?;
-    ui.press("id:audio-episode-2").map_err(|_| "third item")?;
+    ui.press("id:audio-episode >> nth=2")
+        .map_err(|_| "third item")?;
     ui.wait_for_within("id:audio-strip-toggle", Duration::from_secs(15))
         .map_err(|_| "missing third audio control")?;
     assert!(ui.screen().id("id:native-player").is_err());
@@ -145,7 +147,7 @@ fn unsupported_entry_only_switches_to_video_after_explicit_play() -> Result<(), 
     ui.press("id:audio-strip-list").map_err(|_| "third queue")?;
     assert!(
         ui.screen()
-            .accessibility_state("id:audio-episode-2")
+            .accessibility_state("id:audio-episode >> nth=2")
             .is_ok_and(|s| s.selected)
     );
     ui.back().map_err(|_| "dismiss queue")?;

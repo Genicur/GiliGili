@@ -67,7 +67,7 @@ fn shared_link_background_audio_waits_for_the_first_playing_track() -> Result<()
 fn only_the_current_playing_audio_page_can_request_a_background_session() -> Result<(), &'static str>
 {
     let (_private, mut ui) = guest_live_platform(false, true, true)?;
-    expect(&mut ui, "id:video-card-0")?;
+    expect(&mut ui, "id:video-card >> nth=0")?;
     ui.answer_dialogs_myself();
     accept_incoming(&mut ui, "https://www.bilibili.com/video/BV1vYsL6AEu2?t=42")?;
     let first = wait_media(&mut ui, 0)?;

@@ -434,7 +434,7 @@ fn phone_own_space_fans_account_sections_ime_and_rotation() -> Result<(), String
     ui.wait_for("text:粉丝")?;
     assert!(ui.screen().id("id:search-open").is_err());
     ui.send_host_event("test.cmd", json!("seed-fans"))?;
-    ui.wait_for("id:social-card-0")?;
+    ui.wait_for("id:social-card >> nth=0")?;
     assert!(ui.shows("粉丝一号"));
     ui.send_host_event("test.cmd", json!("empty-fans"))?;
     ui.wait_for("text:暂无内容")?;
@@ -761,7 +761,7 @@ fn phone_public_space_medals_privacy_and_dm_peer_retention_across_guest_login() 
 
     ui.press("text:粉丝勋章")?;
     ui.send_host_event("test.cmd", json!("seed-medals"))?;
-    ui.wait_for("id:social-card-0")?;
+    ui.wait_for("id:social-card >> nth=0")?;
     assert!(ui.shows("主播A"));
     assert!(ui.shows("铁粉 · Lv.12"));
 

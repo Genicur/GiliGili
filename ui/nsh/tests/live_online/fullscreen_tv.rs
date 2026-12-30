@@ -21,17 +21,17 @@ fn fullscreen_browsing_on_tv() -> Result<(), &'static str> {
     }
     expect(&mut ui, "id:player-fullscreen-drawer")?;
     assert!(stage_size(&ui)?.width.0 < 640.);
-    expect(&mut ui, "id:drawer-related-0")?;
+    expect(&mut ui, "id:drawer-related >> nth=0")?;
     for step in ["pageDown", "down", "right", "left"] {
         key(&mut ui, step)?;
     }
     let selected = |ui: &Headless| {
         ui.screen()
-            .accessibility_state("id:drawer-related-6")
+            .accessibility_state("id:drawer-related >> nth=6")
             .is_ok_and(|s| s.selected)
             && ui
                 .screen()
-                .layout("id:drawer-related-6")
+                .layout("id:drawer-related >> nth=6")
                 .ok()
                 .flatten()
                 .is_some_and(|l| !l.clipped && !l.hidden)

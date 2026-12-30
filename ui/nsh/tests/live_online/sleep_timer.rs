@@ -37,8 +37,8 @@ fn pauses(ui: &Headless) -> usize {
 #[ignore = "fetches a real guest playlist"]
 fn alarm_cancellation_pip_and_wait_for_end_before_queue_handoff() -> Result<(), &'static str> {
     let (_private, mut ui) = guest_live_with_pip(true)?;
-    expect(&mut ui, "id:card-more-0")?;
-    ui.press("id:card-more-0").map_err(|_| "more")?;
+    expect(&mut ui, "id:card-more >> nth=0")?;
+    ui.press("id:card-more >> nth=0").map_err(|_| "more")?;
     ui.press("text:播放列表").map_err(|_| "playlist")?;
     ui.press("text:从这里连播").map_err(|_| "start")?;
     let id = wait_media(&mut ui, 0)?;

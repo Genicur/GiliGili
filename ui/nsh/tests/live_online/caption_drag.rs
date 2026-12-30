@@ -29,7 +29,7 @@ fn drag_active_caption_in_picture_coordinates_and_save_only_on_release() -> Resu
     ui.press("id:settings-drag-captions")?;
     ui.wait_for("text:已保存")?;
     ui.press("id:settings-subtitles")?;
-    ui.press("id:setting-choice-1")?;
+    ui.press("id:setting-choice >> nth=1")?;
     ui.wait_for("text:已保存")?;
     key(&mut ui, "back")?;
     let id = open_upload(&mut ui, "https://www.bilibili.com/video/BV1vYsL6AEu2")?;

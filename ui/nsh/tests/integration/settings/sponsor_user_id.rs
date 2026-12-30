@@ -8,8 +8,8 @@ fn sponsor_private_user_id_supports_generate_copy_edit_and_regenerate() -> Resul
     ui.wait_for("id:settings-search")?;
     ui.press("id:settings-search")?;
     ui.type_text("id:settings-query", "SponsorBlock")?;
-    ui.wait_for("id:find-settings-sponsor")?;
-    ui.press("id:find-settings-sponsor")?;
+    ui.wait_for("id:settings-results >> text:空降助手 · SponsorBlock")?;
+    ui.press("id:settings-results >> text:空降助手 · SponsorBlock")?;
     ui.press("id:settings-sponsor")?;
     ui.wait_for("id:sponsor-settings")?;
 

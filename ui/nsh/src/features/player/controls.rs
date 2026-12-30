@@ -484,13 +484,7 @@ impl Player {
             || false,
             move || self.hud_press(Tool::Play),
         )
-        .bind_test_id(move || {
-            if playing.get() {
-                "player-pause".to_owned()
-            } else {
-                "player-play".to_owned()
-            }
-        })
+        .test_id("player-playback")
         .on_long_press(move || {
             self.shell.note_touch_input();
             self.end_options();
@@ -507,13 +501,7 @@ impl Player {
                 move || muted.get(),
                 move || self.hud_press(Tool::Sound),
             )
-            .bind_test_id(move || {
-                if muted.get() {
-                    "player-unmute".to_owned()
-                } else {
-                    "player-mute".to_owned()
-                }
-            })
+            .test_id("player-sound")
             .on_long_press(move || {
                 self.shell.note_touch_input();
                 self.show_menu(Menu::Sound);
@@ -997,13 +985,7 @@ impl Player {
                         || false,
                         move || self.hud_press(Tool::Fullscreen),
                     )
-                    .bind_test_id(move || {
-                        if self.is_fullscreen() {
-                            "player-collapse".to_owned()
-                        } else {
-                            "player-fullscreen".to_owned()
-                        }
-                    })
+                    .test_id("player-fullscreen-toggle")
                     .ml(spacing)
                 },
             ))

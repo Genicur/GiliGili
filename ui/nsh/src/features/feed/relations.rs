@@ -301,7 +301,7 @@ impl Follows {
         view()
             .absolute()
             .inset_0()
-            .bind_test_id(move || format!("relation-select-{}", at.index()))
+            .test_id("relation-select")
             .role(AccessibilityRole::Button)
             .label(move || {
                 let index = at.index();
@@ -2074,7 +2074,7 @@ mod tests {
                 .accessibility_state("id:relation-batch-assign")?
                 .disabled
         );
-        ui.press("id:relation-select-1")?;
+        ui.press("id:relation-select >> nth=1")?;
         ui.wait_for("text:已选 2 位")?;
 
         ui.press("id:relation-batch-assign")?;

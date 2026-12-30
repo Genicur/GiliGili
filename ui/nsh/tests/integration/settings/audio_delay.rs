@@ -15,7 +15,7 @@ fn settings_audio_delay_persists_across_tv_tablet_and_phone() -> Result<(), Stri
         ui.press("id:settings-search")?;
         ui.wait_for("id:settings-query")?;
         ui.type_text("id:settings-query", "回音壁")?;
-        ui.wait_for("id:find-settings-audio-delay")?;
+        ui.wait_for("id:settings-results >> text:音画同步偏移")?;
         key(&mut ui, "back")?;
 
         ui.press("id:settings-audio-delay")?;
@@ -56,7 +56,7 @@ fn settings_audio_delay_persists_across_tv_tablet_and_phone() -> Result<(), Stri
         tablet.press("id:settings-search")?;
         tablet.wait_for("id:settings-query")?;
         tablet.type_text("id:settings-query", "音画同步")?;
-        tablet.wait_for("id:find-settings-audio-delay")?;
+        tablet.wait_for("id:settings-results >> text:音画同步偏移")?;
         key(&mut tablet, "back")?;
 
         tablet.press("id:settings-audio-delay")?;

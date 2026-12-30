@@ -95,7 +95,7 @@ pub fn transcript_row(
     focused: impl Fn(usize) -> bool + Copy + 'static,
     copy: impl Fn(usize) + 'static,
 ) -> View {
-    let line = line.bind_test_id(move || format!("caption-line-{}", at.index()));
+    let line = line.test_id("caption-line");
     if !shareable || !ctx.get_untracked().is_tablet() {
         return line;
     }
@@ -112,7 +112,7 @@ pub fn transcript_row(
                 || false,
                 move || copy(at.index()),
             )
-            .bind_test_id(move || format!("caption-link-{}", at.index())),
+            .label(move || format!("复制第 {} 行的时间戳链接", at.index() + 1)),
         )
 }
 

@@ -61,18 +61,18 @@ fn start_web_demo(form_factor: WebFormFactor, width: f32, height: f32) -> Result
 fn pure_memory_web_demo_boots_phone_and_tablet_and_hides_native_only_controls() -> Result<(), String>
 {
     let mut phone = start_web_demo(WebFormFactor::Phone, 390., 844.)?;
-    phone.wait_for_within("id:video-card-0", Duration::from_secs(5))?;
+    phone.wait_for_within("id:video-card >> nth=0", Duration::from_secs(5))?;
     assert!(phone.screen().id("id:nav-downloads").is_err());
-    phone.press("id:video-card-0")?;
+    phone.press("id:video-card >> nth=0")?;
     phone.wait_for_within("id:detail-action-bar", Duration::from_secs(5))?;
     assert!(phone.screen().id("id:detail-like").is_ok());
     assert!(phone.screen().id("id:download-open").is_err());
 
     let mut tablet = start_web_demo(WebFormFactor::Tablet, 1180., 820.)?;
     tablet.wait_for_within("id:rail-home", Duration::from_secs(5))?;
-    tablet.wait_for_within("id:video-card-0", Duration::from_secs(5))?;
+    tablet.wait_for_within("id:video-card >> nth=0", Duration::from_secs(5))?;
     assert!(tablet.screen().id("id:rail-downloads").is_err());
-    tablet.press("id:video-card-0")?;
+    tablet.press("id:video-card >> nth=0")?;
     tablet.wait_for_within("id:detail-action-bar", Duration::from_secs(5))?;
     assert!(tablet.screen().id("id:detail-like").is_ok());
     assert!(tablet.screen().id("id:download-open").is_err());
@@ -115,7 +115,7 @@ fn pure_memory_web_demo_boots_phone_and_tablet_and_hides_native_only_controls() 
 
     tablet.send_host_event(host::FORM_FACTOR, json!("phone"))?;
     tablet.wait_until("switched to phone layout", Duration::from_secs(3), |s| {
-        s.id("id:rail-settings").is_err() && s.id("id:video-card-0").is_ok()
+        s.id("id:rail-settings").is_err() && s.id("id:video-card >> nth=0").is_ok()
     })?;
     Ok(())
 }

@@ -677,9 +677,7 @@ impl Rules {
                                                         .label(move || {
                                                             format!("编辑{} {}", kind(), value())
                                                         })
-                                                        .bind_test_id(move || {
-                                                            format!("rule-{}", at.index())
-                                                        })
+                                                        .test_id("rule")
                                                         .on_press(move || {
                                                             self.touch(Focus::Row(at.index()))
                                                         })
@@ -723,9 +721,7 @@ impl Rules {
                                                             self.touch(Focus::Delete(at.index()))
                                                         },
                                                     )
-                                                    .bind_test_id(move || {
-                                                        format!("rule-erase-{}", at.index())
-                                                    }),
+                                                    .test_id("rule-erase"),
                                                 )
                                         },
                                     )

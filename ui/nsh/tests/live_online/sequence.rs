@@ -48,8 +48,8 @@ fn repeat(ui: &mut Headless) -> Result<(), &'static str> {
 fn repeat_temporarily_overrides_stop_and_reversing_keeps_the_current_session()
 -> Result<(), &'static str> {
     let (_dir, mut ui) = guest_live()?;
-    expect(&mut ui, "id:card-more-0")?;
-    ui.press("id:card-more-0").map_err(|_| "more")?;
+    expect(&mut ui, "id:card-more >> nth=0")?;
+    ui.press("id:card-more >> nth=0").map_err(|_| "more")?;
     ui.press("text:播放列表").map_err(|_| "queue")?;
     ui.press("text:从这里连播").map_err(|_| "start")?;
     let first = wait_media(&mut ui, 0)?;

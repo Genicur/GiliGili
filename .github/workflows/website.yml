@@ -11,7 +11,6 @@ on:
       - '.github/workflows/website.yml'
       - 'scripts/web/**'
       - 'scripts/mobile/nsh.rev'
-      - 'patches/nsh/core-test-id.patch'
       - 'apps/web/**'
       - 'ui/nsh/**'
       - 'ui/gpui/**'
@@ -27,7 +26,6 @@ on:
       - '.github/workflows/website.yml'
       - 'scripts/web/**'
       - 'scripts/mobile/nsh.rev'
-      - 'patches/nsh/core-test-id.patch'
       - 'apps/web/nsh/**'
       - 'apps/web/demo/**'
       - 'ui/nsh/**'
@@ -135,7 +133,7 @@ jobs:
             while IFS= read -r path; do
               [[ -z "$path" ]] && continue
               case "$path" in
-                apps/web/nsh/*|apps/web/demo/*|ui/nsh/*|shared/*|scripts/mobile/nsh.rev|patches/nsh/core-test-id.patch|scripts/web/sync-demos.sh|scripts/web/check-nsh.sh)
+                apps/web/nsh/*|apps/web/demo/*|ui/nsh/*|shared/*|scripts/mobile/nsh.rev|scripts/web/sync-demos.sh|scripts/web/check-nsh.sh)
                   build_nsh=true
                   ;;
               esac
@@ -172,7 +170,7 @@ jobs:
           while IFS= read -r path; do
             [[ -z "$path" ]] && continue
             case "$path" in
-              apps/web/nsh/*|apps/web/demo/*|ui/nsh/*|shared/*|scripts/web/*|scripts/mobile/nsh.rev|patches/nsh/core-test-id.patch|.github/workflows/website.yml)
+              apps/web/nsh/*|apps/web/demo/*|ui/nsh/*|shared/*|scripts/web/*|scripts/mobile/nsh.rev|.github/workflows/website.yml)
                 run_check=true
                 break
                 ;;
@@ -195,21 +193,18 @@ jobs:
         if: steps.scope.outputs.run_check == 'true'
         uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
-          path: outputs/mobile/build/sources/nsh-upstream
+          path: outputs/mobile/build/sources/nsh-runtime
           key: web-nsh-src-${{ hashFiles('scripts/mobile/nsh.rev') }}
-      - name: Checkout and patch pinned NSH runtime
+      - name: Checkout pinned NSH runtime
         if: steps.scope.outputs.run_check == 'true'
         run: |
           rev=$(tr -d '[:space:]' < scripts/mobile/nsh.rev)
           mkdir -p outputs/mobile/build/sources
-          bash scripts/mobile/nsh-checkout outputs/mobile/build/sources/nsh-upstream "$rev"
-          rm -rf outputs/mobile/build/sources/nsh-runtime
-          cp -a outputs/mobile/build/sources/nsh-upstream outputs/mobile/build/sources/nsh-runtime
-          git -C outputs/mobile/build/sources/nsh-runtime apply "$PWD/patches/nsh/core-test-id.patch"
+          bash scripts/mobile/nsh-checkout outputs/mobile/build/sources/nsh-runtime "$rev"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         if: steps.scope.outputs.run_check == 'true'
         with:
-          shared-key: web-nsh-check-${{ hashFiles('scripts/mobile/nsh.rev', 'patches/nsh/core-test-id.patch') }}
+          shared-key: web-nsh-check-${{ hashFiles('scripts/mobile/nsh.rev') }}
           cache-bin: 'false'
           workspaces: apps/web/nsh
       - name: Run NSH web regression checks
@@ -252,19 +247,16 @@ jobs:
       - name: Cache NSH source
         uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
-          path: outputs/mobile/build/sources/nsh-upstream
+          path: outputs/mobile/build/sources/nsh-runtime
           key: web-nsh-src-${{ hashFiles('scripts/mobile/nsh.rev') }}
-      - name: Checkout and patch pinned NSH runtime
+      - name: Checkout pinned NSH runtime
         run: |
           rev=$(tr -d '[:space:]' < scripts/mobile/nsh.rev)
           mkdir -p outputs/mobile/build/sources
-          bash scripts/mobile/nsh-checkout outputs/mobile/build/sources/nsh-upstream "$rev"
-          rm -rf outputs/mobile/build/sources/nsh-runtime
-          cp -a outputs/mobile/build/sources/nsh-upstream outputs/mobile/build/sources/nsh-runtime
-          git -C outputs/mobile/build/sources/nsh-runtime apply "$PWD/patches/nsh/core-test-id.patch"
+          bash scripts/mobile/nsh-checkout outputs/mobile/build/sources/nsh-runtime "$rev"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
-          shared-key: web-nsh-wasm-${{ hashFiles('scripts/mobile/nsh.rev', 'patches/nsh/core-test-id.patch') }}
+          shared-key: web-nsh-wasm-${{ hashFiles('scripts/mobile/nsh.rev') }}
           cache-bin: 'false'
           workspaces: apps/web/nsh
       - name: Build and verify NSH WebAssembly demo

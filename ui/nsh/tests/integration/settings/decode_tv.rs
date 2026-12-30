@@ -14,8 +14,8 @@ fn tv_exposes_decode_setting_without_super_resolution() -> Result<(), String> {
     assert!(ui.screen().id("id:settings-vod-buffer-size").is_err());
     assert!(ui.screen().id("id:settings-super-resolution").is_err());
     ui.press("id:settings-hardware-decode")?;
-    ui.wait_for("id:setting-choice-2 >> text:软件解码")?;
-    ui.press("id:setting-choice-2")?;
+    ui.wait_for("id:setting-choice >> nth=2 >> text:软件解码")?;
+    ui.press("id:setting-choice >> nth=2")?;
     ui.wait_for("id:settings-hardware-decode >> text:软件解码")?;
     assert_eq!(
         mobile_client::load_preferences()

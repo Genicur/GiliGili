@@ -130,12 +130,12 @@ fn portrait_timeline_spans_above_one_row_of_touch_targets() -> Result<(), String
         assert!(track.bounds.size.height.0 >= 44.);
         let mut edge = stage.origin.x.0;
         for name in [
-            "id:player-pause",
+            "label:暂停",
             "id:player-time",
             "id:player-danmaku",
             "id:player-compose",
             "id:player-tracks",
-            "id:player-fullscreen",
+            "label:进入全屏",
         ] {
             let item = s.layout(name)?.ok_or(name)?;
             let b = item.bounds;

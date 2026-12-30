@@ -13,14 +13,14 @@ fn settings_search_locates_shortcut_cheat_sheet_across_viewports() -> Result<(),
     ui.wait_for("text:没有匹配的设置")?;
     ui.clear(field)?;
     ui.type_text(field, "速查")?;
-    ui.wait_for("id:find-settings-shortcuts")?;
+    ui.wait_for("id:settings-results >> label:/^键盘快捷键 /")?;
     key(&mut ui, "down")?;
     for width in [390., 800., 1280.] {
         ui.set_viewport(Size {
             width: px(width),
             height: px(800.),
         })?;
-        wait_selected(&mut ui, "id:find-settings-shortcuts")?;
+        wait_selected(&mut ui, "id:settings-results >> label:/^键盘快捷键 /")?;
     }
     key(&mut ui, "ok")?;
     wait_selected(&mut ui, "id:settings-shortcuts")?;

@@ -32,7 +32,7 @@ fn edit(ui: &mut Headless) -> Result<(), &'static str> {
 fn reordered_routes_keep_identity_and_hidden_tabs_leave_the_back_stack() -> Result<(), &'static str>
 {
     let (_private, mut ui) = guest_live_with_device(false, false, true, false, Some(800))?;
-    expect(&mut ui, "id:video-card-0")?;
+    expect(&mut ui, "id:video-card >> nth=0")?;
     key(&mut ui, "up")?;
     for _ in 0..4 {
         key(&mut ui, "right")?;
@@ -56,7 +56,7 @@ fn reordered_routes_keep_identity_and_hidden_tabs_leave_the_back_stack() -> Resu
         assert_eq!(home.1 == end.1, bottom);
     }
     steps(&mut ui, &["down", "right"])?;
-    assert!(selected(ui.screen(), "id:video-card-1"));
+    assert!(selected(ui.screen(), "id:video-card >> nth=1"));
     edit(&mut ui)?;
     steps(&mut ui, &["down", "ok", "down", "left"])?;
     ui.wait_until("popular first", Duration::from_secs(3), |s| {
@@ -67,19 +67,19 @@ fn reordered_routes_keep_identity_and_hidden_tabs_leave_the_back_stack() -> Resu
     .map_err(|_| "reorder tabs")?;
     assert!(selected(ui.screen(), "id:nav-tab-1"));
     steps(&mut ui, &["back", "back", "back"])?;
-    assert!(selected(ui.screen(), "id:video-card-1"));
+    assert!(selected(ui.screen(), "id:video-card >> nth=1"));
     ui.press("id:rail-account").map_err(|_| "media")?;
     ui.press("id:mine-history").map_err(|_| "history")?;
     expect(&mut ui, "id:history-heading")?;
     key(&mut ui, "back")?;
     key(&mut ui, "back")?;
     key(&mut ui, "tab")?;
-    assert!(selected(ui.screen(), "id:video-card-1"));
+    assert!(selected(ui.screen(), "id:video-card >> nth=1"));
     edit(&mut ui)?;
     steps(&mut ui, &["down", "ok", "down", "ok"])?;
     expect_hidden_home_tab(&mut ui)?;
     steps(&mut ui, &["back", "back", "back"])?;
-    expect(&mut ui, "id:video-card-0")?;
+    expect(&mut ui, "id:video-card >> nth=0")?;
     assert!(ui.screen().id("id:home-tab-0").is_err());
     assert!(selected(ui.screen(), "id:home-tab-1"));
     key(&mut ui, "left")?;

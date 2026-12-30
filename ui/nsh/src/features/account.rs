@@ -1269,7 +1269,7 @@ impl AccountPage {
                 enabled,
                 press,
             );
-            Some(item.bind_test_id(move || format!("account-row-{}", at.index())))
+            Some(item)
         }))
     }
 }

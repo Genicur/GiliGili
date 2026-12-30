@@ -804,14 +804,11 @@ pub(super) fn filters_bar(b: Browser) -> View {
             {
                 line = line.child(b.cloud_history.paused_badge());
             }
-            line
+            line.test_id(if !b.shell.tv && b.route.with(history) {
+                "history-filters"
+            } else {
+                "library-sections"
+            })
         }),
     )
-    .bind_test_id(move || {
-        if !b.shell.tv && b.route.with(history) {
-            "history-filters".to_owned()
-        } else {
-            "library-sections".to_owned()
-        }
-    })
 }

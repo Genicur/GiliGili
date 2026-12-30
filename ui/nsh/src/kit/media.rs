@@ -144,7 +144,7 @@ impl VideoCover {
         }
     }
 
-    fn history_actions(self, index: Rc<dyn Fn() -> usize>, options: Rc<dyn Fn()>) -> View {
+    fn history_actions(self, options: Rc<dyn Fn()>) -> View {
         let data = self.data;
         let size = move || px(TypeScale::for_distance(self.ctx.get().distance).meta);
         let complete =
@@ -210,7 +210,7 @@ impl VideoCover {
             )))
             .child(
                 more_button("记录选项", MORE_HORIZ, 18., move || options())
-                    .bind_test_id(move || format!("history-more-{}", index()))
+                    .test_id("history-more")
                     .right_0()
                     .size(px(32.))
                     .hit_slop(EdgeInsets::all(px(6.)))
@@ -703,7 +703,6 @@ pub struct RowState {
 impl VideoRow {
     pub fn sidebar(
         self,
-        index: impl Fn() -> usize + Copy + 'static,
         focused: impl Fn() -> bool + Copy + 'static,
         press: impl Fn() + 'static,
         options: impl Fn() + Copy + 'static,
@@ -747,7 +746,7 @@ impl VideoRow {
                 move || show_menu || (policy.is_tv() && focused()),
                 move || {
                     more_button("更多操作", MORE_HORIZ, 16., options)
-                        .bind_test_id(move || format!("detail-related-menu-{}", index()))
+                        .test_id("detail-related-menu")
                         .right_0()
                         .bottom_0()
                         .size(px(34.))
@@ -759,14 +758,13 @@ impl VideoRow {
 
     pub fn compact(
         self,
-        index: impl Fn() -> usize + Copy + 'static,
         focused: impl Fn() -> bool + Copy + 'static,
         press: impl Fn() + 'static,
         options: impl Fn() + Copy + 'static,
     ) -> View {
         let row = self
             .render(true, focused, || false, press)
-            .bind_test_id(move || format!("related-{}", index()));
+            .test_id("related");
         view().w_full().child(with_card_menu(row, options)).child(
             self.cover
                 .ctx
@@ -779,7 +777,7 @@ impl VideoRow {
                         .size(px(38.))
                         .items_center()
                         .justify_center()
-                        .bind_test_id(move || format!("related-more-{}", index()))
+                        .test_id("related-more")
                 }),
         )
     }
@@ -796,7 +794,6 @@ impl VideoRow {
 
     pub fn render_with_creator(
         self,
-        index: impl Fn() -> usize + Copy + 'static,
         state: impl Fn() -> RowState + 'static,
         press: impl Fn() + 'static,
         options: impl Fn() + Copy + 'static,
@@ -809,7 +806,6 @@ impl VideoRow {
             || false,
             press,
             Some(RowCreator {
-                index: Rc::new(index),
                 state,
                 options: Rc::new(options),
                 open: Rc::new(creator),
@@ -880,16 +876,14 @@ impl VideoRow {
         }
         let actions = creator.as_ref().map(|row| {
             let state = row.state;
-            let index = row.index.clone();
             let options = row.options.clone();
             when(
                 move || data.with(|v| v.history) && state.get().history_actions,
-                move || self.cover.history_actions(index.clone(), options.clone()),
+                move || self.cover.history_actions(options.clone()),
             )
         });
         let owner_line: AnyElement = if let Some(creator) = creator {
             let policy = ctx.get_untracked();
-            let index = creator.index;
             let state = creator.state;
             let options = creator.options;
             let open = creator.open;
@@ -915,7 +909,6 @@ impl VideoRow {
                     when(
                         move || state.get().creator,
                         move || {
-                            let index = index.clone();
                             let options = options.clone();
                             let open = open.clone();
                             let trigger_options = move || options();
@@ -933,7 +926,7 @@ impl VideoRow {
                                     })
                                 })
                                 .role(AccessibilityRole::Button)
-                                .bind_test_id(move || format!("card-owner-{}", index()))
+                                .test_id("card-owner")
                                 .label(move || format!("打开 {} 的主页", data.get().owner))
                                 .tooltip(super::controls::icon_hint("打开 UP 主空间"))
                                 .on_press(trigger_open)
@@ -1046,7 +1039,6 @@ impl VideoRow {
 }
 
 struct RowCreator {
-    index: Rc<dyn Fn() -> usize>,
     state: Memo<RowState>,
     options: Rc<dyn Fn()>,
     open: Rc<dyn Fn()>,

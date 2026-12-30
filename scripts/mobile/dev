@@ -140,43 +140,13 @@ verify_nsh() {
 stage_runtime() {
     [[ -z "${runtime_key:-}" ]] || return 0
     verify_nsh
-    local staged link
     local -a patches=(
-        "$ROOT/patches/nsh/core-test-id.patch"
         "$ROOT/patches/nsh/android-bridge-diagnostics.patch"
     )
-    runtime_key=$({ echo "$NSH"; cat "${patches[@]}"; } | sha256sum | cut -d' ' -f1)
     # Hold a shared lock through Cargo and Gradle. Switching to the
     # comparison build waits for users of the currently selected tree.
-    local dest="$MOBILE/build/sources/nsh-$runtime_key"
-    exec 8>"$MOBILE/build/nsh.lock"
-    while :; do
-        flock -s 8
-        [[ ! "$RUNTIME" -ef "$dest" ]] || return 0
-        flock -x -w 0.2 -E 75 8 || {
-            [[ $? == 75 ]] || fail 'Cannot lock NSH runtime'
-            continue
-        }
-        if [[ ! -d "$dest" ]]; then
-            staged=$(mktemp -d "$MOBILE/tmp/nsh.XXXXXX")
-            git -C "$NSH_DIR" archive "$NSH" | tar -xf - -C "$staged"
-            (cd "$staged" && GIT_CEILING_DIRECTORIES="$MOBILE" git apply --no-index "${patches[@]}")
-            nsh_mtime=$(git -C "$NSH_DIR" show -s --format=%ct "$NSH")
-            find "$staged/crates" -type f -exec touch -d "@$nsh_mtime" {} +
-            mv "$staged" "$dest"
-        fi
-        if [[ ! "$RUNTIME" -ef "$dest" ]]; then
-            # Cargo uses mtimes. A previously cached tree may be older
-            # than its replacement, including files restored by a revert.
-            if [[ -e "$RUNTIME" || -L "$RUNTIME" ]]; then
-                find "$dest/crates" -type f -exec touch {} +
-            fi
-            link=$(mktemp -d "$MOBILE/tmp/link.XXXXXX")
-            ln -s "${dest##*/}" "$link/runtime"
-            mv -Tf "$link/runtime" "$RUNTIME"
-            rmdir "$link"
-        fi
-    done
+    exec 8<>"$MOBILE/build/nsh.lock"
+    runtime_key=$(python3 scripts/mobile/stage_runtime.py "$NSH_DIR" "$NSH" "$RUNTIME" "${patches[@]}" <&8)
 }
 
 stage_java() {

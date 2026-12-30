@@ -30,14 +30,14 @@ fn tv_exposes_only_sponsor_toggle_and_preserves_synced_config_until_webdav_resto
         ui.press("id:settings-search")?;
         ui.wait_for("id:settings-query")?;
         ui.type_text("id:settings-query", "空降助手")?;
-        ui.wait_for("id:find-settings-sponsor-enabled")?;
+        ui.wait_for("id:settings-results >> text:启用空降助手")?;
         for hidden in [
-            "id:find-settings-sponsor",
-            "id:find-settings-sponsor-address",
-            "id:find-settings-sponsor-minimum",
-            "id:find-settings-sponsor-check",
-            "id:find-settings-sponsor-user-id",
-            "id:find-settings-segment-sponsor",
+            "id:settings-results >> text:空降助手 · SponsorBlock",
+            "id:settings-results >> text:空降助手服务器",
+            "id:settings-results >> text:最短片段时长",
+            "id:settings-results >> text:测试服务器连接",
+            "id:settings-results >> text:私人用户 ID",
+            "id:settings-results >> text:赞助",
         ] {
             assert!(
                 ui.screen().id(hidden).is_err(),
@@ -72,8 +72,8 @@ fn tv_exposes_only_sponsor_toggle_and_preserves_synced_config_until_webdav_resto
         tablet.press("id:settings-sponsor")?;
         tablet.wait_for("id:sponsor-settings")?;
         tablet.press("id:settings-segment-sponsor")?;
-        tablet.wait_for("id:setting-choice-2")?;
-        tablet.press("id:setting-choice-2")?;
+        tablet.wait_for("id:setting-choice >> nth=2")?;
+        tablet.press("id:setting-choice >> nth=2")?;
         tablet.wait_for("text:已保存")?;
         tablet.press("id:settings-sponsor-minimum")?;
         let min_input = "id:settings-sponsor-minimum-input";

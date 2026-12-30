@@ -80,14 +80,14 @@ fn phone_playback_loudness_buffers_reset_search_and_rotation() -> Result<(), Str
         .ok_or("landscape picker")?;
     assert!(!landscape_picker.hidden && !landscape_picker.clipped);
 
-    ui.press("id:setting-choice-2")?;
+    ui.press("id:setting-choice >> nth=2")?;
     ui.wait_for("text:已保存")?;
     ui.wait_for(reset)?;
 
     for (id, option) in [
-        (vod_duration, "id:setting-choice-7"),
-        (live_size, "id:setting-choice-1"),
-        (live_duration, "id:setting-choice-3"),
+        (vod_duration, "id:setting-choice >> nth=7"),
+        (live_size, "id:setting-choice >> nth=1"),
+        (live_duration, "id:setting-choice >> nth=3"),
     ] {
         ui.press(id)?;
         ui.wait_for("id:settings-picker")?;
@@ -115,22 +115,22 @@ fn phone_playback_loudness_buffers_reset_search_and_rotation() -> Result<(), Str
 
     ui.press("id:settings-search")?;
     ui.type_text("id:settings-query", "响度")?;
-    ui.wait_for("id:find-settings-volume-balance")?;
+    ui.wait_for("id:settings-results >> text:自动平衡视频音量")?;
     ui.clear("id:settings-query")?;
     ui.type_text("id:settings-query", "缓冲")?;
     for hit in [
-        "id:find-settings-vod-buffer-size",
-        "id:find-settings-vod-buffer-duration",
-        "id:find-settings-live-buffer-size",
-        "id:find-settings-live-buffer-duration",
-        "id:find-settings-reset-buffers",
+        "id:settings-results >> text:点播缓冲大小",
+        "id:settings-results >> text:点播缓冲时长",
+        "id:settings-results >> text:直播缓冲大小",
+        "id:settings-results >> text:直播缓冲时长",
+        "id:settings-results >> text:恢复默认缓冲设置",
     ] {
         ui.wait_for(hit)?;
     }
     ui.clear("id:settings-query")?;
     ui.type_text("id:settings-query", "恢复默认 缓冲")?;
-    ui.wait_for("id:find-settings-reset-buffers")?;
-    ui.press("id:find-settings-reset-buffers")?;
+    ui.wait_for("id:settings-results >> text:恢复默认缓冲设置")?;
+    ui.press("id:settings-results >> text:恢复默认缓冲设置")?;
     ui.wait_for(reset)?;
 
     ui.press(reset)?;
@@ -146,7 +146,11 @@ fn phone_playback_loudness_buffers_reset_search_and_rotation() -> Result<(), Str
     ui.press("id:settings-search")?;
     ui.type_text("id:settings-query", "恢复默认 缓冲")?;
     ui.wait_for("text:没有匹配的设置")?;
-    assert!(ui.screen().id("id:find-settings-reset-buffers").is_err());
+    assert!(
+        ui.screen()
+            .id("id:settings-results >> text:恢复默认缓冲设置")
+            .is_err()
+    );
     ui.back()?;
 
     for (width, height) in [(320., 640.), (844., 390.), (390., 844.)] {

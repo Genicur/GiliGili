@@ -192,19 +192,13 @@ impl CardPreview for Hold {
                         .inset_0()
                 },
             ))
-            .child(
-                cover
-                    .bind_test_id(move || {
-                        format!("live-cover-{}", hold.card.get().map_or(0, NonZeroU64::get))
-                    })
-                    .opacity(move || -> f32 {
-                        if active.get() && preview.ready.get() {
-                            0.
-                        } else {
-                            1.
-                        }
-                    }),
-            )
+            .child(cover.test_id("live-cover").opacity(move || -> f32 {
+                if active.get() && preview.ready.get() {
+                    0.
+                } else {
+                    1.
+                }
+            }))
     }
 }
 

@@ -11,7 +11,7 @@ fn tablet_menus_adjust_multiple_times_without_leaking_controls_or_exiting_fullsc
     let (_root, mut ui) = guest_live_with_device(false, false, true, false, Some(800))?;
     let id = open_upload(&mut ui, "https://www.bilibili.com/video/BV1et411b73Z?p=2")?;
     ui.native_event("id:native-player","status",json!({"id":id,"phase":"ready","playing":false,"firstFrame":true,"foreground":true,"durationMs":650000,"positionMs":12000}))?;
-    ui.press("id:player-fullscreen")?;
+    ui.press("label:进入全屏")?;
     ui.wait_for("id:player-rate")?;
     check_double_tap_playback(&mut ui, 0.7)?;
     ui.press("id:player-drawer-danmaku")?;
@@ -46,7 +46,7 @@ fn tablet_menus_adjust_multiple_times_without_leaking_controls_or_exiting_fullsc
     assert!(ui.screen().id("id:player-options").is_err());
     assert!(!ui.screen().accessibility_state("id:player-rate")?.selected);
     ui.wait_for("id:player-exit-fullscreen")?;
-    ui.long_press("id:player-mute")?;
+    ui.long_press("label:静音")?;
     ui.wait_for("id:player-volume")?;
     ui.drag(
         "label:播放器音量",
@@ -130,11 +130,11 @@ fn tablet_menus_adjust_multiple_times_without_leaking_controls_or_exiting_fullsc
             );
             ui.wait(Duration::from_millis(32))
         };
-    mouse(&mut ui, "id:player-mute", EventKind::MouseEnter)?;
+    mouse(&mut ui, "label:静音", EventKind::MouseEnter)?;
     ui.wait_for("id:player-volume")?;
-    mouse(&mut ui, "id:player-mute", EventKind::MouseLeave)?;
+    mouse(&mut ui, "label:静音", EventKind::MouseLeave)?;
     ui.wait_for_gone("id:player-options", Duration::from_secs(2))?;
-    ui.screen().id("id:player-mute")?;
+    ui.screen().id("label:静音")?;
     mouse(&mut ui, "id:player-rate", EventKind::MouseEnter)?;
     ui.wait_for("id:player-options")?;
     mouse(&mut ui, "id:player-rate", EventKind::MouseLeave)?;

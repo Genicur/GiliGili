@@ -38,7 +38,7 @@ fn progress(ui: &mut Headless, stamp: &str) -> Result<(), &'static str> {
 fn returning_to_history_keeps_the_row_and_updates_its_resume_and_removal_key()
 -> Result<(), &'static str> {
     let (_dir, mut ui) = guest_live_platform(false, false, false)?;
-    expect(&mut ui, "id:video-card-0")?;
+    expect(&mut ui, "id:video-card >> nth=0")?;
     ui.answer_dialogs_myself();
     let mut previous = 0;
     for (link, position) in [
@@ -56,7 +56,7 @@ fn returning_to_history_keeps_the_row_and_updates_its_resume_and_removal_key()
     ui.press("id:rail-account").map_err(|_| "media")?;
     ui.press("id:mine-history").map_err(|_| "history")?;
     expect(&mut ui, "id:library-sections")?;
-    expect(&mut ui, "id:video-card-1")?;
+    expect(&mut ui, "id:video-card >> nth=1")?;
     progress(&mut ui, "00:07")?;
     progress(&mut ui, "00:12")?;
     ui.press("id:history-clear-all")
@@ -69,13 +69,14 @@ fn returning_to_history_keeps_the_row_and_updates_its_resume_and_removal_key()
         Duration::from_secs(3),
         |screen| {
             screen.texts().iter().any(|s| s.contains("继续 00:07"))
-                && screen.id("id:video-card-1").is_ok()
+                && screen.id("id:video-card >> nth=1").is_ok()
         },
     )
     .map_err(|_| "history list time")?;
     ui.press("id:history-layout").map_err(|_| "history grid")?;
     progress(&mut ui, "00:07")?;
-    ui.press("id:video-card-1").map_err(|_| "second card")?;
+    ui.press("id:video-card >> nth=1")
+        .map_err(|_| "second card")?;
     let id = wait_media(&mut ui, previous)?;
     checkpoint(&mut ui, id, 16377)?;
     progress(&mut ui, "00:16")?;
@@ -103,7 +104,7 @@ fn returning_to_history_keeps_the_row_and_updates_its_resume_and_removal_key()
         .map_err(|_| "delete one in isolated store")?;
     ui.wait_until("only the other part remains", Duration::from_secs(4), |s| {
         s.id("id:history-confirm").is_err()
-            && s.id("id:video-card-1").is_err()
+            && s.id("id:video-card >> nth=1").is_err()
             && shows_progress(s, "00:12")
     })
     .map_err(|_| "wrong or stale removal key")

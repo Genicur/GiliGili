@@ -740,7 +740,7 @@ impl Details {
                         self.phone_related(at)
                     })
                     .when(wide, |row| row.py(px(6.)))
-                    .bind_test_id(move || format!("detail-related-{}", at.index()))
+                    .test_id("detail-related")
                 },
             )
             .columns(self.related_columns(false) as u32)
@@ -1360,7 +1360,6 @@ impl Details {
             width: computed(move || (self.inline.get().panel().2 * 0.37).clamp(105., 158.)),
         }
         .compact(
-            move || at.index(),
             focused,
             move || {
                 self.shell.note_touch_input();
@@ -1694,11 +1693,11 @@ mod tests {
                     refreshed.set(true);
                 }
             });
-            d.render().bind_test_id(move || {
+            d.render().label(move || {
                 if refreshed.get() {
-                    "portrait-refreshed"
+                    "已刷新"
                 } else {
-                    "portrait-initial"
+                    "尚未刷新"
                 }
             })
         })
@@ -1946,19 +1945,19 @@ mod tests {
                 "{id}"
             );
         }
-        let sound = screen.layout("id:player-mute")?.ok_or("sound")?.bounds;
+        let sound = screen.layout("label:静音")?.ok_or("sound")?.bounds;
         let more = screen.layout("id:player-more")?.ok_or("more")?.bounds;
         assert_eq!(sound.origin.y, more.origin.y);
         assert!(sound.right() <= more.origin.x);
-        ui.press("id:player-mute")?;
+        ui.press("label:静音")?;
         ui.set_viewport(Size::new(px(690.), px(320.)))?;
         ui.wait_for("id:lock-controls")?;
-        ui.screen().id("id:player-unmute")?;
+        ui.screen().id("label:取消静音")?;
         assert!(ui.screen().id("id:portrait-comments").is_err());
         ui.set_viewport(Size::new(px(320.), px(690.)))?;
         ui.wait_for("id:portrait-comments")?;
-        ui.press("id:player-unmute")?;
-        ui.screen().id("id:player-mute")?;
+        ui.press("label:取消静音")?;
+        ui.screen().id("label:静音")?;
         ui.press("id:player-more")?;
         ui.wait_for("id:more-lock")?;
         Ok(())
@@ -2172,9 +2171,9 @@ mod tests {
         drag(&mut ui, -90.)?;
         drag(&mut ui, 90.)?;
         assert!((node_height(&ui, "id:native-player")? - compact).abs() < 1.);
-        assert!(ui.screen().id("id:portrait-initial").is_ok());
+        assert!(ui.screen().id("label:尚未刷新").is_ok());
         drag(&mut ui, 140.)?;
-        assert!(ui.screen().id("id:portrait-refreshed").is_ok());
+        assert!(ui.screen().id("label:已刷新").is_ok());
         assert!((node_height(&ui, "id:native-player")? - expanded).abs() < 1.);
         assert!(ui.screen().id("id:pull-refresh-indicator").is_ok());
         drag(&mut ui, -120.)?;
@@ -2232,7 +2231,7 @@ mod tests {
         let (_private, mut ui) = start_portrait_phone()?;
         emit_video_size(&mut ui, 1920, 1080)?;
         ui.send_host_event("test.related", json!(true))?;
-        ui.wait_for("id:detail-related-0")?;
+        ui.wait_for("id:detail-related >> nth=0")?;
 
         let y_of = |ui: &Headless, id: &str| -> Result<f32, String> {
             Ok(ui
@@ -2246,7 +2245,7 @@ mod tests {
                 .0)
         };
 
-        let related_top = y_of(&ui, "id:detail-related-0")?;
+        let related_top = y_of(&ui, "id:detail-related >> nth=0")?;
         ui.drag(
             "id:detail-overview-feed",
             Point {
@@ -2255,11 +2254,11 @@ mod tests {
             },
             DragOptions::default(),
         )?;
-        ui.wait_for("id:detail-related-2")?;
-        let related_scrolled = y_of(&ui, "id:detail-related-2")?;
+        ui.wait_for("id:detail-related >> nth=2")?;
+        let related_scrolled = y_of(&ui, "id:detail-related >> nth=2")?;
         assert!(
-            y_of(&ui, "id:detail-related-0").is_err()
-                || y_of(&ui, "id:detail-related-0")? < related_top - 100.,
+            y_of(&ui, "id:detail-related >> nth=0").is_err()
+                || y_of(&ui, "id:detail-related >> nth=0")? < related_top - 100.,
             "expected overview to scroll"
         );
 
@@ -2283,8 +2282,8 @@ mod tests {
         );
 
         ui.press("id:detail-tab-0")?;
-        ui.wait_for("id:detail-related-2")?;
-        let related_restored = y_of(&ui, "id:detail-related-2")?;
+        ui.wait_for("id:detail-related >> nth=2")?;
+        let related_restored = y_of(&ui, "id:detail-related >> nth=2")?;
         assert!(
             (related_restored - related_scrolled).abs() < 2.,
             "expected overview scroll restored: saved={related_scrolled}, restored={related_restored}"

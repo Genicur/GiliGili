@@ -11,9 +11,9 @@ final class RemoteTests: XCTestCase {
         defer { app.terminate() }
 
         press(.right, in: app)
-        expectSelected("video-card-1", in: app)
+        expectSelected("video-card", index: 1, in: app)
         press(.left, in: app)
-        expectSelected("video-card-0", in: app)
+        expectSelected("video-card", in: app)
         press(.left, in: app)
         expectSelected("rail-home", in: app)
         press(.down, in: app)
@@ -21,7 +21,7 @@ final class RemoteTests: XCTestCase {
         press(.up, in: app)
         expectSelected("rail-home", in: app)
         press(.right, in: app)
-        expectSelected("video-card-0", in: app)
+        expectSelected("video-card", in: app)
     }
 
     @MainActor
@@ -50,7 +50,7 @@ final class RemoteTests: XCTestCase {
         expectAbsent("settings", in: app)
         expectSelected("rail-settings", in: app)
         press(.right, in: app)
-        expectSelected("video-card-0", in: app)
+        expectSelected("video-card", in: app)
     }
 
     @MainActor
@@ -135,7 +135,7 @@ final class RemoteTests: XCTestCase {
         expectSelected("mine-history", in: app)
         press(.menu, in: app)
         expectAbsent("media-library", in: app)
-        expectSelected("video-card-0", in: app, timeout: 45)
+        expectSelected("video-card", in: app, timeout: 45)
     }
 
     @MainActor
@@ -148,7 +148,7 @@ final class RemoteTests: XCTestCase {
         expectAbsent("player", in: app)
         press(.menu, in: app)
         expectAbsent("card-actions", in: app)
-        expectSelected("video-card-0", in: app)
+        expectSelected("video-card", in: app)
     }
 
     @MainActor
@@ -182,7 +182,7 @@ final class RemoteTests: XCTestCase {
         press(.menu, in: app)
         expectAbsent("detail", in: app)
         expectAbsent("player", in: app)
-        expectSelected("video-card-0", in: app)
+        expectSelected("video-card", in: app)
     }
 
     @MainActor
@@ -190,7 +190,7 @@ final class RemoteTests: XCTestCase {
         let app = XCUIApplication(bundleIdentifier: "io.github.giligili.tv")
         app.launch()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15), "GiliGili did not enter the foreground")
-        expectSelected("video-card-0", in: app, timeout: 45)
+        expectSelected("video-card", in: app, timeout: 45)
         return app
     }
 
@@ -241,9 +241,9 @@ final class RemoteTests: XCTestCase {
     }
 
     @MainActor
-    private func expectSelected(_ identifier: String, in app: XCUIApplication, timeout: TimeInterval = 8,
+    private func expectSelected(_ identifier: String, index: Int = 0, in app: XCUIApplication, timeout: TimeInterval = 8,
                                 file: StaticString = #filePath, line: UInt = #line) {
-        let target = element(identifier, in: app)
+        let target = app.descendants(matching: .any).matching(identifier: identifier).element(boundBy: index)
         let condition = NSPredicate { _, _ in target.exists && target.isSelected }
         let wait = XCTNSPredicateExpectation(predicate: condition, object: nil)
         XCTAssertTrue(XCTWaiter.wait(for: [wait], timeout: timeout) == .completed,

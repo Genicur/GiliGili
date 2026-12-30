@@ -522,7 +522,7 @@ mod tests {
             let (_dir, mut ui) = start_tv(device_kind, os)?;
             ui.wait_for("id:continue-watching-0")?;
             let fourth = ui.screen().layout("id:continue-watching-3")?.unwrap();
-            let below = ui.screen().layout("id:video-card-3")?.unwrap();
+            let below = ui.screen().layout("label:/^第4个视频/")?.unwrap();
             assert!(
                 !fourth.clipped && !below.clipped,
                 "{device_kind}: {fourth:?} {below:?}"
@@ -530,9 +530,9 @@ mod tests {
             assert_eq!(fourth.bounds.origin.x, below.bounds.origin.x);
 
             ui.send_host_event("giligili.key", json!("clear"))?;
-            let first = ui.screen().layout("id:video-card-0")?.unwrap();
-            let fourth = ui.screen().layout("id:video-card-3")?.unwrap();
-            let eighth = ui.screen().layout("id:video-card-7")?.unwrap();
+            let first = ui.screen().layout("label:/^第1个视频/")?.unwrap();
+            let fourth = ui.screen().layout("label:/^第4个视频/")?.unwrap();
+            let eighth = ui.screen().layout("label:/^第8个视频/")?.unwrap();
             assert_eq!(first.bounds.origin.y, fourth.bounds.origin.y);
             assert_eq!(fourth.bounds.origin.x, eighth.bounds.origin.x);
             assert!(
@@ -542,17 +542,21 @@ mod tests {
             for key in ["right", "right", "right", "down"] {
                 ui.send_host_event("giligili.key", json!(key))?;
             }
-            assert!(ui.screen().accessibility_state("id:video-card-7")?.selected);
+            assert!(
+                ui.screen()
+                    .accessibility_state("label:/^第8个视频/")?
+                    .selected
+            );
             ui.send_host_event("giligili.key", json!("down"))?;
             assert!(
                 ui.screen()
-                    .accessibility_state("id:video-card-11")?
+                    .accessibility_state("label:/^第12个视频/")?
                     .selected
             );
             for index in [4, 11] {
                 let card = ui
                     .screen()
-                    .layout(&format!("id:video-card-{index}"))?
+                    .layout(&format!("label:/^第{}个视频/", index + 1))?
                     .unwrap();
                 assert!(!card.clipped, "{device_kind}: {index} {card:?}");
             }
@@ -619,7 +623,11 @@ mod tests {
                     .selected
             );
             ui.send_host_event("giligili.key", json!("down"))?;
-            assert!(ui.screen().accessibility_state("id:video-card-1")?.selected);
+            assert!(
+                ui.screen()
+                    .accessibility_state("label:/^第2个视频/")?
+                    .selected
+            );
             ui.send_host_event("giligili.key", json!("up"))?;
             assert!(
                 ui.screen()
@@ -630,7 +638,11 @@ mod tests {
             ui.send_host_event("giligili.key", json!("clear"))?;
             assert!(ui.screen().id("id:continue-watching").is_err());
             assert!(!ui.shows("继续观看"));
-            assert!(ui.screen().accessibility_state("id:video-card-0")?.selected);
+            assert!(
+                ui.screen()
+                    .accessibility_state("label:/^第1个视频/")?
+                    .selected
+            );
         }
         Ok(())
     }

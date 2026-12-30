@@ -123,9 +123,7 @@ impl Player {
                                             view()
                                                 .w_full()
                                                 .min_h(px(if tv { 62. } else { 50. }))
-                                                .bind_test_id(move || {
-                                                    format!("story-row-{}", at.index())
-                                                })
+                                                .test_id("story-row")
                                                 .role(AccessibilityRole::Button)
                                                 .label(label)
                                                 .accessibility_state(move || selection(focused()))

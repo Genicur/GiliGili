@@ -50,7 +50,7 @@ setup() {
 stage() {
     verify
     local staging stamp
-    local -a patches=("$ROOT/patches/nsh/core-test-id.patch" "$ROOT"/patches/nsh/tvos*.patch)
+    local -a patches=("$ROOT"/patches/nsh/tvos*.patch)
     stamp=$({ echo "isolated-$NSH"; cat "${patches[@]}"; } | shasum -a 256 | cut -d' ' -f1)
     if [[ ! -f "$RUNTIME/.mobile-rev" || $(cat "$RUNTIME/.mobile-rev") != "$stamp" ]]; then
         staging=$(mktemp -d "$MOBILE/tmp/nsh.XXXXXX")

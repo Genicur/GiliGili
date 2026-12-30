@@ -11,8 +11,8 @@ fn settings_nested_search_navigation_and_rules_modals_dismiss_in_strict_order() 
     ui.press("id:settings-search")?;
     ui.wait_for("id:settings-query")?;
     ui.type_text("id:settings-query", "代理")?;
-    ui.wait_for("id:find-settings-proxy")?;
-    ui.press("id:find-settings-proxy")?;
+    ui.wait_for("id:settings-results >> text:代理设置")?;
+    ui.press("id:settings-results >> text:代理设置")?;
     assert!(ui.screen().id("id:settings-query").is_err());
     ui.wait_for("id:settings-proxy")?;
     ui.press("id:settings-proxy")?;
@@ -42,13 +42,13 @@ fn settings_nested_search_navigation_and_rules_modals_dismiss_in_strict_order() 
     ui.wait_for("id:comment-rules")?;
     ui.type_text("id:rule-input", "测试屏蔽词")?;
     ui.press("id:rule-save")?;
-    ui.wait_for("id:rule-0")?;
-    ui.press("id:rule-erase-0")?;
+    ui.wait_for("id:rule >> nth=0")?;
+    ui.press("id:rule-erase >> nth=0")?;
     ui.wait_for("id:rule-confirm")?;
     key(&mut ui, "back")?;
     assert!(ui.screen().id("id:rule-confirm").is_err());
     ui.wait_for("id:comment-rules")?;
-    ui.press("id:rule-0")?;
+    ui.press("id:rule >> nth=0")?;
     ui.wait_for("text:编辑屏蔽规则")?;
     key(&mut ui, "back")?;
     assert!(ui.screen().id("text:编辑屏蔽规则").is_err());

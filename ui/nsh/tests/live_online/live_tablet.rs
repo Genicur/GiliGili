@@ -20,8 +20,8 @@ fn tablet_preserves_stream_across_chat_and_fullscreen() -> Result<(), &'static s
     ui.press("id:rail-live").map_err(|_| "live")?;
     expect(&mut ui, "id:live-open")?;
     ui.press("id:channel-option-1").map_err(|_| "hot")?;
-    expect(&mut ui, "id:video-card-0")?;
-    ui.press("id:video-card-0").map_err(|_| "room")?;
+    expect(&mut ui, "id:video-card >> nth=0")?;
+    ui.press("id:video-card >> nth=0").map_err(|_| "room")?;
     expect(&mut ui, "id:live-room")?;
     ui.wait_until("live", Duration::from_secs(20), |s| room_id(s).is_some())
         .map_err(|_| "room source")?;

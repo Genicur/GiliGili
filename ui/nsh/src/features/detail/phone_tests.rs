@@ -577,7 +577,7 @@ fn phone_danmaku_pull_refresh_works_on_empty_list_and_fullscreen_drawer() -> Res
     ui.wait_for("text:刷新后的弹幕")?;
     ui.send_host_event("test.danmaku", json!("next-refresh"))?;
     ui.drag(
-        "id:danmaku-row-0",
+        "id:danmaku-row >> nth=0",
         point(px(0.), px(160.)),
         DragOptions::default(),
     )?;
@@ -605,7 +605,7 @@ fn phone_danmaku_updates_at_top_and_holds_rows_while_reading() -> Result<(), Str
     ui.wait_for("text:弹幕1")?;
     ui.scroll("id:danmaku-list", px(150.))?;
     ui.send_host_event("test.danmaku", json!("populated"))?;
-    assert!(ui.screen().id("id:danmaku-row-5").is_ok());
+    assert!(ui.screen().id("id:danmaku-row >> nth=5").is_ok());
     assert!(!ui.shows("前方高能"));
     ui.scroll("id:danmaku-list", px(-240.))?;
     ui.wait_for("text:前方高能")?;
@@ -661,17 +661,17 @@ fn phone_danmaku_inline_and_fullscreen_drawer_separation_and_actions() -> Result
     ui.wait_for("text:当前视频暂不支持弹幕")?;
 
     ui.send_host_event("test.danmaku", json!("populated"))?;
-    ui.wait_for("id:danmaku-row-0")?;
-    ui.wait_for("id:danmaku-more-0")?;
+    ui.wait_for("id:danmaku-row >> nth=0")?;
+    ui.wait_for("id:danmaku-more >> nth=0")?;
 
     ui.clear_commands();
-    ui.press("id:danmaku-row-0")?;
+    ui.press("id:danmaku-row >> nth=0")?;
     assert!(ui.screen().commands().iter().any(|(_, cmd)| {
         matches!(cmd, Command::Native { name, args } if name.as_ref() == "seek" && args.as_u64() == Some(12_500))
     }));
     assert!(ui.screen().id("id:detail-timeline").is_ok());
 
-    ui.press("id:danmaku-more-0")?;
+    ui.press("id:danmaku-more >> nth=0")?;
     ui.wait_for("id:detail-actions-menu")?;
     assert!(ui.shows("弹幕操作"));
     assert!(ui.shows("复制弹幕"));
@@ -683,7 +683,7 @@ fn phone_danmaku_inline_and_fullscreen_drawer_separation_and_actions() -> Result
     ui.wait_for_gone("id:detail-actions-menu", Duration::from_secs(2))?;
 
     ui.send_host_event("test.danmaku_liked", json!("like_0"))?;
-    ui.press("id:danmaku-more-0")?;
+    ui.press("id:danmaku-more >> nth=0")?;
     ui.wait_for("id:detail-actions-menu")?;
     assert!(ui.shows("取消点赞"));
     assert!(!ui.shows("点赞"));
@@ -691,7 +691,7 @@ fn phone_danmaku_inline_and_fullscreen_drawer_separation_and_actions() -> Result
     ui.wait_for_gone("id:detail-actions-menu", Duration::from_secs(2))?;
 
     ui.send_host_event("test.danmaku_liked", json!("unlike_0"))?;
-    ui.press("id:danmaku-more-0")?;
+    ui.press("id:danmaku-more >> nth=0")?;
     ui.wait_for("id:detail-actions-menu")?;
     assert!(ui.shows("点赞"));
     assert!(!ui.shows("取消点赞"));
@@ -705,14 +705,14 @@ fn phone_danmaku_inline_and_fullscreen_drawer_separation_and_actions() -> Result
     ui.wait_for("text:弹幕已复制")?;
 
     ui.send_host_event("test.status", json!("guest"))?;
-    ui.long_press("id:danmaku-row-1")?;
+    ui.long_press("id:danmaku-row >> nth=1")?;
     ui.wait_for("text:弹幕操作")?;
     ui.press("text:点赞")?;
     ui.wait_for("id:account-back")?;
     send_key(&mut ui, "back")?;
     ui.wait_for_gone("id:account-back", Duration::from_secs(2))?;
 
-    ui.press("id:danmaku-more-0")?;
+    ui.press("id:danmaku-more >> nth=0")?;
     ui.wait_for("text:举报")?;
     ui.press("text:举报")?;
     ui.wait_for("text:选择举报原因")?;
@@ -760,15 +760,15 @@ fn phone_danmaku_inline_and_fullscreen_drawer_separation_and_actions() -> Result
     ui.wait_for("id:player-fullscreen-drawer")?;
     ui.wait_for("id:detail-timeline")?;
     assert!(!ui.shows("刷新弹幕"));
-    ui.wait_for("id:danmaku-more-0")?;
-    ui.press("id:danmaku-more-0")?;
+    ui.wait_for("id:danmaku-more >> nth=0")?;
+    ui.press("id:danmaku-more >> nth=0")?;
     ui.wait_for("id:detail-actions-menu")?;
     send_key(&mut ui, "back")?;
     ui.wait_for_gone("id:detail-actions-menu", Duration::from_secs(2))?;
     assert!(ui.screen().id("id:player-fullscreen-drawer").is_ok());
 
     ui.clear_commands();
-    ui.press("id:danmaku-row-1")?;
+    ui.press("id:danmaku-row >> nth=1")?;
     ui.wait_for_gone("id:player-fullscreen-drawer", Duration::from_secs(2))?;
     assert!(ui.screen().commands().iter().any(|(_, cmd)| {
         matches!(cmd, Command::Native { name, args } if name.as_ref() == "seek" && args.as_u64() == Some(45_000))
@@ -911,8 +911,8 @@ fn phone_fullscreen_centered_danmaku_input_pill_responsive_fallback() -> Result<
         .ok_or("danmaku compose")?;
     let play = ui
         .screen()
-        .layout("id:player-play")
-        .or_else(|_| ui.screen().layout("id:player-pause"))?
+        .layout("label:播放")
+        .or_else(|_| ui.screen().layout("label:暂停"))?
         .ok_or("play toggle")?;
     let time = ui
         .screen()
@@ -1208,15 +1208,19 @@ fn tablet_upload_non_regression_menus_and_action_bar() -> Result<(), String> {
 #[test]
 fn touch_video_switches_fullscreen_from_bottom_bar_and_more() -> Result<(), String> {
     let (_dir, mut ui) = start_fixture::<PhoneWithOwner>(390., 844., 390)?;
-    ui.wait_for("id:player-fullscreen")?;
+    ui.wait_for("label:进入全屏")?;
     ui.press("id:player-more")?;
     ui.wait_for("id:player-more-tools")?;
     assert!(ui.screen().id("id:more-enter-full").is_err());
     send_key(&mut ui, "back")?;
     ui.wait_for_gone("id:player-more-tools", Duration::from_secs(2))?;
-    ui.press("id:player-fullscreen")?;
+    ui.press("label:进入全屏")?;
     assert!(ui.screen().id("id:player-exit-fullscreen").is_ok());
-    assert!(ui.screen().id("id:player-collapse").is_ok());
+    assert!(
+        ui.screen()
+            .id("id:player-bottom-bar >> label:退出全屏")
+            .is_ok()
+    );
     ui.press("id:player-more")?;
     ui.wait_for("id:player-more-tools")?;
     assert!(ui.screen().id("id:more-exit-full").is_err());
@@ -1224,10 +1228,10 @@ fn touch_video_switches_fullscreen_from_bottom_bar_and_more() -> Result<(), Stri
     ui.wait_for_gone("id:player-more-tools", Duration::from_secs(2))?;
     ui.press("id:player-exit-fullscreen")?;
     assert!(ui.screen().id("id:player-exit-fullscreen").is_err());
-    assert!(ui.screen().id("id:player-fullscreen").is_ok());
-    ui.press("id:player-fullscreen")?;
+    assert!(ui.screen().id("label:进入全屏").is_ok());
+    ui.press("label:进入全屏")?;
     ui.wait_for("id:player-exit-fullscreen")?;
-    ui.press("id:player-collapse")?;
+    ui.press("id:player-bottom-bar >> label:退出全屏")?;
     assert!(ui.screen().id("id:player-exit-fullscreen").is_err());
     assert!(!ui.screen().commands().iter().any(|(_, cmd)| {
         matches!(cmd, Command::Native { name, .. } if name.as_ref() == "toggle")
@@ -1317,10 +1321,10 @@ fn touch_video_toggles_sound_in_place_and_holds_for_volume() -> Result<(), Strin
         }
         ui.wait_for("id:player-more")?;
         ui.send_host_event("test.active", json!(true))?;
-        let sound = ui.screen().layout("id:player-mute")?.ok_or("mute")?;
+        let sound = ui.screen().layout("label:静音")?.ok_or("mute")?;
         assert!(!sound.hidden && !sound.clipped);
         let next = if width < height {
-            "id:player-fullscreen"
+            "label:进入全屏"
         } else {
             "id:player-more"
         };
@@ -1331,21 +1335,21 @@ fn touch_video_toggles_sound_in_place_and_holds_for_volume() -> Result<(), Strin
             let left = ui.screen().layout("id:player-rate")?.ok_or("rate")?;
             assert!(left.bounds.right() <= sound.bounds.origin.x);
         }
-        ui.press("id:player-mute")?;
+        ui.press("label:静音")?;
         assert!(ui.screen().id("id:player-options").is_err());
         assert_eq!(
             ui.screen()
-                .layout("id:player-unmute")?
+                .layout("label:取消静音")?
                 .ok_or("unmute")?
                 .bounds,
             sound.bounds
         );
-        ui.press("id:player-unmute")?;
-        ui.long_press("id:player-mute")?;
+        ui.press("label:取消静音")?;
+        ui.long_press("label:静音")?;
         ui.wait_for("id:player-options")?;
         send_key(&mut ui, "back")?;
         ui.wait_for_gone("id:player-options", Duration::from_secs(2))?;
-        ui.screen().id("id:player-mute")?;
+        ui.screen().id("label:静音")?;
         let time = ui.screen().layout("id:player-time")?.ok_or("time")?.bounds;
         ui.press("id:player-more")?;
         ui.wait_for("id:player-more-tools")?;
@@ -1372,17 +1376,17 @@ fn touch_video_toggles_sound_in_place_and_holds_for_volume() -> Result<(), Strin
                 TouchAction::Up,
             ],
         )])?;
-        ui.wait_for("id:player-unmute")?;
-        let button = ui.screen().layout("id:player-unmute")?.ok_or("unmute")?;
+        ui.wait_for("label:取消静音")?;
+        let button = ui.screen().layout("label:取消静音")?.ok_or("unmute")?;
         assert!(!button.hidden && !button.clipped);
         assert_eq!(
             ui.screen().layout("id:player-time")?.ok_or("time")?.bounds,
             time
         );
-        ui.press("id:player-unmute")?;
+        ui.press("label:取消静音")?;
         assert!(ui.screen().id("id:player-options").is_err());
-        assert!(ui.screen().id("id:player-unmute").is_err());
-        ui.screen().id("id:player-mute")?;
+        assert!(ui.screen().id("label:取消静音").is_err());
+        ui.screen().id("label:静音")?;
         ui.touch(&[TouchPointer::new(
             2,
             vec![
@@ -1915,7 +1919,7 @@ fn AudioBrowser() -> impl IntoElement {
                 list(100, move |at| {
                     view()
                         .h(px(64.))
-                        .bind_test_id(move || format!("browse-row-{}", at.index()))
+                        .label(move || format!("推荐 {}", at.index()))
                         .child(text(move || format!("推荐 {}", at.index())))
                 })
                 .test_id("browse-rows")
@@ -1957,15 +1961,15 @@ fn audio_strip_switches_parts_without_replacing_the_browse_list() -> Result<(), 
     ui.wait_for("id:audio-strip")?;
     assert!(ui.screen().id("id:native-player").is_err());
     ui.scroll("id:browse-rows", px(1500.))?;
-    let anchor = "id:browse-row-26";
+    let anchor = "id:browse-rows >> label:推荐 26";
     ui.wait_for(anchor)?;
     let before = ui.screen().layout(anchor)?.ok_or("browse row")?.bounds;
     ui.press("id:audio-strip-list")?;
-    ui.wait_for("id:audio-episode-1")?;
+    ui.wait_for("id:audio-episode >> nth=1")?;
     ui.back()?;
     assert!(ui.screen().id("id:audio-queue").is_err());
     ui.press("id:audio-strip-list")?;
-    ui.press("id:audio-episode-1")?;
+    ui.press("id:audio-episode >> nth=1")?;
     ui.wait_for("id:audio-strip-resume")?;
     assert!(
         ui.screen()
@@ -2318,11 +2322,11 @@ fn bottom_fullscreen_button_fits_and_restores_inline_playback() -> Result<(), St
         ui.wait_for("id:player-bottom-bar")?;
         let stage = ui.screen().layout("id:player-stage")?.unwrap().bounds;
         for (id, full) in [
-            ("id:player-fullscreen", false),
-            ("id:player-collapse", true),
+            ("label:进入全屏", false),
+            ("id:player-bottom-bar >> label:退出全屏", true),
         ] {
             let button = ui.screen().layout(id)?.ok_or(id)?;
-            let sound = ui.screen().layout("id:player-mute")?.ok_or("mute")?;
+            let sound = ui.screen().layout("label:静音")?.ok_or("mute")?;
             assert!(!sound.hidden && !sound.clipped);
             assert!(sound.bounds.size.width.0 >= 44.);
             let row = ui.screen().layout("id:player-bottom-bar")?.unwrap().bounds;
@@ -2736,8 +2740,8 @@ fn player_remembers_volume_across_reopen_and_unmutes_from_zero() -> Result<(), S
         drag_volume(&mut ui, height * 0.35, TouchAction::Up)?;
         let lowered = read_volume(&ui)?;
         assert!(lowered > 0. && lowered < 1.);
-        ui.press("id:player-mute")?;
-        ui.press("id:player-unmute")?;
+        ui.press("label:静音")?;
+        ui.press("label:取消静音")?;
         assert_eq!(read_volume(&ui)?, lowered);
         let expected_level = (lowered * 100.).round() as u16;
         wait_saved(&mut ui, expected_level)?;
@@ -2765,10 +2769,10 @@ fn player_remembers_volume_across_reopen_and_unmutes_from_zero() -> Result<(), S
 
     {
         let (_dir, mut ui) = start_fixture_in::<PhoneWithOwner>(&storage, 390., 844., 390)?;
-        ui.wait_for("id:player-unmute")?;
+        ui.wait_for("label:取消静音")?;
         ui.send_host_event("test.active", json!(true))?;
         assert_eq!(read_volume(&ui)?, 0.);
-        ui.press("id:player-unmute")?;
+        ui.press("label:取消静音")?;
         assert_eq!(read_volume(&ui)?, 0.25);
         wait_saved(&mut ui, 25)?;
 
@@ -2780,13 +2784,13 @@ fn player_remembers_volume_across_reopen_and_unmutes_from_zero() -> Result<(), S
             .size
             .height
             .0;
-        ui.press("id:player-mute")?;
+        ui.press("label:静音")?;
         ui.clear_commands();
         drag_volume(&mut ui, -height, TouchAction::Cancel)?;
-        ui.screen().id("id:player-unmute")?;
+        ui.screen().id("label:取消静音")?;
         assert_eq!(read_volume(&ui)?, 0.25);
         drag_volume(&mut ui, -height, TouchAction::Up)?;
-        ui.screen().id("id:player-mute")?;
+        ui.screen().id("label:静音")?;
         assert!(ui.screen().commands().iter().any(|(_, cmd)| {
             matches!(cmd, nsh_core::Command::Native { name, args }
                 if name.as_ref() == "mute" && args.as_bool() == Some(false))
@@ -2962,7 +2966,7 @@ where
 #[test]
 fn phone_landscape_auto_fullscreen_and_portrait_return_flow() -> Result<(), String> {
     let (_dir, mut ui, log) = start_rotatable_fixture::<PhoneWithOwner>(390., 844., 390)?;
-    ui.wait_for("id:player-fullscreen")?;
+    ui.wait_for("label:进入全屏")?;
     ui.send_host_event("test.active", json!(true))?;
     assert!(ui.screen().id("id:player-exit-fullscreen").is_err());
 
@@ -2980,7 +2984,7 @@ fn phone_landscape_auto_fullscreen_and_portrait_return_flow() -> Result<(), Stri
 
     log.lock().unwrap().clear();
     ui.set_viewport(Size::new(px(390.), px(844.)))?;
-    ui.wait_for("id:player-fullscreen")?;
+    ui.wait_for("label:进入全屏")?;
     assert!(ui.screen().id("id:player-exit-fullscreen").is_err());
     {
         let calls = log.lock().unwrap();
@@ -2994,7 +2998,7 @@ fn phone_landscape_auto_fullscreen_and_portrait_return_flow() -> Result<(), Stri
 
     log.lock().unwrap().clear();
     ui.press("id:player-exit-fullscreen")?;
-    ui.wait_for("id:player-fullscreen")?;
+    ui.wait_for("label:进入全屏")?;
     assert!(ui.screen().id("id:player-exit-fullscreen").is_err());
     {
         let calls = log.lock().unwrap();
@@ -3016,7 +3020,7 @@ fn phone_landscape_auto_fullscreen_and_portrait_return_flow() -> Result<(), Stri
     assert!(ui.screen().id("id:player-exit-fullscreen").is_err());
 
     ui.set_viewport(Size::new(px(390.), px(844.)))?;
-    assert!(ui.screen().id("id:player-fullscreen").is_ok());
+    assert!(ui.screen().id("label:进入全屏").is_ok());
 
     ui.set_viewport(Size::new(px(844.), px(390.)))?;
     ui.wait_for("id:player-exit-fullscreen")?;
@@ -3080,7 +3084,7 @@ fn phone_landscape_auto_fullscreen_respects_modals_locks_manual_rotate_and_aspec
     send_key(&mut ui, "back")?;
     ui.wait_for_gone("id:locked-stage", Duration::from_secs(2))?;
     send_key(&mut ui, "back")?;
-    ui.wait_for("id:player-fullscreen")?;
+    ui.wait_for("label:进入全屏")?;
 
     ui.native_event(
         "id:native-player",
@@ -3100,7 +3104,7 @@ fn phone_landscape_auto_fullscreen_respects_modals_locks_manual_rotate_and_aspec
     assert!(ui.screen().id("id:player-exit-fullscreen").is_err());
 
     ui.set_viewport(Size::new(px(390.), px(844.)))?;
-    ui.press("id:player-fullscreen")?;
+    ui.press("label:进入全屏")?;
     ui.wait_for("id:player-exit-fullscreen")?;
     ui.set_viewport(Size::new(px(844.), px(390.)))?;
     ui.set_viewport(Size::new(px(390.), px(844.)))?;
@@ -3112,7 +3116,7 @@ fn phone_landscape_auto_fullscreen_respects_modals_locks_manual_rotate_and_aspec
 fn phone_multi_window_and_tablet_never_auto_fullscreen_on_landscape() -> Result<(), String> {
     {
         let (_dir, mut phone, _log) = start_rotatable_fixture::<PhoneWithOwner>(390., 844., 390)?;
-        phone.wait_for("id:player-fullscreen")?;
+        phone.wait_for("label:进入全屏")?;
         phone.send_host_event("test.active", json!(true))?;
         phone.send_host_event("giligili.multiWindow", json!(true))?;
         phone.set_viewport(Size::new(px(844.), px(390.)))?;
@@ -3120,7 +3124,7 @@ fn phone_multi_window_and_tablet_never_auto_fullscreen_on_landscape() -> Result<
     }
 
     let (_dir2, mut tablet, _log2) = start_rotatable_fixture::<PhoneWithOwner>(800., 1280., 800)?;
-    tablet.wait_for("id:player-fullscreen")?;
+    tablet.wait_for("label:进入全屏")?;
     tablet.send_host_event("test.active", json!(true))?;
     tablet.set_viewport(Size::new(px(1280.), px(800.)))?;
     assert!(tablet.screen().id("id:player-exit-fullscreen").is_err());

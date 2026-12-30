@@ -2226,7 +2226,7 @@ impl Editor {
                         .text_color(tokens::ACCENT),
                     )
                 })
-                .bind_test_id(move || format!("setting-choice-{}", at.index()))
+                .test_id("setting-choice")
             },
         )
         .element_ref(&self.choices)

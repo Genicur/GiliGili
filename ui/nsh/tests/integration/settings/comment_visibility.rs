@@ -10,7 +10,7 @@ fn visitor_check_is_opt_in_and_independent_of_recording_sent_comments() -> Resul
     ui.wait_for("id:settings-search")?;
     ui.press("id:settings-search")?;
     ui.type_text("id:settings-query", "防吞")?;
-    ui.press("id:find-settings-check-visibility")?;
+    ui.press("id:settings-results >> text:发布后检查游客可见性")?;
     let check = "id:settings-check-visibility";
     ui.wait_for(check)?;
     assert_eq!(

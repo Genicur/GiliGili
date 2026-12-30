@@ -41,7 +41,7 @@ fn tablet_keeps_playback_tuning_and_dynamic_buffer_reset() -> Result<(), String>
         .layout("id:choice-panel")?
         .ok_or("choice panel")?;
     assert!(!panel.hidden && !panel.clipped);
-    ui.press("id:setting-choice-2")?;
+    ui.press("id:setting-choice >> nth=2")?;
     ui.wait_for("text:已保存")?;
     ui.wait_for(reset)?;
     assert_eq!(

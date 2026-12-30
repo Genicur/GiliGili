@@ -27,8 +27,8 @@ fn room_controls_keep_the_stream_and_ignore_horizontal_seek() -> Result<(), &'st
     expect(&mut ui, "id:rail-live")?;
     ui.press("id:rail-live").map_err(|_| "live")?;
     expect(&mut ui, "id:channel-option-1")?;
-    expect(&mut ui, "id:video-card-0")?;
-    ui.press("id:video-card-0").map_err(|_| "room")?;
+    expect(&mut ui, "id:video-card >> nth=0")?;
+    ui.press("id:video-card >> nth=0").map_err(|_| "room")?;
     expect(&mut ui, "id:live-room")?;
     ui.wait_until("live", Duration::from_secs(20), |s| room_id(s).is_some())
         .map_err(|_| "room source")?;
@@ -49,7 +49,7 @@ fn room_controls_keep_the_stream_and_ignore_horizontal_seek() -> Result<(), &'st
         }),
     )
     .map_err(|_| "frame")?;
-    ui.long_press("id:live-mute").map_err(|_| "sound")?;
+    ui.long_press("label:静音").map_err(|_| "sound")?;
     expect(&mut ui, "id:live-volume")?;
     key(&mut ui, "back")?;
     let chat = |ui: &Headless| {
@@ -66,7 +66,7 @@ fn room_controls_keep_the_stream_and_ignore_horizontal_seek() -> Result<(), &'st
     ui.send_host_event("giligili.shortcut", json!("l"))
         .map_err(|_| "live lock")?;
     expect(&mut ui, "id:locked-stage")?;
-    assert!(ui.screen().id("id:live-mute").is_err());
+    assert!(ui.screen().id("label:静音").is_err());
     ui.clear_commands();
     key(&mut ui, "down")?;
     key(&mut ui, "menu")?;
@@ -79,8 +79,8 @@ fn room_controls_keep_the_stream_and_ignore_horizontal_seek() -> Result<(), &'st
     assert!(ui.screen().id("id:live-quality").is_err());
     key(&mut ui, "back")?;
     assert!(ui.screen().id("text:正在连接备用线路 · 第 1 次").is_err());
-    expect(&mut ui, "id:live-mute")?;
-    ui.press("id:live-mute").map_err(|_| "mute")?;
+    expect(&mut ui, "label:静音")?;
+    ui.press("label:静音").map_err(|_| "mute")?;
     ui.clear_commands();
     let stage = "id:live-stage";
     ui.wheel(stage, point(px(45.), px(0.)))
@@ -90,7 +90,7 @@ fn room_controls_keep_the_stream_and_ignore_horizontal_seek() -> Result<(), &'st
         .map_err(|_| "down")?;
     let lowered = volume(&ui)?;
     assert!(lowered > 0. && lowered < 1.);
-    expect(&mut ui, "id:live-unmute")?;
+    expect(&mut ui, "label:取消静音")?;
     assert!(!ui.screen().commands().iter().any(|(_, cmd)| matches!(cmd,Command::Native { name,.. } if matches!(name.as_ref(),"seek"|"mute"|"toggle"))));
     key(&mut ui, "menu")?;
     expect(&mut ui, "text:播放器音量 · 已静音")?;
@@ -102,7 +102,7 @@ fn room_controls_keep_the_stream_and_ignore_horizontal_seek() -> Result<(), &'st
     assert_eq!(volume(&ui)?, 0.);
     key(&mut ui, "ok")?;
     assert_eq!(volume(&ui)?, 0.25);
-    expect(&mut ui, "id:live-mute")?;
+    expect(&mut ui, "label:静音")?;
     ui.press("id:live-more").map_err(|_| "more")?;
     ui.press("id:live-more-stats").map_err(|_| "stats")?;
     expect(&mut ui, "id:media-statistics")?;

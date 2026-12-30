@@ -41,24 +41,9 @@ fn controls(raw: &str) -> Result<HashMap<String, (u32, u32)>> {
     let doc = roxmltree::Document::parse(&xml).map_err(|_| anyhow::anyhow!("ui_unreadable"))?;
     let rect = Regex::new(r"^\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]$")?;
     let mut result = HashMap::new();
+    let mut card_index = 0;
     for node in doc.descendants().filter(|n| n.has_tag_name("node")) {
         if node.attribute("package") != Some(PACKAGE) || node.attribute("enabled") != Some("true") {
-            continue;
-        }
-        let name = node.attribute("resource-id").unwrap_or_default();
-        if !matches!(
-            name,
-            "nav-mine"
-                | "mine-history"
-                | "rail-account"
-                | "history-heading"
-                | "video-card-0"
-                | "player-play"
-                | "player-unmute"
-                | "player"
-                | "videos"
-                | "rail-home"
-        ) {
             continue;
         }
         let Some(bounds) = node.attribute("bounds").and_then(|s| rect.captures(s)) else {
@@ -66,8 +51,24 @@ fn controls(raw: &str) -> Result<HashMap<String, (u32, u32)>> {
         };
         let [x1, y1, x2, y2] = bounds.extract().1.map(|n| n.parse::<u32>().unwrap_or(u32::MAX));
         if x1 < x2 && y1 < y2 && x2 <= 16384 && y2 <= 16384 {
+            let name = super::control_id(node, &mut card_index);
+            if !matches!(
+                name.as_str(),
+                "nav-mine"
+                    | "mine-history"
+                    | "rail-account"
+                    | "history-heading"
+                    | "video-card-0"
+                    | "player-play"
+                    | "player-unmute"
+                    | "player"
+                    | "videos"
+                    | "rail-home"
+            ) {
+                continue;
+            }
             ensure!(
-                result.insert(name.to_owned(), ((x1 + x2) / 2, (y1 + y2) / 2)).is_none(),
+                result.insert(name, ((x1 + x2) / 2, (y1 + y2) / 2)).is_none(),
                 "ambiguous_control"
             );
         }
@@ -377,6 +378,14 @@ mod tests {
         let nodes = controls(&format!("<hierarchy>{node}{other}{off}</hierarchy>done"))?;
         assert_eq!(nodes, HashMap::from([("player-play".into(), (64, 167))]));
         assert!(controls(&format!("<hierarchy>{node}{node}</hierarchy>")).is_err());
+        let card = node.replace("player-play", "video-card");
+        let next = card.replace("[9,33][120,302]", "[130,33][250,302]");
+        let play = node
+            .replace("player-play", "player-playback")
+            .replace("text=", "content-desc=\"播放\" text=");
+        let nodes = controls(&format!("<hierarchy>{card}{next}{play}</hierarchy>"))?;
+        assert_eq!(nodes["video-card-0"], (64, 167));
+        assert_eq!(nodes["player-play"], (64, 167));
         Ok(())
     }
 

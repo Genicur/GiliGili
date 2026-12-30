@@ -11,7 +11,7 @@ fn settings_overlays_replace_cleanly_and_dismiss_visible_surface_on_back() -> Re
     ui.wait_for("id:settings-proxy")?;
     ui.press("id:settings-proxy")?;
     ui.wait_for("id:choice-panel")?;
-    ui.press("id:setting-choice-2")?;
+    ui.press("id:setting-choice >> nth=2")?;
     ui.wait_for("id:settings-proxy-input")?;
     assert!(ui.screen().id("id:choice-panel").is_err());
     key(&mut ui, "back")?;

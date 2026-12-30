@@ -1086,8 +1086,8 @@ mod tests {
             .handle("giligili.codecs", |call| call.resolve(json!(["video/avc"])));
         let mut ui = Headless::start(cfg).map_err(|err| err.to_string())?;
         ui.first_render()?;
-        ui.wait_for("id:video-card-0")?;
-        ui.long_press("id:video-card-0")?;
+        ui.wait_for("id:video-card >> nth=0")?;
+        ui.long_press("id:video-card >> nth=0")?;
         ui.wait_for("id:card-actions")?;
         Ok((dir, ui))
     }
@@ -1146,7 +1146,11 @@ mod tests {
                 ui.send_host_event("giligili.key", json!(key))?;
             }
             assert_eq!(ui.screen().clipboard(), Some(LINK));
-            assert!(ui.screen().accessibility_state("id:video-card-0")?.selected);
+            assert!(
+                ui.screen()
+                    .accessibility_state("id:video-card >> nth=0")?
+                    .selected
+            );
             answer(&ui, false);
             ui.wait_for("text:无法复制")?;
         }
@@ -1265,7 +1269,7 @@ mod tests {
             .handle("giligili.codecs", |call| call.resolve(json!(["video/avc"])));
         let mut ui = Headless::start(cfg).map_err(|err| err.to_string())?;
         ui.first_render()?;
-        ui.wait_for("id:video-card-0")?;
+        ui.wait_for("id:video-card >> nth=0")?;
         Ok((private, ui))
     }
 
@@ -1274,7 +1278,7 @@ mod tests {
         let storage = crate::fixture_root();
         for width in [800u16, 390] {
             let (_dir, mut ui) = open_watch_later(&storage, false, width)?;
-            assert!(ui.screen().id("id:watch-later-remove-0").is_err());
+            assert!(ui.screen().id("id:watch-later-remove >> nth=0").is_err());
             ui.wait_for("id:watch-later-toggle-0")?;
             ui.wait_until(
                 "watch-later-toggle-0 enabled",
@@ -1288,8 +1292,8 @@ mod tests {
             ui.wait_for("id:account-prompt")?;
             ui.press("id:account-prompt")?;
             ui.wait_for_gone("id:account-prompt", std::time::Duration::from_secs(2))?;
-            assert!(ui.screen().id("id:card-more-0").is_err());
-            ui.long_press("id:video-card-0")?;
+            assert!(ui.screen().id("id:card-more >> nth=0").is_err());
+            ui.long_press("id:video-card >> nth=0")?;
             ui.wait_for("text:加入稍后再看")?;
             assert!(ui.shows("收藏"));
             assert!(!ui.shows("移出稍后再看"));
@@ -1300,16 +1304,16 @@ mod tests {
             ui.wait_for_gone("id:account-prompt", std::time::Duration::from_secs(2))?;
 
             ui.send_host_event("giligili.testWatchLaterRoute", json!(true))?;
-            ui.wait_for("id:watch-later-remove-0")?;
+            ui.wait_for("id:watch-later-remove >> nth=0")?;
             assert!(ui.screen().id("id:watch-later-toggle-0").is_err());
             let remove_layout = ui
                 .screen()
-                .layout("id:watch-later-remove-0")?
+                .layout("id:watch-later-remove >> nth=0")?
                 .ok_or("watch-later-remove-0")?;
             assert!(!remove_layout.hidden && !remove_layout.clipped);
 
-            assert!(ui.screen().id("id:card-more-0").is_err());
-            ui.long_press("id:video-card-0")?;
+            assert!(ui.screen().id("id:card-more >> nth=0").is_err());
+            ui.long_press("id:video-card >> nth=0")?;
             ui.wait_for("text:移出稍后再看")?;
             assert!(ui.shows("从这里连播"));
             assert!(ui.shows("收藏"));
@@ -1318,7 +1322,7 @@ mod tests {
             ui.back()?;
             ui.wait_for_gone("id:card-actions", std::time::Duration::from_secs(2))?;
 
-            ui.press("id:watch-later-remove-0")?;
+            ui.press("id:watch-later-remove >> nth=0")?;
             ui.wait_for("id:account-prompt")?;
             ui.press("id:account-prompt")?;
             ui.wait_for_gone("id:account-prompt", std::time::Duration::from_secs(2))?;
@@ -1335,8 +1339,8 @@ mod tests {
         let (_dir, mut tv_ui) = open_watch_later(&storage, true, 1280)?;
         assert!(tv_ui.screen().id("id:watch-later-toggle-0").is_err());
         tv_ui.send_host_event("giligili.testWatchLaterRoute", json!(true))?;
-        assert!(tv_ui.screen().id("id:watch-later-remove-0").is_err());
-        tv_ui.long_press("id:video-card-0")?;
+        assert!(tv_ui.screen().id("id:watch-later-remove >> nth=0").is_err());
+        tv_ui.long_press("id:video-card >> nth=0")?;
         tv_ui.wait_for("text:移出稍后再看")?;
         assert!(tv_ui.shows("播放列表"));
         assert!(tv_ui.shows("进入 UP 主空间"));
@@ -1381,8 +1385,8 @@ mod tests {
 
         for width in [800u16, 390] {
             let (_dir, mut ui) = open_watch_later(&storage, false, width)?;
-            assert!(ui.screen().id("id:card-more-0").is_err());
-            ui.long_press("id:video-card-0")?;
+            assert!(ui.screen().id("id:card-more >> nth=0").is_err());
+            ui.long_press("id:video-card >> nth=0")?;
             ui.wait_for("text:不感兴趣")?;
             ui.press("text:不感兴趣")?;
             ui.wait_for("text:选择不感兴趣的原因")?;
@@ -1392,28 +1396,28 @@ mod tests {
             ui.back()?;
             ui.wait_for_gone("id:card-actions", std::time::Duration::from_secs(2))?;
 
-            assert!(ui.screen().id("id:card-more-1").is_err());
-            ui.long_press("id:video-card-1")?;
+            assert!(ui.screen().id("id:card-more >> nth=1").is_err());
+            ui.long_press("id:video-card >> nth=1")?;
             ui.wait_for("text:不感兴趣")?;
             ui.press("text:不感兴趣")?;
-            ui.wait_for("id:feed-dismissed-1")?;
+            ui.wait_for("id:feed-dismissed")?;
             assert!(ui.shows("已减少类似推荐 ·"));
             assert!(ui.shows("撤销"));
-            assert!(ui.screen().id("id:video-card-1").is_err());
+            assert!(ui.screen().id("id:video-card >> nth=1").is_err());
 
-            ui.press("id:feed-undo-1")?;
-            ui.wait_for("id:video-card-1")?;
-            assert!(ui.screen().id("id:feed-dismissed-1").is_err());
+            ui.press("id:feed-dismissed >> label:撤销")?;
+            ui.wait_for("id:video-card >> nth=1")?;
+            assert!(ui.screen().id("id:feed-dismissed").is_err());
 
             ui.send_host_event("giligili.testWatchLaterRoute", json!(true))?;
-            assert!(ui.screen().id("id:card-more-0").is_err());
-            ui.long_press("id:video-card-0")?;
+            assert!(ui.screen().id("id:card-more >> nth=0").is_err());
+            ui.long_press("id:video-card >> nth=0")?;
             ui.wait_for("text:移出稍后再看")?;
             assert!(!ui.shows("不感兴趣"));
         }
 
         let (_dir, mut tv_ui) = open_watch_later(&storage, true, 1280)?;
-        tv_ui.long_press("id:video-card-0")?;
+        tv_ui.long_press("id:video-card >> nth=0")?;
         tv_ui.wait_for("text:播放列表")?;
         assert!(!tv_ui.shows("不感兴趣"));
         Ok(())
@@ -1510,9 +1514,9 @@ mod tests {
             .handle("giligili.codecs", |call| call.resolve(json!(["video/avc"])));
         let mut ui = Headless::start(cfg).map_err(|err| err.to_string())?;
         ui.first_render()?;
-        ui.wait_for("id:video-card-0")?;
+        ui.wait_for("id:video-card >> nth=0")?;
 
-        ui.long_press("id:video-card-0")?;
+        ui.long_press("id:video-card >> nth=0")?;
         ui.wait_for("text:屏蔽与过滤")?;
         assert_leading_icon(&ui, "text:屏蔽与过滤")?;
         ui.press("text:屏蔽与过滤")?;
@@ -1529,7 +1533,7 @@ mod tests {
         assert!(!ui.shows("钢琴曲一"));
         assert!(ui.shows("科技视频二"));
 
-        ui.long_press("id:video-card-0")?;
+        ui.long_press("id:video-card >> nth=0")?;
         ui.wait_for("text:屏蔽与过滤")?;
         ui.press("text:屏蔽与过滤")?;
         ui.wait_for("text:过滤「科技」分区")?;

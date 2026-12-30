@@ -53,11 +53,11 @@ fn remote_and_touch_after_many_rows() -> Result<(), &'static str> {
     for _ in 0..5 {
         key(&mut ui, "down")?;
     }
-    let choice = "id:setting-choice-7";
+    let choice = "id:setting-choice >> nth=7";
     focused(&mut ui, choice)?;
     assert!(
         ui.screen()
-            .matches("id:setting-choice-7 >> text:3×")
+            .matches("id:setting-choice >> nth=7 >> text:3×")
             .map_err(|_| "last rate")?
     );
     ui.press(choice).map_err(|_| "rate")?;

@@ -28,7 +28,7 @@ fn phone_charts_restore_the_popular_list_after_a_weekly_visit() -> Result<(), St
     })?;
     expect(&mut ui, "id:home-tab-1")?;
     ui.press("id:home-tab-1")?;
-    expect(&mut ui, "id:video-card-0")?;
+    expect(&mut ui, "id:video-card >> nth=0")?;
     let entry = "id:popular-entry-1";
     let before = ui
         .screen()
@@ -47,7 +47,7 @@ fn phone_charts_restore_the_popular_list_after_a_weekly_visit() -> Result<(), St
     ui.scroll("id:videos", px(-124.))?;
     let initial = ui
         .screen()
-        .layout("id:video-card-0")?
+        .layout("id:video-card >> nth=0")?
         .unwrap()
         .bounds
         .origin
@@ -61,13 +61,13 @@ fn phone_charts_restore_the_popular_list_after_a_weekly_visit() -> Result<(), St
     assert!(ui.screen().id("id:weekly-search").is_err());
     ui.back()?;
     assert!(ui.screen().id("id:play-list").is_err());
-    ui.long_press("id:video-card-0")?;
+    ui.long_press("id:video-card >> nth=0")?;
     expect(&mut ui, "text:播放列表")?;
     ui.press("text:播放列表")?;
     expect(&mut ui, "text:顺序播放")?;
     ui.back()?;
     expect(&mut ui, "id:weekly-caption")?;
-    ui.press("id:video-card-1")?;
+    ui.press("id:video-card >> nth=1")?;
     expect(&mut ui, "id:detail-queue")?;
     assert!(
         ui.screen()
@@ -105,7 +105,7 @@ fn phone_charts_restore_the_popular_list_after_a_weekly_visit() -> Result<(), St
     ui.back()?;
     ui.wait_until("restore popular offset", Duration::from_secs(3), |screen| {
         screen
-            .layout("id:video-card-0")
+            .layout("id:video-card >> nth=0")
             .ok()
             .flatten()
             .is_some_and(|item| (item.bounds.origin.y.0 - initial).abs() < 1.1)

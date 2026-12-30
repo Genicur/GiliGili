@@ -545,9 +545,12 @@ fn phone_live_preview_plays_only_while_held() -> Result<(), String> {
     let (_private, mut ui) = start_harness(false, 390., 844., 412)?;
     let preview = "id:live-preview";
     let mut last = 0;
-    for (card, room) in [("id:video-card-0", 101), ("id:live-following-1", 2)] {
+    for (card, room) in [
+        ("id:video-card >> nth=0", 101),
+        ("id:live-following-list >> label:/^直播间 2，/", 2),
+    ] {
         ui.wait_for(card)?;
-        let cover = format!("id:live-cover-{room}");
+        let cover = format!("{card} >> id:live-cover");
         let opacity = |ui: &Headless| -> Result<f32, String> {
             Ok(ui
                 .screen()
@@ -599,7 +602,7 @@ fn phone_live_preview_plays_only_while_held() -> Result<(), String> {
         assert_eq!(ui.screen().count("id:mock-live-room")?, 0);
         last = id;
     }
-    ui.press("id:video-card-0")?;
+    ui.press("id:video-card >> nth=0")?;
     ui.wait_for("text:live-room-101")
 }
 
@@ -608,14 +611,14 @@ fn phone_live_preview_cancels_on_scroll_or_background() -> Result<(), String> {
     use std::time::Duration;
     let (_private, mut ui) = start_harness(false, 390., 844., 412)?;
     let hold = nsh_testing::DragOptions::default().hold(Duration::from_millis(420));
-    ui.wait_for("id:video-card-0")?;
-    ui.drag_and_hold("id:video-card-0", point(px(0.), px(0.)), hold)?;
+    ui.wait_for("id:video-card >> nth=0")?;
+    ui.drag_and_hold("id:video-card >> nth=0", point(px(0.), px(0.)), hold)?;
     ui.wait_for("id:live-preview")?;
     ui.set_environment("background", |e| e.lifecycle = Lifecycle::Background)?;
     assert_eq!(ui.screen().count("id:live-preview")?, 0);
     ui.set_environment("return", |e| e.lifecycle = Lifecycle::Active)?;
     ui.drop_held()?;
-    ui.drag_and_hold("id:video-card-0", point(px(0.), px(-70.)), hold)?;
+    ui.drag_and_hold("id:video-card >> nth=0", point(px(0.), px(-70.)), hold)?;
     assert_eq!(ui.screen().count("id:live-preview")?, 0);
     ui.drop_held()?;
     assert_eq!(ui.screen().count("id:mock-live-room")?, 0);
@@ -642,13 +645,13 @@ fn following_live_rows_paginate_deduplicate_and_stop_at_tail() {
 fn phone_live_grid_covers_pagination_rotation_room_return_errors_and_cancellation()
 -> Result<(), String> {
     let (_private, mut ui) = start_harness(false, 390., 844., 412)?;
-    ui.wait_for("id:live-following-0")?;
+    ui.wait_for("id:live-following-list >> label:/^直播间 1，/")?;
     assert!(
         ui.screen()
             .accessibility_state("id:home-tab-live")?
             .selected
     );
-    ui.wait_for("id:video-card-0")?;
+    ui.wait_for("id:video-card >> nth=0")?;
     assert!(ui.shows("关注直播间 101") && ui.shows("关注主播 1"));
 
     ui.send_host_event("test.live", json!("append_page_2"))?;
@@ -656,16 +659,16 @@ fn phone_live_grid_covers_pagination_rotation_room_return_errors_and_cancellatio
     ui.wait_for("text:关注直播间 118")?;
 
     ui.scroll("id:videos", px(-1600.))?;
-    ui.wait_for("id:video-card-3")?;
-    ui.press("id:video-card-3")?;
+    ui.wait_for("id:video-card >> nth=3")?;
+    ui.press("id:video-card >> nth=3")?;
     ui.wait_for("text:live-room-104")?;
     ui.send_host_event("giligili.key", json!("back"))?;
     assert!(ui.screen().id("id:mock-live-room").is_err());
-    ui.wait_for("id:video-card-3")?;
+    ui.wait_for("id:video-card >> nth=3")?;
 
     let portrait_x = ui
         .screen()
-        .layout("id:video-card-2")?
+        .layout("id:video-card >> nth=2")?
         .ok_or("portrait card 2")?
         .bounds
         .origin
@@ -684,7 +687,7 @@ fn phone_live_grid_covers_pagination_rotation_room_return_errors_and_cancellatio
     assert!(ui.shows("关注直播间 101"));
     let landscape_x = ui
         .screen()
-        .layout("id:video-card-2")?
+        .layout("id:video-card >> nth=2")?
         .ok_or("landscape card 2")?
         .bounds
         .origin
@@ -700,7 +703,8 @@ fn phone_live_grid_covers_pagination_rotation_room_return_errors_and_cancellatio
         "{:?} {:?} {:?}",
         ui.screen().texts(),
         ui.screen().layout("id:live-following-list"),
-        ui.screen().layout("id:live-following-0")
+        ui.screen()
+            .layout("id:live-following-list >> label:/^直播间 1，/")
     );
 
     ui.send_host_event("test.live", json!("error_initial"))?;
@@ -733,16 +737,24 @@ fn phone_live_grid_covers_pagination_rotation_room_return_errors_and_cancellatio
 #[test]
 fn tv_following_live_restores_focus_by_content_and_navigates_areas() -> Result<(), String> {
     let (_private, mut ui) = start_harness(true, 960., 540., 540)?;
-    ui.wait_for("id:video-card-0")?;
+    ui.wait_for("id:video-card >> nth=0")?;
     assert!(ui.screen().id("id:channel-option-2").is_err());
     ui.send_host_event("giligili.key", json!("right"))?;
-    assert!(ui.screen().accessibility_state("id:video-card-1")?.selected);
+    assert!(
+        ui.screen()
+            .accessibility_state("id:video-card >> nth=1")?
+            .selected
+    );
     ui.send_host_event("giligili.key", json!("ok"))?;
     ui.send_host_event("giligili.keyUp", json!("ok"))?;
     ui.wait_for("text:live-room-102")?;
     ui.send_host_event("giligili.key", json!("back"))?;
     assert!(ui.screen().id("id:mock-live-room").is_err());
-    assert!(ui.screen().accessibility_state("id:video-card-1")?.selected);
+    assert!(
+        ui.screen()
+            .accessibility_state("id:video-card >> nth=1")?
+            .selected
+    );
 
     ui.send_host_event("test.live", json!("areas"))?;
     ui.wait_for("id:live-area-0")?;
@@ -788,8 +800,12 @@ fn phone_live_swipes_between_following_and_history_without_stacking_pages() -> R
 #[test]
 fn phone_live_gallery_scrolls_independently_and_opens_followed_rooms() -> Result<(), String> {
     let (_private, mut ui) = start_harness(false, 390., 844., 412)?;
-    ui.wait_for("id:live-following-1")?;
-    let card = ui.screen().layout("id:video-card-0")?.unwrap().bounds;
+    ui.wait_for("id:live-following-list >> label:/^直播间 2，/")?;
+    let card = ui
+        .screen()
+        .layout("id:video-card >> nth=0")?
+        .unwrap()
+        .bounds;
     let gallery = ui.screen().layout("id:live-following")?.unwrap().bounds;
     let history = ui.screen().layout("id:live-history")?.unwrap().bounds;
     let directory = ui
@@ -800,20 +816,20 @@ fn phone_live_gallery_scrolls_independently_and_opens_followed_rooms() -> Result
     assert!(directory.origin.x < history.origin.x);
     assert!(history.origin.y + history.size.height <= gallery.origin.y);
     assert!(gallery.origin.y.0 + gallery.size.height.0 <= card.origin.y.0);
-    ui.press("id:live-following-1")?;
+    ui.press("id:live-following-list >> label:/^直播间 2，/")?;
     ui.wait_for("text:live-room-2")?;
     ui.send_host_event("test.live", json!("next_room"))?;
     ui.wait_for("text:live-room-3")?;
     ui.send_host_event("giligili.key", json!("back"))?;
     let before = ui
         .screen()
-        .layout("id:live-following-1")?
+        .layout("id:live-following-list >> label:/^直播间 2，/")?
         .unwrap()
         .bounds
         .origin
         .x;
     ui.drag(
-        "id:live-following-1",
+        "id:live-following-list >> label:/^直播间 2，/",
         point(px(-130.), px(4.)),
         nsh_testing::DragOptions::default(),
     )?;
@@ -824,7 +840,7 @@ fn phone_live_gallery_scrolls_independently_and_opens_followed_rooms() -> Result
     );
     assert!(
         ui.screen()
-            .layout("id:live-following-1")?
+            .layout("id:live-following-list >> label:/^直播间 2，/")?
             .unwrap()
             .bounds
             .origin
@@ -841,9 +857,9 @@ fn phone_live_gallery_scrolls_independently_and_opens_followed_rooms() -> Result
     assert!(ui.shows("关注直播"));
     assert!(ui.screen().id("id:home-tab-live").is_err());
     ui.press("id:chart-back")?;
-    ui.wait_for("id:live-following-1")?;
+    ui.wait_for("id:live-following-list >> label:/^直播间 2，/")?;
     ui.send_host_event("test.live", json!("gallery_empty"))?;
-    ui.wait_for("id:video-card-0")?;
+    ui.wait_for("id:video-card >> nth=0")?;
     assert!(ui.screen().id("id:live-following").is_err());
     assert!(!ui.shows("关注的主播暂未开播"));
     assert_eq!(
@@ -852,7 +868,7 @@ fn phone_live_gallery_scrolls_independently_and_opens_followed_rooms() -> Result
     );
     assert!(
         ui.screen()
-            .layout("id:video-card-0")?
+            .layout("id:video-card >> nth=0")?
             .unwrap()
             .bounds
             .origin
@@ -902,7 +918,7 @@ fn phone_live_directory_search_and_browse_reach_the_same_area() -> Result<(), St
     ui.long_press("id:home-tab-live")?;
     assert!(ui.screen().accessibility_state("id:live-area-1")?.selected);
     ui.press("id:areas-hot")?;
-    ui.wait_for("id:video-card-0")?;
+    ui.wait_for("id:video-card >> nth=0")?;
     Ok(())
 }
 
@@ -1062,18 +1078,6 @@ fn phone_index_combines_options_and_restores_year_endpoints_on_reopen() -> Resul
     Ok(())
 }
 
-fn preview_bounds(ui: &Headless, selectors: [&str; 3]) -> [Bounds<Points>; 3] {
-    let nodes = ui.screen().layout_nodes();
-    selectors.map(|selector| {
-        let id = selector.strip_prefix("id:").unwrap();
-        nodes
-            .iter()
-            .find(|node| node.test_id.as_deref() == Some(id) && !node.hidden)
-            .expect(selector)
-            .bounds
-    })
-}
-
 #[test]
 fn phone_home_keeps_recommendation_actions_through_the_drag() -> Result<(), String> {
     let (_root, mut ui) = start_harness(false, 390., 844., 412)?;
@@ -1081,7 +1085,7 @@ fn phone_home_keeps_recommendation_actions_through_the_drag() -> Result<(), Stri
     let buttons = [
         "id:watch-later-toggle-0",
         "id:watch-later-toggle-1",
-        "id:feed-undo-2",
+        "id:feed-dismissed >> label:撤销",
     ];
     ui.wait_for(buttons[1])?;
     ui.press("id:home-tab-live")?;
@@ -1089,23 +1093,17 @@ fn phone_home_keeps_recommendation_actions_through_the_drag() -> Result<(), Stri
     assert_eq!(ui.screen().count(buttons[0])?, 0);
     ui.drag_and_hold(
         "id:videos",
-        point(px(-280.), px(1.)),
+        point(px(-365.), px(1.)),
         nsh_testing::DragOptions::default(),
     )?;
     ui.wait_for("id:home-preview")?;
-    assert!(
-        !ui.screen()
-            .layout_nodes()
-            .iter()
-            .any(|node| node.test_id.as_deref() == Some("watch-later-toggle-2") && !node.hidden)
-    );
-    let preview = preview_bounds(&ui, buttons);
+    assert_eq!(ui.screen().count("id:watch-later-toggle-2")?, 0);
+    let bounds =
+        |ui: &Headless| buttons.map(|id| ui.screen().layout(id).unwrap().expect(id).bounds);
+    let preview = bounds(&ui);
     ui.drop_held()?;
     assert!(ui.screen().accessibility_state("id:home-tab-0")?.selected);
-    assert_eq!(
-        preview,
-        buttons.map(|id| ui.screen().layout(id).unwrap().expect(id).bounds)
-    );
+    assert_eq!(preview, bounds(&ui));
     Ok(())
 }
 
@@ -1113,7 +1111,7 @@ fn phone_home_keeps_recommendation_actions_through_the_drag() -> Result<(), Stri
 fn phone_home_keeps_pending_covers_visible_when_the_drag_settles() -> Result<(), String> {
     use std::sync::{Arc, Mutex};
     let (_root, mut ui) = start_harness(false, 390., 844., 412)?;
-    ui.wait_for("id:video-card-0")?;
+    ui.wait_for("id:video-card >> nth=0")?;
     ui.send_host_event("test.live", json!("uncached"))?;
     for reduced in [false, true] {
         ui.set_environment("motion", |env| env.reduce_motion = reduced)?;
@@ -1149,12 +1147,19 @@ fn phone_home_keeps_pending_covers_visible_when_the_drag_settles() -> Result<(),
         });
         ui.drag_and_hold(
             "id:videos",
-            point(px(130.), px(1.)),
+            point(px(365.), px(1.)),
             nsh_testing::DragOptions::default(),
         )?;
         ui.wait_for("id:home-preview")?;
-        let controls = ["id:card-more-0", "id:live-history", "id:live-following-all"];
-        let preview_controls = preview_bounds(&ui, controls);
+        let controls = |ui: &Headless| {
+            [
+                "id:card-more >> nth=0",
+                "id:live-history",
+                "id:live-following-all",
+            ]
+            .map(|id| ui.screen().layout(id).unwrap().expect(id).bounds)
+        };
+        let preview_controls = controls(&ui);
         let preview = images.lock().unwrap().clone();
         ui.drop_held()?;
         assert!(
@@ -1163,10 +1168,7 @@ fn phone_home_keeps_pending_covers_visible_when_the_drag_settles() -> Result<(),
                 .selected
         );
         assert_eq!(ui.screen().count("id:home-preview")?, 0);
-        assert_eq!(
-            preview_controls,
-            controls.map(|id| ui.screen().layout(id).unwrap().expect(id).bounds)
-        );
+        assert_eq!(preview_controls, controls(&ui));
         let log = images.lock().unwrap();
         for name in ["pager-grid", "pager-rail"] {
             let before = preview
@@ -1504,8 +1506,8 @@ fn phone_live_layout_only_opens_from_directory_and_edits_are_staged() -> Result<
 #[test]
 fn phone_live_more_hides_room_without_claiming_preview_gesture() -> Result<(), String> {
     let (_private, mut ui) = start_harness(false, 390., 844., 412)?;
-    ui.wait_for("id:card-more-0")?;
-    ui.press("id:card-more-0")?;
+    ui.wait_for("id:card-more >> nth=0")?;
+    ui.press("id:card-more >> nth=0")?;
     ui.wait_for("text:本次浏览隐藏此房间")?;
     ui.press("text:本次浏览隐藏此房间")?;
     ui.wait_for("text:关注直播间 102")?;

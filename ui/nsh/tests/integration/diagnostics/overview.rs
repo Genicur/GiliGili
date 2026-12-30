@@ -27,7 +27,7 @@ fn system_shows_one_list_and_diagnostics_copy_environment_only() -> Result<(), S
     }
     ui.press("id:settings-search")?;
     ui.type_text("id:settings-query", "CDN 测速")?;
-    ui.press("id:find-settings-cdn-start")?;
+    ui.press("id:settings-results >> text:测试播放线路")?;
     ui.wait_for("id:diagnostic-settings")?;
     ui.wait_for("id:settings-cdn-start")?;
     ui.wait_for("id:settings-copy-info-icon")?;

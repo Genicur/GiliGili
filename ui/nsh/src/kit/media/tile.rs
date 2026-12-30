@@ -126,7 +126,7 @@ impl VideoTile {
             Some(preview) => preview.cover(art),
             None => art,
         };
-        let caption = self.caption(state, hovered, index, creator, options, overflow);
+        let caption = self.caption(state, hovered, creator, options, overflow);
         let caption = if let Some(slot) = reveal {
             caption.bind_opacity(&slot.text)
         } else {
@@ -145,7 +145,7 @@ impl VideoTile {
                     0.
                 })
             })
-            .bind_test_id(move || format!("video-card-{}", index()))
+            .test_id("video-card")
             .accessibility_state(move || selection(shows_focus(ctx.get(), active_focus())))
             .child(when(editing, || {
                 view()
@@ -183,7 +183,7 @@ impl VideoTile {
                 }
             })
         };
-        let wrapper = view().w_full().child(primary);
+        let wrapper = view().test_id("video-tile").w_full().child(primary);
         if crate::terminal() {
             return wrapper
                 .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
@@ -195,7 +195,7 @@ impl VideoTile {
                 .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
                 .child(when(has_menu, move || {
                     more_button("更多卡片操作", MORE_HORIZ, 18., options)
-                        .bind_test_id(move || format!("card-more-{}", index()))
+                        .test_id("card-more")
                         .right_0()
                         .bottom_0()
                         .items_center()
@@ -212,7 +212,7 @@ impl VideoTile {
             more_button("更多卡片操作", MORE_VERT, 16., options)
                 .bottom_0()
                 .right_0()
-                .bind_test_id(move || format!("card-more-{}", index()))
+                .test_id("card-more")
                 .w(px(32.))
                 .h(px(36.))
                 .flex_row()
@@ -231,7 +231,6 @@ impl VideoTile {
         self,
         state: Memo<TileState>,
         hovered: Signal<bool>,
-        index: impl Fn() -> usize + Copy + 'static,
         creator: impl Fn() + Copy + 'static,
         options: impl Fn() + Copy + 'static,
         overflow: bool,
@@ -261,7 +260,7 @@ impl VideoTile {
             })
             .into_element()
         };
-        let owner = self.creator_slot(state, index, creator, options, meta_height, owner);
+        let owner = self.creator_slot(state, creator, options, meta_height, owner);
         if crate::terminal() {
             let cell = crate::terminal_cell();
             let nav = use_context::<crate::sidebar::TerminalNavigation>();
@@ -358,7 +357,7 @@ impl VideoTile {
                                     .role(AccessibilityRole::Button)
                                     .label("更多卡片操作")
                                     .tooltip(super::super::controls::icon_hint("更多卡片操作"))
-                                    .bind_test_id(move || format!("card-more-{}", index()))
+                                    .test_id("card-more")
                                     .on_press(options)
                                     .hover(|v| v.bg(tokens::HOVER))
                                     .focus_visible(|v| v.bg(tokens::SELECTION))
@@ -390,7 +389,6 @@ impl VideoTile {
     fn creator_slot(
         self,
         state: Memo<TileState>,
-        index: impl Fn() -> usize + Copy + 'static,
         creator: impl Fn() + Copy + 'static,
         options: impl Fn() + Copy + 'static,
         height: impl Fn() -> f32 + Copy + 'static,
@@ -417,7 +415,7 @@ impl VideoTile {
                         })
                     })
                     .role(AccessibilityRole::Button)
-                    .bind_test_id(move || format!("card-owner-{}", index()))
+                    .test_id("card-owner")
                     .label(move || format!("打开 {} 的主页", data.get().owner))
                     .tooltip(super::super::controls::icon_hint("打开 UP 主空间"))
                     .on_press(creator)

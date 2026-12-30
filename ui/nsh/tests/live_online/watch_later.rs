@@ -11,15 +11,15 @@ fn guest_menu_routes_watch_later_to_login() -> Result<(), String> {
             width: px(viewport.0),
             height: px(viewport.1),
         })?;
-        expect(&mut ui, "id:video-card-0")?;
-        assert!(ui.screen().id("id:card-more-0").is_err());
-        ui.long_press("id:video-card-0")?;
+        expect(&mut ui, "id:video-card >> nth=0")?;
+        assert!(ui.screen().id("id:card-more >> nth=0").is_err());
+        ui.long_press("id:video-card >> nth=0")?;
         expect(&mut ui, "text:加入稍后再看")?;
         assert!(ui.shows("请先登录主账号"));
         ui.press("text:加入稍后再看")?;
         expect(&mut ui, "id:account-back")?;
         ui.back()?;
-        expect(&mut ui, "id:video-card-0")?;
+        expect(&mut ui, "id:video-card >> nth=0")?;
         assert!(media_id(ui.screen()).is_none());
     }
     Ok(())

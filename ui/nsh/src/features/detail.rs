@@ -3646,7 +3646,7 @@ impl Details {
                     }
                 }),
             };
-            return row.sidebar(index, focused, open, move || {
+            return row.sidebar(focused, open, move || {
                 self.shell.note_touch_input();
                 self.focus.set(if secondary {
                     Focus::Recommendation(index())
@@ -3741,12 +3741,10 @@ impl Details {
             let tiles = drawer && columns == 2;
             let list = list(count, move |at| {
                 self.related_card(move || at.index(), tiles, drawer, secondary)
-                    .bind_test_id(move || {
-                        format!(
-                            "{}-related-{}",
-                            if drawer { "drawer" } else { "detail" },
-                            at.index()
-                        )
+                    .test_id(if drawer {
+                        "drawer-related"
+                    } else {
+                        "detail-related"
                     })
             })
             .flex_1()

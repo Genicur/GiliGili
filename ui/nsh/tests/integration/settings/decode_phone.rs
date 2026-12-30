@@ -47,8 +47,8 @@ fn phone_exposes_manual_decode_and_super_resolution_settings() -> Result<(), Str
 
     ui.press("id:settings-search")?;
     ui.type_text("id:settings-query", "软解")?;
-    ui.wait_for("id:find-settings-hardware-decode")?;
-    ui.press("id:find-settings-hardware-decode")?;
+    ui.wait_for("id:settings-results >> text:硬件解码模式")?;
+    ui.press("id:settings-results >> text:硬件解码模式")?;
     ui.press("id:settings-hardware-decode-option-1")?;
     wait_selected(&mut ui, "id:settings-hardware-decode-option-1")?;
     assert_eq!(
@@ -60,8 +60,8 @@ fn phone_exposes_manual_decode_and_super_resolution_settings() -> Result<(), Str
 
     ui.press("id:settings-search")?;
     ui.type_text("id:settings-query", "Anime4K")?;
-    ui.wait_for("id:find-settings-super-resolution")?;
-    ui.press("id:find-settings-super-resolution")?;
+    ui.wait_for("id:settings-results >> text:超分辨率")?;
+    ui.press("id:settings-results >> text:超分辨率")?;
     ui.press("id:settings-super-resolution-option-1")?;
     wait_selected(&mut ui, "id:settings-super-resolution-option-1")?;
     assert_eq!(

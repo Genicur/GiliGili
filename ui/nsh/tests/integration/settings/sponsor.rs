@@ -9,8 +9,8 @@ fn tablet_segment_rules_are_scoped_by_action_and_service_is_opt_in() -> Result<(
     ui.wait_for("id:settings-search")?;
     ui.press("id:settings-search")?;
     ui.type_text("id:settings-query", "SponsorBlock")?;
-    ui.wait_for("id:find-settings-sponsor")?;
-    ui.press("id:find-settings-sponsor")?;
+    ui.wait_for("id:settings-results >> text:空降助手 · SponsorBlock")?;
+    ui.press("id:settings-results >> text:空降助手 · SponsorBlock")?;
     ui.press("id:settings-sponsor")?;
     ui.wait_for("id:sponsor-settings")?;
     assert!(
@@ -20,13 +20,13 @@ fn tablet_segment_rules_are_scoped_by_action_and_service_is_opt_in() -> Result<(
             .enabled()
     );
     ui.press("id:settings-segment-exclusive")?;
-    ui.wait_for("id:setting-choice-0 >> text:仅标记")?;
-    assert!(ui.screen().id("id:setting-choice-2").is_err());
-    ui.press("id:setting-choice-1")?;
+    ui.wait_for("id:setting-choice >> nth=0 >> text:仅标记")?;
+    assert!(ui.screen().id("id:setting-choice >> nth=2").is_err());
+    ui.press("id:setting-choice >> nth=1")?;
     ui.wait_for("id:settings-segment-exclusive >> text:关闭")?;
     ui.press("id:settings-segment-jumpscare")?;
-    ui.wait_for("id:setting-choice-2 >> text:手动静音")?;
-    ui.press("id:setting-choice-2")?;
+    ui.wait_for("id:setting-choice >> nth=2 >> text:手动静音")?;
+    ui.press("id:setting-choice >> nth=2")?;
     ui.wait_for("id:settings-segment-jumpscare >> text:手动静音")?;
     ui.press("id:settings-sponsor-minimum")?;
     let input = "id:settings-sponsor-minimum-input";

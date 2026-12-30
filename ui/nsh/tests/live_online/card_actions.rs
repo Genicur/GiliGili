@@ -31,18 +31,34 @@ fn release(ui: &mut Headless, cancel: bool) -> Result<(), &'static str> {
 #[ignore = "loads guest recommendations and uses a private block list"]
 fn remote_and_touch_card_menu_without_playback() -> Result<(), &'static str> {
     let (_dir, mut ui) = guest_live()?;
-    expect(&mut ui, "id:video-card-0")?;
-    assert!(ui.screen().id("id:card-more-0").is_ok());
-    assert!(ui.screen().id("id:card-more-1").is_err());
+    expect(&mut ui, "id:video-card >> nth=0")?;
+    assert!(
+        ui.screen()
+            .id("id:video-tile >> nth=0 >> id:card-more")
+            .is_ok()
+    );
+    assert!(
+        ui.screen()
+            .id("id:video-tile >> nth=1 >> id:card-more")
+            .is_err()
+    );
     let previous = selected(&ui).ok_or("accessible title")?;
     begin(&mut ui)?;
     key(&mut ui, "right")?;
     release(&mut ui, false)?;
-    assert!(ui.screen().id("id:card-more-0").is_err());
-    assert!(ui.screen().id("id:card-more-1").is_ok());
     assert!(
         ui.screen()
-            .accessibility_state("id:video-card-1")
+            .id("id:video-tile >> nth=0 >> id:card-more")
+            .is_err()
+    );
+    assert!(
+        ui.screen()
+            .id("id:video-tile >> nth=1 >> id:card-more")
+            .is_ok()
+    );
+    assert!(
+        ui.screen()
+            .accessibility_state("id:video-card >> nth=1")
             .is_ok_and(|v| v.selected)
     );
     key(&mut ui, "left")?;
@@ -64,7 +80,8 @@ fn remote_and_touch_card_menu_without_playback() -> Result<(), &'static str> {
     ui.press("text:播放列表").map_err(|_| "queue")?;
     expect(&mut ui, "text:从这里连播")?;
     key(&mut ui, "back")?;
-    ui.long_press("id:video-card-0").map_err(|_| "hold")?;
+    ui.long_press("id:video-card >> nth=0")
+        .map_err(|_| "hold")?;
     expect(&mut ui, "text:屏蔽与过滤")?;
     ui.press("text:屏蔽与过滤").map_err(|_| "filter")?;
     expect(&mut ui, "text:屏蔽这位 UP 主")?;
@@ -94,11 +111,11 @@ fn remote_and_touch_card_menu_without_playback() -> Result<(), &'static str> {
     key(&mut ui, "back")?;
     key(&mut ui, "back")?;
     key(&mut ui, "back")?;
-    expect(&mut ui, "id:video-card-0")?;
+    expect(&mut ui, "id:video-card >> nth=0")?;
     assert!(selected(&ui).is_some());
     assert!(
         ui.screen()
-            .accessibility_state("id:video-card-0")
+            .accessibility_state("id:video-card >> nth=0")
             .is_ok_and(|v| v.selected)
     );
     assert!(media_id(ui.screen()).is_none());

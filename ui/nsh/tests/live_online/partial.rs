@@ -9,7 +9,7 @@ use std::time::Duration;
 #[ignore = "public guest manifest and private history database"]
 fn a_short_source_keeps_completion_and_resume_out_of_history() -> Result<(), &'static str> {
     let (_dir, mut ui) = guest_live_platform(false, false, true)?;
-    expect(&mut ui, "id:video-card-0")?;
+    expect(&mut ui, "id:video-card >> nth=0")?;
     ui.answer_dialogs_myself();
     accept_incoming(&mut ui, "https://www.bilibili.com/video/BV1SMCtzXE3J?t=900")?;
     let id = wait_media(&mut ui, 0)?;
@@ -53,7 +53,7 @@ fn a_short_source_keeps_completion_and_resume_out_of_history() -> Result<(), &'s
     assert!(!ui.screen().commands().iter().any(|(_, c)| matches!(c,
         Command::Native {name,..} if name.as_ref()=="play")));
     key(&mut ui, "back")?;
-    expect(&mut ui, "id:video-card-0")?;
+    expect(&mut ui, "id:video-card >> nth=0")?;
     ui.press("id:rail-account").map_err(|_| "media")?;
     ui.press("id:mine-history").map_err(|_| "history")?;
     expect(&mut ui, "id:history-heading")?;

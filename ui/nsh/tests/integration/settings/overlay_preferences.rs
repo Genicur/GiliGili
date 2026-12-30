@@ -23,7 +23,7 @@ fn tablet_previews_custom_danmaku_and_separate_caption_sizes() -> Result<(), Str
             .drag_captions
     );
     ui.press("id:settings-caption-fullscreen-scale")?;
-    ui.press("id:setting-choice-3")?;
+    ui.press("id:setting-choice >> nth=3")?;
     ui.wait_for("id:settings-caption-fullscreen-scale >> text:120%")?;
     let saved = mobile_client::load_preferences()
         .map_err(|_| "subtitles")?
@@ -37,7 +37,7 @@ fn tablet_previews_custom_danmaku_and_separate_caption_sizes() -> Result<(), Str
     ui.press("id:settings-search")?;
     ui.wait_for("id:settings-query")?;
     ui.type_text("id:settings-query", "字幕字重")?;
-    ui.press("id:find-settings-caption-weight")?;
+    ui.press("id:settings-results >> text:字幕字重")?;
     ui.wait_for("id:settings-caption-weight")?;
     ui.press("id:settings-cat-2")?;
     assert!(ui.screen().id("id:settings-dm-duration").is_err());
@@ -49,7 +49,7 @@ fn tablet_previews_custom_danmaku_and_separate_caption_sizes() -> Result<(), Str
     ui.press("id:settings-search")?;
     ui.wait_for("id:settings-query")?;
     ui.type_text("id:settings-query", "固定转滚动")?;
-    ui.press("id:find-settings-dm-convert")?;
+    ui.press("id:settings-results >> text:顶/底类弹幕转滚动")?;
     ui.wait_for("id:motion-settings")?;
     ui.press("id:settings-dm-convert")?;
     ui.wait_until(
@@ -65,7 +65,7 @@ fn tablet_previews_custom_danmaku_and_separate_caption_sizes() -> Result<(), Str
     ui.press("id:settings-danmaku-style")?;
     ui.wait_for("id:danmaku-preview")?;
     ui.press("id:settings-dm-font-weight")?;
-    ui.press("id:setting-choice-6")?;
+    ui.press("id:setting-choice >> nth=6")?;
     ui.wait_for("id:settings-dm-font-weight >> text:700")?;
     let saved = mobile_client::load_preferences().map_err(|_| "danmaku")?;
     assert_eq!(Control::Style.value(&saved.danmaku), "自定义");

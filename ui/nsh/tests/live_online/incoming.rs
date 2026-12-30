@@ -68,7 +68,7 @@ fn newer_offer_supersedes_old_and_return_restores_paused_parent() -> Result<(), 
     wait_media(&mut ui, next)?;
     assert_eq!(media_state(&ui), Some((28750, false)));
     key(&mut ui, "back")?;
-    expect(&mut ui, "id:video-card-0")?;
+    expect(&mut ui, "id:video-card >> nth=0")?;
     key(&mut ui, "search")?;
     expect(&mut ui, "id:search-input")?;
     assert!(ui.screen().id("id:clear-searches").is_err());

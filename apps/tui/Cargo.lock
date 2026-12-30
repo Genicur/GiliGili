@@ -2719,6 +2719,7 @@ dependencies = [
 [[package]]
 name = "nsh-base"
 version = "0.12.0"
+source = "git+https://github.com/longbridge/nsh.git?rev=7b4d3a743925613d6b709ed111032741c7f49383#7b4d3a743925613d6b709ed111032741c7f49383"
 dependencies = [
  "chrono",
  "html5ever",
@@ -2765,6 +2766,7 @@ dependencies = [
 [[package]]
 name = "nsh-core"
 version = "0.12.0"
+source = "git+https://github.com/longbridge/nsh.git?rev=7b4d3a743925613d6b709ed111032741c7f49383#7b4d3a743925613d6b709ed111032741c7f49383"
 dependencies = [
  "cap-std",
  "crc32fast",
@@ -2801,6 +2803,7 @@ dependencies = [
 [[package]]
 name = "nsh-engine"
 version = "0.12.0"
+source = "git+https://github.com/longbridge/nsh.git?rev=7b4d3a743925613d6b709ed111032741c7f49383#7b4d3a743925613d6b709ed111032741c7f49383"
 dependencies = [
  "crossbeam-channel",
  "env_filter",
@@ -2819,6 +2822,7 @@ dependencies = [
 [[package]]
 name = "nsh-macros"
 version = "0.12.0"
+source = "git+https://github.com/longbridge/nsh.git?rev=7b4d3a743925613d6b709ed111032741c7f49383#7b4d3a743925613d6b709ed111032741c7f49383"
 dependencies = [
  "imagesize",
  "proc-macro2",
@@ -2831,6 +2835,7 @@ dependencies = [
 [[package]]
 name = "nsh-platform-tui"
 version = "0.12.0"
+source = "git+https://github.com/longbridge/nsh.git?rev=7b4d3a743925613d6b709ed111032741c7f49383#7b4d3a743925613d6b709ed111032741c7f49383"
 dependencies = [
  "base64 0.22.1",
  "crossbeam-channel",

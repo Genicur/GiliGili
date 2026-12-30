@@ -28,7 +28,7 @@ fn tablet_personalization_applies_immediately_and_restores_presets() -> Result<(
     assert!(ui.screen().id("id:settings-clear-font").is_err());
     let saved = || mobile_client::load_preferences().map_err(|_| "settings");
     ui.press("id:settings-color-source")?;
-    ui.press("id:setting-choice-2")?;
+    ui.press("id:setting-choice >> nth=2")?;
     ui.wait_for("text:请先选择有明显主色的壁纸")?;
     ui.press("id:settings-color-source-option-1")?;
     wait_selected(&mut ui, "id:settings-color-source-option-1")?;
@@ -75,7 +75,7 @@ fn tablet_personalization_applies_immediately_and_restores_presets() -> Result<(
     ui.wait_for("id:settings-wallpaper >> text:更换")?;
     ui.wait_for("id:settings >> id:wallpaper-image")?;
     ui.press("id:settings-color-source")?;
-    ui.press("id:setting-choice-2")?;
+    ui.press("id:setting-choice >> nth=2")?;
     wait_selected(&mut ui, "id:settings-color-source-option-2")?;
     assert_eq!(saved()?.appearance.source, Source::Wallpaper);
     for width in [320., 390., 840.] {

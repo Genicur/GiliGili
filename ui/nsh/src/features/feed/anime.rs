@@ -1119,7 +1119,7 @@ impl Featured {
                 .px(px(10.))
                 .py(px(8.))
                 .role(AccessibilityRole::Button)
-                .bind_test_id(move || format!("video-card-{}", index()))
+                .test_id("video-card")
                 .label(move || {
                     let Some(card) = read() else {
                         return SharedString::default();
@@ -1273,7 +1273,7 @@ impl Featured {
                             b.options(index());
                         },
                     )
-                    .bind_test_id(move || format!("follow-more-{}", index())),
+                    .test_id("follow-more"),
                 ),
             ctx,
             focused,
@@ -1497,20 +1497,20 @@ mod tests {
             .handle("giligili.codecs", |call| call.resolve(json!(["video/avc"])));
         let mut ui = Headless::start(cfg).unwrap();
         ui.first_render()?;
-        ui.wait_for("id:follow-more-0")?;
+        ui.wait_for("id:follow-more >> nth=0")?;
         assert!(ui.shows("刀剑神域进击篇：无星之夜"));
         assert!(ui.shows("电影 · 日本"));
         assert!(ui.shows("看到 0:01"));
         assert!(ui.shows("看过"));
 
-        ui.press("id:follow-more-0")?;
+        ui.press("id:follow-more >> nth=0")?;
         ui.wait_for("text:取消追剧")?;
         ui.press("text:取消追剧")?;
         ui.wait_for("id:follow-undo-button")?;
         assert!(!ui.shows("刀剑神域进击篇：无星之夜"));
 
         ui.press("id:follow-undo-button")?;
-        ui.wait_for("id:follow-more-0")?;
+        ui.wait_for("id:follow-more >> nth=0")?;
         assert!(ui.shows("刀剑神域进击篇：无星之夜"));
         Ok(())
     }

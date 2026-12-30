@@ -15,7 +15,7 @@ fn workspace_keeps_player_size_while_reading_and_restores_video() -> Result<(), 
     })?;
     expect(&mut ui, "id:rail-home")?;
     let media = open_upload(&mut ui, "https://www.bilibili.com/video/BV1et411b73Z?p=2")?;
-    expect(&mut ui, "id:detail-related-0")?;
+    expect(&mut ui, "id:detail-related >> nth=0")?;
     let rect = |ui: &nsh_testing::Headless, id: &str| {
         ui.screen()
             .layout(id)
@@ -90,7 +90,7 @@ fn workspace_keeps_player_size_while_reading_and_restores_video() -> Result<(), 
             .count(),
         1
     );
-    ui.press("id:player-fullscreen")?;
+    ui.press("label:进入全屏")?;
     assert_eq!(stage_size(&ui)?.width.0, 1280.);
     key(&mut ui, "back")?;
     assert_eq!(rect(&ui, "id:player").size, compact.size);

@@ -49,13 +49,10 @@ ENV PATH="/opt/binaryen/bin:${PATH}"
 WORKDIR /src
 
 COPY scripts/mobile/nsh.rev scripts/mobile/nsh-checkout scripts/mobile/
-COPY patches/nsh/core-test-id.patch patches/nsh/
 
 RUN rev="$(tr -d '[:space:]' < scripts/mobile/nsh.rev)" && \
     mkdir -p outputs/mobile/build/sources && \
-    bash scripts/mobile/nsh-checkout outputs/mobile/build/sources/nsh-upstream "$rev" && \
-    cp -a outputs/mobile/build/sources/nsh-upstream outputs/mobile/build/sources/nsh-runtime && \
-    git -C outputs/mobile/build/sources/nsh-runtime apply /src/patches/nsh/core-test-id.patch
+    bash scripts/mobile/nsh-checkout outputs/mobile/build/sources/nsh-runtime "$rev"
 
 COPY Cargo.toml ./
 COPY apps/mobile/Cargo.toml apps/mobile/Cargo.toml

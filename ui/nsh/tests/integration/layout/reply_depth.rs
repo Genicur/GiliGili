@@ -31,7 +31,7 @@ fn tablet_reply_depth_survives_resizing_and_reopening() -> Result<(), String> {
     ui.wait_for("id:settings-search")?;
     ui.press("id:settings-search")?;
     ui.type_text("id:settings-query", "回复折叠")?;
-    ui.press("id:find-settings-fold-depth")?;
+    ui.press("id:settings-results >> text:树形回复折叠层数")?;
     ui.wait_for("id:settings-fold-depth >> text:3 层")?;
     let lines = ui
         .screen()
@@ -57,10 +57,10 @@ fn tablet_reply_depth_survives_resizing_and_reopening() -> Result<(), String> {
         width: px(390.),
         height: px(860.),
     })?;
-    ui.wait_for("id:setting-choice-0 >> text:1 层")?;
-    ui.wait_for("id:setting-choice-3 >> text:不折叠")?;
-    assert!(ui.screen().id("id:setting-choice-4").is_err());
-    ui.press("id:setting-choice-0")?;
+    ui.wait_for("id:setting-choice >> nth=0 >> text:1 层")?;
+    ui.wait_for("id:setting-choice >> nth=3 >> text:不折叠")?;
+    assert!(ui.screen().id("id:setting-choice >> nth=4").is_err());
+    ui.press("id:setting-choice >> nth=0")?;
     ui.wait_for("text:已保存")?;
     let saved = mobile_client::load_preferences().map_err(|_| "preferences")?;
     assert_eq!(saved.comments.fold_depth, 1);
@@ -71,13 +71,13 @@ fn tablet_reply_depth_survives_resizing_and_reopening() -> Result<(), String> {
     })?;
     ui.wait_for("id:settings-fold-depth >> text:1 层")?;
     ui.press("id:settings-fold-depth")?;
-    ui.wait_for("id:setting-choice-3 >> text:不折叠")?;
+    ui.wait_for("id:setting-choice >> nth=3 >> text:不折叠")?;
     key(&mut ui, "up")?;
     wait_anchored(&mut ui)?;
     key(&mut ui, "back")?;
     wait_selected(&mut ui, "id:settings-fold-depth")?;
     key(&mut ui, "ok")?;
-    ui.press("id:setting-choice-3")?;
+    ui.press("id:setting-choice >> nth=3")?;
     ui.wait_for("id:settings-fold-depth >> text:不折叠")?;
     assert_eq!(
         mobile_client::load_preferences()
@@ -107,23 +107,35 @@ fn tablet_reply_depth_survives_resizing_and_reopening() -> Result<(), String> {
         ui.type_text("id:settings-query", "折叠")?;
         if tv {
             ui.wait_for("text:没有匹配的设置")?;
-            assert!(ui.screen().id("id:find-settings-fold-lines").is_err());
-            assert!(ui.screen().id("id:find-settings-fold-depth").is_err());
+            assert!(
+                ui.screen()
+                    .id("id:settings-results >> text:长评论折叠行数")
+                    .is_err()
+            );
+            assert!(
+                ui.screen()
+                    .id("id:settings-results >> text:树形回复折叠层数")
+                    .is_err()
+            );
         } else {
-            ui.wait_for("id:find-settings-fold-lines")?;
+            ui.wait_for("id:settings-results >> text:长评论折叠行数")?;
             if width == 800 {
-                ui.press("id:find-settings-fold-depth")?;
+                ui.press("id:settings-results >> text:树形回复折叠层数")?;
                 ui.wait_for("id:settings-fold-depth >> text:不折叠")?;
             } else {
-                assert!(ui.screen().id("id:find-settings-fold-depth").is_err());
-                ui.press("id:find-settings-fold-lines")?;
+                assert!(
+                    ui.screen()
+                        .id("id:settings-results >> text:树形回复折叠层数")
+                        .is_err()
+                );
+                ui.press("id:settings-results >> text:长评论折叠行数")?;
                 ui.wait_for("id:settings-fold-lines >> text:6 行")?;
                 ui.press("id:settings-fold-lines")?;
                 for (index, label) in ["3 行", "6 行", "10 行", "不折叠"].iter().enumerate() {
-                    ui.wait_for(&format!("id:setting-choice-{index} >> text:{label}"))?;
+                    ui.wait_for(&format!("id:setting-choice >> nth={index} >> text:{label}"))?;
                 }
-                assert!(ui.screen().id("id:setting-choice-4").is_err());
-                ui.press("id:setting-choice-2")?;
+                assert!(ui.screen().id("id:setting-choice >> nth=4").is_err());
+                ui.press("id:setting-choice >> nth=2")?;
                 ui.wait_for("id:settings-fold-lines >> text:10 行")?;
                 let saved = mobile_client::load_preferences().map_err(|_| "preferences")?;
                 assert_eq!(saved.comments.fold_lines, 10);

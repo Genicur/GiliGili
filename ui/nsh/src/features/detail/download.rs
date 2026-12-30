@@ -915,7 +915,6 @@ impl Panel {
             .flex_row()
             .items_center()
             .gap(px(10.))
-            .bind_test_id(move || format!("download-part-{}", at.index()))
             .role(AccessibilityRole::Button)
             .label(move || format!("{} {}", title(), meta()))
             .accessibility_state(move || selection(chosen()))

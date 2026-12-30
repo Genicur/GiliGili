@@ -16,8 +16,8 @@ fn watch_later_auto_remove_settings_require_tv_and_secure_storage() -> Result<()
         ui.press("id:settings-search")?;
         ui.wait_for("id:settings-query")?;
         ui.type_text("id:settings-query", "自动移出")?;
-        ui.wait_for("id:find-settings-watch-later-auto-remove")?;
-        ui.press("id:find-settings-watch-later-auto-remove")?;
+        ui.wait_for("id:settings-results >> text:稍后再看播完自动移出")?;
+        ui.press("id:settings-results >> text:稍后再看播完自动移出")?;
 
         let setting = "id:settings-watch-later-auto-remove";
         ui.wait_for(setting)?;
@@ -82,7 +82,7 @@ fn watch_later_auto_remove_settings_require_tv_and_secure_storage() -> Result<()
         ui.wait_for("text:没有匹配的设置")?;
         assert!(
             ui.screen()
-                .id("id:find-settings-watch-later-auto-remove")
+                .id("id:settings-results >> text:稍后再看播完自动移出")
                 .is_err()
         );
     }

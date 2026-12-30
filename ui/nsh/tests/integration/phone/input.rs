@@ -45,11 +45,19 @@ fn phone_ignores_keyboard_navigation_and_hides_shortcuts() -> Result<(), String>
     ui.wait_for("id:settings-query")?;
     ui.type_text("id:settings-query", "快捷键")?;
     ui.wait_for("text:没有匹配的设置")?;
-    assert!(ui.screen().id("id:find-settings-shortcuts").is_err());
+    assert!(
+        ui.screen()
+            .id("id:settings-results >> text:键盘快捷键")
+            .is_err()
+    );
     ui.clear("id:settings-query")?;
     ui.type_text("id:settings-query", "速查")?;
     ui.wait_for("text:没有匹配的设置")?;
-    assert!(ui.screen().id("id:find-settings-shortcuts").is_err());
+    assert!(
+        ui.screen()
+            .id("id:settings-results >> text:键盘快捷键")
+            .is_err()
+    );
 
     ui.back()?;
     assert!(ui.screen().id("id:settings-query").is_err());

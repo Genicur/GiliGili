@@ -80,7 +80,7 @@ pub fn expect(ui: &mut Headless, id: &'static str) -> Result<(), &'static str> {
             eprintln!(
                 "check line={line} empty={} card={} restricted={}",
                 ui.screen().id("id:grid-empty").is_ok(),
-                ui.screen().id("id:video-card-1").is_ok(),
+                ui.screen().id("id:video-card >> nth=1").is_ok(),
                 ui.screen().id("id:library-sign-in").is_ok(),
             );
             id

@@ -1232,7 +1232,7 @@ impl Details {
                     let entry = move || self.sidebar_episode(tab, at.index());
                     let active = move || self.active_episode(tab) == Some(at.index());
                     view()
-                        .bind_test_id(move || format!("theater-episode-grid-{}", at.index()))
+                        .test_id("theater-episode-grid")
                         .w_full()
                         .h(px(36.))
                         .rounded(px(tokens::radius::SM))
@@ -1300,7 +1300,7 @@ impl Details {
                 let entry = move || self.sidebar_episode(tab, at.index());
                 let active = move || self.active_episode(tab) == Some(at.index());
                 view()
-                    .bind_test_id(move || format!("theater-episode-row-{}", at.index()))
+                    .test_id("theater-episode-row")
                     .w_full()
                     .min_h(px(40.))
                     .px(px(8.))
@@ -1984,7 +1984,7 @@ impl Details {
                 } else {
                     self.related_card(move || idx, false, false, false)
                 };
-                card.bind_test_id(move || format!("detail-related-{idx}"))
+                card.test_id("detail-related")
             },
         )
         .test_id("detail-overview-feed")
@@ -2772,8 +2772,8 @@ mod tests {
     #[test]
     fn tablet_offline_film_returns_from_fullscreen_to_theater() -> Result<(), String> {
         let (_tmp, mut ui) = start_tablet::<OfflineFilmFixture>(1280., 800.)?;
-        ui.wait_for("id:player-collapse")?;
-        ui.press("id:player-collapse")?;
+        ui.wait_for("id:player-bottom-bar >> label:退出全屏")?;
+        ui.press("id:player-bottom-bar >> label:退出全屏")?;
         ui.wait_for("id:detail-sidebar-toggle")?;
         assert!(ui.screen().id("id:detail-theater").is_err());
         ui.press("id:detail-sidebar-toggle")?;
@@ -2850,11 +2850,11 @@ mod tests {
         ui.press("id:theater-expand-episodes")?;
         ui.wait_for("id:theater-episode-nav")?;
         ui.wait_for("id:theater-back-to-intro")?;
-        ui.wait_for("id:theater-episode-row-0")?;
+        ui.wait_for("id:theater-episode-row >> nth=0")?;
         ui.press("id:theater-episode-layout")?;
-        ui.wait_for("id:theater-episode-grid-0")?;
+        ui.wait_for("id:theater-episode-grid >> nth=0")?;
         ui.press("id:theater-episode-layout")?;
-        ui.wait_for("id:theater-episode-row-0")?;
+        ui.wait_for("id:theater-episode-row >> nth=0")?;
         ui.press("id:theater-back-to-intro")?;
         ui.wait_for("id:theater-episode-card")?;
 

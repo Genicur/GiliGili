@@ -34,10 +34,10 @@ fn tablet_uses_the_edited_rates_and_remembers_stream_defaults() -> Result<(), St
     );
     ui.press("id:settings-search")?;
     ui.type_text("id:settings-query", "HEVC")?;
-    ui.press("id:find-settings-codec")?;
+    ui.press("id:settings-results >> text:首选编码")?;
     key(&mut ui, "ok")?;
-    ui.wait_for("id:setting-choice-2 >> text:HEVC")?;
-    ui.press("id:setting-choice-2")?;
+    ui.wait_for("id:setting-choice >> nth=2 >> text:HEVC")?;
+    ui.press("id:setting-choice >> nth=2")?;
     wait_selected(&mut ui, "id:settings-codec-option-2")?;
     assert_eq!(
         mobile_client::load_preferences()

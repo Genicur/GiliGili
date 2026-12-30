@@ -73,7 +73,7 @@ pub fn check_double_tap_playback(ui: &mut Headless, fraction: f32) -> Result<(),
     let size = stage_size(ui)?;
     let at = point(size.width * fraction, size.height * 0.5);
     ui.clear_commands();
-    let playing = ui.screen().id("id:player-pause").is_ok();
+    let playing = ui.screen().id("label:暂停").is_ok();
     ui.press_at("id:player-stage", at)?;
     if playing {
         assert!(ui.screen().id("id:player-bottom-bar").is_err());

@@ -56,8 +56,8 @@ fn about_and_updates_section_persists_channel_auto_check_and_adapts_for_tv() -> 
     ui.press("id:settings-search")?;
     ui.wait_for("id:settings-query")?;
     ui.type_text("id:settings-query", "更新通道")?;
-    ui.wait_for("id:find-settings-update-channel")?;
-    ui.press("id:find-settings-update-channel")?;
+    ui.wait_for("id:settings-results >> text:更新通道")?;
+    ui.press("id:settings-results >> text:更新通道")?;
     ui.wait_for("id:settings-update-channel")?;
     drop(ui);
 

@@ -85,10 +85,10 @@ fn split_tablet_keeps_categories_viewing_tabs_and_bounded_choice_panel() -> Resu
     ui.wait_for("text:没有匹配的设置")?;
     ui.clear("id:settings-query")?;
     ui.type_text("id:settings-query", "额外消耗流量")?;
-    ui.wait_for("id:find-settings-dm-subjects")?;
+    ui.wait_for("id:settings-results >> text:避开画面主体")?;
     ui.clear("id:settings-query")?;
     ui.type_text("id:settings-query", "弹幕 彩色")?;
-    ui.wait_for("id:find-settings-dm-colored")?;
+    ui.wait_for("id:settings-results >> text:显示彩色弹幕")?;
     key(&mut ui, "down")?;
     key(&mut ui, "ok")?;
     ui.wait_until(
@@ -114,7 +114,7 @@ fn split_tablet_keeps_categories_viewing_tabs_and_bounded_choice_panel() -> Resu
     key(&mut ui, "ok")?;
     ui.wait_for("id:settings-query")?;
     ui.type_text("id:settings-query", "标题正则")?;
-    ui.press("id:find-settings-title-pattern")?;
+    ui.press("id:settings-results >> text:标题正则")?;
     ui.wait_for("id:feed-settings")?;
     ui.press("id:settings-title-pattern")?;
     ui.type_text("id:feed-input", "[")?;

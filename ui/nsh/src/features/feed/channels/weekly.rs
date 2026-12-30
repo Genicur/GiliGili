@@ -269,9 +269,6 @@ pub(super) fn options(
                     choose(at.index());
                 },
             )
-            .bind_test_id(move || {
-                format!("weekly-option-{}", number(at.index()).unwrap_or_default())
-            })
         },
     )
     .key_at(number)
@@ -383,7 +380,7 @@ mod tests {
         cfg.viewport = Size::new(px(width), px(height));
         let mut ui = Headless::start(cfg).map_err(|e| e.to_string())?;
         ui.first_render()?;
-        ui.wait_for("id:weekly-option-46")?;
+        ui.wait_for("label:/^第 46 期 /")?;
         Ok(ui)
     }
 
@@ -397,14 +394,14 @@ mod tests {
         ui.type_text("id:weekly-search", "test")?;
         for (issue, dx, year) in [(53, -120., 2026), (53, -120., 2025), (13, 120., 2026)] {
             ui.drag(
-                &format!("id:weekly-option-{issue}"),
+                &format!("label:/^第 {issue} 期 /"),
                 point(px(dx), px(2.)),
                 nsh_testing::DragOptions::default(),
             )?;
             assert!(ui.screen().selected(&format!("id:weekly-year-{year}"))?);
             assert_eq!(ui.screen().input_text("id:weekly-search")?, Some("test"));
         }
-        ui.press("id:weekly-option-53")?;
+        ui.press("label:/^第 53 期 /")?;
         ui.wait_for("text:期号 53")?;
         Ok(())
     }
@@ -415,29 +412,29 @@ mod tests {
         let mut ui = open()?;
         assert!(
             ui.screen()
-                .accessibility_state("id:weekly-option-46")?
+                .accessibility_state("label:/^第 46 期 /")?
                 .selected
         );
         ui.type_text("id:weekly-search", "test")?;
-        ui.wait_for("id:weekly-option-53")?;
+        ui.wait_for("label:/^第 53 期 /")?;
         ui.press("id:weekly-year-2026")?;
-        assert!(ui.screen().id("id:weekly-option-13").is_err());
+        assert!(ui.screen().id("label:/^第 13 期 /").is_err());
         ui.press("id:weekly-year-2025")?;
-        ui.wait_for("id:weekly-option-13")?;
-        assert!(ui.screen().id("id:weekly-option-53").is_err());
+        ui.wait_for("label:/^第 13 期 /")?;
+        assert!(ui.screen().id("label:/^第 53 期 /").is_err());
         for (width, height) in [(390., 800.), (840., 340.), (1280., 800.)] {
             ui.set_viewport(Size {
                 width: px(width),
                 height: px(height),
             })?;
-            assert!(!ui.screen().layout("id:weekly-option-13")?.unwrap().clipped);
+            assert!(!ui.screen().layout("label:/^第 13 期 /")?.unwrap().clipped);
             assert!(
                 ui.screen()
                     .accessibility_state("id:weekly-year-2025")?
                     .selected
             );
         }
-        ui.press("id:weekly-option-13")?;
+        ui.press("label:/^第 13 期 /")?;
         ui.wait_for("text:期号 13")?;
         Ok(())
     }
@@ -453,7 +450,7 @@ mod tests {
         key(&mut ui, "ok")?;
         ui.wait_for("text:未找到匹配的期数")?;
         ui.press("id:weekly-reset")?;
-        ui.wait_for("id:weekly-option-46")?;
+        ui.wait_for("label:/^第 46 期 /")?;
         key(&mut ui, "down")?;
         key(&mut ui, "ok")?;
         ui.wait_for("text:期号 45")?;
@@ -468,10 +465,10 @@ mod tests {
         for k in ["up", "right", "right", "ok", "down"] {
             key(&mut ui, k)?;
         }
-        ui.wait_for("id:weekly-option-13")?;
-        assert!(ui.screen().id("id:weekly-option-53").is_err());
+        ui.wait_for("label:/^第 13 期 /")?;
+        assert!(ui.screen().id("label:/^第 53 期 /").is_err());
         key(&mut ui, "back")?;
-        ui.wait_for("id:weekly-option-46")?;
+        ui.wait_for("label:/^第 46 期 /")?;
         key(&mut ui, "back")?;
         assert!(ui.screen().id("id:section-options").is_err());
         Ok(())

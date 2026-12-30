@@ -43,7 +43,7 @@ fn checkpoint(
     )
     .map_err(|_| "native status")?;
     key(ui, "back")?;
-    expect(ui, "id:video-card-0")?;
+    expect(ui, "id:video-card >> nth=0")?;
     Ok(start)
 }
 
@@ -62,8 +62,11 @@ fn mode(ui: &mut Headless) -> Result<(), &'static str> {
 fn playing_without_history_keeps_earlier_resume_point_and_hides_system_title()
 -> Result<(), &'static str> {
     let (_private, mut ui) = guest_live_platform(false, false, true)?;
-    expect(&mut ui, "id:video-card-0")?;
-    let play = |ui: &mut Headless| ui.press("id:video-card-0").map_err(|_| "normal playback");
+    expect(&mut ui, "id:video-card >> nth=0")?;
+    let play = |ui: &mut Headless| {
+        ui.press("id:video-card >> nth=0")
+            .map_err(|_| "normal playback")
+    };
     play(&mut ui)?;
     let normal = wait_media(&mut ui, 0)?;
     assert_eq!(checkpoint(&mut ui, normal, false, 8_205)?, 0);

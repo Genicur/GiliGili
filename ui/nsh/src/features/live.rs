@@ -2513,13 +2513,6 @@ impl Room {
                     || false,
                     press,
                 )
-                .bind_test_id(move || {
-                    if playing.get() {
-                        "live-pause".to_owned()
-                    } else {
-                        "live-play".to_owned()
-                    }
-                })
                 .into_element()
             }
             Tool::Sound => {
@@ -2531,13 +2524,6 @@ impl Room {
                     move || muted.get(),
                     press,
                 )
-                .bind_test_id(move || {
-                    if muted.get() {
-                        "live-unmute".to_owned()
-                    } else {
-                        "live-mute".to_owned()
-                    }
-                })
                 .element_ref(&self.volume_button)
                 .on_long_press(move || {
                     self.shell.note_touch_input();
@@ -4608,8 +4594,8 @@ mod tests {
         let storage = crate::fixture_root();
         for width in [320, 840] {
             let (_dir, mut ui) = open_live_fixture(&storage, width)?;
-            ui.wait_for("id:live-mute")?;
-            let button = ui.screen().layout("id:live-mute")?.ok_or("live mute")?;
+            ui.wait_for("label:静音")?;
+            let button = ui.screen().layout("label:静音")?.ok_or("live mute")?;
             assert!(!button.hidden && !button.clipped);
             if width == 320 {
                 let full = ui
@@ -4623,7 +4609,7 @@ mod tests {
                 ui.wait_for_gone("id:live-more-refresh", Duration::from_secs(2))?;
             }
             ui.clear_commands();
-            for (button, muted) in [("id:live-mute", true), ("id:live-unmute", false)] {
+            for (button, muted) in [("label:静音", true), ("label:取消静音", false)] {
                 ui.press(button)?;
                 assert!(ui.screen().id("id:live-options").is_err());
                 assert!(ui.screen().commands().iter().any(|(_, cmd)| {
@@ -4632,7 +4618,7 @@ mod tests {
                 }));
                 ui.clear_commands();
             }
-            ui.long_press("id:live-mute")?;
+            ui.long_press("label:静音")?;
             ui.wait_for("id:live-volume")?;
             assert!(!ui.screen().commands().iter().any(|(_, cmd)| {
                 matches!(cmd, nsh_core::Command::Native { name, .. } if name.as_ref() == "mute")

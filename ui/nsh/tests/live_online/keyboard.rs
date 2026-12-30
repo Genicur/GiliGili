@@ -80,7 +80,7 @@ fn check_statistics(ui: &mut Headless, id: i64) -> Result<(), &'static str> {
 #[ignore = "uses a guest video and checks NSH shortcut dispatch"]
 fn browser_player_and_modal_focus_use_shared_shortcuts() -> Result<(), &'static str> {
     let (_private, mut ui) = guest_live_platform(false, true, true)?;
-    expect(&mut ui, "id:video-card-0")?;
+    expect(&mut ui, "id:video-card >> nth=0")?;
     chord(&mut ui, "shift-/")?;
     expect(&mut ui, "id:keys-help")?;
     chord(&mut ui, "secondary-f")?;
@@ -95,7 +95,7 @@ fn browser_player_and_modal_focus_use_shared_shortcuts() -> Result<(), &'static 
     chord(&mut ui, "secondary-2")?;
     expect(&mut ui, "id:large-social-body")?;
     chord(&mut ui, "secondary-1")?;
-    expect(&mut ui, "id:video-card-0")?;
+    expect(&mut ui, "id:video-card >> nth=0")?;
     ui.answer_dialogs_myself();
     accept_incoming(&mut ui, "https://www.bilibili.com/video/BV1vYsL6AEu2?t=40")?;
     let id = wait_media(&mut ui, 0)?;

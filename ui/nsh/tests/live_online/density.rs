@@ -6,7 +6,7 @@ use nsh_testing::{Headless, Screen};
 use serde_json::json;
 use std::time::Duration;
 
-const CARD: &str = "id:video-card-8";
+const CARD: &str = "id:video-card >> nth=8";
 
 fn selected(screen: &Screen) -> Option<(String, f32)> {
     let layout = screen.layout(CARD).ok()??;
@@ -39,7 +39,7 @@ fn adjust(ui: &mut Headless, keys: &[&'static str]) -> Result<(), &'static str> 
 #[ignore = "uses the public guest catalog"]
 fn selected_card_stays_in_view_when_columns_change() -> Result<(), &'static str> {
     let (_private, mut ui) = guest_live_with_device(false, false, true, false, Some(800))?;
-    expect(&mut ui, "id:video-card-0")?;
+    expect(&mut ui, "id:video-card >> nth=0")?;
     for direction in ["right", "right", "down", "down"] {
         key(&mut ui, direction)?;
     }

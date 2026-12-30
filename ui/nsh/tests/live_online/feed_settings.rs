@@ -6,7 +6,7 @@ use std::time::Duration;
 fn remote_filters_reject_invalid_input_and_continue_after_an_empty_page() -> Result<(), &'static str>
 {
     let (_dir, mut ui) = guest_live()?;
-    expect(&mut ui, "id:video-card-0")?;
+    expect(&mut ui, "id:video-card >> nth=0")?;
     for step in ["up", "menu", "ok"] {
         key(&mut ui, step)?;
     }
@@ -36,7 +36,7 @@ fn remote_filters_reject_invalid_input_and_continue_after_an_empty_page() -> Res
     expect(&mut ui, "text:已设置")?;
     key(&mut ui, "back")?;
     expect(&mut ui, "id:feed-continue")?;
-    assert!(ui.screen().id("id:video-card-0").is_err());
+    assert!(ui.screen().id("id:video-card >> nth=0").is_err());
     key(&mut ui, "ok")?;
     expect(&mut ui, "id:feed-continue")?;
     ui.press("id:home-tab-1").map_err(|_| "popular")?;

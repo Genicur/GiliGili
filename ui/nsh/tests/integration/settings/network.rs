@@ -11,7 +11,7 @@ fn tablet_connection_settings_validate_manual_input_and_clear_only_after_confirm
     ui.press("id:settings-cat-4")?;
     ui.wait_for("id:settings-proxy")?;
     ui.press("id:settings-proxy")?;
-    ui.press("id:setting-choice-2")?;
+    ui.press("id:setting-choice >> nth=2")?;
     let input = "id:settings-proxy-input";
     ui.wait_for(input)?;
     ui.type_text(input, "bad/host")?;
@@ -37,7 +37,7 @@ fn tablet_connection_settings_validate_manual_input_and_clear_only_after_confirm
     ));
     assert!(!ui.shows("127.0.0.1:7890"));
     ui.press("id:settings-proxy")?;
-    ui.press("id:setting-choice-1")?;
+    ui.press("id:setting-choice >> nth=1")?;
     ui.wait_for("id:settings-proxy >> text:直连")?;
     ui.wait_for("id:settings-offline-media >> text:0 B")?;
     ui.wait_for("id:settings-cache")?;

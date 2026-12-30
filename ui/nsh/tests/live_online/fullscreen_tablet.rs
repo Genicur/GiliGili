@@ -44,13 +44,13 @@ fn fullscreen_browsing_on_tablet() -> Result<(), &'static str> {
         .map_err(|_| "swipe drawer")?;
     expect(&mut ui, "id:player-fullscreen-drawer")?;
     assert!(stage_size(&ui)?.width.0 < 640.);
-    expect(&mut ui, "id:drawer-related-0")?;
+    expect(&mut ui, "id:drawer-related >> nth=0")?;
     for step in ["down", "down", "right", "left"] {
         key(&mut ui, step)?;
     }
     let selected = |ui: &Headless| {
         ui.screen()
-            .accessibility_state("id:drawer-related-2")
+            .accessibility_state("id:drawer-related >> nth=2")
             .is_ok_and(|s| s.selected)
     };
     assert!(selected(&ui));
@@ -67,13 +67,13 @@ fn fullscreen_browsing_on_tablet() -> Result<(), &'static str> {
     key(&mut ui, "right")?;
     assert!(
         ui.screen()
-            .accessibility_state("id:drawer-related-3")
+            .accessibility_state("id:drawer-related >> nth=3")
             .is_ok_and(|s| s.selected)
     );
     key(&mut ui, "left")?;
     assert!(selected(&ui));
     assert_eq!(media_id(ui.screen()), Some(first));
-    ui.press("id:drawer-related-2")
+    ui.press("id:drawer-related >> nth=2")
         .map_err(|_| "play recommendation")?;
     wait_media(&mut ui, first)?;
     assert_eq!(stage_size(&ui)?.height.0, 1280.);
@@ -82,7 +82,7 @@ fn fullscreen_browsing_on_tablet() -> Result<(), &'static str> {
     expect(&mut ui, "id:player-fullscreen-drawer")?;
     assert!(
         ui.screen()
-            .layout("id:drawer-related-2")
+            .layout("id:drawer-related >> nth=2")
             .ok()
             .flatten()
             .is_some_and(|l| !l.hidden && !l.clipped)

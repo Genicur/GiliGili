@@ -406,11 +406,11 @@ impl Editor {
                     self.locate(at.index())
                 },
             )
-            .bind_test_id(move || format!("find-{}", item().map_or("", |v| v.setting.id())))
         })
         .flex_1()
         .min_h_0()
         .keyboard_taps(KeyboardTaps::Handled)
+        .test_id("settings-results")
         .element_ref(&search.list)
         .estimated_item_size(move || px(ctx.get().sheet_row_height()));
         search_surface(

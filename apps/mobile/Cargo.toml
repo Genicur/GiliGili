@@ -35,14 +35,15 @@ native-overlay = { path = "overlay" }
 nsh-client = { path = "../../ui/nsh/client" }
 ui-nsh = { path = "../../ui/nsh" }
 getrandom = { version = "0.4", default-features = false }
-nsh-base = { path = "../../outputs/mobile/build/sources/nsh-runtime/crates/nsh-base", default-features = false }
-nsh-core = { path = "../../outputs/mobile/build/sources/nsh-runtime/crates/nsh-core", features = ["svg"] }
+nsh-base = { version = "=0.12.0", default-features = false }
+nsh-core = { version = "=0.12.0", features = ["svg"] }
 nsh-platform-android = { path = "../../outputs/mobile/build/sources/nsh-runtime/crates/nsh-platform-android", default-features = false, features = ["websocket", "svg"] }
 nsh-testing = { path = "../../outputs/mobile/build/sources/nsh-runtime/crates/nsh-testing", default-features = false }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 log = "0.4"
 
 [patch.crates-io]
+nsh-base = { path = "../../outputs/mobile/build/sources/nsh-runtime/crates/nsh-base" }
 nsh-core = { path = "../../outputs/mobile/build/sources/nsh-runtime/crates/nsh-core" }
 
 [profile.dev]

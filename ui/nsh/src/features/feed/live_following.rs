@@ -334,7 +334,6 @@ impl Following {
                 .gap(px(tokens::space::XS))
                 .role(AccessibilityRole::Button)
                 .label(move || video.with(Video::summary))
-                .bind_test_id(move || format!("live-following-{}", at.index()))
                 .element_ref(&reveal_focused(ctx, focused))
                 .active(|v| v.opacity(0.75))
                 .on_press(move || {

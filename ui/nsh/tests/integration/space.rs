@@ -51,7 +51,7 @@ fn phone_settings_exposes_space_entries_without_side_rail() -> Result<(), String
 
     ui.press("id:settings-search")?;
     ui.type_text("id:settings-query", "空间隐私")?;
-    ui.wait_for("id:find-settings-space-privacy")?;
+    ui.wait_for("id:settings-results >> text:空间隐私")?;
     Ok(())
 }
 

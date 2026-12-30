@@ -44,7 +44,7 @@ fn seeks(ui: &Headless) -> Vec<u64> {
 #[ignore = "official episode and guest streams with ending at 43:55 to 47:58"]
 fn manual_then_skip_once_allows_user_replay() -> Result<(), &'static str> {
     let (_dir, mut ui) = guest_live_platform(false, true, false)?;
-    expect(&mut ui, "id:video-card-0")?;
+    expect(&mut ui, "id:video-card >> nth=0")?;
     ui.answer_dialogs_myself();
     let id = episode(&mut ui)?;
     ui.clear_commands();
@@ -59,7 +59,7 @@ fn manual_then_skip_once_allows_user_replay() -> Result<(), &'static str> {
     status(&mut ui, id, 2878000, json!({"playing":false}))?;
     assert!(ui.screen().id("id:skip-credits").is_err());
     key(&mut ui, "back")?;
-    expect(&mut ui, "id:video-card-0")?;
+    expect(&mut ui, "id:video-card >> nth=0")?;
     ui.press("id:rail-settings").map_err(|_| "settings")?;
     open_setting(&mut ui, "id:settings-ending")?;
     expect(&mut ui, "id:settings-picker")?;
@@ -70,7 +70,7 @@ fn manual_then_skip_once_allows_user_replay() -> Result<(), &'static str> {
     })
     .map_err(|_| "save")?;
     key(&mut ui, "back")?;
-    expect(&mut ui, "id:video-card-0")?;
+    expect(&mut ui, "id:video-card >> nth=0")?;
     let new = episode(&mut ui)?;
     assert_ne!(id, new);
     ui.clear_commands();
@@ -106,7 +106,7 @@ fn manual_then_skip_once_allows_user_replay() -> Result<(), &'static str> {
 #[ignore = "official episode and guest streams with ending at 43:55 to 47:58"]
 fn tv_confirm_and_up_skip_overlay_preserve_normal_ok() -> Result<(), &'static str> {
     let (_dir, mut ui) = guest_live_platform(true, false, false)?;
-    expect(&mut ui, "id:video-card-0")?;
+    expect(&mut ui, "id:video-card >> nth=0")?;
     ui.answer_dialogs_myself();
     let id = episode(&mut ui)?;
     ui.clear_commands();

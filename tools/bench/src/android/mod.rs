@@ -32,6 +32,23 @@ use std::{
 
 pub const PLAYBACK_PROMPT: &str = "请在测试设备上开始播放 ";
 
+fn control_id(node: roxmltree::Node<'_, '_>, card_index: &mut usize) -> String {
+    let id = node.attribute("resource-id").unwrap_or_default();
+    if id == "video-card" {
+        let name = format!("video-card-{card_index}");
+        *card_index += 1;
+        return name;
+    }
+    match (id, node.attribute("content-desc")) {
+        ("player-playback", Some("播放")) => "player-play",
+        ("player-sound", Some("取消静音")) => "player-unmute",
+        ("player-fullscreen-toggle", Some("进入全屏")) => "player-fullscreen",
+        ("player-fullscreen-toggle", Some("退出全屏")) => "player-collapse",
+        _ => id,
+    }
+    .to_owned()
+}
+
 #[derive(Args)]
 pub struct Options {
     #[command(subcommand)]

@@ -189,7 +189,7 @@ pub(super) fn tile(
         .gap(px(tokens::space::MD))
         .px(move || px(if ctx.get().is_tv() { 14. } else { 11. }))
         .role(AccessibilityRole::Button)
-        .bind_test_id(move || format!("social-card-{}", at.index()))
+        .test_id("social-card")
         .accessibility_state(move || selection(shows_focus(ctx.get(), focused())))
         .label(title)
         .on_press(move || {

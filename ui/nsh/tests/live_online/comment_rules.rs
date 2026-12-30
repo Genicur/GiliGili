@@ -27,23 +27,23 @@ fn overlay(screen: &Screen) -> Option<Value> {
 #[ignore = "needs a public guest video with an accessible comment segment"]
 fn private_rule_edits_and_session_overrides() -> Result<(), &'static str> {
     let (_private, mut ui) = guest_live()?;
-    expect(&mut ui, "id:video-card-0")?;
+    expect(&mut ui, "id:video-card >> nth=0")?;
     rules(&mut ui)?;
     ui.press("id:rule-mode").map_err(|_| "pattern mode")?;
     submit(&mut ui, "(")?;
     expect(&mut ui, "text:正则表达式无效或过于复杂")?;
-    assert!(ui.screen().id("id:rule-0").is_err());
+    assert!(ui.screen().id("id:rule >> nth=0").is_err());
     submit(&mut ui, "example")?;
-    expect(&mut ui, "id:rule-0")?;
-    ui.press("id:rule-0").map_err(|_| "edit")?;
+    expect(&mut ui, "id:rule >> nth=0")?;
+    ui.press("id:rule >> nth=0").map_err(|_| "edit")?;
     submit(&mut ui, ".*")?;
     expect(&mut ui, "text:.*")?;
     expect(&mut ui, "text:1 / 100")?;
-    ui.press("id:rule-erase-0").map_err(|_| "erase")?;
+    ui.press("id:rule-erase >> nth=0").map_err(|_| "erase")?;
     expect(&mut ui, "id:rule-confirm")?;
     key(&mut ui, "ok")?;
     assert!(ui.screen().id("id:rule-confirm").is_err());
-    expect(&mut ui, "id:rule-0")?;
+    expect(&mut ui, "id:rule >> nth=0")?;
     key(&mut ui, "back")?;
     key(&mut ui, "back")?;
     ui.answer_dialogs_myself();
@@ -88,7 +88,7 @@ fn private_rule_edits_and_session_overrides() -> Result<(), &'static str> {
         key(&mut ui, "back")?;
     }
     rules(&mut ui)?;
-    expect(&mut ui, "id:rule-0")?;
+    expect(&mut ui, "id:rule >> nth=0")?;
     for step in ["down", "right", "ok", "right", "ok"] {
         key(&mut ui, step)?;
     }

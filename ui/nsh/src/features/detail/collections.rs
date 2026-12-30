@@ -340,22 +340,19 @@ impl Details {
                     )
                     .otherwise(move || {
                         if plain {
-                            return view()
-                                .flex_1()
-                                .bind_test_id(move || format!("collection-text-{}", at.index()))
-                                .child(dynamic(move || {
-                                    let v = episode()?;
-                                    Some(
-                                        widgets::Episode {
-                                            number: format!("{:02}", number()),
-                                            title: v.title,
-                                            duration: v.duration.map(|d| clock(d.as_secs())),
-                                            selected: active(),
-                                            ..Default::default()
-                                        }
-                                        .render(),
-                                    )
-                                }));
+                            return view().flex_1().child(dynamic(move || {
+                                let v = episode()?;
+                                Some(
+                                    widgets::Episode {
+                                        number: format!("{:02}", number()),
+                                        title: v.title,
+                                        duration: v.duration.map(|d| clock(d.as_secs())),
+                                        selected: active(),
+                                        ..Default::default()
+                                    }
+                                    .render(),
+                                )
+                            }));
                         }
                         if large {
                             let cover = VideoCover::new(self.shell.ui_ctx, move || {

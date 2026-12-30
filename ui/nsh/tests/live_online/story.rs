@@ -49,7 +49,7 @@ fn choose_backtrack_and_ignore_late_end_events() -> Result<(), &'static str> {
         .map_err(|_| "lock")?;
     expect(&mut ui, "id:locked-stage")?;
     status(&mut ui, root, 30000, true)?;
-    expect(&mut ui, "id:story-row-3")?;
+    expect(&mut ui, "id:story-row >> nth=3")?;
     assert!(ui.screen().id("id:locked-stage").is_err());
     for (w, h) in [(360., 720.), (420., 460.), (640., 340.), (960., 540.)] {
         ui.set_viewport(Size {
@@ -71,12 +71,12 @@ fn choose_backtrack_and_ignore_late_end_events() -> Result<(), &'static str> {
             frame.origin.x.0 + frame.size.width.0 <= panel.origin.x.0 + 1.
                 || frame.origin.y.0 + frame.size.height.0 <= panel.origin.y.0 + 1.
         );
-        assert!(rect("id:story-row-0")?.size.height.0 >= 44.);
+        assert!(rect("id:story-row >> nth=0")?.size.height.0 >= 44.);
     }
     key(&mut ui, "down")?;
     assert!(
         ui.screen()
-            .accessibility_state("id:story-row-1")
+            .accessibility_state("id:story-row >> nth=1")
             .is_ok_and(|s| s.selected)
     );
     key(&mut ui, "ok")?;
@@ -109,10 +109,11 @@ fn choose_backtrack_and_ignore_late_end_events() -> Result<(), &'static str> {
     assert!(ui.screen().id("id:player-stage").is_err());
     assert!(
         ui.screen()
-            .accessibility_state("id:story-row-1")
+            .accessibility_state("id:story-row >> nth=1")
             .is_ok_and(|s| s.selected)
     );
-    ui.press("id:story-row-0").map_err(|_| "new choice")?;
+    ui.press("id:story-row >> nth=0")
+        .map_err(|_| "new choice")?;
     let another = wait_media(&mut ui, back)?;
     assert_eq!(source(&ui)?, (0, true, 0));
     status(&mut ui, child, 14000, true)?;

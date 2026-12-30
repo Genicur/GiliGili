@@ -233,7 +233,7 @@ impl Navigation {
                             }
                         },
                     )
-                    .bind_test_id(move || format!("audio-episode-{}", at.index()))
+                    .test_id("audio-episode")
                 })
                 .flex_1()
                 .initial_scroll_index(d.active_episode(tab).unwrap_or_default())

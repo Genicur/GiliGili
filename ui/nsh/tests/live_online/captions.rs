@@ -62,12 +62,12 @@ fn mute_policy_transcript_search_and_return() -> Result<(), &'static str> {
     )
     .map_err(|_| "first frame")?;
     assert!(selecting(ui.screen(), false));
-    press(&mut ui, "id:player-mute")?;
+    press(&mut ui, "label:静音")?;
     ui.wait_until("automatic captions", Duration::from_secs(16), |s| {
         selecting(s, true) && with_cues(s)
     })
     .map_err(|_| "AI track absent or not selected when muted")?;
-    press(&mut ui, "id:player-unmute")?;
+    press(&mut ui, "label:取消静音")?;
     assert!(selecting(ui.screen(), false));
     press(&mut ui, "id:player-more")?;
     press(&mut ui, "id:more-captions")?;
@@ -81,7 +81,7 @@ fn mute_policy_transcript_search_and_return() -> Result<(), &'static str> {
     ui.type_text(filter, "G2").map_err(|_| "filter")?;
     ui.submit(filter).map_err(|_| "submit")?;
     ui.wait_until("matching rows", Duration::from_secs(4), |s| {
-        s.texts().iter().any(|v| v.starts_with("匹配 ")) && s.id("id:caption-line-0").is_ok()
+        s.texts().iter().any(|v| v.starts_with("匹配 ")) && s.id("id:caption-line >> nth=0").is_ok()
     })
     .map_err(|_| "expected filtered cue")?;
     key(&mut ui, "pageDown")?;

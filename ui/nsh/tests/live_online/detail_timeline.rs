@@ -10,7 +10,7 @@ fn tablet_starts_with_recommendations_and_switches_timeline_tabs() -> Result<(),
         height: px(800.),
     })?;
     let media = open_upload(&mut ui, "https://www.bilibili.com/video/BV1xx411c7mD")?;
-    expect(&mut ui, "id:detail-related-0")?;
+    expect(&mut ui, "id:detail-related >> nth=0")?;
     assert!(ui.screen().id("id:detail-timeline").is_err());
     let rect = |ui: &nsh_testing::Headless, id: &str| {
         ui.screen()
@@ -20,14 +20,14 @@ fn tablet_starts_with_recommendations_and_switches_timeline_tabs() -> Result<(),
             .expect("detail layout")
             .bounds
     };
-    let top = |ui: &nsh_testing::Headless| rect(ui, "id:detail-related-0").origin.y.0;
+    let top = |ui: &nsh_testing::Headless| rect(ui, "id:detail-related >> nth=0").origin.y.0;
     let collapsed = top(&ui);
     assert!(collapsed > rect(&ui, "id:detail-action-bar").origin.y.0);
     ui.press("text:弹幕")?;
     expect(&mut ui, "id:detail-timeline")?;
-    assert!(ui.screen().id("id:detail-related-0").is_err());
+    assert!(ui.screen().id("id:detail-related >> nth=0").is_err());
     ui.press("text:简介")?;
-    expect(&mut ui, "id:detail-related-0")?;
+    expect(&mut ui, "id:detail-related >> nth=0")?;
     assert_eq!(top(&ui), collapsed);
     ui.press("text:弹幕")?;
     ui.set_viewport(Size {
@@ -44,9 +44,9 @@ fn tablet_starts_with_recommendations_and_switches_timeline_tabs() -> Result<(),
             expect(&mut ui, "id:detail-timeline")?;
             ui.press("text:简介")?;
         }
-        expect(&mut ui, "id:detail-related-1")?;
-        let first = rect(&ui, "id:detail-related-0");
-        let second = rect(&ui, "id:detail-related-1");
+        expect(&mut ui, "id:detail-related >> nth=1")?;
+        let first = rect(&ui, "id:detail-related >> nth=0");
+        let second = rect(&ui, "id:detail-related >> nth=1");
         assert_eq!(first.origin.y, second.origin.y);
         assert!(first.origin.x.0 + first.size.width.0 <= second.origin.x.0);
         let author = rect(&ui, "id:detail-creator");
@@ -59,7 +59,7 @@ fn tablet_starts_with_recommendations_and_switches_timeline_tabs() -> Result<(),
         width: px(1280.),
         height: px(800.),
     })?;
-    expect(&mut ui, "id:detail-related-0")?;
+    expect(&mut ui, "id:detail-related >> nth=0")?;
     assert_eq!(media_id(ui.screen()), Some(media));
     ui.native_event("id:native-player","status",serde_json::json!({"id":media,"phase":"ended","firstFrame":true,"foreground":true,"positionMs":300000,"durationMs":300000,"playing":false}))?;
     expect(&mut ui, "id:playback-replay")?;

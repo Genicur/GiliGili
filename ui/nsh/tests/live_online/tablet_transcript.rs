@@ -21,7 +21,7 @@ fn tablet_transcript_keeps_fullscreen_and_caption_policy() -> Result<(), String>
         .unwrap()
         .props["subtitles"]
         .clone();
-    ui.press("id:player-fullscreen")?;
+    ui.press("label:进入全屏")?;
     ui.press("id:player-captions")?;
     expect(&mut ui, "text:字幕文本与搜索")?;
     ui.press("text:字幕文本与搜索")?;

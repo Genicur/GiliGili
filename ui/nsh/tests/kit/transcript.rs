@@ -62,8 +62,8 @@ fn transcript_links_keep_their_own_tap_target_and_recycled_row_identity() -> Res
     };
     let mut ui = Headless::start(cfg).map_err(|e| e.to_string())?;
     ui.first_render()?;
-    ui.wait_for("id:caption-link-0")?;
-    ui.press("id:caption-link-0")?;
+    ui.wait_for("label:复制第 1 行的时间戳链接")?;
+    ui.press("label:复制第 1 行的时间戳链接")?;
     ui.wait_for("text:链接 0")?;
     for (w, h) in [(300., 580.), (640., 400.)] {
         ui.set_viewport(Size {
@@ -72,39 +72,43 @@ fn transcript_links_keep_their_own_tap_target_and_recycled_row_identity() -> Res
         })?;
         let line = ui
             .screen()
-            .layout("id:caption-line-0")?
+            .layout("id:caption-line >> nth=0")?
             .ok_or("line")?
             .bounds;
         let link = ui
             .screen()
-            .layout("id:caption-link-0")?
+            .layout("label:复制第 1 行的时间戳链接")?
             .ok_or("link")?
             .bounds;
         assert!(line.origin.x + line.size.width <= link.origin.x);
         assert!(link.origin.x + link.size.width <= px(w));
         assert!(
             ui.screen()
-                .accessibility_state("id:caption-link-0")?
+                .accessibility_state("label:复制第 1 行的时间戳链接")?
                 .selected
         );
     }
-    ui.long_press("id:caption-line-0")?;
+    ui.long_press("id:caption-line >> nth=0")?;
     ui.wait_for("text:原文")?;
-    ui.press("id:caption-line-0")?;
+    ui.press("id:caption-line >> nth=0")?;
     ui.wait_for("text:跳转")?;
     ui.scroll("id:rows", px(1100.))?;
     let i = (3..100)
         .find(|i| {
             ui.screen()
-                .layout(&format!("id:caption-link-{i}"))
+                .layout(&format!("label:复制第 {} 行的时间戳链接", i + 1))
                 .ok()
                 .flatten()
                 .is_some_and(|link| !link.clipped && !link.hidden)
         })
         .ok_or("no visible link")?;
-    ui.press(&format!("id:caption-link-{i}"))?;
+    ui.press(&format!("label:复制第 {} 行的时间戳链接", i + 1))?;
     ui.wait_for(&format!("text:链接 {i}"))?;
     ui.press("id:filter")?;
-    assert!(ui.screen().id(&format!("id:caption-link-{i}")).is_err());
+    assert!(
+        ui.screen()
+            .id(&format!("label:复制第 {} 行的时间戳链接", i + 1))
+            .is_err()
+    );
     Ok(())
 }

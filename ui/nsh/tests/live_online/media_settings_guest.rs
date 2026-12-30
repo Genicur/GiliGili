@@ -16,9 +16,12 @@ fn private_metadata_and_media_keys_reach_the_current_player() -> Result<(), Stri
     ui.press("id:settings-engine")?;
     ui.wait_for("id:engine-settings")?;
     for (id, option) in [
-        ("id:settings-vod-buffer-size", "id:setting-choice-2"),
-        ("id:settings-vod-buffer-duration", "id:setting-choice-7"),
-        ("id:settings-live-buffer-size", "id:setting-choice-1"),
+        ("id:settings-vod-buffer-size", "id:setting-choice >> nth=2"),
+        (
+            "id:settings-vod-buffer-duration",
+            "id:setting-choice >> nth=7",
+        ),
+        ("id:settings-live-buffer-size", "id:setting-choice >> nth=1"),
     ] {
         ui.press(id)?;
         ui.press(option)?;

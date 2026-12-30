@@ -759,7 +759,7 @@ impl Interactions {
                                     self.report_reason.set(Some(reason));
                                 },
                             )
-                            .bind_test_id(move || format!("live-report-reason-{i}"))
+                            .test_id(&format!("live-report-reason-{i}"))
                         }),
                 ),
             )
@@ -974,7 +974,7 @@ impl Interactions {
                                     );
                                 },
                             )
-                            .bind_test_id(move || format!("live-shield-kw-{i}"))
+                            .test_id(&format!("live-shield-kw-{i}"))
                         }),
                 )
                 .child((!rules.users.is_empty()).then(|| {
@@ -1008,7 +1008,7 @@ impl Interactions {
                             self.edit_shield(r, ShieldEdit::RemoveUser(remove_user.clone()), None);
                         },
                     )
-                    .bind_test_id(move || format!("live-shield-user-{i}"))
+                    .test_id(&format!("live-shield-user-{i}"))
                 }))
         }));
 
@@ -1223,7 +1223,7 @@ impl Interactions {
                                 self.wear_medal(r, (!wearing).then_some(id));
                             },
                         )
-                        .bind_test_id(move || format!("live-medal-item-{i}"))
+                        .test_id(&format!("live-medal-item-{i}"))
                     }))
                     .child(next_page.map(|page| {
                         button(

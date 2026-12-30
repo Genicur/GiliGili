@@ -45,8 +45,8 @@ fn watch_sync_is_explicit_and_independent_from_local_history() -> Result<(), Str
     assert!(!saved.remember() && !saved.watch_sync);
     ui.press("id:settings-search")?;
     ui.type_text("id:settings-query", "启动 无痕")?;
-    let hit = "id:find-settings-remember";
-    ui.wait_for("id:find-settings-remember >> text:启动时开启无痕模式")?;
+    let hit = "id:settings-results >> text:启动时开启无痕模式";
+    ui.wait_for(hit)?;
     assert_eq!(ui.screen().count(hit)?, 1);
     ui.press(hit)?;
     wait_selected(&mut ui, "id:settings-account")?;

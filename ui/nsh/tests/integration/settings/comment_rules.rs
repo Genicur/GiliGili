@@ -24,46 +24,46 @@ fn user_rules_require_a_positive_uid_and_round_trip_in_the_editor() -> Result<()
     for value in ["0", "1a", "18446744073709551616"] {
         submit(&mut ui, value)?;
         ui.wait_for("text:请输入有效的用户 UID。")?;
-        assert!(ui.screen().id("id:rule-0").is_err());
+        assert!(ui.screen().id("id:rule >> nth=0").is_err());
     }
     submit(&mut ui, "100100")?;
-    ui.wait_for("id:rule-0 >> text:100100")?;
-    ui.press("id:rule-0")?;
+    ui.wait_for("id:rule >> nth=0 >> text:100100")?;
+    ui.press("id:rule >> nth=0")?;
     ui.wait_for("id:rule-mode >> text:UID")?;
     submit(&mut ui, "200200")?;
-    ui.wait_for("id:rule-0 >> text:200200")?;
+    ui.wait_for("id:rule >> nth=0 >> text:200200")?;
     let prefs = mobile_client::load_preferences().map_err(|_| "load")?;
     assert!(
         matches!(prefs.danmaku.rules(), [mobile_client::comments::Rule::User(id)] if id.get()==200200)
     );
     submit(&mut ui, "Alpha")?;
-    ui.wait_for("id:rule-1 >> text:Alpha")?;
+    ui.wait_for("id:rule >> nth=1 >> text:Alpha")?;
     ui.press("id:rule-mode")?;
     submit(&mut ui, "^alpha")?;
-    ui.wait_for("id:rule-2 >> text:^alpha")?;
+    ui.wait_for("id:rule >> nth=2 >> text:^alpha")?;
     ui.type_text("id:rule-search", "ALPH")?;
-    ui.wait_for("id:rule-0 >> text:Alpha")?;
-    assert!(ui.screen().id("id:rule-2").is_err());
+    ui.wait_for("id:rule >> nth=0 >> text:Alpha")?;
+    assert!(ui.screen().id("id:rule >> nth=2").is_err());
     ui.press("id:rule-filter-2")?;
-    ui.wait_for("id:rule-0 >> text:^alpha")?;
-    ui.press("id:rule-0")?;
+    ui.wait_for("id:rule >> nth=0 >> text:^alpha")?;
+    ui.press("id:rule >> nth=0")?;
     ui.wait_for("id:rule-mode >> text:正则")?;
     submit(&mut ui, "^alpha$")?;
-    ui.wait_for("id:rule-0 >> text:^alpha$")?;
+    ui.wait_for("id:rule >> nth=0 >> text:^alpha$")?;
     ui.press("id:rule-filter-3")?;
     ui.wait_for("text:没有匹配的规则")?;
     ui.clear("id:rule-search")?;
-    ui.wait_for("id:rule-0 >> text:200200")?;
+    ui.wait_for("id:rule >> nth=0 >> text:200200")?;
     ui.press("id:rule-filter-1")?;
-    ui.wait_for("id:rule-0 >> text:Alpha")?;
-    ui.press("id:rule-erase-0")?;
+    ui.wait_for("id:rule >> nth=0 >> text:Alpha")?;
+    ui.press("id:rule-erase >> nth=0")?;
     ui.wait_for("id:rule-confirm")?;
     key(&mut ui, "right")?;
     key(&mut ui, "ok")?;
     ui.wait_for("text:已删除")?;
     ui.wait_for("text:没有匹配的规则")?;
     key(&mut ui, "back")?;
-    ui.wait_for("id:rule-1 >> text:^alpha$")?;
+    ui.wait_for("id:rule >> nth=1 >> text:^alpha$")?;
     let prefs = mobile_client::load_preferences().map_err(|_| "load")?;
     use mobile_client::comments::Rule;
     assert!(

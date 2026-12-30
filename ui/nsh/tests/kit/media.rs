@@ -107,7 +107,6 @@ fn MediaFixture() -> impl IntoElement {
                 width: computed(|| 110.),
             }
             .compact(
-                || 1,
                 || false,
                 move || pressed.set("关联播放"),
                 move || pressed.set("关联菜单"),
@@ -140,17 +139,17 @@ fn media_targets_react_independently_at_tablet_and_split_widths() -> Result<(), 
     ui.first_render()?;
     let card = ui
         .screen()
-        .accessibility(Some("id:video-card-0"))?
+        .accessibility(Some("id:video-card >> nth=0"))?
         .ok_or("missing tile")?;
     assert!(card.selected && card.name.contains("第 1 名") && card.name.contains("333 次播放"));
     assert!(!ui.shows("1"));
     assert!(ui.shows("333") && ui.shows("573") && ui.shows("· 昨天"));
-    ui.press("id:video-card-0")?;
+    ui.press("id:video-card >> nth=0")?;
     assert!(ui.shows("加载中"));
-    ui.press("id:card-owner-0")?;
+    ui.press("id:video-card >> nth=0 >> id:card-owner")?;
     assert!(ui.shows("作者"));
-    assert!(ui.screen().id("id:card-more-0").is_err());
-    ui.long_press("id:video-card-0")?;
+    assert!(ui.screen().id("id:card-more >> nth=0").is_err());
+    ui.long_press("id:video-card >> nth=0")?;
     assert!(ui.shows("菜单") && ui.shows("读取失败"));
     ui.press("role:button[重试]")?;
     assert!(ui.shows("空列表"));
@@ -163,15 +162,15 @@ fn media_targets_react_independently_at_tablet_and_split_widths() -> Result<(), 
         width: px(320.),
         height: px(840.),
     })?;
-    ui.press("id:related-1")?;
+    ui.press("id:related")?;
     assert!(ui.shows("关联播放"));
-    assert!(ui.screen().id("id:related-more-1").is_err());
-    ui.long_press("id:related-1")?;
+    assert!(ui.screen().id("id:related-more").is_err());
+    ui.long_press("id:related")?;
     assert!(ui.shows("关联菜单"));
     ui.press("id:row")?;
     assert!(ui.shows("新标题"));
     assert!(ui.screen().accessibility_state("id:row")?.selected);
-    assert!(ui.screen().id("id:card-more-0").is_err());
+    assert!(ui.screen().id("id:card-more >> nth=0").is_err());
     Ok(())
 }
 
@@ -182,11 +181,11 @@ fn ios_keeps_the_card_menu_button() -> Result<(), String> {
     cfg.viewport = Size::new(px(800.), px(980.));
     let mut ui = Headless::start(cfg).map_err(|e| e.to_string())?;
     ui.first_render()?;
-    ui.press("id:card-more-0")?;
+    ui.press("id:card-more >> nth=0")?;
     assert!(ui.shows("菜单"));
     ui.press("id:item-0-more")?;
     assert!(ui.shows("横架菜单"));
-    ui.press("id:related-more-1")?;
+    ui.press("id:related-more")?;
     assert!(ui.shows("关联菜单"));
     Ok(())
 }
@@ -230,7 +229,7 @@ fn android_grid_prioritizes_the_author_and_reflows_counts_on_rotation() -> Resul
     cfg.viewport = Size::new(px(204.), px(600.));
     let mut ui = Headless::start(cfg).map_err(|e| e.to_string())?;
     ui.first_render()?;
-    assert!(ui.screen().id("id:card-more-0").is_err());
+    assert!(ui.screen().id("id:card-more >> nth=0").is_err());
     let author = |ui: &Headless| -> Result<f32, String> {
         let label = ui
             .screen()
@@ -242,10 +241,10 @@ fn android_grid_prioritizes_the_author_and_reflows_counts_on_rotation() -> Resul
     assert!(!ui.shows("8500万") && !ui.shows("9500万"));
     let card = ui
         .screen()
-        .accessibility(Some("id:video-card-0"))?
+        .accessibility(Some("id:video-card >> nth=0"))?
         .ok_or("missing card")?;
     assert!(card.name.contains("8500万") && card.name.contains("9500万"));
-    ui.long_press("id:video-card-0")?;
+    ui.long_press("id:video-card >> nth=0")?;
     assert!(ui.shows("已打开菜单"));
     ui.set_viewport(Size::new(px(320.), px(720.)))?;
     assert!(author(&ui)? >= 55.);
@@ -293,7 +292,6 @@ fn PhoneCreatorFixture() -> impl IntoElement {
                 width: computed(|| 112.),
             }
             .render_with_creator(
-                || 2,
                 || RowState {
                     creator: true,
                     ..Default::default()
@@ -316,18 +314,18 @@ fn phone_cards_open_creator_and_keep_card_press_and_menu_separate() -> Result<()
         let mut ui = Headless::start(cfg).map_err(|e| e.to_string())?;
         ui.first_render()?;
 
-        ui.press("id:card-owner-0")?;
+        ui.press("id:video-card >> nth=0 >> id:card-owner")?;
         assert!(ui.shows("卡片作者"));
-        ui.press("id:video-card-0")?;
+        ui.press("id:video-card >> nth=0")?;
         assert!(ui.shows("播放卡片"));
-        ui.long_press("id:card-owner-0")?;
+        ui.long_press("id:video-card >> nth=0 >> id:card-owner")?;
         assert!(ui.shows("卡片菜单"));
 
-        ui.press("id:card-owner-2")?;
+        ui.press("id:row-creator >> id:card-owner")?;
         assert!(ui.shows("列表项作者"));
         ui.press("id:row-creator")?;
         assert!(ui.shows("播放列表项"));
-        ui.long_press("id:card-owner-2")?;
+        ui.long_press("id:row-creator >> id:card-owner")?;
         assert!(ui.shows("列表项菜单"));
     }
     Ok(())
@@ -362,7 +360,6 @@ fn related_fixture_for_device(device: DeviceKind) -> impl IntoElement {
     view()
         .size_full()
         .child(row.sidebar(
-            || 4,
             move || opened.get(),
             move || opened.set(true),
             move || menu.set(true),
@@ -378,7 +375,7 @@ fn sidebar_updates_both_labels_and_keeps_the_menu_independent() -> Result<(), St
     let mut ui = Headless::start(cfg).map_err(|e| e.to_string())?;
     ui.first_render()?;
     assert!(ui.shows("山川") && ui.shows("小林"));
-    assert!(ui.screen().id("id:detail-related-menu-4").is_err());
+    assert!(ui.screen().id("id:detail-related-menu").is_err());
     ui.long_press("text:山川")?;
     assert!(ui.shows("已打开更多") && !ui.shows("下一条推荐"));
     ui.press("text:山川")?;
@@ -394,7 +391,7 @@ fn tv_sidebar_only_shows_more_on_focus_and_long_press_does_not_play() -> Result<
     cfg.viewport = Size::new(px(360.), px(200.));
     let mut ui = Headless::start(cfg).map_err(|e| e.to_string())?;
     ui.first_render()?;
-    let menu = "id:detail-related-menu-4";
+    let menu = "id:detail-related-menu";
     assert!(ui.screen().id(menu).is_err());
     ui.long_press("text:山川")?;
     assert!(ui.shows("已打开更多") && ui.shows("山川"));
@@ -432,7 +429,6 @@ fn HistoryRowFixture() -> impl IntoElement {
             width: computed(|| 112.),
         }
         .render_with_creator(
-            || 0,
             move || RowState {
                 creator: !editing.get(),
                 history_actions: !editing.get(),
@@ -454,14 +450,17 @@ fn history_actions_keep_the_resume_point_separate_from_the_menu() -> Result<(), 
     let mut ui = Headless::start(cfg).map_err(|e| e.to_string())?;
     ui.first_render()?;
     let action = ui.screen().layout("text:继续 00:30")?.ok_or("resume")?;
-    let options = ui.screen().layout("id:history-more-0")?.ok_or("menu")?;
+    let options = ui
+        .screen()
+        .layout("id:history-more >> nth=0")?
+        .ok_or("menu")?;
     assert!(!action.clipped && !options.clipped);
     assert!(action.bounds.origin.x.0 + action.bounds.size.width.0 <= options.bounds.origin.x.0);
     ui.press("id:history-video")?;
     assert!(ui.shows("已看完") && ui.shows("重新播放"));
     ui.set_viewport(Size::new(px(768.), px(680.)))?;
-    ui.press("id:history-more-0")?;
+    ui.press("id:history-more >> nth=0")?;
     assert!(!ui.shows("重新播放"));
-    assert!(ui.screen().id("id:history-more-0").is_err());
+    assert!(ui.screen().id("id:history-more >> nth=0").is_err());
     Ok(())
 }

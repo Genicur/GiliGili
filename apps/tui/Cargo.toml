@@ -30,9 +30,9 @@ libmpv2-sys = "4.0.1"
 media-core = { path = "../../shared/media-core", features = ["session"] }
 media-mpv = { path = "../../shared/media-mpv" }
 mobile-client = { path = "../mobile/client", features = ["terminal-defaults"] }
-nsh-core = { path = "../../outputs/mobile/build/sources/nsh-runtime/crates/nsh-core", features = ["svg"] }
-nsh-engine = { path = "../../outputs/mobile/build/sources/nsh-runtime/crates/nsh-engine", default-features = false }
-nsh-platform-tui = { path = "../../outputs/mobile/build/sources/nsh-runtime/crates/nsh-platform-tui", default-features = false, features = ["net", "svg"] }
+nsh-core = { version = "=0.12.0", features = ["svg"] }
+nsh-engine = { git = "https://github.com/longbridge/nsh.git", rev = "7b4d3a743925613d6b709ed111032741c7f49383", default-features = false }
+nsh-platform-tui = { git = "https://github.com/longbridge/nsh.git", rev = "7b4d3a743925613d6b709ed111032741c7f49383", default-features = false, features = ["net", "svg"] }
 ratatui-core = "0.1.2"
 ratatui-crossterm = "0.1.2"
 rustix = { version = "1", features = ["fs", "termios", "event"] }
@@ -50,7 +50,8 @@ url = "2"
 
 [patch.crates-io]
 libmpv2-sys = { path = "../../vendor/libmpv2-sys" }
-nsh-core = { path = "../../outputs/mobile/build/sources/nsh-runtime/crates/nsh-core" }
+nsh-base = { git = "https://github.com/longbridge/nsh.git", rev = "7b4d3a743925613d6b709ed111032741c7f49383" }
+nsh-core = { git = "https://github.com/longbridge/nsh.git", rev = "7b4d3a743925613d6b709ed111032741c7f49383" }
 
 [profile.dev]
 debug = 0

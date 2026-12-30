@@ -50,9 +50,9 @@ fn phone_detail_more_danmaku_and_public_notes_end_to_end() -> Result<(), String>
     expect(&mut ui, "id:phone-detail-subheader")?;
     assert!(ui.screen().id("id:detail-tab-0").is_err());
     assert!(ui.screen().id("id:player-fullscreen-drawer").is_err());
-    expect(&mut ui, "id:danmaku-row-0")?;
-    expect(&mut ui, "id:danmaku-more-0")?;
-    ui.press("id:danmaku-more-0")?;
+    expect(&mut ui, "id:danmaku-row >> nth=0")?;
+    expect(&mut ui, "id:danmaku-more >> nth=0")?;
+    ui.press("id:danmaku-more >> nth=0")?;
     expect(&mut ui, "id:detail-actions-menu")?;
     assert!(ui.shows("复制弹幕"));
     assert!(ui.shows("点赞"));
@@ -63,7 +63,7 @@ fn phone_detail_more_danmaku_and_public_notes_end_to_end() -> Result<(), String>
     ui.back()?;
     expect(&mut ui, "id:detail-overview-feed")?;
 
-    ui.press("id:player-fullscreen")?;
+    ui.press("label:进入全屏")?;
     ui.set_viewport(Size {
         width: px(844.),
         height: px(390.),

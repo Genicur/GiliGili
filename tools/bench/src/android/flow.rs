@@ -116,12 +116,9 @@ fn parse_controls(raw: &str) -> Result<HashMap<String, Rect>> {
     let xml = format!("<hierarchy{tree}</hierarchy>");
     let doc = roxmltree::Document::parse(&xml).map_err(|_| anyhow::anyhow!("ui_unreadable"))?;
     let mut result: HashMap<String, Rect> = HashMap::new();
+    let mut card_index = 0;
     for node in doc.descendants().filter(|n| n.has_tag_name("node")) {
         if node.attribute("package") != Some(PACKAGE) || node.attribute("enabled") != Some("true") {
-            continue;
-        }
-        let id = node.attribute("resource-id").unwrap_or_default();
-        if id.is_empty() {
             continue;
         }
         let Some(bounds) = node.attribute("bounds").and_then(|s| rect_re.captures(s)) else {
@@ -129,6 +126,10 @@ fn parse_controls(raw: &str) -> Result<HashMap<String, Rect>> {
         };
         let [x1, y1, x2, y2] = bounds.extract().1.map(|n| n.parse::<u32>().unwrap_or(u32::MAX));
         if x1 >= x2 || y1 >= y2 || x2 > 16384 || y2 > 16384 {
+            continue;
+        }
+        let id = super::control_id(node, &mut card_index);
+        if id.is_empty() {
             continue;
         }
         let rect = Rect {
@@ -139,7 +140,7 @@ fn parse_controls(raw: &str) -> Result<HashMap<String, Rect>> {
             clickable: node.attribute("clickable") == Some("true"),
         };
         result
-            .entry(id.to_owned())
+            .entry(id)
             .and_modify(|existing| {
                 if !existing.clickable && rect.clickable {
                     *existing = rect;

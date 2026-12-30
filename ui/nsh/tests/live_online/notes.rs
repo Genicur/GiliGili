@@ -7,7 +7,7 @@ use serde_json::json;
 #[ignore = "guest upload, public notes, second page and article"]
 fn second_page_returns_to_the_note_and_a_paused_player() -> Result<(), &'static str> {
     let (_private, mut ui) = guest_live_platform(false, false, false)?;
-    expect(&mut ui, "id:video-card-0")?;
+    expect(&mut ui, "id:video-card >> nth=0")?;
     ui.answer_dialogs_myself();
     accept_incoming(
         &mut ui,
@@ -83,5 +83,5 @@ fn second_page_returns_to_the_note_and_a_paused_player() -> Result<(), &'static 
     expect(&mut ui, "id:find-episode")?;
     assert_eq!(media_id(ui.screen()), Some(second));
     key(&mut ui, "back")?;
-    expect(&mut ui, "id:video-card-0")
+    expect(&mut ui, "id:video-card >> nth=0")
 }

@@ -74,7 +74,7 @@ fn change_seek_cancel_and_leave() -> Result<(), &'static str> {
     for _ in 0..3 {
         key(&mut ui, "back")?;
     }
-    expect(&mut ui, "id:video-card-0")?;
+    expect(&mut ui, "id:video-card >> nth=0")?;
     assert!(window(ui.screen()).is_none());
     Ok(())
 }

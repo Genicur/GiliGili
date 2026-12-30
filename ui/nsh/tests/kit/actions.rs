@@ -109,22 +109,13 @@ fn Actions() -> impl IntoElement {
             )
             .test_id("sound"),
         )
-        .child(
-            hud_action(
-                ctx,
-                move || HudAction::playback(playing.get()),
-                || false,
-                || false,
-                move || playing.set(!playing.get_untracked()),
-            )
-            .bind_test_id(move || {
-                if playing.get() {
-                    "pause".to_owned()
-                } else {
-                    "play".to_owned()
-                }
-            }),
-        )
+        .child(hud_action(
+            ctx,
+            move || HudAction::playback(playing.get()),
+            || false,
+            || false,
+            move || playing.set(!playing.get_untracked()),
+        ))
 }
 
 #[test]
@@ -165,8 +156,8 @@ fn actions_keep_selection_disabled_and_switch_semantics_across_input_methods() -
     assert!(!ui.screen().accessibility_state("id:follow")?.selected);
     ui.press("id:follow")?;
     assert!(ui.screen().accessibility_state("id:follow")?.selected);
-    ui.press("id:play")?;
-    ui.press("id:pause")?;
+    ui.press("label:播放")?;
+    ui.press("label:暂停")?;
     ui.press("id:sound")?;
     assert_eq!(
         ui.screen().accessibility_state("id:sound")?.checked,

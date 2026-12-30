@@ -8,8 +8,8 @@ fn cloud_sync_waits_for_consent_and_guest_actions_open_account_selection() -> Re
     ui.wait_for("id:settings-search")?;
     ui.press("id:settings-search")?;
     ui.type_text("id:settings-query", "云端屏蔽规则")?;
-    ui.wait_for("id:find-settings-cloud")?;
-    ui.press("id:find-settings-cloud")?;
+    ui.wait_for("id:settings-results >> text:云端屏蔽规则")?;
+    ui.press("id:settings-results >> text:云端屏蔽规则")?;
     ui.press("id:settings-cloud")?;
     ui.wait_for("id:cloud-settings")?;
     ui.press("id:settings-cloud-upload")?;

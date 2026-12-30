@@ -519,13 +519,7 @@ impl Search {
             self.shell.note_touch_input();
             self.submit(&term);
         });
-        word.button = word.button.bind_test_id(move || {
-            if active() {
-                format!("search-word-{i}")
-            } else {
-                format!("{}-word-{i}", tab.id())
-            }
-        });
+        word.button = word.button.test_id(&format!("{}-word-{i}", tab.id()));
         word.into_view(
             ctx,
             move || {

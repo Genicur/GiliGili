@@ -28,6 +28,7 @@ pub(super) fn selection_overlay(
     press: impl Fn() + 'static,
 ) -> View {
     ui_nsh_widgets::library_list::selection_overlay(
+        &format!("{prefix}-select"),
         move || {
             b.revision.get();
             b.rows.with(|r| {
@@ -43,7 +44,6 @@ pub(super) fn selection_overlay(
             press();
         },
     )
-    .bind_test_id(move || format!("{prefix}-select-{}", index()))
 }
 
 impl Browser {
@@ -2089,7 +2089,7 @@ mod tests {
             ui.wait_for("text:昨天")?;
             ui.wait_for("text:已看完")?;
             ui.wait_for("text:01:05/10:00")?;
-            assert!(ui.screen().id("id:history-select-0").is_err());
+            assert!(ui.screen().id("id:history-select >> nth=0").is_err());
             ui.press("id:history-layout")?;
             ui.wait_for("text:更早")?;
             ui.wait_for("text:继续 01:05")?;
@@ -2103,7 +2103,7 @@ mod tests {
             ui.press("id:history-cancel")?;
             ui.wait_for("text:已选 3")?;
             ui.press("id:history-done")?;
-            assert!(ui.screen().id("id:history-select-1").is_err());
+            assert!(ui.screen().id("id:history-select >> nth=1").is_err());
         }
         Ok(())
     }

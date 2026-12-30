@@ -36,7 +36,7 @@ fn tablet_playback_uses_the_selected_meter_and_consumes_fullscreen_once() -> Res
     wait_selected(&mut ui, "id:settings-progress-style-option-1")?;
     key(&mut ui, "back")?;
     ui.press("id:settings-end-behavior")?;
-    ui.press("id:setting-choice-1")?;
+    ui.press("id:setting-choice >> nth=1")?;
     ui.wait_for("text:已保存")?;
     key(&mut ui, "back")?;
     let id = open_upload(&mut ui, "https://www.bilibili.com/video/BV1et411b73Z?p=2")?;

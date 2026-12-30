@@ -81,7 +81,7 @@ impl Browser {
                     let card = read()?;
                     Some(
                         filters::user_card(self, card, focused, move || self.show(at.index()))
-                            .bind_test_id(move || format!("video-card-{}", at.index())),
+                            .test_id("video-card"),
                     )
                 }));
             }
@@ -297,7 +297,7 @@ impl Browser {
                     .items_center()
                     .justify_center()
                     .gap(px(8.))
-                    .bind_test_id(move || format!("feed-dismissed-{}", index()))
+                    .test_id("feed-dismissed")
                     .child(
                         view()
                             .flex_row()
@@ -319,7 +319,6 @@ impl Browser {
                                     .hover(|s| s.bg(tokens::HOVER))
                                     .role(AccessibilityRole::Button)
                                     .label("撤销")
-                                    .bind_test_id(move || format!("feed-undo-{}", index()))
                                     .on_press(move || {
                                         self.shell.note_touch_input();
                                         if let Some(card) = read() {
@@ -370,7 +369,6 @@ impl Browser {
                             }),
                         }
                         .render_with_creator(
-                            index,
                             move || RowState {
                                 focused: focused(),
                                 creator: can_open_creator(),
@@ -383,7 +381,7 @@ impl Browser {
                             open_options,
                             open_creator,
                         )
-                        .bind_test_id(move || format!("video-card-{}", index()))
+                        .test_id("video-card")
                     })
                 })
                 .otherwise(move || {
@@ -461,7 +459,7 @@ impl Browser {
         fn cover_close(
             terminal: bool,
             label: &'static str,
-            id: impl Fn() -> String + 'static,
+            id: &str,
             press: impl Fn() + 'static,
         ) -> View {
             let button = view()
@@ -473,7 +471,7 @@ impl Browser {
                 .role(AccessibilityRole::Button)
                 .label(label)
                 .tooltip(crate::kit::controls::icon_hint(label))
-                .bind_test_id(id)
+                .test_id(id)
                 .on_press(press);
             if terminal {
                 let cell = crate::terminal_cell();
@@ -522,7 +520,7 @@ impl Browser {
                     cover_close(
                         terminal,
                         "移出稍后再看",
-                        move || format!("watch-later-remove-{}", index()),
+                        "watch-later-remove",
                         move || {
                             self.shell.note_touch_input();
                             self.remove_watch_later(index());
@@ -546,7 +544,7 @@ impl Browser {
                     cover_close(
                         terminal,
                         "删除观看记录",
-                        move || format!("cloud-history-remove-{}", index()),
+                        "cloud-history-remove",
                         move || {
                             self.shell.note_touch_input();
                             if let Some(key) = read().and_then(|c| c.history_key.clone()) {
@@ -649,17 +647,17 @@ mod tests {
             .handle("giligili.codecs", |call| call.resolve(json!(["video/avc"])));
         let mut ui = Headless::start(cfg).map_err(|e| e.to_string())?;
         ui.first_render()?;
-        ui.wait_for("id:video-card-4")?;
+        ui.wait_for("id:video-card >> nth=4")?;
         let bounds = |ui: &Headless, id: &str| {
             ui.screen()
                 .layout(id)?
                 .map(|item| item.bounds)
                 .ok_or_else(|| id.to_owned())
         };
-        let first = bounds(&ui, "id:video-card-0")?;
-        let left = bounds(&ui, "id:video-card-1")?;
-        let right = bounds(&ui, "id:video-card-2")?;
-        let mixed = bounds(&ui, "id:video-card-3")?;
+        let first = bounds(&ui, "id:video-card >> nth=0")?;
+        let left = bounds(&ui, "id:video-card >> nth=1")?;
+        let right = bounds(&ui, "id:video-card >> nth=2")?;
+        let mixed = bounds(&ui, "id:video-card >> nth=3")?;
         let title = ui.screen().span_style("text:短标题2")?;
         let owner = ui.screen().span_style("text:作者2")?;
         let views = ui.screen().span_style("text:200")?;
@@ -680,16 +678,24 @@ mod tests {
             bounds(&ui, "text:作者4")?.origin.y,
             bounds(&ui, "text:作者5")?.origin.y
         );
-        assert!(ui.screen().id("id:card-owner-0").is_ok());
-        assert!(ui.screen().id("id:card-owner-1").is_err());
+        assert!(
+            ui.screen()
+                .id("id:video-card >> nth=0 >> id:card-owner")
+                .is_ok()
+        );
+        assert!(
+            ui.screen()
+                .id("id:video-card >> nth=1 >> id:card-owner")
+                .is_err()
+        );
         ui.set_viewport(Size {
             width: px(844.),
             height: px(390.),
         })?;
-        ui.wait_for("id:video-card-0")?;
+        ui.wait_for("id:video-card >> nth=0")?;
         assert_eq!(
-            bounds(&ui, "id:video-card-0")?.origin.y,
-            bounds(&ui, "id:video-card-1")?.origin.y
+            bounds(&ui, "id:video-card >> nth=0")?.origin.y,
+            bounds(&ui, "id:video-card >> nth=1")?.origin.y
         );
         ui.press("text:作者1")?;
         assert!(ui.shows("space:100"));

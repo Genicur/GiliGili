@@ -148,7 +148,7 @@ if (( DO_BUILD == 1 )) || [[ ! -f "$DIST_DIR/giligili-nsh.wasm" ]]; then
   NSH_JS="$ROOT_DIR/outputs/mobile/build/sources/nsh-runtime/crates/nsh-platform-web/web/nsh.js"
   if [[ ! -f "$NSH_JS" ]]; then
     echo "Missing pinned NSH runtime at $NSH_JS." >&2
-    echo "Checkout it first: rev=\$(tr -d '[:space:]' < scripts/mobile/nsh.rev) && bash scripts/mobile/nsh-checkout outputs/mobile/build/sources/nsh-runtime \"\$rev\" && git -C outputs/mobile/build/sources/nsh-runtime apply patches/nsh/core-test-id.patch" >&2
+    echo "Checkout it first: rev=\$(tr -d '[:space:]' < scripts/mobile/nsh.rev) && bash scripts/mobile/nsh-checkout outputs/mobile/build/sources/nsh-runtime \"\$rev\"" >&2
     exit 1
   fi
   echo "[giligili-web] Building NSH WebAssembly bundle..."

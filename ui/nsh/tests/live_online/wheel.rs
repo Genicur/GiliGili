@@ -39,7 +39,7 @@ fn wheel_routes_both_axes_without_changing_mute_or_brightness() -> Result<(), &'
     })
     .map_err(|_| "wide layout")?;
     assert_eq!(media_id(ui.screen()), Some(id));
-    ui.press("id:player-mute").map_err(|_| "mute")?;
+    ui.press("label:静音").map_err(|_| "mute")?;
     ui.clear_commands();
     let stage = "id:player-stage";
     ui.wheel(stage, point(px(0.), px(24.)))
@@ -50,7 +50,7 @@ fn wheel_routes_both_axes_without_changing_mute_or_brightness() -> Result<(), &'
         "vertical wheel did not lower volume"
     );
     assert!(ui.screen().id("id:player-level").is_ok());
-    assert!(ui.screen().id("id:player-unmute").is_ok());
+    assert!(ui.screen().id("label:取消静音").is_ok());
     assert_eq!(read(&ui, "windowBrightness")?, 0.);
     ui.wheel(stage, point(px(8.), px(0.)))
         .map_err(|_| "right")?;
@@ -66,8 +66,8 @@ fn wheel_routes_both_axes_without_changing_mute_or_brightness() -> Result<(), &'
         .collect::<Vec<_>>();
     assert_eq!(seeks.len(), 1);
     assert!(seeks[0] > 12_000);
-    assert!(ui.screen().id("id:player-unmute").is_ok());
-    ui.long_press("id:player-unmute")
+    assert!(ui.screen().id("label:取消静音").is_ok());
+    ui.long_press("label:取消静音")
         .map_err(|_| "sound settings")?;
     expect(&mut ui, "id:player-options")?;
     ui.wheel(stage, point(px(0.), px(48.)))

@@ -553,7 +553,7 @@ impl Directory {
                                 b.shell.note_touch_input();
                                 self.choose(b, index);
                             })
-                            .bind_test_id(move || format!("favorites-entry-{index}"));
+                            .test_id(&format!("favorites-entry-{index}"));
                             if entry.row == Row::Group(0) && self.data.with(|d| d.account.is_some())
                             {
                                 Some(
@@ -737,7 +737,7 @@ impl Directory {
                         b.shell.note_touch_input();
                         self.choose(b, index);
                     })
-                    .bind_test_id(move || format!("favorites-entry-{index}"));
+                    .test_id(&format!("favorites-entry-{index}"));
                     if entry.row == Row::Group(0) && self.data.with(|d| d.account.is_some()) {
                         Some(
                             view()
@@ -796,7 +796,7 @@ impl Directory {
                                             b.sheet.set(Some(Sheet::FavoriteFolderActions(id)));
                                         },
                                     )
-                                    .bind_test_id(move || format!("favorite-actions-{index}")),
+                                    .test_id(&format!("favorite-actions-{index}")),
                                 ),
                         )
                     } else {
@@ -1765,9 +1765,9 @@ mod tests {
         );
         let bounds = |id: &str| ui.screen().layout(id).unwrap().unwrap().bounds;
         let pane = bounds("id:favorites-directory");
-        let card = bounds("id:video-card-0");
+        let card = bounds("id:video-card >> nth=0");
         assert!(card.origin.x.0 >= pane.origin.x.0 + pane.size.width.0);
-        assert!(bounds("id:video-card-1").origin.x.0 > card.origin.x.0);
+        assert!(bounds("id:video-card >> nth=1").origin.x.0 > card.origin.x.0);
         for id in [
             "id:favorites-search",
             "id:favorite-order",
@@ -1780,7 +1780,7 @@ mod tests {
         ui.press("id:favorite-manage")?;
         ui.press("id:favorite-select-all")?;
         ui.wait_for("text:管理所选 (9)")?;
-        ui.press("id:favorite-select-1")?;
+        ui.press("id:favorite-select >> nth=1")?;
         ui.wait_for("text:管理所选 (8)")?;
         ui.press("id:favorite-batch")?;
         ui.wait_for("text:移出收藏夹")?;
@@ -2114,8 +2114,8 @@ mod tests {
         }
 
         ui.press("id:favorite-manage")?;
-        ui.wait_for("id:favorite-select-0")?;
-        ui.press("id:favorite-select-0")?;
+        ui.wait_for("id:favorite-select >> nth=0")?;
+        ui.press("id:favorite-select >> nth=0")?;
         ui.wait_for("text:已选 1")?;
         assert!(ui.screen().id("id:favorites-toggle").is_err());
         ui.press("id:favorite-batch")?;
@@ -2219,7 +2219,7 @@ mod tests {
         ui.wait_for("text:没有符合条件的条目")?;
         assert!(ui.shows("查看全部"));
         ui.press("text:查看全部")?;
-        ui.wait_for("id:video-card-0")?;
+        ui.wait_for("id:video-card >> nth=0")?;
         assert!(ui.screen().id("id:favorites-scope").is_err());
 
         ui.press("id:favorites-toggle")?;
@@ -2241,7 +2241,7 @@ mod tests {
         assert!(ui.shows("公开笔记"));
         assert!(ui.screen().id("id:favorites-search").is_err());
         ui.wait_for("text:我的私密笔记")?;
-        ui.press("id:video-card-0")?;
+        ui.press("id:video-card >> nth=0")?;
         ui.wait_for("id:favorite-note")?;
         assert!(ui.shows("这是笔记的正文摘要内容"));
         ui.back()?;
@@ -2325,7 +2325,7 @@ mod tests {
         assert!(ui.screen().accessibility_state("id:folder-title")?.disabled);
         assert!(!ui.screen().accessibility_state("id:save-folder")?.disabled);
         ui.back()?;
-        ui.press("id:video-card-1")?;
+        ui.press("id:video-card >> nth=1")?;
         ui.send_host_event("test.cmd", json!("check-queue"))?;
         Ok(())
     }
@@ -2479,7 +2479,11 @@ mod tests {
         assert!(filters_style.border_widths[0].0 >= 2.);
         assert!((filters_style.border_colors[0] & 0xff) > 0);
         ui.send_host_event("giligili.key", json!("down"))?;
-        assert!(ui.screen().accessibility_state("id:video-card-0")?.selected);
+        assert!(
+            ui.screen()
+                .accessibility_state("id:video-card >> nth=0")?
+                .selected
+        );
         ui.send_host_event("giligili.key", json!("up"))?;
         assert!(
             ui.screen()

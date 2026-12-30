@@ -10,7 +10,7 @@ fn tablet_widths_reflow_loaded_cards_and_respect_split_screen() -> Result<(), St
     let (_root, mut ui) = guest_live_with_device(false, false, true, false, Some(800))?;
     let width = |ui: &mut Headless, min: f32, max: f32| {
         ui.wait_until("visible card width", Duration::from_secs(15), |s| {
-            s.layout("id:video-card-0")
+            s.layout("id:video-card >> nth=0")
                 .ok()
                 .flatten()
                 .is_some_and(|node| !node.hidden && (min..=max).contains(&node.bounds.size.width.0))
