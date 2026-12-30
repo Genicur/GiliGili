@@ -52,12 +52,8 @@ use serde_json::{Value, json};
 
 use crate::live::{
     call_bili_json_opts, encode_form_pairs, parse_duration_text, parse_dynamic_feed_for_source,
-    parse_u64_field, proxy_image_url, strip_html_tags,
+    parse_u64_field, proxy_image_url, strip_html_tags, unsupported,
 };
-
-fn browser_unsupported(feature: &str) -> RequestError {
-    RequestError::Unavailable(format!("浏览器端暂不支持{feature}。"))
-}
 
 fn require_cookie_and_csrf(
     session: Option<&Session>,
@@ -516,7 +512,7 @@ impl SpaceSession for LiveSpaceSession {
                 .map(|_| ())
             }
             RelationEdit::SortGroups(_) | RelationEdit::Report { .. } => {
-                Err(browser_unsupported("该关系管理操作"))
+                Err(unsupported("该关系管理操作"))
             }
         }
     }
@@ -1040,11 +1036,11 @@ impl OwnSpaceSession for LiveOwnSpaceSession {
     }
 
     fn upload_avatar(&self, _path: &Path) -> Result<(), RequestError> {
-        Err(browser_unsupported("从本地文件路径上传头像"))
+        Err(unsupported("从本地文件路径上传头像"))
     }
 
     fn upload_avatar_bytes(&self, _bytes: &[u8]) -> Result<(), RequestError> {
-        Err(browser_unsupported("在浏览器中上传头像"))
+        Err(unsupported("上传头像"))
     }
 
     fn privacy(&self) -> Result<Vec<PrivacySetting>, RequestError> {
@@ -1232,7 +1228,7 @@ pub(crate) struct LiveInteractionSession {
 struct UnsupportedTrace;
 impl TraceSession for UnsupportedTrace {
     fn prepare(self: Box<Self>) -> Result<PendingTrace, RequestError> {
-        Err(browser_unsupported("直播心跳上报"))
+        Err(unsupported("直播心跳上报"))
     }
 }
 
@@ -1292,7 +1288,7 @@ impl LiveInteraction for LiveInteractionSession {
         _room: NonZeroU64,
         _edit: &ShieldEdit,
     ) -> Result<Option<ShieldUser>, RequestError> {
-        Err(browser_unsupported("直播间屏蔽规则同步"))
+        Err(unsupported("直播间屏蔽规则同步"))
     }
 
     fn report(
@@ -1301,7 +1297,7 @@ impl LiveInteraction for LiveInteractionSession {
         _message: &LiveDanmaku,
         _reason: LiveReportReason,
     ) -> Result<(), RequestError> {
-        Err(browser_unsupported("直播弹幕举报"))
+        Err(unsupported("直播弹幕举报"))
     }
 
     fn medals(
@@ -1314,7 +1310,7 @@ impl LiveInteraction for LiveInteractionSession {
     }
 
     fn wear(&self, _room: NonZeroU64, _medal: Option<NonZeroU64>) -> Result<(), RequestError> {
-        Err(browser_unsupported("粉丝勋章佩戴切换"))
+        Err(unsupported("粉丝勋章佩戴切换"))
     }
 
     fn medal_display(&self, _room: NonZeroU64) -> Result<MedalDisplay, RequestError> {
@@ -1327,7 +1323,7 @@ impl LiveInteraction for LiveInteractionSession {
         _option: MedalDisplayOption,
         _value: bool,
     ) -> Result<(), RequestError> {
-        Err(browser_unsupported("粉丝勋章显示设置"))
+        Err(unsupported("粉丝勋章显示设置"))
     }
 
     fn ranking(
@@ -1347,7 +1343,7 @@ impl LiveInteraction for LiveInteractionSession {
     ) -> Result<LiveLike, RequestError> {
         let (cookie, csrf) = require_cookie_and_csrf(self.session.as_ref(), self.buvid.as_ref())?;
         let Some(anchor_id) = anchor else {
-            return Err(browser_unsupported("直播间点赞"));
+            return Err(unsupported("直播间点赞"));
         };
         let uid = self.session.as_ref().map(|s| s.account().mid.get()).unwrap_or(0);
         let body = format!(
@@ -1467,7 +1463,7 @@ impl MessagesSession for LiveMessagesSession {
         let (cookie, csrf) = require_cookie_and_csrf(Some(&self.session), self.buvid.as_ref())?;
         let text = match message {
             OutgoingMessage::Text(t) => t,
-            _ => return Err(browser_unsupported("发送图片或分享卡片私信")),
+            _ => return Err(unsupported("发送图片或分享卡片私信")),
         };
         let content = json!({ "content": text }).to_string();
         let sender_uid = self.owner().to_string();
@@ -1502,7 +1498,7 @@ impl MessagesSession for LiveMessagesSession {
     }
 
     fn recall(&self, _id: ConversationId, _message: &Message) -> Result<(), RequestError> {
-        Err(browser_unsupported("撤回私信"))
+        Err(unsupported("撤回私信"))
     }
 
     fn assistant_messages(
@@ -1751,11 +1747,11 @@ impl MessagesSession for LiveMessagesSession {
     }
 
     fn delete_notification(&self, _notice: &Notification) -> Result<(), RequestError> {
-        Err(browser_unsupported("删除通知消息"))
+        Err(unsupported("删除通知消息"))
     }
 
     fn set_like_muted(&self, _notice: &Notification, _muted: bool) -> Result<(), RequestError> {
-        Err(browser_unsupported("点赞免打扰设置"))
+        Err(unsupported("点赞免打扰设置"))
     }
 
     fn like_details(
@@ -1776,15 +1772,15 @@ impl MessagesSession for LiveMessagesSession {
     }
 
     fn set_muted(&self, _id: ConversationId, _muted: bool) -> Result<(), RequestError> {
-        Err(browser_unsupported("会话免打扰设置"))
+        Err(unsupported("会话免打扰设置"))
     }
 
     fn set_push(&self, _id: ConversationId, _enabled: bool) -> Result<(), RequestError> {
-        Err(browser_unsupported("会话推送设置"))
+        Err(unsupported("会话推送设置"))
     }
 
     fn set_blocked(&self, _id: ConversationId, _blocked: bool) -> Result<(), RequestError> {
-        Err(browser_unsupported("私信拉黑设置"))
+        Err(unsupported("私信拉黑设置"))
     }
 
     fn report(
@@ -1794,7 +1790,7 @@ impl MessagesSession for LiveMessagesSession {
         _reason: MessageReportReason,
         _description: &str,
     ) -> Result<(), RequestError> {
-        Err(browser_unsupported("举报私信"))
+        Err(unsupported("举报私信"))
     }
 
     fn settings(&self) -> Result<Vec<MessagePreference>, RequestError> {
@@ -1802,7 +1798,7 @@ impl MessagesSession for LiveMessagesSession {
     }
 
     fn set_setting(&self, _preference: MessagePreference) -> Result<(), RequestError> {
-        Err(browser_unsupported("修改消息偏好设置"))
+        Err(unsupported("修改消息偏好设置"))
     }
 
     fn keywords(&self) -> Result<MessageKeywords, RequestError> {
@@ -1810,11 +1806,11 @@ impl MessagesSession for LiveMessagesSession {
     }
 
     fn add_keyword(&self, _keyword: &str) -> Result<(), RequestError> {
-        Err(browser_unsupported("新增消息屏蔽词"))
+        Err(unsupported("新增消息屏蔽词"))
     }
 
     fn delete_keyword(&self, _keyword: &str) -> Result<(), RequestError> {
-        Err(browser_unsupported("删除消息屏蔽词"))
+        Err(unsupported("删除消息屏蔽词"))
     }
 
     fn inbox(&self, group: SessionGroup, cursor: Option<&InboxCursor>) -> Result<Inbox, RequestError> {
@@ -1923,15 +1919,15 @@ impl MessagesSession for LiveMessagesSession {
     }
 
     fn clear_inbox(&self, _group: SessionGroup) -> Result<(), RequestError> {
-        Err(browser_unsupported("清空私信列表"))
+        Err(unsupported("清空私信列表"))
     }
 
     fn set_pinned(&self, _id: ConversationId, _pinned: bool) -> Result<(), RequestError> {
-        Err(browser_unsupported("置顶私信会话"))
+        Err(unsupported("置顶私信会话"))
     }
 
     fn delete_conversation(&self, _id: ConversationId) -> Result<(), RequestError> {
-        Err(browser_unsupported("删除私信会话"))
+        Err(unsupported("删除私信会话"))
     }
 }
 

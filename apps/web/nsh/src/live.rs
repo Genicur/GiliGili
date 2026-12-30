@@ -490,7 +490,7 @@ const fn nz32(v: u32) -> NonZeroU32 {
     }
 }
 
-fn unsupported(feature: &str) -> RequestError {
+pub(crate) fn unsupported(feature: &str) -> RequestError {
     RequestError::Unavailable(format!("浏览器实时模式暂不支持{feature}。"))
 }
 
@@ -4617,11 +4617,11 @@ impl StreamsPort for LiveRemote {
     }
 
     fn probe_cdn(&self, _endpoint: &CdnEndpoint) -> Result<CdnMeasurement, RequestError> {
-        Err(unsupported("浏览器内 CDN 节点直连测速"))
+        Err(unsupported("CDN 节点直连测速"))
     }
 
     fn cdn_latency(&self, _endpoint: &CdnEndpoint) -> Result<Duration, RequestError> {
-        Err(unsupported("浏览器内 CDN 延迟探测"))
+        Err(unsupported("CDN 延迟探测"))
     }
 
     fn live_room(
@@ -5215,7 +5215,7 @@ impl Comments for LiveRemote {
         _bytes: &[u8],
         _account: &CommentAccount,
     ) -> Result<Picture, RequestError> {
-        Err(unsupported("浏览器端上传评论图片"))
+        Err(unsupported("上传评论图片"))
     }
 
     fn comment_action(
@@ -7669,7 +7669,7 @@ impl DynamicWrite for LiveRemote {
         _filename: &str,
         _bytes: &[u8],
     ) -> Result<Picture, RequestError> {
-        Err(unsupported("浏览器端上传动态图片"))
+        Err(unsupported("上传动态图片"))
     }
 
     fn dynamic_action(

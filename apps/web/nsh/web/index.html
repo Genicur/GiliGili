@@ -58,7 +58,6 @@
     const deviceKind = explicitDevice || persistedDevice || "auto";
     const theme = params.get("theme") || undefined;
     const mediaBaseUrl = params.get("mediaBaseUrl") || undefined;
-    const apiBaseUrl = params.get("apiBaseUrl") || undefined;
     const storageScope = params.get("scope") || undefined;
     const embedded = window.top !== window;
 
@@ -68,7 +67,6 @@
       deviceKind,
       theme,
       mediaBaseUrl,
-      apiBaseUrl,
       storageScope,
       embedded,
       history: false,
