@@ -1,6 +1,6 @@
 use std::{
     fs,
-    io::{self, Cursor, Read},
+    io::{self, Cursor, Read, Seek},
     path::{Path, PathBuf},
 };
 
@@ -73,21 +73,30 @@ fn matches_worker(path: &Path, expected: &str) -> io::Result<bool> {
     Ok(format!("{:x}", hash.finalize()) == expected)
 }
 
+pub struct Archive<'a> {
+    pub name: &'a str,
+    pub size: u64,
+    pub sha256: &'a str,
+}
+
 pub fn ensure(
     directory: &Path,
     pin: &str,
-    download: impl FnOnce(&str) -> Result<Box<dyn Read>, String>,
+    download: impl FnOnce(Archive<'_>, &mut fs::File) -> Result<(), String>,
 ) -> Result<PathBuf, String> {
     let mut parts = pin.split(':');
-    let (Some(package), Some(key), Some(digest), None) =
-        (parts.next(), parts.next(), parts.next(), parts.next())
+    let [Some(name), Some(key), Some(digest), Some(size), Some(sha256), None] =
+        std::array::from_fn(|_| parts.next())
     else {
         return Err("组件发布信息无效".into());
     };
-    if !package.ends_with(".ggf")
-        || !package.bytes().all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
-        || digest.len() != 64
-        || !digest.bytes().all(|b| b.is_ascii_hexdigit())
+    let size = size.parse::<u64>().map_err(|_| "组件发布信息无效")?;
+    if !name.ends_with(".ggf")
+        || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
+        || !(65..=PACKAGE_LIMIT).contains(&size)
+        || [digest, sha256]
+            .iter()
+            .any(|s| s.len() != 64 || !s.bytes().all(|b| b.is_ascii_hexdigit()))
     {
         return Err("组件发布信息无效".into());
     }
@@ -105,7 +114,12 @@ pub fn ensure(
     if matches_worker(&path, digest).unwrap_or(false) {
         return Ok(path);
     }
-    let bytes = read_signed(download(package)?, key, PACKAGE_LIMIT)?;
+    let bytes = {
+        let mut output = tempfile::tempfile_in(directory).map_err(|_| "无法创建组件下载文件")?;
+        download(Archive { name, size, sha256 }, &mut output)?;
+        output.rewind().map_err(|_| "无法读取组件下载文件")?;
+        read_signed(output, key, size)?
+    };
     let mut archive = ZipArchive::new(Cursor::new(bytes.as_slice())).map_err(|_| "组件格式无效")?;
     let mut file = tempfile::NamedTempFile::new_in(directory).map_err(|_| "无法创建临时组件")?;
     unpack(&mut archive, "worker", file.as_file_mut(), WORKER_LIMIT, true)
@@ -147,19 +161,32 @@ mod tests {
         zip.write_all(worker)?;
         let mut package = zip.finish()?.into_inner();
         package.extend_from_slice(key.sign(&package).as_ref());
-        let pin = format!("test.ggf:{}:{:x}", STANDARD.encode(key.public_key()), Sha256::digest(worker));
-        let install = |bytes: Vec<u8>| ensure(dir.path(), &pin, |_| Ok(Box::new(Cursor::new(bytes))));
-        let path = install(package.clone())?;
+        let pin = format!(
+            "test.ggf:{}:{:x}:{}:{:x}",
+            STANDARD.encode(key.public_key()),
+            Sha256::digest(worker),
+            package.len(),
+            Sha256::digest(&package)
+        );
+        let install = |pin: &str, bytes: &[u8]| {
+            ensure(dir.path(), pin, |archive, output| {
+                assert_eq!(archive.name, "test.ggf");
+                assert_eq!(archive.size, package.len() as u64);
+                assert_eq!(archive.sha256, format!("{:x}", Sha256::digest(&package)));
+                output.write_all(bytes).map_err(|e| e.to_string())
+            })
+        };
+        let path = install(&pin, &package)?;
         assert_eq!(fs::read(&path)?, worker);
-        assert_eq!(ensure(dir.path(), &pin, |_| Err("offline".into()))?, path);
-        let other = format!("test.ggf:{}:{:064}", STANDARD.encode(key.public_key()), 1);
-        assert!(ensure(dir.path(), &other, |_| Ok(Box::new(Cursor::new(package.clone())))).is_err());
+        assert_eq!(ensure(dir.path(), &pin, |_, _| Err("offline".into()))?, path);
+        let other = pin.replace(&format!("{:x}", Sha256::digest(worker)), &format!("{:064}", 1));
+        assert!(install(&other, &package).is_err());
         assert_eq!(fs::read(&path)?, worker);
         fs::write(&path, b"changed")?;
         let mut corrupt = package.clone();
         corrupt[0] ^= 1;
-        assert!(install(corrupt).is_err());
-        assert_eq!(fs::read(install(package)?)?, worker);
+        assert!(install(&pin, &corrupt).is_err());
+        assert_eq!(fs::read(install(&pin, &package)?)?, worker);
         Ok(())
     }
 }

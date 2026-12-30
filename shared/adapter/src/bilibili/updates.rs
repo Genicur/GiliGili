@@ -306,11 +306,18 @@ fn fetch_github_releases(
     Ok(releases)
 }
 
+fn component_url(tag: &str, name: &str) -> String {
+    format!("https://github.com/{REPOSITORY}/releases/download/{tag}/{name}")
+}
+
+pub fn component_package(tag: &str, name: &str, size: u64, sha256: &str) -> Result<Package, String> {
+    parse_package(tag, name, &component_url(tag, name), size, sha256)
+}
+
 impl Updates for Api {
     fn download_component(&self, tag: &str, name: &str) -> Result<Box<dyn Read>, String> {
         let requests = self.transport.update_requests()?;
-        let url = Url::parse(&format!("https://github.com/{REPOSITORY}/releases/download/{tag}/{name}"))
-            .map_err(|_| "组件下载地址无效。")?;
+        let url = Url::parse(&component_url(tag, name)).map_err(|_| "组件下载地址无效。")?;
         let response = Source::GitHub(url).request(&requests, None, Duration::from_secs(120))?;
         if response.status() != StatusCode::OK {
             return Err(HttpError::StatusCode(response.status().as_u16()).to_string());

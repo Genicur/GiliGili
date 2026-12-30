@@ -29,7 +29,7 @@ pub mod space;
 pub mod streams;
 pub mod subtitles;
 pub mod timeline;
-mod updates;
+pub(crate) mod updates;
 pub mod video;
 mod watch_sync;
 

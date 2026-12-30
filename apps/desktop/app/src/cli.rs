@@ -8,7 +8,7 @@ use std::io::IsTerminal;
 
 use app_core::{
     cli::{Environment, LaunchMode, LaunchTarget},
-    updates::Updates,
+    updates::{DownloadOutcome, Updates},
 };
 use giligili_cli::{Entry, Gui};
 
@@ -60,7 +60,13 @@ fn component(mode: LaunchMode, pin: Option<&str>) -> Result<Command, String> {
         network: app_core::NetworkPrefs,
     }
     let root = storage::component_dir()?.join(mode.as_str());
-    let path = desktop_components::ensure(&root, pin.ok_or("未配置组件")?, |asset| {
+    let path = desktop_components::ensure(&root, pin.ok_or("未配置组件")?, |asset, output| {
+        let package = adapter::component_package(
+            concat!("v", env!("CARGO_PKG_VERSION")),
+            asset.name,
+            asset.size,
+            asset.sha256,
+        )?;
         eprintln!("正在下载并验证{}组件…", mode.label());
         let settings = storage::settings::load::<Settings>().map_err(|_| "无法读取网络设置")?;
         let remote = adapter::connect(
@@ -69,7 +75,10 @@ fn component(mode: LaunchMode, pin: Option<&str>) -> Result<Command, String> {
             adapter::MediaBudget::Compact,
             env!("CARGO_PKG_VERSION"),
         );
-        remote.download_component(concat!("v", env!("CARGO_PKG_VERSION")), asset)
+        match remote.download_update(&package, output, &root, &|| false, &mut |_| {})? {
+            DownloadOutcome::Verified => Ok(()),
+            DownloadOutcome::Cancelled => Err("组件下载已取消".into()),
+        }
     })
     .map_err(|error| format!("无法准备{}组件：{error}。请重试或更新 GiliGili。", mode.label()))?;
     Ok(Command::new(path))

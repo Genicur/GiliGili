@@ -9,6 +9,7 @@ mod proxy;
 mod playback_relay;
 
 pub use playback_relay::playback_relay;
+pub use bilibili::updates::component_package;
 pub use app_core::{sized_cover_url, width_cover_url};
 
 use app_core::{NetworkPrefs, Remote, cache::ResponseCache};

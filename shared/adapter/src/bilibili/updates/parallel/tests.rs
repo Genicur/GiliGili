@@ -6,7 +6,7 @@ use std::{
 };
 
 use super::*;
-use super::super::{download_package, tests::with_staging};
+use super::super::{component_package, download_package, package_sources, tests::with_staging};
 
 fn download_source(
     package: &Package,
@@ -49,6 +49,49 @@ fn partial(data: &[u8], header: &str) -> Response {
         .body(bytes.to_vec())
         .unwrap()
         .into()
+}
+
+#[test]
+fn frontend_packages_recover_when_only_one_release_source_is_available() {
+    let (_, bytes) = fixture();
+    let digest = format!("{:x}", Sha256::digest(&bytes));
+    for (mode, use_r2) in [("tui", true), ("web", false)] {
+        let name = format!("giligili-macos-arm64-{mode}.ggf");
+        let package = component_package("v1.2.3", &name, bytes.len() as u64, &digest).unwrap();
+        let sources = package_sources(&package.url).unwrap();
+        assert!(sources.iter().any(|source| matches!(source, Source::Cloudflare(url)
+            if url.as_str() == format!("https://download.giligili.wenmou.top/releases/v1.2.3/{name}"))));
+        let root = tempfile::tempdir().unwrap();
+        let cache = Cache::open(root.path(), &package).unwrap();
+        let data = bytes.clone();
+        let (result, staged) = with_staging(|output| {
+            download_package(
+                &sources,
+                &package,
+                &cache,
+                output,
+                &|| false,
+                &mut |_| {},
+                move |source, range, _| {
+                    if matches!(
+                        (source, use_r2),
+                        (Source::Cloudflare(_), true) | (Source::GitHub(_), false)
+                    ) {
+                        Ok(partial(&data, range.unwrap()))
+                    } else {
+                        Ok(http::Response::builder().status(404).body("").unwrap().into())
+                    }
+                },
+            )
+        });
+        assert_eq!(result.unwrap(), DownloadOutcome::Verified);
+        assert_eq!(staged, bytes);
+        let preview = component_package("v1.2.3-preview.1", &name, bytes.len() as u64, &digest).unwrap();
+        assert!(matches!(
+            package_sources(&preview.url).unwrap().as_slice(),
+            [Source::GitHub(_)]
+        ));
+    }
 }
 
 #[test]
