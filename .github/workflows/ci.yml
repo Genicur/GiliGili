@@ -46,7 +46,7 @@ jobs:
       bench_linux: ${{ steps.select.outputs.bench_linux }}
       bench_macos: ${{ steps.select.outputs.bench_macos }}
       bench_windows: ${{ steps.select.outputs.bench_windows }}
-      macos_runner: ${{ inputs.runner == 'local' && steps.route.outputs.macos || 'macos-26' }}
+      macos_runner: ${{ steps.route.outputs.macos || 'macos-26' }}
       linux_runner: ${{ steps.route.outputs.linux || 'ubuntu-24.04' }}
       linux_test_runner: ${{ inputs.runner == 'local' && steps.route.outputs.linux || 'ubuntu-24.04' }}
     steps:
