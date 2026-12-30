@@ -131,14 +131,22 @@ if [[ -d "$TMP_BG/snippets" ]]; then
   cp -a "$TMP_BG/snippets" "$DIST_DIR/snippets"
 fi
 
+wasm_opt_supported() {
+  command -v wasm-opt >/dev/null 2>&1 || return 1
+  local ver
+  ver="$(wasm-opt --version 2>/dev/null | grep -oE '[0-9]+' | head -n 1 || true)"
+  [[ -n "$ver" && "$ver" -ge 120 ]]
+}
+
 BG_WASM="$TMP_BG/giligili-nsh_bg.wasm"
-if command -v wasm-opt >/dev/null 2>&1; then
+if wasm_opt_supported; then
   wasm-opt -Oz \
     --enable-reference-types \
     --enable-bulk-memory \
     --enable-nontrapping-float-to-int \
     --enable-sign-ext \
     --enable-mutable-globals \
+    --enable-multivalue \
     "$BG_WASM" \
     -o "$DIST_DIR/giligili-nsh.wasm"
 else
@@ -187,6 +195,27 @@ cp "$NSH_WEB_DIR/nsh.js" "$DIST_DIR/nsh.js"
 cp "$SCRIPT_DIR/web/giligili-nsh-host.js" "$DIST_DIR/giligili-nsh-host.js"
 cp "$SCRIPT_DIR/web/index.html" "$DIST_DIR/index.html"
 chmod 0644 "$DIST_DIR/giligili-nsh.wasm" "$DIST_DIR/nsh.js" "$DIST_DIR/nsh-bindgen.js" "$DIST_DIR/giligili-nsh-host.js" "$DIST_DIR/index.html"
+
+if command -v node >/dev/null 2>&1; then
+  node - "$DIST_DIR/giligili-nsh.wasm" <<'JS'
+const fs = require("fs");
+const mod = new WebAssembly.Module(fs.readFileSync(process.argv[2]));
+const stub = {};
+for (const imp of WebAssembly.Module.imports(mod)) {
+  stub[imp.module] = stub[imp.module] || {};
+  if (imp.kind === "function") stub[imp.module][imp.name] = () => {};
+  else if (imp.kind === "memory") stub[imp.module][imp.name] = new WebAssembly.Memory({ initial: 1 });
+  else if (imp.kind === "table") stub[imp.module][imp.name] = new WebAssembly.Table({ initial: 1, element: "anyfunc" });
+}
+const inst = new WebAssembly.Instance(mod, stub);
+const tbl = inst.exports.__wbindgen_externrefs;
+if (tbl) {
+  const off = tbl.grow(4);
+  tbl.set(off, undefined);
+  tbl.set(off + 1, { ok: true });
+}
+JS
+fi
 
 for file in giligili-nsh.wasm nsh.js nsh-bindgen.js giligili-nsh-host.js index.html; do
   raw_bytes="$(wc -c < "$DIST_DIR/$file" | tr -d ' ')"

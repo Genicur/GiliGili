@@ -99,8 +99,21 @@ wasm-bindgen \
 
 rm -f "$DIST_DIR/giligili-gpui.d.ts" "$DIST_DIR/giligili-gpui_bg.wasm.d.ts"
 
-if command -v wasm-opt >/dev/null 2>&1; then
-  wasm-opt -Oz --enable-bulk-memory --enable-nontrapping-float-to-int \
+wasm_opt_supported() {
+  command -v wasm-opt >/dev/null 2>&1 || return 1
+  local ver
+  ver="$(wasm-opt --version 2>/dev/null | grep -oE '[0-9]+' | head -n 1 || true)"
+  [[ -n "$ver" && "$ver" -ge 120 ]]
+}
+
+if wasm_opt_supported; then
+  wasm-opt -Oz \
+    --enable-reference-types \
+    --enable-bulk-memory \
+    --enable-nontrapping-float-to-int \
+    --enable-sign-ext \
+    --enable-mutable-globals \
+    --enable-multivalue \
     "$DIST_DIR/giligili-gpui_bg.wasm" \
     -o "$DIST_DIR/giligili-gpui_bg.wasm"
 else
@@ -151,6 +164,27 @@ fi
 
 cp "$SCRIPT_DIR/host/giligili-gpui-host.js" "$DIST_DIR/giligili-gpui-host.js"
 cp "$SCRIPT_DIR/host/index.html" "$DIST_DIR/index.html"
+
+if command -v node >/dev/null 2>&1; then
+  node - "$DIST_DIR/giligili-gpui_bg.wasm" <<'JS'
+const fs = require("fs");
+const mod = new WebAssembly.Module(fs.readFileSync(process.argv[2]));
+const stub = {};
+for (const imp of WebAssembly.Module.imports(mod)) {
+  stub[imp.module] = stub[imp.module] || {};
+  if (imp.kind === "function") stub[imp.module][imp.name] = () => {};
+  else if (imp.kind === "memory") stub[imp.module][imp.name] = new WebAssembly.Memory({ initial: 1 });
+  else if (imp.kind === "table") stub[imp.module][imp.name] = new WebAssembly.Table({ initial: 1, element: "anyfunc" });
+}
+const inst = new WebAssembly.Instance(mod, stub);
+const tbl = inst.exports.__wbindgen_externrefs;
+if (tbl) {
+  const off = tbl.grow(4);
+  tbl.set(off, undefined);
+  tbl.set(off + 1, { ok: true });
+}
+JS
+fi
 
 RAW_BYTES="$(wc -c < "$DIST_DIR/giligili-gpui_bg.wasm" | tr -d ' ')"
 GZIP_BYTES="$(gzip -c -9 "$DIST_DIR/giligili-gpui_bg.wasm" | wc -c | tr -d ' ')"
