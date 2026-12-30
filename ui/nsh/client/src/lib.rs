@@ -685,7 +685,11 @@ mod tests {
         assert_eq!(writes, 1);
         assert_eq!(
             updated.sidebars.navigation,
-            Some(SidebarWidths::RAIL_DEFAULT)
+            initial
+                .sidebars
+                .navigation
+                .is_none()
+                .then_some(SidebarWidths::RAIL_DEFAULT)
         );
         assert_eq!(updated.sidebars.detail, None);
         assert!(updated.playback_layouts.is_theater(PlaybackSurface::Video));

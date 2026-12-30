@@ -30,6 +30,8 @@ use serde_json::{Map, Value};
 
 const VERSION: u64 = 1;
 pub const MAX_RANK_PINS: usize = 7;
+pub const MINI_COLUMNS_MIN: u16 = 23;
+pub const MINI_COLUMNS_MAX: u16 = 96;
 pub const BUFFER_MIB: [u16; 6] = [8, 16, 32, 64, 96, 128];
 pub const BUFFER_SECONDS: [u16; 11] = [3, 5, 8, 10, 12, 16, 20, 30, 45, 60, 90];
 #[cfg(not(any(target_os = "ios", target_os = "tvos")))]
@@ -206,12 +208,16 @@ pub struct LayoutPrefs {
     pub theater_sidebar_open: bool,
     pub theater_sidebar_tab: PlayerSidebarTab,
     pub split_sidebar: SidebarMemory,
+    pub terminal_mini_columns: Option<u16>,
 }
 
 impl LayoutPrefs {
     pub fn normalize(&mut self) {
         self.sidebars.normalize();
         self.split_sidebar.normalize();
+        self.terminal_mini_columns = self
+            .terminal_mini_columns
+            .map(|columns| columns.clamp(MINI_COLUMNS_MIN, MINI_COLUMNS_MAX));
     }
 }
 
@@ -259,6 +265,8 @@ pub struct Preferences {
     pub theater_sidebar_open: bool,
     pub theater_sidebar_tab: PlayerSidebarTab,
     pub split_sidebar: SidebarMemory,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub terminal_mini_columns: Option<u16>,
     pub autoplay: bool,
     pub enter_fullscreen: bool,
     pub exit_fullscreen: bool,
@@ -331,12 +339,25 @@ impl Default for Preferences {
             visuals: Default::default(),
             card_density: CardDensity::default(),
             card_widths: CardWidths::default(),
-            sidebars: SidebarWidths::default(),
+            sidebars: SidebarWidths {
+                navigation: cfg!(feature = "terminal-defaults")
+                    .then_some(SidebarWidths::RAIL_DEFAULT),
+                ..SidebarWidths::default()
+            },
             grid_widths: GridWidths::default(),
-            playback_layouts: PlaybackLayouts::default(),
+            playback_layouts: if cfg!(feature = "terminal-defaults") {
+                PlaybackLayouts {
+                    video: PlaybackLayout::Theater,
+                    bangumi: PlaybackLayout::Theater,
+                    ..PlaybackLayouts::default()
+                }
+            } else {
+                PlaybackLayouts::default()
+            },
             theater_sidebar_open: false,
             theater_sidebar_tab: PlayerSidebarTab::default(),
             split_sidebar: SidebarMemory::default(),
+            terminal_mini_columns: None,
             autoplay: player.autoplay,
             enter_fullscreen: player.enter_fullscreen,
             exit_fullscreen: player.exit_fullscreen,
@@ -454,6 +475,7 @@ impl Preferences {
             theater_sidebar_open: self.theater_sidebar_open,
             theater_sidebar_tab: self.theater_sidebar_tab,
             split_sidebar: self.split_sidebar,
+            terminal_mini_columns: self.terminal_mini_columns,
         }
     }
 
@@ -465,6 +487,7 @@ impl Preferences {
         self.theater_sidebar_open = layout.theater_sidebar_open;
         self.theater_sidebar_tab = layout.theater_sidebar_tab;
         self.split_sidebar = layout.split_sidebar;
+        self.terminal_mini_columns = layout.terminal_mini_columns;
     }
 
     pub fn codecs(&self, supported: &[Codec]) -> Vec<Codec> {
@@ -575,8 +598,7 @@ impl Preferences {
         self.film_home
             .normalize(app_core::pgc_browse::BrowseKind::Film);
         self.comments.normalize();
-        self.sidebars.normalize();
-        self.split_sidebar.normalize();
+        self.apply_layout(self.layout());
         self.feed.filters.min_like_percent = self.feed.filters.min_like_percent.min(100);
         if let AudioQualityPreference::Fixed(code) = self.audio_quality
             && AudioQuality::from_code(code).is_none()
@@ -664,6 +686,11 @@ impl Preferences {
             theater_sidebar_open: field(&map, "theater_sidebar_open", default.theater_sidebar_open),
             theater_sidebar_tab: field(&map, "theater_sidebar_tab", default.theater_sidebar_tab),
             split_sidebar: field(&map, "split_sidebar", default.split_sidebar),
+            terminal_mini_columns: field(
+                &map,
+                "terminal_mini_columns",
+                default.terminal_mini_columns,
+            ),
             autoplay: field(&map, "autoplay", default.autoplay),
             enter_fullscreen: field(&map, "enter_fullscreen", default.enter_fullscreen),
             exit_fullscreen: field(&map, "exit_fullscreen", default.exit_fullscreen),
@@ -729,6 +756,9 @@ impl Preferences {
         else {
             return Err(file_error());
         };
+        if self.terminal_mini_columns.is_none() {
+            document.remove("terminal_mini_columns");
+        }
         document.extend(fields);
         document.insert("version".into(), Value::from(VERSION));
         Ok(Value::Object(document))
@@ -765,6 +795,47 @@ mod tests {
     use super::*;
     use app_core::streams::VideoQuality;
     use serde_json::json;
+
+    #[test]
+    fn navigation_width_defaults_only_apply_to_new_settings() -> Result<(), RequestError> {
+        let mut prefs = Preferences::decode(json!({}))?;
+        assert_eq!(
+            prefs.sidebars.navigation,
+            cfg!(feature = "terminal-defaults").then_some(SidebarWidths::RAIL_DEFAULT)
+        );
+        for width in [None, Some(SidebarWidths::RAIL_MAX)] {
+            prefs.sidebars.navigation = width;
+            let saved = Preferences::decode(prefs.encode(json!({}))?)?;
+            assert_eq!(saved.sidebars.navigation, width);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn playback_layout_defaults_only_apply_to_new_settings() -> Result<(), RequestError> {
+        let mut prefs = Preferences::decode(json!({}))?;
+        let terminal = cfg!(feature = "terminal-defaults");
+        assert_eq!(
+            prefs.playback_layouts.is_theater(PlaybackSurface::Video),
+            terminal
+        );
+        assert_eq!(
+            prefs.playback_layouts.is_theater(PlaybackSurface::Bangumi),
+            terminal
+        );
+        assert!(!prefs.playback_layouts.is_theater(PlaybackSurface::Live));
+        for theater in [false, true] {
+            prefs
+                .playback_layouts
+                .set_theater(PlaybackSurface::Video, theater);
+            let saved = Preferences::decode(prefs.encode(json!({}))?)?;
+            assert_eq!(
+                saved.playback_layouts.is_theater(PlaybackSurface::Video),
+                theater
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn phone_rank_pins_preserve_custom_order_and_an_empty_selection() -> Result<(), RequestError> {
@@ -1405,6 +1476,72 @@ mod tests {
     }
 
     #[test]
+    fn terminal_mini_columns_round_trip_clamp_and_reset() -> Result<(), RequestError> {
+        let mut prefs = Preferences::default();
+        let key = "terminal_mini_columns";
+        let mut document = prefs.encode(json!({"other": true}))?;
+        assert!(document.get(key).is_none());
+        assert_eq!(prefs.layout().terminal_mini_columns, None);
+        for (width, expected) in [
+            (0, MINI_COLUMNS_MIN),
+            (41, 41),
+            (u16::MAX, MINI_COLUMNS_MAX),
+        ] {
+            let mut layout = prefs.layout();
+            layout.terminal_mini_columns = Some(width);
+            prefs.apply_layout(layout);
+            assert_eq!(prefs.terminal_mini_columns, Some(expected));
+            document = prefs.encode(document)?;
+            assert_eq!(document[key], expected);
+            document[key] = json!(width);
+            prefs = Preferences::decode(document.clone())?;
+            assert_eq!(prefs.layout().terminal_mini_columns, Some(expected));
+        }
+        prefs.terminal_mini_columns = None;
+        let reset = prefs.encode(document)?;
+        assert!(reset.get(key).is_none());
+        assert_eq!(reset["other"], true);
+        let invalid = Preferences::decode(json!({"terminal_mini_columns": "wide"}))?;
+        assert_eq!(invalid.terminal_mini_columns, None);
+        Ok(())
+    }
+
+    #[test]
+    fn terminal_mini_columns_stay_on_the_device() -> Result<(), RequestError> {
+        let current = Preferences {
+            terminal_mini_columns: Some(48),
+            ..Preferences::default()
+        };
+        let exported = crate::backup::export(&current)?;
+        assert!(!exported.contains("terminal_mini_columns"));
+        let mut incoming: Value = serde_json::from_str(&exported).unwrap();
+        incoming["settings"]["terminal_mini_columns"] = json!(64);
+        let restored = crate::backup::restore(incoming.to_string().as_bytes(), &current)?;
+        assert_eq!(restored.terminal_mini_columns, Some(48));
+        assert_eq!(crate::backup::reset(&current).terminal_mini_columns, None);
+        Ok(())
+    }
+
+    #[test]
+    fn terminal_mini_columns_roll_back_on_failed_layout_write() {
+        let prefs = Preferences {
+            terminal_mini_columns: Some(35),
+            ..Preferences::default()
+        };
+        let state = std::sync::Mutex::new(prefs.clone());
+        let result = crate::apply_layout_patch(
+            &state,
+            |layout| layout.terminal_mini_columns = Some(100),
+            |next| {
+                assert_eq!(next.terminal_mini_columns, Some(MINI_COLUMNS_MAX));
+                Err(RequestError::Retryable("disk full".into()))
+            },
+        );
+        assert!(result.is_err());
+        assert_eq!(state.into_inner().unwrap(), prefs);
+    }
+
+    #[test]
     fn tablet_layout_state_round_trips_and_recovers_from_invalid_values() -> Result<(), RequestError>
     {
         use ui_model::split_sidebar::{SplitSidebar, Tab};
@@ -1449,7 +1586,10 @@ mod tests {
             }
         }))?;
         assert!(partial.muted);
-        assert_eq!(partial.playback_layouts, PlaybackLayouts::default());
+        assert_eq!(
+            partial.playback_layouts,
+            Preferences::default().playback_layouts
+        );
         assert!(!partial.theater_sidebar_open);
         assert_eq!(
             partial.split_sidebar.restore(&multi_tabs),

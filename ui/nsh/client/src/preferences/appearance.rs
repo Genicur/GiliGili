@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use ui_model::design::theme::wallpaper;
+use ui_model::design::theme::{Palette, wallpaper};
 
 mod assets;
 pub use assets::{Asset, EDGE, FONT_LIMIT, Import, Local, Picture, Slot};
@@ -22,6 +22,13 @@ pub struct Appearance {
 }
 
 impl Appearance {
+    pub fn palette(self, seed: Option<[u8; 3]>, dark: bool) -> Palette {
+        match seed {
+            Some(seed) => Palette::generated(seed, dark),
+            None => Palette::new(self.light, self.dark, self.accent, dark),
+        }
+    }
+
     pub fn active_seed(self, local: Local) -> Option<[u8; 3]> {
         match self.source {
             Source::Preset => None,

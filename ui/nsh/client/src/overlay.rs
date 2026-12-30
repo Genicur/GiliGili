@@ -15,7 +15,7 @@ use app_core::{
     danmaku::{Advanced, Coordinate, Danmaku, Mode, Segment, Trajectory, UserHash},
     links::Bvid,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     captions::{Captions, Subtitle},
@@ -41,7 +41,7 @@ struct Chunk {
     range: Range<usize>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum TrajectoryPayload {
     Line {
@@ -67,7 +67,7 @@ pub enum TrajectoryPayload {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AdvancedPayload {
     pub duration_ms: u64,
@@ -281,7 +281,7 @@ pub fn live_frame(
     Ok(json)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Style {
     pub scale: u16,
@@ -297,6 +297,18 @@ pub struct Style {
 }
 
 impl Style {
+    pub fn viewport(self, width: f64, height: f64, step: f64) -> danmaku_core::motion::Viewport {
+        danmaku_core::motion::Viewport {
+            width,
+            height,
+            step,
+            scroll_ms: f64::from(self.scroll_ms),
+            fixed_ms: f64::from(self.fixed_ms),
+            fixed_speed: self.fixed_speed,
+            massive: self.massive,
+        }
+    }
+
     pub fn new(settings: &Comments, fullscreen: bool) -> Self {
         let p = settings.prefs();
         Self {

@@ -7,7 +7,7 @@ use std::{collections::HashSet, num::NonZeroU32, sync::Arc, time::Duration};
 
 use app_core::{
     Application, Episode, RequestError,
-    links::Bvid,
+    links::{Bvid, VideoId, VideoLink},
     list::{Continuation, ListAction, PlaylistStart},
     offline::{Key, Kind, State},
 };
@@ -20,6 +20,10 @@ use crate::{
 };
 
 pub const LIMIT: usize = 512;
+
+const FULL: &str = "播放列表已满，无法继续添加";
+const DUPLICATE: &str = "此视频已在播放列表中";
+const UNAVAILABLE: &str = "此视频无法加入当前播放列表";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Start {
@@ -36,6 +40,16 @@ pub struct Entries {
     items: Vec<Episode>,
     anchor: Option<usize>,
     pub truncated: bool,
+}
+
+fn episode(card: &Card, link: &VideoLink) -> Episode {
+    Episode {
+        link: link.clone(),
+        cid: None,
+        title: card.display_title().into_owned(),
+        duration: card.duration,
+        cover: card.cover.clone(),
+    }
 }
 
 impl Entries {
@@ -62,13 +76,7 @@ impl Entries {
             if selected == Some(index) {
                 anchor = Some(items.len());
             }
-            items.push(Episode {
-                link: link.clone(),
-                cid: None,
-                title: card.display_title().into_owned(),
-                duration: card.duration,
-                cover: card.cover.clone(),
-            });
+            items.push(episode(card, link));
         }
         Self {
             items,
@@ -306,6 +314,113 @@ pub struct Queue {
 }
 
 impl Queue {
+    pub fn enqueue_related(
+        queue: &mut Option<Self>,
+        detail: &Detail,
+        part: NonZeroU32,
+        order: Order,
+        card: &Card,
+    ) -> Result<(), &'static str> {
+        if !detail.is_upload() || detail.video.interactive {
+            return Err(UNAVAILABLE);
+        }
+        let Target::Online(link) = &card.target else {
+            return Err(UNAVAILABLE);
+        };
+        let id = link.id.bvid().ok_or(UNAVAILABLE)?;
+        if *id == detail.video.bvid {
+            return Err(DUPLICATE);
+        }
+        let mut item = episode(card, link);
+        item.link.start = None;
+        if let Some(current) = queue {
+            let Clip::Online(entry) = current.list.current() else {
+                return Err(UNAVAILABLE);
+            };
+            if entry.link.id.bvid().as_deref() != Some(&detail.video.bvid) {
+                return Err(UNAVAILABLE);
+            }
+            return current.append_related(item);
+        }
+        let mut current = Self::from_upload(detail, part, order)?;
+        current.append_related(item)?;
+        *queue = Some(current);
+        Ok(())
+    }
+
+    fn from_upload(detail: &Detail, part: NonZeroU32, order: Order) -> Result<Self, &'static str> {
+        let video = &detail.video;
+        let (items, anchor) = if video.parts.len() == 1
+            && let Some(collection) = &video.collection
+            && let Some(index) = detail.collection_index(part)
+        {
+            if collection.episodes.len() >= LIMIT {
+                return Err(FULL);
+            }
+            (collection.episodes.clone(), index)
+        } else {
+            if video.parts.len() >= LIMIT {
+                return Err(FULL);
+            }
+            let index = video
+                .parts
+                .iter()
+                .position(|p| p.number == part)
+                .ok_or(UNAVAILABLE)?;
+            let items = video
+                .parts
+                .iter()
+                .map(|p| Episode {
+                    link: video.share_link(Some(p.number), None),
+                    cid: Some(p.cid),
+                    title: if video.parts.len() == 1 {
+                        video.title.clone()
+                    } else if p.title.is_empty() {
+                        format!("第 {} 部分", p.number)
+                    } else {
+                        p.title.clone()
+                    },
+                    duration: p.duration,
+                    cover: if video.parts.len() == 1 {
+                        video.cover.clone()
+                    } else {
+                        None
+                    },
+                })
+                .collect();
+            (items, index)
+        };
+        let mut queue = Entries {
+            items,
+            anchor: Some(anchor),
+            truncated: false,
+        }
+        .selected(Origin::Explicit)
+        .ok_or(UNAVAILABLE)?;
+        queue.set_order(order);
+        Ok(queue)
+    }
+
+    fn append_related(&mut self, episode: Episode) -> Result<(), &'static str> {
+        let id = episode.link.id.bvid().ok_or(UNAVAILABLE)?;
+        if self.list.entries().iter().any(
+            |item| matches!(item, Clip::Online(ep) if ep.link.id.bvid().as_deref() == Some(id.as_ref())),
+        ) {
+            return Err(DUPLICATE);
+        }
+        if self.list.entries().len() >= LIMIT {
+            return Err(FULL);
+        }
+        self.list.append(Clip::Online(episode));
+        if self.list.order() == Order::Reverse {
+            self.following = self.following.map(|index| index + 1);
+        }
+        if matches!(self.origin, Origin::Feed) {
+            self.origin = Origin::Explicit;
+        }
+        Ok(())
+    }
+
     /// Starting from a collection is an explicit new queue. The original
     /// detail and any prior queue remain in the navigation history.
     pub fn open_collection(
@@ -431,7 +546,10 @@ impl Queue {
         let before = self.list.entries().len();
         let key = |episode: &Episode| {
             (
-                episode.link.id.clone(),
+                episode.link.id.bvid().map_or_else(
+                    || episode.link.id.clone(),
+                    |id| VideoId::Bv(id.into_owned()),
+                ),
                 episode.link.part.unwrap_or(NonZeroU32::MIN),
             )
         };
@@ -606,7 +724,6 @@ impl Trail {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use app_core::links::{VideoId, VideoLink};
     use std::num::{NonZeroU32, NonZeroU64};
     use std::time::Duration;
 
@@ -729,6 +846,151 @@ mod tests {
         let mut queue = batch.start(Order::Forward, true).unwrap();
         assert_eq!(queue.list().current().title(), "part 999");
         assert!(matches!(queue.change(Move::Next),Some(Target::Offline(k)) if k == rows[999].key));
+    }
+
+    fn queued(n: u64) -> Episode {
+        Entries::capture([video(n)].iter(), None)
+            .items
+            .pop()
+            .unwrap()
+    }
+
+    #[test]
+    fn related_append_preserves_playing_item_order_and_shuffle_history() {
+        let cards = [video(1), video(2), video(3)];
+        for order in [Order::Forward, Order::Reverse, Order::Shuffle] {
+            let mut queue = Entries::capture(cards.iter(), Some(1)).feed().unwrap();
+            queue.set_order(order);
+            let target = queue.target();
+            let next = queue
+                .list
+                .next_index()
+                .map(|i| queue.list.entries()[i].title().to_owned());
+            queue.append_related(queued(4)).unwrap();
+            assert_eq!(queue.target(), target);
+            assert_eq!(queue.list.order(), order);
+            assert!(queue.advance_by_default());
+            queue.change(Move::Next).unwrap();
+            assert_eq!(queue.list.current().title(), next.unwrap());
+            queue.change(Move::Previous).unwrap();
+            assert_eq!(queue.list.current().title(), "2");
+            while queue.change(Move::Next).is_some() {}
+            assert_eq!(queue.list.current().title(), "4");
+        }
+    }
+
+    #[test]
+    fn related_append_keeps_review_position_and_resume_in_reverse_order() {
+        let target = Continuation::Resume {
+            index: 1,
+            part: NonZeroU32::new(2),
+            position: Duration::from_secs(42),
+        };
+        let mut queue = Queue::continuing(vec![queued(1), queued(2)], target).unwrap();
+        let current = queue.target();
+        queue.set_order(Order::Reverse);
+        queue.append_related(queued(3)).unwrap();
+        assert_eq!(queue.target(), current);
+        queue.change(Move::Next).unwrap();
+        assert_eq!(queue.list.current().title(), "1");
+        assert!(queue.reviewing());
+    }
+
+    #[test]
+    fn related_append_deduplicates_av_and_bv_but_keeps_page_cursor() {
+        let cursor: library::Cursor = serde_json::from_value(serde_json::json!({
+            "account": 1, "query": library::Query::default(),
+            "position": {"List": {"Page": 2}}, "pages": 1
+        }))
+        .unwrap();
+        let mut queue = Entries::capture([video(1)].iter(), Some(0))
+            .collection(Some(cursor))
+            .unwrap();
+        let cursor = queue.next_page().unwrap();
+        let mut item = queued(2);
+        item.link.id = VideoId::Bv(item.link.id.bvid().unwrap().into_owned());
+        queue.append_related(item).unwrap();
+        assert_eq!(queue.append_related(queued(2)), Err(DUPLICATE));
+        assert!(Arc::ptr_eq(&cursor, &queue.next_page().unwrap()));
+        let page = library::Page {
+            resources: Default::default(),
+            watch_later_aids: Default::default(),
+            follows: Default::default(),
+            follow_total: None,
+            account: NonZeroU64::MIN,
+            items: vec![video(2), video(3)],
+            next: None,
+            stale: false,
+        };
+        assert!(queue.append_page(&cursor, page));
+        assert!(queue.next_page().is_none());
+        assert_eq!(queue.list.entries().len(), 3);
+        assert_eq!(queue.list.current().title(), "1");
+        queue.change(Move::Next).unwrap();
+        assert_eq!(queue.list.current().title(), "2");
+        queue.change(Move::Next).unwrap();
+        assert_eq!(queue.list.current().title(), "3");
+    }
+
+    #[test]
+    fn related_append_refuses_overflow_without_changing_a_feed() {
+        let cards = (1..=LIMIT as u64).map(video).collect::<Vec<_>>();
+        let mut queue = Entries::capture(cards.iter(), Some(1)).feed().unwrap();
+        assert_eq!(queue.append_related(queued(999)), Err(FULL));
+        assert_eq!(queue.list.entries().len(), LIMIT);
+        assert_eq!(queue.target(), cards[1].target);
+        assert!(!queue.advance_by_default());
+    }
+
+    #[cfg(feature = "test-fixtures")]
+    #[test]
+    fn related_creates_a_queue_anchored_at_current_collection_or_part() {
+        let one = NonZeroU32::MIN;
+        let two = NonZeroU32::new(2).unwrap();
+        let mut video_detail = app_core::download::Episode {
+            bvid: Bvid::from_aid(NonZeroU64::MIN).unwrap(),
+            aid: Some(NonZeroU64::MIN),
+            cid: NonZeroU64::MIN,
+            part: one,
+            episode_id: None,
+            video_title: "Video".into(),
+            title: "First".into(),
+            cover: None,
+            duration_ms: 120000,
+            group: None,
+        }
+        .local_detail();
+        video_detail.collection = Some(app_core::Collection {
+            id: None,
+            owner: None,
+            title: String::new(),
+            episodes: vec![queued(2), queued(1), queued(3)],
+        });
+        let mut detail = Detail::upload_fixture(video_detail);
+        let mut queue = None;
+        assert_eq!(
+            Queue::enqueue_related(&mut queue, &detail, one, Order::Reverse, &video(3)),
+            Err(DUPLICATE)
+        );
+        assert!(queue.is_none());
+        Queue::enqueue_related(&mut queue, &detail, one, Order::Reverse, &video(4)).unwrap();
+        let mut collection = queue.take().unwrap();
+        assert_eq!(collection.list.current().title(), "1");
+        assert_eq!(collection.list.order(), Order::Reverse);
+        collection.change(Move::Next).unwrap();
+        assert_eq!(collection.list.current().title(), "2");
+        detail.video.parts.push(app_core::VideoPart {
+            number: two,
+            cid: NonZeroU64::new(7).unwrap(),
+            title: "Second".into(),
+            duration: None,
+        });
+        Queue::enqueue_related(&mut queue, &detail, two, Order::Forward, &video(4)).unwrap();
+        Queue::enqueue_related(&mut queue, &detail, two, Order::Reverse, &video(5)).unwrap();
+        let parts = queue.unwrap();
+        assert_eq!(parts.list.order(), Order::Forward);
+        assert_eq!(parts.list.current().title(), "Second");
+        assert_eq!(parts.list.entries().len(), 4);
     }
 
     #[test]

@@ -9,6 +9,7 @@ publish.workspace = true
 workspace = true
 
 [features]
+terminal-defaults = ["nsh-client/terminal-defaults"]
 test-fixtures = ["nsh-client/test-fixtures", "storage/test-roots", "adapter/memory-soak"]
 
 [dependencies]

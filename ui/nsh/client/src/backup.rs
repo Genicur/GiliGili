@@ -69,7 +69,12 @@ struct Document {
 }
 
 fn invalid() -> RequestError {
-    RequestError::Unavailable("请选择兼容的 GiliGili 移动端设置备份。".into())
+    let message = if cfg!(feature = "terminal-defaults") {
+        "请选择终端版或移动端设置备份"
+    } else {
+        "请选择兼容的 GiliGili 移动端设置备份。"
+    };
+    RequestError::Unavailable(message.into())
 }
 
 fn object(settings: &Preferences) -> Result<Map<String, Value>, RequestError> {
