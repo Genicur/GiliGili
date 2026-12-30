@@ -7,7 +7,7 @@ use std::{
 
 use app_core::{
     RequestError,
-    accounts::{Account, Buvid, Session},
+    accounts::{Account, Buvid, Session, account_cookie},
     comments::Emote,
     dynamics::{FeedPage, Source as DynamicSource},
     favorites::{FavoritePage, FavoriteResource, ResourceId, ResourceKind},
@@ -21,10 +21,11 @@ use app_core::{
     messages::{
         AssistantCursor, AssistantPage, ChatSettings, Conversation, ConversationId, EmoteSource,
         History as ChatHistory, HistoryCursor, Inbox, InboxCursor, InboxEntry, InboxMenu,
-        LikeCursor, LikePage, Message, MessageBody, MessageKeywords, MessagePreference,
-        MessagesSession, NoticeActor, NoticeCursor, NoticeKind, NoticePage, NoticeSubject,
-        Notification, Outgoing as OutgoingMessage, ReadReceipt, ReportReason as MessageReportReason,
-        SessionGroup, SystemNoticeSegment, UnreadCounts,
+        InboxPosition, LikeCursor, LikePage, Message, MessageAction, MessageBody, MessageKeywords,
+        MessagePreference, MessageTarget, MessagesSession, NoticeActor, NoticeCursor, NoticeKind,
+        NoticePage, NoticeSubject, Notification, Outgoing as OutgoingMessage, ReadReceipt,
+        ReportReason as MessageReportReason, ServiceNotice, SessionGroup, SystemNoticeSegment,
+        UnreadCounts,
     },
     space::{
         SpaceSession, UserLevel,
@@ -50,7 +51,7 @@ use http::HeaderValue;
 use serde_json::{Value, json};
 
 use crate::live::{
-    call_bili_json_opts, parse_duration_text, parse_dynamic_feed_items, parse_u64_field,
+    call_bili_json_opts, parse_duration_text, parse_dynamic_feed_for_source, parse_u64_field,
     proxy_image_url, strip_html_tags,
 };
 
@@ -113,7 +114,7 @@ pub(crate) struct LiveSpaceSession {
 
 impl LiveSpaceSession {
     fn cookie(&self) -> Option<HeaderValue> {
-        self.session.as_ref().map(|s| s.cookie_header(self.buvid.as_ref()))
+        account_cookie(self.session.as_ref(), self.buvid.as_ref())
     }
 
     fn space_referer(uid: NonZeroU64) -> String {
@@ -214,10 +215,10 @@ impl SpaceSession for LiveSpaceSession {
         _owner: NonZeroU64,
         target: NonZeroU64,
     ) -> Result<Relationship, RequestError> {
-        let cookie = self.cookie();
-        if cookie.is_none() {
+        if self.session.is_none() {
             return Ok(Relationship::default());
         }
+        let cookie = self.cookie();
         let path = format!("/x/relation?fid={target}");
         let (data, _) = call_bili_json_opts(
             &self.api_base,
@@ -238,10 +239,10 @@ impl SpaceSession for LiveSpaceSession {
         _owner: NonZeroU64,
         targets: &[NonZeroU64],
     ) -> Result<BTreeSet<NonZeroU64>, RequestError> {
-        let cookie = self.cookie();
-        if cookie.is_none() || targets.is_empty() {
+        if self.session.is_none() || targets.is_empty() {
             return Ok(BTreeSet::new());
         }
+        let cookie = self.cookie();
         let mut out = BTreeSet::new();
         for chunk in targets.chunks(20) {
             let fids = chunk
@@ -394,10 +395,10 @@ impl SpaceSession for LiveSpaceSession {
     }
 
     fn follow_groups(&self, _owner: NonZeroU64) -> Result<Vec<FollowGroup>, RequestError> {
-        let cookie = self.cookie();
-        if cookie.is_none() {
+        if self.session.is_none() {
             return Ok(Vec::new());
         }
+        let cookie = self.cookie();
         let (data, _) = call_bili_json_opts(
             &self.api_base,
             "api",
@@ -566,7 +567,7 @@ impl SpaceSession for LiveSpaceSession {
         keyword: &str,
         page: u64,
         offset: Option<&str>,
-        _filter: DynamicSource,
+        filter: DynamicSource,
     ) -> Result<FeedPage, RequestError> {
         let cookie = self.cookie();
         let referer = format!("https://space.bilibili.com/{uid}/dynamic");
@@ -578,10 +579,13 @@ impl SpaceSession for LiveSpaceSession {
                 page.max(1)
             )
         } else {
-            let mut p = format!("/x/polymer/web-dynamic/v1/feed/space?host_mid={uid}");
+            let mut p = format!(
+                "/x/polymer/web-dynamic/v1/feed/space?host_mid={uid}&timezone_offset=-480&features=itemOpusStyle,listOnlyfans,opusBigCover,onlyfansVote,decorationCard,onlyfansAssetsV2,forwardListHidden,ugcDelete,onlyfansQaCard,commentsNewVersion,avatarAutoTheme,sunflowerStyle,cardsEnhance,eva3CardOpus,eva3CardVideo,eva3CardComment,eva3CardVote,eva3CardUser"
+            );
             if let Some(off) = offset.filter(|s| !s.is_empty()) {
+                let encoded: String = url::form_urlencoded::byte_serialize(off.as_bytes()).collect();
                 p.push_str("&offset=");
-                p.push_str(off);
+                p.push_str(&encoded);
             }
             p
         };
@@ -596,7 +600,7 @@ impl SpaceSession for LiveSpaceSession {
             false,
             Some(&referer),
         )?;
-        Ok(parse_dynamic_feed_items(&self.media_base, &data))
+        Ok(parse_dynamic_feed_for_source(&self.media_base, &data, offset, filter))
     }
 
     fn content(
@@ -1492,49 +1496,10 @@ impl MessagesSession for LiveMessagesSession {
                             .get("sender_uid")
                             .and_then(parse_u64_field)
                             .and_then(NonZeroU64::new);
-                        let msg_type = m.get("msg_type").and_then(Value::as_u64).unwrap_or(1);
+                        let msg_type = m.get("msg_type").and_then(Value::as_i64).unwrap_or(1) as i32;
+                        let msg_status = m.get("msg_status").and_then(Value::as_i64).unwrap_or(0) as i32;
                         let raw_content = m.get("content").and_then(Value::as_str).unwrap_or("");
-                        let parsed = serde_json::from_str::<Value>(raw_content).ok();
-                        let body = match msg_type {
-                            1 => MessageBody::Text(
-                                parsed
-                                    .as_ref()
-                                    .and_then(|v| v.get("content"))
-                                    .and_then(Value::as_str)
-                                    .unwrap_or(raw_content)
-                                    .to_owned(),
-                            ),
-                            2 => {
-                                let url = parsed
-                                    .as_ref()
-                                    .and_then(|v| v.get("url"))
-                                    .and_then(Value::as_str)
-                                    .and_then(|u| proxy_image_url(&self.media_base, u))
-                                    .unwrap_or_default();
-                                let width = parsed
-                                    .as_ref()
-                                    .and_then(|v| v.get("width"))
-                                    .and_then(Value::as_u64)
-                                    .and_then(|n| u32::try_from(n).ok())
-                                    .unwrap_or(320);
-                                let height = parsed
-                                    .as_ref()
-                                    .and_then(|v| v.get("height"))
-                                    .and_then(Value::as_u64)
-                                    .and_then(|n| u32::try_from(n).ok())
-                                    .unwrap_or(240);
-                                MessageBody::Image { url, width, height }
-                            }
-                            5 => MessageBody::Recalled,
-                            _ => MessageBody::Text(
-                                parsed
-                                    .as_ref()
-                                    .and_then(|v| v.get("title").or_else(|| v.get("content")))
-                                    .and_then(Value::as_str)
-                                    .unwrap_or("[暂不支持的消息类型]")
-                                    .to_owned(),
-                            ),
-                        };
+                        let body = parse_web_message_body(&self.media_base, msg_type, msg_status, raw_content);
                         Message {
                             sender,
                             timestamp: m.get("timestamp").and_then(Value::as_u64).unwrap_or(0),
@@ -1762,7 +1727,7 @@ impl MessagesSession for LiveMessagesSession {
                                                 .and_then(|a| proxy_image_url(&self.media_base, a)),
                                         })
                                         .collect()
-                                } else if let Some(u) = row.get("user") {
+                                } else if let Some(u) = row.get("user").filter(|v| v.is_object()) {
                                     vec![NoticeActor {
                                         name: u
                                             .get("nickname")
@@ -1915,12 +1880,25 @@ impl MessagesSession for LiveMessagesSession {
         Err(browser_unsupported("删除消息屏蔽词"))
     }
 
-    fn inbox(&self, group: SessionGroup, _cursor: Option<&InboxCursor>) -> Result<Inbox, RequestError> {
+    fn inbox(&self, group: SessionGroup, cursor: Option<&InboxCursor>) -> Result<Inbox, RequestError> {
         let cookie = self.cookie();
-        let path = format!(
-            "/session_svr/v1/session_svr/get_sessions?session_type={}&group_fold=1&unfollow_fold=0&sort_rule=2&size=20",
-            group.0
+        let end_ts = match cursor.map(|c| &c.position) {
+            Some(InboxPosition::Web(ts)) => Some(*ts),
+            _ => None,
+        };
+        let session_type = match group {
+            SessionGroup::MAIN => 1,
+            SessionGroup::UNFOLLOWED | SessionGroup::STRANGER => 2,
+            SessionGroup::GROUP => 3,
+            SessionGroup::DUSTBIN => 5,
+            other => other.0,
+        };
+        let mut path = format!(
+            "/session_svr/v1/session_svr/get_sessions?build=0&mobi_app=web&session_type={session_type}&group_fold=1&unfollow_fold=0&sort_rule=2&size=20"
         );
+        if let Some(end) = end_ts {
+            path.push_str(&format!("&end_ts={end}"));
+        }
         let (data, _) = call_bili_json_opts(
             &self.api_base,
             "vc",
@@ -1928,76 +1906,68 @@ impl MessagesSession for LiveMessagesSession {
             &path,
             Some(&cookie),
             None,
-            false,
+            true,
             false,
             Some("https://message.bilibili.com/"),
         )?;
-        let entries: Vec<InboxEntry> = data
+        let raw_sessions = data
             .get("session_list")
             .and_then(Value::as_array)
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|s| {
-                        let talker = s
-                            .get("talker_id")
-                            .and_then(parse_u64_field)
-                            .and_then(NonZeroU64::new)?;
-                        let session_type = s.get("session_type").and_then(Value::as_u64).unwrap_or(1);
-                        let id = if session_type == 2 {
-                            ConversationId::Group(talker)
-                        } else {
-                            ConversationId::Direct(talker)
-                        };
-                        let name = s
-                            .get("account_info")
-                            .and_then(|a| a.get("name"))
-                            .and_then(Value::as_str)
-                            .map(str::to_owned)
-                            .unwrap_or_else(|| format!("UID {talker}"));
-                        let avatar = s
-                            .get("account_info")
-                            .and_then(|a| a.get("pic_url"))
-                            .and_then(Value::as_str)
-                            .and_then(|u| proxy_image_url(&self.media_base, u));
-                        let preview = s
-                            .get("last_msg")
-                            .and_then(|m| m.get("content"))
-                            .and_then(Value::as_str)
-                            .and_then(|raw| {
-                                serde_json::from_str::<Value>(raw)
-                                    .ok()
-                                    .and_then(|v| {
-                                        v.get("content")
-                                            .or_else(|| v.get("title"))
-                                            .and_then(Value::as_str)
-                                            .map(str::to_owned)
-                                    })
-                                    .or_else(|| Some(raw.to_owned()))
-                            })
-                            .unwrap_or_default();
-                        Some(InboxEntry::Conversation(Conversation {
-                            id,
-                            name,
-                            avatar,
-                            preview,
-                            unread: s.get("unread_count").and_then(Value::as_u64).unwrap_or(0),
-                            pinned: s.get("top_ts").and_then(Value::as_u64).unwrap_or(0) > 0,
-                            muted: s.get("is_dnd").and_then(Value::as_u64) == Some(1),
-                            timestamp: s
-                                .get("session_ts")
-                                .and_then(Value::as_u64)
-                                .map(|us| us / 1_000_000)
-                                .unwrap_or(0),
-                        }))
-                    })
-                    .collect()
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+
+        let missing_uids: Vec<String> = raw_sessions
+            .iter()
+            .filter(|s| s.get("session_type").and_then(Value::as_u64).unwrap_or(1) == 1)
+            .filter(|s| {
+                let info = s.get("account_info").filter(|v| v.is_object());
+                let has_name = info
+                    .and_then(|a| a.get("name"))
+                    .and_then(Value::as_str)
+                    .is_some_and(|n| !n.trim().is_empty());
+                let has_avatar = info
+                    .and_then(|a| a.get("pic_url").or_else(|| a.get("face")))
+                    .and_then(Value::as_str)
+                    .is_some_and(|u| !u.trim().is_empty());
+                !(has_name && has_avatar)
             })
-            .unwrap_or_default();
-        Ok(Inbox {
-            entries,
-            next: None,
-            menu: InboxMenu::default(),
-        })
+            .filter_map(|s| s.get("talker_id").and_then(parse_u64_field))
+            .filter(|&uid| uid > 0)
+            .map(|uid| uid.to_string())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+
+        let user_cards = if missing_uids.is_empty() {
+            Value::Null
+        } else {
+            let cards_path = format!(
+                "/x/polymer/pc-electron/v1/user/cards?build=0&mobi_app=web&uids={}",
+                missing_uids.join(",")
+            );
+            call_bili_json_opts(
+                &self.api_base,
+                "api",
+                "GET",
+                &cards_path,
+                Some(&cookie),
+                None,
+                false,
+                false,
+                Some("https://message.bilibili.com/"),
+            )
+            .map(|(cards, _)| cards)
+            .unwrap_or(Value::Null)
+        };
+
+        Ok(parse_web_inbox_page(
+            &self.media_base,
+            group,
+            self.owner(),
+            end_ts,
+            &data,
+            &user_cards,
+        ))
     }
 
     fn mark_read(&self, _id: ConversationId) -> Result<(), RequestError> {
@@ -2029,6 +1999,326 @@ impl MessagesSession for LiveMessagesSession {
     }
 }
 
+fn msg_value_text(value: &Value, keys: &[&str]) -> Option<String> {
+    keys.iter()
+        .filter_map(|k| value.get(*k).and_then(Value::as_str))
+        .map(str::trim)
+        .find(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+fn parse_web_message_body(media_base: &str, msg_type: i32, msg_status: i32, raw: &str) -> MessageBody {
+    if msg_status == 1 || matches!(msg_type, 5 | 8) {
+        return MessageBody::Recalled;
+    }
+    let Ok(content) = serde_json::from_str::<Value>(raw) else {
+        let trimmed = raw.trim();
+        return if trimmed.is_empty() {
+            MessageBody::Unsupported
+        } else {
+            MessageBody::Text(trimmed.to_owned())
+        };
+    };
+    match msg_type {
+        1 | 15 => msg_value_text(&content, &["content"])
+            .map(MessageBody::Text)
+            .unwrap_or(MessageBody::Unsupported),
+        2 | 6 => {
+            let url = ["url", "gif_url", "webp_url", "icon_url", "image"]
+                .iter()
+                .filter_map(|k| content.get(*k).and_then(Value::as_str))
+                .find_map(|u| proxy_image_url(media_base, u));
+            match url {
+                Some(url) => MessageBody::Image {
+                    url,
+                    width: content
+                        .get("width")
+                        .and_then(parse_u64_field)
+                        .and_then(|n| u32::try_from(n).ok())
+                        .unwrap_or(0),
+                    height: content
+                        .get("height")
+                        .and_then(parse_u64_field)
+                        .and_then(|n| u32::try_from(n).ok())
+                        .unwrap_or(0),
+                },
+                None => MessageBody::Unsupported,
+            }
+        }
+        10 => {
+            let title = msg_value_text(&content, &["title"]).unwrap_or_default();
+            let text = msg_value_text(&content, &["text", "content"]).unwrap_or_default();
+            let details: Vec<(String, String)> = content
+                .get("modules")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|item| {
+                    let t = msg_value_text(item, &["title"]).unwrap_or_default();
+                    let d = msg_value_text(item, &["detail"]).unwrap_or_default();
+                    (!t.is_empty() || !d.is_empty()).then_some((t, d))
+                })
+                .collect();
+            let mut actions = Vec::new();
+            let mut unavailable = false;
+            for suffix in ["", "_2", "_3"] {
+                let config = &content[format!("jump_uri{suffix}_config")];
+                let mut links = [
+                    &config["web_uri"],
+                    &config["all_uri"],
+                    &content[format!("jump_uri{suffix}")],
+                ]
+                .into_iter()
+                .filter_map(Value::as_str)
+                .filter(|u| !u.trim().is_empty())
+                .peekable();
+                if links.peek().is_none() {
+                    unavailable |=
+                        msg_value_text(config, &["android_uri", "iphone_uri", "ipad_uri"]).is_some();
+                    continue;
+                }
+                let Some(target) = links.find_map(MessageTarget::parse) else {
+                    unavailable = true;
+                    continue;
+                };
+                let label = msg_value_text(config, &["text"])
+                    .or_else(|| msg_value_text(&content, &[&format!("jump_text{suffix}")]))
+                    .unwrap_or_else(|| String::from("查看详情"));
+                actions.push(MessageAction { label, target });
+            }
+            if title.is_empty() && text.is_empty() && details.is_empty() && actions.is_empty() {
+                MessageBody::Unsupported
+            } else {
+                MessageBody::Service(ServiceNotice {
+                    title,
+                    text,
+                    details,
+                    actions,
+                    unavailable,
+                })
+            }
+        }
+        4 | 7 | 9 | 11..=14 | 16 => {
+            let id = content
+                .get("id")
+                .or_else(|| content.get("rid"))
+                .or_else(|| content.get("sourceID"))
+                .and_then(parse_u64_field);
+            let target = ["url", "jump_url", "jumpUrl", "uri", "jump_uri"]
+                .into_iter()
+                .filter_map(|k| content.get(k).and_then(Value::as_str))
+                .find_map(MessageTarget::parse)
+                .or_else(|| {
+                    if msg_type == 11
+                        && let Some(bvid) = msg_value_text(&content, &["bvid"]).and_then(|s| Bvid::parse(&s))
+                    {
+                        return MessageTarget::parse(&format!("https://www.bilibili.com/video/{bvid}"));
+                    }
+                    let id = NonZeroU64::new(id?)?;
+                    let source = content.get("source").and_then(parse_u64_field);
+                    let source_str = content.get("source").and_then(Value::as_str);
+                    let prefix = match (msg_type, source, source_str) {
+                        (11, _, _) | (_, Some(5), _) => "https://www.bilibili.com/video/av",
+                        (12, _, _) | (_, Some(6), _) => "https://www.bilibili.com/read/cv",
+                        (_, Some(7), _) => "https://www.bilibili.com/bangumi/play/ss",
+                        (_, Some(11), _) => "https://t.bilibili.com/",
+                        (_, Some(16), _) => "https://www.bilibili.com/bangumi/play/ep",
+                        (_, Some(4), _) | (_, _, Some("直播")) => "https://live.bilibili.com/",
+                        _ => return None,
+                    };
+                    MessageTarget::parse(&format!("{prefix}{id}"))
+                });
+            let title = msg_value_text(&content, &["title", "headline", "name"]).unwrap_or_default();
+            let expired = content.get("expired").and_then(Value::as_bool).unwrap_or(false)
+                || (msg_type == 11 && content.get("times").and_then(parse_u64_field) == Some(0))
+                || title.contains("内容已失效")
+                || title.contains("内容已删除");
+            let cover = ["thumb", "cover", "pic", "image"]
+                .iter()
+                .filter_map(|k| content.get(*k).and_then(Value::as_str))
+                .find_map(|u| proxy_image_url(media_base, u))
+                .or_else(|| {
+                    content
+                        .get("image_urls")
+                        .and_then(Value::as_array)?
+                        .first()?
+                        .as_str()
+                        .and_then(|u| proxy_image_url(media_base, u))
+                });
+            MessageBody::Card {
+                title: if title.is_empty() {
+                    String::from(if expired { "内容已失效" } else { "内容卡片" })
+                } else {
+                    title
+                },
+                description: msg_value_text(
+                    &content,
+                    &["desc", "description", "content", "source_desc", "author"],
+                )
+                .unwrap_or_default(),
+                cover,
+                target: if expired { None } else { target },
+                expired,
+            }
+        }
+        18 => {
+            let inner = content.get("content").unwrap_or(&content);
+            let parsed_items = if let Some(arr) = inner.as_array() {
+                arr.clone()
+            } else if let Some(encoded) = inner.as_str() {
+                serde_json::from_str::<Vec<Value>>(encoded).unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            let parts: Vec<SystemNoticeSegment> = parsed_items
+                .iter()
+                .filter_map(|item| {
+                    let text = item.get("text").and_then(Value::as_str)?.to_owned();
+                    let target = item
+                        .get("jump_url")
+                        .and_then(Value::as_str)
+                        .and_then(MessageTarget::parse);
+                    Some(match target {
+                        Some(target) => SystemNoticeSegment::Link { label: text, target },
+                        None => SystemNoticeSegment::Text(text),
+                    })
+                })
+                .collect();
+            if parts.iter().all(|p| p.text().trim().is_empty()) {
+                MessageBody::Unsupported
+            } else {
+                MessageBody::System(parts)
+            }
+        }
+        _ => MessageBody::Unsupported,
+    }
+}
+
+fn parse_web_inbox_page(
+    media_base: &str,
+    group: SessionGroup,
+    owner: NonZeroU64,
+    end_ts: Option<u64>,
+    data: &Value,
+    user_cards: &Value,
+) -> Inbox {
+    let raw_sessions = data
+        .get("session_list")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let has_more = data
+        .get("has_more")
+        .and_then(|v| v.as_bool().or_else(|| parse_u64_field(v).map(|n| n != 0)))
+        .unwrap_or(false);
+    let next = has_more
+        .then(|| {
+            raw_sessions
+                .iter()
+                .filter_map(|s| s.get("session_ts").and_then(parse_u64_field))
+                .filter(|&ts| ts != 0)
+                .min()
+        })
+        .flatten()
+        .filter(|&ts| end_ts.is_none_or(|prev| ts < prev))
+        .map(|ts| InboxCursor {
+            group,
+            owner,
+            position: InboxPosition::Web(ts),
+        });
+
+    let entries: Vec<InboxEntry> = raw_sessions
+        .iter()
+        .filter_map(|s| {
+            let talker = s
+                .get("talker_id")
+                .and_then(parse_u64_field)
+                .and_then(NonZeroU64::new)?;
+            let session_type = s.get("session_type").and_then(parse_u64_field).unwrap_or(1);
+            let is_group = session_type == 2;
+            let id = if is_group {
+                ConversationId::Group(talker)
+            } else {
+                ConversationId::Direct(talker)
+            };
+            let uid_key = talker.to_string();
+            let account_info = s.get("account_info").filter(|v| v.is_object());
+            let card = user_cards.get(&uid_key).filter(|v| v.is_object());
+
+            let (raw_name, raw_avatar) = if is_group {
+                (
+                    s.get("group_name").and_then(Value::as_str),
+                    s.get("group_cover").and_then(Value::as_str),
+                )
+            } else {
+                let name = account_info
+                    .and_then(|a| a.get("name"))
+                    .and_then(Value::as_str)
+                    .filter(|t| !t.trim().is_empty())
+                    .or_else(|| {
+                        card.and_then(|c| c.get("name"))
+                            .and_then(Value::as_str)
+                            .filter(|t| !t.trim().is_empty())
+                    });
+                let avatar = account_info
+                    .and_then(|a| a.get("pic_url").or_else(|| a.get("face")))
+                    .and_then(Value::as_str)
+                    .filter(|t| !t.trim().is_empty())
+                    .or_else(|| {
+                        card.and_then(|c| c.get("face").or_else(|| c.get("pic_url")))
+                            .and_then(Value::as_str)
+                            .filter(|t| !t.trim().is_empty())
+                    });
+                (name, avatar)
+            };
+            let name = raw_name
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("UID {talker}"));
+            let avatar = raw_avatar.and_then(|u| proxy_image_url(media_base, u));
+
+            let preview = s
+                .get("last_msg")
+                .filter(|v| v.is_object())
+                .map(|m| {
+                    let msg_type = m.get("msg_type").and_then(Value::as_i64).unwrap_or(1) as i32;
+                    let msg_status = m.get("msg_status").and_then(Value::as_i64).unwrap_or(0) as i32;
+                    let raw = m.get("content").and_then(Value::as_str).unwrap_or("");
+                    parse_web_message_body(media_base, msg_type, msg_status, raw).preview()
+                })
+                .unwrap_or_default();
+
+            let unread = s
+                .get("unread_count")
+                .and_then(parse_u64_field)
+                .unwrap_or(0)
+                .max(s.get("biz_msg_unread_count").and_then(parse_u64_field).unwrap_or(0));
+
+            Some(InboxEntry::Conversation(Conversation {
+                id,
+                name,
+                avatar,
+                preview,
+                unread,
+                pinned: s.get("top_ts").and_then(parse_u64_field).unwrap_or(0) > 0,
+                muted: s.get("is_dnd").and_then(parse_u64_field) == Some(1),
+                timestamp: s
+                    .get("session_ts")
+                    .and_then(parse_u64_field)
+                    .map(|us| us / 1_000_000)
+                    .unwrap_or(0),
+            }))
+        })
+        .collect();
+
+    Inbox {
+        entries,
+        next,
+        menu: InboxMenu::default(),
+    }
+}
+
 fn privacy_wire_key(key: PrivacyKey) -> (&'static str, bool) {
     match key {
         PrivacyKey::Favorites => ("fav_video", false),
@@ -2046,5 +2336,81 @@ fn privacy_wire_key(key: PrivacyKey) -> (&'static str, bool) {
         PrivacyKey::LiveReplay => ("live_playback", false),
         PrivacyKey::ChargeVideo => ("charge_video", false),
         PrivacyKey::LessonVideo => ("lesson_video", false),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn web_inbox_hydrates_user_cards_avatars_names_and_image_previews() {
+        let data = json!({
+            "has_more": 1,
+            "session_list": [
+                {
+                    "talker_id": 630711100,
+                    "session_type": 1,
+                    "session_ts": 1700000002000000u64,
+                    "unread_count": 0,
+                    "account_info": null,
+                    "last_msg": {
+                        "msg_type": 2,
+                        "msg_status": 0,
+                        "content": "{\"url\":\"http://i0.hdslb.com/bfs/im/a.png\",\"width\":400,\"height\":300}"
+                    }
+                },
+                {
+                    "talker_id": 844424930131966u64,
+                    "session_type": 1,
+                    "session_ts": 1700000001000000u64,
+                    "unread_count": 1,
+                    "account_info": {
+                        "name": "社区中心",
+                        "pic_url": "https://i0.hdslb.com/bfs/face/official.png"
+                    },
+                    "last_msg": {
+                        "msg_type": 10,
+                        "msg_status": 0,
+                        "content": "{\"title\":\"登录操作通知\",\"text\":\"新设备登录\"}"
+                    }
+                }
+            ]
+        });
+        let user_cards = json!({
+            "630711100": {
+                "mid": 630711100,
+                "name": "小猫咪UP",
+                "face": "http://i1.hdslb.com/bfs/face/cat.jpg"
+            }
+        });
+
+        let inbox = parse_web_inbox_page(
+            "/bili-media",
+            SessionGroup::MAIN,
+            NonZeroU64::new(42).unwrap(),
+            None,
+            &data,
+            &user_cards,
+        );
+        assert_eq!(inbox.entries.len(), 2);
+        assert!(inbox.next.is_some());
+
+        let InboxEntry::Conversation(first) = &inbox.entries[0] else {
+            panic!("expected conversation");
+        };
+        assert_eq!(first.name, "小猫咪UP");
+        assert_eq!(first.avatar.as_deref(), Some("/bili-media/i1.hdslb.com/bfs/face/cat.jpg"));
+        assert_eq!(first.preview, "[图片]");
+
+        let InboxEntry::Conversation(second) = &inbox.entries[1] else {
+            panic!("expected official conversation");
+        };
+        assert_eq!(second.name, "社区中心");
+        assert_eq!(
+            second.avatar.as_deref(),
+            Some("/bili-media/i0.hdslb.com/bfs/face/official.png")
+        );
+        assert_eq!(second.preview, "登录操作通知");
     }
 }
