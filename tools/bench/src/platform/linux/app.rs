@@ -3,7 +3,7 @@ use super::{
     processes::{Session, identity},
 };
 use crate::{
-    core::{AppTarget, TargetKind, TargetName, metrics::ProcessIdentity},
+    core::{AppTarget, TargetName, metrics::ProcessIdentity},
     platform::{ProcessTreeSampler, Shutdown},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -36,16 +36,7 @@ impl Linux {
             "not an executable file: {}",
             executable.display()
         );
-        Ok(AppTarget {
-            name,
-            path: executable.clone(),
-            executable,
-            bundle_id: bundle_id.map(str::to_owned),
-            version: None,
-            build: None,
-            architectures: vec![std::env::consts::ARCH.into()],
-            kind: TargetKind::Executable,
-        })
+        Ok(AppTarget::executable(name, executable, bundle_id))
     }
 
     pub fn session(&self, target: &AppTarget) -> Session {

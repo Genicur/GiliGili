@@ -511,29 +511,7 @@ fn measure_linux_session(
     let pid = i32::try_from(child.id())?;
     session.group = Some(pid);
     session.launcher = Some(child);
-    if spec.worker_scenario.is_some() {
-        return finish_probe(session, spec, &log, &trace, start, |_| {
-            if let Some(compositor) = weston.as_deref_mut() {
-                compositor.ensure_alive()?;
-            }
-            Ok(())
-        });
-    }
-    let (root, visible_ms) = wait_for_window_presented(session, &trace, start)?;
-    if spec.scene == Scene::Startup {
-        let mut round = Round::default();
-        round.add("Window ms", visible_ms);
-        return Ok(round);
-    }
-    let events = wait_for_events(
-        session.launcher.as_mut().context("测试进程未启动")?,
-        &log,
-        &trace,
-        url.is_some(),
-        start,
-        WINDOW_TIMEOUT_SECS,
-    )?;
-    finish_measure(session, root, spec, url, &events, &log, &trace, conditions, || {
+    finish_desktop_session(session, spec, url, &log, &trace, start, conditions, |_| {
         if let Some(compositor) = weston.as_deref_mut() {
             compositor.ensure_alive()?;
         }
@@ -639,26 +617,48 @@ fn measure_windows_session(
     configure_perf_env(&mut cmd, spec, url);
     let start = Instant::now();
     session.launcher = Some(cmd.spawn()?);
+    finish_desktop_session(session, spec, url, &log, &trace, start, conditions, |root| {
+        if let Some(root) = root {
+            ensure!(Windows.has_main_window(&[root])?, "采样期间主窗口不可见");
+        }
+        Ok(())
+    })
+}
+
+#[cfg(any(target_os = "linux", windows))]
+#[allow(clippy::too_many_arguments)]
+fn finish_desktop_session<S>(
+    session: &mut S,
+    spec: &SceneSpec,
+    url: Option<&str>,
+    log: &Path,
+    trace: &Path,
+    start: Instant,
+    conditions: &mut Value,
+    mut check: impl FnMut(Option<ProcessIdentity>) -> Result<()>,
+) -> Result<Round>
+where
+    S: ProcessTreeSampler + LauncherAccess,
+{
     if spec.worker_scenario.is_some() {
-        return finish_probe(session, spec, &log, &trace, start, |_| Ok(()));
+        return finish_probe(session, spec, log, trace, start, |_| check(None));
     }
-    let (root, visible_ms) = wait_for_window_presented(session, &trace, start)?;
+    let (root, visible_ms) = wait_for_window_presented(session, trace, start)?;
     if spec.scene == Scene::Startup {
         let mut round = Round::default();
         round.add("Window ms", visible_ms);
         return Ok(round);
     }
     let events = wait_for_events(
-        session.launcher.as_mut().context("测试进程未启动")?,
-        &log,
-        &trace,
+        session.launcher_mut().context("测试进程未启动")?,
+        log,
+        trace,
         url.is_some(),
         start,
         WINDOW_TIMEOUT_SECS,
     )?;
-    finish_measure(session, root, spec, url, &events, &log, &trace, conditions, || {
-        ensure!(Windows.has_main_window(&[root])?, "采样期间主窗口不可见");
-        Ok(())
+    finish_measure(session, root, spec, url, &events, log, trace, conditions, || {
+        check(Some(root))
     })
 }
 
