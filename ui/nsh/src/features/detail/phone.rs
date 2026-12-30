@@ -1287,7 +1287,7 @@ impl Details {
             )
     }
 
-    pub(super) fn portrait_actions(self) -> View {
+    pub(super) fn portrait_actions(self) -> (View, AnyElement) {
         use crate::kit::player_chrome::{hud_icon_button, hud_reaction};
         let ctx = self.shell.ui_ctx;
         let mut row = view().flex_row().flex_none().items_center();
@@ -1303,7 +1303,7 @@ impl Details {
                 row = row.child(self.reaction_hold(action, panel, button));
             }
         }
-        row.child(when(
+        let comments = when(
             move || self.comments_enabled() && self.tabs.get().contains(&Tab::Comments),
             move || {
                 hud_icon_button(
@@ -1319,7 +1319,8 @@ impl Details {
                 )
                 .test_id("portrait-comments")
             },
-        ))
+        );
+        (row, comments.into_element())
     }
 
     fn action_button(self, panel: Panel, button: Button) -> View {
@@ -1973,11 +1974,34 @@ mod tests {
     }
 
     #[test]
+    fn portrait_danmaku_toggle_opens_settings_on_long_press() -> Result<(), String> {
+        let (_private, mut ui) = start_portrait_phone()?;
+        emit_video_size(&mut ui, 1080, 1920)?;
+        let toggle = "id:player-danmaku";
+        let before = ui.screen().accessibility_state(toggle)?.checked;
+        ui.press(toggle)?;
+        assert_ne!(ui.screen().accessibility_state(toggle)?.checked, before);
+        ui.long_press(toggle)?;
+        ui.wait_for("id:player-options")?;
+        assert!(ui.shows("不透明度"));
+        Ok(())
+    }
+
+    #[test]
     fn portrait_fullscreen_starts_once_and_keeps_details_reachable() -> Result<(), String> {
         for os in [Os::Android, Os::Ios] {
             let (_private, mut ui) = start_phone(os)?;
             emit_video_size(&mut ui, 1080, 1920)?;
             assert_eq!(node_height(&ui, "id:detail-player-surface")?, 750.);
+            let screen = ui.screen();
+            let toggle = screen.layout("id:player-danmaku")?.ok_or("toggle")?.bounds;
+            let compose = screen.layout("id:player-compose")?.ok_or("compose")?.bounds;
+            let comments = screen
+                .layout("id:portrait-comments")?
+                .ok_or("comments")?
+                .bounds;
+            assert!(toggle.right() <= compose.origin.x);
+            assert!(compose.right() <= comments.origin.x);
             ui.press("id:portrait-comments")?;
             ui.wait(Duration::from_millis(350))?;
             assert!(node_height(&ui, "id:native-player")? < 400.);

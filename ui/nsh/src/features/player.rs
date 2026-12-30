@@ -1509,7 +1509,7 @@ impl Player {
         )
     }
 
-    pub fn stage(self, reactions: impl Fn() -> View + Copy + 'static) -> View {
+    pub fn stage(self, portrait_actions: impl Fn() -> (View, AnyElement) + Copy + 'static) -> View {
         let width = self.width;
         let height = signal(1.0_f32);
         let ctx = self.shell.ui_ctx;
@@ -1620,7 +1620,7 @@ impl Player {
                         move || self.lock.layer(self.shell, move || self.set_locked(false)),
                     )
                     .otherwise(move || match self.shell.family {
-                        UiFamily::Phone => self.phone(height, reactions),
+                        UiFamily::Phone => self.phone(height, portrait_actions),
                         UiFamily::LargeScreen => self.large_screen(height),
                     })
                 },

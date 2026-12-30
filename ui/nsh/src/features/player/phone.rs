@@ -150,11 +150,12 @@ impl Player {
     pub(super) fn phone(
         self,
         height: Signal<f32>,
-        reactions: impl Fn() -> View + Copy + 'static,
+        portrait_actions: impl Fn() -> (View, AnyElement) + Copy + 'static,
     ) -> View {
         self.chrome_touch(height, move || {
             if self.portrait_fullscreen() {
-                return self.portrait_bars(reactions());
+                let (reactions, comments) = portrait_actions();
+                return self.portrait_bars(reactions, comments);
             }
             let bar = self.layout();
             let ctx = self.shell.ui_ctx;
@@ -181,7 +182,7 @@ impl Player {
         })
     }
 
-    fn portrait_bars(self, reactions: View) -> [View; 2] {
+    fn portrait_bars(self, reactions: View, comments: AnyElement) -> [View; 2] {
         let ctx = self.shell.ui_ctx;
         let row = tokens::MIN_TOUCH_TARGET;
         let strip = move || {
@@ -266,6 +267,17 @@ impl Player {
             .child(
                 strip()
                     .child(reactions)
+                    .child(
+                        hud_switch(
+                            ctx,
+                            move || HudAction::danmaku(enabled()),
+                            move || self.hud_focused(Tool::Danmaku),
+                            enabled,
+                            move || self.hud_press(Tool::Danmaku),
+                        )
+                        .test_id("player-danmaku")
+                        .on_long_press(move || self.show_menu(Menu::Comments(None))),
+                    )
                     .children(self.compose.get().map(|open| {
                         view()
                             .flex_1()
@@ -291,17 +303,7 @@ impl Player {
                                     ),
                             )
                     }))
-                    .child(
-                        hud_switch(
-                            ctx,
-                            move || HudAction::danmaku(enabled()),
-                            move || self.hud_focused(Tool::Danmaku),
-                            enabled,
-                            move || self.hud_press(Tool::Danmaku),
-                        )
-                        .test_id("player-danmaku")
-                        .on_long_press(move || self.show_menu(Menu::Comments(None))),
-                    ),
+                    .child(comments),
             );
         [top, bottom]
     }
