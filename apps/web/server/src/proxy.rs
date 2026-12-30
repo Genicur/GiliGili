@@ -64,7 +64,6 @@ struct Payload {
     content_type: String,
     wbi: bool,
     binary: bool,
-    raw_xml: bool,
     referer: Option<String>,
 }
 
@@ -373,7 +372,6 @@ impl Proxy {
                 continue;
             }
             if !input.binary
-                && !input.raw_xml
                 && target == "api"
                 && url.path() == "/x/v1/dm/list.so"
                 && url.query_pairs().any(|(k, v)| k == "format" && v == "json")

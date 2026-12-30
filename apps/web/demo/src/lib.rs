@@ -9,15 +9,15 @@ use std::sync::{Arc, Mutex};
 use app_core::Application;
 
 use crate::{
-    fixtures::{DemoState, cover_path, video_path},
+    fixtures::{DemoState, cover_path},
     remote::{CoverRegistry, DemoRemote},
     repositories::{DemoBackup, DemoOfflineFiles, DemoRepositories, MemorySnapshots},
     seed::build_initial_state,
 };
 
 pub const DEFAULT_MEDIA_BASE_URL: &str = "/demo-media";
-pub const DEMO_USER_MID: u64 = 720_001;
-pub const DEMO_USER_NAME: &str = "海岸观测员";
+pub(crate) const DEMO_USER_MID: u64 = 720_001;
+pub(crate) const DEMO_USER_NAME: &str = "海岸观测员";
 pub const COVER_COUNT: usize = 16;
 
 #[derive(Clone)]
@@ -74,23 +74,7 @@ impl DemoBackend {
         Self::new(DemoConfig::new(media_base_url))
     }
 
-    pub fn media_base_url(&self) -> &str {
-        &self.media_base_url
-    }
-
-    pub fn cover_url(&self, index: usize) -> String {
-        cover_path(&self.media_base_url, index)
-    }
-
-    pub fn cover_urls(&self) -> [String; COVER_COUNT] {
-        std::array::from_fn(|index| cover_path(&self.media_base_url, index))
-    }
-
-    pub fn video_url(&self) -> String {
-        video_path(&self.media_base_url)
-    }
-
-    pub fn register_cover(&self, key: impl Into<String>, bytes: Arc<[u8]>) {
+    fn register_cover(&self, key: impl Into<String>, bytes: Arc<[u8]>) {
         let mut guard = self.covers.lock().unwrap_or_else(|e| e.into_inner());
         guard.register(key.into(), bytes);
     }
@@ -154,10 +138,6 @@ mod tests {
     #[test]
     fn feeds_and_media_urls_are_strictly_local_to_media_base_url() {
         let backend = DemoBackend::with_media_base_url("/custom-demo/");
-        assert_eq!(backend.media_base_url(), "/custom-demo");
-        assert_eq!(backend.video_url(), "/custom-demo/orbit/earth.mp4");
-        assert_eq!(backend.cover_url(0), "/custom-demo/covers/0.webp");
-        assert_eq!(backend.cover_urls().len(), 16);
 
         let app = backend.application();
         let rec = app
@@ -217,10 +197,7 @@ mod tests {
     fn register_cover_resolves_across_all_four_assets_methods() {
         let backend = DemoBackend::with_media_base_url("/demo-media");
         let app = backend.application();
-        #[cfg(not(feature = "embedded-covers"))]
         assert!(app.catalog().cover("/demo-media/covers/3.webp").is_err());
-        #[cfg(feature = "embedded-covers")]
-        assert!(!app.catalog().cover("/demo-media/covers/3.webp").unwrap().is_empty());
 
         let sample: Arc<[u8]> = Arc::from(&b"RIFFdemoWEBP"[..]);
         backend.register_cover("/demo-media/covers/3.webp", sample.clone());
@@ -556,8 +533,6 @@ mod tests {
             cookie: &http::HeaderValue,
             csrf: &str,
         ) {
-            let demo_remote = DemoBackend::default();
-            let _ = demo_remote;
             let _ = (cookie, csrf);
             let store = self.history().unwrap();
             store

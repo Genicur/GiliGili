@@ -138,14 +138,10 @@ impl CoverRegistry {
         if let Some(bytes) = self.by_key.get(stripped) {
             return Some(bytes.clone());
         }
-        if let Some(idx) = parse_cover_index(stripped) {
-            if let Some(bytes) = &self.by_index[idx] {
-                return Some(bytes.clone());
-            }
-            #[cfg(feature = "embedded-covers")]
-            if let Some(raw) = embedded_cover_bytes(idx) {
-                return Some(Arc::from(raw));
-            }
+        if let Some(idx) = parse_cover_index(stripped)
+            && let Some(bytes) = &self.by_index[idx]
+        {
+            return Some(bytes.clone());
         }
         None
     }
@@ -165,29 +161,6 @@ pub(crate) fn parse_cover_index(url: &str) -> Option<usize> {
     let stem = filename.strip_suffix(".webp")?;
     let idx: usize = stem.parse().ok()?;
     (idx < 16).then_some(idx)
-}
-
-#[cfg(feature = "embedded-covers")]
-fn embedded_cover_bytes(index: usize) -> Option<&'static [u8]> {
-    match index {
-        0 => Some(include_bytes!("../../../../website/media/covers/0.webp")),
-        1 => Some(include_bytes!("../../../../website/media/covers/1.webp")),
-        2 => Some(include_bytes!("../../../../website/media/covers/2.webp")),
-        3 => Some(include_bytes!("../../../../website/media/covers/3.webp")),
-        4 => Some(include_bytes!("../../../../website/media/covers/4.webp")),
-        5 => Some(include_bytes!("../../../../website/media/covers/5.webp")),
-        6 => Some(include_bytes!("../../../../website/media/covers/6.webp")),
-        7 => Some(include_bytes!("../../../../website/media/covers/7.webp")),
-        8 => Some(include_bytes!("../../../../website/media/covers/8.webp")),
-        9 => Some(include_bytes!("../../../../website/media/covers/9.webp")),
-        10 => Some(include_bytes!("../../../../website/media/covers/10.webp")),
-        11 => Some(include_bytes!("../../../../website/media/covers/11.webp")),
-        12 => Some(include_bytes!("../../../../website/media/covers/12.webp")),
-        13 => Some(include_bytes!("../../../../website/media/covers/13.webp")),
-        14 => Some(include_bytes!("../../../../website/media/covers/14.webp")),
-        15 => Some(include_bytes!("../../../../website/media/covers/15.webp")),
-        _ => None,
-    }
 }
 
 #[derive(Clone)]
