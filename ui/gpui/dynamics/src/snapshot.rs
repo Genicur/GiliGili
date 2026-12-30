@@ -17,7 +17,6 @@ use gpui_kit::SharedString;
 use url::Url;
 
 use ui_core::dynamics::{PlainAction, topic_ranges};
-pub use ui_kit::ui::emote::has_emote_token;
 
 pub(super) enum FeedRow {
     Post(PostSnapshot),

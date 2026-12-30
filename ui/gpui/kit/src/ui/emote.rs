@@ -1361,11 +1361,26 @@ mod tests {
         assert!(has_emote_token("prefix [doge] suffix"));
         assert_eq!(collect("[a][b]"), vec!["[a]", "[b]"]);
         assert_eq!(collect("[a[b]"), vec!["[b]"]);
+        assert_eq!(collect("[a[b][c]"), vec!["[b]", "[c]"]);
         assert_eq!(collect("[[a]]"), vec!["[a]"]);
         assert_eq!(collect("[][a]"), vec!["[a]"]);
+        assert_eq!(collect("[[][a]"), vec!["[a]"]);
+        assert!(collect("[a\n]b]").is_empty());
+        assert_eq!(collect("[a\u{2028}b]"), vec!["[a\u{2028}b]"]);
         assert_eq!(collect("][表情] mid [😀][x]"), vec!["[表情]", "[😀]", "[x]"]);
         assert_eq!(collect("[bad\n[ok]"), vec!["[ok]"]);
         assert_eq!(collect("[bad\r[ok]"), vec!["[ok]"]);
+
+        let multi = "前缀[表情]a[😀]";
+        let ranges: Vec<_> = emote_token_ranges(multi).collect();
+        assert_eq!(ranges, vec![6..14, 15..21]);
+        assert_eq!(&multi[ranges[0].clone()], "[表情]");
+        assert_eq!(&multi[ranges[1].clone()], "[😀]");
+
+        let mut iter = emote_token_ranges("[x]");
+        assert_eq!(iter.next(), Some(0..3));
+        assert_eq!(iter.next(), None);
+        assert_eq!(iter.next(), None);
     }
 
     #[cfg(feature = "memory-soak")]

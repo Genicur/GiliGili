@@ -2751,17 +2751,21 @@ fn init_gpui_defaults(cx: &mut gpui_kit::App) {
     ui::icons::install(cx);
 }
 
-#[allow(clippy::too_many_arguments)]
-fn install_app_globals<B: Backend + 'static>(
+struct StartupGlobals<'a> {
     api: Application,
-    local: Arc<dyn LocalData<Settings>>,
-    playback_backend: impl FnOnce(Application) -> B,
     history: LocalHistory,
     local_blocks: ui_core::feed::LocalBlocks,
     settings: Settings,
-    accounts: Option<&account_view::SavedAccounts>,
+    accounts: Option<&'a account_view::SavedAccounts>,
+}
+
+fn install_app_globals<B: Backend + 'static>(
+    globals: StartupGlobals<'_>,
+    local: Arc<dyn LocalData<Settings>>,
+    playback_backend: impl FnOnce(Application) -> B,
     cx: &mut gpui_kit::App,
 ) {
+    let StartupGlobals { api, history, local_blocks, settings, accounts } = globals;
     cx.set_global(history);
     cx.set_global(local_blocks);
     let backend = playback_backend(api.clone());
@@ -2980,13 +2984,15 @@ fn run_with_input<B: Backend + 'static>(
         let window_prefs = settings.window;
         let window_backdrop = settings.window_backdrop();
         install_app_globals(
-            api,
+            StartupGlobals {
+                api,
+                history,
+                local_blocks,
+                settings,
+                accounts: accounts.as_ref().ok(),
+            },
             local.clone(),
             playback_backend,
-            history,
-            local_blocks,
-            settings,
-            accounts.as_ref().ok(),
             cx,
         );
         #[cfg(target_os = "macos")]
@@ -3115,13 +3121,15 @@ pub fn run_web<B: Backend + 'static>(
         }
         let window_prefs = settings.window;
         install_app_globals(
-            api,
+            StartupGlobals {
+                api,
+                history,
+                local_blocks,
+                settings,
+                accounts: accounts.as_ref().ok(),
+            },
             local.clone(),
             playback_backend,
-            history,
-            local_blocks,
-            settings,
-            accounts.as_ref().ok(),
             cx,
         );
         let mut startup = MainView::prepare(session, accounts, cx);

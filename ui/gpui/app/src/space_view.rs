@@ -1232,7 +1232,10 @@ impl SpaceView {
                     if content.upload_overview()
                         && matches!(view.emotes, Read::Idle | Read::Failed(_))
                         && let Read::Ready(page) = &content.data
-                        && page.items.iter().any(|item| ui_dynamics::has_emote_token(&item.title))
+                        && page
+                            .items
+                            .iter()
+                            .any(|item| ui_kit::ui::emote::has_emote_token(&item.title))
                     {
                         view.load_emotes(cx);
                     }
