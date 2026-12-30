@@ -136,28 +136,6 @@ pub fn category_bar(
         .max_w(px(max_width * count + 12.))
 }
 
-pub fn category_tab(
-    ctx: Memo<impl ControlContext>,
-    index: usize,
-    title: String,
-    selected: bool,
-    focused: impl Fn() -> bool + Copy + 'static,
-    press: impl Fn() + 'static,
-) -> View {
-    crate::controls::pill_button(ctx, None, title, focused, move || selected, press)
-        .role(AccessibilityRole::Tab)
-        .test_id(&format!("social-tab-{index}"))
-        .flex_1()
-        .min_w_0()
-        .px(px(0.))
-        .max_w(move || {
-            px(if ctx.get().controls().layout == ControlLayout::Tv {
-                140.
-            } else {
-                120.
-            })
-        })
-}
 pub fn category(index: usize, label: impl Into<SharedString>) -> crate::tabs::TabItem {
     crate::tabs::TabItem::new(label).with_test_id(format!("social-tab-{index}"))
 }

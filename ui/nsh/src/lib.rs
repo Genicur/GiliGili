@@ -209,14 +209,10 @@ pub enum WebFormFactor {
     Tablet,
 }
 
-fn build_web_platform(
-    form_factor: WebFormFactor,
-    secure_storage: bool,
-    local_backup: bool,
-) -> Value {
+pub fn web_demo_platform(form_factor: WebFormFactor) -> Value {
     let mut obj = json!({
         "tv": false,
-        "secure_storage": secure_storage,
+        "secure_storage": true,
         "offline": false,
         "background_download": false,
         "download_notification_permission": false,
@@ -248,7 +244,7 @@ fn build_web_platform(
         "embedded_webview": false,
         "error_log": false,
         "clear_app_data": false,
-        "local_backup": local_backup,
+        "local_backup": false,
         "card_overflow_button": true,
         "pause_on_link_open": true,
         "live_card_preview": false,
@@ -272,14 +268,6 @@ fn build_web_platform(
         }
     }
     obj
-}
-
-pub fn web_client_platform(form_factor: WebFormFactor, secure_storage: bool) -> Value {
-    build_web_platform(form_factor, secure_storage, true)
-}
-
-pub fn web_demo_platform(form_factor: WebFormFactor) -> Value {
-    build_web_platform(form_factor, true, false)
 }
 
 #[derive(Clone, Deserialize)]

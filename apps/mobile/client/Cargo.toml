@@ -33,7 +33,6 @@ url.workspace = true
 
 [dev-dependencies]
 adapter = { workspace = true, features = ["memory-soak"] }
-chrono.workspace = true
 futures-executor = "0.3"
 nsh-client = { workspace = true, features = ["test-fixtures"] }
 storage = { workspace = true, features = ["test-roots"] }

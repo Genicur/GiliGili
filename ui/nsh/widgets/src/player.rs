@@ -5,7 +5,7 @@ pub mod timeline;
 use crate::{
     controls::{icon_hint, inset_divider, selection, switch_row},
     focus::{focus_border_width, focus_ring_only, reveal_focused, shows_focus},
-    icons::{self, BACK},
+    icons,
     sheet::{SheetPresentation, styled_row},
     tokens::{self, ControlContext, ControlLayout as DeviceLayout},
 };
@@ -176,14 +176,6 @@ pub fn floating_pill_button(
     on_press: impl Fn() + 'static,
 ) -> View {
     floating_icon_button(ctx, glyph, name, focused, || false, on_press)
-}
-
-pub fn floating_back_button(
-    ctx: Memo<impl ControlContext>,
-    focused: impl Fn() -> bool + Copy + 'static,
-    on_press: impl Fn() + 'static,
-) -> View {
-    floating_pill_button(ctx, BACK, "返回", focused, on_press).test_id("player-floating-back")
 }
 
 pub fn hud_icon_button(
