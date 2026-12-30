@@ -593,7 +593,6 @@ fn category(command: &Command, playback: Playback) -> &'static str {
         | Action::Speed(_) => "播放",
         Action::Navigate("refresh" | "first" | "last" | "previousTab" | "nextTab") => "页面",
         Action::Navigate(_) | Action::Shortcut("secondary-b") => "导航",
-        Action::Key("pageUp" | "pageDown") if command.2.starts_with("Ctrl+") => "页面",
         Action::Key(_) if playback == Playback::Gallery => "图片",
         Action::Key("menu") if !matches!(playback, Playback::Video | Playback::Live) => "页面",
         Action::Shortcut(_)

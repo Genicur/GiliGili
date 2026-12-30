@@ -909,13 +909,18 @@ impl Output {
         Ok(true)
     }
 
-    pub fn abort(&mut self) {
-        #[cfg(unix)]
+    #[cfg(unix)]
+    fn cancel_partial(&mut self) {
         if self.offset > 0
             && let Some(tty) = &mut self.device
         {
             let _ = tty.write_all(b"\x18\x1b[?2026l");
         }
+    }
+
+    pub fn abort(&mut self) {
+        #[cfg(unix)]
+        self.cancel_partial();
         let mut bytes = self.batch.0.borrow_mut();
         bytes.clear();
         if bytes.capacity() > IDLE_BUFFER_CAP {
@@ -929,11 +934,7 @@ impl Output {
 impl Drop for Output {
     fn drop(&mut self) {
         #[cfg(unix)]
-        if self.offset > 0
-            && let Some(tty) = &mut self.device
-        {
-            let _ = tty.write_all(b"\x18\x1b[?2026l");
-        }
+        self.cancel_partial();
     }
 }
 
