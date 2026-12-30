@@ -14,7 +14,7 @@ pub(super) fn load_library() -> io::Result<()> {
     #[cfg(target_os = "linux")]
     let result = load_linux_library();
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    let result = load(library_path()?);
+    let result = load(bundled_library().ok_or_else(|| io::Error::other("无法定位播放器"))?);
     result
 }
 
@@ -41,9 +41,29 @@ fn load(path: PathBuf) -> io::Result<()> {
     })
 }
 
-#[cfg(windows)]
-fn library_path() -> io::Result<PathBuf> {
-    Ok(std::env::current_exe()?.with_file_name("libmpv-2.dll"))
+pub fn bundled_library() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
+    let directory = exe.parent()?;
+    #[cfg(windows)]
+    return Some(directory.join("libmpv-2.dll"));
+    #[cfg(target_os = "macos")]
+    return directory
+        .ends_with("Contents/MacOS")
+        .then(|| directory.join("../Frameworks/libmpv.2.dylib"));
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(app) = std::env::var_os("APPDIR").map(PathBuf::from)
+            && app.is_absolute()
+            && directory == app.join("usr/bin")
+        {
+            return Some(app.join("usr/lib/libmpv.so.2"));
+        }
+        if directory == std::path::Path::new("/app/bin") {
+            return Some(PathBuf::from("/app/lib/libmpv.so.2"));
+        }
+        let bundled = PathBuf::from("/usr/lib/giligili/libmpv.so.2");
+        (directory == std::path::Path::new("/usr/bin") && bundled.is_file()).then_some(bundled)
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -51,20 +71,8 @@ fn load_linux_library() -> io::Result<()> {
     const LIBRARY: &str = "libmpv.so.2";
     let exe = std::env::current_exe()?;
     let directory = exe.parent().ok_or_else(|| io::Error::other("无法定位应用目录"))?;
-    if let Some(app) = std::env::var_os("APPDIR").map(PathBuf::from)
-        && app.is_absolute()
-        && directory == app.join("usr/bin")
-    {
-        return load(app.join("usr/lib").join(LIBRARY));
-    }
-    if directory == std::path::Path::new("/app/bin") {
-        return load(PathBuf::from("/app/lib").join(LIBRARY));
-    }
-    if directory == std::path::Path::new("/usr/bin") {
-        let bundled = PathBuf::from("/usr/lib/giligili").join(LIBRARY);
-        if bundled.is_file() {
-            return load(bundled);
-        }
+    if let Some(path) = bundled_library() {
+        return load(path);
     }
 
     if std::env::var_os("GILIGILI_TEST_STOCK_LIBMPV").is_none() {
@@ -114,8 +122,8 @@ fn load_macos_library() -> io::Result<()> {
     const LIBRARY: &str = "libmpv.2.dylib";
     let exe = std::env::current_exe()?.canonicalize()?;
     let directory = exe.parent().ok_or_else(|| io::Error::other("无法定位应用目录"))?;
-    if directory.ends_with("Contents/MacOS") {
-        return load(directory.join("../Frameworks").join(LIBRARY));
+    if let Some(path) = bundled_library() {
+        return load(path);
     }
 
     if std::env::var_os("GILIGILI_TEST_STOCK_LIBMPV").is_none() {

@@ -12,9 +12,7 @@ use std::{
     time::Duration,
 };
 use super::{STARTUP_TIMEOUT, WORKER_TIMEOUT};
-use base64::{Engine, engine::general_purpose::STANDARD};
 use media_core::playback::interpolation::{ComponentAction, Components, Quality, State};
-use ring::signature::{UnparsedPublicKey, ED25519};
 use tempfile::TempDir;
 use zip::ZipArchive;
 
@@ -46,21 +44,7 @@ fn directory() -> Result<PathBuf, String> {
 }
 
 fn read(source: impl Read, key: &str) -> Result<Vec<u8>, String> {
-    let mut bytes = Vec::new();
-    source
-        .take(LIMIT + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| "读取插帧组件失败")?;
-    if bytes.len() as u64 > LIMIT || bytes.len() <= 64 {
-        return Err("组件大小无效".into());
-    }
-    let public = STANDARD.decode(key).map_err(|_| "无效的组件公钥")?;
-    let (payload, signature) = bytes.split_at(bytes.len() - 64);
-    UnparsedPublicKey::new(&ED25519, public)
-        .verify(payload, signature)
-        .map_err(|_| "组件签名或内容校验失败")?;
-    bytes.truncate(bytes.len() - 64);
-    Ok(bytes)
+    desktop_components::read_signed(source, key, LIMIT)
 }
 
 fn installed() -> Result<Vec<u8>, State> {
@@ -194,21 +178,9 @@ fn uninstall(root: &Path) -> Result<(), String> {
 fn prepare_worker(bytes: &[u8], directory: &Path) -> io::Result<Command> {
     let mut zip = ZipArchive::new(Cursor::new(bytes))?;
     for name in ["worker", "flownet.param", "flownet.bin"] {
-        let file = zip.by_name(name)?;
-        let size = file.size();
-        if size == 0 || size > LIMIT {
-            return Err(io::Error::other("无效的插帧组件"));
-        }
         let output = directory.join(if name == "worker" { PROGRAM } else { name });
         let mut writer = fs::File::create_new(output)?;
-        if io::copy(&mut file.take(size + 1), &mut writer)? != size {
-            return Err(io::Error::other("组件不完整"));
-        }
-        #[cfg(unix)]
-        if name == "worker" {
-            use std::os::unix::fs::PermissionsExt;
-            writer.set_permissions(fs::Permissions::from_mode(0o700))?;
-        }
+        desktop_components::unpack(&mut zip, name, &mut writer, LIMIT, name == "worker")?;
     }
     let mut command = Command::new(directory.join(PROGRAM));
     command.current_dir(directory);

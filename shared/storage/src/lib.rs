@@ -17,6 +17,10 @@ pub mod settings;
 pub mod snapshots;
 pub mod uninstall;
 
+pub fn component_dir() -> Result<std::path::PathBuf, String> {
+    Ok(paths::data_root()?.join("components"))
+}
+
 pub struct Repositories;
 
 impl app_core::Repositories for Repositories {

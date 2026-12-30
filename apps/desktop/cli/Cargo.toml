@@ -1,0 +1,22 @@
+[package]
+name = "giligili-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+default-run = "gili"
+
+[[bin]]
+name = "gili"
+path = "src/main.rs"
+
+[dependencies]
+app-core.workspace = true
+dirs.workspace = true
+storage.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

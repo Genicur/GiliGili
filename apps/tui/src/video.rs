@@ -240,6 +240,13 @@ impl Player {
 }
 
 fn load_library() -> Result<(), String> {
+    if let Some(path) = std::env::var_os("GILIGILI_BUNDLED_MPV").map(PathBuf::from)
+        && path.is_absolute()
+    {
+        return unsafe { libmpv2_sys::load(&path) }
+            .map(|_| ())
+            .map_err(|_| "无法加载桌面版的 libmpv，请检查应用是否安装完整".into());
+    }
     #[cfg(target_os = "macos")]
     let paths = [
         PathBuf::from("/opt/homebrew/lib/libmpv.2.dylib"),

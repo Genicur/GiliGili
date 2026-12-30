@@ -14,7 +14,6 @@ use crate::{
 };
 
 pub const ENV_MODE: &str = "GILIGILI_MODE";
-pub const ENV_WEB_TOKEN: &str = "GILIGILI_WEB_TOKEN";
 pub const OPEN_FILE_FLAG: &str = "--open-file";
 pub const ROOT_URI: &str = "bilibili://root";
 pub const DEFAULT_WEB_HOST: &str = "127.0.0.1";
@@ -169,6 +168,7 @@ pub struct WebOptions {
     pub host: String,
     pub port: u16,
     pub open: bool,
+    pub server_args: Vec<OsString>,
 }
 
 impl Default for WebOptions {
@@ -177,6 +177,7 @@ impl Default for WebOptions {
             host: DEFAULT_WEB_HOST.to_owned(),
             port: DEFAULT_WEB_PORT,
             open: true,
+            server_args: Vec::new(),
         }
     }
 }
@@ -408,6 +409,29 @@ fn parse_web(mut args: impl Iterator<Item = OsString>) -> Result<Command, CliErr
                 web.open = false;
                 continue;
             }
+            if word == "--lan" {
+                web.host = "0.0.0.0".into();
+                continue;
+            }
+            let (option, inline) = word.split_once('=').map_or((word, false), |(name, _)| (name, true));
+            match option {
+                "--passcode" | "--allowed-origin" | "--dist" => {
+                    if !inline {
+                        let value = args
+                            .next()
+                            .ok_or_else(|| CliError::new(format!("选项 {option} 需要参数")))?;
+                        web.server_args.extend([arg, value]);
+                    } else {
+                        web.server_args.push(arg);
+                    }
+                    continue;
+                }
+                "--allow-public" | "--trust-proxy" | "--build" => {
+                    web.server_args.push(arg);
+                    continue;
+                }
+                _ => {}
+            }
             if word == "--host" {
                 let value = args
                     .next()
@@ -527,9 +551,7 @@ pub fn resolve_mode(
         }
         DefaultLaunchMode::Fixed(LaunchMode::Tui) => {
             if !frontends.tui {
-                return Err(CliError::new(
-                    "未安装终端版（找不到 giligili-tui），可改用 gili gui 或 gili web",
-                ));
+                return Err(CliError::new("当前构建未配置终端版组件，可改用 gili gui 或 gili web"));
             }
             if !environment.is_tty {
                 return Err(CliError::new("请在交互式终端中启动终端版，或改用 gili gui / gili web"));
@@ -538,9 +560,7 @@ pub fn resolve_mode(
         }
         DefaultLaunchMode::Fixed(LaunchMode::Web) => {
             if !frontends.web {
-                return Err(CliError::new(
-                    "未安装网页版服务端（找不到 giligili-web），可改用 gili gui 或 gili tui",
-                ));
+                return Err(CliError::new("当前构建未配置网页版组件，可改用 gili gui 或 gili tui"));
             }
             Ok(ResolvedMode { mode: LaunchMode::Web, source })
         }
@@ -571,9 +591,7 @@ fn resolve_auto(
     if frontends.web {
         Err(CliError::new("当前环境无法启动桌面端或终端版，请使用 gili web 启动网页版"))
     } else if environment.is_ssh && environment.is_tty && !frontends.tui {
-        Err(CliError::new(
-            "当前为 SSH 会话且未安装终端版（找不到 giligili-tui），请安装终端版或使用 gili web",
-        ))
+        Err(CliError::new("当前构建未配置终端版组件，无法在此 SSH 会话中自动启动"))
     } else {
         Err(CliError::new(
             "当前环境无法启动桌面端或终端版，请检查图形环境、交互终端或使用 gili web",
@@ -829,7 +847,7 @@ GiliGili · 哔哩哔哩客户端
   gili gui [目标...]              启动桌面端
   gili tui [选项] [目标...]       启动终端版
   gili web [选项] [目标...]       启动个人/家庭网页服务端
-  gili default [gui|tui|web]      查看或设置默认启动模式
+  gili default [gui|tui|web|--reset]      查看或设置默认启动模式
 
 目标:
   自动识别本地视频文件、BV/av/ep/ss/cv 编号、B 站链接或搜索关键词。
@@ -876,10 +894,17 @@ GiliGili · 哔哩哔哩客户端
   --host <地址>                   监听地址，默认 127.0.0.1（局域网共享用 0.0.0.0）
   --port <端口>                   监听端口，默认 8787
   --no-open                       仅启动服务，不自动打开浏览器
+  --lan                           监听所有 IPv4 接口，保留局域网限制
+  --build                         重新构建网页资源（仅限源码运行）
+  --dist <目录>                   使用预构建的网页资源
+  --passcode <口令>               设置访问口令，也可使用环境变量
+  --allow-public                  允许公网 IP 访问
+  --trust-proxy                   信任反向代理转发的地址和协议
+  --allowed-origin <来源>         允许指定的跨域来源
   -h, --help                      显示帮助信息
 
 说明:
-  局域网访问口令通过应用设置或环境变量 GILIGILI_WEB_TOKEN 配置。"
+  访问口令可通过环境变量 GILIGILI_WEB_TOKEN 或 GILIGILI_PASSCODE 配置。"
         }
         HelpTopic::Default => {
             "\
@@ -944,6 +969,7 @@ mod tests {
                     host: "0.0.0.0".to_owned(),
                     port: 9000,
                     open: false,
+                    ..WebOptions::default()
                 }),
                 target: Vec::new(),
             })
@@ -961,6 +987,33 @@ mod tests {
             parse_args(os(&["default", "auto"])).ok(),
             Some(Command::Default(DefaultAction::Reset))
         );
+    }
+
+    #[test]
+    fn web_server_options_do_not_become_search_terms() {
+        assert_eq!(
+            parse_args(os(&[
+                "web",
+                "--lan",
+                "--build",
+                "--dist",
+                "my dist",
+                "--no-open",
+                "--",
+                "--help"
+            ]))
+            .ok(),
+            Some(Command::Launch {
+                selection: LaunchSelection::Web(WebOptions {
+                    host: "0.0.0.0".into(),
+                    open: false,
+                    server_args: os(&["--build", "--dist", "my dist"]),
+                    ..WebOptions::default()
+                }),
+                target: os(&["--help"]),
+            })
+        );
+        assert!(parse_args(os(&["web", "--passcode"])).is_err());
     }
 
     #[test]

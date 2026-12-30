@@ -83,11 +83,15 @@ fn workspace_dependencies_respect_architecture_boundaries() -> Result<(), Box<dy
                 "adapter",
                 "app-core",
                 "app-ui",
+                "desktop-components",
+                "giligili-cli",
                 "media-mpv-desktop",
                 "memory-allocator",
                 "platform",
                 "storage",
             ],
+            "giligili-cli" => &["app-core", "storage"],
+            "desktop-components" => &[],
             "app-ui" => &[
                 "app-core",
                 "media-core",
@@ -165,6 +169,7 @@ fn workspace_dependencies_respect_architecture_boundaries() -> Result<(), Box<dy
             "app-core" => &["media-core"],
             "media-mpv" => &["media-core"],
             "media-mpv-desktop" => &[
+                "desktop-components",
                 "media-core",
                 "media-mpv",
                 "media-output",

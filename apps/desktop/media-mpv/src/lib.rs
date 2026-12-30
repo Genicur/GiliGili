@@ -1,3 +1,3 @@
 mod playback;
 
-pub use playback::MpvBackend;
+pub use playback::{MpvBackend, bundled_library};

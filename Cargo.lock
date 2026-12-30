@@ -1660,6 +1660,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "desktop-components"
+version = "0.1.25"
+dependencies = [
+ "base64 0.22.1",
+ "flate2",
+ "ring",
+ "sha2 0.10.9",
+ "tempfile",
+ "zip",
+]
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2485,14 +2497,26 @@ dependencies = [
  "anyhow",
  "app-core",
  "app-ui",
- "dirs 5.0.1",
+ "desktop-components",
  "embed-resource",
+ "giligili-cli",
  "libc",
  "media-mpv-desktop",
  "memory-allocator",
  "platform",
  "resvg",
+ "serde",
  "serde_json",
+ "storage",
+ "tempfile",
+]
+
+[[package]]
+name = "giligili-cli"
+version = "0.1.25"
+dependencies = [
+ "app-core",
+ "dirs 5.0.1",
  "storage",
  "tempfile",
 ]
@@ -5005,9 +5029,9 @@ name = "media-mpv-desktop"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "base64 0.22.1",
  "block2 0.6.2",
  "cc",
+ "desktop-components",
  "dirs 5.0.1",
  "gpui_video_frame",
  "half",
@@ -5025,7 +5049,6 @@ dependencies = [
  "objc2-io-surface",
  "objc2-metal 0.3.2",
  "rcgen",
- "ring",
  "rustls",
  "sha2 0.10.9",
  "smallvec",

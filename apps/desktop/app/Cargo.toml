@@ -32,9 +32,11 @@ required-features = ["memory-soak"]
 
 [dependencies]
 adapter.workspace = true
+desktop-components.workspace = true
+serde.workspace = true
 app-core.workspace = true
 app-ui.workspace = true
-dirs.workspace = true
+giligili-cli.workspace = true
 media-mpv-desktop.workspace = true
 memory-allocator.workspace = true
 storage.workspace = true

@@ -129,85 +129,22 @@ fn validates_targets_and_environment_errors() -> Result<(), Box<dyn std::error::
     assert!(!bad_env.status.success());
     assert!(String::from_utf8(bad_env.stderr)?.contains("GILIGILI_MODE"));
 
-    let missing_tui = run(dir.path(), None, &[], &["tui"]);
-    assert!(!missing_tui.status.success());
-    assert!(String::from_utf8(missing_tui.stderr)?.contains("giligili-tui"));
-
-    let missing_web = run(dir.path(), None, &[], &["web"]);
-    assert!(!missing_web.status.success());
-    assert!(String::from_utf8(missing_web.stderr)?.contains("giligili-web"));
     Ok(())
 }
 
 #[cfg(unix)]
 #[test]
-fn dispatches_to_companion_web_binary_and_rejects_local_files() -> Result<(), Box<dyn std::error::Error>>
-{
+fn ignores_unmanaged_binaries_on_path() -> Result<(), Box<dyn std::error::Error>> {
     use std::os::unix::fs::PermissionsExt as _;
 
     let dir = tempfile::tempdir()?;
-    let bin_dir = dir.path().join("bin");
-    fs::create_dir_all(&bin_dir)?;
-    let mock_web = bin_dir.join("giligili-web");
-    fs::write(&mock_web, "#!/bin/sh\nprintf '%s\\n' \"$@\"\n")?;
-    fs::set_permissions(&mock_web, fs::Permissions::from_mode(0o755))?;
-
-    let out = run(
-        dir.path(),
-        Some(&bin_dir),
-        &[],
-        &[
-            "web",
-            "--host",
-            "0.0.0.0",
-            "--port",
-            "9123",
-            "--no-open",
-            "BV1GJ411x7h7",
-        ],
-    );
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    let lines: Vec<String> = String::from_utf8(out.stdout)?.lines().map(str::to_owned).collect();
-    assert_eq!(
-        lines,
-        vec![
-            "--host",
-            "0.0.0.0",
-            "--port",
-            "9123",
-            "--no-open",
-            "--",
-            "https://www.bilibili.com/video/BV1GJ411x7h7",
-        ]
-    );
-
-    let escaped = run(dir.path(), Some(&bin_dir), &[("GILIGILI_MODE", "web")], &["--", "web"]);
-    assert!(escaped.status.success(), "{}", String::from_utf8_lossy(&escaped.stderr));
-    let escaped_lines: Vec<String> =
-        String::from_utf8(escaped.stdout)?.lines().map(str::to_owned).collect();
-    assert_eq!(
-        escaped_lines,
-        vec![
-            "--host",
-            "127.0.0.1",
-            "--port",
-            "8787",
-            "--",
-            "https://search.bilibili.com/all?keyword=web",
-        ]
-    );
-
-    let local_video = dir.path().join("clip.mp4");
-    fs::write(&local_video, b"mp4")?;
-    let local_in_web = run(dir.path(), Some(&bin_dir), &[], &["web", &local_video.to_string_lossy()]);
-    assert!(!local_in_web.status.success());
-    assert!(String::from_utf8(local_in_web.stderr)?.contains("本地文件路径"));
-
-    let mock_tui = bin_dir.join("giligili-tui");
-    fs::write(&mock_tui, "#!/bin/sh\nprintf '%s\\n' \"$@\"\n")?;
-    fs::set_permissions(&mock_tui, fs::Permissions::from_mode(0o755))?;
-    let non_tty_tui = run(dir.path(), Some(&bin_dir), &[], &["tui"]);
-    assert!(!non_tty_tui.status.success());
-    assert!(String::from_utf8(non_tty_tui.stderr)?.contains("交互式终端"));
+    for (mode, label) in [("web", "网页版"), ("tui", "终端版")] {
+        let path = dir.path().join(format!("giligili-{mode}"));
+        fs::write(&path, "#!/bin/sh\nexit 0\n")?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;
+        let out = run(dir.path(), Some(dir.path()), &[], &[mode]);
+        assert!(!out.status.success());
+        assert!(String::from_utf8(out.stderr)?.contains(&format!("未配置{label}组件")));
+    }
     Ok(())
 }

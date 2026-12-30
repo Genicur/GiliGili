@@ -25,6 +25,7 @@ use media_mpv::read_flag;
 use media_mpv::{diagnostics, dimensions, wake};
 use media_output::{Backend, Command, Frame, Options, OutputGate, Player, Reporter, Target, Updates};
 
+pub use library::bundled_library;
 use library::load_library;
 use renderer::Renderer;
 use session::{SessionSlot, Sessions};
