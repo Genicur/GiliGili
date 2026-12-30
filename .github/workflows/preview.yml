@@ -9,11 +9,11 @@ on:
         options: [auto, local, hosted]
         default: auto
       target_version:
-        description: Optional target base version (e.g. 0.2.0 for 0.2.0-preview.N)
+        description: Preview base version (defaults to 0.2.0)
         type: string
         default: ''
       platforms:
-        description: Optional comma-separated platforms override (desktop,android,ios,tvos)
+        description: Desktop and Android are included. Add ios or tvos explicitly, separated by commas.
         type: string
         default: ''
   schedule:
@@ -35,8 +35,6 @@ jobs:
     outputs:
       version: ${{ steps.plan.outputs.version }}
       tag: ${{ steps.plan.outputs.tag }}
-      prefix: ${{ steps.plan.outputs.prefix }}
-      unified: ${{ steps.plan.outputs.unified }}
       stable: ${{ steps.plan.outputs.stable }}
       base_tag: ${{ steps.plan.outputs.base_tag }}
       platforms: ${{ steps.plan.outputs.platforms }}
@@ -59,7 +57,7 @@ jobs:
         env:
           RUSTUP_TOOLCHAIN: stable
           GH_TOKEN: ${{ github.token }}
-          TARGET_VERSION: ${{ inputs.target_version || vars.PREVIEW_TARGET_VERSION || '' }}
+          TARGET_VERSION: ${{ inputs.target_version || '' }}
           PLATFORMS_OVERRIDE: ${{ inputs.platforms || '' }}
         shell: bash
         run: |
@@ -70,90 +68,34 @@ jobs:
             echo "Skipping preview while preparing a stable release."
             exit 0
           fi
-          parse_plan() {
-            while IFS='=' read -r key value; do
-              case "$key" in
-                version) version=$value ;;
-                tag) tag=$value ;;
-                prefix) prefix=$value ;;
-                unified) unified=$value ;;
-              esac
-            done < <(scripts/ci preview-plan "$@")
-          }
+          releases=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq 'add')
+          plan=$(scripts/ci preview-plan --stable "$stable" --run "$GITHUB_RUN_NUMBER" \
+            --target "$TARGET_VERSION" --platforms "$PLATFORMS_OVERRIDE" --releases <<< "$releases")
+          if [[ -z "$plan" ]]; then exit 0; fi
 
-          plan_args=(--stable "$stable" --run "$GITHUB_RUN_NUMBER" --previous 0)
-          if [[ -n "$TARGET_VERSION" ]]; then
-            plan_args+=(--target "$TARGET_VERSION")
-          fi
-          parse_plan "${plan_args[@]}"
-          previous=$(gh release list --exclude-drafts --limit 50 --json tagName,isPrerelease |
-            jq -r --arg prefix "$prefix" '[.[] | select(.isPrerelease) | .tagName | select(startswith($prefix)) | ltrimstr($prefix) | select(test("^[1-9][0-9]*$")) | tonumber] | max // 0')
-          plan_args=(--stable "$stable" --run "$GITHUB_RUN_NUMBER" --previous "$previous")
-          if [[ -n "$TARGET_VERSION" ]]; then
-            plan_args+=(--target "$TARGET_VERSION")
-          fi
-          parse_plan "${plan_args[@]}"
-
-          selected=()
+          preview_tags=$(jq -c -f .github/preview-tags.jq <<< "$releases")
           base_tag=$stable
-
-          if [[ "$unified" != true ]]; then
-            if (( previous > 0 )); then base_tag="$prefix$previous"; fi
-            git merge-base --is-ancestor "$base_tag" HEAD
-            scope=$(BEFORE="$base_tag" scripts/ci scope)
-            if ! grep -qx 'preview_desktop=true' <<< "$scope"; then
-              echo "No desktop changes since $base_tag."
-              exit 0
-            fi
-            selected=(desktop)
-          else
-            declare -A forced=()
-            if [[ -n "$PLATFORMS_OVERRIDE" ]]; then
-              IFS=',' read -ra items <<< "$PLATFORMS_OVERRIDE"
-              for item in "${items[@]}"; do
-                item=${item// /}
-                [[ -n "$item" ]] && forced[$item]=1
-              done
-            fi
-
-            preview_tags=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
-              jq 'add' | jq -c -f .github/preview-tags.jq)
-            for platform in desktop android ios tvos; do
-              stable_json=$(curl -fsS --max-time 10 "https://download.giligili.wenmou.top/updates/$platform/stable.json" 2>/dev/null || true)
-              stable_p_tag=$(jq -r '.tag // empty' <<< "$stable_json" 2>/dev/null || true)
-              preview_p_tag=$(jq -r --arg platform "$platform" '.[$platform] // empty' <<< "$preview_tags")
-
-              p_base=$stable
-              for candidate in "$stable_p_tag" "$preview_p_tag"; do
-                if [[ -n "$candidate" ]] && git merge-base --is-ancestor "$candidate" HEAD 2>/dev/null; then
-                  if git merge-base --is-ancestor "$p_base" "$candidate" 2>/dev/null; then
-                    p_base=$candidate
-                  fi
-                fi
-              done
-
-              should_build=false
-              if [[ -n "$PLATFORMS_OVERRIDE" ]]; then
-                [[ -n "${forced[$platform]:-}" ]] && should_build=true
-              else
-                scope=$(BEFORE="$p_base" scripts/ci scope)
-                if grep -qx "preview_${platform}=true" <<< "$scope"; then
-                  should_build=true
-                fi
-              fi
-
-              if [[ "$should_build" == true ]]; then
-                selected+=("$platform")
+          changed=false
+          for platform in desktop android; do
+            stable_p_tag=$(curl -fsS --max-time 10 "https://download.giligili.wenmou.top/updates/$platform/stable.json" |
+              jq -r '.tag // empty' || true)
+            preview_p_tag=$(jq -r --arg platform "$platform" '.[$platform] // empty' <<< "$preview_tags")
+            p_base=$stable
+            for candidate in "$stable_p_tag" "$preview_p_tag"; do
+              if [[ -n "$candidate" ]] && git merge-base --is-ancestor "$candidate" HEAD 2>/dev/null &&
+                 git merge-base --is-ancestor "$p_base" "$candidate" 2>/dev/null; then
+                p_base=$candidate
               fi
             done
-
-            if (( ${#selected[@]} == 0 )); then
-              echo "No platform changes since last release or preview."
-              exit 0
+            if [[ "$p_base" == "$preview_p_tag" ]] && git merge-base --is-ancestor "$base_tag" "$p_base"; then
+              base_tag=$p_base
             fi
-            if (( previous > 0 )) && git merge-base --is-ancestor "$prefix$previous" HEAD 2>/dev/null; then
-              base_tag="$prefix$previous"
-            fi
+            scope=$(BEFORE="$p_base" scripts/ci scope)
+            if grep -qx "preview_${platform}=true" <<< "$scope"; then changed=true; fi
+          done
+          if [[ "$changed" == false && -z "$PLATFORMS_OVERRIDE" ]]; then
+            echo "No desktop or Android changes."
+            exit 0
           fi
 
           commit=$GITHUB_SHA
@@ -171,15 +113,10 @@ jobs:
             esac
           done
 
-          platforms_csv=$(IFS=,; echo "${selected[*]}")
           {
             echo "stable=$stable"
-            echo "version=$version"
-            echo "tag=$tag"
-            echo "prefix=$prefix"
-            echo "unified=$unified"
+            echo "$plan"
             echo "base_tag=$base_tag"
-            echo "platforms=$platforms_csv"
           } >> "$GITHUB_OUTPUT"
 
   pin:
@@ -231,11 +168,9 @@ jobs:
       RUSTUP_TOOLCHAIN: stable
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ needs.plan.outputs.tag }}
-      PREFIX: ${{ needs.plan.outputs.prefix }}
       STABLE: ${{ needs.plan.outputs.stable }}
       PREVIEW_BASE: ${{ needs.plan.outputs.base_tag }}
       PLATFORMS: ${{ needs.plan.outputs.platforms }}
-      UNIFIED: ${{ needs.plan.outputs.unified }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -253,7 +188,7 @@ jobs:
           save-if: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          pattern: '{giligili-build-*.json,giligili-*.AppImage,giligili-*.exe,giligili-*.dmg,giligili-android.apk,giligili-android-tv.apk,giligili-ios-*.app.zip,giligili-tvos-*.app.zip}'
+          pattern: '{giligili-build-*.json,giligili-*.AppImage,giligili-*.exe,giligili-*.dmg,giligili-*.ggf,giligili-android.apk,giligili-android-tv.apk,giligili-ios-*.app.zip,giligili-tvos-*.app.zip}'
           merge-multiple: true
           skip-decompress: true
           path: packages
@@ -267,6 +202,11 @@ jobs:
               desktop|android)
                 mapfile -t installers < ".github/$platform-installers"
                 files+=("${installers[@]/#/packages/}")
+                if [[ "$platform" == desktop ]]; then
+                  for installer in "${installers[@]}"; do
+                    files+=("packages/${installer%.*}-tui.ggf" "packages/${installer%.*}-web.ggf")
+                  done
+                fi
                 ;;
               ios)
                 files+=(packages/giligili-ios-arm64.app.zip)
@@ -275,9 +215,7 @@ jobs:
                 files+=(packages/giligili-tvos-arm64.app.zip)
                 ;;
             esac
-            if [[ "$UNIFIED" == true ]]; then
-              files+=("packages/giligili-build-$platform.json")
-            fi
+            files+=("packages/giligili-build-$platform.json")
           done
           notes=$(scripts/ci release-notes \
             --tag "$TAG" \
@@ -289,20 +227,14 @@ jobs:
             --preview-commit "$GITHUB_SHA")
           bash .github/publish-release "$TAG" "$GITHUB_SHA" "$STABLE" "$notes" "${files[@]}"
 
-      - name: Keep the latest preview for each platform
+      - name: Keep only the newly published preview
         shell: bash
         run: |
           releases=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq 'add')
-          keep_args=()
-          if [[ "$UNIFIED" == true ]]; then
-            tags=$(jq -c -f .github/preview-tags.jq <<< "$releases")
-            jq -e --arg tag "$TAG" --arg platforms "$PLATFORMS" '
-              . as $tags | all($platforms | split(",")[]; $tags[.] == $tag)' <<< "$tags" >/dev/null
-            while read -r tag; do
-              keep_args+=(--keep-tag "$tag")
-            done < <(jq -r '.[]' <<< "$tags")
-          fi
-          older=$(scripts/ci stale-previews --prefix "$PREFIX" --current-run "$GITHUB_RUN_NUMBER" "${keep_args[@]}" <<< "$releases")
+          tags=$(jq -c -f .github/preview-tags.jq <<< "$releases")
+          jq -e --arg tag "$TAG" --arg platforms "$PLATFORMS" '
+            . as $tags | all($platforms | split(",")[]; $tags[.] == $tag)' <<< "$tags" >/dev/null
+          older=$(scripts/ci stale-previews --current-run "$GITHUB_RUN_NUMBER" <<< "$releases")
           while read -r tag; do
             if [[ -n "$tag" ]]; then
               gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes

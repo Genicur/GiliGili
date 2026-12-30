@@ -513,6 +513,28 @@ jobs:
           overwrite: true
           if-no-files-found: error
 
+  web_assets:
+    needs: plan
+    if: needs.plan.outputs.macos == 'true' || needs.plan.outputs.linux == 'true' || needs.plan.outputs.windows == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/wasm-tools
+      - name: Build the shared NSH web assets
+        run: |
+          mkdir -p outputs/mobile/build/sources
+          bash scripts/mobile/nsh-checkout outputs/mobile/build/sources/nsh-runtime "$(cat scripts/mobile/nsh.rev)"
+          bash apps/web/nsh/build.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: frontend-web-assets
+          path: apps/web/nsh/dist
+          if-no-files-found: error
+          retention-days: 1
+
   libmpv_x64:
     needs: plan
     if: &linux needs.plan.outputs.linux == 'true'
@@ -554,8 +576,11 @@ jobs:
 
   linux:
     name: x86_64-unknown-linux-gnu
-    needs: [plan, route, linux_host, libmpv_x64, linux_fallback]
-    if: "!cancelled() && needs.libmpv_x64.result == 'success'"
+    outputs:
+      tui_component: ${{ steps.frontends.outputs.tui }}
+      web_component: ${{ steps.frontends.outputs.web }}
+    needs: [plan, route, linux_host, libmpv_x64, linux_fallback, web_assets]
+    if: "!cancelled() && needs.libmpv_x64.result == 'success' && needs.web_assets.result == 'success'"
     runs-on: ${{ needs.linux_host.outputs.appimage == 'true' && needs.route.outputs.linux || needs.linux_fallback.outputs.linux || 'ubuntu-24.04' }}
     container: ubuntu:22.04
     timeout-minutes: 90
@@ -662,6 +687,9 @@ jobs:
           key: appimage-tools-${{ env.RUST_TARGET }}-${{ hashFiles('tools/xtask/src/bundle/linux.rs') }}
           restore-keys: appimage-tools-${{ env.RUST_TARGET }}-
 
+      - &frontends
+        id: frontends
+        uses: ./.github/actions/build-frontends
       - &build-release
         name: Build release
         shell: bash
@@ -720,7 +748,7 @@ jobs:
       - *upload-installer
 
   linux_arm64:
-    needs: [plan, libmpv_arm64]
+    needs: [plan, libmpv_arm64, web_assets]
     if: *linux
     name: aarch64-unknown-linux-gnu
     runs-on: ubuntu-24.04-arm
@@ -735,7 +763,7 @@ jobs:
     steps: *appimage-steps
 
   flatpak:
-    needs: plan
+    needs: [plan, linux]
     if: &stable-linux inputs.preview_version == '' && needs.plan.outputs.linux == 'true'
     name: Flatpak Linux x64
     runs-on: ubuntu-24.04
@@ -771,6 +799,9 @@ jobs:
           restore-keys: flatpak-state-x64-
 
       - name: Build Flatpak
+        env:
+          GILIGILI_TUI_COMPONENT: ${{ needs.linux.outputs.tui_component }}
+          GILIGILI_WEB_COMPONENT: ${{ needs.linux.outputs.web_component }}
         run: bash scripts/desktop/linux/build-flatpak "dist/$ARTIFACT_NAME"
 
       - name: Install Flatpak and test video and audio
@@ -790,7 +821,7 @@ jobs:
       - *upload-installer
 
   windows:
-    needs: plan
+    needs: [plan, web_assets]
     if: needs.plan.outputs.windows == 'true'
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
@@ -849,6 +880,7 @@ jobs:
       - *install-rust
       - *cache-rust
       - uses: ./.github/actions/build-libmpv
+      - *frontends
       - *build-release
 
       - name: Build Windows packages
@@ -883,8 +915,8 @@ jobs:
           if-no-files-found: error
 
   macos:
-    needs: [plan, route, apple_host]
-    if: "!cancelled() && needs.plan.outputs.macos == 'true'"
+    needs: [plan, route, apple_host, web_assets]
+    if: "!cancelled() && needs.plan.outputs.macos == 'true' && needs.web_assets.result == 'success'"
     name: ${{ matrix.target }}
     runs-on: ${{ needs.apple_host.outputs[matrix.cpu] == 'true' && needs.route.outputs.macos || matrix.runner }}
     timeout-minutes: 120
@@ -948,6 +980,7 @@ jobs:
       - *install-rust
       - *cache-rust
       - uses: ./.github/actions/build-libmpv
+      - *frontends
       - *build-release
       - name: Build macOS DMG
         shell: bash

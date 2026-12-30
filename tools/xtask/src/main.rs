@@ -20,6 +20,9 @@ fn main() -> Result<()> {
         [operation, rest @ ..] if operation == "aur" => aur::run(rest),
         [operation, rest @ ..] if operation == "bundle" => bundle::run(rest),
         [operation, dir] if operation == "build-libmpv" => build_mpv(Path::new(dir)),
+        [operation, binary, target] if operation == "pack-frontend" => {
+            interpolation::pack_frontend(Path::new(binary), Path::new(target))
+        }
         [operation, binary, source, target] if operation == "pack-rife" => {
             interpolation::pack(Path::new(binary), Path::new(source), Path::new(target))
         }
@@ -39,7 +42,7 @@ fn main() -> Result<()> {
             github::stage(repository, branch, commit, Path::new(destination), platforms)
         }
         _ => bail!(
-            "Usage: xtask stage <repository> <branch> <commit> <destination> [platforms] | xtask store | xtask aur ... | xtask bundle ... | xtask build-libmpv <directory> | xtask pack-rife <binary> <source> <target>"
+            "Usage: xtask stage <repository> <branch> <commit> <destination> [platforms] | xtask store | xtask aur ... | xtask bundle ... | xtask build-libmpv <directory> | xtask pack-frontend <binary> <target> | xtask pack-rife <binary> <source> <target>"
         ),
     }
 }

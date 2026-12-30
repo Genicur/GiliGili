@@ -14,6 +14,11 @@ cache=${CARGO_HOME:-$HOME/.cargo}
 "$toolchain/bin/cargo" fetch --locked --target x86_64-unknown-linux-gnu
 mkdir -p "$work/cargo"
 args=()
+for key in GILIGILI_TUI_COMPONENT GILIGILI_WEB_COMPONENT; do
+    if [[ -n ${!key:-} ]]; then
+        args+=(--env="$key=${!key}")
+    fi
+done
 if [[ -n ${CARGO_BUILD_JOBS:-} ]]; then
     args+=(--env="CARGO_BUILD_JOBS=$CARGO_BUILD_JOBS")
 fi

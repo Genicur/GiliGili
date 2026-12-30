@@ -647,7 +647,9 @@ pub fn check_in(root: &Path, strict: bool) -> Result<()> {
     mobile_lock_expected.extend(shared.clone());
     let widgets_version = read_package_version(&root.join("ui/nsh/widgets/Cargo.toml"))?;
     mobile_lock_expected.insert("ui-nsh-widgets".into(), widgets_version);
-    verify_lockfile(&root.join("apps/mobile/Cargo.lock"), &mobile_lock_expected, false)?;
+    for path in nsh_lockfiles(root) {
+        verify_lockfile(&path, &mobile_lock_expected, false)?;
+    }
 
     let mut mpv_lock_expected = shared;
     let mpv_version = read_package_version(&root.join("apps/mobile/mpv/Cargo.toml"))?;
@@ -685,6 +687,15 @@ pub fn check_in(root: &Path, strict: bool) -> Result<()> {
     Ok(())
 }
 
+fn nsh_lockfiles(root: &Path) -> impl Iterator<Item = PathBuf> {
+    std::iter::once(root.join("apps/mobile/Cargo.lock")).chain(
+        ["apps/tui/Cargo.lock", "apps/web/nsh/Cargo.lock"]
+            .map(|path| root.join(path))
+            .into_iter()
+            .filter(|path| path.is_file()),
+    )
+}
+
 pub fn sync_in(root: &Path, target: Option<&str>, desktop_only_if_legacy: bool) -> Result<()> {
     let root_manifest_path = root.join("Cargo.toml");
     let root_manifest = fs::read_to_string(&root_manifest_path)?;
@@ -717,12 +728,10 @@ pub fn sync_in(root: &Path, target: Option<&str>, desktop_only_if_legacy: bool) 
 
     let mut mobile_lock_map = workspace_versions(&mobile_manifest_path, &version_str)?;
     mobile_lock_map.extend(shared.clone());
-    let mobile_lock_path = root.join("apps/mobile/Cargo.lock");
-    let mobile_lock = fs::read_to_string(&mobile_lock_path)?;
-    fs::write(
-        &mobile_lock_path,
-        rewrite_lock_versions(&mobile_lock, &mobile_lock_map, false)?,
-    )?;
+    for path in nsh_lockfiles(root) {
+        let lock = fs::read_to_string(&path)?;
+        fs::write(path, rewrite_lock_versions(&lock, &mobile_lock_map, false)?)?;
+    }
 
     let mpv_lock_path = root.join("apps/mobile/mpv/Cargo.lock");
     let mpv_lock = fs::read_to_string(&mpv_lock_path)?;

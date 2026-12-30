@@ -35,6 +35,31 @@ pub fn pack(binary: &Path, source: &Path, target: &Path) -> Result<()> {
             && graph.lines().any(|line| line.ends_with("331 332")),
         "Unexpected RIFE 4.6 flow or mask"
     );
+    let public = sign(archive, target)?;
+    fs::write(target.with_extension("pub"), public)?;
+    Ok(())
+}
+
+pub fn pack_frontend(binary: &Path, target: &Path) -> Result<()> {
+    use sha2::{Digest, Sha256};
+    let name = target
+        .file_name()
+        .and_then(|s| s.to_str())
+        .context("Invalid package name")?;
+    let data = fs::read(binary)?;
+    let digest = Sha256::digest(&data);
+    let mut archive = ZipWriter::new(Cursor::new(Vec::new()));
+    archive.start_file(
+        "worker",
+        SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated),
+    )?;
+    archive.write_all(&data)?;
+    let public = sign(archive, target)?;
+    println!("{name}:{public}:{digest:x}");
+    Ok(())
+}
+
+fn sign(archive: ZipWriter<Cursor<Vec<u8>>>, target: &Path) -> Result<String> {
     let mut bytes = archive.finish()?.into_inner();
     let secret = Ed25519KeyPair::generate_pkcs8(&rand::SystemRandom::new())
         .ok()
@@ -44,6 +69,5 @@ pub fn pack(binary: &Path, source: &Path, target: &Path) -> Result<()> {
         .context("Invalid key")?;
     bytes.extend_from_slice(key.sign(&bytes).as_ref());
     fs::write(target, bytes)?;
-    fs::write(target.with_extension("pub"), STANDARD.encode(key.public_key()))?;
-    Ok(())
+    Ok(STANDARD.encode(key.public_key()))
 }

@@ -283,9 +283,16 @@ fn has_platform_installers(platform: StagePlatform, artifacts: &[Artifact]) -> b
             } else {
                 ANDROID_INSTALLERS
             };
-            installers
-                .lines()
-                .all(|name| artifacts.iter().any(|artifact| artifact.name == name))
+            let contains = |name: &str| artifacts.iter().any(|artifact| artifact.name == name);
+            installers.lines().all(|name| {
+                contains(name)
+                    && (platform != StagePlatform::Desktop
+                        || name.rsplit_once('.').is_some_and(|(stem, _)| {
+                            ["tui", "web"]
+                                .iter()
+                                .all(|mode| contains(&format!("{stem}-{mode}.ggf")))
+                        }))
+            })
         }
         StagePlatform::Ios => artifacts.iter().any(|artifact| {
             artifact.name == "giligili-ios-arm64.app.zip" || artifact.name == "giligili-ios-arm64.ipa"
@@ -506,6 +513,26 @@ pub fn fetch_msix(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn desktop_release_requires_components_for_every_installer() -> Result<()> {
+        let mut assets = Vec::new();
+        for installer in include_str!("../../../.github/desktop-installers").lines() {
+            let (stem, _) = installer.rsplit_once('.').context("Missing installer extension")?;
+            for name in [
+                installer.to_owned(),
+                format!("{stem}-tui.ggf"),
+                format!("{stem}-web.ggf"),
+            ] {
+                assert_eq!(artifact_directory(StagePlatform::Desktop, &name), Some("release"));
+                assets.push(serde_json::from_value(serde_json::json!({"name": name}))?);
+            }
+        }
+        assert!(has_platform_installers(StagePlatform::Desktop, &assets));
+        assets.pop();
+        assert!(!has_platform_installers(StagePlatform::Desktop, &assets));
+        Ok(())
+    }
 
     #[test]
     fn android_release_requires_both_arm64_installers_in_one_build() -> Result<()> {

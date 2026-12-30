@@ -183,7 +183,27 @@ fn classify(path: &str) -> (Jobs, PreviewPlatforms) {
                 | "scripts/desktop/linux/AppRun"
                 | "scripts/desktop/linux/giligili.desktop"
         );
-    if desktop_input && DESKTOP.iter().any(|job| jobs.contains(job)) {
+    let frontend_input = [
+        "apps/tui/",
+        "apps/web/server/",
+        "apps/web/nsh/src/",
+        "apps/web/nsh/web/",
+        "apps/web/demo/",
+        "apps/mobile/client/",
+        "ui/nsh/",
+    ]
+    .iter()
+    .any(|prefix| path.starts_with(prefix))
+        && !path.starts_with("ui/nsh/tests/")
+        || matches!(
+            path,
+            "apps/web/nsh/Cargo.toml"
+                | "apps/web/nsh/Cargo.lock"
+                | "apps/web/nsh/build.sh"
+                | "apps/web/nsh/build.rs"
+                | "scripts/mobile/nsh.rev"
+        );
+    if frontend_input || desktop_input && DESKTOP.iter().any(|job| jobs.contains(job)) {
         previews.insert(Platform::Desktop);
     }
 
@@ -314,6 +334,9 @@ mod tests {
         }
         for path in [
             "ui/gpui/app/src/lib.rs",
+            "apps/tui/src/video.rs",
+            "apps/web/server/src/main.rs",
+            "apps/web/nsh/src/lib.rs",
             "scripts/desktop/build-libmpv",
             "tools/xtask/src/bundle/macos.rs",
             "scripts/desktop/linux/AppRun",
@@ -329,10 +352,7 @@ mod tests {
             classify("apps/tvos/Sources/MediaRelay.swift").1,
             PreviewPlatforms::from([Platform::Ios, Platform::Tvos])
         );
-        assert_eq!(
-            classify("ui/nsh/src/lib.rs").1,
-            PreviewPlatforms::from([Platform::Android, Platform::Ios, Platform::Tvos])
-        );
+        assert_eq!(classify("ui/nsh/src/lib.rs").1, all_previews());
         assert_eq!(
             classify("assets/brand/mobile/icon.png").1,
             PreviewPlatforms::from([Platform::Android, Platform::Ios, Platform::Tvos])
