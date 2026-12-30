@@ -219,10 +219,13 @@ mod tests {
             assert!(!cover.contains("hdslb.com"));
         }
 
+        assert!(rec.cards.iter().all(|card| !card.followed));
         let pop = app.feeds().popular_page(1, None).unwrap();
         assert_eq!(pop.cards.len(), 16);
+        assert!(pop.cards.iter().all(|card| !card.followed));
         let ranking = app.feeds().ranking_cards(RankCategory::Knowledge, None).unwrap();
         assert!(!ranking.is_empty());
+        assert!(ranking.iter().all(|card| !card.followed));
 
         let first_bvid = rec.cards[0].bvid().unwrap();
         let detail = app

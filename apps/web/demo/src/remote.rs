@@ -318,7 +318,7 @@ impl Feeds for DemoRemote {
             .videos
             .iter()
             .filter(|v| !guard.disliked_aids.contains(&v.aid) && !guard.is_blocked(v.owner_id))
-            .map(|v| v.to_feed_card(guard.is_followed(v.owner_id)))
+            .map(|v| v.to_feed_card(false))
             .collect();
         if !cards.is_empty() && page_idx > 0 {
             let shift = (page_idx * 4) % cards.len();
@@ -346,7 +346,7 @@ impl Feeds for DemoRemote {
         let cards = vids
             .iter()
             .filter(|v| !guard.is_blocked(v.owner_id))
-            .map(|v| v.to_feed_card(guard.is_followed(v.owner_id)))
+            .map(|v| v.to_feed_card(false))
             .collect();
         Ok(FeedCardsPage { cards, next: None })
     }
@@ -370,10 +370,7 @@ impl Feeds for DemoRemote {
             vids = guard.videos.iter().collect();
         }
         vids.sort_by_key(|a| std::cmp::Reverse(a.likes_count));
-        Ok(vids
-            .into_iter()
-            .map(|v| v.to_feed_card(guard.is_followed(v.owner_id)))
-            .collect())
+        Ok(vids.into_iter().map(|v| v.to_feed_card(false)).collect())
     }
 
     fn weekly_issues(&self, _cookie: Option<&HeaderValue>) -> Result<Vec<WeeklyIssue>, RequestError> {
@@ -398,11 +395,7 @@ impl Feeds for DemoRemote {
 
     fn weekly(&self, number: u32, _cookie: Option<&HeaderValue>) -> Result<Vec<Card>, RequestError> {
         let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let mut cards: Vec<Card> = guard
-            .videos
-            .iter()
-            .map(|v| v.to_feed_card(guard.is_followed(v.owner_id)))
-            .collect();
+        let mut cards: Vec<Card> = guard.videos.iter().map(|v| v.to_feed_card(false)).collect();
         if number % 2 == 1 && cards.len() > 4 {
             cards.rotate_left(3);
         }
@@ -419,7 +412,7 @@ impl Feeds for DemoRemote {
             .videos
             .iter()
             .filter(|v| &v.bvid != bvid && !guard.is_blocked(v.owner_id))
-            .map(|v| v.to_feed_card(guard.is_followed(v.owner_id)))
+            .map(|v| v.to_feed_card(false))
             .collect())
     }
 }
