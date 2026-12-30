@@ -208,7 +208,7 @@ fn palette_scope(palette: Palette, compact_scrollbars: bool, cx: &App) -> Render
 }
 
 impl Palette {
-    pub fn segmented_background(self) -> gpui_kit::Hsla {
+    fn segmented_background(self) -> gpui_kit::Hsla {
         if self.has_wallpaper() {
             rgb(self.ink).opacity(0.15 * self.interface_alpha()).into()
         } else if self.is_dark() {
@@ -345,7 +345,8 @@ fn apply_colors(theme: &mut Theme, palette: Palette) {
     colors.button_info_active = colors.info;
 }
 
-pub use ui_core::design::{COVER_TIME, player};
+pub(crate) use ui_core::design::COVER_TIME;
+pub use ui_core::design::player;
 
 #[cfg(test)]
 mod tests {

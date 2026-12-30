@@ -145,7 +145,7 @@ pub fn scroll_actions(
     )
 }
 
-pub fn section_divider(section: Div, palette: Palette) -> Div {
+fn section_divider(section: Div, palette: Palette) -> Div {
     section.border_b_1().border_color(palette.panel_border().opacity(0.65))
 }
 

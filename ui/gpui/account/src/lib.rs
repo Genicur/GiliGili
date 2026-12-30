@@ -363,7 +363,7 @@ pub fn login_button<T: 'static>(
     }
 }
 
-pub fn open_add_account(window: &mut Window, cx: &mut App) {
+fn open_add_account(window: &mut Window, cx: &mut App) {
     login::open(LoginIntent::Add, window, cx);
 }
 

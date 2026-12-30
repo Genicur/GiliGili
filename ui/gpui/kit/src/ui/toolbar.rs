@@ -63,7 +63,7 @@ impl ToolbarButton {
         Self { button, width, label: Some(label), menu: None }
     }
 
-    pub fn menu(
+    fn menu(
         mut self,
         build: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
     ) -> Self {

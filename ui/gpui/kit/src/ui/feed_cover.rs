@@ -971,7 +971,7 @@ pub(super) fn clear(window: &mut Window, cx: &mut App) {
     }
 }
 
-pub fn feed_cover(url: Option<&str>) -> Div {
+pub(crate) fn feed_cover(url: Option<&str>) -> Div {
     super::display_cover(url, ObjectFit::Cover, super::COVER_RADIUS)
 }
 

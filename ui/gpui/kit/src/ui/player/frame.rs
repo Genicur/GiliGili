@@ -490,7 +490,7 @@ impl Render for VideoFrame {
 pub struct Brightness(f32);
 
 impl Brightness {
-    pub fn adjust(&mut self, delta: f32) -> String {
+    pub(super) fn adjust(&mut self, delta: f32) -> String {
         self.0 = (self.0 - delta).clamp(0., 0.9);
         format!("亮度 {:.0}%", (1. - self.0) * 100.)
     }

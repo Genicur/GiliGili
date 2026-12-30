@@ -395,7 +395,9 @@ impl LocalHistory {
             .map_or(Identity::Guest, Identity::Saved)
     }
 
-    pub fn recent_playback(cx: &App) -> impl FnOnce(&[Bvid]) -> HashMap<Bvid, (i64, ResumePoint)> + '_ {
+    pub(crate) fn recent_playback(
+        cx: &App,
+    ) -> impl FnOnce(&[Bvid]) -> HashMap<Bvid, (i64, ResumePoint)> + '_ {
         move |bvids| {
             if cx.global::<Incognito>().is_enabled() {
                 return HashMap::new();

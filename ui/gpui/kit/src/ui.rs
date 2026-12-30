@@ -72,7 +72,8 @@ pub mod width;
 pub mod tick_slider;
 pub mod toolbar;
 pub use auth_gate::AuthGateEmptyState;
-pub use feed_cover::{FeedCoverFrame, begin_feed_cover_frame, feed_cover, release_home_covers};
+pub use feed_cover::{FeedCoverFrame, begin_feed_cover_frame, release_home_covers};
+pub(crate) use feed_cover::feed_cover;
 #[cfg(feature = "memory-soak")]
 pub use feed_cover::take_painted_covers;
 use image_cache::{ImageCache, ImageKey, PageImage};
@@ -477,7 +478,7 @@ impl Asset for LocalImage {
 struct CoverImage;
 
 #[derive(Clone, Hash, PartialEq, Eq)]
-pub struct CoverSource {
+pub(crate) struct CoverSource {
     url: Arc<str>,
     variant: CoverVariant,
 }
@@ -837,7 +838,7 @@ fn load_sized_cover(
     feed_cover::load(url.into(), size, image_policy::Visibility::Visible, window, cx)
 }
 
-pub fn load_contained_image(
+pub(in crate::ui) fn load_contained_image(
     url: &str,
     size: gpui_kit::Size<Pixels>,
     window: &mut Window,

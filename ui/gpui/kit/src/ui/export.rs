@@ -25,7 +25,7 @@ pub enum ExportKind {
     Subtitle,
 }
 
-pub fn default_directory(kind: ExportKind) -> Result<PathBuf, String> {
+fn default_directory(kind: ExportKind) -> Result<PathBuf, String> {
     #[cfg(target_arch = "wasm32")]
     {
         let _ = kind;

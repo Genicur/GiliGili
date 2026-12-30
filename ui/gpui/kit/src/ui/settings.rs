@@ -682,11 +682,11 @@ impl SegmentColors {
         self.divider
     }
 
-    pub fn selected_border(self) -> Hsla {
+    fn selected_border(self) -> Hsla {
         self.selected_border
     }
 
-    pub fn unselected_chip_bg(self) -> Option<Hsla> {
+    fn unselected_chip_bg(self) -> Option<Hsla> {
         self.unselected_chip_bg
     }
 

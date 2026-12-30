@@ -311,7 +311,7 @@ impl Palette {
         }
     }
 
-    pub fn input_border(self) -> Rgba {
+    pub(super) fn input_border(self) -> Rgba {
         if self.has_wallpaper() {
             self.panel_border()
         } else if self.is_dark() {
@@ -331,7 +331,7 @@ impl Palette {
         }
     }
 
-    pub fn slider_rail(self) -> Rgba {
+    pub(in crate::ui) fn slider_rail(self) -> Rgba {
         if self.has_wallpaper() {
             rgb(self.panel_ink()).opacity(0.32)
         } else if self.is_dark() {
@@ -421,7 +421,7 @@ impl Palette {
         }
     }
 
-    pub fn segment_fill(self) -> Option<Rgba> {
+    pub(super) fn segment_fill(self) -> Option<Rgba> {
         if self.has_generated_colors() && !self.has_wallpaper() {
             return Some(self.selection_fill());
         }
@@ -502,7 +502,7 @@ impl Palette {
         rgb(self.ink).opacity(fill.a.sqrt() * if self.is_dark() { 0.045 } else { 0.09 })
     }
 
-    pub fn navigation_fill(self) -> Rgba {
+    pub(in crate::ui) fn navigation_fill(self) -> Rgba {
         let opacity = self.panel.map_or(1., |panel| f32::from(panel.chrome_opacity) / 100.);
         rgb(self.chrome).opacity(opacity)
     }
@@ -562,7 +562,7 @@ impl Palette {
             .unwrap_or_else(|| Self::for_settings(&cx.global::<CurrentSettings>().0, window, cx))
     }
 
-    pub fn for_settings(settings: &Settings, window: &Window, cx: &App) -> Self {
+    fn for_settings(settings: &Settings, window: &Window, cx: &App) -> Self {
         let palette = Self::for_theme(&settings.theme, window);
         if settings.backdrop_mode() == BackdropMode::Frosted {
             palette.with_backdrop(settings.backdrop, BackdropCapabilities::for_window(window, cx), None)

@@ -48,7 +48,7 @@ use crate::{
     content::{CardGrid, copy_link_menu},
     ui::{
         self, Palette,
-        browse::{BrowseSections, StripPlacement, filter_button, scroll_by, sub_tab, sub_tab_bar},
+        browse::{BrowseSections, StripPlacement, filter_button, sub_tab, sub_tab_bar},
         reveal::CoverReveal,
     },
 };
@@ -1398,39 +1398,15 @@ impl MainView {
         .left_0()
         .w(px(content_width))
         .h(style.layout.cover);
-        let offset = -rail.offset().x;
-        let arrows = [
-            ("向左翻页", IconName::ChevronLeft, 1., offset > px(0.5)),
-            ("向右翻页", IconName::ChevronRight, -1., overflow - offset > px(0.5)),
-        ]
-        .into_iter()
-        .filter(|(_, _, _, available)| *available)
-        .map(|(label, icon, direction, _)| {
-            let rail = rail.clone();
-            let size = px(28. * scale);
-            div()
-                .id(label)
-                .absolute()
-                .top((style.layout.cover - size) / 2.)
-                .when(direction > 0., |arrow| arrow.left_2())
-                .when(direction < 0., |arrow| arrow.right_2())
-                .opacity(0.)
-                .group_hover("continue-following", |arrow| arrow.opacity(1.))
-                .child(
-                    ui::page::icon_button("page", icon, label)
-                        .outline()
-                        .rounded_full()
-                        .p_0()
-                        .size(size)
-                        .bg(palette.popover_fill())
-                        .border_color(palette.panel_border())
-                        .text_color(rgb(palette.ink))
-                        .tab_stop(false)
-                        .on_click(move |_, window, _| {
-                            scroll_by(&rail, rail.bounds().size.width * (direction * 0.75), window);
-                        }),
-                )
-        });
+        let arrows = crate::live_browse::rail_scroll_arrows(
+            rail,
+            overflow,
+            style.layout.cover,
+            scale,
+            "continue-following",
+            ["向左翻页", "向右翻页"],
+            palette,
+        );
         let row = div()
             .gap(px(gap))
             .child(coordinate_row)

@@ -226,19 +226,10 @@ impl SettingsView {
                 return;
             }
         };
-        let flag = |label: &'static str, value, field: PlayerFlag| {
-            (
-                card,
-                label,
-                "",
-                settings_switch(label, label, value, cx)
-                    .on_change(cx.listener(move |view, &checked, _, cx| {
-                        view.edit_player_options(cx, |options| *field(options) = checked);
-                    }))
-                    .into_any_element(),
-            )
-        };
-        rows.add(flag("进入详情页自动播放", options.autoplay, |o| &mut o.autoplay), cx);
+        rows.add(
+            self.player_flag_row("进入详情页自动播放", options.autoplay, |o| &mut o.autoplay, cx),
+            cx,
+        );
         if let Some(current) = END_BEHAVIORS
             .iter()
             .copied()
@@ -398,39 +389,51 @@ impl SettingsView {
         )
     }
 
+    fn player_flag_row(
+        &self,
+        label: &'static str,
+        value: bool,
+        field: PlayerFlag,
+        cx: &Context<Self>,
+    ) -> Row {
+        (
+            Card::PlaybackBehavior,
+            label,
+            "",
+            settings_switch(label, label, value, cx)
+                .on_change(cx.listener(move |view, &checked, _, cx| {
+                    view.edit_player_options(cx, |options| *field(options) = checked);
+                }))
+                .into_any_element(),
+        )
+    }
+
     fn interaction_rows(
         &self,
         options: &PlayerOptions,
         palette: Palette,
         cx: &Context<Self>,
     ) -> [Vec<Row>; 2] {
-        let card = Card::PlaybackBehavior;
-        let flag = |label: &'static str, value, field: PlayerFlag| {
-            (
-                card,
-                label,
-                "",
-                settings_switch(label, label, value, cx)
-                    .on_change(cx.listener(move |view, &checked, _, cx| {
-                        view.edit_player_options(cx, |options| *field(options) = checked);
-                    }))
-                    .into_any_element(),
-            )
-        };
         let [buttons, progress] = self.control_rows(options, palette, cx);
         let fullscreen = vec![
-            flag("开始播放时进入全屏", options.enter_fullscreen, |o| {
-                &mut o.enter_fullscreen
-            }),
-            flag("播放结束时退出全屏", options.exit_fullscreen, |o| {
-                &mut o.exit_fullscreen
-            }),
+            self.player_flag_row(
+                "开始播放时进入全屏",
+                options.enter_fullscreen,
+                |o| &mut o.enter_fullscreen,
+                cx,
+            ),
+            self.player_flag_row(
+                "播放结束时退出全屏",
+                options.exit_fullscreen,
+                |o| &mut o.exit_fullscreen,
+                cx,
+            ),
             buttons,
         ];
         let controls = vec![
             progress,
             (
-                card,
+                Card::PlaybackBehavior,
                 ONLINE_VIEWERS,
                 "在视频、番剧和影视画面的左上角显示同时观看人数。",
                 self.settings_toggle(
@@ -445,10 +448,11 @@ impl SettingsView {
             self.volume_limit_row(cx),
             self.balance_row(cx),
             self.audio_delay_row(cx),
-            flag(
+            self.player_flag_row(
                 "最小化时暂停，恢复窗口后继续播放（仅音频除外）",
                 options.pause_hidden,
                 |o| &mut o.pause_hidden,
+                cx,
             ),
         ];
         [fullscreen, controls]

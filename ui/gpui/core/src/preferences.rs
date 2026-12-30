@@ -1,6 +1,6 @@
 pub mod changes;
 pub use danmaku_core::preferences as danmaku;
-pub use app_core::feed::preferences::{self as feed, append_keywords, contains_keyword, parse_keywords};
+pub use app_core::feed::preferences::{self as feed, append_keywords, contains_keyword};
 pub mod media;
 pub use ui_model::messages::{badge as message_badge, badge::MessagePrefs};
 
@@ -336,14 +336,14 @@ impl ThemeSettings {
         }
     }
 
-    pub fn light(&self) -> LightTheme {
+    fn light(&self) -> LightTheme {
         match self.selection {
             ThemeSelection::Preset(ThemePreset::Light(theme)) => theme,
             _ => self.light_theme.unwrap_or_default(),
         }
     }
 
-    pub fn dark(&self) -> DarkTheme {
+    fn dark(&self) -> DarkTheme {
         match self.selection {
             ThemeSelection::Preset(ThemePreset::Dark(theme)) => theme,
             _ => self.dark_theme.unwrap_or_default(),
@@ -511,7 +511,7 @@ impl FeedWidth {
         self.auto
     }
 
-    pub fn with_auto(self, auto: bool) -> Self {
+    fn with_auto(self, auto: bool) -> Self {
         Self { auto, ..self }
     }
 

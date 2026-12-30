@@ -20,10 +20,10 @@ use crate::{
 use crate::actions::{Command as AppMenuCommand, MenuAction};
 
 pub use ui_model::shortcuts::{
-    PERCENT_KEYS, PLAYBACK_SPACE, PLAYER_GROUPS, SecondaryModifier, Shortcut, ShortcutQuery,
-    ShortcutSpec, player_shortcuts, seek_fraction,
+    PLAYBACK_SPACE, PLAYER_GROUPS, SecondaryModifier, Shortcut, ShortcutQuery, ShortcutSpec,
+    player_shortcuts, seek_fraction,
 };
-use ui_model::shortcuts::{NEXT_EPISODE, PREVIOUS_EPISODE, SEARCH, app};
+use ui_model::shortcuts::{NEXT_EPISODE, PERCENT_KEYS, PREVIOUS_EPISODE, SEARCH, app};
 
 pub fn primary_position(action: Shortcut) -> Option<PrimaryNavigationPosition> {
     PrimaryNavigationPosition::ALL.get(action.primary_index()?).copied()
