@@ -27,6 +27,7 @@ on:
       - 'scripts/web/**'
       - 'scripts/mobile/nsh.rev'
       - 'apps/web/nsh/**'
+      - 'apps/web/server/**'
       - 'apps/web/demo/**'
       - 'ui/nsh/**'
       - 'shared/**'
@@ -50,10 +51,6 @@ permissions:
 
 env:
   ASTRO_TELEMETRY_DISABLED: '1'
-  WASM_BINDGEN_VERSION: '0.2.130'
-  WASM_BINDGEN_SHA256: '9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f'
-  BINARYEN_VERSION: 'version_134.a'
-  BINARYEN_SHA256: '1d36402f83ccef82f7d53ed5cc4a1f55b73b4e9e141e469397cdcdc33d46f6dd'
   DEFAULT_R2_PUBLIC_ORIGIN: 'https://giligili.wenmou.ccwu.cc'
 
 jobs:
@@ -133,7 +130,7 @@ jobs:
             while IFS= read -r path; do
               [[ -z "$path" ]] && continue
               case "$path" in
-                apps/web/nsh/*|apps/web/demo/*|ui/nsh/*|shared/*|scripts/mobile/nsh.rev|scripts/web/sync-demos.sh|scripts/web/check-nsh.sh)
+                apps/web/nsh/*|apps/web/server/*|apps/web/demo/*|ui/nsh/*|shared/*|scripts/mobile/nsh.rev|scripts/web/sync-demos.sh|scripts/web/check-nsh.sh)
                   build_nsh=true
                   ;;
               esac
@@ -170,7 +167,7 @@ jobs:
           while IFS= read -r path; do
             [[ -z "$path" ]] && continue
             case "$path" in
-              apps/web/nsh/*|apps/web/demo/*|ui/nsh/*|shared/*|scripts/web/*|scripts/mobile/nsh.rev|.github/workflows/website.yml)
+              apps/web/nsh/*|apps/web/server/*|apps/web/demo/*|ui/nsh/*|shared/*|scripts/web/*|scripts/mobile/nsh.rev|.github/workflows/website.yml)
                 run_check=true
                 break
                 ;;
@@ -183,7 +180,7 @@ jobs:
           node-version: 24
       - name: Check NSH web shell scripts
         if: steps.scope.outputs.run_check == 'true'
-        run: bash -n apps/web/nsh/start.sh scripts/web/check-nsh.sh
+        run: bash -n scripts/web/check-nsh.sh && bash -n apps/web/nsh/build.sh
       - name: Install Rust target for NSH web check
         if: steps.scope.outputs.run_check == 'true'
         run: |
@@ -206,7 +203,9 @@ jobs:
         with:
           shared-key: web-nsh-check-${{ hashFiles('scripts/mobile/nsh.rev') }}
           cache-bin: 'false'
-          workspaces: apps/web/nsh
+          workspaces: |
+            apps/web/nsh
+            apps/web/server
       - name: Run NSH web regression checks
         if: steps.scope.outputs.run_check == 'true'
         run: bash scripts/web/check-nsh.sh --check-only
@@ -223,27 +222,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
-      - name: Install Wasm optimization and bindgen tools
-        run: |
-          rustup toolchain install --profile minimal --no-self-update
-          rustup target add wasm32-unknown-unknown
-          mkdir -p "$RUNNER_TEMP/bin"
-          bg_archive="$RUNNER_TEMP/wasm-bindgen.tar.gz"
-          curl -fsSL --retry 3 \
-            "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${WASM_BINDGEN_VERSION}/wasm-bindgen-${WASM_BINDGEN_VERSION}-x86_64-unknown-linux-musl.tar.gz" \
-            -o "$bg_archive"
-          printf '%s  %s\n' "$WASM_BINDGEN_SHA256" "$bg_archive" | sha256sum --check
-          tar -xzf "$bg_archive" -C "$RUNNER_TEMP/bin" --strip-components=1 "wasm-bindgen-${WASM_BINDGEN_VERSION}-x86_64-unknown-linux-musl/wasm-bindgen"
-          rm -f "$bg_archive"
-          bin_archive="$RUNNER_TEMP/binaryen.tar.gz"
-          curl -fsSL --retry 3 \
-            "https://github.com/WebAssembly/binaryen/releases/download/${BINARYEN_VERSION}/binaryen-${BINARYEN_VERSION}-x86_64-linux.tar.gz" \
-            -o "$bin_archive"
-          printf '%s  %s\n' "$BINARYEN_SHA256" "$bin_archive" | sha256sum --check
-          tar -xzf "$bin_archive" -C "$RUNNER_TEMP"
-          rm -f "$bin_archive"
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-          echo "$RUNNER_TEMP/binaryen-${BINARYEN_VERSION}/bin" >> "$GITHUB_PATH"
+      - uses: ./.github/actions/wasm-tools
       - name: Cache NSH source
         uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
@@ -258,7 +237,9 @@ jobs:
         with:
           shared-key: web-nsh-wasm-${{ hashFiles('scripts/mobile/nsh.rev') }}
           cache-bin: 'false'
-          workspaces: apps/web/nsh
+          workspaces: |
+            apps/web/nsh
+            apps/web/server
       - name: Build and verify NSH WebAssembly demo
         run: bash scripts/web/check-nsh.sh --require-wasm-build
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -277,27 +258,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Install Wasm optimization and bindgen tools
-        run: |
-          rustup toolchain install --profile minimal --no-self-update
-          rustup target add wasm32-unknown-unknown
-          mkdir -p "$RUNNER_TEMP/bin"
-          bg_archive="$RUNNER_TEMP/wasm-bindgen.tar.gz"
-          curl -fsSL --retry 3 \
-            "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${WASM_BINDGEN_VERSION}/wasm-bindgen-${WASM_BINDGEN_VERSION}-x86_64-unknown-linux-musl.tar.gz" \
-            -o "$bg_archive"
-          printf '%s  %s\n' "$WASM_BINDGEN_SHA256" "$bg_archive" | sha256sum --check
-          tar -xzf "$bg_archive" -C "$RUNNER_TEMP/bin" --strip-components=1 "wasm-bindgen-${WASM_BINDGEN_VERSION}-x86_64-unknown-linux-musl/wasm-bindgen"
-          rm -f "$bg_archive"
-          bin_archive="$RUNNER_TEMP/binaryen.tar.gz"
-          curl -fsSL --retry 3 \
-            "https://github.com/WebAssembly/binaryen/releases/download/${BINARYEN_VERSION}/binaryen-${BINARYEN_VERSION}-x86_64-linux.tar.gz" \
-            -o "$bin_archive"
-          printf '%s  %s\n' "$BINARYEN_SHA256" "$bin_archive" | sha256sum --check
-          tar -xzf "$bin_archive" -C "$RUNNER_TEMP"
-          rm -f "$bin_archive"
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-          echo "$RUNNER_TEMP/binaryen-${BINARYEN_VERSION}/bin" >> "$GITHUB_PATH"
+      - uses: ./.github/actions/wasm-tools
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           shared-key: web-gpui-wasm
