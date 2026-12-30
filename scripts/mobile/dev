@@ -54,7 +54,7 @@ configure_proxy() {
 }
 
 case "${1:-} ${2:-}" in
-    'setup '*|'run adb'|'screenshot '*|'orient '*|'wait '*) ;;
+    'setup '*|'stage-runtime '*|'run adb'|'screenshot '*|'orient '*|'wait '*) ;;
     *) if [[ -x "$RUST_BIN/cargo" ]]; then configure_proxy; fi;;
 esac
 
@@ -604,6 +604,7 @@ reserve_cargo() {
 
 case "${1:-help}" in
     setup) setup;;
+    stage-runtime) stage_runtime;;
     host-setup)
         host_setup
         if [[ "${GILIGILI_SKIP_FETCH:-0}" != 1 ]]; then

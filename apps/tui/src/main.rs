@@ -1,0 +1,876 @@
+mod bridge;
+mod graphics;
+mod input;
+mod status;
+mod local;
+mod overlay;
+mod output;
+mod palette;
+mod picker;
+mod surface;
+mod video;
+
+use std::{
+    env,
+    io::{self, IsTerminal, Write, stdout},
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+use crossterm::{
+    cursor::{Hide, Show},
+    event::{
+        self, DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste,
+        EnableFocusChange, EnableMouseCapture, Event, KeyEventKind, KeyboardEnhancementFlags as Keys,
+        MouseEventKind, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+    },
+    execute,
+    style::ResetColor,
+    terminal::{self, EnterAlternateScreen, LeaveAlternateScreen},
+};
+use nsh_core::geometry::{DevicePixels, Size};
+use nsh_platform_tui::{AppOptions, AppView, Graphics, Limits, Root};
+use ratatui_core::{backend::Backend, buffer::Cell, layout::Rect, terminal::Terminal};
+use ratatui_crossterm::CrosstermBackend;
+use ui_model::design::theme::Palette;
+
+use filedescriptor::{FileDescriptor, StdioDescriptor};
+
+const KEYBOARD: Keys = Keys::DISAMBIGUATE_ESCAPE_CODES
+    .union(Keys::REPORT_EVENT_TYPES)
+    .union(Keys::REPORT_ALTERNATE_KEYS);
+
+pub(crate) struct Signals {
+    pub quit: Arc<AtomicBool>,
+    #[cfg(unix)]
+    pub suspend: Arc<AtomicBool>,
+    #[cfg(unix)]
+    pub resumed: Arc<AtomicBool>,
+}
+
+pub(crate) struct Session {
+    active: Arc<AtomicBool>,
+    keyboard: Arc<AtomicBool>,
+    stderr: Arc<Mutex<Option<FileDescriptor>>>,
+    enhanced: bool,
+}
+
+impl Session {
+    fn enter() -> io::Result<Self> {
+        if !stdout().is_terminal() || !io::stdin().is_terminal() {
+            return Err(io::Error::other("请在交互式终端中启动 GiliGili"));
+        }
+        let session = Self {
+            active: Arc::default(),
+            keyboard: Arc::default(),
+            stderr: Arc::default(),
+            enhanced: false,
+        };
+        session.acquire()?;
+        let stderr = session.stderr.clone();
+        let keyboard = session.keyboard.clone();
+        let active = session.active.clone();
+        let owner = std::thread::current().id();
+        let hook = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            if std::thread::current().id() == owner {
+                Self::restore_terminal(&active, &keyboard);
+                Self::restore_stderr(&stderr);
+            }
+            hook(info);
+        }));
+        Ok(session)
+    }
+
+    fn acquire(&self) -> io::Result<()> {
+        terminal::enable_raw_mode()?;
+        self.active.store(true, Ordering::Release);
+        let mut stderr = self.stderr.lock().unwrap_or_else(|e| e.into_inner());
+        if stderr.is_none() && io::stderr().is_terminal() {
+            let null = std::fs::File::options().write(true).open(if cfg!(windows) {
+                "NUL"
+            } else {
+                "/dev/null"
+            })?;
+            *stderr = Some(
+                FileDescriptor::redirect_stdio(&null, StdioDescriptor::Stderr)
+                    .map_err(io::Error::other)?,
+            );
+        }
+        drop(stderr);
+        execute!(
+            stdout(),
+            EnterAlternateScreen,
+            Hide,
+            EnableMouseCapture,
+            EnableFocusChange,
+            EnableBracketedPaste
+        )
+    }
+
+    fn enhance_keyboard(&mut self) -> io::Result<bool> {
+        let native = env::var_os("KITTY_PID").is_some()
+            || env::var_os("GHOSTTY_RESOURCES_DIR").is_some()
+            || matches!(env::var("TERM_PROGRAM").as_deref(), Ok("ghostty" | "kitty"));
+        if !native || !graphics::supports_kitty() {
+            return Ok(false);
+        }
+        execute!(stdout(), PushKeyboardEnhancementFlags(KEYBOARD))?;
+        self.keyboard.store(true, Ordering::Release);
+        self.enhanced = true;
+        Ok(true)
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn suspend(&mut self) -> io::Result<()> {
+        Self::restore_terminal(&self.active, &self.keyboard);
+        Self::restore_stderr(&self.stderr);
+        signal_hook::low_level::raise(signal_hook::consts::SIGSTOP)?;
+        self.resume()
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn resume(&mut self) -> io::Result<()> {
+        self.acquire()?;
+        if self.enhanced && !self.keyboard.load(Ordering::Acquire) {
+            execute!(stdout(), PushKeyboardEnhancementFlags(KEYBOARD))?;
+            self.keyboard.store(true, Ordering::Release);
+        }
+        Ok(())
+    }
+
+    fn restore_terminal(active: &AtomicBool, keyboard: &AtomicBool) {
+        if !active.swap(false, Ordering::AcqRel) {
+            return;
+        }
+        let mut output = output::Output::new();
+        let mut out = output.writer();
+        let _ = out.write_all(b"\x18\x1b[?2026l");
+        if keyboard.swap(false, Ordering::AcqRel) {
+            let _ = execute!(out, PopKeyboardEnhancementFlags);
+        }
+        let _ = execute!(
+            out,
+            DisableBracketedPaste,
+            DisableFocusChange,
+            DisableMouseCapture,
+            ResetColor,
+            Show,
+            LeaveAlternateScreen
+        );
+        let _ = output.drain(Duration::from_millis(120));
+        let _ = terminal::disable_raw_mode();
+    }
+
+    fn restore_stderr(stderr: &Mutex<Option<FileDescriptor>>) {
+        if let Some(original) = stderr.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = FileDescriptor::redirect_stdio(&original, StdioDescriptor::Stderr);
+        }
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        Self::restore_terminal(&self.active, &self.keyboard);
+        video::join_workers();
+        Self::restore_stderr(&self.stderr);
+    }
+}
+
+fn main() -> io::Result<()> {
+    let mut kitty = graphics::supports_kitty();
+    let mut query = Vec::new();
+    let mut options = true;
+    let mut fps = false;
+    for arg in env::args().skip(1) {
+        match arg.as_str() {
+            "--" if options => options = false,
+            "--help" | "-h" if options => {
+                println!(
+                    "GiliGili · 终端版\n\ngiligili-tui [--kitty | --blocks] [--fps] [关键词 | BV号 | 链接 | 文件]\n\n  hjkl  移动   Enter  打开   /  搜索   :  命令   ?  帮助\n  浏览   ;  字母跳转   f  页内查找   n / N  切换匹配   [ / ]  切换标签\n  卡片   i  速览   u  作者   y  链接   x  操作   v  稍后再看\n  播放   空格  暂停   f  全屏   t  影院   p  迷你   d  弹幕   c  字幕\n  分镜   Shift+S  预览   h l  微调   j k  按分钟移动   0–9  百分比   Enter  跳转\n  小窗   Shift+P  换角   + / -  调整大小   =  自动宽度\n  命令   :14:45  跳转时间   :set 画质  查找设置   :history  本机历史\n  Esc  返回   q / Ctrl+C  退出\n\n  --kitty   强制启用 Kitty 图形协议\n  --blocks  使用真彩色半块字符，适合不支持图形协议的终端\n  --fps     显示画面分辨率和客户端接收帧率"
+                );
+                return Ok(());
+            }
+            "--version" | "-V" if options => {
+                println!("giligili-tui {}", env!("CARGO_PKG_VERSION"));
+                return Ok(());
+            }
+            "--kitty" if options => kitty = true,
+            "--blocks" if options => kitty = false,
+            "--fps" if options => fps = true,
+            _ if options && arg.starts_with('-') => {
+                return Err(io::Error::other("未知选项，使用 --help 查看帮助"));
+            }
+            _ => query.push(arg),
+        }
+    }
+    let signals = Signals {
+        quit: Arc::new(AtomicBool::new(false)),
+        #[cfg(unix)]
+        suspend: Arc::new(AtomicBool::new(false)),
+        #[cfg(unix)]
+        resumed: Arc::new(AtomicBool::new(false)),
+    };
+    #[cfg(unix)]
+    let waiter = {
+        for signal in [
+            signal_hook::consts::SIGINT,
+            signal_hook::consts::SIGTERM,
+            signal_hook::consts::SIGHUP,
+        ] {
+            signal_hook::flag::register(signal, signals.quit.clone())?;
+        }
+        signal_hook::flag::register(signal_hook::consts::SIGTSTP, signals.suspend.clone())?;
+        signal_hook::flag::register(signal_hook::consts::SIGCONT, signals.resumed.clone())?;
+        output::Waiter::new(&[
+            signal_hook::consts::SIGWINCH,
+            signal_hook::consts::SIGINT,
+            signal_hook::consts::SIGTERM,
+            signal_hook::consts::SIGHUP,
+            signal_hook::consts::SIGTSTP,
+            signal_hook::consts::SIGCONT,
+        ])?
+    };
+    #[cfg(not(unix))]
+    let waiter = output::Waiter::new(&[])?;
+    crossterm::style::force_color_output(true);
+    let _players = video::JoinOnExit;
+    let mut session = Session::enter()?;
+    let data = private_root(dirs::data_local_dir())?;
+    let mut cache = private_root(dirs::cache_dir())?;
+    if cache == data {
+        cache.push("cache");
+    }
+    bridge::prepare(&data, &cache)?;
+    if query.len() == 1 && PathBuf::from(&query[0]).is_file() {
+        return local::play(
+            PathBuf::from(&query[0]).canonicalize()?,
+            kitty,
+            &signals,
+            &mut session,
+            &waiter,
+            fps,
+        );
+    }
+    let enhanced = session.enhance_keyboard()?;
+    run(
+        kitty,
+        fps,
+        query.join(" "),
+        &signals,
+        &mut session,
+        &waiter,
+        data,
+        cache,
+        enhanced,
+    )
+}
+
+fn private_root(base: Option<PathBuf>) -> io::Result<PathBuf> {
+    base.map(|path| path.join("giligili-tui"))
+        .ok_or_else(|| io::Error::other("找不到用户数据目录"))
+}
+
+fn rgb(value: u32) -> [u8; 3] {
+    let [_, r, g, b] = value.to_be_bytes();
+    [r, g, b]
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run(
+    kitty: bool,
+    fps: bool,
+    query: String,
+    signals: &Signals,
+    session: &mut Session,
+    waiter: &output::Waiter,
+    data: PathBuf,
+    cache: PathBuf,
+    enhanced: bool,
+) -> io::Result<()> {
+    if kitty {
+        overlay::warm_up();
+    }
+    let wake = waiter.wake();
+    let clipboard = Arc::new(bridge::Clipboard::new(wake.clone()));
+    let theme = Palette::new(Default::default(), Default::default(), Default::default(), true);
+    let mut options = AppOptions::default();
+    options.data_dir = Some(data.join("nsh"));
+    options.cache = nsh_engine::CacheOptions::at(nsh_engine::CacheLocation::Dir(cache.join("nsh")));
+    options.clipboard = Some(clipboard.clone());
+    options.limits = Limits::standalone();
+    let mut rate = status::Rate::default();
+    options.capabilities.background_color = Some(rgb(theme.base.background));
+    options.capabilities.foreground_color = Some(rgb(theme.base.ink));
+    if kitty {
+        let (w, h) = graphics::cell_pixels();
+        options.capabilities.cell_pixels =
+            Some(Size::new(DevicePixels(w as i32), DevicePixels(h as i32)));
+        options.capabilities.graphics = Graphics::KittyPlaceholders;
+    }
+    ui_nsh::set_terminal_graphics(kitty);
+    let mut view = AppView::new(options);
+    let view_dirty = Arc::new(AtomicBool::new(true));
+    let view_wake = wake.clone();
+    let mark_view = view_dirty.clone();
+    view.set_wake_callback(Some(Arc::new(move || {
+        mark_view.store(true, Ordering::Release);
+        view_wake.notify();
+    })));
+    let surfaces = surface::Surfaces::install(&mut view, kitty, wake.clone())?;
+    let host = view.host();
+    bridge::install(&host, &data, &cache, kitty, wake.clone())?;
+    let mut picker = picker::Picker::install(&host, wake.clone())?;
+    let (closed, wait) = std::sync::mpsc::sync_channel(1);
+    host.handle("giligili.terminalClosed", move |call| {
+        let _ = closed.try_send(call.data().as_bool().unwrap_or(false));
+        call.resolve(serde_json::Value::Null);
+    });
+    let mut input = input::Controls::new(&host, signals.quit.clone(), query, wake.clone());
+    let error = Arc::new(AtomicBool::new(false));
+    let failed = error.clone();
+    let error_wake = wake.clone();
+    view.on_app_error(move |_| {
+        failed.store(true, Ordering::Release);
+        error_wake.notify();
+    });
+    let root = Root::of::<ui_nsh::App>()
+        .app_id("io.github.giligili.tui")
+        .links(ui_nsh::incoming_links())
+        .capabilities_json(&bridge::capabilities());
+    let mut output = output::Output::new();
+    let mut out = output.writer();
+    let backend = CrosstermBackend::new(view.measure_writer(out.clone()));
+    let mut terminal = Terminal::new(view.measure_backend(backend))?;
+    let mut dirty = true;
+    let mut first = Some(root);
+    let mut focused = true;
+    let mut shield = false;
+    let mut report_text_keys = false;
+    let result = (|| -> io::Result<()> {
+        let mut ready = true;
+        let mut reset = false;
+        while !signals.quit.load(Ordering::Relaxed)
+            && !view.exit_requested()
+            && io::stdin().is_terminal()
+        {
+            waiter.clear();
+            if error.load(Ordering::Acquire) {
+                return Err(io::Error::other("NSH 视图运行出错"));
+            }
+            #[cfg(unix)]
+            if signals.suspend.swap(false, Ordering::AcqRel) {
+                let _ = host.send("giligili.terminalFocus", false.into());
+                let _ = surfaces.suspend(&mut out);
+                if !output.drain(Duration::from_millis(80)).unwrap_or(false) {
+                    output.abort();
+                }
+                ready = true;
+                session.suspend()?;
+                signals.resumed.store(false, Ordering::Release);
+                surfaces.resume();
+                report_text_keys = false;
+                focused = true;
+                reset = true;
+                dirty = true;
+                let _ = host.send("giligili.terminalFocus", true.into());
+                continue;
+            }
+            #[cfg(unix)]
+            if signals.resumed.swap(false, Ordering::AcqRel) {
+                session.resume()?;
+                report_text_keys = false;
+                reset = true;
+                dirty = true;
+            }
+            dirty |= view_dirty.swap(false, Ordering::AcqRel);
+            dirty |= shield != (!focused && bridge::sensitive());
+            dirty |= surfaces.poll();
+            dirty |= fps && rate.update(surfaces.frame_info());
+            dirty |= picker.poll();
+            dirty |= input.receive();
+            input.playing = surfaces.has_player() && input.page.detail;
+            input.flush_blur(&mut view);
+            let redraw = dirty || view.next_frame_deadline().is_some_and(|due| due <= Instant::now());
+            if ready && redraw {
+                out.sync(|out| {
+                    if std::mem::take(&mut reset) {
+                        surfaces.clear(out)?;
+                        terminal.resize(Rect::from(terminal.size()?))?;
+                    }
+                    surfaces.begin_frame();
+                    terminal.draw(|frame| {
+                        let mut area = frame.area();
+                        let full = input.full();
+                        if !full {
+                            area.height = area.height.saturating_sub(1);
+                        }
+                        view.render(frame, area);
+                        shield = !focused && bridge::sensitive();
+                        if shield {
+                            status::shield(frame, input.theme);
+                        } else {
+                            input.editing = view.cursor_style() == nsh_platform_tui::CursorStyle::Bar;
+                            status::apply_theme(
+                                frame.buffer_mut(),
+                                input.theme,
+                                &surfaces.video_areas(),
+                            );
+                            if !full {
+                                status::paint(frame, &mut input, surfaces.state(), &rate, &picker);
+                            } else {
+                                rate.draw(frame.buffer_mut(), input.theme, 0);
+                                if input.pending_quit() && !picker.active() && input.palette.is_none() {
+                                    status::paint_quit_confirm(frame, &mut input);
+                                }
+                            }
+                            if picker.active() {
+                                if let Some(cursor) = picker.draw(area, frame.buffer_mut(), input.theme)
+                                {
+                                    frame.set_cursor_position(cursor);
+                                }
+                            } else if let Some(palette) = input.palette.as_mut()
+                                && let Some(cursor) = palette.draw(area, frame.buffer_mut(), input.theme)
+                            {
+                                frame.set_cursor_position(cursor);
+                            }
+                        }
+                    })?;
+                    if enhanced {
+                        let report =
+                            focused && !input.editing && input.palette.is_none() && !picker.active();
+                        if report != report_text_keys {
+                            let flags = if report {
+                                KEYBOARD | Keys::REPORT_ALL_KEYS_AS_ESCAPE_CODES
+                            } else {
+                                KEYBOARD
+                            };
+                            write!(out, "\x1b[={}u", flags.bits())?;
+                            report_text_keys = report;
+                        }
+                    }
+                    clipboard.flush(out)?;
+                    if shield {
+                        surfaces.clear(out)?;
+                    } else {
+                        surfaces.present(out)?;
+                    }
+                    Ok(())
+                })?;
+                dirty = false;
+            } else if ready && ((!shield && surfaces.active()) || clipboard.pending()) {
+                out.sync(|out| {
+                    clipboard.flush(out)?;
+                    if !shield && surfaces.active() {
+                        surfaces.present(out)?;
+                    }
+                    Ok(())
+                })?;
+            }
+            ready = output.drain(Duration::from_millis(5))?;
+            if let Some(root) = first.take() {
+                view.load(root)?;
+            }
+            let deadline = [
+                view.next_frame_deadline(),
+                input.next_deadline(),
+                fps.then(|| rate.next_deadline()).flatten(),
+                surfaces.next_deadline(),
+            ]
+            .into_iter()
+            .flatten()
+            .min();
+            let wait = if !ready {
+                Some(Duration::from_millis(10))
+            } else {
+                deadline.map(|due| due.saturating_duration_since(Instant::now()))
+            };
+            match waiter.wait(wait, &output)? {
+                output::Wait::Closed => break,
+                output::Wait::Wake => {}
+                output::Wait::Input => {
+                    let event = event::read()?;
+                    if enhanced && input.keyboard_event(&event, picker.active() || shield || !focused)? {
+                        continue;
+                    }
+                    if input::interrupt(&event) {
+                        break;
+                    }
+                    #[cfg(unix)]
+                    if !shield
+                        && !input.editing
+                        && input.palette.is_none()
+                        && !picker.active()
+                        && input::suspend(&event)
+                    {
+                        signals.suspend.store(true, Ordering::Release);
+                        continue;
+                    }
+                    match event {
+                        Event::FocusLost => focused = false,
+                        Event::FocusGained => focused = true,
+                        Event::Resize(..) => {
+                            reset = true;
+                            dirty = true;
+                        }
+                        _ => {}
+                    }
+                    if !shield || matches!(event, Event::FocusGained) {
+                        let passive = matches!(&event, Event::Key(k) if k.kind == KeyEventKind::Release)
+                            || matches!(
+                                &event,
+                                Event::Mouse(m) if matches!(m.kind, MouseEventKind::Moved | MouseEventKind::Up(_))
+                            );
+                        if picker.handle(&event) {
+                            dirty |= !passive;
+                        } else {
+                            dirty |= input.handle(&mut view, event, terminal.size()?.height)?;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    })();
+    if (!input.page.label.is_empty() || input.page.panel)
+        && host.send("giligili.terminal", "shutdown".into()).is_ok()
+    {
+        let _ = wait.recv_timeout(Duration::from_millis(500));
+    }
+    view.stop();
+    bridge::join_workers();
+    let _ = terminal.backend_mut().draw(std::iter::once((0, 0, &Cell::default())));
+    let cleanup = surfaces
+        .clear(&mut out)
+        .and_then(|_| output.drain(Duration::from_millis(140)).map(|_| ()));
+    result.and(cleanup)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nsh_core::{
+        element::{ParentElement, Styled},
+        prelude::{IntoElement, Size as NshSize, component, computed, px, signal, view},
+    };
+    use nsh_platform_tui::{Input, MouseInput, MouseKind};
+    use ratatui_core::{backend::TestBackend, buffer::Buffer};
+    use ui_nsh::kit::{
+        InputContext,
+        navigation::{RailItem, RailPlacement, destinations},
+    };
+    use ui_nsh::policy::{DeviceKind, InputMode, Inset, UiContext};
+
+    fn render_settled(view: &mut AppView, area: Rect, frames: usize) -> Buffer {
+        let Ok(mut terminal) = Terminal::new(TestBackend::new(area.width, area.height));
+        for _ in 0..frames {
+            std::thread::sleep(Duration::from_millis(15));
+            let Ok(_) = terminal.draw(|frame| view.render(frame, area));
+        }
+        terminal.backend().buffer().clone()
+    }
+
+    fn mouse_move(column: u16, row: u16) -> Input {
+        let mut input = MouseInput::default();
+        input.column = column;
+        input.row = row;
+        input.kind = MouseKind::Move;
+        Input::Mouse(input)
+    }
+
+    fn row_text(buffer: &Buffer, y: u16, x_start: u16, x_end: u16) -> String {
+        use unicode_width::UnicodeWidthStr;
+        let mut out = String::new();
+        let mut x = x_start;
+        let limit = x_end.min(buffer.area.width);
+        while x < limit {
+            let sym = buffer[(x, y)].symbol();
+            out.push_str(sym);
+            x += sym.width().max(1) as u16;
+        }
+        out
+    }
+
+    fn find_rail_glyphs(buffer: &Buffer) -> Vec<(u16, usize, usize)> {
+        (0..buffer.area.width.saturating_sub(1))
+            .filter_map(|x| {
+                let thin = (0..buffer.area.height)
+                    .filter(|&y| buffer[(x, y)].symbol() == "│")
+                    .count();
+                let thick = (0..buffer.area.height)
+                    .filter(|&y| buffer[(x, y)].symbol() == "┃")
+                    .count();
+                (thin > 0 && (1..=5).contains(&thick)).then_some((x, thin, thick))
+            })
+            .collect()
+    }
+
+    #[component]
+    fn RailFixture() -> impl IntoElement {
+        let expanded = signal(false);
+        let keys = signal(false);
+        let unread = computed(|| 3_u64);
+        nsh_core::prelude::on_host_event("test.toggle", move |value| {
+            expanded.set(value.as_bool().unwrap_or(false));
+        });
+        let ui_ctx = computed(move || {
+            let mut ctx = UiContext::from_metrics(
+                DeviceKind::Handheld,
+                InputMode::PointerKeyboard,
+                NshSize { width: px(1120.), height: px(640.) },
+                Inset::ZERO,
+                Some(600.),
+            );
+            ctx.sidebars.navigation = expanded
+                .get()
+                .then_some(mobile_client::preferences::SidebarWidths::RAIL_DEFAULT);
+            ctx
+        });
+        let input = InputContext { ui_ctx, keys, fullscreen_input: false };
+        let items = vec![
+            RailItem {
+                value: 0,
+                profile: None,
+                unread: None,
+                reselect: None,
+                id: "nav-home",
+                glyph: "home",
+                label: "首页",
+            },
+            RailItem {
+                value: 1,
+                profile: None,
+                unread: None,
+                reselect: None,
+                id: "nav-live",
+                glyph: "live",
+                label: "直播",
+            },
+            RailItem {
+                value: 2,
+                profile: None,
+                unread: Some(unread),
+                reselect: None,
+                id: "nav-msg",
+                glyph: "bell",
+                label: "消息",
+            },
+        ];
+        view()
+            .size_full()
+            .flex_row()
+            .child(destinations(
+                input,
+                RailPlacement::Sidebar { main: 2 },
+                items,
+                |v| v == 0,
+                |_| false,
+                |_| {},
+            ))
+            .child(view().flex_1())
+    }
+
+    #[test]
+    fn collapsed_terminal_rail_hides_shortcuts_and_keeps_unread() -> io::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let mut options = AppOptions::default();
+        options.data_dir = Some(tmp.path().join("nsh"));
+        ui_nsh::set_terminal_graphics(false);
+        let mut view = AppView::new(options);
+        let host = view.host();
+        view.load(Root::of::<RailFixture>().capabilities_json(r#"{"host":["test.toggle"]}"#))?;
+        let area = Rect::new(0, 0, 120, 30);
+
+        let collapsed = render_settled(&mut view, area, 4);
+        let left_collapsed: String = (0..area.height)
+            .map(|y| row_text(&collapsed, y, 0, 8))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            left_collapsed.contains("首页"),
+            "collapsed text rail keeps labels:\n{left_collapsed}"
+        );
+        assert!(
+            !left_collapsed.contains('1'),
+            "collapsed rail hides shortcut 1:\n{left_collapsed}"
+        );
+        assert!(
+            !left_collapsed.contains('2'),
+            "collapsed rail hides shortcut 2:\n{left_collapsed}"
+        );
+        assert!(
+            left_collapsed.contains('3'),
+            "collapsed rail keeps unread badge:\n{left_collapsed}"
+        );
+
+        host.send("test.toggle", serde_json::Value::Bool(true))
+            .map_err(io::Error::other)?;
+        let expanded = render_settled(&mut view, area, 4);
+        let left_expanded: String = (0..area.height)
+            .map(|y| row_text(&expanded, y, 0, 14))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            left_expanded.contains('1'),
+            "expanded rail shows shortcut 1:\n{left_expanded}"
+        );
+        assert!(
+            left_expanded.contains('2'),
+            "expanded rail shows shortcut 2:\n{left_expanded}"
+        );
+        assert!(
+            left_expanded.contains('3'),
+            "expanded rail shows unread badge:\n{left_expanded}"
+        );
+        view.stop();
+        Ok(())
+    }
+
+    #[test]
+    fn app_home_resize_handles_hide_at_rest_and_reveal_on_hover() -> io::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let data = tmp.path().join("data");
+        let cache = tmp.path().join("cache");
+        bridge::prepare(&data, &cache)?;
+        ui_nsh::set_terminal_graphics(false);
+        let mut options = AppOptions::default();
+        options.data_dir = Some(data.join("nsh"));
+        options.cache = nsh_engine::CacheOptions::at(nsh_engine::CacheLocation::Dir(cache.join("nsh")));
+        options.limits = Limits::standalone();
+        let mut view = AppView::new(options);
+        let host = view.host();
+        bridge::install(&host, &data, &cache, false, output::Wake::default())?;
+        view.load(
+            Root::of::<ui_nsh::App>()
+                .app_id("io.github.giligili.tui.test")
+                .capabilities_json(&bridge::capabilities()),
+        )?;
+
+        let area = Rect::new(0, 0, 160, 40);
+        let idle = render_settled(&mut view, area, 8);
+        assert!(find_rail_glyphs(&idle).is_empty(), "resize rails must be hidden at rest");
+
+        let mut sidebar_cols = Vec::new();
+        let mut grid_cols = Vec::new();
+        for col in 0..=45_u16 {
+            view.handle(mouse_move(col, 20));
+            let hovered = render_settled(&mut view, area, 2);
+            let rails = find_rail_glyphs(&hovered);
+            if !rails.is_empty() {
+                if col <= 13 {
+                    sidebar_cols.push((col, rails));
+                } else {
+                    grid_cols.push((col, rails));
+                }
+            }
+        }
+        assert!(
+            !sidebar_cols.is_empty(),
+            "hovering navigation rail edge should reveal resize rail"
+        );
+        assert!(!grid_cols.is_empty(), "hovering grid left edge should reveal resize rail");
+
+        view.handle(mouse_move(80, 20));
+        let cleared = render_settled(&mut view, area, 3);
+        let remaining = find_rail_glyphs(&cleared);
+        assert!(
+            remaining.is_empty(),
+            "moving away from resize handle should hide resize rail again: {remaining:?}"
+        );
+
+        host.send("giligili.shortcut", serde_json::json!("secondary-b"))
+            .map_err(io::Error::other)?;
+        let collapsed = render_settled(&mut view, area, 5);
+        let collapsed_rail: String = (2..area.height)
+            .map(|y| row_text(&collapsed, y, 0, 8))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            !collapsed_rail.contains('1') && !collapsed_rail.contains('2'),
+            "collapsed app rail must hide shortcuts:\n{collapsed_rail}"
+        );
+        let mut collapsed_divider = false;
+        for col in 4..=6_u16 {
+            view.handle(mouse_move(col, 20));
+            let hovered = render_settled(&mut view, area, 2);
+            if !find_rail_glyphs(&hovered).is_empty() {
+                collapsed_divider = true;
+            }
+        }
+        assert!(
+            collapsed_divider,
+            "collapsed navigation rail divider should still reveal on hover"
+        );
+        view.stop();
+        Ok(())
+    }
+
+    #[component]
+    fn ControlsFixture() -> impl IntoElement {
+        let ui_ctx = computed(|| {
+            UiContext::from_metrics(
+                DeviceKind::Handheld,
+                InputMode::PointerKeyboard,
+                NshSize { width: px(640.), height: px(160.) },
+                Inset::ZERO,
+                Some(600.),
+            )
+        });
+        view()
+            .size_full()
+            .flex_col()
+            .child(
+                view()
+                    .flex_row()
+                    .child(ui_nsh::kit::controls::icon_button(
+                        ui_ctx,
+                        ui_nsh::tokens::icons::SETTINGS,
+                        "设置长按倍速",
+                        || false,
+                        || false,
+                        || {},
+                    ))
+                    .child(ui_nsh::kit::controls::icon_button(
+                        ui_ctx,
+                        ui_nsh::tokens::icons::UNDO,
+                        "恢复默认",
+                        || false,
+                        || false,
+                        || {},
+                    )),
+            )
+            .child(ui_nsh::kit::sheet::volume_slider(
+                ui_ctx,
+                "test-volume",
+                || 75,
+                || false,
+                |_| {},
+            ))
+    }
+
+    #[test]
+    fn terminal_buttons_and_slider_readout_render_concise_labels() -> io::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let mut options = AppOptions::default();
+        options.data_dir = Some(tmp.path().join("nsh"));
+        ui_nsh::set_terminal_graphics(false);
+        let mut view = AppView::new(options);
+        view.load(Root::of::<ControlsFixture>())?;
+        let area = Rect::new(0, 0, 80, 10);
+        let rendered = render_settled(&mut view, area, 4);
+        let text: String = (0..area.height)
+            .map(|y| row_text(&rendered, y, 0, area.width))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(text.contains("长按"), "expected concise hold-speed caption:\n{text}");
+        assert!(!text.contains("设置长按倍速"), "long accessibility label leaked:\n{text}");
+        assert!(text.contains("↺"), "expected concise undo caption:\n{text}");
+        assert!(text.contains("75%"), "expected numeric slider readout:\n{text}");
+        view.stop();
+        Ok(())
+    }
+}

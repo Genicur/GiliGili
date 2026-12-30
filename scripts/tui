@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+if [[ $(uname -s) == Darwin ]]; then
+    if command -v brew >/dev/null; then
+        export PATH="$(brew --prefix coreutils)/libexec/gnubin:$PATH"
+    fi
+    if ! command -v sha256sum >/dev/null || ! command -v flock >/dev/null; then
+        echo '请先安装 GNU coreutils 和 flock 以准备 NSH 源码' >&2
+        exit 1
+    fi
+fi
+source_dir=${GILIGILI_NSH_SOURCE:-"$root/outputs/mobile/build/sources/nsh"}
+if [[ -z ${GILIGILI_NSH_SOURCE:-} ]]; then
+    "$root/scripts/mobile/nsh-checkout" "$source_dir" "$(cat "$root/scripts/mobile/nsh.rev")"
+else
+    source_dir=$(cd "$source_dir" && pwd)
+    export GILIGILI_NSH_SOURCE=$source_dir
+fi
+"$root/scripts/mobile/dev" stage-runtime
+export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-6}
+exec cargo run --manifest-path "$root/apps/tui/Cargo.toml" --release --locked --quiet -- "$@"
