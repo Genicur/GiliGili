@@ -22,15 +22,12 @@ use ui_core::services::CurrentSettings;
 use ui_kit::ui::{
     numeric, rem,
     page::icon_button,
-    player::{vod, current_rate_label},
+    player::{current_rate_label, rate_label, vod},
     tabular_numbers,
     tick_slider::{TickSlider, TickSliderEvent},
 };
 
-use super::{
-    super::{input::Direction, options::rate_label},
-    ControlPanel, DetailView,
-};
+use super::{super::input::Direction, ControlPanel, DetailView};
 
 pub(super) const WIDTH: f32 = 218.;
 

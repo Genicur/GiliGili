@@ -286,7 +286,7 @@ impl DynamicsView {
         }
     }
 
-    pub fn reading_width(&self) -> f32 {
+    fn reading_width(&self) -> f32 {
         let (reference, inset) = match (&self.panel, &self.body) {
             (None, Body::Feed(_)) => {
                 (ReadingPage::DynamicsFeed.default_width(self.width, self.scale), 0.)

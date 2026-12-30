@@ -19,7 +19,8 @@ use gpui_kit::{
 use http::HeaderValue;
 use image::{ImageReader, RgbaImage};
 
-use super::{CommentsView, Id, format};
+use ui_model::comments as format;
+use super::{CommentsView, Id};
 use ui_core::{preferences::CommentPrefs, snapshot::Load};
 use ui_kit::ui::export::{self, ExportRow};
 

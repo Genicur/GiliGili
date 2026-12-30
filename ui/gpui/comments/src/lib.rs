@@ -1,7 +1,6 @@
 mod compose;
 mod export;
 mod feed;
-mod format;
 pub mod inline;
 mod keyboard;
 use ui_core::network::{Priority, ReadExecutor};
@@ -71,6 +70,20 @@ impl HistoryComments {
     }
 }
 
+fn emotes_bytes(emotes: &std::collections::BTreeMap<String, app_core::comments::Emote>) -> usize {
+    emotes
+        .iter()
+        .map(|(token, emote)| {
+            std::mem::size_of::<String>()
+                + token.len()
+                + std::mem::size_of_val(emote)
+                + emote.token.len()
+                + emote.url.len()
+                + emote.label.len()
+        })
+        .sum()
+}
+
 fn history_comment_bytes(comment: &Comment) -> usize {
     std::mem::size_of::<Comment>()
         + comment.message.len()
@@ -84,18 +97,7 @@ fn history_comment_bytes(comment: &Comment) -> usize {
                 std::mem::size_of_val(preview)
                     + preview.author.len()
                     + preview.message.len()
-                    + preview
-                        .emotes
-                        .iter()
-                        .map(|(token, emote)| {
-                            std::mem::size_of::<String>()
-                                + token.len()
-                                + std::mem::size_of_val(emote)
-                                + emote.token.len()
-                                + emote.url.len()
-                                + emote.label.len()
-                        })
-                        .sum::<usize>()
+                    + emotes_bytes(&preview.emotes)
             })
             .sum::<usize>()
         + comment
@@ -107,18 +109,7 @@ fn history_comment_bytes(comment: &Comment) -> usize {
                     + picture.motion.as_ref().map_or(0, |url| url.as_str().len())
             })
             .sum::<usize>()
-        + comment
-            .emotes
-            .iter()
-            .map(|(token, emote)| {
-                std::mem::size_of::<String>()
-                    + token.len()
-                    + std::mem::size_of_val(emote)
-                    + emote.token.len()
-                    + emote.url.len()
-                    + emote.label.len()
-            })
-            .sum::<usize>()
+        + emotes_bytes(&comment.emotes)
         + comment
             .mentions
             .iter()

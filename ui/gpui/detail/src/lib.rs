@@ -31,7 +31,6 @@ mod segments;
 mod startup;
 mod subtitles;
 mod suspended;
-pub use subtitles::caption as subtitle_caption;
 mod timeline;
 mod video;
 mod watch;
@@ -537,6 +536,19 @@ impl PlaybackSession {
 
     pub(crate) fn failed(error: RequestError) -> Self {
         Self::Failed { error, retry: None }
+    }
+
+    pub(crate) fn failed_retry(&self) -> Option<Start> {
+        match self {
+            Self::Failed { retry, .. } => *retry,
+            Self::Idle
+            | Self::PendingAutoplay
+            | Self::PendingRestart(_)
+            | Self::HistoryDeferred { .. }
+            | Self::Resolving { .. }
+            | Self::Active { .. }
+            | Self::SuspendedHot { .. } => None,
+        }
     }
 
     pub(crate) fn active(&self) -> Option<&ActivePlayback> {
@@ -1511,16 +1523,7 @@ impl DetailView {
         if let Some(path) = self.mode.file_path() {
             let title = local_title(path);
             let source = Source::File(path.to_owned());
-            let retry = match self.playback {
-                PlaybackSession::Failed { retry, .. } => retry,
-                PlaybackSession::Idle
-                | PlaybackSession::PendingAutoplay
-                | PlaybackSession::PendingRestart(_)
-                | PlaybackSession::HistoryDeferred { .. }
-                | PlaybackSession::Resolving { .. }
-                | PlaybackSession::Active { .. }
-                | PlaybackSession::SuspendedHot { .. } => None,
-            };
+            let retry = self.playback.failed_retry();
             let start = retry.unwrap_or(start);
             let item = PlaybackItem::file(path);
             self.watch.begin_session(
@@ -1619,16 +1622,7 @@ impl DetailView {
         };
         let switching = matches!(load, PlaybackLoad::AccountSwitch(_));
         let restoring = matches!(load, PlaybackLoad::Restore { .. });
-        let failed_retry = match self.playback {
-            PlaybackSession::Failed { retry, .. } => retry,
-            PlaybackSession::Idle
-            | PlaybackSession::PendingAutoplay
-            | PlaybackSession::PendingRestart(_)
-            | PlaybackSession::HistoryDeferred { .. }
-            | PlaybackSession::Resolving { .. }
-            | PlaybackSession::Active { .. }
-            | PlaybackSession::SuspendedHot { .. } => None,
-        };
+        let failed_retry = self.playback.failed_retry();
         let resolved =
             load.resolve(failed_retry, self.watch.is_private(), cx.global::<Incognito>().is_enabled());
         let (start, retry, merge_resume, allow_resume_notice) =

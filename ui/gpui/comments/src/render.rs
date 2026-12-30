@@ -32,10 +32,10 @@ use gpui_kit::{
 };
 use url::Url;
 
+use ui_model::comments as format;
 use super::{
     CommentsView, Id, Panel, Thread, ThreadMode,
     compose::{Destination, Editor, MAX_PICTURES, Picker, SendOrigin, can_submit_comment, emote_url},
-    format,
     sent::{Filter, Sent},
 };
 use ui_core::{

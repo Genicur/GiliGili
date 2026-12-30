@@ -12,7 +12,7 @@ pub mod relations_view;
 pub mod pgc_reviews;
 pub mod user_card;
 
-pub fn relative_date(date: DateTime<Utc>, now: DateTime<Utc>) -> String {
+pub(crate) fn relative_date(date: DateTime<Utc>, now: DateTime<Utc>) -> String {
     let age = now.signed_duration_since(date);
     if age.num_seconds() < 0 || age.num_weeks() >= 4 {
         date.with_timezone(&Local).format("%Y-%m-%d").to_string()

@@ -300,6 +300,22 @@ struct FeedState {
     dirty_entries: bool,
 }
 
+impl FeedState {
+    fn row_focus(&mut self, id: Id, cx: &mut App) -> FocusHandle {
+        self.rows
+            .entry(id)
+            .or_insert_with(|| RowCache {
+                focus: cx.focus_handle(),
+                host: None,
+                last_sig: None,
+                last_frame: None,
+                version: 0,
+            })
+            .focus
+            .clone()
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 struct ExceedsKey {
     layout_epoch: u64,
@@ -1306,18 +1322,7 @@ impl Element for VirtualFeed {
                     let mut state = self.state.borrow_mut();
                     let entry = state.entries[ix];
                     let old_height = state.heights.height(ix);
-                    let focus = state
-                        .rows
-                        .entry(entry.id)
-                        .or_insert_with(|| RowCache {
-                            focus: cx.focus_handle(),
-                            host: None,
-                            last_sig: None,
-                            last_frame: None,
-                            version: 0,
-                        })
-                        .focus
-                        .clone();
+                    let focus = state.row_focus(entry.id, cx);
                     (entry, old_height, focus)
                 };
                 next_mounted_focus.push((entry.id, focus.clone()));
@@ -1389,18 +1394,7 @@ impl Element for VirtualFeed {
                     let entry = *state.entries.get(ix)?;
                     let row_top = bounds.top() + state.heights.prefix_sum(ix);
                     let old_height = state.heights.height(ix);
-                    let focus = state
-                        .rows
-                        .entry(entry.id)
-                        .or_insert_with(|| RowCache {
-                            focus: cx.focus_handle(),
-                            host: None,
-                            last_sig: None,
-                            last_frame: None,
-                            version: 0,
-                        })
-                        .focus
-                        .clone();
+                    let focus = state.row_focus(entry.id, cx);
                     Some((ix, entry, row_top, old_height, focus))
                 })
             };

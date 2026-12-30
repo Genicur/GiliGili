@@ -74,7 +74,7 @@ pub enum DetailOrigin {
 
 #[derive(Clone)]
 pub struct FavoritesVisit {
-    pub location: Location,
+    location: Location,
     options: FavoriteOptions,
 }
 

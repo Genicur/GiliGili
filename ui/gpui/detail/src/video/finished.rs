@@ -16,7 +16,6 @@ use super::{DetailView, OpenRelated};
 use crate::{RelatedAction, overlay::PlayerLayout};
 use ui_kit::ui::{self, Palette};
 
-pub(super) use ui_core::design::finished::MAX_FINISHED_RECOMMENDATIONS;
 use ui_core::design::finished::{
     CARD_GAP, HEADER_HEIGHT, META_LINE_HEIGHT, TITLE_LINE_HEIGHT, RecommendationRow,
 };

@@ -17,8 +17,7 @@ use gpui_kit::SharedString;
 use regex::Regex;
 use url::Url;
 
-use ui_core::dynamics::PlainAction;
-pub use ui_core::dynamics::topic_ranges;
+use ui_core::dynamics::{PlainAction, topic_ranges};
 
 pub(super) enum FeedRow {
     Post(PostSnapshot),

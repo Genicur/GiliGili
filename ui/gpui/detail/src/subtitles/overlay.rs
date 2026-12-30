@@ -3,9 +3,9 @@ use gpui_kit::{
     div, prelude::*, px,
 };
 use media_core::playback::SubtitleOptions;
-use ui_kit::ui::player::subtitles::caption_with_id;
+use ui_kit::ui::player::subtitles::{caption, caption_with_id};
 
-use super::{DetailView, caption};
+use super::DetailView;
 
 const SECONDARY_CAPTION_SCALE: f32 = 0.85;
 

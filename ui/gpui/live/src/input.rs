@@ -39,7 +39,7 @@ impl LiveView {
         FullscreenMode::sync(&mut self.fullscreen, window);
     }
 
-    pub fn toggle_fullscreen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn toggle_fullscreen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.change_fullscreen(FullscreenMode::Native, window, cx);
     }
 
@@ -80,7 +80,7 @@ impl LiveView {
         self.show_hint(text, window, cx);
     }
 
-    pub fn hide_overlay(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn hide_overlay(&mut self, cx: &mut Context<Self>) {
         self.overlay.reset(cx);
         self.hint.clear();
         cx.notify();
