@@ -60,17 +60,6 @@ impl UpdatePlatform {
             Self::Tvos => "tvos",
         }
     }
-
-    pub fn current() -> Self {
-        #[cfg(target_os = "android")]
-        return Self::Android;
-        #[cfg(target_os = "ios")]
-        return Self::Ios;
-        #[cfg(target_os = "tvos")]
-        return Self::Tvos;
-        #[cfg(not(any(target_os = "android", target_os = "ios", target_os = "tvos")))]
-        Self::Desktop
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

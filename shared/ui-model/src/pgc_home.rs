@@ -21,10 +21,6 @@ impl PgcSelection {
         }
     }
 
-    pub fn single(field: IndexField, keyword: impl Into<String>) -> Self {
-        Self { field, keywords: vec![keyword.into()], sort: None }
-    }
-
     pub fn order_keyword(&self) -> Option<&str> {
         (self.field == IndexField::Order)
             .then(|| self.keywords.first().map(String::as_str))

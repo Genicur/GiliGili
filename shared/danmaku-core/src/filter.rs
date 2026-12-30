@@ -12,7 +12,7 @@ use crate::{
     preferences::{BlockType, Prefs, Rule},
 };
 
-pub const MERGE_WINDOW: Duration = Duration::from_secs(5);
+const MERGE_WINDOW: Duration = Duration::from_secs(5);
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum RuleError {

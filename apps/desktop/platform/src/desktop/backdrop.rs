@@ -90,13 +90,6 @@ impl WindowBackdrop {
         self == Self::Opaque
     }
 
-    pub fn style(self) -> Option<BackdropStyle> {
-        match self {
-            Self::Opaque => None,
-            Self::Frosted(style) => Some(style),
-        }
-    }
-
     pub fn initial_appearance(self, cx: &App) -> WindowBackgroundAppearance {
         let caps = BackdropCapabilities::detect(cx);
         let Self::Frosted(style) = self else {

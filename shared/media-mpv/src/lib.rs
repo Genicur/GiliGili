@@ -32,7 +32,7 @@ use media_core::{
 pub use audio::{AudioMeter, PlaybackPause};
 pub use audio_add::AudioAdd;
 use diagnostics::{Measurements, playback_info};
-pub use options::{BACKWARD_CACHE_MIB, configure};
+pub use options::configure;
 pub use output::{Changes, Render, VideoOutput};
 use wake::{ClientWake, Wake};
 

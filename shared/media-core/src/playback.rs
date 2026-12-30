@@ -593,6 +593,7 @@ pub fn parse_rate(value: &str) -> Result<u16, &'static str> {
         .ok_or("请输入 0.25 到 4 之间的倍速")
 }
 
+#[cfg(test)]
 pub fn parse_rates(value: &str) -> Result<Vec<u16>, &'static str> {
     if value.trim().is_empty() {
         return Ok(DEFAULT_RATES.to_vec());

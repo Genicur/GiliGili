@@ -1690,10 +1690,12 @@ mod tests {
                 })
                 .collect()
         });
-        FollowLibrary::watch_history(
+        let targets = FollowWatchTargets::default();
+        targets.set(ids.iter().map(|&id| NonZeroU64::new(id).unwrap()).collect());
+        FollowLibrary::watch_history_for(
             &History(watches),
             &HeaderValue::from_static("test"),
-            ids.iter().map(|&id| NonZeroU64::new(id).unwrap()).collect(),
+            &targets,
             || false,
         )
     }
