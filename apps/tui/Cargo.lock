@@ -2580,7 +2580,6 @@ dependencies = [
  "app-core",
  "async-channel",
  "cosmic-text",
- "danmaku-core",
  "futures-channel",
  "image",
  "log",
