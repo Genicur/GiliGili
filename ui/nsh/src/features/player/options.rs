@@ -384,7 +384,20 @@ impl Player {
                         } else {
                             None
                         };
-                        let row = if let Some(c) = control.filter(|c| c.toggle()) {
+                        let row = if matches!(menu, Menu::Caption(captions::Panel::Tracks))
+                            && self.captions.remember_row(index)
+                        {
+                            switch_row(
+                                ctx,
+                                None,
+                                title,
+                                None,
+                                focused,
+                                move || self.remembered(),
+                                || true,
+                                press,
+                            )
+                        } else if let Some(c) = control.filter(|c| c.toggle()) {
                             let status =
                                 if c == Control::Subjects && self.danmaku.get().avoid_subjects() {
                                     self.layers.subjects.status().map(SharedString::from)

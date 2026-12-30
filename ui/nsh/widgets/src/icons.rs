@@ -58,7 +58,7 @@ icons!(
     ACTIVITY: "activity", BROADCAST: "antenna-signal", ANIME: "tv", FILM: "cinema-old",
     LIVE: "antenna-signal", FILTER: "filter-list", STATS: "stats-report", CLOCK: "clock",
     NEXT: "skip-next", PREV: "skip-prev",
-    MOVE_UP: "arrow-up", MOVE_DOWN: "arrow-down", HIDDEN: "eye-closed",
+    MOVE_UP: "arrow-up", MOVE_DOWN: "arrow-down", SWAP: "data-transfer-both", HIDDEN: "eye-closed",
     SKIP: "forward-15-seconds", REWIND: "backward-15-seconds",
     CHEVRON_RIGHT: "nav-arrow-right", MORE_HORIZ: "more-horiz", MORE_VERT: "more-vert",
     REPEAT: "repeat", FRAME: "frame", CAMERA: "camera", MICROPHONE: "microphone", EMOJI: "emoji-satisfied",

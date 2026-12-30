@@ -191,6 +191,9 @@ pub unsafe extern "C" fn giligili_install(
         host.handle("giligili.exportSettings", move |call| {
             documents::export(parent_id, call)
         });
+        host.handle("giligili.exportSubtitle", move |call| {
+            documents::export(parent_id, call)
+        });
         host.handle("giligili.scanQr", move |call| {
             qr_scan::start(parent_id, call)
         });
@@ -373,6 +376,7 @@ pub unsafe extern "C" fn giligili_install(
             "giligili.finish",
             "giligili.secure",
             "giligili.exportSettings",
+            "giligili.exportSubtitle",
             "giligili.scanQr",
             "giligili.saveMedia",
             "giligili.clearAppData",

@@ -1827,6 +1827,9 @@ impl Player {
                     {
                         return Some(layer);
                     }
+                    if matches!(menu, Menu::Caption(captions::Panel::Tracks)) {
+                        self.captions.menu_change.get();
+                    }
                     if self.phone_grid(menu) {
                         self.width.get();
                         ctx.get();

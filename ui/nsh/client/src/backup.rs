@@ -32,6 +32,7 @@ const PORTABLE: &[&str] = &[
     "live_buffer",
     "muted",
     "subtitle_policy",
+    "subtitle_languages",
     "caption_position",
     "drag_captions",
     "caption_scale",

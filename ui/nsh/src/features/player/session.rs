@@ -1819,7 +1819,7 @@ impl Player {
             floating_player_only: policy.floating_player_only(),
             has_next: self.shell.family == UiFamily::LargeScreen && self.can_step(true),
             wide: usable >= if policy.is_tv() { 920. } else { 740. },
-            has_captions: policy.is_phone() || self.captions_available(),
+            has_captions: (!policy.is_tv() && !crate::terminal()) || self.captions_available(),
             has_episodes,
             has_related: detail.local().is_none(),
             has_comments: detail.local().is_none()

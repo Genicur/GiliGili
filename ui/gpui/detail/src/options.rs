@@ -73,7 +73,8 @@ impl DetailView {
 
     fn apply_options(&mut self, options: PlayerOptions, cx: &mut Context<Self>) {
         let before = self.video_options();
-        let subtitle_policy_changed = self.options.subtitles.policy != options.subtitles.policy;
+        let subtitle_policy_changed = self.options.subtitles.policy != options.subtitles.policy
+            || self.options.subtitle_languages != options.subtitle_languages;
         self.options = options;
         #[cfg(target_os = "macos")]
         self.sync_repeat_menu();

@@ -190,7 +190,8 @@ impl Player {
 
     pub(super) fn phone_grid(self, menu: Menu) -> bool {
         self.phone_quality(menu)
-            || (self.shell.family == UiFamily::Phone
+            || (!self.shell.tv
+                && !crate::terminal()
                 && matches!(menu, Menu::Caption(captions::Panel::Tracks)))
     }
 
@@ -253,13 +254,36 @@ impl Player {
             "tab" | "right" => index + 1,
             "shiftTab" | "left" => index.saturating_sub(1),
             "up" | "down" => {
+                if matches!(menu, Some(Menu::Caption(_))) {
+                    let mut rows = Vec::new();
+                    if end > count {
+                        rows.push(count..end);
+                    }
+                    if count >= 3 {
+                        rows.push(0..3);
+                    }
+                    let mut i = if count >= 3 { 3 } else { 0 };
+                    let swap = self.captions.swap_index();
+                    while i < count {
+                        let width = if swap == Some(i + 1) { 3 } else { 1 };
+                        rows.push(i..i + width);
+                        i += width;
+                    }
+                    if let Some(row) = rows.iter().position(|r| r.contains(&index)) {
+                        let dest = if key == "up" {
+                            row.saturating_sub(1)
+                        } else {
+                            (row + 1).min(rows.len() - 1)
+                        };
+                        focus.set(
+                            (rows[dest].start + index - rows[row].start).min(rows[dest].end - 1),
+                        );
+                    }
+                    return true;
+                }
                 let mut rows: Vec<_> = (0..count).step_by(cols).collect();
                 let extra = (count..end).step_by(if menu.is_none() { COLS } else { 3 });
-                if matches!(menu, Some(Menu::Caption(_))) {
-                    rows.splice(0..0, extra);
-                } else {
-                    rows.extend(extra);
-                }
+                rows.extend(extra);
                 let len = |start: usize| {
                     if start < count {
                         cols.min(count - start)
@@ -326,6 +350,149 @@ impl Player {
             .child(view().flex_1().min_w_0().child(segments))
     }
 
+    fn caption_rows(self, menu: Menu, labels: &[String]) -> (View, usize) {
+        use kit::controls::{SegmentedControl, SegmentedItem, switch_row};
+        let ctx = self.shell.ui_ctx;
+        let selected = self.checked.get().unwrap_or(0);
+        let pick = move |i| {
+            self.shell.note_touch_input();
+            self.choose(menu, i);
+        };
+        let mut body = view().w_full();
+        let mut rows = 0;
+        let modes = if labels.len() >= 3 { 3 } else { 0 };
+        if modes > 0 {
+            let items = labels[..modes]
+                .iter()
+                .enumerate()
+                .map(|(i, name)| {
+                    SegmentedItem::new(name.clone()).with_test_id(format!("caption-mode-{i}"))
+                })
+                .collect();
+            let control = SegmentedControl::new()
+                .equal_width(true)
+                .full_width(true)
+                .view(
+                    ctx,
+                    items,
+                    move || selected,
+                    move |i| self.shell.keys.get() && self.item.get() == i,
+                    || true,
+                    pick,
+                );
+            body = body.child(view().h(px(TARGET)).justify_center().child(control));
+            rows += 1;
+        }
+        let swap = self.captions.swap_index();
+        for (i, name) in labels.iter().enumerate().skip(modes) {
+            let focused = move || self.item.get() == i;
+            let press = move || pick(i);
+            if let Some(center) = swap
+                && i.abs_diff(center) <= 1
+            {
+                if i != center {
+                    continue;
+                }
+                let field = |index: usize| {
+                    let name = &labels[index];
+                    let (role, value) = name.split_once("  ·  ").unwrap_or(("", name));
+                    let focused = move || self.item.get() == index;
+                    let row = view()
+                        .test_id(&format!("player-choice-{index}"))
+                        .element_ref(&reveal_focused(ctx, focused))
+                        .role(AccessibilityRole::Button)
+                        .label(name.clone())
+                        .tooltip(kit::controls::icon_hint(name.clone()))
+                        .on_press(move || pick(index))
+                        .flex_1()
+                        .min_w_0()
+                        .h(px(TARGET))
+                        .justify_center()
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(5.))
+                                .px(px(7.))
+                                .h(px(34.))
+                                .rounded(px(tokens::radius::SM))
+                                .bg(|| RAISED.rgba())
+                                .child(label(role.to_owned(), 12., MUTED).flex_none())
+                                .child(label(value.to_owned(), 14., PRIMARY).flex_1().min_w_0())
+                                .child(icon(CHEVRON_DOWN, 14., || MUTED.rgba())),
+                        );
+                    focus_chrome(row, ctx, focused, || false, tokens::radius::SM)
+                };
+                let button = kit::controls::icon_button(
+                    ctx,
+                    ui_nsh_widgets::icons::SWAP,
+                    "交换上下字幕",
+                    move || self.shell.keys.get() && focused(),
+                    || false,
+                    press,
+                )
+                .test_id("caption-swap")
+                .rotate(deg(90.))
+                .tooltip(kit::controls::icon_hint("交换上下字幕"));
+                body = body.child(
+                    view()
+                        .flex_row()
+                        .w_full()
+                        .items_center()
+                        .child(field(center - 1))
+                        .child(button)
+                        .child(field(center + 1)),
+                );
+                rows += 1;
+                continue;
+            }
+            rows += 1;
+            if self.captions.remember_row(i) {
+                body = body.child(
+                    switch_row(
+                        ctx,
+                        None,
+                        name.clone(),
+                        None,
+                        focused,
+                        move || self.remembered(),
+                        || true,
+                        press,
+                    )
+                    .h(px(TARGET))
+                    .min_h(|| px(TARGET))
+                    .px(px(6.))
+                    .test_id("caption-remember")
+                    .element_ref(&reveal_focused(ctx, focused)),
+                );
+                continue;
+            }
+            let (title, value) = name.split_once("  ·  ").unwrap_or((name.as_str(), ""));
+            let row = view()
+                .test_id(&format!("player-choice-{i}"))
+                .element_ref(&reveal_focused(ctx, focused))
+                .role(AccessibilityRole::Button)
+                .label(name.clone())
+                .on_press(press)
+                .h(px(TARGET))
+                .flex_row()
+                .items_center()
+                .gap(px(8.))
+                .px(px(6.))
+                .child(label(title.to_owned(), 14., PRIMARY).flex_none())
+                .child(
+                    label(value.to_owned(), 14., MUTED)
+                        .flex_1()
+                        .min_w_0()
+                        .text_right(),
+                )
+                .child(icon(CHEVRON_RIGHT, 16., || MUTED.rgba()));
+            let row = focus_chrome(row, ctx, focused, || false, tokens::radius::SM);
+            body = body.child(row);
+        }
+        (body, rows)
+    }
+
     pub(super) fn phone_options(self, menu: Menu, tool: Option<Tool>) -> View {
         let ctx = self.shell.ui_ctx;
         let dismiss = move || self.menu_back(menu);
@@ -372,39 +539,46 @@ impl Player {
             row
         };
         let selected = self.checked.get();
-        let grid = view()
-            .test_id("player-choice-grid")
-            .grid()
-            .grid_cols(cols as u16)
-            .w_full()
-            .children(labels.into_iter().enumerate().map(move |(i, name)| {
-                let active = selected == Some(i);
-                let focused = move || self.item.get() == i;
-                let cell = view()
-                    .test_id(&format!("player-choice-{i}"))
-                    .element_ref(&reveal_focused(ctx, focused))
-                    .role(AccessibilityRole::Button)
-                    .label(name.clone())
-                    .accessibility_state(selection(active))
-                    .min_w_0()
-                    .h(px(TARGET))
-                    .items_center()
-                    .justify_center()
-                    .on_press(move || {
-                        self.shell.note_touch_input();
-                        self.choose(menu, i);
-                    })
-                    .child(
-                        label(name, 14., if active { ACCENT } else { PRIMARY })
-                            .font_weight(if active {
-                                FontWeight::SEMIBOLD
-                            } else {
-                                FontWeight::MEDIUM
+        let (grid, rows) = if caption {
+            self.caption_rows(menu, &labels)
+        } else {
+            (
+                view()
+                    .test_id("player-choice-grid")
+                    .grid()
+                    .grid_cols(cols as u16)
+                    .w_full()
+                    .children(labels.into_iter().enumerate().map(move |(i, name)| {
+                        let active = selected == Some(i);
+                        let focused = move || self.item.get() == i;
+                        let cell = view()
+                            .test_id(&format!("player-choice-{i}"))
+                            .element_ref(&reveal_focused(ctx, focused))
+                            .role(AccessibilityRole::Button)
+                            .label(name.clone())
+                            .accessibility_state(selection(active))
+                            .min_w_0()
+                            .h(px(TARGET))
+                            .items_center()
+                            .justify_center()
+                            .on_press(move || {
+                                self.shell.note_touch_input();
+                                self.choose(menu, i);
                             })
-                            .max_w_full(),
-                    );
-                focus_chrome(cell, ctx, focused, move || active, tokens::radius::SM)
-            }));
+                            .child(
+                                label(name, 14., if active { ACCENT } else { PRIMARY })
+                                    .font_weight(if active {
+                                        FontWeight::SEMIBOLD
+                                    } else {
+                                        FontWeight::MEDIUM
+                                    })
+                                    .max_w_full(),
+                            );
+                        focus_chrome(cell, ctx, focused, move || active, tokens::radius::SM)
+                    })),
+                count.div_ceil(cols),
+            )
+        };
         let empty = caption && count == 0;
         let content = view()
             .children((count > 0).then_some(grid))
@@ -430,12 +604,11 @@ impl Player {
             .min_h_0()
             .children(header.then(heading))
             .child(scroll().flex_1().min_h_0().child(content));
-        let height = TARGET
-            * (count.div_ceil(cols) + usize::from(empty) + usize::from(header)) as f32
+        let height = TARGET * (rows + usize::from(empty) + usize::from(header)) as f32
             + if show_sr { TARGET + 6. } else { 0. };
         if let Some(tool) = tool {
             let room = signal(None::<f32>);
-            let width: f32 = if caption { 240. } else { 294. };
+            let width: f32 = 294.;
             let panel =
                 kit::transition::panel(ctx)
                     .test_id("player-options")

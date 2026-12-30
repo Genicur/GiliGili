@@ -80,7 +80,7 @@ fn root() -> nsh_core::element::Root {
         ))
     });
     let mut capabilities = serde_json::json!({
-        "host": ["giligili.environment", "giligili.getEnvironment", "giligili.homeVisible", "giligili.clipboardSuggestion", "giligili.clipboardLinks", "giligili.codecs", "giligili.preloadMedia", "giligili.key", "giligili.keyUp", "giligili.shortcut", "giligili.fullscreen", "giligili.rotate", "giligili.canRotate", "giligili.secure", "giligili.exportSettings", "giligili.installUpdate", "giligili.clearAppData", "giligili.saveMedia", "giligili.webSession", "giligili.finish", "giligili.pip", "giligili.pipMode", "giligili.multiWindow", "giligili.scanQr", "giligili.voiceSearch", "giligili.backgroundDownload", "giligili.backgroundDownloadControl"],
+        "host": ["giligili.environment", "giligili.getEnvironment", "giligili.homeVisible", "giligili.clipboardSuggestion", "giligili.clipboardLinks", "giligili.codecs", "giligili.preloadMedia", "giligili.key", "giligili.keyUp", "giligili.shortcut", "giligili.fullscreen", "giligili.rotate", "giligili.canRotate", "giligili.secure", "giligili.exportSettings", "giligili.exportSubtitle", "giligili.installUpdate", "giligili.clearAppData", "giligili.saveMedia", "giligili.webSession", "giligili.finish", "giligili.pip", "giligili.pipMode", "giligili.multiWindow", "giligili.scanQr", "giligili.voiceSearch", "giligili.backgroundDownload", "giligili.backgroundDownloadControl"],
         "picker": true,
         "clipboard": true,
         "notifications": true,

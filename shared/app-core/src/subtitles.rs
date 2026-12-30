@@ -9,6 +9,28 @@ pub const MAX_TRACKS: usize = 64;
 pub const MAX_CUES: usize = 20_000;
 pub const MAX_TRACK_BYTES: usize = 4 * 1024 * 1024;
 
+pub fn language(label: &str, automatic: bool) -> media_core::subtitles::Language {
+    let (name, automatic) = track_label(label, automatic);
+    let name = translated_language(name).unwrap_or(name);
+    let name = match language_name(name) {
+        "中文（简体）" => "中文",
+        other => other,
+    };
+    media_core::subtitles::Language { name: name.chars().take(96).collect(), automatic }
+}
+
+pub fn language_name(name: &str) -> &str {
+    match name {
+        "English" | "en" | "ai-en" => "英语",
+        "English(US)" | "English (US)" | "en-US" => "英语（美国）",
+        "English(UK)" | "English (UK)" | "en-GB" => "英语（英国）",
+        "zh-Hans" => "中文（简体）",
+        "zh" | "ai-zh" => "中文",
+        "zh-Hant" => "中文（繁体）",
+        name => name,
+    }
+}
+
 pub fn translated_language(label: &str) -> Option<&str> {
     ["（自动翻译）", "(自动翻译)", " (auto-translated)"]
         .into_iter()
@@ -81,6 +103,22 @@ pub enum SubtitleFormat {
     WebVtt,
     Srt,
     Json,
+}
+
+impl SubtitleFormat {
+    pub const ALL: [(&'static str, Self); 3] = [
+        ("WebVTT (.vtt)", Self::WebVtt),
+        ("SubRip (.srt)", Self::Srt),
+        ("JSON (.json)", Self::Json),
+    ];
+
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::WebVtt => "vtt",
+            Self::Srt => "srt",
+            Self::Json => "json",
+        }
+    }
 }
 
 pub trait Subtitles {

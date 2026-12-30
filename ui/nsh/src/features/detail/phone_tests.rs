@@ -1279,20 +1279,23 @@ fn tablet_caption_controls_follow_tracks_and_presentation() -> Result<(), String
     let (_dir, mut ui) = start_fixture::<PhoneWithOwner>(1280., 800., 800)?;
     ui.answer_picks_myself();
     ui.wait_for("id:player-more")?;
-    assert!(ui.screen().id("id:player-captions").is_err());
+    ui.wait_for("id:player-captions")?;
     ui.press("id:player-more")?;
     ui.wait_for("id:player-more-tools")?;
     assert!(ui.screen().id("id:more-captions").is_err());
     send_key(&mut ui, "back")?;
-    ui.send_host_event("giligili.shortcut", json!("c"))?;
+    ui.press("id:player-captions")?;
     for name in ["primary.srt", "secondary.srt"] {
-        ui.press("text:载入本地字幕")?;
+        ui.press("id:caption-import")?;
+        if name == "secondary.srt" {
+            ui.press("text:载入到下方")?;
+        }
         ui.answer_pick(vec![PickedFile::new(
             name,
             "application/x-subrip",
             ImageData::new(b"1\n00:00:01,000 --> 00:00:03,000\nhello\n".to_vec()),
         )])?;
-        ui.wait_for("id:player-captions")?;
+        ui.wait_for(&format!("text:已载入本地字幕：{name}"))?;
         if name == "primary.srt" {
             ui.press("id:player-captions")?;
         }
@@ -1302,18 +1305,32 @@ fn tablet_caption_controls_follow_tracks_and_presentation() -> Result<(), String
     assert!(ui.screen().id("id:more-captions").is_err());
     send_key(&mut ui, "back")?;
     ui.press("id:player-captions")?;
-    assert!(ui.shows("字幕文本与搜索"));
-    assert!(!ui.shows("时间校正  ·  同步"));
-    ui.press("text:字幕设置")?;
-    ui.press("text:第二字幕")?;
-    ui.wait_for("text:关闭第二字幕")?;
+    ui.wait_for("id:caption-reader")?;
+    ui.wait_for("label:上方  ·  primary.srt  ·  本地")?;
+    let bounds = |id: &str| {
+        ui.screen()
+            .layout(id)?
+            .map(|cell| cell.bounds)
+            .ok_or_else(|| id.to_owned())
+    };
+    let upper = bounds("label:上方  ·  primary.srt  ·  本地")?;
+    let swap = bounds("id:caption-swap")?;
+    let lower = bounds("label:下方  ·  secondary.srt  ·  本地")?;
+    assert_eq!(upper.origin.y, lower.origin.y);
+    assert!((upper.size.width.0 - lower.size.width.0).abs() <= 1.);
+    assert!(upper.origin.x + upper.size.width <= swap.origin.x);
+    assert!(swap.origin.x + swap.size.width <= lower.origin.x);
+    ui.press("id:caption-swap")?;
+    ui.wait_for("label:上方  ·  secondary.srt  ·  本地")?;
+    ui.press("text:下方")?;
+    ui.wait_for("text:primary.srt  ·  本地")?;
     send_key(&mut ui, "back")?;
-    ui.press("text:时间校正  ·  同步")?;
+    ui.press("text:时间校正")?;
+    ui.wait_for("text:同步")?;
     send_key(&mut ui, "back")?;
-    ui.wait_for("text:时间校正  ·  同步")?;
-    send_key(&mut ui, "back")?;
-    ui.wait_for("text:字幕设置")?;
-    assert!(ui.shows("字幕文本与搜索"));
+    ui.wait_for("text:时间校正")?;
+    ui.wait_for("id:caption-settings")?;
+    ui.wait_for("id:caption-reader")?;
     send_key(&mut ui, "back")?;
     ui.wait_for_gone("id:player-options", Duration::from_secs(2))?;
     ui.set_viewport(Size {
@@ -1329,16 +1346,19 @@ fn tablet_caption_controls_follow_tracks_and_presentation() -> Result<(), String
     assert!(ui.screen().id("id:player-sidebar-toggle").is_err());
     assert!(ui.screen().id("id:player-theater").is_err());
     ui.press("id:player-captions")?;
-    ui.wait_for("text:字幕设置")?;
-    assert!(!ui.shows("字幕文本与搜索"));
+    ui.wait_for("id:caption-settings")?;
+    assert!(ui.screen().id("id:caption-reader").is_err());
     send_key(&mut ui, "back")?;
     ui.press("id:detail-sidebar-toggle")?;
     ui.wait_for("id:theater-tab-subtitles")?;
     ui.send_host_event("test.full", json!(true))?;
     ui.press("id:player-captions")?;
-    ui.wait_for("text:字幕文本与搜索")?;
+    ui.wait_for("id:caption-reader")?;
+    ui.press("id:caption-settings")?;
     ui.press("text:清除本地字幕")?;
-    assert!(ui.screen().id("id:player-captions").is_err());
+    ui.press("id:player-captions")?;
+    ui.wait_for("id:caption-import")?;
+    assert!(ui.screen().id("id:caption-swap").is_err());
     Ok(())
 }
 

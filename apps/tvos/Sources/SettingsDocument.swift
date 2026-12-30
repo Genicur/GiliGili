@@ -1,12 +1,14 @@
 #if os(iOS)
 import UIKit
 
-@_cdecl("giligili_export_settings")
-func exportSettings(_ parent: UInt, _ bytes: UnsafePointer<UInt8>, _ length: Int) {
+@_cdecl("giligili_export_document")
+func exportDocument(_ parent: UInt, _ bytes: UnsafePointer<UInt8>, _ length: Int,
+                    _ name: UnsafePointer<UInt8>, _ nameLength: Int) {
+    let filename = String(decoding: UnsafeBufferPointer(start: name, count: nameLength), as: UTF8.self)
     let data = Data(bytes: bytes, count: length)
     DispatchQueue.global(qos: .userInitiated).async {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let file = folder.appendingPathComponent("giligili-mobile-settings.json")
+        let file = folder.appendingPathComponent(filename)
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
             try data.write(to: file, options: .atomic)

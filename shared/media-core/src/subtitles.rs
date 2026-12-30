@@ -1,6 +1,138 @@
 mod transcript;
 pub use transcript::{Transcript, TranscriptFormat};
 
+use crate::playback::SubtitlePolicy;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Language {
+    pub name: String,
+    pub automatic: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Languages {
+    pub primary: Language,
+    pub secondary: Option<Language>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Off,
+    Single,
+    Dual,
+}
+
+impl Mode {
+    pub const ALL: [(Self, &'static str); 3] =
+        [(Self::Off, "关闭"), (Self::Single, "单语"), (Self::Dual, "双语")];
+
+    pub fn current(primary: bool, secondary: bool) -> Self {
+        if !primary {
+            Self::Off
+        } else if secondary {
+            Self::Dual
+        } else {
+            Self::Single
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Selected {
+    pub primary: usize,
+    pub secondary: Option<usize>,
+}
+
+impl Selected {
+    pub fn languages(self, tracks: &[Option<Language>]) -> Option<Languages> {
+        Some(Languages {
+            primary: tracks.get(self.primary)?.clone()?,
+            secondary: match self.secondary {
+                Some(i) => Some(tracks.get(i)?.clone()?),
+                None => None,
+            },
+        })
+    }
+
+    pub fn resolve(
+        tracks: &[Option<Language>],
+        saved: Option<&Languages>,
+        policy: SubtitlePolicy,
+        muted: bool,
+    ) -> Option<Self> {
+        let allowed = |lang: &Language| policy.select([lang.automatic], muted).is_some();
+        let find = |lang: &Language| tracks.iter().position(|t| t.as_ref() == Some(lang));
+        if let Some(saved) = saved
+            && allowed(&saved.primary)
+            && let Some(primary) = find(&saved.primary)
+        {
+            let secondary = saved
+                .secondary
+                .as_ref()
+                .filter(|s| allowed(s))
+                .and_then(find)
+                .filter(|&i| i != primary);
+            return Some(Self { primary, secondary });
+        }
+        let primary =
+            policy.select(tracks.iter().map(|t| t.as_ref().is_some_and(|l| l.automatic)), muted)?;
+        Some(Self { primary, secondary: None })
+    }
+
+    pub fn with_mode(
+        mode: Mode,
+        tracks: &[Option<Language>],
+        saved: Option<&Languages>,
+        current: Option<Self>,
+    ) -> Option<Self> {
+        if mode == Mode::Off {
+            return None;
+        }
+        let preferred = Self::resolve(tracks, saved, SubtitlePolicy::PreferManual, true)?;
+        let primary = current.map_or(preferred.primary, |s| s.primary);
+        let first = tracks.get(primary)?.as_ref();
+        let secondary = if mode == Mode::Dual {
+            let paired = if preferred.primary == primary {
+                preferred.secondary
+            } else if preferred.secondary == Some(primary) {
+                Some(preferred.primary)
+            } else {
+                None
+            };
+            current.and_then(|s| s.secondary).or(paired).or_else(|| {
+                (0..tracks.len()).filter(|&i| i != primary).min_by_key(|&i| {
+                    let next = tracks[i].as_ref();
+                    (
+                        first.zip(next).is_some_and(|(a, b)| a.name == b.name),
+                        next.is_some_and(|l| l.automatic),
+                    )
+                })
+            })
+        } else {
+            None
+        };
+        Some(Self { primary, secondary })
+    }
+
+    pub fn pick(self, lower: bool, index: usize) -> Self {
+        if lower {
+            if self.primary == index {
+                return Self {
+                    primary: self.secondary.unwrap_or(index),
+                    secondary: self.secondary.map(|_| index),
+                };
+            }
+            Self { primary: self.primary, secondary: Some(index) }
+        } else {
+            Self {
+                primary: index,
+                secondary: self.secondary.map(|i| if i == index { self.primary } else { i }),
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextFormat {
     WebVtt,

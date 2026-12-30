@@ -10,7 +10,11 @@ use app_core::{
     offline::Metadata,
     subtitles::{MAX_CUES, MAX_TRACKS, OnlineTrack},
 };
-use media_core::playback::SubtitlePolicy;
+pub use media_core::subtitles::Selected;
+use media_core::{
+    playback::SubtitlePolicy,
+    subtitles::{Language, Languages},
+};
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex},
@@ -56,17 +60,14 @@ impl Track {
         }
     }
 
+    pub fn language(&self) -> Option<Language> {
+        (!self.local).then(|| app_core::subtitles::language(&self.label, self.automatic))
+    }
+
     pub fn title(&self) -> String {
-        if self.local {
-            format!("{}  ·  本地", self.label)
-        } else if self.automatic
-            && app_core::subtitles::translated_language(&self.label).is_none()
-            && !self.label.to_ascii_uppercase().contains("AI")
-        {
-            format!("{}  ·  AI", self.label)
-        } else {
-            self.label.clone()
-        }
+        let (name, source) =
+            ui_model::format::subtitle_track(&self.label, self.automatic, self.local);
+        source.map_or_else(|| name.to_owned(), |source| format!("{name}  ·  {source}"))
     }
 }
 
@@ -163,23 +164,32 @@ pub struct Selection {
     pub secondary: Option<Track>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Selected {
-    pub primary: usize,
-    pub secondary: Option<usize>,
-}
-
 impl Selection {
+    pub fn named(tracks: &[Track], selected: Selected) -> Self {
+        Self {
+            primary: Choice::Named(tracks[selected.primary].clone()),
+            secondary: selected.secondary.map(|i| tracks[i].clone()),
+        }
+    }
+
     pub fn resolve(
         &self,
         tracks: &[Track],
         policy: SubtitlePolicy,
         muted: bool,
+        saved: Option<&Languages>,
     ) -> Option<Selected> {
         let by_name = |name: &Track| tracks.iter().position(|t| t == name);
         let primary = match &self.primary {
             Choice::Off => return None,
-            Choice::Default => policy.select(tracks.iter().map(|t| t.automatic), muted)?,
+            Choice::Default => {
+                return Selected::resolve(
+                    &tracks.iter().map(Track::language).collect::<Vec<_>>(),
+                    saved,
+                    policy,
+                    muted,
+                );
+            }
             Choice::Named(name) => by_name(name)?,
         };
         let secondary = self
@@ -260,6 +270,23 @@ impl Catalog {
 
     pub fn tracks(&self) -> &[Track] {
         &self.tracks
+    }
+
+    pub fn online(&self) -> bool {
+        matches!(self.source, Source::Online { .. })
+    }
+
+    pub fn export(
+        &self,
+        app: &Application,
+        index: usize,
+        format: app_core::subtitles::SubtitleFormat,
+    ) -> Result<String, RequestError> {
+        let Source::Online { bvid, tracks } = &self.source else {
+            return Err(unavailable());
+        };
+        app.subtitles()
+            .subtitle_text(bvid, tracks.get(index).ok_or_else(unavailable)?, format)
     }
 
     pub fn fetch(&self, app: &Application, index: usize) -> Result<Arc<Transcript>, RequestError> {
@@ -380,10 +407,19 @@ mod tests {
         let tracks = [ai.clone(), manual.clone()];
         let current = Selection::default();
         let policy = SubtitlePolicy::WhenMuted;
-        assert_eq!(current.resolve(&tracks, policy, false).unwrap().primary, 1);
-        assert_eq!(current.resolve(&tracks[..1], policy, false), None);
         assert_eq!(
-            current.resolve(&tracks[..1], policy, true).unwrap().primary,
+            current
+                .resolve(&tracks, policy, false, None)
+                .unwrap()
+                .primary,
+            1
+        );
+        assert_eq!(current.resolve(&tracks[..1], policy, false, None), None);
+        assert_eq!(
+            current
+                .resolve(&tracks[..1], policy, true, None)
+                .unwrap()
+                .primary,
             0
         );
         let chosen = Selection {
@@ -392,18 +428,18 @@ mod tests {
         };
         let reordered = [manual, ai];
         assert_eq!(
-            chosen.resolve(&reordered, SubtitlePolicy::Off, false),
+            chosen.resolve(&reordered, SubtitlePolicy::Off, false, None),
             Some(Selected {
                 primary: 1,
                 secondary: Some(0)
             })
         );
-        assert_eq!(chosen.resolve(&reordered[..1], policy, true), None);
+        assert_eq!(chosen.resolve(&reordered[..1], policy, true, None), None);
         let off = Selection {
             primary: Choice::Off,
             secondary: None,
         };
-        assert_eq!(off.resolve(&tracks, policy, true), None);
+        assert_eq!(off.resolve(&tracks, policy, true, None), None);
     }
 
     #[test]
