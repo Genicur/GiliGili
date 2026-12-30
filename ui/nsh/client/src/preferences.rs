@@ -246,6 +246,8 @@ pub struct Preferences {
     pub navigation: navigation::Navigation,
     pub phone_rank_pins: Vec<RankCategory>,
     pub live_home: crate::live::discovery::Layout,
+    pub anime_home: ui_model::pgc_home::PgcHomeLayout,
+    pub film_home: ui_model::pgc_home::PgcHomeLayout,
     pub network: Network,
     pub appearance: appearance::Appearance,
     pub visuals: appearance::Local,
@@ -318,6 +320,12 @@ impl Default for Preferences {
                 RankCategory::Knowledge,
             ],
             live_home: Default::default(),
+            anime_home: ui_model::pgc_home::PgcHomeLayout::default_for(
+                app_core::pgc_browse::BrowseKind::Anime,
+            ),
+            film_home: ui_model::pgc_home::PgcHomeLayout::default_for(
+                app_core::pgc_browse::BrowseKind::Film,
+            ),
             network: Network::default(),
             appearance: Default::default(),
             visuals: Default::default(),
@@ -562,6 +570,10 @@ impl Preferences {
         }
         self.phone_rank_pins = pins;
         self.live_home.normalize();
+        self.anime_home
+            .normalize(app_core::pgc_browse::BrowseKind::Anime);
+        self.film_home
+            .normalize(app_core::pgc_browse::BrowseKind::Film);
         self.comments.normalize();
         self.sidebars.normalize();
         self.split_sidebar.normalize();
@@ -606,6 +618,26 @@ impl Preferences {
         self
     }
 
+    pub fn pgc_home(
+        &self,
+        kind: app_core::pgc_browse::BrowseKind,
+    ) -> &ui_model::pgc_home::PgcHomeLayout {
+        match kind {
+            app_core::pgc_browse::BrowseKind::Anime => &self.anime_home,
+            app_core::pgc_browse::BrowseKind::Film => &self.film_home,
+        }
+    }
+
+    pub fn pgc_home_mut(
+        &mut self,
+        kind: app_core::pgc_browse::BrowseKind,
+    ) -> &mut ui_model::pgc_home::PgcHomeLayout {
+        match kind {
+            app_core::pgc_browse::BrowseKind::Anime => &mut self.anime_home,
+            app_core::pgc_browse::BrowseKind::Film => &mut self.film_home,
+        }
+    }
+
     fn decode(value: Value) -> Result<Self, RequestError> {
         let map = document(value)?;
         let default = Self::default();
@@ -619,6 +651,8 @@ impl Preferences {
             navigation: field(&map, "navigation", default.navigation),
             phone_rank_pins: field(&map, "phone_rank_pins", default.phone_rank_pins),
             live_home: field(&map, "live_home", default.live_home),
+            anime_home: field(&map, "anime_home", default.anime_home),
+            film_home: field(&map, "film_home", default.film_home),
             network: field(&map, "network", default.network),
             appearance: field(&map, "appearance", default.appearance),
             visuals: field(&map, "visuals", default.visuals),
@@ -771,6 +805,35 @@ mod tests {
                 .live_home
                 .visible()
                 .any(|(source, _)| source == Source::Platform)
+        );
+    }
+
+    #[test]
+    fn pgc_home_preserves_hidden_fallback_and_block_order_on_restart() {
+        use app_core::pgc_browse::BrowseKind;
+        use ui_model::pgc_home::{ContinueStyle, PgcSelection, PgcSource};
+        let mut prefs = Preferences::default();
+        prefs.anime_home.continue_watching = false;
+        prefs.anime_home.continue_style = ContinueStyle::Poster;
+        prefs.anime_home.pins.reverse();
+        prefs.anime_home.blocks.reverse();
+        for (source, rows) in &mut prefs.anime_home.blocks {
+            if *source == PgcSource::Fallback {
+                *rows = 0;
+            }
+        }
+        prefs.anime_home.fallback_order = PgcSelection::order("4", Some("0"));
+        prefs.film_home.continue_watching = false;
+        let decoded = Preferences::decode(prefs.encode(json!({})).unwrap())
+            .unwrap()
+            .normalized();
+        assert_eq!(decoded.anime_home, prefs.anime_home);
+        assert_eq!(decoded.film_home, prefs.film_home);
+        assert!(
+            !decoded
+                .pgc_home(BrowseKind::Anime)
+                .visible()
+                .any(|(source, _)| *source == PgcSource::Fallback)
         );
     }
 

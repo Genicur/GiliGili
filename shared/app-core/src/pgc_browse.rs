@@ -34,7 +34,7 @@ pub enum BrowseKind {
     Film,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum FilmCategory {
     #[default]
     All,
@@ -58,7 +58,7 @@ impl FilmCategory {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum IndexCategory {
     Anime,
     Film(FilmCategory),
@@ -814,7 +814,7 @@ pub struct IndexGroup {
     selected: Vec<usize>,
 }
 
-#[derive(Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq, Hash)]
 pub enum IndexField {
     Order,
     Region,
@@ -869,6 +869,10 @@ impl IndexGroup {
 
     pub fn options(&self) -> impl Iterator<Item = &str> {
         self.options.iter().map(|option| option.name.as_str())
+    }
+
+    pub fn items(&self) -> &[IndexOption] {
+        &self.options
     }
 
     pub fn selected(&self) -> usize {

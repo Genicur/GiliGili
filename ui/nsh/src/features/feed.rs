@@ -24,8 +24,10 @@ mod live_preview;
 #[cfg(test)]
 mod live_test;
 mod mine;
+mod modular;
 mod navigation;
 pub(in crate::features) mod notifications;
+mod pgc_home;
 mod phone;
 mod phone_tabs;
 mod ranking;
@@ -145,6 +147,7 @@ enum Focus {
 #[derive(Clone, Default)]
 struct Rows {
     discovery: Option<discovery::Snapshot>,
+    pgc_discovery: Option<pgc_home::Snapshot>,
     history: Option<std::sync::Arc<nsh_client::library::HistoryPage>>,
     bios: nsh_client::search::Bios,
     favorite_ids: nsh_client::library::ResourceIds,
@@ -599,6 +602,7 @@ pub(in crate::features) struct Browser {
     live_following: live_following::Following,
     live_home: discovery::Home,
     live_preview: live_preview::Preview,
+    pgc_home: pgc_home::Home,
     anime: anime::Featured,
     continue_watching: continue_watching::ContinueWatching,
     offset: Stored<f32>,
@@ -617,6 +621,7 @@ pub(in crate::features) struct Browser {
     revision: Signal<u64>,
     list: ElementRef,
     visible: Stored<Option<(usize, usize)>>,
+    viewable_lines: Stored<Option<(usize, usize)>>,
     grid_reveal: crate::kit::reveal::CoverReveal,
     geometry: Memo<Geometry>,
     grid_width: grid_width::GridResize,
@@ -824,6 +829,7 @@ fn browser(shell: Shell) -> Browser {
         live_following: live_following::Following::new(),
         live_home: discovery::Home::new(),
         live_preview: live_preview::Preview::new(),
+        pgc_home: pgc_home::Home::new(),
         anime,
         continue_watching: continue_watching::ContinueWatching::new(),
         offset: stored(0.),
@@ -841,6 +847,7 @@ fn browser(shell: Shell) -> Browser {
         revision,
         list: element_ref(),
         visible: stored(None),
+        viewable_lines: stored(None),
         grid_reveal: crate::kit::reveal::CoverReveal::new(6),
         grid_width,
         favorites,
@@ -1066,6 +1073,7 @@ pub(crate) fn page(shell: Shell) -> View {
                 b.following.clear();
                 b.live_following.clear();
                 b.live_home.clear();
+                b.pgc_home.clear();
                 b.anime.clear();
                 b.continue_watching.clear();
                 b.favorites.clear();
@@ -1407,6 +1415,10 @@ impl Browser {
                 && self.route.with_untracked(discovery::active)
             {
                 discovery::position(self, index)
+            } else if self.shell.family == UiFamily::Phone
+                && self.route.with_untracked(pgc_home::active)
+            {
+                pgc_home::position(self, index)
             } else if self.route.with_untracked(social::posts) {
                 index / layout.columns.max(1)
             } else {
@@ -1480,6 +1492,7 @@ impl Browser {
         self.rows.replace(Rows::default());
         self.count.set(0);
         self.visible.replace(None);
+        modular::reset_viewable_to_top(self.viewable_lines);
         self.grid_reveal.reset();
         self.anchor.replace(0);
         self.scrolled(0.);
@@ -1550,12 +1563,26 @@ impl Browser {
             }
             Browse::Home(Home::Recommended) => self.continue_watching.load(self, refresh),
             Browse::Home(Home::Anime) => {
-                self.anime
-                    .load(self, app_core::pgc_browse::BrowseKind::Anime, refresh)
+                if self.shell.family != UiFamily::Phone
+                    || self.shell.preferences.with_untracked(|p| {
+                        p.pgc_home(app_core::pgc_browse::BrowseKind::Anime)
+                            .continue_watching
+                    })
+                {
+                    self.anime
+                        .load(self, app_core::pgc_browse::BrowseKind::Anime, refresh)
+                }
             }
             Browse::Home(Home::Film) => {
-                self.anime
-                    .load(self, app_core::pgc_browse::BrowseKind::Film, refresh)
+                if self.shell.family != UiFamily::Phone
+                    || self.shell.preferences.with_untracked(|p| {
+                        p.pgc_home(app_core::pgc_browse::BrowseKind::Film)
+                            .continue_watching
+                    })
+                {
+                    self.anime
+                        .load(self, app_core::pgc_browse::BrowseKind::Film, refresh)
+                }
             }
             Browse::Creator(query) if query.mine => {
                 self.space.load(self, query.at.uid, refresh);
@@ -1642,6 +1669,17 @@ impl Browser {
         {
             self.live_home
                 .load(self, mode, *section == nsh_client::live::Browse::Ranking);
+            return;
+        }
+        if self.shell.family == UiFamily::Phone
+            && let Browse::Home(tab @ (Home::Anime | Home::Film)) = &route
+        {
+            let kind = if *tab == Home::Anime {
+                app_core::pgc_browse::BrowseKind::Anime
+            } else {
+                app_core::pgc_browse::BrowseKind::Film
+            };
+            self.pgc_home.load(self, kind, mode);
             return;
         }
         let retry_mode = if append { Load::More } else { Load::Refresh };
@@ -2091,6 +2129,19 @@ impl Browser {
                     .is_some_and(discovery::Snapshot::pending)
             }) {
                 self.live_home.resume(self, Load::Open);
+            }
+        }
+        if self.shell.family == UiFamily::Phone && self.route.with_untracked(pgc_home::active) {
+            self.count.set(count);
+            self.pgc_home.apply(self);
+            if let Some(kind) = self.route.with_untracked(pgc_home::route_kind)
+                && self.rows.with(|r| {
+                    r.pgc_discovery
+                        .as_ref()
+                        .is_some_and(pgc_home::Snapshot::pending)
+                })
+            {
+                self.pgc_home.resume(self, kind, Load::Open);
             }
         }
         let count = self.rows.with(|r| r.items.len());
@@ -3704,6 +3755,9 @@ impl Browser {
         let focused = move || self.focused(Focus::Card(0));
         let geo = self.geometry;
         let phone_live = header == GridHeader::Live && self.shell.family == UiFamily::Phone;
+        let phone_pgc = matches!(header, GridHeader::Anime | GridHeader::Film)
+            && self.shell.family == UiFamily::Phone;
+        let phone_modular = phone_live || phone_pgc;
         let paged = self.in_home_pager();
         let live_lines = computed(move || {
             if phone_live {
@@ -3712,11 +3766,51 @@ impl Browser {
                 Vec::new()
             }
         });
+        let pgc_lines = computed(move || {
+            if phone_pgc {
+                pgc_home::lines(self)
+            } else {
+                Vec::new()
+            }
+        });
+        if phone_modular && preview_offset.is_none() {
+            self.viewable_lines.replace(None);
+            cleanup(move || {
+                self.viewable_lines.replace(None);
+            });
+            if phone_live {
+                effect(move || {
+                    live_lines.with(|lines| {
+                        if let Some((first, last)) = self.viewable_lines.get() {
+                            untracked(|| self.live_home.sync(self, lines, first, last));
+                        }
+                    });
+                });
+            }
+            if phone_pgc {
+                let last_cols = stored(geo.get_untracked().columns);
+                effect(move || {
+                    let cols = geo.get().columns;
+                    if last_cols.replace(cols) != cols
+                        && self.rows.with(|r| r.pgc_discovery.is_some())
+                    {
+                        untracked(|| self.pgc_home.apply(self));
+                    }
+                });
+                effect(move || {
+                    pgc_lines.with(|lines| {
+                        if let Some((first, last)) = self.viewable_lines.get() {
+                            untracked(|| self.pgc_home.sync(self, lines, first, last));
+                        }
+                    });
+                });
+            }
+        }
         let tv_home = computed(move || self.route.with(|r| tv_home_grid(ctx.get(), r)));
         let layout = move || {
             let g = geo.get();
             ui_nsh_widgets::browse::Grid {
-                columns: if posts || phone_live {
+                columns: if posts || phone_modular {
                     1
                 } else {
                     g.columns as u32
@@ -3724,7 +3818,7 @@ impl Browser {
                 estimated_height: g.estimated,
                 margin: g.margin,
                 gap: if posts { 0. } else { g.spacing },
-                row_gap: if phone_live {
+                row_gap: if phone_modular {
                     0.
                 } else if self.shell.family == UiFamily::LargeScreen && !posts && !tv_home.get() {
                     g.metrics.row_gap()
@@ -3768,6 +3862,7 @@ impl Browser {
         #[derive(Hash)]
         enum GridKey {
             Live(discovery::Line),
+            Pgc(pgc_home::Line),
             Cell(Result<String, usize>),
             Row(usize, Vec<String>),
         }
@@ -3778,6 +3873,9 @@ impl Browser {
                 self.revision.get();
                 if phone_live {
                     return live_lines.with(Vec::len);
+                }
+                if phone_pgc {
+                    return pgc_lines.with(Vec::len);
                 }
                 if posts {
                     self.count.get().div_ceil(geo.get().columns.max(1))
@@ -3791,6 +3889,9 @@ impl Browser {
             move |i| {
                 if phone_live && let Some(line) = live_lines.with(|lines| lines.get(i).copied()) {
                     return GridKey::Live(line);
+                }
+                if phone_pgc && let Some(line) = pgc_lines.with(|lines| lines.get(i).copied()) {
+                    return GridKey::Pgc(line);
                 }
                 if posts {
                     let cols = geo.get().columns.max(1);
@@ -3819,6 +3920,8 @@ impl Browser {
             move |at| {
                 if phone_live {
                     discovery::line(self, at, live_lines, preview_offset.is_some())
+                } else if phone_pgc {
+                    pgc_home::line(self, at, pgc_lines, preview_offset.is_some())
                 } else if preview_offset.is_some() {
                     self.video_card(move || geo.get().card_index(at.index()), None, false, true)
                 } else if posts {
@@ -3842,7 +3945,7 @@ impl Browser {
         };
         let recommendations = self.shell.family == UiFamily::Phone
             && self.route.get() == Browse::Home(Home::Recommended);
-        let items = if phone_live {
+        let items = if phone_modular {
             items.sticky_header_indices([0])
         } else if header == GridHeader::Live {
             items.header(self.live_following.header(self, preview_offset.is_none()))
@@ -3926,17 +4029,35 @@ impl Browser {
                 // List visibility follows layout. A successful response by
                 // itself does not mean the first card can be selected yet.
                 let layout = geo.get_untracked();
+                if phone_modular {
+                    self.viewable_lines.replace(v.viewable);
+                }
                 let visible = v
                     .viewable
                     .and_then(|(first, last)| {
                         if phone_live {
-                            let forward = v.previous.is_some_and(|(prev, _)| first > prev);
+                            let lookahead = modular::allows_lookahead(v.previous, (first, last));
                             return live_lines.with_untracked(|lines| {
-                                self.live_home.visible(self, lines, first, last, forward);
+                                self.live_home.visible(self, lines, first, last, lookahead);
                                 let mut cards =
                                     lines.iter().take(last + 1).skip(first).filter_map(|line| {
                                         match line {
                                             discovery::Line::Cards(i, n) => Some((*i, *i + *n - 1)),
+                                            _ => None,
+                                        }
+                                    });
+                                let start = cards.next()?;
+                                Some((start.0, cards.next_back().unwrap_or(start).1))
+                            });
+                        }
+                        if phone_pgc {
+                            let lookahead = modular::allows_lookahead(v.previous, (first, last));
+                            return pgc_lines.with_untracked(|lines| {
+                                self.pgc_home.visible(self, lines, first, last, lookahead);
+                                let mut cards =
+                                    lines.iter().take(last + 1).skip(first).filter_map(|line| {
+                                        match line {
+                                            pgc_home::Line::Cards(i, n) => Some((*i, *i + *n - 1)),
                                             _ => None,
                                         }
                                     });

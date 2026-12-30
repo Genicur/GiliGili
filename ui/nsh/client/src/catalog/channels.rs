@@ -42,6 +42,7 @@ pub enum Channel {
     Rank(RankCategory),
     Weekly(WeeklyIssue),
     Index(IndexCategory, Arc<IndexFilters>),
+    View(BrowseKind, ui_model::pgc_home::PgcView),
 }
 
 impl Channel {
@@ -55,6 +56,8 @@ impl Channel {
             Self::Weekly(_) => Home::Weekly,
             Self::Index(IndexCategory::Anime, _) => Home::Anime,
             Self::Index(IndexCategory::Film(_), _) => Home::Film,
+            Self::View(BrowseKind::Anime, _) => Home::Anime,
+            Self::View(BrowseKind::Film, _) => Home::Film,
         }
     }
 
@@ -65,6 +68,16 @@ impl Channel {
         rules: &Filters,
         refresh: bool,
     ) -> Result<Loaded, RequestError> {
+        if let Self::View(_, view) = self {
+            let mode = if refresh {
+                app_core::snapshots::SnapshotLoad::Refresh
+            } else {
+                app_core::snapshots::SnapshotLoad::Open
+            };
+            let (template, _) = series::index_filters_with_mode(app, view.category, mode)?;
+            let filters = view.apply_to(&template);
+            return Self::Index(view.category, Arc::new(filters)).page(app, cursor, rules, refresh);
+        }
         if let Self::Index(category, filters) = self
             && filters.has_multiple()
         {
@@ -155,6 +168,7 @@ impl Channel {
                     series::index_page_with_mode(app, *category, filters, number, mode)?;
                 (seasons(page), stale)
             }
+            Self::View(..) => unreachable!(),
         };
         Ok(Loaded {
             stale,

@@ -73,6 +73,8 @@ pub struct RecentAnime {
     pub cover: Option<String>,
     pub badge: Option<String>,
     pub progress: String,
+    pub has_update: bool,
+    pub completion_pct: Option<u8>,
     pub resume: FollowResume,
 }
 
@@ -127,17 +129,24 @@ fn recent_from_library(
     library
         .continue_watching()
         .into_iter()
-        .map(|item| RecentAnime {
-            id: item.id,
-            title: item.card.title.clone(),
-            cover: item.card.cover.clone(),
-            badge: if item.has_update() {
-                Some("有更新".into())
-            } else {
-                item.card.badge.clone()
-            },
-            progress: ui_model::format::compact_follow_details(item, kind),
-            resume: item.resume(uid),
+        .map(|item| {
+            let has_update = item.has_update();
+            RecentAnime {
+                id: item.id,
+                title: item.card.title.clone(),
+                cover: item.card.cover.clone(),
+                badge: if has_update {
+                    Some("有更新".into())
+                } else {
+                    item.card.badge.clone()
+                },
+                progress: ui_model::format::compact_follow_details(item, kind),
+                has_update,
+                completion_pct: item
+                    .completion()
+                    .map(|fraction| (fraction.clamp(0., 1.) * 100.).round() as u8),
+                resume: item.resume(uid),
+            }
         })
         .collect()
 }
