@@ -63,6 +63,9 @@ impl Player {
     }
 
     pub(super) fn popover_tool(self, menu: Menu) -> Option<Tool> {
+        if !self.shell.tv && menu == Menu::Speed {
+            return Some(self.speed_anchor_tool());
+        }
         if self.phone_grid(menu) {
             let tool = self.menu_tool(menu)?;
             return (self.menu_parent_untracked().is_none() && self.toolbar().visible(tool))

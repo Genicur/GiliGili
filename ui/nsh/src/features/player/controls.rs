@@ -384,6 +384,8 @@ impl Player {
             self.part.get();
             self.order_changed.get();
             self.is_fullscreen();
+            self.is_theater();
+            self.shell.in_pip.get();
             self.mode.get();
             self.shell.ui_ctx.get();
             self.toolbar()
@@ -871,13 +873,6 @@ impl Player {
                 },
             ))
             .child(when(
-                move || {
-                    let b = bar.get();
-                    b.visible(Tool::Picture) && !b.phone && !b.full && !b.compact
-                },
-                move || self.action_icon(Tool::Picture, PICTURE, "画中画", "player-pip"),
-            ))
-            .child(when(
                 move || bar.get().visible(Tool::Subtitles),
                 move || {
                     self.menu_trigger(
@@ -904,6 +899,39 @@ impl Player {
                 move || self.more_button().ml(spacing),
             ))
             .child(when(
+                move || {
+                    let b = bar.get();
+                    b.visible(Tool::Picture) && !b.phone && !b.full && !b.compact
+                },
+                move || {
+                    self.action_icon(Tool::Picture, PICTURE, "画中画", "player-pip")
+                        .ml(spacing)
+                },
+            ))
+            .child(when(
+                move || bar.get().visible(Tool::Theater),
+                move || {
+                    hud_action(
+                        ctx,
+                        move || {
+                            HudAction::new(
+                                MEDIA_VIDEO,
+                                if self.is_theater() {
+                                    "退出影院模式"
+                                } else {
+                                    "影院模式"
+                                },
+                            )
+                        },
+                        move || self.hud_focused(Tool::Theater),
+                        move || self.is_theater(),
+                        move || self.hud_press(Tool::Theater),
+                    )
+                    .test_id("detail-theater")
+                    .ml(spacing)
+                },
+            ))
+            .child(when(
                 move || bar.get().visible(Tool::Fullscreen),
                 move || {
                     hud_action(
@@ -926,6 +954,7 @@ impl Player {
                             "player-fullscreen".to_owned()
                         }
                     })
+                    .ml(spacing)
                 },
             ))
     }

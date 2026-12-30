@@ -1409,7 +1409,9 @@ fn player_speed_panel_tracks_video_and_snaps_typed_rates() -> Result<(), String>
             ui.send_host_event("test.full", json!(true))?;
         }
         ui.send_host_event("test.active", json!(true))?;
-        if ui.screen().id("id:player-rate").is_ok() {
+        let stage_before = ui.screen().layout("id:player-stage")?.ok_or("stage")?;
+        let rate_trigger = ui.screen().id("id:player-rate").is_ok();
+        if rate_trigger {
             ui.press("id:player-rate")?;
         } else {
             ui.press("id:player-more")?;
@@ -1419,8 +1421,15 @@ fn player_speed_panel_tracks_video_and_snaps_typed_rates() -> Result<(), String>
         ui.wait_for("id:player-speed-value >> text:1×")?;
         let stage = ui.screen().layout("id:player-stage")?.ok_or("stage")?;
         let panel = ui.screen().layout("id:player-options")?.ok_or("panel")?;
-        assert!(stage.bounds.bottom() <= panel.bounds.origin.y + px(1.));
+        assert_eq!(stage.bounds, stage_before.bounds);
+        assert!(panel.bounds.origin.x >= px(-1.));
+        assert!(panel.bounds.origin.y >= px(-1.));
+        assert!(panel.bounds.right() <= px(width + 1.));
         assert!(panel.bounds.bottom() <= px(height + 1.));
+        if rate_trigger {
+            let trigger = ui.screen().layout("id:player-rate")?.ok_or("rate")?;
+            assert!(panel.bounds.bottom() <= trigger.bounds.origin.y + px(1.));
+        }
         assert!(ui.screen().id("id:player-speed-reset").is_err());
         ui.press("id:player-speed-value")?;
         ui.wait_for("id:player-speed-input")?;

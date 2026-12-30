@@ -572,30 +572,6 @@ impl Details {
                         .test_id("detail-sidebar-toggle")
                     },
                 ))
-                .child(when(
-                    move || self.can_toggle_theater(),
-                    move || {
-                        dynamic(move || {
-                            let active = self.player.is_theater();
-                            chrome::toolbar_button(
-                                ctx,
-                                MEDIA_VIDEO,
-                                if active {
-                                    "退出影院模式"
-                                } else {
-                                    "影院模式"
-                                },
-                                || false,
-                                move || active,
-                                move || {
-                                    self.shell.note_touch_input();
-                                    self.toggle_theater();
-                                },
-                            )
-                            .test_id("detail-theater")
-                        })
-                    },
-                ))
                 .child(self.browser.map(|b| {
                     chrome::toolbar_button(
                         ctx,

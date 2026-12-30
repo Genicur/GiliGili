@@ -967,7 +967,6 @@ impl Details {
                     layout.player_w -= panel.right;
                     layout.player_h -= panel.bottom;
                 }
-                player.reserve_speed_panel(&mut layout);
                 layout
             }
         });
@@ -2284,7 +2283,7 @@ impl Details {
                     }),
             )
             .child(self.fullscreen_drawer_layer())
-            .child(self.player.menu_layer(g))
+            .child(self.player.menu_layer())
             .child(self.player.sleep_layer())
             .child(
                 self.player

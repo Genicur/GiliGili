@@ -7,7 +7,7 @@ use nsh_client::preferences::SuperResolutionMode;
 
 impl Player {
     pub(super) fn active_super_resolution_mode(self) -> SuperResolutionMode {
-        if self.shell.policy_untracked().is_tv() {
+        if !self.shell.caps.super_resolution {
             return SuperResolutionMode::Off;
         }
         self.sr_override.get_untracked().unwrap_or_else(|| {
@@ -44,6 +44,9 @@ impl Player {
     }
 
     pub(super) fn choose_super_resolution(self, index: usize) {
+        if !self.shell.caps.super_resolution {
+            return;
+        }
         let Some(&mode) = SuperResolutionMode::ALL.get(index) else {
             return;
         };

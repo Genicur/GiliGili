@@ -1747,6 +1747,7 @@ impl Player {
             offline: self.offline.is_some(),
             audio_only: self.mode.get_untracked().audio_only(),
             pip: self.shell.caps.pip,
+            theater: self.theater_toggle.get().is_some() && !self.shell.in_pip.get_untracked(),
             rotate: self.shell.can_rotate.get_untracked(),
             full,
             floating_player_only: policy.floating_player_only(),
@@ -1882,6 +1883,18 @@ impl Player {
                     Some(MoreToolAction::Captions),
                 );
             }
+            if !bar.tv && !bar.phone && !bar.full && bar.theater && !bar.visible(Tool::Theater) {
+                let active = self.is_theater_untracked();
+                push(
+                    ToolEntry::toggle(
+                        "more-theater",
+                        MEDIA_VIDEO,
+                        if active { "退出影院模式" } else { "影院模式" },
+                        active,
+                    ),
+                    Some(MoreToolAction::Theater),
+                );
+            }
         }
         if self.offline.is_none() && (self.can_listen() || audio) {
             push(
@@ -1919,7 +1932,7 @@ impl Player {
                 ToolEntry::submenu("more-audio-delay", SOUND, "音画同步", Some(delay)),
                 Some(MoreToolAction::AudioDelay),
             );
-            if !policy.is_tv() && (!policy.is_phone() || self.offline.is_some()) {
+            if self.shell.caps.super_resolution && (!policy.is_phone() || self.offline.is_some()) {
                 push(
                     ToolEntry::submenu(
                         "more-super-resolution",
@@ -2047,6 +2060,7 @@ impl Player {
             MoreToolAction::Rotate => self.activate(Tool::Rotate),
             MoreToolAction::OrientationLock => self.activate(Tool::OrientationLock),
             MoreToolAction::Picture => self.activate(Tool::Picture),
+            MoreToolAction::Theater => self.activate(Tool::Theater),
             MoreToolAction::Episodes => self.activate(Tool::Episodes),
             MoreToolAction::Video => self.show_menu_from(Menu::Video, None, Some(action)),
             MoreToolAction::AudioOnly => self.toggle_audio(),
@@ -2076,9 +2090,10 @@ impl Player {
                 self.show_menu_from(Menu::AudioDelay, Some(0), Some(action))
             }
             MoreToolAction::Fit => self.show_menu_from(Menu::Fit, None, Some(action)),
-            MoreToolAction::SuperResolution => {
+            MoreToolAction::SuperResolution if self.shell.caps.super_resolution => {
                 self.show_menu_from(Menu::SuperResolution, None, Some(action))
             }
+            MoreToolAction::SuperResolution => {}
             MoreToolAction::Screenshot => self.capture_screenshot(),
             MoreToolAction::Cast => self.open_cast(),
             MoreToolAction::EndBehavior => {
@@ -2346,6 +2361,11 @@ impl Player {
             Tool::Video => self.show_menu(Menu::Video),
             Tool::Rate => self.show_menu(Menu::Speed),
             Tool::More => self.open_more_tools(),
+            Tool::Theater => {
+                if let Some(toggle) = self.theater_toggle.get() {
+                    toggle();
+                }
+            }
             Tool::Fullscreen => self.toggle_fullscreen(),
             Tool::Rotate if self.is_fullscreen_untracked() && !self.audio_only() => {
                 self.reveal();
@@ -2369,8 +2389,12 @@ impl Player {
                 self.set_surface(PlayerSurface::Statistics);
             }
             Tool::Picture
-                if !self
-                    .with_native_untracked(|s| s.is_some_and(|s| s.playing && s.first_frame)) =>
+                if !self.shell.in_pip.get_untracked()
+                    && !self.with_native_untracked(|s| {
+                        s.is_some_and(|s| {
+                            s.first_frame && (s.playing || try_os() == Some(Os::Web))
+                        })
+                    }) =>
             {
                 self.message("开始播放后可进入画中画")
             }

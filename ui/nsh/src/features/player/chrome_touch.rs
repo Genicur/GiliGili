@@ -383,32 +383,6 @@ impl Player {
                     .child(drawers)
                     .child(when(
                         move || {
-                            ctx.get().is_tablet()
-                                && !ctx.get().detail_two_pane()
-                                && !is_full()
-                                && !self.is_theater()
-                                && !self.audio_only()
-                                && self.theater_toggle.get().is_some()
-                        },
-                        move || {
-                            hud_icon_button(
-                                ctx,
-                                MEDIA_VIDEO,
-                                "影院模式",
-                                || false,
-                                || false,
-                                move || {
-                                    self.shell.note_touch_input();
-                                    if let Some(toggle) = self.theater_toggle.get() {
-                                        toggle();
-                                    }
-                                },
-                            )
-                            .test_id("detail-theater")
-                        },
-                    ))
-                    .child(when(
-                        move || {
                             self.shell.caps.pip
                                 && !self.audio_only()
                                 && (!self.shell.policy().is_tablet()

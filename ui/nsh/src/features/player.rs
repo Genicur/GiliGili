@@ -885,6 +885,7 @@ pub(in crate::features) enum MoreToolAction {
     Rotate,
     OrientationLock,
     Picture,
+    Theater,
     Episodes,
     Video,
     AudioOnly,
@@ -926,8 +927,9 @@ enum Tool {
     Subtitles,
     Sound,
     More,
-    Fullscreen,
     Picture,
+    Theater,
+    Fullscreen,
     Statistics,
     Timer,
     Rotate,
@@ -936,7 +938,7 @@ enum Tool {
 }
 
 impl Tool {
-    const ALL: [Tool; 22] = [
+    const ALL: [Tool; 23] = [
         Self::Play,
         Self::Next,
         Self::Rewind,
@@ -952,8 +954,9 @@ impl Tool {
         Self::Subtitles,
         Self::Sound,
         Self::More,
-        Self::Fullscreen,
         Self::Picture,
+        Self::Theater,
+        Self::Fullscreen,
         Self::Statistics,
         Self::Timer,
         Self::Rotate,
@@ -977,6 +980,7 @@ struct Toolbar {
     offline: bool,
     audio_only: bool,
     pip: bool,
+    theater: bool,
     rotate: bool,
     full: bool,
     floating_player_only: bool,
@@ -1030,6 +1034,14 @@ impl Toolbar {
             Tool::Danmaku => !self.audio_only,
             Tool::Subtitles => !self.audio_only && !self.compact && (self.tv || self.has_captions),
             Tool::Picture => !self.tv && self.pip && !self.audio_only,
+            Tool::Theater => {
+                !self.tv
+                    && !self.phone
+                    && !self.full
+                    && !self.compact
+                    && !self.audio_only
+                    && self.theater
+            }
             Tool::Rotate | Tool::OrientationLock => {
                 !self.tv && self.rotate && self.full && !self.audio_only
             }
@@ -1642,10 +1654,7 @@ impl Player {
         })
     }
 
-    pub(super) fn menu_layer(
-        self,
-        layout: Memo<crate::layouts::detail::Layout>,
-    ) -> impl IntoElement {
+    pub(super) fn menu_layer(self) -> impl IntoElement {
         let ctx = self.shell.ui_ctx;
         dynamic(move || {
             if self.shell.in_pip.get() {
@@ -1697,7 +1706,7 @@ impl Player {
                 )),
                 PlayerSurface::Menu {
                     kind: Menu::Speed, ..
-                } if !self.shell.tv => Some(untracked(|| self.speed_panel(layout))),
+                } if !self.shell.tv => Some(untracked(|| self.speed_panel())),
                 PlayerSurface::Menu { kind: menu, .. } => {
                     if menu == Menu::Time
                         && let Some(layer) = self.time_overlay()
@@ -1886,6 +1895,28 @@ mod tests {
         assert!(!phone.visible(Tool::Statistics));
         assert!(!phone.visible(Tool::Timer));
         assert!(!phone.visible(Tool::Lock));
+    }
+
+    #[test]
+    fn large_screen_toolbar_matches_desktop_right_cluster_order() {
+        let bar = Toolbar {
+            pip: true,
+            theater: true,
+            has_captions: true,
+            wide: true,
+            ..Toolbar::default()
+        };
+        assert_eq!(bar.step(Some(Tool::Video), true), Some(Tool::Rate));
+        assert_eq!(bar.step(Some(Tool::Rate), true), Some(Tool::Subtitles));
+        assert_eq!(bar.step(Some(Tool::Subtitles), true), Some(Tool::Sound));
+        assert_eq!(bar.step(Some(Tool::Sound), true), Some(Tool::More));
+        assert_eq!(bar.step(Some(Tool::More), true), Some(Tool::Picture));
+        assert_eq!(bar.step(Some(Tool::Picture), true), Some(Tool::Theater));
+        assert_eq!(bar.step(Some(Tool::Theater), true), Some(Tool::Fullscreen));
+
+        assert!(!Toolbar { compact: true, ..bar }.visible(Tool::Theater));
+        assert!(!Toolbar { full: true, ..bar }.visible(Tool::Theater));
+        assert!(!Toolbar { phone: true, ..bar }.visible(Tool::Theater));
     }
 
     #[test]

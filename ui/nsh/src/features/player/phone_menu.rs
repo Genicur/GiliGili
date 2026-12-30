@@ -217,7 +217,8 @@ impl Player {
     pub(super) fn phone_grid_key(self, menu: Option<Menu>, key: &str) -> bool {
         let (focus, count, cols, end) = if let Some(menu) = menu {
             let (count, cols) = self.phone_cells(menu);
-            let end = if menu == Menu::Video {
+            let show_sr = menu == Menu::Video && self.shell.caps.super_resolution;
+            let end = if show_sr {
                 count + SuperResolutionMode::ALL.len()
             } else {
                 self.menu_labels.with(|items| items.len())
@@ -236,7 +237,7 @@ impl Player {
             "back" | "escape" | "menu" => return self.back(),
             "ok" => {
                 if let Some(menu) = menu {
-                    if menu == Menu::Video && index >= count {
+                    if menu == Menu::Video && self.shell.caps.super_resolution && index >= count {
                         self.choose_super_resolution(index - count);
                     } else {
                         self.choose(menu, index);
@@ -418,8 +419,9 @@ impl Player {
                         13.,
                         MUTED,
                     ))
-            }))
-            .children((menu == Menu::Video).then(|| self.phone_sr(count)));
+            }));
+        let show_sr = menu == Menu::Video && self.shell.caps.super_resolution;
+        let content = content.children(show_sr.then(|| self.phone_sr(count)));
         let body = view()
             .flex_1()
             .min_h_0()
@@ -427,7 +429,7 @@ impl Player {
             .child(scroll().flex_1().min_h_0().child(content));
         let height = TARGET
             * (count.div_ceil(cols) + usize::from(empty) + usize::from(header)) as f32
-            + if menu == Menu::Video { TARGET + 6. } else { 0. };
+            + if show_sr { TARGET + 6. } else { 0. };
         if let Some(tool) = tool {
             let room = signal(None::<f32>);
             let width: f32 = if caption { 240. } else { 294. };

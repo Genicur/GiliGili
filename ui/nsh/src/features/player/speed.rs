@@ -1,30 +1,25 @@
 use super::*;
-use crate::layouts::detail::Layout;
 use media_core::playback::HoldRate;
 use nsh_client::preferences::{HOLD_RATES, format_rate, rate_number};
 use ui_model::settings::{nearest_numeric, numeric_value};
 use ui_nsh_widgets::settings::{THUMB_SIZE, numeric_readout};
 
-const PANEL_HEIGHT: f32 = 128.;
-const MAX_WIDTH: f32 = 520.;
+const PANEL_HEIGHT: f32 = 138.;
+const POPOVER_WIDTH: f32 = 296.;
 
 fn nearest(rates: &[u16], target: f64) -> Option<u16> {
     nearest_numeric(target, rates.iter().map(|&r| (r, f64::from(r) / 100.)))
 }
 
 impl Player {
-    fn speed_room(self, top: f32) -> f32 {
-        let ctx = self.shell.policy();
-        let bottom = ctx.overscan_padding().bottom.max(keyboard_height().0);
-        (ctx.viewport.height.0 - top - bottom).max(1.)
-    }
-
-    pub(in crate::features) fn reserve_speed_panel(self, frame: &mut Layout) {
-        if self.shell.tv || self.shell.in_pip.get() || self.active_menu() != Some(Menu::Speed) {
-            return;
+    pub(super) fn speed_anchor_tool(self) -> Tool {
+        if self.menu_parent_untracked().is_some() {
+            Tool::More
+        } else if self.toolbar().visible(Tool::Rate) || self.portrait_fullscreen() {
+            Tool::Rate
+        } else {
+            Tool::More
         }
-        let room = self.speed_room(frame.y);
-        frame.player_h = frame.player_h.min((room - PANEL_HEIGHT).max(room * 0.35));
     }
 
     fn current_rate(self, hold: bool) -> u16 {
@@ -130,34 +125,23 @@ impl Player {
         }
     }
 
-    pub(super) fn speed_panel(self, layout: Memo<Layout>) -> View {
+    pub(super) fn speed_panel(self) -> View {
         let ctx = self.shell.ui_ctx;
-        let left = move || layout.get().x.max(ctx.get().safe_area.left);
-        let width = move || {
-            let frame = layout.get();
-            let policy = ctx.get();
-            let edge = policy.viewport.width.0 - policy.safe_area.right;
-            ((frame.x + frame.player_w).min(edge) - left()).max(1.)
+        let tool = self.speed_anchor_tool();
+        let room = signal(None::<f32>);
+        let width = move || POPOVER_WIDTH.min(ctx.get().safe_width() - 16.).max(1.);
+        let height = move || {
+            let max_h = room.get().unwrap_or(ctx.get().viewport.height.0).max(1.);
+            px(PANEL_HEIGHT.min(max_h))
         };
-        let top = move || layout.get().y + layout.get().player_h;
-        let panel = view()
+        let panel = kit::transition::panel(ctx)
             .test_id("player-options")
-            .absolute()
-            .top(move || px(top()))
-            .left(move || px(left()))
             .w(move || px(width()))
-            .h(move || px(self.speed_room(top()).min(PANEL_HEIGHT)))
-            .bg(tokens::POPOVER)
-            .border_b(tokens::hairline_width)
-            .border_color(tokens::hairline)
-            .items_center()
-            .on_press(|| {})
-            .on_mouse_enter(move |_: &MouseEvent| self.hover_menu(Tool::Rate, true))
-            .on_mouse_leave(move |_: &MouseEvent| self.hover_menu(Tool::Rate, false))
+            .h(height)
+            .py(px(6.))
             .child(
                 scroll()
                     .w_full()
-                    .max_w(px(MAX_WIDTH))
                     .flex_1()
                     .min_h_0()
                     .child(dynamic(move || {
@@ -165,11 +149,17 @@ impl Player {
                         untracked(|| self.speed_controls(hold, width))
                     })),
             );
-        ui_nsh_widgets::sheet::modal_backdrop(tokens::transparent(), move || {
-            self.shell.note_touch_input();
-            self.menu_back(Menu::Speed);
-        })
-        .child(panel)
+        ui_nsh_widgets::sheet::anchored_popover(
+            self.triggers.anchor(tool),
+            panel,
+            || px(8.),
+            room,
+            move |inside| self.hover_menu(tool, inside),
+            move || {
+                self.shell.note_touch_input();
+                self.menu_back(Menu::Speed);
+            },
+        )
     }
 
     fn speed_controls(self, hold: bool, width: impl Fn() -> f32 + Copy + 'static) -> View {
@@ -269,7 +259,7 @@ impl Player {
         let last = count.saturating_sub(1);
         let mark = move |i: usize| (i * last + (marks - 1) / 2) / (marks - 1).max(1);
         let inset = move || {
-            let step = (width().min(MAX_WIDTH) - 2. * tokens::space::MD) / marks as f32;
+            let step = (width() - 2. * tokens::space::SM) / marks as f32;
             px(((step - THUMB_SIZE) * 0.5).max(0.))
         };
         let track = kit::sheet::slider_track(
@@ -293,7 +283,7 @@ impl Player {
         );
         view()
             .w_full()
-            .px(px(tokens::space::MD))
+            .px(px(tokens::space::SM))
             .child(header)
             .child(view().h(px(44.)).px(inset).child(track))
             .child(view().flex_row().children((0..marks).map(move |i| {
