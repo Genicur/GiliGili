@@ -329,6 +329,13 @@ export function buildEnvironmentPayload(options = {}) {
   };
 }
 
+export function resolveInitialDark(theme) {
+  const normalized = String(theme || "").trim().toLowerCase();
+  if (normalized === "light") return false;
+  if (normalized === "dark") return true;
+  return undefined;
+}
+
 function detectPlayableCodecs() {
   const codecs = ["video/avc"];
   try {
@@ -1670,7 +1677,7 @@ export async function mountNshApp(container, options = {}) {
     baseURL: assetBaseUrl,
     embedded,
     history: envPayload.url_routing ? false : (options.history ?? false),
-    dark: options.theme ? options.theme !== "light" : true,
+    dark: resolveInitialDark(options.theme),
     host: {
       async call(name, args) {
         switch (name) {
@@ -1864,7 +1871,10 @@ export async function mountNshApp(container, options = {}) {
     const normalized = theme === "light" ? "light" : theme === "system" ? "system" : "dark";
     currentOptions = { ...currentOptions, theme: normalized };
     envPayload = buildEnvironmentPayload(currentOptions);
-    const isDark = normalized !== "light";
+    const isDark =
+      normalized === "system"
+        ? (window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? true)
+        : normalized !== "light";
     if (typeof player.setDark === "function") {
       player.setDark(isDark);
     }

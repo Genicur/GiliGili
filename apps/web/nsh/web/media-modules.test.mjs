@@ -14,6 +14,7 @@ import {
   buildEnvironmentPayload,
   mapKeyboardEvent,
   normalizeDeviceKind,
+  resolveInitialDark,
 } from "./giligili-nsh-host.js";
 import {
   buildFmp4InitSegment,
@@ -782,5 +783,13 @@ describe("giligili-nsh-host environment and keyboard helpers", () => {
     assert.equal("giligiliSecure" in container.dataset, false);
     assert.equal(applySecureSurface(container, undefined, true), true);
     assert.equal(container.dataset.giligiliSecure, "true");
+  });
+
+  it("defers initial color scheme to system preference unless explicitly overridden", () => {
+    assert.equal(resolveInitialDark(undefined), undefined);
+    assert.equal(resolveInitialDark(""), undefined);
+    assert.equal(resolveInitialDark("system"), undefined);
+    assert.equal(resolveInitialDark("light"), false);
+    assert.equal(resolveInitialDark("dark"), true);
   });
 });

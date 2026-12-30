@@ -2906,115 +2906,159 @@ impl LiveRemote {
     }
 
     fn parse_comment_item(&self, item: &Value) -> Option<Comment> {
-        let id = NonZeroU64::new(item.get("rpid")?.as_u64()?)?;
-        let root = item
-            .get("root")
-            .and_then(Value::as_u64)
-            .and_then(NonZeroU64::new);
-        let parent = item
-            .get("parent")
-            .and_then(Value::as_u64)
-            .and_then(NonZeroU64::new);
-        let member = item.get("member");
-        let author = CommentAuthor {
-            id: member
-                .and_then(|m| m.get("mid"))
-                .and_then(parse_u64_field)
-                .and_then(NonZeroU64::new),
-            name: member
-                .and_then(|m| m.get("uname"))
+        parse_comment_item_with_base(&self.media_base, item)
+    }
+}
+
+fn parse_comment_emotes(media_base: &str, content: Option<&Value>) -> BTreeMap<String, Emote> {
+    let mut emotes = BTreeMap::new();
+    if let Some(map) = content
+        .and_then(|c| c.get("emote"))
+        .and_then(Value::as_object)
+    {
+        for (token, info) in map {
+            if let Some(url) = info
+                .get("url")
                 .and_then(Value::as_str)
-                .unwrap_or("用户")
-                .to_owned(),
-            avatar: member
-                .and_then(|m| m.get("avatar"))
-                .and_then(Value::as_str)
-                .and_then(|u| proxy_image_url(&self.media_base, u)),
-            level: member
-                .and_then(|m| m.get("level_info"))
-                .and_then(|l| l.get("current_level"))
-                .and_then(Value::as_u64)
-                .map(|lvl| UserLevel::new(u8::try_from(lvl).unwrap_or(1), false)),
-            vip: member
-                .and_then(|m| m.get("vip"))
-                .and_then(|v| v.get("vipStatus"))
-                .and_then(Value::as_u64)
-                == Some(1),
-            verified: false,
-            medal: None,
-        };
-        let content = item.get("content");
-        let message = content
-            .and_then(|c| c.get("message"))
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned();
-        let mut emotes = BTreeMap::new();
-        if let Some(map) = content
-            .and_then(|c| c.get("emote"))
-            .and_then(Value::as_object)
-        {
-            for (token, info) in map {
-                if let Some(url) = info
-                    .get("url")
-                    .and_then(Value::as_str)
-                    .and_then(|u| proxy_image_url(&self.media_base, u))
+                .and_then(|u| proxy_image_url(media_base, u))
+            {
+                let size = if info
+                    .get("meta")
+                    .and_then(|m| m.get("size"))
+                    .and_then(Value::as_u64)
+                    == Some(2)
                 {
-                    let size = if info.get("meta").and_then(|m| m.get("size")).and_then(Value::as_u64)
-                        == Some(2)
-                    {
-                        EmoteSize::Large
-                    } else {
-                        EmoteSize::Small
-                    };
-                    emotes.insert(
-                        token.clone(),
-                        Emote {
-                            token: token.clone(),
-                            url,
-                            label: token.clone(),
-                            size,
-                        },
-                    );
-                }
+                    EmoteSize::Large
+                } else {
+                    EmoteSize::Small
+                };
+                emotes.insert(
+                    token.clone(),
+                    Emote {
+                        token: token.clone(),
+                        url,
+                        label: token.clone(),
+                        size,
+                    },
+                );
             }
         }
-        let pictures = content
-            .and_then(|c| c.get("pictures"))
-            .and_then(Value::as_array)
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|p| {
-                        let url = p
-                            .get("img_src")
-                            .and_then(Value::as_str)
-                            .and_then(|u| proxy_image_url(&self.media_base, u))?;
-                        let w = p
-                            .get("img_width")
-                            .and_then(Value::as_u64)
-                            .and_then(|n| u32::try_from(n).ok());
-                        let h = p
-                            .get("img_height")
-                            .and_then(Value::as_u64)
-                            .and_then(|n| u32::try_from(n).ok());
-                        Some(Picture {
-                            url,
-                            width: w.unwrap_or(0),
-                            height: h.unwrap_or(0),
-                            motion: None,
-                        })
+    }
+    emotes
+}
+
+fn parse_comment_item_with_base(media_base: &str, item: &Value) -> Option<Comment> {
+    let id = NonZeroU64::new(item.get("rpid")?.as_u64()?)?;
+    let root = item
+        .get("root")
+        .and_then(Value::as_u64)
+        .and_then(NonZeroU64::new);
+    let parent = item
+        .get("parent")
+        .and_then(Value::as_u64)
+        .and_then(NonZeroU64::new);
+    let member = item.get("member");
+    let author = CommentAuthor {
+        id: member
+            .and_then(|m| m.get("mid"))
+            .and_then(parse_u64_field)
+            .and_then(NonZeroU64::new),
+        name: member
+            .and_then(|m| m.get("uname"))
+            .and_then(Value::as_str)
+            .unwrap_or("用户")
+            .to_owned(),
+        avatar: member
+            .and_then(|m| m.get("avatar"))
+            .and_then(Value::as_str)
+            .and_then(|u| proxy_image_url(media_base, u)),
+        level: member
+            .and_then(|m| m.get("level_info"))
+            .and_then(|l| l.get("current_level"))
+            .and_then(Value::as_u64)
+            .map(|lvl| UserLevel::new(u8::try_from(lvl).unwrap_or(1), false)),
+        vip: member
+            .and_then(|m| m.get("vip"))
+            .and_then(|v| v.get("vipStatus"))
+            .and_then(Value::as_u64)
+            == Some(1),
+        verified: false,
+        medal: None,
+    };
+    let content = item.get("content");
+    let message = content
+        .and_then(|c| c.get("message"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    let emotes = parse_comment_emotes(media_base, content);
+    let pictures = content
+        .and_then(|c| c.get("pictures"))
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|p| {
+                    let url = p
+                        .get("img_src")
+                        .and_then(Value::as_str)
+                        .and_then(|u| proxy_image_url(media_base, u))?;
+                    let w = p
+                        .get("img_width")
+                        .and_then(Value::as_u64)
+                        .and_then(|n| u32::try_from(n).ok());
+                    let h = p
+                        .get("img_height")
+                        .and_then(Value::as_u64)
+                        .and_then(|n| u32::try_from(n).ok());
+                    Some(Picture {
+                        url,
+                        width: w.unwrap_or(0),
+                        height: h.unwrap_or(0),
+                        motion: None,
                     })
-                    .collect()
-            })
-            .unwrap_or_default();
-        let previews = item
-            .get("replies")
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let folded = item
+        .pointer("/folder/is_folded")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        || item
+            .pointer("/reply_control/is_folded_reply")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+    let reply_count = item.get("rcount").and_then(Value::as_u64).unwrap_or(0);
+    let previews = if folded || reply_count == 0 {
+        Vec::new()
+    } else {
+        item.get("replies")
             .and_then(Value::as_array)
             .map(|arr| {
                 arr.iter()
                     .filter_map(|r| {
                         let rid = NonZeroU64::new(r.get("rpid")?.as_u64()?)?;
+                        if rid == id
+                            || r.pointer("/folder/is_folded").and_then(Value::as_bool) == Some(true)
+                            || r.pointer("/reply_control/is_folded_reply")
+                                .and_then(Value::as_bool)
+                                == Some(true)
+                            || r.get("invisible").and_then(Value::as_bool) == Some(true)
+                        {
+                            return None;
+                        }
                         let rmem = r.get("member");
+                        let rcontent = r.get("content");
+                        let rmessage = rcontent
+                            .and_then(|c| c.get("message"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .split_whitespace()
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        if rmessage.is_empty() {
+                            return None;
+                        }
                         Some(ReplyPreview {
                             id: rid,
                             author_id: rmem
@@ -3026,58 +3070,53 @@ impl LiveRemote {
                                 .and_then(Value::as_str)
                                 .unwrap_or("用户")
                                 .to_owned(),
-                            message: r
-                                .get("content")
-                                .and_then(|c| c.get("message"))
-                                .and_then(Value::as_str)
-                                .unwrap_or("")
-                                .to_owned(),
+                            message: rmessage,
                             likes: r.get("like").and_then(Value::as_u64).unwrap_or(0),
-                            emotes: BTreeMap::new(),
+                            emotes: parse_comment_emotes(media_base, rcontent),
                         })
                     })
                     .collect()
             })
-            .unwrap_or_default();
-        Some(Comment {
-            id,
-            root,
-            parent,
-            author,
-            message,
-            posted_at: item.get("ctime").and_then(Value::as_u64).unwrap_or(0),
-            ip_location: item
-                .get("reply_control")
-                .and_then(|rc| rc.get("location"))
-                .and_then(Value::as_str)
-                .map(|s| s.trim_start_matches("IP属地：").to_owned()),
-            likes: item.get("like").and_then(Value::as_u64).unwrap_or(0),
-            vote: if item.get("action").and_then(Value::as_u64) == Some(1) {
-                CommentVote::Like
-            } else {
-                CommentVote::None
-            },
-            reply_count: item.get("rcount").and_then(Value::as_u64).unwrap_or(0),
-            previews,
-            pictures,
-            emotes,
-            mentions: BTreeMap::new(),
-            links: BTreeMap::new(),
-            folded: false,
-            pin: None,
-            author_liked: item
-                .get("up_action")
-                .and_then(|u| u.get("like"))
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-            author_replied: item
-                .get("up_action")
-                .and_then(|u| u.get("reply"))
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-            commercial: false,
-        })
-    }
+            .unwrap_or_default()
+    };
+    Some(Comment {
+        id,
+        root,
+        parent,
+        author,
+        message,
+        posted_at: item.get("ctime").and_then(Value::as_u64).unwrap_or(0),
+        ip_location: item
+            .get("reply_control")
+            .and_then(|rc| rc.get("location"))
+            .and_then(Value::as_str)
+            .map(|s| s.trim_start_matches("IP属地：").to_owned()),
+        likes: item.get("like").and_then(Value::as_u64).unwrap_or(0),
+        vote: if item.get("action").and_then(Value::as_u64) == Some(1) {
+            CommentVote::Like
+        } else {
+            CommentVote::None
+        },
+        reply_count,
+        previews,
+        pictures,
+        emotes,
+        mentions: BTreeMap::new(),
+        links: BTreeMap::new(),
+        folded,
+        pin: None,
+        author_liked: item
+            .get("up_action")
+            .and_then(|u| u.get("like"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        author_replied: item
+            .get("up_action")
+            .and_then(|u| u.get("reply"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        commercial: false,
+    })
 }
 
 impl Remote for LiveRemote {
@@ -11647,5 +11686,56 @@ mod tests {
             }
             _ => panic!("expected polyline path"),
         }
+    }
+
+    #[test]
+    fn comment_parser_handles_folded_flag_and_reply_preview_emotes() {
+        let base = "https://example.test/bili-media";
+        let visible = json!({
+            "rpid": 100,
+            "rcount": 2,
+            "member": { "mid": 1, "uname": "Alice" },
+            "content": { "message": "主评" },
+            "replies": [
+                {
+                    "rpid": 101,
+                    "member": { "mid": 2, "uname": "Bob" },
+                    "content": {
+                        "message": "回复 [doge]",
+                        "emote": {
+                            "[doge]": {
+                                "url": "https://i0.hdslb.com/bfs/emote/doge.png",
+                                "meta": { "size": 1 }
+                            }
+                        }
+                    }
+                },
+                {
+                    "rpid": 102,
+                    "member": { "mid": 3, "uname": "Hidden" },
+                    "folder": { "is_folded": true },
+                    "content": { "message": "折叠子评" }
+                }
+            ]
+        });
+        let parsed = parse_comment_item_with_base(base, &visible).expect("comment");
+        assert!(!parsed.folded);
+        assert_eq!(parsed.previews.len(), 1);
+        assert_eq!(parsed.previews[0].id.get(), 101);
+        assert!(parsed.previews[0].emotes.contains_key("[doge]"));
+
+        let folded = json!({
+            "rpid": 200,
+            "rcount": 1,
+            "folder": { "is_folded": true },
+            "member": { "mid": 4, "uname": "Folded" },
+            "content": { "message": "折叠主评" },
+            "replies": [
+                { "rpid": 201, "member": { "mid": 5, "uname": "Sub" }, "content": { "message": "子评" } }
+            ]
+        });
+        let parsed_folded = parse_comment_item_with_base(base, &folded).expect("folded comment");
+        assert!(parsed_folded.folded);
+        assert!(parsed_folded.previews.is_empty());
     }
 }
