@@ -16,7 +16,7 @@ use crate::bilibili::network::Request;
 use crate::bilibili::{
     API, Api, Envelope, RequestError, SITE, WEB_ORIGIN,
     accounts::Session,
-    comments::{CommentAccount, Picture},
+    comments::{CommentAccount, Picture, picture_payloads},
     http_error,
 };
 use app_core::dynamics::{
@@ -73,18 +73,7 @@ fn draft_payload(draft: Draft, upload_id: &str, meta: Value, is_edit: bool) -> V
         request["content"]["title"] = json!(draft.title);
     }
     if !draft.pictures.is_empty() {
-        let pictures: Vec<_> = draft
-            .pictures
-            .into_iter()
-            .map(|picture| {
-                json!({
-                    "img_src": picture.url,
-                    "img_width": picture.width,
-                    "img_height": picture.height,
-                })
-            })
-            .collect();
-        request["pics"] = json!(pictures);
+        request["pics"] = picture_payloads(draft.pictures);
     }
     if let Some(topic) = draft.topic {
         request["topic"] = json!({
