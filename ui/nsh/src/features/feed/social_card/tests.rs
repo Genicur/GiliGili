@@ -504,7 +504,6 @@ fn tablet_dynamics_card_matches_desktop_header_stacked_video_quote_and_footer() 
     for want in [
         "置顶",
         "仅自己可见",
-        "鸣潮",
         "桌面对齐测试视频",
         "1.7万",
         "弹幕 20",
@@ -514,6 +513,7 @@ fn tablet_dynamics_card_matches_desktop_header_stacked_video_quote_and_footer() 
     ] {
         assert!(ui.shows(want), "missing {want}");
     }
+    assert!(ui.screen().id("id:social-topic-0").is_err());
     assert!(!ui.shows("弹幕 20弹幕"));
     assert!(!ui.shows("1.7万播放"));
     let cover = ui
@@ -526,8 +526,6 @@ fn tablet_dynamics_card_matches_desktop_header_stacked_video_quote_and_footer() 
         "single-column tablet video cover should stack wide like desktop: {:?}",
         cover
     );
-    ui.press("id:social-topic-0")?;
-    assert!(ui.shows("topic"));
     ui.press("id:social-more-0")?;
     assert!(ui.shows("menu"));
     ui.press("id:social-detail-0")?;

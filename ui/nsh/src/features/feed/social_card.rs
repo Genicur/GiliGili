@@ -418,7 +418,7 @@ fn model(
     let topic = post
         .topic
         .as_ref()
-        .filter(|t| experience != Experience::Phone && !t.name.trim().is_empty())
+        .filter(|t| experience == Experience::Tv && !t.name.trim().is_empty())
         .map(|t| (t.name.clone(), Action::Topic(t.clone())));
     let mut card = d::Card {
         byline,

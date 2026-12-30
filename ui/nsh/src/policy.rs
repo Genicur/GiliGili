@@ -673,10 +673,12 @@ impl UiContext {
                     Experience::Tv => ((content + self.rail_width()) * 0.35).min(464.),
                     Experience::Tablet | Experience::Phone => (content * 0.30)
                         .clamp(300., 380.)
-                        .max(ui_model::design::player_sidebar_width(
-                            content,
-                            self.inline_stage_height_limit() * media_core::playback::ASPECT_RATIO,
-                        )),
+                        .max(
+                            content
+                                - self.detail_gap()
+                                - self.inline_stage_height_limit()
+                                    * media_core::playback::ASPECT_RATIO,
+                        ),
                 });
         width.clamp(min, max)
     }
@@ -684,7 +686,7 @@ impl UiContext {
     pub const fn detail_gap(&self) -> f32 {
         match self.experience {
             Experience::Tv => ui_model::design::ITEM_GAP,
-            Experience::Tablet | Experience::Phone => ui_model::design::PAGE_INSET,
+            Experience::Tablet | Experience::Phone => ui_model::design::GUTTER,
         }
     }
 

@@ -2837,18 +2837,6 @@ impl Details {
             .pl(move || {
                 px(if g.get().two_pane {
                     self.shell.ui_ctx.get().detail_gap()
-                        + if self.shell.tv {
-                            0.
-                        } else {
-                            ui_model::design::SMALL_GAP
-                        }
-                } else {
-                    0.
-                })
-            })
-            .pr(move || {
-                px(if g.get().two_pane && !self.shell.tv {
-                    ui_model::design::SMALL_GAP
                 } else {
                     0.
                 })
