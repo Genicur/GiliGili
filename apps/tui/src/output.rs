@@ -55,8 +55,6 @@ pub enum Wait {
 pub struct Waiter {
     wake: Wake,
     #[cfg(unix)]
-    tty: Option<std::fs::File>,
-    #[cfg(unix)]
     dirty: Cell<bool>,
     #[cfg(unix)]
     check_input: Cell<bool>,
@@ -84,14 +82,10 @@ impl Waiter {
                     registered.push(signal_hook::flag::register(signal, winch.clone())?);
                 }
             }
-            use rustix::fs::{Mode, OFlags, open};
-            let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC | OFlags::NOCTTY;
-            let tty = open("/dev/tty", flags, Mode::empty()).ok().map(std::fs::File::from);
             Ok(Self {
                 wake: Wake {
                     inner: Some(Arc::new(WakePipe { read, write, pending: AtomicBool::new(false) })),
                 },
-                tty,
                 dirty: Cell::new(false),
                 check_input: Cell::new(false),
                 winch,
@@ -137,9 +131,8 @@ impl Waiter {
             }
             use rustix::event::{PollFd, PollFlags, Timespec, poll};
             let stdin = io::stdin();
-            let tty_fd = self.tty.as_ref().map_or_else(|| stdin.as_fd(), AsFd::as_fd);
             let mut fds = Vec::with_capacity(3);
-            fds.push(PollFd::new(&tty_fd, PollFlags::IN));
+            fds.push(PollFd::new(&stdin, PollFlags::IN));
             fds.push(PollFd::new(&pipe.read, PollFlags::IN));
             if let Some(fd) = &out_fd {
                 fds.push(PollFd::new(fd, PollFlags::OUT));

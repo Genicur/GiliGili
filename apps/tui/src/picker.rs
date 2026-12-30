@@ -847,6 +847,10 @@ mod tests {
     use ratatui_core::{backend::TestBackend, terminal::Terminal};
     use std::time::{Duration, Instant};
 
+    fn picker_dir() -> io::Result<tempfile::TempDir> {
+        tempfile::tempdir_in(std::env::temp_dir().canonicalize()?)
+    }
+
     fn settings() -> FilePickRequest {
         FilePickRequest::default()
             .filter(FileFilter::new("设置", ["json"]))
@@ -855,7 +859,7 @@ mod tests {
 
     #[test]
     fn extension_size_count_and_name_are_checked_before_import() -> io::Result<()> {
-        let tmp = tempfile::tempdir()?;
+        let tmp = picker_dir()?;
         let path = tmp.path().join("汉 字.JSON");
         let paths = [path.display().to_string()];
         std::fs::write(&path, b"{}")?;
@@ -879,7 +883,7 @@ mod tests {
     fn linked_files_linked_parents_and_pipes_are_not_read() -> io::Result<()> {
         use rustix::fs::{mkfifoat, CWD, Mode};
         use std::os::unix::fs::symlink;
-        let tmp = tempfile::tempdir()?;
+        let tmp = picker_dir()?;
         let root = tmp.path();
         std::fs::write(root.join("valid.json"), b"{}")?;
         symlink(root.join("valid.json"), root.join("link.json"))?;
@@ -1016,7 +1020,7 @@ mod tests {
 
     #[test]
     fn native_dialog_cancels_then_completes_without_reading_until_submit() -> io::Result<()> {
-        let tmp = tempfile::tempdir()?;
+        let tmp = picker_dir()?;
         let mut options = AppOptions::default();
         options.data_dir = Some(tmp.path().join("app"));
         let mut view = AppView::new(options);

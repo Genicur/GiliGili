@@ -257,7 +257,7 @@ fn main() -> io::Result<()> {
         );
     }
     let enhanced = session.enhance_keyboard()?;
-    run(
+    let result = run(
         kitty,
         fps,
         query.join(" "),
@@ -267,7 +267,9 @@ fn main() -> io::Result<()> {
         data,
         cache,
         enhanced,
-    )
+    );
+    bridge::join_workers();
+    result
 }
 
 fn private_root(base: Option<PathBuf>) -> io::Result<PathBuf> {
@@ -542,7 +544,6 @@ fn run(
         let _ = wait.recv_timeout(Duration::from_millis(500));
     }
     view.stop();
-    bridge::join_workers();
     let _ = terminal.backend_mut().draw(std::iter::once((0, 0, &Cell::default())));
     let cleanup = surfaces
         .clear(&mut out)
