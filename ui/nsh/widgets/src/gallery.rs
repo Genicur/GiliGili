@@ -27,6 +27,19 @@ pub enum SaveKind {
     LivePhoto,
 }
 
+const KITTY_CELL_LIMIT: f32 = 296.;
+
+type Rotate = fn(String, u8, Box<dyn FnOnce(Option<ImageSrc>)>);
+
+#[derive(Clone, Copy)]
+struct Terminal {
+    rotate: Rotate,
+    aspect: f32,
+    natural: Stored<[f32; 2]>,
+    turns: Stored<u8>,
+    source: Signal<Option<ImageSrc>>,
+}
+
 type SaveCallback = Rc<dyn Fn(Picture, SaveKind)>;
 type LiveRenderer = Rc<dyn Fn(String, Signal<bool>, Rc<dyn Fn(Option<String>)>) -> AnyElement>;
 
@@ -88,6 +101,7 @@ pub struct Lightbox {
     save_status: Signal<Option<String>>,
     on_save: Stored<Option<SaveCallback>>,
     live_renderer: Stored<Option<LiveRenderer>>,
+    terminal: Option<Terminal>,
 }
 
 impl Lightbox {
@@ -109,7 +123,25 @@ impl Lightbox {
             save_status: signal(None),
             on_save: stored(None),
             live_renderer: stored(None),
+            terminal: None,
         }
+    }
+
+    pub fn terminal(mut self, pixels: Option<[u32; 2]>, rotate: Rotate) -> Self {
+        let aspect = match (pixels, nsh_core::element::cell_size()) {
+            (Some([w, h]), Some(cell)) if w > 0 && h > 0 => {
+                (h as f32 * cell.width.0) / (w as f32 * cell.height.0)
+            }
+            _ => 1.,
+        };
+        self.terminal = Some(Terminal {
+            rotate,
+            aspect,
+            natural: stored([1.; 2]),
+            turns: stored(0),
+            source: signal(None),
+        });
+        self
     }
 
     pub fn on_save(self, callback: impl Fn(Picture, SaveKind) + 'static) -> Self {
@@ -150,6 +182,10 @@ impl Lightbox {
     }
 
     fn present(self, index: Option<usize>) {
+        if let Some(terminal) = self.terminal {
+            terminal.turns.replace(0);
+            terminal.source.set(None);
+        }
         self.gesture.replace(TouchGesture::Idle);
         self.load.set(ImageLoadState::Loading);
         self.live_playing.set(false);
@@ -183,6 +219,29 @@ impl Lightbox {
         self.live_playing.update(|playing| *playing = !*playing);
     }
 
+    fn adjust_camera(self, change: impl FnOnce(&mut Camera)) {
+        self.camera.update(|at| {
+            let previous = *at;
+            change(at);
+            if let Some(terminal) = self.terminal
+                && let Some(cell) = nsh_core::element::cell_size()
+                && self.load.get_untracked().is_ready()
+            {
+                let size = terminal.natural.get();
+                let max_scale =
+                    KITTY_CELL_LIMIT * (cell.width.0 / size[0]).min(cell.height.0 / size[1]);
+                let next = at.scale(size);
+                if next > max_scale * 1.0001 {
+                    if at.view == previous.view && previous.scale(size) >= max_scale * 0.9999 {
+                        *at = previous;
+                    } else {
+                        at.zoom_by(max_scale / next, at.view.map(|v| v * 0.5));
+                    }
+                }
+            }
+        });
+    }
+
     fn dispatch(self, action: Action) {
         let Some(index) = self.index.get_untracked() else {
             return;
@@ -198,12 +257,16 @@ impl Lightbox {
             Action::Rotate if ready => {
                 self.live_playing.set(false);
                 self.gesture.replace(TouchGesture::Idle);
-                self.camera.update(Camera::rotate);
+                if let Some(terminal) = self.terminal {
+                    self.rotate(terminal, index);
+                } else {
+                    self.camera.update(Camera::rotate);
+                }
             }
             Action::Smaller | Action::Larger if ready => {
                 self.live_playing.set(false);
                 self.gesture.replace(TouchGesture::Idle);
-                self.camera.update(|at| {
+                self.adjust_camera(|at| {
                     at.zoom_by(
                         if action == Action::Smaller { 0.8 } else { 1.25 },
                         at.view.map(|v| v / 2.),
@@ -214,6 +277,41 @@ impl Lightbox {
         }
     }
 
+    fn rotate(self, terminal: Terminal, index: usize) {
+        let Some(url) = self
+            .pictures
+            .with(|all| all.get(index).map(|p| p.url.clone()))
+        else {
+            return;
+        };
+        let generation = self.generation.get();
+        let turns = (terminal.turns.get() + 1) % 4;
+        self.load.set(ImageLoadState::Loading);
+        self.save_status.set(None);
+        if turns == 0 {
+            terminal.turns.replace(0);
+            terminal.source.set(None);
+            return;
+        }
+        (terminal.rotate)(
+            url,
+            turns,
+            Box::new(move |source| {
+                if self.generation.get() != generation {
+                    return;
+                }
+                if let Some(source) = source {
+                    terminal.turns.replace(turns);
+                    terminal.source.set(Some(source));
+                } else {
+                    self.load.set(ImageLoadState::Ready);
+                    self.save_status
+                        .set(Some("原图过大或缓存已清除，无法旋转".into()));
+                }
+            }),
+        );
+    }
+
     fn toggle(self, anchor: Option<[f32; 2]>) {
         if self.live_playing.get_untracked() {
             self.live_playing.set(false);
@@ -221,7 +319,15 @@ impl Lightbox {
         }
         match self.load.get_untracked() {
             ImageLoadState::Failed => self.present(self.index.get_untracked()),
-            ImageLoadState::Ready => self.camera.update(|at| at.toggle(anchor)),
+            ImageLoadState::Ready => self.adjust_camera(|at| {
+                if self.terminal.is_none()
+                    || anchor.is_some()
+                    || !at.can_turn()
+                    || at.thumb().is_some()
+                {
+                    at.toggle(anchor);
+                }
+            }),
             ImageLoadState::Loading => {}
         }
     }
@@ -236,7 +342,9 @@ impl Lightbox {
         }
         let ready = self.load.get_untracked().is_ready();
         match key {
-            "left" | "right" if !ready || self.camera.get_untracked().can_turn() => {
+            "left" | "right"
+                if self.terminal.is_some() || !ready || self.camera.get_untracked().can_turn() =>
+            {
                 self.dispatch(if key == "left" {
                     Action::Previous
                 } else {
@@ -244,7 +352,7 @@ impl Lightbox {
                 });
             }
             "left" | "right" | "up" | "down" if ready => {
-                self.camera.update(|at| at.direction(key));
+                self.adjust_camera(|at| at.direction(key));
             }
             _ => {}
         }
@@ -266,8 +374,8 @@ impl Lightbox {
         let points = if event.delta.precise() { 1. } else { 24. };
         self.keys.set(false);
         self.gesture.replace(TouchGesture::Idle);
-        self.camera.update(|at| {
-            if !zoom && (at.reading() || dx.abs() > dy.abs()) {
+        self.adjust_camera(|at| {
+            if !zoom && ((self.terminal.is_none() && at.reading()) || dx.abs() > dy.abs()) {
                 at.pan([-dx * points, -dy * points]);
             } else if dy != 0. {
                 at.zoom_by(
@@ -416,33 +524,75 @@ impl Lightbox {
             |(w, h)| decode_size([w as f32, h as f32], density),
         );
         let layout = signal(initial);
-        image(ImageSrc::from(picture.url))
-            .test_id("gallery-photo")
-            .w(move || px(layout.get()[0]))
-            .h(move || px(layout.get()[1]))
-            .flex_none()
-            .object_fit(if hint.is_some() {
-                ResizeMode::Cover
-            } else {
-                ResizeMode::Contain
-            })
-            .on_load(move |size: &Size<DevicePixels>| {
-                if self.generation.get() != generation || self.index.get_untracked() != Some(index)
-                {
-                    return;
+        let terminal = self.terminal;
+        let original = ImageSrc::from(picture.url);
+        let photo = match terminal {
+            Some(t) => image(move || t.source.get().unwrap_or_else(|| original.clone()))
+                .object_fit(ResizeMode::Stretch),
+            None => image(original)
+                .w(move || px(layout.get()[0]))
+                .h(move || px(layout.get()[1]))
+                .object_fit(if hint.is_some() {
+                    ResizeMode::Cover
+                } else {
+                    ResizeMode::Contain
+                }),
+        }
+        .test_id("gallery-photo")
+        .flex_none()
+        .on_load(move |size: &Size<DevicePixels>| {
+            if self.generation.get() != generation || self.index.get_untracked() != Some(index) {
+                return;
+            }
+            let mut native = [size.width.0.max(1) as f32, size.height.0.max(1) as f32];
+            if let Some(t) = terminal {
+                native[0] *= t.aspect;
+                t.natural.replace(native);
+            }
+            layout.set(decode_size(native, density));
+            self.camera.update(|at| {
+                at.photo(native, density);
+                if terminal.is_some() && at.reading() {
+                    at.toggle(None);
                 }
-                let native = [size.width.0.max(1) as f32, size.height.0.max(1) as f32];
-                layout.set(decode_size(native, density));
-                self.camera.update(|at| at.photo(native, density));
-                self.gesture.replace(TouchGesture::Idle);
-                self.load.set(ImageLoadState::Ready);
-            })
-            .on_error(move |_: &str| {
-                if self.generation.get() == generation && self.index.get_untracked() == Some(index)
-                {
-                    self.load.set(ImageLoadState::Failed);
+            });
+            self.gesture.replace(TouchGesture::Idle);
+            self.load.set(ImageLoadState::Ready);
+        })
+        .on_error(move |_: &str| {
+            if self.generation.get() == generation && self.index.get_untracked() == Some(index) {
+                self.load.set(ImageLoadState::Failed);
+            }
+        });
+        if terminal.is_some() {
+            let dimensions = computed(move || {
+                let at = self.camera.get();
+                if !self.load.get().is_ready() {
+                    return at.view;
                 }
-            })
+                let size = layout.get();
+                let scale = at.scale(size);
+                size.map(|axis| (axis * scale).max(1.))
+            });
+            let origin = move |axis: usize| {
+                let at = self.camera.get();
+                px((at.view[axis] - dimensions.get()[axis]) * 0.5 + at.offset[axis])
+            };
+            return photo
+                .absolute()
+                .opacity(move || {
+                    if self.load.get().is_ready() {
+                        1_f32
+                    } else {
+                        0.
+                    }
+                })
+                .w(move || px(dimensions.get()[0]))
+                .h(move || px(dimensions.get()[1]))
+                .left(move || origin(0))
+                .top(move || origin(1));
+        }
+        photo
             .rotate(move || deg(self.camera.get().degrees()))
             .scale(move || {
                 if self.load.get().is_ready() {
@@ -473,7 +623,7 @@ impl Lightbox {
                 let viewport = [bounds.size.width.0, bounds.size.height.0];
                 if self.camera.get_untracked().view != viewport {
                     self.gesture.replace(TouchGesture::Idle);
-                    self.camera.update(|at| at.resize(viewport));
+                    self.adjust_camera(|at| at.resize(viewport));
                 }
             })
             .pointer_events(PointerEvents::BoxOnly)
@@ -483,6 +633,9 @@ impl Lightbox {
                 if e.clicks == 1 && !self.tv {
                     self.chrome.update(|v| *v = !*v);
                 } else if e.clicks == 2 {
+                    if self.terminal.is_some() {
+                        self.chrome.update(|v| *v = !*v);
+                    }
                     self.toggle(Some([e.position.x.0, e.position.y.0]));
                 }
             })
@@ -547,6 +700,196 @@ impl Lightbox {
             )
     }
 
+    fn terminal_view(self, index: usize, count: usize, picture: Picture) -> View {
+        let cell = nsh_core::element::cell_size().unwrap_or(Size::new(px(8.), px(16.)));
+        let button = move |title: &'static str, caption: Text| {
+            view()
+                .role(AccessibilityRole::Button)
+                .label(title)
+                .tooltip(crate::controls::icon_hint(title))
+                .flex_none()
+                .px(cell.width)
+                .items_center()
+                .justify_center()
+                .hover(|v| v.bg(tokens::HOVER))
+                .active(|v| v.bg(tokens::SELECTION))
+                .child(caption.number_of_lines(1))
+        };
+        let control = move |action: Action, caption: &'static str| {
+            let enabled = !matches!(action, Action::Previous | Action::Next)
+                || action.destination(index, count).is_some();
+            button(
+                action.title(),
+                text(caption).text_color(if enabled { tokens::INK } else { MUTED }),
+            )
+            .disabled(!enabled)
+            .on_press(move || self.dispatch(action))
+        };
+        let save = picture.clone();
+        let motion = picture.motion.is_some();
+        let export = move |kind, title, id| {
+            let picture = save.clone();
+            button(title, text(title).text_color(ACCENT))
+                .test_id(id)
+                .disabled(move || self.save_busy.get())
+                .on_press(move || {
+                    if let Some(cb) = self.on_save.get()
+                        && !self.save_busy.get_untracked()
+                    {
+                        cb(picture.clone(), kind);
+                    }
+                })
+        };
+        (self.overlay)()
+            .test_id("gallery")
+            .absolute()
+            .inset_0()
+            .bg(tokens::BG)
+            .child(when(self.chrome, move || {
+                let mut row = view()
+                    .flex_none()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .bg(tokens::CHROME)
+                    .child(control(Action::Close, "关闭"))
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .child(control(Action::Previous, "‹ 上一张"))
+                            .child(counter(index, count, 14.))
+                            .child(control(Action::Next, "下一张 ›")),
+                    )
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .child(control(Action::Smaller, "缩小"))
+                            .child(
+                                button(
+                                    "适应窗口",
+                                    text(move || match self.load.get() {
+                                        ImageLoadState::Loading => "加载中",
+                                        ImageLoadState::Failed => "重试",
+                                        ImageLoadState::Ready => "适应",
+                                    })
+                                    .text_color(ACCENT),
+                                )
+                                .on_press(move || {
+                                    self.live_playing.set(false);
+                                    self.toggle(None);
+                                }),
+                            )
+                            .child(control(Action::Larger, "放大"))
+                            .child(control(Action::Rotate, "旋转")),
+                    );
+                if motion {
+                    row = row
+                        .child(
+                            button(
+                                "切换实况照片",
+                                text(move || {
+                                    if self.live_playing.get() {
+                                        "静态图"
+                                    } else {
+                                        "实况"
+                                    }
+                                }),
+                            )
+                            .test_id("gallery-live-toggle")
+                            .on_press(move || self.toggle_live()),
+                        )
+                        .child(when(self.live_playing, move || {
+                            button(
+                                "切换静音",
+                                text(move || {
+                                    if self.live_muted.get() {
+                                        "开声音"
+                                    } else {
+                                        "静音"
+                                    }
+                                }),
+                            )
+                            .test_id("gallery-live-mute")
+                            .on_press(move || self.live_muted.update(|v| *v = !*v))
+                        }));
+                }
+                if self.on_save.with(|cb| cb.is_some()) {
+                    row = row.child(export(
+                        SaveKind::Original,
+                        "保存原图",
+                        "gallery-save-original",
+                    ));
+                    if motion {
+                        row = row.child(export(
+                            SaveKind::LivePhoto,
+                            "保存实况照片",
+                            "gallery-save-live",
+                        ));
+                    }
+                }
+                row
+            }))
+            .child(
+                self.stage(index, picture)
+                    .bg(rgb(tokens::player::SCRIM))
+                    .w_full()
+                    .max_w(cell.width * KITTY_CELL_LIMIT)
+                    .max_h(cell.height * KITTY_CELL_LIMIT)
+                    .self_center(),
+            )
+            .child(dynamic(move || {
+                let status = self.save_status.get()?;
+                Some(
+                    view()
+                        .test_id("gallery-save-status")
+                        .items_center()
+                        .on_press(move || self.save_status.set(None))
+                        .child(label(status, 14., ACCENT)),
+                )
+            }))
+            .child(when(
+                move || count > 1 && self.chrome.get(),
+                move || {
+                    view()
+                        .flex_none()
+                        .flex_row()
+                        .items_center()
+                        .justify_center()
+                        .bg(tokens::CHROME)
+                        .gap(cell.width)
+                        .children(strip_range(index, count).map(|i| {
+                            let source = self
+                                .pictures
+                                .with(|pictures| pictures.get(i).and_then(|p| p.thumbnail.clone()));
+                            let selected = i == index;
+                            view()
+                                .role(AccessibilityRole::Button)
+                                .accessibility_state(crate::controls::selection(selected))
+                                .flex_row()
+                                .items_center()
+                                .flex_none()
+                                .hover(|v| v.bg(tokens::HOVER))
+                                .when(selected, |v| v.bg(tokens::SELECTION))
+                                .on_press(move || self.dispatch(Action::Select(i)))
+                                .child(view().px(cell.width).child(label(
+                                    (i + 1).to_string(),
+                                    14.,
+                                    if selected { ACCENT } else { MUTED },
+                                )))
+                                .child(source.map(|src| {
+                                    image(src)
+                                        .w(cell.width * 6.)
+                                        .h(cell.height * 3.)
+                                        .object_fit(ResizeMode::Cover)
+                                }))
+                        }))
+                },
+            ))
+    }
+
     pub fn view(self) -> impl IntoElement {
         dynamic(move || {
             let index = self.index.get()?;
@@ -554,6 +897,9 @@ impl Lightbox {
                 .pictures
                 .with(|pics| (pics.get(index).cloned(), pics.len()));
             let picture = picture?;
+            if self.terminal.is_some() {
+                return Some(self.terminal_view(index, count, picture));
+            }
             let has_motion = picture.motion.is_some();
             let has_live_player = has_motion && self.live_renderer.with(|r| r.is_some());
             let save_cb = self.on_save.get();

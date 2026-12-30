@@ -71,7 +71,9 @@ pub fn segments_width(labels: &[String], swatch: bool) -> f32 {
     } else {
         0.
     };
-    let width = (longest.ceil() + 2. * SEGMENT_PADDING + extra).max(tokens::MIN_TOUCH_TARGET);
+    let marker = nsh_core::element::cell_size().map_or(0., |size| size.width.0 * 2.);
+    let width =
+        (longest.ceil() + 2. * SEGMENT_PADDING + extra + marker).max(tokens::MIN_TOUCH_TARGET);
     let gaps = labels.len().saturating_sub(1) as f32 * SEGMENT_INSET;
     width * labels.len() as f32 + gaps + 2. * SEGMENT_INSET + 2.
 }
@@ -120,6 +122,7 @@ pub fn segments(
     enabled: impl Fn() -> bool + Copy + 'static,
     choose: impl Fn(usize, bool) + Copy + 'static,
 ) -> View {
+    let terminal = nsh_core::element::cell_size().is_some();
     let two_columns = stacked && swatch && labels.len() > 3;
     let vertical_swatch = stacked && swatch && !two_columns;
     let columns = if two_columns {
@@ -165,7 +168,12 @@ pub fn segments(
             .children(swatch.then(|| sample(i)))
             .child(dynamic(move || {
                 let is_active = active();
-                text(label.clone())
+                let title = if terminal && is_active {
+                    format!("✓ {label}")
+                } else {
+                    label.clone()
+                };
+                text(title)
                     .min_w_0()
                     .flex_shrink(1.)
                     .number_of_lines(1)
@@ -484,11 +492,15 @@ pub fn slider(
     trailing: impl FnOnce(Memo<String>) -> View,
 ) -> View {
     let count = labels.len();
-    let width = stored(0.);
-    let (inset, gap) = match style {
-        SliderStyle::Levels => (LEVEL_INSET, 12.),
-        SliderStyle::Compact => (THUMB_SIZE * 0.5, 3.),
-        SliderStyle::Standard => (THUMB_SIZE * 0.5, 7.),
+    let width = signal(0.);
+    let cell = nsh_core::element::cell_size();
+    let (inset, gap) = match (cell, style) {
+        (Some(_), SliderStyle::Levels) => (0., 12.),
+        (Some(_), SliderStyle::Compact) => (0., 3.),
+        (Some(_), SliderStyle::Standard) => (0., 7.),
+        (None, SliderStyle::Levels) => (LEVEL_INSET, 12.),
+        (None, SliderStyle::Compact) => (THUMB_SIZE * 0.5, 3.),
+        (None, SliderStyle::Standard) => (THUMB_SIZE * 0.5, 7.),
     };
     let available = move || count > 1 && enabled();
     let index = computed(move || {
@@ -505,7 +517,7 @@ pub fn slider(
             .unwrap_or_else(saved)
     });
     let update = move |event: &ResponderEvent| {
-        let travel = width.get() - 2. * inset;
+        let travel = width.get_untracked() - 2. * inset;
         if travel > 0. && available() {
             let index = slider_index((event.location.x.0 - inset) / travel, count);
             if draft.get_untracked() != Some(index) {
@@ -579,7 +591,7 @@ pub fn slider(
                 .label(title)
                 .disabled(move || !available())
                 .on_layout(move |b: &Bounds<Points>| {
-                    width.replace(b.size.width.0);
+                    width.set(b.size.width.0);
                 })
                 .claim_touches(TouchClaim::on_start().ask(move |request: &ClaimRequest| {
                     if available() {
@@ -602,6 +614,7 @@ pub fn slider(
                     )
                 })
                 .child(match style {
+                    _ if cell.is_some() => controls::terminal_track(width, fraction),
                     SliderStyle::Levels => level_track(count, index, draft),
                     _ => slider_track(view())
                         .pointer_events(PointerEvents::None)

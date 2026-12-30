@@ -190,11 +190,22 @@ impl ScrollableTabs {
         });
         let width = signal(0.);
         let layout = ctx.get_untracked().controls().layout;
-        let gap = px(match layout {
-            ControlLayout::Phone => tokens::space::XS,
-            ControlLayout::Desktop => 3.,
-            ControlLayout::Tv => 4.,
-        });
+        let cell = nsh_core::element::cell_size();
+        let gap = cell.map_or_else(
+            || {
+                px(match layout {
+                    ControlLayout::Phone => tokens::space::XS,
+                    ControlLayout::Desktop => 3.,
+                    ControlLayout::Tv => 4.,
+                })
+            },
+            |cell| cell.width,
+        );
+        let inset = if self.leading || cell.is_some() {
+            0.
+        } else {
+            tokens::space::XS
+        };
         let strip = scroll().horizontal().keyboard_taps(self.keyboard_taps);
         view()
             .flex_1()
@@ -214,7 +225,7 @@ impl ScrollableTabs {
                             row.min_w(move || px(width.get())).justify_center()
                         })
                         .gap(gap)
-                        .px(px(if self.leading { 0. } else { tokens::space::XS }))
+                        .px(px(inset))
                         .child(dynamic(move || {
                             let tabs = items.get();
                             let on_select = on_select.clone();
@@ -229,11 +240,23 @@ impl ScrollableTabs {
                                         + measure_text(&format!("400 {size}px sans-serif"), badge).0
                                 })
                                 .sum::<f32>();
+                            let strip_width = cell.map(|_| {
+                                let labels: f32 = tabs
+                                    .iter()
+                                    .map(|tab| measure_text("14px sans-serif", &tab.label).0)
+                                    .sum();
+                                labels + badge_width + (count - 1.) * gap.0
+                            });
                             let fitting =
                                 move || self.touch.is_some() && ctx.get().tabs().fit_touch_tabs;
                             let show_badges =
                                 move || !fitting() || width.get() >= count * 36. + badge_width;
                             let padding = move || {
+                                if let Some(minimum) = strip_width {
+                                    return px(
+                                        ((width.get() - minimum) / (2. * count)).clamp(0., 10.)
+                                    );
+                                }
                                 if !fitting() {
                                     return px(10.);
                                 }
@@ -272,8 +295,11 @@ impl ScrollableTabs {
                                         selection,
                                         on_select.clone(),
                                         show_badges,
+                                        padding,
                                     )
-                                    .when(self.touch.is_some(), |tab| tab.px(padding))
+                                    .when(self.touch.is_some() || cell.is_some(), |tab| {
+                                        tab.px(padding)
+                                    })
                                 }))
                                 .when(
                                     !self.tinted
@@ -308,6 +334,7 @@ impl ScrollableTabs {
             )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_tab(
         self,
         ctx: Memo<impl ControlContext>,
@@ -316,11 +343,14 @@ impl ScrollableTabs {
         state: Stored<Rc<TabSelection>>,
         on_select: Rc<dyn Fn(usize)>,
         show_badges: impl Fn() -> bool + 'static,
+        padding: impl Fn() -> Points + Copy + 'static,
     ) -> View {
         let selected = move || state.get().selected.get();
         let focused = move || state.get().focused.get();
         let policy = ctx.get_untracked();
         let layout = policy.controls().layout;
+        let cell = nsh_core::element::cell_size();
+        let terminal = cell.is_some();
         let is_selected = move || selected() == Some(index);
         let is_focused = move || focused() == Some(index);
         let label_text = item.label.clone();
@@ -356,7 +386,9 @@ impl ScrollableTabs {
             })
             .when(layout != ControlLayout::Tv, |tab| {
                 tab.rounded(move || px(ctx.get().controls().radii.small))
-                    .border(move || px(focus_border_width(ctx.get())))
+                    .when(!terminal, |tab| {
+                        tab.border(move || px(focus_border_width(ctx.get())))
+                    })
                     .border_color(move || {
                         if is_focused() {
                             tokens::FOCUS_RING.rgba()
@@ -365,7 +397,9 @@ impl ScrollableTabs {
                         }
                     })
                     .bg(move || {
-                        if is_focused() {
+                        if terminal && is_focused() {
+                            tokens::ACCENT_FILL.rgba()
+                        } else if is_focused() {
                             tokens::FOCUS_SURFACE.rgba()
                         } else if self.tinted && is_selected() {
                             tokens::active_fill_rgba()
@@ -398,13 +432,35 @@ impl ScrollableTabs {
                 }
             })
             .on_press(move || on_select(index))
+            .when_some(cell, |tab, cell| {
+                tab.child(when(
+                    move || is_focused() && padding().0 >= cell.width.0,
+                    || {
+                        view()
+                            .absolute()
+                            .left_0()
+                            .top_0()
+                            .bottom_0()
+                            .justify_center()
+                            .pointer_events(PointerEvents::None)
+                            .child(
+                                text("›")
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(tokens::ON_ACCENT),
+                            )
+                    },
+                ))
+            })
             .child(
                 view()
                     .flex_row()
                     .items_center()
                     .when(!self.tinted, |row| row.gap(px(tokens::space::XS)))
                     .child(dynamic(move || {
-                        let weight = if is_selected() {
+                        let focused_tab = terminal && is_focused();
+                        let weight = if focused_tab {
+                            FontWeight::BOLD
+                        } else if is_selected() {
                             ctx.get().tabs().selected_weight
                         } else {
                             FontWeight::NORMAL
@@ -412,7 +468,9 @@ impl ScrollableTabs {
                         text(label_text.clone())
                             .text_size(move || px(ctx.get().tabs().font))
                             .text_color(move || {
-                                (if is_selected() {
+                                (if terminal && is_focused() {
+                                    tokens::ON_ACCENT
+                                } else if is_selected() {
                                     tokens::ACCENT
                                 } else if self.tinted || is_focused() {
                                     tokens::INK
@@ -421,6 +479,7 @@ impl ScrollableTabs {
                                 })
                                 .rgba()
                             })
+                            .when(focused_tab, |label| label.underline())
                             .when(layout == ControlLayout::Tv, |label| {
                                 label.group_hover(|style| {
                                     style.text_color(move || {
@@ -440,7 +499,9 @@ impl ScrollableTabs {
                             text(badge.clone())
                                 .text_size(move || px(ctx.get().controls().typography.badge))
                                 .text_color(move || {
-                                    (if is_selected() {
+                                    (if terminal && is_focused() {
+                                        tokens::ON_ACCENT
+                                    } else if is_selected() {
                                         tokens::MUTED
                                     } else {
                                         tokens::META

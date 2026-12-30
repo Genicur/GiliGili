@@ -11,6 +11,7 @@ use std::{fmt::Write, sync::Arc};
 pub struct Matrix {
     modules: usize,
     markup: Arc<str>,
+    raster: Option<ImageSrc>,
 }
 
 impl Matrix {
@@ -50,7 +51,14 @@ impl Matrix {
         Some(Self {
             modules,
             markup: path.into(),
+            raster: None,
         })
+    }
+
+    pub fn raster(width: u32, height: u32, pixels: Vec<u8>) -> Option<Self> {
+        let mut matrix = Self::from_rgba(width, height, &pixels)?;
+        matrix.raster = Some(ImageSrc::rgba(width, height, pixels));
+        Some(matrix)
     }
 
     pub fn modules(&self) -> usize {
@@ -65,6 +73,13 @@ impl Matrix {
         (limit / modules).floor().max(1.) * modules
     }
     pub fn view(&self, limit: f32) -> View {
+        if let Some(raster) = &self.raster {
+            return view().size(px(limit)).child(
+                image(raster.clone())
+                    .size_full()
+                    .object_fit(ResizeMode::Contain),
+            );
+        }
         view().size(px(self.size(limit))).bg(rgb(0xffffff)).child(
             svg(ImageSrc::svg_markup(&self.markup))
                 .size_full()
@@ -490,7 +505,12 @@ impl<F: Fn(FieldEvent) + Copy + 'static> Manual<F> {
                 .test_id("login-agree")
                 .h(px(42.))
                 .gap(px(7.))
-                .child(
+                .child(if crate::is_terminal() {
+                    view().flex_none().child(
+                        text(move || if f.agreed.get() { "[x]" } else { "[ ]" })
+                            .text_color(tokens::ACCENT),
+                    )
+                } else {
                     view()
                         .size(move || {
                             px(if ctx.get().layout == ControlLayout::Tv {
@@ -518,8 +538,8 @@ impl<F: Fn(FieldEvent) + Copy + 'static> Manual<F> {
                                 tokens::transparent()
                             }
                         })
-                        .child(when(f.agreed, || icon(DONE, 15., || tokens::ACCENT.rgba()))),
-                )
+                        .child(when(f.agreed, || icon(DONE, 15., || tokens::ACCENT.rgba())))
+                })
                 .child(
                     text("我已阅读并同意")
                         .text_size(size)

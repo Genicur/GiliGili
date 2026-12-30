@@ -22,7 +22,7 @@ impl VideoCard {
                 "加入稍后再看"
             }
         };
-        view()
+        let button = view()
             .absolute()
             .top_0()
             .right_0()
@@ -42,24 +42,43 @@ impl VideoCard {
                     press();
                 }
             })
-            .group()
-            .child(
-                view()
-                    .size(px(26.))
-                    .rounded(px(radius::SM))
-                    .items_center()
-                    .justify_center()
-                    .bg(rgb(player::SCRIM).opacity(background_alpha))
-                    .pointer_events(PointerEvents::None)
-                    .group_hover(|v| v.bg(rgb(player::SCRIM).opacity(0.6)))
-                    .group_active(|v| v.bg(rgb(player::SCRIM).opacity(0.78)))
-                    .map(crate::focus::feedback)
-                    .opacity(move || if busy() { 0.45_f32 } else { 1. })
-                    .child(pop_icon(saved, 15., move |size| {
-                        let glyph = if saved() { DONE } else { WATCH_LATER };
-                        icon_bold(glyph, size, || rgb(player::COVER_ICON))
-                    })),
-            )
+            .group();
+        if crate::is_terminal() {
+            let cell = nsh_core::element::cell_size().unwrap_or(Size::new(px(8.), px(16.)));
+            let button = button
+                .w(cell.width * 3.)
+                .h(cell.height)
+                .right(cell.width)
+                .bg(tokens::CHROME)
+                .hover(|v| v.bg(tokens::HOVER));
+            return if crate::icons::terminal_graphics() {
+                button.child(
+                    when(saved, || {
+                        crate::icons::terminal_icon(DONE, || tokens::ACCENT.rgba())
+                    })
+                    .otherwise(|| crate::icons::terminal_icon(WATCH_LATER, || tokens::INK.rgba())),
+                )
+            } else {
+                button.child(text(move || if saved() { "✓" } else { "◷" }).text_color(tokens::INK))
+            };
+        }
+        button.child(
+            view()
+                .size(px(26.))
+                .rounded(px(radius::SM))
+                .items_center()
+                .justify_center()
+                .bg(rgb(player::SCRIM).opacity(background_alpha))
+                .pointer_events(PointerEvents::None)
+                .group_hover(|v| v.bg(rgb(player::SCRIM).opacity(0.6)))
+                .group_active(|v| v.bg(rgb(player::SCRIM).opacity(0.78)))
+                .map(crate::focus::feedback)
+                .opacity(move || if busy() { 0.45_f32 } else { 1. })
+                .child(pop_icon(saved, 15., move |size| {
+                    let glyph = if saved() { DONE } else { WATCH_LATER };
+                    icon_bold(glyph, size, || rgb(player::COVER_ICON))
+                })),
+        )
     }
 
     pub fn content(

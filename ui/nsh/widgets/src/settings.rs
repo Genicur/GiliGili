@@ -130,6 +130,8 @@ pub fn tabs(
 ) -> View {
     let layout = ctx.get_untracked().controls().layout;
     if layout == ControlLayout::Desktop {
+        let cell = nsh_core::element::cell_size();
+        let terminal = cell.is_some();
         let items: Vec<_> = tabs.into_iter().collect();
         return view()
             .w_full()
@@ -147,6 +149,7 @@ pub fn tabs(
                     .test_id(tab.id)
                     .relative()
                     .h(px(36.))
+                    .when_some(cell, |v, cell| v.px(cell.width))
                     .hit_slop(EdgeInsets {
                         top: px(4.),
                         bottom: px(4.),
@@ -156,13 +159,27 @@ pub fn tabs(
                     .items_center()
                     .justify_center()
                     .rounded(px(tokens::radius::XS))
-                    .border(move || px(if is_focused() { 2. } else { 0. }))
-                    .border_color(move || {
-                        if is_focused() {
-                            tokens::FOCUS_RING.rgba()
-                        } else {
-                            tokens::transparent()
-                        }
+                    .when(!terminal, |v| {
+                        v.border(move || px(if is_focused() { 2. } else { 0. }))
+                            .border_color(move || {
+                                if is_focused() {
+                                    tokens::FOCUS_RING.rgba()
+                                } else {
+                                    tokens::transparent()
+                                }
+                            })
+                    })
+                    .when(terminal, |v| {
+                        v.bg(move || {
+                            if is_focused() {
+                                tokens::ACCENT_FILL.rgba()
+                            } else if is_selected() {
+                                tokens::SELECTION.rgba()
+                            } else {
+                                tokens::transparent()
+                            }
+                        })
+                        .focus_visible(|s| s.bg(tokens::SELECTION))
                     })
                     .hover(|v| v.bg(tokens::HOVER))
                     .active(|v| v.opacity(0.75))
@@ -170,30 +187,43 @@ pub fn tabs(
                     .label(tab.label)
                     .accessibility_state(move || controls::selection(is_selected() || is_focused()))
                     .on_press(move || choose(i))
-                    .child(
+                    .child(dynamic(move || {
+                        let focused_tab = terminal && is_focused();
                         text(tab.label)
                             .text_size(px(15.))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(if focused_tab {
+                                FontWeight::BOLD
+                            } else {
+                                FontWeight::SEMIBOLD
+                            })
+                            .when(focused_tab, |t| t.underline())
                             .text_color(move || {
-                                if is_selected() {
+                                if terminal && is_focused() {
+                                    tokens::ON_ACCENT.rgba()
+                                } else if terminal && is_selected() {
+                                    tokens::ACCENT.rgba()
+                                } else if is_selected() {
                                     tokens::INK.rgba()
                                 } else {
                                     tokens::MUTED.rgba()
                                 }
                             })
-                            .number_of_lines(1),
-                    )
-                    .child(when(is_selected, || {
-                        view()
-                            .absolute()
-                            .left_0()
-                            .right_0()
-                            .bottom_0()
-                            .h(px(2.))
-                            .rounded(px(1.))
-                            .bg(tokens::ACCENT)
-                            .pointer_events(PointerEvents::None)
+                            .number_of_lines(1)
                     }))
+                    .child(when(
+                        move || !terminal && is_selected(),
+                        || {
+                            view()
+                                .absolute()
+                                .left_0()
+                                .right_0()
+                                .bottom_0()
+                                .h(px(2.))
+                                .rounded(px(1.))
+                                .bg(tokens::ACCENT)
+                                .pointer_events(PointerEvents::None)
+                        },
+                    ))
             }));
     }
     let items: Vec<_> = tabs

@@ -88,7 +88,13 @@ fn modal_backdrop_inner(color: Reactive<AdaptiveColor>, on_dismiss: Listener<Pre
         .inset_0()
         .bg(color)
         .on_wheel(|_: &WheelEvent| {})
-        .child(view().absolute().inset_0().on_press(on_dismiss))
+        .child(
+            view()
+                .absolute()
+                .inset_0()
+                .focusable(false)
+                .on_press(on_dismiss),
+        )
 }
 
 pub fn sheet(
@@ -185,7 +191,7 @@ fn sheet_inner(
         .children(close);
 
     let panel = sheet_surface(panel, layout, 0.)
-        .when(translucent, |v| {
+        .when(translucent && !crate::is_terminal(), |v| {
             v.bg(move || {
                 let alpha = if layout.get().presentation == SheetPresentation::RightDrawer {
                     tokens::player::TV_DRAWER_ALPHA
@@ -199,6 +205,18 @@ fn sheet_inner(
         .child(view().flex_1().min_h_0().child(body));
 
     sheet_backdrop(config.test_id, layout, move || on_dismiss(), panel)
+}
+
+fn terminal() -> bool {
+    crate::is_terminal()
+}
+
+fn panel_input(panel: View) -> View {
+    if terminal() {
+        panel
+    } else {
+        panel.on_press(|| {})
+    }
 }
 
 pub fn sheet_surface(panel: View, layout: Memo<SheetLayout>, drawer_radius: f32) -> View {
@@ -231,9 +249,12 @@ pub fn sheet_surface(panel: View, layout: Memo<SheetLayout>, drawer_radius: f32)
         .border_t_color(tokens::hairline_strong)
         .shadow(tokens::elevated_shadow(true))
         .overflow_hidden()
-        .on_press(|| {})
+        .map(panel_input)
         .w(move || px(layout.get().width))
         .h(move || px(layout.get().height))
+        .when(crate::is_terminal(), |panel| {
+            panel.basis(move || px(layout.get().height))
+        })
         .rounded_tl(move || {
             px(if bottom() {
                 tokens::radius::SHEET
@@ -306,6 +327,7 @@ pub fn sheet_backdrop(
     let scrim = view()
         .absolute()
         .inset_0()
+        .focusable(false)
         .bg(move || {
             if layout.get().dim {
                 modal_scrim()
@@ -495,6 +517,7 @@ fn styled_row_inner(
     compact: bool,
     numeric: bool,
 ) -> View {
+    let in_terminal = terminal();
     let detail_a11y = detail.clone();
     let has_detail = detail.clone();
     let label_a11y = title.clone();
@@ -536,8 +559,11 @@ fn styled_row_inner(
                         s.style().typography.body
                     })
                 }))
-                .text_color(state.bind(|s| {
-                    if s.active() && !s.ring() && s.style().layout == ControlLayout::Tv {
+                .text_color(state.bind(move |s| {
+                    if s.active()
+                        && !s.ring()
+                        && (in_terminal || s.style().layout == ControlLayout::Tv)
+                    {
                         tokens::ACCENT.rgba()
                     } else {
                         tokens::INK.rgba()
@@ -565,11 +591,15 @@ fn styled_row_inner(
             })
         })
         .children(has_submenu.then(|| {
+            if crate::is_terminal() {
+                return text("›").text_color(tokens::MUTED).into_element();
+            }
             dynamic(state.bind(|s| {
                 icon(CHEVRON_RIGHT, s.style().scale.icon * 0.78, || {
                     tokens::MUTED.rgba()
                 })
             }))
+            .into_element()
         }));
     state
         .chrome(base, state.bind(|s| s.style().radii.small).into_reactive())
@@ -631,6 +661,9 @@ pub fn sheet_key(
 }
 
 pub fn modal_scrim() -> Rgba {
+    if terminal() {
+        return tokens::transparent();
+    }
     rgb(tokens::player::SCRIM).opacity(if tokens::is_dark() {
         tokens::player::BACKDROP_ALPHA
     } else {
@@ -659,7 +692,7 @@ pub fn dialog(
     actions: View,
 ) -> View {
     dialog_surface(panel)
-        .on_press(|| {})
+        .map(panel_input)
         .w_full()
         .max_w(move || {
             px(if ctx.get().controls().layout == ControlLayout::Tv {
@@ -698,7 +731,7 @@ pub fn popover_surface(panel: View) -> View {
             v.backdrop_blur(px(18.))
                 .bg(|| tokens::POPOVER.rgba().opacity(0.92))
         })
-        .on_press(|| {})
+        .map(panel_input)
         .overflow_hidden()
 }
 
@@ -710,6 +743,11 @@ pub fn anchored_popover(
     hover: impl Fn(bool) + Copy + 'static,
     dismiss: impl Fn() + Copy + 'static,
 ) -> View {
+    let panel = if crate::is_terminal() {
+        view().child(panel.bg(tokens::CHROME))
+    } else {
+        panel
+    };
     let panel = popover_surface(panel)
         .on_mouse_enter(move |_: &MouseEvent| hover(true))
         .on_mouse_leave(move |_: &MouseEvent| hover(false));

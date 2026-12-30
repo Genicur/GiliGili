@@ -279,13 +279,15 @@ pub fn account_strip(
                                 },
                             )),
                     )
-                    .child(
+                    .child(if crate::is_terminal() {
+                        label("登录主账号 ›", scale.label, tokens::ACCENT)
+                    } else {
                         label("登录主账号", scale.label, tokens::ON_ACCENT)
                             .px(px(10.))
                             .py(px(7.))
                             .rounded(px(5.))
-                            .bg(tokens::ACCENT_FILL),
-                    );
+                            .bg(tokens::ACCENT_FILL)
+                    });
             }
             let details = [
                 profile

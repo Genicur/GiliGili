@@ -55,7 +55,8 @@ pub(crate) fn tool_row<A: Clone + 'static>(
         .children(items.iter().cloned().map(move |tool| {
             let color = if tool.active { ACCENT } else { MUTED };
             let prefix = match tool.glyph {
-                Some(g) if g == THUMB => "点赞",
+                Some(g) if g == THUMB || g == LIKED => "点赞",
+                Some(g) if g == STAR || g == STAR_SOLID => "收藏",
                 Some(g) if g == COMMENT => "评论",
                 Some(g) if g == REPOST => "转发",
                 _ => "",
@@ -76,7 +77,7 @@ pub(crate) fn tool_row<A: Clone + 'static>(
                 .min_h(px(32.))
                 .rounded(px(6.))
                 .role(AccessibilityRole::Button)
-                .label(label)
+                .label(label.clone())
                 .accessibility_state(move || selection(tool.active))
                 .when(tool.action.is_none(), |v| v.opacity(0.52).disabled(true))
                 .when_some(tool.action, |v, a| {
@@ -93,10 +94,14 @@ pub(crate) fn tool_row<A: Clone + 'static>(
                     icon(glyph, 15., move || color.rgba())
                 }))
                 .child(
-                    text(tool.label)
-                        .text_size(px(13.))
-                        .text_color(color)
-                        .number_of_lines(1),
+                    text(if crate::is_terminal() {
+                        label
+                    } else {
+                        tool.label
+                    })
+                    .text_size(px(13.))
+                    .text_color(color)
+                    .number_of_lines(1),
                 )
         }))
 }
@@ -442,14 +447,22 @@ impl<A: Clone + 'static> Media<A> {
         menu: Option<impl Fn() + Copy + 'static>,
     ) -> View {
         let is_video = matches!(self.kind, Kind::Video);
-        let stacked_video =
-            layout.desktop && !quoted && !layout.grid && self.cover.is_some() && is_video;
+        let terminal = try_os().is_some() && idiom() == nsh_core::platform::Idiom::Terminal;
+        let stacked_video = !terminal
+            && layout.desktop
+            && !quoted
+            && !layout.grid
+            && self.cover.is_some()
+            && is_video;
         let vertical_video = side_video || stacked_video;
         let horizontal = !vertical_video
-            && (layout.horizontal
+            && (terminal
+                || layout.horizontal
                 || (layout.desktop && (!is_video || quoted || layout.grid))
                 || !matches!(self.kind, Kind::Video | Kind::Live));
-        let base_cover_width = if layout.desktop {
+        let base_cover_width = if terminal && is_video {
+            (layout.width * 0.38).clamp(96., 224.)
+        } else if layout.desktop {
             if !is_video || (quoted && layout.grid) {
                 ATTACHMENT_WIDTH
             } else if quoted {
@@ -476,6 +489,9 @@ impl<A: Clone + 'static> Media<A> {
                     .object_fit(ResizeMode::Cover),
                 radius::SM,
             )
+            .when(terminal, |v| {
+                v.child(view().w_full().aspect_ratio(VIDEO_ASPECT))
+            })
             .test_id(&format!("social-cover-{id}"))
             .when(horizontal && dynamic_cover_width.is_none(), |v| {
                 v.w(px(base_cover_width)).flex_none()
@@ -559,8 +575,8 @@ impl<A: Clone + 'static> Media<A> {
                         .flex_1()
                         .min_w_0()
                         .gap(px(4.))
-                        .child(
-                            text(self.title.clone())
+                        .child({
+                            let title = text(self.title.clone())
                                 .text_color(INK)
                                 .text_size(px(if layout.desktop { 14. } else { layout.font }))
                                 .line_height(px(if layout.desktop {
@@ -569,8 +585,18 @@ impl<A: Clone + 'static> Media<A> {
                                     layout.font * 1.4
                                 }))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .number_of_lines(2),
-                        )
+                                .number_of_lines(2);
+                            if terminal {
+                                let h = nsh_core::element::cell_size()
+                                    .map_or(px(16.), |cell| cell.height);
+                                view()
+                                    .h(h * 2.)
+                                    .child(title.line_height(h).absolute().inset_0())
+                                    .into_element()
+                            } else {
+                                title.into_element()
+                            }
+                        })
                         .child((!self.summary.is_empty()).then(|| {
                             text(self.summary.clone())
                                 .test_id(&format!("social-summary-{id}"))
@@ -925,7 +951,11 @@ impl<A: Clone + 'static> Card<A> {
                             .label("更多操作")
                             .tooltip(crate::controls::icon_hint("更多操作"))
                             .on_press(move || send(more_action.clone()))
-                            .child(icon(MORE_HORIZ, 16., || MUTED.rgba()))
+                            .child(if crate::is_terminal() {
+                                text("⋯").text_color(MUTED).into_element()
+                            } else {
+                                icon(MORE_HORIZ, 16., || MUTED.rgba()).into_element()
+                            })
                     })),
             );
         } else if !self.byline.is_empty() {
@@ -936,9 +966,15 @@ impl<A: Clone + 'static> Card<A> {
             );
         }
         let has_text = !self.title.is_empty() || !self.runs.is_empty();
-        let photo_plan = PhotoPlan::compute(&self.pictures, layout, quoted, has_text);
+        let terminal = try_os().is_some() && idiom() == nsh_core::platform::Idiom::Terminal;
+        let photo_layout = Layout {
+            grid: layout.grid || (terminal && !quoted),
+            ..layout
+        };
+        let photo_plan = PhotoPlan::compute(&self.pictures, photo_layout, quoted, has_text);
         let has_video_media = self.media.iter().any(|m| matches!(m.kind, Kind::Video));
-        let side_video = layout.desktop
+        let side_video = !terminal
+            && layout.desktop
             && !quoted
             && layout.grid
             && photo_plan.is_none()
@@ -948,7 +984,8 @@ impl<A: Clone + 'static> Card<A> {
                 .media
                 .first()
                 .is_some_and(|m| m.cover.is_some() && matches!(m.kind, Kind::Video));
-        let fit_video = layout.desktop
+        let fit_video = !terminal
+            && layout.desktop
             && !quoted
             && layout.grid
             && photo_plan.is_none()

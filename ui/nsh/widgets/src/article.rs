@@ -723,6 +723,9 @@ pub fn picture(
             view()
                 .w_full()
                 .aspect_ratio(ratio)
+                .when_some(nsh_core::element::cell_size(), |v, cell| {
+                    v.h(move || cell.height * (24. / ratio()).round().clamp(3., 16.))
+                })
                 .rounded(px(radius::SM))
                 .border_1()
                 .border_color(hairline_strong)

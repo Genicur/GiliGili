@@ -14,8 +14,9 @@ mod button;
 mod filter_strip;
 mod segmented;
 pub use button::{
-    ButtonVariant, CheckStyle, action_pill, button, check_button, icon_button, icon_button_base,
-    icon_hint, pill_button, render_icon_button, sized_icon_button,
+    ButtonVariant, CheckStyle, HintTooltip, action_pill, button, check_button, icon_button,
+    icon_button_base, icon_hint, pill_button, provide_terminal_tooltip, render_icon_button,
+    sized_icon_button, terminal_tooltip,
 };
 pub(crate) use button::{phone_hit_slop, render_icon_button_outer};
 pub use filter_strip::{FilterItem, FilterStrip};
@@ -422,6 +423,58 @@ pub fn loading_spinner(size: f32, color: impl Fn() -> Rgba + Copy + 'static) -> 
         )
 }
 
+pub fn terminal_track(width: Signal<f32>, value: impl Fn() -> f32 + 'static) -> View {
+    terminal_marked_track(width, value, || None)
+}
+
+pub fn terminal_marked_track(
+    width: Signal<f32>,
+    value: impl Fn() -> f32 + 'static,
+    marker: impl Fn() -> Option<f32> + 'static,
+) -> View {
+    let progress = computed(move || {
+        let columns = nsh_core::element::cell_size()
+            .map_or(0, |cell| (width.get() / cell.width.0).round() as usize);
+        let length = columns.saturating_sub(1);
+        let cell = |portion: f32| (length as f32 * portion.clamp(0., 1.)).round() as usize;
+        (length, cell(value()), marker().map(cell))
+    });
+    let span = move |left| {
+        let glyph = if left { "━" } else { "─" };
+        let color = if left { tokens::ACCENT } else { tokens::MUTED };
+        let split = computed(move || {
+            let (length, elapsed, cursor) = progress.get();
+            let (start, end) = if left {
+                (0, elapsed)
+            } else {
+                (elapsed + 1, length + 1)
+            };
+            let before = cursor.filter(|at| (start..end).contains(at)).unwrap_or(end);
+            (before - start, (end - before).checked_sub(1))
+        });
+        view()
+            .flex_row()
+            .child(text(move || glyph.repeat(split.get().0)).text_color(color))
+            .child(when(
+                move || split.get().1.is_some(),
+                move || {
+                    [
+                        text("◆").text_color(tokens::INK),
+                        text(move || glyph.repeat(split.get().1.unwrap_or_default()))
+                            .text_color(color),
+                    ]
+                },
+            ))
+    };
+    view()
+        .w_full()
+        .flex_row()
+        .pointer_events(PointerEvents::None)
+        .child(span(true))
+        .child(text("●").text_color(tokens::ACCENT))
+        .child(span(false))
+}
+
 pub fn switch_indicator(
     ctx: Memo<impl ControlContext>,
     checked: impl Fn() -> bool + Copy + 'static,
@@ -431,6 +484,20 @@ pub fn switch_indicator(
 }
 
 fn switch_indicator_inner(state: &Control) -> View {
+    if crate::is_terminal() {
+        return view().flex_none().child(
+            text(state.bind(|s| if s.active() { "● 开" } else { "○ 关" })).text_color(state.bind(
+                |s| {
+                    (if s.active() {
+                        tokens::ACCENT
+                    } else {
+                        tokens::MUTED
+                    })
+                    .rgba()
+                },
+            )),
+        );
+    }
     let height = |s: &dyn ControlState| match s.style().layout {
         ControlLayout::Phone => 20.,
         ControlLayout::Tv => 22.,
@@ -488,6 +555,7 @@ fn help_button(ctx: Memo<impl ControlContext>, id: &'static str, help: &'static 
                     .text_color(tokens::INK),
             )
     };
+    let terminal = try_os().is_some() && idiom() == nsh_core::platform::Idiom::Terminal;
     view()
         .test_id(&format!("{id}-help"))
         .role(AccessibilityRole::Button)
@@ -500,9 +568,14 @@ fn help_button(ctx: Memo<impl ControlContext>, id: &'static str, help: &'static 
         .active(|s| s.bg(tokens::PRESSED))
         .items_center()
         .justify_center()
-        .tooltip(panel())
+        .when(terminal, |v| v.tooltip(icon_hint(help)))
+        .when(!terminal, |v| v.tooltip(panel()))
         .on_press(move || open.set(!open.get_untracked()))
-        .child(icon(tokens::icons::INFO, 14., || tokens::META.rgba()))
+        .child(if terminal {
+            text(" ?").text_color(tokens::MUTED).into_element()
+        } else {
+            icon(tokens::icons::INFO, 14., || tokens::META.rgba()).into_element()
+        })
         .child(when(
             move || open.get(),
             move || {

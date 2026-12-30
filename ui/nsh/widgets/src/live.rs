@@ -136,23 +136,36 @@ pub fn anchor_bar(style: Style, h: Header, send: impl Fn(Action) + Copy + 'stati
                 .text_color(INK)
                 .when(!open, |t| t.number_of_lines(1)),
         )
-        .child(
-            view()
-                .flex_none()
-                .flex_row()
-                .items_center()
-                .gap(px(2.))
-                .child(caption(if open { "收起" } else { "详情" }))
-                .child(icons::icon(
-                    if open {
-                        icons::CHEVRON_UP
+        .child({
+            let chevron = if open {
+                icons::CHEVRON_UP
+            } else {
+                icons::CHEVRON_DOWN
+            };
+            if try_os().is_some()
+                && idiom() == nsh_core::platform::Idiom::Terminal
+                && icons::terminal_graphics()
+            {
+                view()
+                    .flex_none()
+                    .flex_row()
+                    .items_center()
+                    .tooltip(controls::icon_hint(if open {
+                        "收起详情"
                     } else {
-                        icons::CHEVRON_DOWN
-                    },
-                    13.,
-                    || MUTED.rgba(),
-                )),
-        );
+                        "展开详情"
+                    }))
+                    .child(icons::terminal_icon(chevron, || MUTED.rgba()))
+            } else {
+                view()
+                    .flex_none()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(2.))
+                    .child(caption(if open { "收起" } else { "详情" }))
+                    .child(icons::icon(chevron, 13., || MUTED.rgba()))
+            }
+        });
     let byline = UserCard::new(34., 14., 12.)
         .identity(
             UserCard::avatar(h.avatar, 34.),

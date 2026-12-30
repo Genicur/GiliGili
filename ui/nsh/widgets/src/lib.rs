@@ -1,3 +1,8 @@
+pub(crate) fn is_terminal() -> bool {
+    nsh_core::element::try_os().is_some()
+        && nsh_core::element::idiom() == nsh_core::platform::Idiom::Terminal
+}
+
 pub mod account;
 #[cfg(test)]
 mod account_tests;

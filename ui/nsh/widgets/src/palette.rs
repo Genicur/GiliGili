@@ -79,7 +79,49 @@ struct Theme {
     dark: Memo<bool>,
 }
 
+#[derive(Clone, Copy)]
+struct TerminalArtwork(Memo<UiPalette>);
+
+fn terminal_text(palette: UiPalette) -> UiPalette {
+    let reference = UiPalette::default();
+    UiPalette {
+        accent: reference.accent,
+        accent_fill: None,
+        accent_hover: reference.accent_hover,
+        accent_active: reference.accent_active,
+        player_accent: reference.player_accent,
+        muted: reference.muted,
+        meta: reference.meta,
+        ..palette
+    }
+}
+
+pub(crate) fn terminal_tint(ink: Rgba) -> Rgba {
+    let Some(artwork) = use_context::<TerminalArtwork>() else {
+        return ink;
+    };
+    let reference = UiPalette::default();
+    for tone in [
+        Tone::Accent,
+        Tone::AccentHover,
+        Tone::AccentActive,
+        Tone::Muted,
+        Tone::Meta,
+    ] {
+        if ink == tone.resolve(&reference) {
+            return artwork.0.with(|palette| tone.resolve(palette));
+        }
+    }
+    ink
+}
+
 pub fn provide_palette(palette: Memo<UiPalette>) {
+    let palette = if try_os().is_some() && idiom() == nsh_core::platform::Idiom::Terminal {
+        provide_context(TerminalArtwork(palette));
+        computed(move || terminal_text(palette.get()))
+    } else {
+        palette
+    };
     provide_context(Theme {
         palette,
         dark: computed(move || palette.with(|p| p.is_dark)),

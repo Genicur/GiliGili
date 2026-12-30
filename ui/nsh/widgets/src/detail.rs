@@ -118,6 +118,18 @@ pub fn sidebar_metadata(caption: Option<Text>, warning: Option<String>) -> View 
 fn sidebar_warning(warning: Option<String>) -> Option<View> {
     use tokens::status::{WARNING, WARNING_TINT};
     let message = warning.filter(|s| !s.trim().is_empty())?;
+    if try_os().is_some() && idiom() == nsh_core::platform::Idiom::Terminal {
+        return Some(
+            view().max_w_full().child(
+                text(format!("ⓘ {message}"))
+                    .test_id("detail-warning")
+                    .min_w_0()
+                    .text_size(px(12.))
+                    .text_color(WARNING)
+                    .number_of_lines(1),
+            ),
+        );
+    }
     Some(
         view()
             .max_w_full()

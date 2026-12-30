@@ -147,11 +147,16 @@ pub fn toolbar(
     let compact = style.layout != ControlLayout::Tv;
     let scale = style.typography.body / 14.;
     let inline = !matches!(toolbar, Toolbar::Full(_)) && compact;
+    let terminal = crate::is_terminal();
     let sort_control = dynamic(move || {
         let mut items = vec![
             (
                 Tool::Hot,
-                if inline { "最热" } else { "热门" },
+                if inline || terminal {
+                    "最热"
+                } else {
+                    "热门"
+                },
                 "comment-sort-hot",
             ),
             (Tool::Latest, "最新", "comment-sort-new"),
@@ -484,8 +489,20 @@ impl Card {
                                 .number_of_lines(1),
                         )
                 }));
+            let terminal = crate::is_terminal();
             let more_size = if phone { 32. } else { style.scale.button };
             let more_button = more_action.then(|| {
+                if terminal {
+                    return crate::controls::icon_button(
+                        ctx,
+                        MORE_HORIZ,
+                        "更多操作",
+                        move || action_focus(Action::More),
+                        || false,
+                        on(Action::More),
+                    )
+                    .test_id(&format!("comment-more-{}", self.id));
+                }
                 let button = view()
                     .test_id(&format!("comment-more-{}", self.id))
                     .absolute()
@@ -524,7 +541,7 @@ impl Card {
                 .min_h(px(20.))
                 .flex_row()
                 .items_center()
-                .when(more_action, |v| v.pr(px(more_size - 6.)))
+                .when(more_action && !terminal, |v| v.pr(px(more_size - 6.)))
                 .child(author_badges)
                 .child((!self.meta.is_empty()).then(|| {
                     label(self.meta, if phone { 12. } else { 11.5 }, MUTED)
@@ -583,7 +600,14 @@ impl Card {
                     .label(text_label.clone())
                     .on_press(on(Action::Thread))
                     .child(label(text_label, 12.5, ACCENT).number_of_lines(1))
-                    .child(icon(CHEVRON_RIGHT, 12., || ACCENT.rgba()));
+                    .child(if terminal {
+                        text("›")
+                            .text_color(ACCENT)
+                            .number_of_lines(1)
+                            .into_element()
+                    } else {
+                        icon(CHEVRON_RIGHT, 12., || ACCENT.rgba()).into_element()
+                    });
                 focus::focus_chrome(
                     thread_btn,
                     ctx,
@@ -616,10 +640,12 @@ impl Card {
                                 MUTED.rgba()
                             }
                         };
-                        let caption = if kind == Action::Reply && !(phone && has_thread) {
-                            "回复".to_owned()
-                        } else {
-                            caption
+                        let caption = match kind {
+                            Action::Reply if !(phone && has_thread) => "回复".to_owned(),
+                            Action::Like if terminal && !caption.is_empty() => {
+                                format!("赞 {caption}")
+                            }
+                            _ => caption,
                         };
                         let first_like = kind == Action::Like;
                         let button = view()
@@ -690,6 +716,7 @@ impl Card {
                         .pl(px(10.))
                         .py(px(2.))
                         .on_press(on(Action::Thread))
+                        .when(terminal, |v| v.bg(HOVER))
                         .child(previews),
                 );
             }

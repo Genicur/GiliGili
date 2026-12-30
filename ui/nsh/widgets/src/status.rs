@@ -1,9 +1,9 @@
 use crate::{
     controls::{ButtonVariant, button, loading_spinner},
-    icons::{LIST, LOCK, PROFILE, REFRESH, icon},
+    icons::{self, LIST, LOCK, PROFILE, REFRESH, icon},
     tokens::{self, ControlContext},
 };
-use nsh_core::prelude::*;
+use nsh_core::{ResizeMode, element::ImageSrc, prelude::*};
 
 pub fn toast(ctx: Memo<impl ControlContext>, message: impl IntoReactive<SharedString>) -> View {
     view()
@@ -80,6 +80,9 @@ impl Notice {
         title: impl IntoReactive<SharedString>,
         detail: Option<String>,
     ) -> View {
+        if let Some(cell) = nsh_core::element::cell_size() {
+            return self.terminal_panel(cell, title, detail);
+        }
         if self == Self::Loading {
             return notice_panel_inner(
                 true,
@@ -108,6 +111,75 @@ impl Notice {
                 [scale.body, scale.label]
             },
         )
+    }
+
+    fn terminal_panel(
+        self,
+        cell: Size<Points>,
+        title: impl IntoReactive<SharedString>,
+        detail: Option<String>,
+    ) -> View {
+        let (source, ink) = match self {
+            Self::SignIn => (PROFILE, tokens::ACCENT),
+            Self::Restricted => (LOCK, tokens::MUTED),
+            Self::Empty => (LIST, tokens::MUTED),
+            Self::Error => (icons::WARNING_CIRCLE, tokens::status::DANGER),
+            Self::Loading => (REFRESH, tokens::MUTED),
+        };
+        let roomy = signal(false);
+        view()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .items_center()
+            .justify_center()
+            .px(cell.width)
+            .gap(move || if roomy.get() { cell.height } else { px(0.) })
+            .on_layout(move |bounds: &Bounds<Points>| {
+                roomy.set(
+                    bounds.size.height.0 >= cell.height.0 * 10.
+                        && bounds.size.width.0 >= cell.width.0 * 12.,
+                );
+            })
+            .when(
+                icons::terminal_graphics() && self != Self::Loading,
+                |panel| {
+                    panel.child(when(roomy, move || {
+                        image(ImageSrc::svg_markup(source))
+                            .w(cell.width * 7.)
+                            .h(cell.height * 3.)
+                            .flex_none()
+                            .object_fit(ResizeMode::Contain)
+                            .tint_color(move || crate::palette::terminal_tint(ink.rgba()))
+                            .fade_duration(0_f32)
+                            .pointer_events(PointerEvents::None)
+                    }))
+                },
+            )
+            .child(
+                view()
+                    .w_full()
+                    .max_w(cell.width * 62.)
+                    .items_center()
+                    .child(
+                        text(title)
+                            .text_center()
+                            .max_w_full()
+                            .number_of_lines(3)
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(if self == Self::Loading {
+                                tokens::MUTED
+                            } else {
+                                tokens::INK
+                            }),
+                    )
+                    .children(detail.map(|detail| {
+                        text(detail)
+                            .text_center()
+                            .max_w_full()
+                            .text_color(tokens::MUTED)
+                    })),
+            )
     }
 
     pub fn action_variant(self) -> ButtonVariant {

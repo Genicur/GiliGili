@@ -44,12 +44,21 @@ fn picker(items: Vec<Emote>, disabled: bool, choose: impl Fn(&Emote) + Copy + 's
                                         .into_element(),
                                 };
                                 let item = item.clone();
+                                let terminal = try_os().is_some()
+                                    && idiom() == nsh_core::platform::Idiom::Terminal;
                                 view()
                                     .w(relative(1. / cols as f32))
                                     .h_full()
                                     .role(AccessibilityRole::Button)
                                     .label(name.clone())
-                                    .tooltip(text(name).text_size(px(13.)).text_color(INK))
+                                    .when(terminal, |v| {
+                                        v.tooltip(crate::controls::icon_hint(name.clone()))
+                                    })
+                                    .when(!terminal, |v| {
+                                        v.tooltip(
+                                            text(name.clone()).text_size(px(13.)).text_color(INK),
+                                        )
+                                    })
                                     .items_center()
                                     .justify_center()
                                     .rounded(px(5.))

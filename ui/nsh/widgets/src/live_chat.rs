@@ -427,12 +427,28 @@ fn composer(
         .child(
             line()
                 .child(field)
-                .child(
-                    button(style, "表情", Action::ToggleEmotes, send)
+                .child({
+                    let trigger_btn = if try_os().is_some()
+                        && idiom() == nsh_core::platform::Idiom::Terminal
+                        && icons::terminal_graphics()
+                    {
+                        controls::sized_icon_button(
+                            style,
+                            icons::EMOJI,
+                            "表情",
+                            34.,
+                            || false,
+                            || false,
+                            move || send(Action::ToggleEmotes),
+                        )
+                    } else {
+                        button(style, "表情", Action::ToggleEmotes, send)
+                    };
+                    trigger_btn
                         .element_ref(&trigger)
                         .test_id("live-emotes")
-                        .disabled(move || !available()),
-                )
+                        .disabled(move || !available())
+                })
                 .child(submit_button),
         )
         .child(dynamic(move || {

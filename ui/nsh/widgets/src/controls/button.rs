@@ -35,6 +35,15 @@ impl Control {
         &self,
         size: impl Fn(&dyn ControlState) -> f32 + Copy + 'static,
     ) -> View {
+        if crate::is_terminal() {
+            return view()
+                .flex_none()
+                .pointer_events(PointerEvents::None)
+                .child(
+                    text(self.bind(|s| if s.active() { "✓" } else { " " }))
+                        .text_color(tokens::ACCENT),
+                );
+        }
         view()
             .flex_none()
             .size(self.bind(move |s| px(size(s))))
@@ -161,8 +170,11 @@ fn check_button_inner(
     style: CheckStyle,
 ) -> View {
     let marked = style == CheckStyle::Button;
+    let terminal = crate::is_terminal();
     let ink = state.bind(move |s| {
-        if !marked {
+        if terminal && s.focused() {
+            tokens::INK.rgba()
+        } else if !marked {
             tokens::segment_ink(s.active())
         } else if !s.active() {
             tokens::MUTED.rgba()
@@ -177,8 +189,15 @@ fn check_button_inner(
         .accessibility_state(state.bind(|s| switch_state(s.active(), s.ring(), s.enabled())))
         .min_w(px(48.))
         .h(px(30.))
-        .px(px(style.padding()))
+        .px(px(if terminal { 0. } else { style.padding() }))
         .hit_slop(state.bind(|s| touch_insets(s.style(), 30., Some(4.))))
+        .when(terminal, |v| {
+            v.child(
+                text(state.bind(|s| if s.focused() { "›" } else { " " }))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(tokens::INK),
+            )
+        })
         .when(marked, |v| {
             v.gap(px(CHECK_GAP))
                 .child(
@@ -285,6 +304,9 @@ pub(crate) fn render_icon_button_outer(
     press: impl Fn() + 'static,
 ) -> View {
     let state = Control::new(ctx, move || enabled() && focused(), active, enabled);
+    if crate::is_terminal() {
+        return terminal_button(&state, glyph, name, state.press(press));
+    }
     let ink = state.bind(|s| {
         (if s.ring() || s.active() {
             tokens::ACCENT
@@ -390,6 +412,97 @@ pub fn icon_button_base(
     icon_button_inner(&state, glyph, name, size, state.press(press))
 }
 
+fn terminal_button(
+    state: &Control,
+    glyph: &'static str,
+    name: &'static str,
+    press: Listener<PressEvent>,
+) -> View {
+    use crate::icons;
+    let caption = match (glyph, name) {
+        (_, "清除筛选并跟随播放") => "跟随",
+        (_, "复制时间戳链接") => "复制链接",
+        (_, "复制全部字幕") => "复制全部",
+        (icons::BACK, _) => "‹",
+        (icons::CHEVRON_RIGHT, _) => "›",
+        (icons::CHEVRON_UP, _) => "⌃",
+        (icons::CHEVRON_DOWN, _) => "⌄",
+        (icons::MORE | icons::MORE_HORIZ | icons::MORE_VERT, _) | (_, "更多操作") => "⋯",
+        (icons::CLOSE, _) => "×",
+        (icons::INFO, _) => "ⓘ",
+        (icons::REFRESH, _) => "刷新",
+        (icons::SEARCH, _) => "搜索",
+        (icons::EYE, "本机观看和搜索记录") => "记录",
+        (icons::PANEL_RIGHT, _) => "侧栏",
+        (icons::MEDIA_VIDEO, _) => "影院",
+        (icons::LOG_IN, _) => "打开",
+        (icons::MAXIMIZE, _) => "↗",
+        (icons::COPY, _) => "复制",
+        (icons::SUBTITLE, _) => "字幕",
+        (icons::HEADSET, _) => "仅听",
+        (icons::SHARE, _) => "分享",
+        (icons::LINK, _) => "链接",
+        (icons::DOWNLOAD | icons::DOWNLOAD_SOLID, _) => "下载",
+        (icons::PLUS, _) => "＋",
+        (icons::REMOVE, _) => "−",
+        (icons::PLAY | icons::PLAY_SOLID, _) => "▶",
+        (icons::PAUSE, _) => "Ⅱ",
+        (icons::PREV, _) => "◀",
+        (icons::NEXT, _) => "▶",
+        (icons::UNDO, _) => "↺",
+        (icons::SETTINGS, "设置长按倍速") => "长按",
+        (icons::SETTINGS, _) => "设置",
+        _ => name,
+    };
+    let action = state
+        .action(press)
+        .label(name)
+        .tooltip(icon_hint(name))
+        .bg(state.bind(move |s| {
+            if s.ring() {
+                tokens::SELECTION.rgba()
+            } else if glyph == icons::SEARCH && icons::terminal_graphics() {
+                tokens::SURFACE.rgba()
+            } else {
+                tokens::transparent()
+            }
+        }))
+        .hover(|v| v.bg(tokens::HOVER))
+        .focus_visible(|v| v.bg(tokens::SELECTION));
+    if icons::terminal_graphics() {
+        let cell = nsh_core::element::cell_size().unwrap_or(Size::new(px(8.), px(16.)));
+        let tint = state.bind(|s| {
+            if s.ring() || s.active() {
+                tokens::ACCENT.rgba()
+            } else if s.enabled() {
+                tokens::INK.rgba()
+            } else {
+                tokens::MUTED.rgba()
+            }
+        });
+        return action
+            .when(glyph == icons::SEARCH, |v| v.pr(cell.width))
+            .child(icons::terminal_icon(glyph, tint))
+            .when(glyph == icons::SEARCH, |v| {
+                v.child(when(
+                    move || window().width.0 >= 91. * cell.width.0,
+                    || text("搜索").number_of_lines(1).text_color(tokens::MUTED),
+                ))
+            });
+    }
+    action
+        .px(px(8.))
+        .child(text(caption).number_of_lines(1).text_color(state.bind(|s| {
+            if s.ring() || s.active() {
+                tokens::ACCENT.rgba()
+            } else if s.enabled() {
+                tokens::INK.rgba()
+            } else {
+                tokens::MUTED.rgba()
+            }
+        })))
+}
+
 fn icon_button_inner(
     state: &Control,
     glyph: &'static str,
@@ -397,6 +510,9 @@ fn icon_button_inner(
     size: Option<f32>,
     press: Listener<PressEvent>,
 ) -> View {
+    if crate::is_terminal() {
+        return terminal_button(state, glyph, name, press);
+    }
     let side = move |s: &dyn ControlState| size.unwrap_or_else(|| s.style().scale.button);
     let ink = state.bind(|s| {
         (if s.ring() || s.active() {
@@ -598,9 +714,93 @@ pub fn action_pill(
     )
 }
 
-pub fn icon_hint(name: impl IntoReactive<SharedString>) -> View {
-    crate::sheet::popover_surface(view())
-        .px(px(tokens::space::SM))
-        .py(px(tokens::space::XS))
-        .child(text(name).text_size(px(13.)).text_color(tokens::INK))
+#[derive(Clone, Copy)]
+struct TerminalTooltip {
+    active: Signal<Option<(u64, SharedString)>>,
+}
+
+static NEXT_TOOLTIP_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+pub fn provide_terminal_tooltip() {
+    provide_context(TerminalTooltip {
+        active: signal(None),
+    });
+}
+
+pub fn terminal_tooltip() -> Option<String> {
+    use_context::<TerminalTooltip>()
+        .and_then(|tip| tip.active.get())
+        .map(|(_, text)| text.to_string())
+}
+
+fn clear_terminal_tooltip(tip: TerminalTooltip, id: u64) {
+    if tip
+        .active
+        .with_untracked(|slot| slot.as_ref().is_some_and(|(who, _)| *who == id))
+    {
+        tip.active.set(None);
+    }
+}
+
+pub struct HintTooltip(AnyElement);
+
+impl nsh_core::element::IntoTooltip for HintTooltip {
+    fn apply_tooltip(self, node: &mut nsh_core::element::ElNode) {
+        if try_os().is_some() && idiom() == nsh_core::platform::Idiom::Terminal {
+            nsh_core::element::__hint_tooltip(node, self.0);
+        } else {
+            self.0.apply_tooltip(node);
+        }
+    }
+}
+
+pub fn icon_hint(name: impl IntoReactive<SharedString>) -> HintTooltip {
+    let name = name.into_reactive();
+    if try_os().is_some() && idiom() == nsh_core::platform::Idiom::Terminal {
+        let id = NEXT_TOOLTIP_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tip = use_context::<TerminalTooltip>();
+        let open = signal(false);
+        if let Some(tip) = tip {
+            let current = name.clone();
+            effect(move || {
+                if open.get() {
+                    let value = current.get();
+                    if value.is_empty() {
+                        clear_terminal_tooltip(tip, id);
+                    } else {
+                        tip.active.set(Some((id, value)));
+                    }
+                }
+            });
+            cleanup(move || clear_terminal_tooltip(tip, id));
+        }
+        let show_name = name;
+        let hint = overlay()
+            .pointer_events(PointerEvents::None)
+            .hint(std::time::Duration::ZERO)
+            .hint_open(|| Some(false))
+            .on_hint_show(move |_: &nsh_core::element::HintReason| {
+                open.set(true);
+                if let Some(tip) = tip {
+                    let value = untracked(|| show_name.get());
+                    if !value.is_empty() {
+                        tip.active.set(Some((id, value)));
+                    }
+                }
+            })
+            .on_hint_hide(move |_: &nsh_core::element::HintReason| {
+                open.set(false);
+                if let Some(tip) = tip {
+                    clear_terminal_tooltip(tip, id);
+                }
+            });
+        return HintTooltip(hint.into_element());
+    }
+    HintTooltip(
+        crate::sheet::popover_surface(view())
+            .px(px(tokens::space::SM))
+            .py(px(tokens::space::XS))
+            .child(text(name).text_size(px(13.)).text_color(tokens::INK))
+            .into_element(),
+    )
 }

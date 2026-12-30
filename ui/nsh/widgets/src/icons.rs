@@ -9,7 +9,8 @@ pub(crate) use motion::IconMotion;
 mod brand;
 pub use brand::{BRAND_MARK, Brand};
 
-use nsh_core::{element::ImageSrc, prelude::*};
+use nsh_core::{ResizeMode, element::ImageSrc, prelude::*};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub const REPOST: &str = include_str!("../../../../assets/icons/custom/repost.svg");
 pub const SOCIAL: &str = include_str!("../../../../assets/icons/custom/social.svg");
@@ -81,6 +82,41 @@ pub fn triple_icon() -> &'static str {
 
 pub(crate) fn artwork(source: &str) -> Option<&'static glyph::Glyph> {
     glyph::lookup(source).or_else(|| (triple_icon() == source).then_some(&glyph::TRIPLE))
+}
+
+static TERMINAL_GRAPHICS: AtomicBool = AtomicBool::new(false);
+
+pub fn set_terminal_graphics(enabled: bool) {
+    TERMINAL_GRAPHICS.store(enabled, Ordering::Relaxed);
+}
+
+pub fn terminal_graphics() -> bool {
+    TERMINAL_GRAPHICS.load(Ordering::Relaxed)
+}
+
+const TERMINAL_EYE: &str = r#"<svg width="24" height="24" viewBox="0 0 24 24" stroke-width="1.8" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M2 12C5.2 6.2 8.8 5 12 5C15.2 5 18.8 6.2 22 12C18.8 17.8 15.2 19 12 19C8.8 19 5.2 17.8 2 12Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12" cy="12" r="3.2" stroke="currentColor"/></svg>"#;
+const TERMINAL_HIDDEN: &str = r#"<svg width="24" height="24" viewBox="0 0 24 24" stroke-width="1.8" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M2 12C5.2 6.2 8.8 5 12 5C15.2 5 18.8 6.2 22 12C18.8 17.8 15.2 19 12 19C8.8 19 5.2 17.8 2 12Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12" cy="12" r="3" stroke="currentColor"/><path d="M4 4L20 20" stroke="currentColor" stroke-linecap="round"/></svg>"#;
+
+pub fn terminal_icon(
+    source: &'static str,
+    ink: impl Fn() -> Rgba + Clone + 'static,
+) -> impl IntoElement {
+    let source = if source == EYE {
+        TERMINAL_EYE
+    } else if source == HIDDEN {
+        TERMINAL_HIDDEN
+    } else {
+        source
+    };
+    let cell = nsh_core::element::cell_size().unwrap_or(Size::new(px(8.), px(16.)));
+    image(ImageSrc::svg_markup(source))
+        .w(cell.width * 3.)
+        .h(cell.height)
+        .flex_none()
+        .object_fit(ResizeMode::Contain)
+        .tint_color(move || crate::palette::terminal_tint(ink()))
+        .fade_duration(0_f32)
+        .pointer_events(PointerEvents::None)
 }
 
 pub fn icon(

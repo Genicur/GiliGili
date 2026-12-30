@@ -358,6 +358,14 @@ pub(crate) fn segment_fill_for(p: &UiPalette, selected: bool, hovered: bool) -> 
 }
 
 pub(crate) fn segment_fill(selected: bool, hovered: bool) -> Rgba {
+    if crate::is_terminal() {
+        return crate::palette::with_palette(|p| match (selected, hovered) {
+            (true, true) => p.accent.opacity(0.34),
+            (true, false) => p.accent.opacity(0.26),
+            (false, true) => p.ink.opacity(0.045),
+            (false, false) => transparent(),
+        });
+    }
     crate::palette::with_palette(|p| segment_fill_for(p, selected, hovered))
 }
 

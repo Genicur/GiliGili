@@ -12,6 +12,8 @@ pub fn numeric_readout(
     enabled: impl Fn() -> bool + Copy + 'static,
     commit: impl Fn(&str) + Copy + 'static,
 ) -> View {
+    let terminal = crate::is_terminal();
+    let cell = nsh_core::element::cell_size().unwrap_or(Size::new(px(8.), px(16.)));
     let editing = signal(false);
     let input_id = format!("{id}-input");
     let value_id = format!("{id}-value");
@@ -20,7 +22,11 @@ pub fn numeric_readout(
     view()
         .flex_none()
         .w(px(58.))
-        .h(px(tokens::MIN_TOUCH_TARGET))
+        .h(if terminal {
+            cell.height
+        } else {
+            px(tokens::MIN_TOUCH_TARGET)
+        })
         .text_color(tokens::INK)
         .child(
             when(editing, move || {
@@ -30,11 +36,10 @@ pub fn numeric_readout(
                     .label(input_label.clone())
                     .size_full()
                     .min_w_0()
-                    .px(px(2.))
+                    .px(px(if terminal { 0. } else { 2. }))
                     .rounded(px(tokens::radius::XS))
                     .bg(tokens::INPUT)
-                    .border_1()
-                    .border_color(tokens::FOCUS_RING)
+                    .when(!terminal, |v| v.border_1().border_color(tokens::FOCUS_RING))
                     .text_size(px(13.))
                     .text_right()
                     .tabular_nums()
@@ -70,12 +75,15 @@ pub fn numeric_readout(
                     .role(AccessibilityRole::Button)
                     .label(move || format!("{label}，{}", value()))
                     .size_full()
-                    .px(px(2.))
+                    .px(px(if terminal { 0. } else { 2. }))
                     .justify_center()
                     .rounded(px(tokens::radius::XS))
                     .hover(|v| v.bg(tokens::HOVER))
                     .active(|v| v.bg(tokens::PRESSED))
-                    .focus_visible(|v| v.border_1().border_color(tokens::FOCUS_RING))
+                    .when(!terminal, |v| {
+                        v.focus_visible(|v| v.border_1().border_color(tokens::FOCUS_RING))
+                    })
+                    .when(terminal, |v| v.focus_visible(|v| v.bg(tokens::SELECTION)))
                     .disabled(move || !enabled())
                     .on_press(move || {
                         if enabled() {
@@ -101,6 +109,37 @@ pub fn numeric_reset(
     enabled: impl Fn() -> bool + Copy + 'static,
     reset: impl Fn() + 'static,
 ) -> View {
+    if crate::is_terminal() {
+        let cell = nsh_core::element::cell_size().unwrap_or(Size::new(px(8.), px(16.)));
+        let caption = format!("恢复默认{title}");
+        let button = view()
+            .test_id(&format!("{id}-reset"))
+            .role(AccessibilityRole::Button)
+            .label(caption.clone())
+            .tooltip(crate::controls::icon_hint(caption))
+            .flex_none()
+            .h(cell.height)
+            .items_center()
+            .justify_center()
+            .hover(|v| v.bg(tokens::HOVER))
+            .active(|v| v.bg(tokens::PRESSED))
+            .focus_visible(|v| v.bg(tokens::SELECTION))
+            .disabled(move || !enabled())
+            .on_press(move || {
+                if enabled() {
+                    reset();
+                }
+            });
+        return if crate::icons::terminal_graphics() {
+            button
+                .w(cell.width * 3.)
+                .child(crate::icons::terminal_icon(UNDO, || tokens::MUTED.rgba()))
+        } else {
+            button
+                .px(cell.width)
+                .child(text("↺").number_of_lines(1).text_color(tokens::MUTED))
+        };
+    }
     view()
         .test_id(&format!("{id}-reset"))
         .role(AccessibilityRole::Button)

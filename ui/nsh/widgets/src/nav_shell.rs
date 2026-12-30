@@ -638,6 +638,78 @@ pub enum Resize {
     Drag { start: f32, delta: f32, end: bool },
 }
 
+fn vertical_rail_segments(total: usize) -> (usize, usize, usize) {
+    let grip = if total < 5 {
+        1
+    } else {
+        (total / 8).clamp(3, 5).min(total)
+    };
+    let top = total.saturating_sub(grip) / 2;
+    let bottom = total.saturating_sub(grip + top);
+    (top, grip, bottom)
+}
+
+fn repeat_vertical(glyph: &str, count: usize) -> String {
+    let mut out = String::with_capacity(count * (glyph.len() + 1));
+    for i in 0..count {
+        if i > 0 {
+            out.push('\n');
+        }
+        out.push_str(glyph);
+    }
+    out
+}
+
+fn terminal_resize_rail(rows: Signal<usize>, dragging: impl Fn() -> bool + Copy + 'static) -> View {
+    let cell = nsh_core::element::cell_size().unwrap_or(Size::new(px(8.), px(16.)));
+    let line_color = move || {
+        if dragging() {
+            tokens::ACCENT.rgba()
+        } else {
+            tokens::MUTED.rgba()
+        }
+    };
+    let grip_color = move || {
+        if dragging() {
+            tokens::ACCENT.rgba()
+        } else {
+            tokens::INK.rgba()
+        }
+    };
+    view()
+        .test_id("resize-grip")
+        .w(cell.width)
+        .flex_col()
+        .pointer_events(PointerEvents::None)
+        .child(dynamic(move || {
+            let total = rows.get();
+            if total < 3 {
+                return None;
+            }
+            let (top, grip, bottom) = vertical_rail_segments(total);
+            Some(
+                view()
+                    .w(cell.width)
+                    .flex_col()
+                    .children((top > 0).then(|| {
+                        text(repeat_vertical("│", top))
+                            .w(cell.width)
+                            .text_color(line_color)
+                    }))
+                    .child(
+                        text(repeat_vertical("┃", grip))
+                            .w(cell.width)
+                            .text_color(grip_color),
+                    )
+                    .children((bottom > 0).then(|| {
+                        text(repeat_vertical("│", bottom))
+                            .w(cell.width)
+                            .text_color(line_color)
+                    })),
+            )
+        }))
+}
+
 pub fn width_handle(
     handle: View,
     touch: impl Fn() + Copy + 'static,
@@ -647,6 +719,8 @@ pub fn width_handle(
     let drag = signal(None::<(u32, f32, f32)>);
     let active = signal(false);
     let hover = signal(false);
+    let rows = signal(0usize);
+    let is_terminal = try_os().is_some() && idiom() == nsh_core::platform::Idiom::Terminal;
     let tap = stored(None::<f64>);
     let cancel = move || {
         drag.set(None);
@@ -666,6 +740,17 @@ pub fn width_handle(
         .overflow_hidden()
         .items_center()
         .justify_center()
+        .when(is_terminal, |v| {
+            v.on_layout(move |bounds: &Bounds<Points>| {
+                let cell_h = nsh_core::element::cell_size()
+                    .map_or(16., |c| c.height.0)
+                    .max(1.);
+                let next = (bounds.size.height.0 / cell_h).round().max(0.) as usize;
+                if rows.get_untracked() != next {
+                    rows.set(next);
+                }
+            })
+        })
         .on_mouse_enter(move |_: &MouseEvent| hover.set(true))
         .on_mouse_leave(move |_: &MouseEvent| hover.set(false))
         .on_touch(move |event: &TouchEvent| {
@@ -713,15 +798,19 @@ pub fn width_handle(
             }
         })
         .child(when(
-            move || drag.get().is_some() || hover.get(),
-            || {
-                view()
-                    .test_id("resize-grip")
-                    .w(px(3.))
-                    .h(px(42.))
-                    .rounded_full()
-                    .pointer_events(PointerEvents::None)
-                    .bg(tokens::ACCENT)
+            move || (drag.get().is_some() || hover.get()) && (!is_terminal || rows.get() >= 3),
+            move || {
+                if is_terminal {
+                    terminal_resize_rail(rows, move || drag.get().is_some())
+                } else {
+                    view()
+                        .test_id("resize-grip")
+                        .w(px(3.))
+                        .h(px(42.))
+                        .rounded_full()
+                        .pointer_events(PointerEvents::None)
+                        .bg(tokens::ACCENT)
+                }
             },
         ))
 }
@@ -864,5 +953,15 @@ mod tests {
             assert!(next.items.iter().any(|item|matches!(item,MountItem::ViewProps{id,props} if *id==target && props.accessibility.state.selected)));
         }
         Ok(())
+    }
+
+    #[test]
+    fn vertical_rail_segments_center_the_grip_across_heights() {
+        for total in [3, 4, 10, 24, 36, 60] {
+            let (top, grip, bottom) = vertical_rail_segments(total);
+            assert_eq!(top + grip + bottom, total);
+            assert!(grip >= 1 && grip <= 5);
+            assert!(top.abs_diff(bottom) <= 1);
+        }
     }
 }
