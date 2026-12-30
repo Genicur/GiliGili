@@ -523,11 +523,14 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/wasm-tools
-      - name: Build the shared NSH web assets
+        with:
+          app: nsh
+      - name: Checkout pinned NSH runtime
         run: |
           mkdir -p outputs/mobile/build/sources
           bash scripts/mobile/nsh-checkout outputs/mobile/build/sources/nsh-runtime "$(cat scripts/mobile/nsh.rev)"
-          bash apps/web/nsh/build.sh
+      - name: Build the shared NSH web assets
+        run: CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$(nproc)}" bash apps/web/nsh/build.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: frontend-web-assets
@@ -667,13 +670,11 @@ jobs:
           echo "CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-${NUMBER_OF_PROCESSORS:-$(getconf _NPROCESSORS_ONLN)}}" >> "$GITHUB_ENV"
 
       - &cache-rust
-        name: Cache Rust dependencies
-        if: runner.environment == 'github-hosted'
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        name: Cache desktop host tools and Windows target dependencies
+        uses: ./.github/actions/cache-release
         with:
-          key: ${{ env.BUILD_SYSTEM }}-${{ env.RUST_TARGET }}-${{ env.RELEASE_PROFILE }}
-          cache-bin: 'false'
-          save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+          profile: ${{ env.RELEASE_PROFILE }}
+          target: ${{ runner.os == 'Windows' && env.RUST_TARGET || '' }}
 
       - uses: ./.github/actions/use-linux-libmpv
         with:
@@ -783,13 +784,6 @@ jobs:
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak-builder --user --install-deps-from=flathub --install-deps-only --assumeyes \
             target/flatpak/build scripts/desktop/linux/top.wenmou.giligili.yml
-
-      - name: Cache Flatpak Rust dependencies
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-        with:
-          workspaces: . -> target/flatpak/cargo
-          key: flatpak-x64-${{ hashFiles('scripts/desktop/linux/*.yml') }}
-          cache-bin: 'false'
 
       - name: Cache Flatpak playback libraries
         uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809
@@ -1131,16 +1125,8 @@ jobs:
           install -d -o packager "$BUILDDIR" "$CARGO_HOME" /home/packager/.cache/GiliGili/libmpv target dist
           runuser -u packager -- cargo build --locked -p xtask --target-dir "$BUILDDIR/xtask"
           runuser -u packager -- "$BUILDDIR/xtask/debug/xtask" aur deps "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$PWD/dist"
-          arch_build_env=$({ pacman -Q glibc gcc rust; sha256sum /etc/makepkg.conf /etc/makepkg.conf.d/*.conf scripts/desktop/aur/PKGBUILD; } | sha256sum)
           arch_mpv_deps=$(pkg-config --modversion lcms2 zimg fribidi harfbuzz freetype2 fontconfig gnutls libva vdpau alsa libpulse | tr -d '\r' | paste -sd- -)
-          printf 'ARCH_BUILD_ENV=%s\nARCH_MPV_DEPS=%s\nCARGO_TARGET_DIR=%s/target\n' "${arch_build_env%% *}" "$arch_mpv_deps" "$PWD" >> "$GITHUB_ENV"
-
-      - name: Cache Arch Rust dependencies
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-        with:
-          key: ${{ env.ARCH_BUILD_ENV }}
-          cache-bin: 'false'
-          save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+          printf 'ARCH_MPV_DEPS=%s\nCARGO_TARGET_DIR=%s/target\n' "$arch_mpv_deps" "$PWD" >> "$GITHUB_ENV"
 
       - name: Cache Arch playback library
         uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809
@@ -1207,13 +1193,6 @@ jobs:
         run: |
           rustup toolchain install --profile minimal --no-self-update
           rustc -vV | grep -Fx 'host: aarch64-unknown-linux-gnu'
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-        if: runner.environment == 'github-hosted'
-        with:
-          shared-key: verify-linux-arm64
-          cache-bin: 'false'
-          save-if: ${{ matrix.suite == 'desktop' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
 
       - name: Install system dependencies
         if: runner.environment == 'github-hosted'

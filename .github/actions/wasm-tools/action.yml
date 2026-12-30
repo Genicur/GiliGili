@@ -1,5 +1,9 @@
 name: Install WebAssembly build tools
-description: Install the pinned wasm-bindgen and Binaryen tools on Linux x64
+description: Install pinned WebAssembly tools and cache the release build on Linux x64
+inputs:
+  app:
+    description: Web application under apps/web
+    required: true
 runs:
   using: composite
   steps:
@@ -30,3 +34,8 @@ runs:
         rm -f "$bin_archive"
         echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
         echo "$RUNNER_TEMP/binaryen-${BINARYEN_VERSION}/bin" >> "$GITHUB_PATH"
+    - name: Cache WebAssembly release dependencies
+      uses: ./.github/actions/cache-release
+      with:
+        workspace: apps/web/${{ inputs.app }}
+        target: wasm32-unknown-unknown

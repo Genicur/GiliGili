@@ -14,6 +14,42 @@ runs:
       with:
         name: frontend-web-assets
         path: apps/web/nsh/dist
+    - name: Cache TUI host tools and Windows target dependencies
+      uses: ./.github/actions/cache-release
+      with:
+        workspace: apps/tui
+        target: ${{ runner.os == 'Windows' && env.RUST_TARGET || '' }}
+    - name: Cache embedded Web server host tools
+      uses: ./.github/actions/cache-release
+      with:
+        workspace: apps/web/server
+    - name: Build TUI and embedded Web server
+      shell: bash
+      run: |
+        set -euo pipefail
+        build() {
+          local mode=$1 jobs=$2 workspace=$3 started=$SECONDS
+          shift 3
+          local target="$workspace/target"
+          if [[ "$RUNNER_ENVIRONMENT" == self-hosted ]]; then
+            target="${CARGO_TARGET_DIR:-$(dirname "$RUNNER_TEMP")/giligili-ci-cache}/frontends/$RUST_TARGET/$mode"
+          fi
+          echo "Building $mode (jobs=$jobs)"
+          cargo build --locked --release --target "$RUST_TARGET" --target-dir "$target" --jobs "$jobs" \
+            --manifest-path "$workspace/Cargo.toml" "$@" --message-format=json-render-diagnostics > "$RUNNER_TEMP/$mode.json" || return $?
+          echo "Built $mode in $((SECONDS - started))s"
+        }
+
+        if (( CARGO_BUILD_JOBS > 1 )); then
+          build tui "$((CARGO_BUILD_JOBS - 1))" apps/tui &
+          tui_pid=$!
+          status=0
+          build web 1 apps/web/server --features embedded || status=$?
+          wait "$tui_pid" || status=$?
+          exit "$status"
+        fi
+        build tui 1 apps/tui
+        build web 1 apps/web/server --features embedded
     - name: Package signed components
       id: package
       shell: bash
@@ -21,13 +57,9 @@ runs:
         set -euo pipefail
         mkdir -p dist
         for mode in tui web; do
-          args=(--manifest-path apps/tui/Cargo.toml)
-          if [[ "$mode" == web ]]; then
-            args=(--manifest-path apps/web/server/Cargo.toml --features embedded)
-          fi
           name="${ARTIFACT_NAME%.*}-$mode.ggf"
-          binary=$(cargo build --locked --release --target "$RUST_TARGET" "${args[@]}" --message-format=json-render-diagnostics |
-            jq -ers --arg bin "giligili-$mode" 'first(.[] | select(.reason == "compiler-artifact" and .target.name == $bin and .executable) | .executable)' | tr -d '\r')
+          binary=$(jq -ers --arg bin "giligili-$mode" 'first(.[] | select(.reason == "compiler-artifact" and .target.name == $bin and .executable) | .executable)' \
+            "$RUNNER_TEMP/$mode.json" | tr -d '\r')
           if [[ "$RUNNER_OS" == macOS ]]; then
             codesign --force --sign - "$binary"
             codesign --verify --strict "$binary"

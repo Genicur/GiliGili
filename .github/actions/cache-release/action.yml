@@ -1,0 +1,25 @@
+name: Cache release dependencies
+description: Reuse Cargo host tools and optionally target dependencies for a pinned toolchain
+inputs:
+  workspace:
+    description: Cargo workspace directory
+    default: .
+  profile:
+    description: Cargo build profile
+    default: release
+  target:
+    description: Target triple to cache in addition to host tools
+    default: ''
+runs:
+  using: composite
+  steps:
+    - if: runner.environment == 'github-hosted' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+      uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809
+      with:
+        key: cargo-${{ inputs.workspace }}-${{ inputs.profile }}-${{ env.BUILD_SYSTEM || runner.os }}-${{ runner.arch }}-${{ inputs.target || 'host' }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}
+        path: |
+          ${{ inputs.workspace }}/target/${{ inputs.profile }}
+          ${{ inputs.target && format('{0}/target/{1}/{2}/build/*', inputs.workspace, inputs.target, inputs.profile) || '' }}
+          !${{ inputs.workspace }}/target/*/${{ inputs.profile }}/build/giligili*
+          !${{ inputs.workspace }}/target/*/${{ inputs.profile }}/build/ui-*
+          !${{ inputs.workspace }}/target/*/${{ inputs.profile }}/build/app-ui
