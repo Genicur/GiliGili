@@ -1,6 +1,72 @@
+import { createDanmakuLayer } from "./danmaku-layer.js";
+import { createLivePlayer } from "./live-player.js";
+import {
+  captureVideoSnapshot,
+  createFallbackAudioSync,
+  createVodMsePlayer,
+  getMediaSourceConstructor,
+  isMseSupported,
+} from "./vod-mse.js";
+
 const STORAGE_PREFIX = "nsh:io.github.giligili.web:";
+const DEVICE_MODE_STORAGE_KEY = "giligili:web:deviceMode";
 const IDB_NAME = "giligili-nsh-web";
 const IDB_STORE = "kv";
+
+const SECONDARY_SHORTCUT_KEYS = new Set([
+  "k",
+  "f",
+  "r",
+  ",",
+  "b",
+  "o",
+  "/",
+  "1",
+  "2",
+  "3",
+  "4",
+  "5",
+  "6",
+  "7",
+  "8",
+  "9",
+]);
+
+const SINGLE_PLAYER_SHORTCUT_KEYS = new Set([
+  "f",
+  "m",
+  "t",
+  "d",
+  "c",
+  "p",
+  "l",
+  "w",
+  "b",
+  "q",
+  "e",
+  "g",
+  "u",
+  "o",
+  "v",
+  "z",
+  "a",
+  "s",
+  "[",
+  "]",
+  ",",
+  ".",
+  "/",
+  "0",
+  "1",
+  "2",
+  "3",
+  "4",
+  "5",
+  "6",
+  "7",
+  "8",
+  "9",
+]);
 
 export async function checkNshCapability() {
   const wasm =
@@ -12,6 +78,20 @@ export async function checkNshCapability() {
     requiresWebGpu: false,
     reason: wasm ? undefined : "当前浏览器未启用 WebAssembly",
   };
+}
+
+function isMacPlatform() {
+  if (typeof navigator === "undefined") return false;
+  return /mac/i.test(navigator.platform || navigator.userAgent || "");
+}
+
+function sanitizeStatName(value) {
+  const cleaned = String(value || "")
+    .replace(/[^A-Za-z0-9 ._-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 120);
+  return cleaned || undefined;
 }
 
 function openIdb() {
@@ -36,8 +116,31 @@ function openIdb() {
   });
 }
 
+function canonicalStorageKey(key) {
+  const str = String(key ?? "");
+  return str.startsWith(STORAGE_PREFIX) ? str.slice(STORAGE_PREFIX.length) : str;
+}
+
+const idbCache =
+  typeof globalThis !== "undefined"
+    ? (globalThis.__giligiliIdbCache ||= new Map())
+    : new Map();
+
+if (typeof globalThis !== "undefined") {
+  globalThis.__giligiliIdbGet = (key) => {
+    const val = idbCache.get(canonicalStorageKey(key));
+    return typeof val === "string" ? val : undefined;
+  };
+  globalThis.__giligiliIdbSet = (key, value) => {
+    idbCache.set(canonicalStorageKey(key), String(value ?? ""));
+  };
+  globalThis.__giligiliIdbDelete = (key) => {
+    idbCache.delete(canonicalStorageKey(key));
+  };
+}
+
 async function hydrateIdbToLocalStorage(db) {
-  if (!db || typeof localStorage === "undefined") return;
+  if (!db) return;
   await new Promise((resolve) => {
     try {
       const tx = db.transaction(IDB_STORE, "readonly");
@@ -48,10 +151,15 @@ async function hydrateIdbToLocalStorage(db) {
         const keys = keysReq.result || [];
         const vals = valsReq.result || [];
         for (let i = 0; i < keys.length; i += 1) {
-          const k = String(keys[i]);
-          const fullKey = k.startsWith(STORAGE_PREFIX) ? k : `${STORAGE_PREFIX}${k}`;
+          if (typeof vals[i] !== "string") continue;
+          const canonical = canonicalStorageKey(keys[i]);
+          idbCache.set(canonical, vals[i]);
+          if (typeof localStorage === "undefined" || canonical.includes(":asset:")) {
+            continue;
+          }
+          const fullKey = `${STORAGE_PREFIX}${canonical}`;
           try {
-            if (localStorage.getItem(fullKey) === null && typeof vals[i] === "string") {
+            if (localStorage.getItem(fullKey) === null) {
               localStorage.setItem(fullKey, vals[i]);
             }
           } catch {}
@@ -67,40 +175,80 @@ async function hydrateIdbToLocalStorage(db) {
 }
 
 function idbPut(db, key, value) {
-  if (!db || !key) return;
+  if (!key) return;
+  const canonical = canonicalStorageKey(key);
+  const str = String(value ?? "");
+  idbCache.set(canonical, str);
+  if (!db) return;
   try {
     const tx = db.transaction(IDB_STORE, "readwrite");
-    tx.objectStore(IDB_STORE).put(String(value ?? ""), String(key));
+    tx.objectStore(IDB_STORE).put(str, canonical);
   } catch {}
 }
 
 function idbDelete(db, key) {
-  if (!db || !key) return;
+  if (!key) return;
+  const canonical = canonicalStorageKey(key);
+  idbCache.delete(canonical);
+  if (!db) return;
   try {
     const tx = db.transaction(IDB_STORE, "readwrite");
-    tx.objectStore(IDB_STORE).delete(String(key));
+    tx.objectStore(IDB_STORE).delete(canonical);
   } catch {}
 }
 
-function normalizeDeviceKind(kind) {
+export function applySecureSurface(container, args, defaultOn = false) {
+  const on = typeof args === "boolean" ? args : Boolean(args?.secure ?? defaultOn);
+  if (container?.dataset) {
+    if (on) {
+      container.dataset.giligiliSecure = "true";
+    } else {
+      delete container.dataset.giligiliSecure;
+    }
+  }
+  return true;
+}
+
+export function normalizeDeviceKind(kind) {
   const raw = String(kind ?? "").trim().toLowerCase();
   if (raw === "phone" || raw === "mobile") return "phone";
   if (raw === "tablet" || raw === "pad") return "tablet";
+  if (raw === "tv" || raw === "android_tv" || raw === "android-tv" || raw === "apple_tv") {
+    return "tv";
+  }
   return "auto";
 }
 
-function buildEnvironmentPayload(options) {
+export function buildEnvironmentPayload(options = {}) {
   const mode = String(options.mode ?? "demo").trim().toLowerCase() === "live" ? "live" : "demo";
   const isLive = mode === "live";
   const deviceKind = normalizeDeviceKind(options.deviceKind);
-  const mediaBaseUrl = String(
+  const isTv = deviceKind === "tv";
+  const embedded =
+    options.embedded ??
+    (typeof window !== "undefined" ? window.top !== window : true);
+  const rawMediaBase = String(
     options.mediaBaseUrl || (isLive ? "/bili-media" : "/demo-media"),
   );
+  let mediaBaseUrl = rawMediaBase;
+  if (
+    rawMediaBase.startsWith("/") &&
+    !rawMediaBase.startsWith("//") &&
+    typeof window !== "undefined" &&
+    window.location?.origin &&
+    window.location.origin !== "null"
+  ) {
+    mediaBaseUrl = `${window.location.origin}${rawMediaBase}`.replace(/\/+$/, "");
+  }
   const apiBaseUrl = String(options.apiBaseUrl || "/bili-api");
   const storageScope = String(options.storageScope || mode);
 
-  const formFactor =
-    deviceKind === "phone"
+  const formFactor = isTv
+    ? {
+        device_kind: "android_tv",
+        responsive_window: false,
+      }
+    : deviceKind === "phone"
       ? {
           device_kind: "phone",
           smallest_width_dp: 390.0,
@@ -117,24 +265,35 @@ function buildEnvironmentPayload(options) {
             responsive_window: true,
           };
 
+  const canPip = Boolean(
+    typeof document !== "undefined" && document.pictureInPictureEnabled,
+  );
+  const hasMediaSession =
+    !embedded && typeof navigator !== "undefined" && "mediaSession" in navigator;
+  const initialRoute =
+    !embedded && typeof window !== "undefined"
+      ? `${window.location.pathname}${window.location.search}`
+      : undefined;
+
   return {
-    tv: false,
+    tv: isTv,
     ...formFactor,
     offline: false,
     background_download: false,
     download_notification_permission: false,
     background_audio: false,
     online_audio: true,
-    system_media: false,
+    system_media: hasMediaSession,
     audio_disconnect: false,
     playback_tuning: false,
-    flv: false,
+    super_resolution: false,
+    flv: true,
     caption_drag: true,
     clipboard: true,
     secure_storage: true,
     system_menu: false,
     card_overflow_button: true,
-    pip: false,
+    pip: canPip,
     multi_window: false,
     can_rotate: false,
     pause_on_link_open: true,
@@ -155,6 +314,12 @@ function buildEnvironmentPayload(options) {
     clear_app_data: false,
     local_backup: isLive,
     live_card_preview: false,
+    command_modifier: isMacPlatform(),
+    desktop_wide_sidebar: !isTv,
+    web_desktop: !isTv && !embedded,
+    url_routing: !embedded,
+    initial_route: initialRoute,
+    web_device_mode: deviceKind,
     mode,
     mediaBaseUrl,
     apiBaseUrl,
@@ -168,14 +333,16 @@ function detectPlayableCodecs() {
   const codecs = ["video/avc"];
   try {
     const probe = document.createElement("video");
+    const { Ctor } = getMediaSourceConstructor();
     const can = (mime) => {
       const res = probe.canPlayType(mime);
       if (res === "probably" || res === "maybe") return true;
-      return typeof MediaSource !== "undefined" &&
-        typeof MediaSource.isTypeSupported === "function" &&
-        MediaSource.isTypeSupported(mime);
+      return Boolean(Ctor && typeof Ctor.isTypeSupported === "function" && Ctor.isTypeSupported(mime));
     };
-    if (can('video/mp4; codecs="hvc1.1.6.L93.B0"') || can('video/mp4; codecs="hev1.1.6.L93.B0"')) {
+    if (
+      can('video/mp4; codecs="hvc1.1.6.L93.B0"') ||
+      can('video/mp4; codecs="hev1.1.6.L93.B0"')
+    ) {
       codecs.push("video/hevc");
     }
     if (can('video/mp4; codecs="av01.0.05M.08"')) {
@@ -191,16 +358,133 @@ function clampRate(value) {
   return Math.min(4.0, Math.max(0.25, num));
 }
 
-function hashTrack(index, text, timeMs, trackCount) {
-  let h = (index * 2654435761 + (timeMs | 0)) >>> 0;
-  const s = String(text || "");
-  for (let i = 0; i < s.length; i += 1) {
-    h = ((h << 5) - h + s.charCodeAt(i)) >>> 0;
+function resolvePictureFit(value) {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    switch (Math.round(value)) {
+      case 1:
+        return "fill";
+      case 2:
+        return "cover";
+      case 5:
+        return "none";
+      case 6:
+        return "scale-down";
+      default:
+        return "contain";
+    }
   }
-  return trackCount > 0 ? h % trackCount : 0;
+  const fit = String(value || "contain").trim().toLowerCase();
+  if (fit === "cover" || fit === "crop") return "cover";
+  if (fit === "fill" || fit === "stretch") return "fill";
+  if (fit === "none" || fit === "original") return "none";
+  if (fit === "scale-down" || fit === "scaledown") return "scale-down";
+  return "contain";
 }
 
-function createVideoStage(ctx, resolveUrl) {
+export function mapKeyboardEvent(event, isMac = false) {
+  const key = String(event?.key || "");
+  if (!key) return null;
+  const lower = key.toLowerCase();
+  const ctrl = Boolean(event.ctrlKey);
+  const meta = Boolean(event.metaKey);
+  const alt = Boolean(event.altKey);
+  const shift = Boolean(event.shiftKey);
+
+  if (alt && !ctrl && !meta) {
+    if (key === "ArrowLeft") {
+      return { channel: "giligili.key", value: "back", preventDefault: true };
+    }
+    if (key === "ArrowRight") {
+      return { channel: "giligili.shortcut", value: "alt-right", preventDefault: true };
+    }
+    return null;
+  }
+
+  if ((meta || ctrl) && !alt) {
+    if (SECONDARY_SHORTCUT_KEYS.has(lower)) {
+      return {
+        channel: "giligili.shortcut",
+        value: `secondary-${lower}`,
+        preventDefault: true,
+      };
+    }
+    if (key === "[" || key === "]") {
+      return {
+        channel: "giligili.shortcut",
+        value: `${isMac ? "cmd" : "ctrl"}-${key}`,
+        preventDefault: true,
+      };
+    }
+    return null;
+  }
+
+  if (shift && !ctrl && !meta && !alt) {
+    if (key === "?" || key === "/") {
+      return { channel: "giligili.shortcut", value: "shift-/", preventDefault: true };
+    }
+    if (key === "ArrowRight") {
+      return { channel: "giligili.shortcut", value: "shift-right", preventDefault: true };
+    }
+    if (key === "Tab") {
+      return { channel: "giligili.key", value: "shiftTab", preventDefault: false };
+    }
+    if (lower.length === 1 && lower >= "a" && lower <= "z") {
+      return { channel: "giligili.shortcut", value: `shift-${lower}`, preventDefault: false };
+    }
+    return null;
+  }
+
+  if (ctrl || meta || alt || shift) return null;
+
+  switch (key) {
+    case "Escape":
+      return { channel: "giligili.key", value: "back", preventDefault: false };
+    case "ArrowUp":
+      return { channel: "giligili.key", value: "up", preventDefault: true };
+    case "ArrowDown":
+      return { channel: "giligili.key", value: "down", preventDefault: true };
+    case "ArrowLeft":
+      return { channel: "giligili.key", value: "left", preventDefault: true };
+    case "ArrowRight":
+      return { channel: "giligili.key", value: "right", preventDefault: true };
+    case "Enter":
+      return { channel: "giligili.key", value: "ok", preventDefault: false };
+    case "Tab":
+      return { channel: "giligili.key", value: "tab", preventDefault: false };
+    case " ":
+      return { channel: "giligili.key", value: "media_play_pause", preventDefault: true };
+    case "PageUp":
+      return { channel: "giligili.key", value: "pageUp", preventDefault: true };
+    case "PageDown":
+      return { channel: "giligili.key", value: "pageDown", preventDefault: true };
+    case "F5":
+      return { channel: "giligili.shortcut", value: "secondary-r", preventDefault: true };
+    case "?":
+      return { channel: "giligili.shortcut", value: "shift-/", preventDefault: true };
+    default:
+      break;
+  }
+
+  if (SINGLE_PLAYER_SHORTCUT_KEYS.has(lower)) {
+    return {
+      channel: "giligili.shortcut",
+      value: lower,
+      preventDefault: lower === "/",
+    };
+  }
+
+  return null;
+}
+
+function sameStringList(a, b) {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function createVideoStage(ctx, resolveUrl, hooks) {
   const root = document.createElement("div");
   root.dataset.giligiliStage = "video";
   Object.assign(root.style, {
@@ -229,86 +513,99 @@ function createVideoStage(ctx, resolveUrl) {
   const audioEl = document.createElement("audio");
   audioEl.preload = "auto";
 
-  const danmakuCanvas = document.createElement("canvas");
-  danmakuCanvas.dataset.giligiliLayer = "danmaku";
-  Object.assign(danmakuCanvas.style, {
-    position: "absolute",
-    inset: "0",
-    width: "100%",
-    height: "100%",
-    pointerEvents: "none",
-  });
-
-  const subtitleWrap = document.createElement("div");
-  subtitleWrap.dataset.giligiliLayer = "subtitles";
-  Object.assign(subtitleWrap.style, {
-    position: "absolute",
-    left: "6%",
-    right: "6%",
-    bottom: "10%",
-    display: "none",
-    justifyContent: "center",
-    pointerEvents: "none",
-    textAlign: "center",
-    zIndex: "2",
-  });
-
-  const subtitleBox = document.createElement("div");
-  Object.assign(subtitleBox.style, {
-    display: "inline-block",
-    maxWidth: "92%",
-    padding: "4px 12px",
-    borderRadius: "6px",
-    backgroundColor: "rgba(10, 12, 16, 0.74)",
-    color: "#ffffff",
-    fontSize: "15px",
-    lineHeight: "1.45",
-    fontWeight: "500",
-    textShadow: "0 1px 2px rgba(0, 0, 0, 0.85)",
-    whiteSpace: "pre-wrap",
-  });
-  subtitleWrap.appendChild(subtitleBox);
-
-  root.append(video, danmakuCanvas, subtitleWrap);
+  root.append(video);
+  const overlayLayer = createDanmakuLayer(root);
 
   let destroyed = false;
   let sessionId = 0;
+  let loadToken = 0;
   let candidates = [];
   let audioCandidates = [];
   let candidateIndex = 0;
+  let retryCount = 0;
   let expectedMs = 0;
   let initialPositionMs = 0;
   let pendingInitialSeek = false;
   let requestedPlaying = false;
+  let isLiveStream = false;
+  let isAudioOnly = false;
   let baseRate = 1.0;
   let holdRate = 0;
   let volumeLevel = 1.0;
   let isMuted = false;
+  let audioDelayMs = 0;
   let released = false;
   let lastError = null;
-  let firstFrameAt = 0;
+  let loadStartedAt = 0;
+  let firstFrameMs = 0;
   let syntheticFrames = 0;
-  let danmakuEnabled = true;
-  let subtitlesEnabled = true;
-  let timeline = null;
-  let liveArrivalBaseMs = 0;
-  let captionLayout = null;
+  let externalSeekRevision = 0;
+  let skipSeconds = 10;
+  let sourceTitle = "GiliGili";
+  let sourceArtist = "";
+  let sourceShareUrl = "";
+  let sourceArtworkUrl = "";
+  let sourceSystemMedia = true;
+  let sourcePrevious = false;
+  let sourceNext = false;
+  let sourceDeclaredFps = 0;
+  let videoMimeType = "";
   let rafId = 0;
   let statusTimer = 0;
 
-  const canvas2d = danmakuCanvas.getContext("2d");
+  let activeVodMse = null;
+  let activeFallbackSync = null;
+  let activeLivePlayer = null;
+  let activeSnapshot = null;
+  let engineStats = {
+    decoder: "HTML5 Video",
+    audioDecoder: "Browser Audio",
+    videoCodec: "",
+    audioCodec: "",
+    sampleRate: 0,
+    channels: 0,
+    candidate: 0,
+    retries: 0,
+  };
 
   function activeRate() {
-    return holdRate > 0 ? holdRate : baseRate;
+    return isLiveStream ? 1.0 : holdRate > 0 ? holdRate : baseRate;
+  }
+
+  function clearSnapshot() {
+    if (activeSnapshot) {
+      activeSnapshot.clear();
+      activeSnapshot = null;
+    }
+  }
+
+  function teardownEngines() {
+    if (activeVodMse) {
+      activeVodMse.destroy();
+      activeVodMse = null;
+    }
+    if (activeFallbackSync) {
+      activeFallbackSync.destroy();
+      activeFallbackSync = null;
+    }
+    if (activeLivePlayer) {
+      activeLivePlayer.destroy();
+      activeLivePlayer = null;
+    }
   }
 
   function currentPositionMs() {
+    if (isLiveStream) return 0;
     const sec = Number(video.currentTime);
     if (!Number.isFinite(sec) || sec < 0) return initialPositionMs;
     return Math.round(sec * 1000);
   }
 
   function currentDurationMs() {
+    if (isLiveStream) return 0;
+    if (activeVodMse && activeVodMse.durationSec > 0) {
+      return Math.round(activeVodMse.durationSec * 1000);
+    }
     const dur = Number(video.duration);
     if (Number.isFinite(dur) && dur > 0) {
       return Math.round(dur * 1000);
@@ -334,16 +631,20 @@ function createVideoStage(ctx, resolveUrl) {
     }
   }
 
+  function currentBufferAheadMs() {
+    const endMs = currentBufferedMs();
+    const posMs = isLiveStream ? Math.round((video.currentTime || 0) * 1000) : currentPositionMs();
+    return Math.max(0, endMs - posMs);
+  }
+
   function currentPhase() {
     if (lastError) return "error";
     if (released) return "paused";
-    if (video.ended) return "ended";
+    if (video.ended && !isLiveStream) return "ended";
     if (video.readyState < 2) {
-      return candidates.length > 0 ? "loading" : "paused";
+      return candidates.length > 0 || audioCandidates.length > 0 ? "loading" : "paused";
     }
-    if (!video.paused) {
-      return "ready";
-    }
+    if (!video.paused) return "ready";
     return "paused";
   }
 
@@ -351,9 +652,7 @@ function createVideoStage(ctx, resolveUrl) {
     try {
       if (typeof video.getVideoPlaybackQuality === "function") {
         const q = video.getVideoPlaybackQuality();
-        if (q && q.totalVideoFrames > 0) {
-          return q.totalVideoFrames;
-        }
+        if (q && q.totalVideoFrames > 0) return q.totalVideoFrames;
       }
     } catch {}
     return syntheticFrames;
@@ -363,25 +662,171 @@ function createVideoStage(ctx, resolveUrl) {
     try {
       if (typeof video.getVideoPlaybackQuality === "function") {
         const q = video.getVideoPlaybackQuality();
-        if (q && q.droppedVideoFrames > 0) {
-          return q.droppedVideoFrames;
-        }
+        if (q && q.droppedVideoFrames > 0) return q.droppedVideoFrames;
       }
     } catch {}
     return 0;
   }
 
+  function updateMediaSessionMetadata() {
+    if (!hooks.mediaSessionEnabled || !sourceSystemMedia || typeof navigator === "undefined" || !navigator.mediaSession) {
+      return;
+    }
+    try {
+      if (typeof MediaMetadata === "function") {
+        const artwork = sourceArtworkUrl
+          ? [{ src: sourceArtworkUrl, sizes: "320x320", type: "image/jpeg" }]
+          : [];
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: sourceTitle || "GiliGili",
+          artist: sourceArtist || "",
+          album: "GiliGili",
+          artwork,
+        });
+      }
+    } catch {}
+  }
+
+  function updateMediaSessionPlayback() {
+    if (!hooks.mediaSessionEnabled || !sourceSystemMedia || typeof navigator === "undefined" || !navigator.mediaSession) {
+      return;
+    }
+    try {
+      if (!sessionId || released) {
+        navigator.mediaSession.playbackState = "none";
+        return;
+      }
+      navigator.mediaSession.playbackState =
+        !video.paused && !video.ended ? "playing" : "paused";
+      if (
+        !isLiveStream &&
+        typeof navigator.mediaSession.setPositionState === "function"
+      ) {
+        const durSec = currentDurationMs() / 1000;
+        const posSec = Math.max(0, Math.min(durSec, currentPositionMs() / 1000));
+        const rate = activeRate();
+        if (Number.isFinite(durSec) && durSec > 0 && Number.isFinite(posSec) && rate > 0) {
+          navigator.mediaSession.setPositionState({
+            duration: durSec,
+            playbackRate: rate,
+            position: posSec,
+          });
+        }
+      }
+    } catch {}
+  }
+
+  function seekToMs(targetMs, isExternal = false) {
+    if (isLiveStream || !Number.isFinite(targetMs) || targetMs < 0) return;
+    const durMs = currentDurationMs();
+    const clampedMs = durMs > 0 ? Math.min(durMs, Math.max(0, Math.round(targetMs))) : Math.max(0, Math.round(targetMs));
+    initialPositionMs = clampedMs;
+    if (isExternal) {
+      externalSeekRevision += 1;
+    }
+    if (activeVodMse) {
+      activeVodMse.seek(clampedMs / 1000);
+    } else {
+      try {
+        video.currentTime = clampedMs / 1000;
+      } catch {
+        pendingInitialSeek = true;
+      }
+      activeFallbackSync?.sync(true);
+    }
+    renderOverlaysNow();
+    updateMediaSessionPlayback();
+    emitStatus();
+  }
+
+  function installMediaSessionHandlers() {
+    if (!hooks.mediaSessionEnabled || typeof navigator === "undefined" || !navigator.mediaSession) {
+      return;
+    }
+    const ms = navigator.mediaSession;
+    const bind = (action, handler) => {
+      try {
+        ms.setActionHandler(action, handler);
+      } catch {}
+    };
+    hooks.setMediaSessionOwner(video);
+    bind("play", () => {
+      if (destroyed) return;
+      requestedPlaying = true;
+      playMedia();
+    });
+    bind("pause", () => {
+      if (destroyed) return;
+      requestedPlaying = false;
+      video.pause();
+      activeFallbackSync?.pause();
+      updateMediaSessionPlayback();
+      emitStatus("paused");
+    });
+    bind("seekbackward", (details) => {
+      if (destroyed || isLiveStream) return;
+      const offsetSec = Number(details?.seekOffset) || skipSeconds || 10;
+      seekToMs(Math.max(0, currentPositionMs() - offsetSec * 1000), true);
+    });
+    bind("seekforward", (details) => {
+      if (destroyed || isLiveStream) return;
+      const offsetSec = Number(details?.seekOffset) || skipSeconds || 10;
+      seekToMs(currentPositionMs() + offsetSec * 1000, true);
+    });
+    bind("seekto", (details) => {
+      if (destroyed || isLiveStream || !Number.isFinite(details?.seekTime)) return;
+      seekToMs(details.seekTime * 1000, true);
+    });
+    bind("previoustrack", sourcePrevious
+      ? () => {
+          if (!destroyed && sessionId) {
+            ctx.emit("skip", { id: sessionId, direction: "previous" });
+          }
+        }
+      : null);
+    bind("nexttrack", sourceNext
+      ? () => {
+          if (!destroyed && sessionId) {
+            ctx.emit("skip", { id: sessionId, direction: "next" });
+          }
+        }
+      : null);
+  }
+
+  function clearMediaSessionIfOwned() {
+    if (!hooks.mediaSessionEnabled || typeof navigator === "undefined" || !navigator.mediaSession) {
+      return;
+    }
+    if (!hooks.isMediaSessionOwner(video)) return;
+    hooks.clearMediaSessionOwner(video);
+    try {
+      navigator.mediaSession.playbackState = "none";
+      for (const action of [
+        "play",
+        "pause",
+        "seekbackward",
+        "seekforward",
+        "seekto",
+        "previoustrack",
+        "nexttrack",
+      ]) {
+        try {
+          navigator.mediaSession.setActionHandler(action, null);
+        } catch {}
+      }
+    } catch {}
+  }
+
   function emitStatus(overridePhase) {
     if (destroyed || !sessionId) return;
     const ready = video.readyState >= 2;
-    if (ready && firstFrameAt === 0) {
-      firstFrameAt = Math.max(1, Math.round(performance.now()));
+    if (ready && firstFrameMs === 0) {
+      firstFrameMs = Math.max(1, Math.round(performance.now() - loadStartedAt));
     }
     const phase = overridePhase || currentPhase();
     const isPlaying = phase === "ready" && !video.paused && !video.ended;
-    if (isPlaying) {
-      syntheticFrames += 1;
-    }
+    if (isPlaying) syntheticFrames += 1;
+
     ctx.emit("status", {
       id: sessionId,
       phase,
@@ -391,52 +836,41 @@ function createVideoStage(ctx, resolveUrl) {
       videoFailure: Boolean(lastError),
       errorCategory: lastError ? "io" : "",
       systemLight: null,
-      firstFrame: ready,
+      firstFrame: ready && !isAudioOnly,
       audioReady: ready,
       backgroundAudio: false,
-      firstFrameMs: firstFrameAt,
+      firstFrameMs,
       playing: isPlaying,
       positionMs: currentPositionMs(),
-      externalSeekRevision: 0,
+      externalSeekRevision,
       bufferedMs: currentBufferedMs(),
       durationMs: currentDurationMs(),
       speed: activeRate(),
-      width: video.videoWidth || 960,
-      height: video.videoHeight || 540,
+      width: video.videoWidth || (isAudioOnly ? 0 : 960),
+      height: video.videoHeight || (isAudioOnly ? 0 : 540),
       pixelRatio: 1.0,
-      decoder: "HTMLVideoElement",
+      decoder: sanitizeStatName(engineStats.decoder) || "HTML5 Video",
       renderedFrames: renderedFrameCount(),
       droppedFrames: droppedFrameCount(),
       candidate: candidateIndex,
+      retries: retryCount,
       released,
       error: lastError,
     });
   }
 
-  function syncAudioTrack(forceSeek = false) {
-    if (!audioEl.src) return;
-    audioEl.playbackRate = activeRate();
-    audioEl.muted = isMuted || volumeLevel <= 0;
-    audioEl.volume = Math.min(1, Math.max(0, volumeLevel));
-    if (forceSeek || Math.abs((audioEl.currentTime || 0) - (video.currentTime || 0)) > 0.35) {
-      try {
-        audioEl.currentTime = video.currentTime || 0;
-      } catch {}
-    }
-  }
-
   async function playMedia() {
-    if (destroyed || candidates.length === 0) return;
+    if (destroyed || (candidates.length === 0 && audioCandidates.length === 0)) return;
     lastError = null;
-    video.playbackRate = activeRate();
+    if (!isLiveStream) {
+      video.playbackRate = activeRate();
+    }
     video.volume = Math.min(1, Math.max(0, volumeLevel));
     video.muted = isMuted || volumeLevel <= 0;
     try {
       await video.play();
-      if (audioEl.src) {
-        syncAudioTrack(true);
-        audioEl.play().catch(() => {});
-      }
+      activeFallbackSync?.play();
+      updateMediaSessionPlayback();
       emitStatus();
     } catch (err) {
       if (err && (err.name === "NotAllowedError" || err.name === "AbortError")) {
@@ -444,6 +878,8 @@ function createVideoStage(ctx, resolveUrl) {
           video.muted = true;
           try {
             await video.play();
+            activeFallbackSync?.play();
+            updateMediaSessionPlayback();
             emitStatus();
             return;
           } catch {}
@@ -451,225 +887,194 @@ function createVideoStage(ctx, resolveUrl) {
         emitStatus();
         return;
       }
-      handleMediaFailure(String(err?.message ?? err));
+      handleVodFallbackFailure(String(err?.message ?? err));
     }
   }
 
-  function handleMediaFailure(reason) {
-    if (destroyed) return;
+  function handleVodFallbackFailure(reason) {
+    if (destroyed || activeLivePlayer || activeVodMse) return;
     if (candidateIndex + 1 < candidates.length) {
       candidateIndex += 1;
-      loadCandidate(candidateIndex);
+      retryCount += 1;
+      loadDirectFallback(candidateIndex);
       return;
     }
+    clearSnapshot();
     lastError = reason || "媒体流加载失败";
     emitStatus("error");
   }
 
-  function loadCandidate(index) {
-    const rawUrl = candidates[index];
-    if (!rawUrl) {
+  function loadDirectFallback(index) {
+    const resolvedVideo = candidates.map(resolveUrl).filter(Boolean);
+    const resolvedAudio = audioCandidates.map(resolveUrl).filter(Boolean);
+    const targetUrl =
+      isAudioOnly && resolvedAudio.length > 0
+        ? resolvedAudio[index] || resolvedAudio[0]
+        : resolvedVideo[index] || resolvedAudio[0];
+
+    if (!targetUrl) {
+      clearSnapshot();
       lastError = "未提供可播放的视频地址";
       emitStatus("error");
       return;
     }
+
     lastError = null;
     released = false;
-    firstFrameAt = 0;
-    const resolved = resolveUrl(rawUrl);
-    video.src = resolved;
+    firstFrameMs = 0;
+    loadStartedAt = performance.now();
+    engineStats = {
+      decoder: resolvedAudio.length > 0 && !isAudioOnly ? "HTML5 Dual-Element" : "HTML5 Video",
+      audioDecoder: resolvedAudio.length > 0 ? "HTML5 Audio" : "Browser Audio",
+      videoCodec: "",
+      audioCodec: "",
+      sampleRate: 0,
+      channels: 0,
+      candidate: index,
+      retries: retryCount,
+    };
+
+    video.src = targetUrl;
     video.playbackRate = activeRate();
     video.volume = Math.min(1, Math.max(0, volumeLevel));
     video.muted = isMuted || volumeLevel <= 0;
     video.load();
 
-    const rawAudio = audioCandidates[0];
-    if (rawAudio) {
-      audioEl.src = resolveUrl(rawAudio);
-      audioEl.load();
-    } else if (audioEl.src) {
-      audioEl.pause();
-      audioEl.removeAttribute("src");
+    if (activeFallbackSync) {
+      activeFallbackSync.destroy();
+      activeFallbackSync = null;
     }
+    if (!isAudioOnly && resolvedAudio.length > 0) {
+      activeFallbackSync = createFallbackAudioSync({
+        video,
+        audioEl,
+        audioCandidates: resolvedAudio,
+        getBaseRate: activeRate,
+        getVolume: () => volumeLevel,
+        isMuted: () => isMuted,
+        audioDelayMs,
+      });
+    }
+
     emitStatus("loading");
   }
 
-  function renderSubtitles(posMs) {
-    if (!subtitlesEnabled || !timeline || !Array.isArray(timeline.subtitles) || timeline.subtitles.length === 0) {
-      subtitleWrap.style.display = "none";
-      return;
-    }
-    const active = [];
-    for (let i = 0; i < timeline.subtitles.length; i += 1) {
-      const cue = timeline.subtitles[i];
-      if (posMs >= cue.startMs && posMs < cue.endMs && cue.text) {
-        active.push(cue.text);
+  async function startVodSession(token) {
+    const resolvedVideo = candidates.map(resolveUrl).filter(Boolean);
+    const resolvedAudio = audioCandidates.map(resolveUrl).filter(Boolean);
+    const wantMse =
+      isMseSupported() &&
+      (resolvedAudio.length > 0 ||
+        resolvedVideo.some((u) => /\.m4s(\?|$)/i.test(u)) ||
+        (isAudioOnly && resolvedAudio.length > 0));
+
+    loadStartedAt = performance.now();
+    firstFrameMs = 0;
+    lastError = null;
+    released = false;
+    emitStatus("loading");
+
+    if (wantMse) {
+      const mseResult = await createVodMsePlayer({
+        video,
+        videoCandidates: isAudioOnly ? [] : resolvedVideo,
+        audioCandidates: resolvedAudio,
+        initialPositionSec: initialPositionMs / 1000,
+        audioDelayMs,
+        onStats(stats) {
+          if (destroyed || token !== loadToken) return;
+          engineStats = { ...engineStats, ...stats };
+          candidateIndex = stats.candidate ?? candidateIndex;
+          retryCount = stats.retries ?? retryCount;
+        },
+        onCandidateChange(nextIdx, retries) {
+          if (destroyed || token !== loadToken) return;
+          candidateIndex = nextIdx;
+          retryCount = retries;
+        },
+        onError(msg) {
+          if (destroyed || token !== loadToken) return;
+          clearSnapshot();
+          lastError = msg || "MSE 媒体流读取失败";
+          emitStatus("error");
+        },
+      });
+
+      if (destroyed || token !== loadToken) {
+        if (mseResult?.ok) mseResult.destroy();
+        return;
+      }
+
+      if (mseResult && mseResult.ok) {
+        activeVodMse = mseResult;
+        engineStats = { ...engineStats, ...mseResult.getStats() };
+        pendingInitialSeek = false;
+        video.playbackRate = activeRate();
+        video.volume = Math.min(1, Math.max(0, volumeLevel));
+        video.muted = isMuted || volumeLevel <= 0;
+        if (requestedPlaying) {
+          playMedia();
+        } else {
+          emitStatus();
+        }
+        return;
       }
     }
-    if (active.length === 0) {
-      subtitleWrap.style.display = "none";
-      return;
-    }
-    const scale = Number(timeline.captionScale) || 1.0;
-    subtitleBox.style.fontSize = `${Math.round(15 * scale)}px`;
-    if (captionLayout && typeof captionLayout.bottom === "number") {
-      subtitleWrap.style.bottom = `${Math.max(12, Math.round(captionLayout.bottom + 14))}px`;
-    } else {
-      subtitleWrap.style.bottom = "10%";
-    }
-    subtitleBox.textContent = active.join("\n");
-    subtitleWrap.style.display = "flex";
+
+    if (destroyed || token !== loadToken) return;
+    loadDirectFallback(0);
   }
 
-  function renderDanmaku(posMs) {
-    if (!canvas2d) return;
-    const rect = root.getBoundingClientRect();
-    const cssW = Math.max(1, Math.round(rect.width || root.clientWidth || 640));
-    const cssH = Math.max(1, Math.round(rect.height || root.clientHeight || 360));
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const targetW = Math.round(cssW * dpr);
-    const targetH = Math.round(cssH * dpr);
-    if (danmakuCanvas.width !== targetW || danmakuCanvas.height !== targetH) {
-      danmakuCanvas.width = targetW;
-      danmakuCanvas.height = targetH;
-    }
-    canvas2d.setTransform(dpr, 0, 0, dpr, 0, 0);
-    canvas2d.clearRect(0, 0, cssW, cssH);
+  function startLiveSession(token) {
+    const resolvedVideo = candidates.map(resolveUrl).filter(Boolean);
+    loadStartedAt = performance.now();
+    firstFrameMs = 0;
+    lastError = null;
+    released = false;
+    video.volume = Math.min(1, Math.max(0, volumeLevel));
+    video.muted = isMuted || volumeLevel <= 0;
+    emitStatus("loading");
 
-    if (!danmakuEnabled || !timeline || !Array.isArray(timeline.danmaku) || timeline.danmaku.length === 0) {
-      return;
-    }
-
-    const style = timeline.style || {};
-    const fontScale = Number(style.scale) || 1.0;
-    const basePx = Math.max(13, Math.min(26, Math.round((cssH < 260 ? 15 : 18) * fontScale)));
-    const weight = Number(style.weight) || 600;
-    const lineRatio = Number(style.lineHeight) || 1.35;
-    const lineStep = Math.max(18, Math.round(basePx * lineRatio));
-    const areaFrac = Math.min(1.0, Math.max(0.2, Number(style.area) || 0.75));
-    const maxTracks = Math.max(2, Math.floor((cssH * areaFrac - 12) / lineStep));
-    const scrollDuration = Math.max(3500, Number(style.scrollMs) || 7500);
-    const fixedDuration = Math.max(2000, Number(style.fixedMs) || 4000);
-    const alpha = Math.min(1, Math.max(0.15, Number(style.opacity) || 0.9));
-
-    canvas2d.save();
-    canvas2d.globalAlpha = alpha;
-    canvas2d.textBaseline = "top";
-    canvas2d.lineJoin = "round";
-    canvas2d.miterLimit = 2;
-    canvas2d.font = `${weight} ${basePx}px "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif`;
-
-    const isLiveTimeline = Boolean(timeline.live);
-    const nowClock = isLiveTimeline ? performance.now() - liveArrivalBaseMs : posMs;
-    const items = timeline.danmaku;
-
-    for (let i = 0; i < items.length; i += 1) {
-      const item = items[i];
-      const text = String(item.text || "").trim();
-      if (!text) continue;
-      const startMs = isLiveTimeline ? (i * 650) : Number(item.timeMs || 0);
-      const mode = String(item.mode || "scroll");
-      const fillHex =
-        typeof item.color === "number" && Number.isFinite(item.color)
-          ? `#${(item.color & 0xffffff).toString(16).padStart(6, "0")}`
-          : typeof item.color === "string" && item.color.trim()
-            ? item.color.trim()
-            : "#ffffff";
-
-      if (mode === "advanced" && item.advanced) {
-        const adv = item.advanced;
-        const dur = Math.max(500, Number(adv.durationMs) || 4500);
-        const elapsed = nowClock - startMs;
-        if (elapsed < 0 || elapsed > dur) continue;
-        const delay = Math.max(0, Number(adv.delayMs ?? adv.motionDelayMs) || 0);
-        const moveDur = Math.max(1, Number(adv.travelMs ?? adv.motionMs) || (dur - delay));
-        const t = elapsed <= delay ? 0 : Math.min(1, (elapsed - delay) / moveDur);
-        const traj = adv.trajectory || adv;
-        let px = cssW * 0.5;
-        let py = cssH * 0.5;
-        if (Array.isArray(traj.points) && traj.points.length > 0) {
-          const idx = Math.min(traj.points.length - 1, Math.floor(t * (traj.points.length - 1)));
-          const pt = traj.points[idx];
-          px = pt.xRel ? Number(pt.x || 0) * cssW : Number(pt.x || 0);
-          py = pt.yRel ? Number(pt.y || 0) * cssH : Number(pt.y || 0);
-        } else {
-          const fx = Number(traj.fromX ?? 0.5);
-          const fy = Number(traj.fromY ?? 0.5);
-          const tx = Number(traj.toX ?? fx);
-          const ty = Number(traj.toY ?? fy);
-          const sx = traj.fromXRel !== false && fx <= 1.5 ? fx * cssW : fx;
-          const sy = traj.fromYRel !== false && fy <= 1.5 ? fy * cssH : fy;
-          const ex = traj.toXRel !== false && tx <= 1.5 ? tx * cssW : tx;
-          const ey = traj.toYRel !== false && ty <= 1.5 ? ty * cssH : ty;
-          px = sx + (ex - sx) * t;
-          py = sy + (ey - sy) * t;
+    activeLivePlayer = createLivePlayer({
+      video,
+      candidates: resolvedVideo,
+      videoMimeType,
+      audioOnly: isAudioOnly,
+      onStats(stats) {
+        if (destroyed || token !== loadToken) return;
+        engineStats = { ...engineStats, ...stats };
+        candidateIndex = stats.candidate ?? candidateIndex;
+        retryCount = stats.retries ?? retryCount;
+      },
+      onCandidateChange(nextIdx, retries) {
+        if (destroyed || token !== loadToken) return;
+        candidateIndex = nextIdx;
+        retryCount = retries;
+      },
+      onReadyToPlay() {
+        if (destroyed || token !== loadToken) return;
+        if (requestedPlaying && video.paused) {
+          playMedia();
         }
-        const opStart = adv.alphaStart ?? adv.startOpacity ?? 1;
-        const opEnd = adv.alphaEnd ?? adv.endOpacity ?? 1;
-        canvas2d.save();
-        canvas2d.globalAlpha = alpha * Math.max(0, Math.min(1, opStart + (opEnd - opStart) * t));
-        canvas2d.translate(px, py);
-        if (adv.rotateZ) {
-          canvas2d.rotate((Number(adv.rotateZ) * Math.PI) / 180);
-        }
-        canvas2d.lineWidth = 3;
-        canvas2d.strokeStyle = "rgba(0, 0, 0, 0.85)";
-        canvas2d.strokeText(text, 0, 0);
-        canvas2d.fillStyle = fillHex;
-        canvas2d.fillText(text, 0, 0);
-        canvas2d.restore();
-        continue;
-      }
-
-      const dur = mode === "top" || mode === "bottom" ? fixedDuration : scrollDuration;
-      const elapsed = nowClock - startMs;
-      if (elapsed < 0 || elapsed > dur) continue;
-
-      const textWidth = canvas2d.measureText(text).width;
-      const track = hashTrack(i, text, startMs, maxTracks);
-      let drawX = 0;
-      let drawY = 8 + track * lineStep;
-
-      if (mode === "top") {
-        drawX = (cssW - textWidth) * 0.5;
-      } else if (mode === "bottom") {
-        drawX = (cssW - textWidth) * 0.5;
-        drawY = Math.max(8, cssH - 16 - (track + 1) * lineStep);
-      } else if (mode === "reverse") {
-        const progress = elapsed / dur;
-        drawX = -textWidth + (cssW + textWidth) * progress;
-      } else {
-        const progress = elapsed / dur;
-        drawX = cssW - (cssW + textWidth) * progress;
-      }
-
-      canvas2d.lineWidth = Math.max(2.4, Number(style.outline) ? Number(style.outline) * 1.4 : 3.0);
-      canvas2d.strokeStyle = "rgba(0, 0, 0, 0.85)";
-      canvas2d.strokeText(text, drawX, drawY);
-      canvas2d.fillStyle = fillHex;
-      canvas2d.fillText(text, drawX, drawY);
-
-      if (item.own) {
-        canvas2d.strokeStyle = "#fb7299";
-        canvas2d.lineWidth = 1.5;
-        canvas2d.strokeRect(drawX - 4, drawY - 2, textWidth + 8, basePx + 5);
-      }
-    }
-
-    canvas2d.restore();
+      },
+      onError(msg) {
+        if (destroyed || token !== loadToken) return;
+        clearSnapshot();
+        lastError = msg || "直播流播放失败";
+        emitStatus("error");
+      },
+    });
   }
 
   function renderOverlaysNow() {
     if (destroyed) return;
-    const posMs = currentPositionMs();
-    renderDanmaku(posMs);
-    renderSubtitles(posMs);
+    overlayLayer.render(currentPositionMs());
   }
 
   function tickOverlay() {
     if (destroyed) return;
     renderOverlaysNow();
-    if (!video.paused && !video.ended) {
+    if ((!video.paused && !video.ended) || overlayLayer.hasActiveLiveItems()) {
       rafId = requestAnimationFrame(tickOverlay);
     } else {
       rafId = 0;
@@ -678,23 +1083,36 @@ function createVideoStage(ctx, resolveUrl) {
 
   function ensureOverlayLoop() {
     renderOverlaysNow();
-    if (!rafId && !video.paused && !video.ended) {
+    if (!rafId && ((!video.paused && !video.ended) || overlayLayer.hasActiveLiveItems())) {
       rafId = requestAnimationFrame(tickOverlay);
     }
   }
 
+  const onEnterPip = () => {
+    hooks.onPipChange(true);
+  };
+
+  const onLeavePip = () => {
+    hooks.onPipChange(false);
+  };
+
+  video.addEventListener("enterpictureinpicture", onEnterPip);
+  video.addEventListener("leavepictureinpicture", onLeavePip);
+
   video.addEventListener("loadedmetadata", () => {
-    if (pendingInitialSeek && initialPositionMs > 0) {
+    if (pendingInitialSeek && initialPositionMs > 0 && !isLiveStream) {
       pendingInitialSeek = false;
       try {
         video.currentTime = initialPositionMs / 1000;
       } catch {}
     }
+    updateMediaSessionPlayback();
     emitStatus();
     renderOverlaysNow();
   });
 
   video.addEventListener("loadeddata", () => {
+    clearSnapshot();
     emitStatus();
     renderOverlaysNow();
     if (requestedPlaying && video.paused) {
@@ -711,17 +1129,21 @@ function createVideoStage(ctx, resolveUrl) {
 
   video.addEventListener("play", () => {
     ensureOverlayLoop();
+    updateMediaSessionPlayback();
     emitStatus();
   });
 
   video.addEventListener("playing", () => {
-    syncAudioTrack(false);
+    clearSnapshot();
+    activeFallbackSync?.sync(false);
     ensureOverlayLoop();
+    updateMediaSessionPlayback();
     emitStatus("ready");
   });
 
   video.addEventListener("pause", () => {
-    if (audioEl.src) audioEl.pause();
+    activeFallbackSync?.pause();
+    updateMediaSessionPlayback();
     renderOverlaysNow();
     emitStatus();
   });
@@ -731,33 +1153,41 @@ function createVideoStage(ctx, resolveUrl) {
   });
 
   video.addEventListener("seeked", () => {
-    syncAudioTrack(true);
+    activeFallbackSync?.sync(true);
+    updateMediaSessionPlayback();
     renderOverlaysNow();
     emitStatus();
   });
 
   video.addEventListener("ratechange", () => {
-    syncAudioTrack(false);
+    activeFallbackSync?.sync(false);
+    updateMediaSessionPlayback();
     emitStatus();
   });
 
   video.addEventListener("ended", () => {
-    if (audioEl.src) audioEl.pause();
+    activeFallbackSync?.pause();
+    updateMediaSessionPlayback();
     renderOverlaysNow();
-    emitStatus("ended");
+    if (!isLiveStream) {
+      emitStatus("ended");
+    }
   });
 
   video.addEventListener("error", () => {
+    if (activeLivePlayer || activeVodMse) return;
     const code = video.error ? video.error.code : 0;
-    handleMediaFailure(`视频解码或网络读取错误 (code ${code})`);
+    handleVodFallbackFailure(`视频解码或网络读取错误 (code ${code})`);
   });
 
   statusTimer = window.setInterval(() => {
     if (!destroyed && sessionId && !video.paused && !video.ended) {
-      syncAudioTrack(false);
+      updateMediaSessionPlayback();
       emitStatus();
     }
   }, 250);
+
+  hooks.setActiveVideo(video);
 
   return {
     element: root,
@@ -766,32 +1196,110 @@ function createVideoStage(ctx, resolveUrl) {
       switch (name) {
         case "source": {
           if (!value || typeof value !== "object") {
+            loadToken += 1;
             requestedPlaying = false;
             released = true;
+            clearSnapshot();
+            teardownEngines();
             video.pause();
-            if (audioEl.src) audioEl.pause();
             emitStatus("paused");
             sessionId = 0;
             candidates = [];
             audioCandidates = [];
+            isLiveStream = false;
+            isAudioOnly = false;
             video.removeAttribute("src");
             video.load();
-            renderOverlaysNow();
+            overlayLayer.reset();
+            clearMediaSessionIfOwned();
             return;
           }
+
           const nextId = Number(value.id || 0);
+          const nextVideo = Array.isArray(value.video) ? value.video.filter(Boolean) : [];
+          const nextAudio = Array.isArray(value.audio) ? value.audio.filter(Boolean) : [];
+          const nextLive = Boolean(value.live);
+          const nextAudioOnly = Boolean(value.audioOnly);
+
+          if (
+            nextId === sessionId &&
+            nextId > 0 &&
+            nextLive === isLiveStream &&
+            nextAudioOnly === isAudioOnly &&
+            sameStringList(nextVideo, candidates) &&
+            sameStringList(nextAudio, audioCandidates)
+          ) {
+            sourceTitle = String(value.title || sourceTitle || "GiliGili");
+            sourceArtist = String(value.artist || sourceArtist || "");
+            sourceShareUrl = String(value.shareUrl || sourceShareUrl || "");
+            sourceSystemMedia = value.systemMedia !== false;
+            skipSeconds = Number(value.skipSeconds) || skipSeconds || 10;
+            sourcePrevious = Boolean(value.previous);
+            sourceNext = Boolean(value.next);
+            updateMediaSessionMetadata();
+            installMediaSessionHandlers();
+            return;
+          }
+
+          const prevPosMs = currentPositionMs();
+          const nextPosMs = Number(value.positionMs || 0);
+          const isQualitySwitch =
+            !nextLive &&
+            !isLiveStream &&
+            !nextAudioOnly &&
+            sessionId > 0 &&
+            video.readyState >= 2 &&
+            video.videoWidth > 0 &&
+            ((value.shareUrl && value.shareUrl === sourceShareUrl) ||
+              (value.title &&
+                value.title === sourceTitle &&
+                Math.abs(nextPosMs - prevPosMs) < 15000));
+
+          clearSnapshot();
+          if (isQualitySwitch) {
+            activeSnapshot = captureVideoSnapshot(video, root);
+          }
+
+          loadToken += 1;
+          const token = loadToken;
+          teardownEngines();
+
           sessionId = nextId;
-          candidates = Array.isArray(value.video) ? value.video.filter(Boolean) : [];
-          audioCandidates = Array.isArray(value.audio) ? value.audio.filter(Boolean) : [];
+          candidates = nextVideo;
+          audioCandidates = nextAudio;
           candidateIndex = 0;
+          retryCount = 0;
           expectedMs = Number(value.expectedMs || 0);
-          initialPositionMs = Number(value.positionMs || 0);
-          pendingInitialSeek = initialPositionMs > 0;
+          initialPositionMs = nextPosMs;
+          pendingInitialSeek = !nextLive && initialPositionMs > 0;
           requestedPlaying = value.playing !== false;
+          isLiveStream = nextLive;
+          isAudioOnly = nextAudioOnly;
+          videoMimeType = String(value.videoMimeType || "");
           baseRate = clampRate(value.speed ?? 1.0);
           holdRate = 0;
           isMuted = Boolean(value.muted);
-          loadCandidate(0);
+          sourceTitle = String(value.title || "GiliGili");
+          sourceArtist = String(value.artist || "");
+          sourceShareUrl = String(value.shareUrl || "");
+          if (!isQualitySwitch) {
+            sourceArtworkUrl = "";
+          }
+          sourceSystemMedia = value.systemMedia !== false;
+          skipSeconds = Number(value.skipSeconds) || 10;
+          sourcePrevious = Boolean(value.previous);
+          sourceNext = Boolean(value.next);
+          sourceDeclaredFps = Number(value.sourceFps || 0) || 0;
+
+          hooks.setActiveVideo(video);
+          updateMediaSessionMetadata();
+          installMediaSessionHandlers();
+
+          if (isLiveStream) {
+            startLiveSession(token);
+          } else {
+            startVodSession(token);
+          }
           break;
         }
         case "volume": {
@@ -800,14 +1308,21 @@ function createVideoStage(ctx, resolveUrl) {
             volumeLevel = Math.min(1, Math.max(0, v));
             video.volume = volumeLevel;
             video.muted = isMuted || volumeLevel <= 0;
-            syncAudioTrack(false);
+            activeFallbackSync?.sync(false);
+          }
+          break;
+        }
+        case "audioDelayMs": {
+          const ms = Number(value);
+          if (Number.isFinite(ms)) {
+            audioDelayMs = Math.max(-5000, Math.min(5000, Math.round(ms)));
+            activeVodMse?.setAudioDelayMs(audioDelayMs);
+            activeFallbackSync?.setAudioDelayMs(audioDelayMs);
           }
           break;
         }
         case "pictureFit": {
-          const fit = String(value || "contain");
-          video.style.objectFit =
-            fit === "cover" ? "cover" : fit === "fill" || fit === "stretch" ? "fill" : "contain";
+          video.style.objectFit = resolvePictureFit(value);
           break;
         }
         case "pictureTransform": {
@@ -822,45 +1337,30 @@ function createVideoStage(ctx, resolveUrl) {
           break;
         }
         case "overlay": {
-          if (typeof value === "string" && value.trim()) {
-            try {
-              timeline = JSON.parse(value);
-              if (timeline && timeline.live) {
-                liveArrivalBaseMs = performance.now();
-              }
-            } catch {
-              timeline = null;
-            }
-          } else if (value && typeof value === "object") {
-            timeline = value;
-            if (timeline.live) {
-              liveArrivalBaseMs = performance.now();
-            }
-          } else {
-            timeline = null;
-          }
+          overlayLayer.setTimeline(value);
           ensureOverlayLoop();
           break;
         }
         case "danmaku": {
-          danmakuEnabled = Boolean(value);
+          overlayLayer.setDanmakuEnabled(Boolean(value));
           renderOverlaysNow();
           break;
         }
         case "subtitles": {
-          subtitlesEnabled = Boolean(value);
+          overlayLayer.setSubtitlesEnabled(Boolean(value));
           renderOverlaysNow();
           break;
         }
         case "captionLayout": {
-          captionLayout = value && typeof value === "object" ? value : null;
+          overlayLayer.setCaptionLayout(value);
           renderOverlaysNow();
           break;
         }
         case "windowBrightness": {
           const b = Number(value || 0);
           if (Number.isFinite(b) && b > 0) {
-            const factor = Math.min(1.35, Math.max(0.55, 0.65 + (b / 255) * 0.6));
+            const norm = b > 100 ? b / 255 : b / 100;
+            const factor = Math.min(1.35, Math.max(0.55, 0.65 + norm * 0.6));
             video.style.filter = `brightness(${factor.toFixed(3)})`;
           } else {
             video.style.filter = "none";
@@ -873,6 +1373,16 @@ function createVideoStage(ctx, resolveUrl) {
     },
     command(name, args) {
       if (destroyed) return;
+      if (
+        isLiveStream &&
+        (name === "seek" ||
+          name === "forward" ||
+          name === "rewind" ||
+          name === "rate" ||
+          name === "hold")
+      ) {
+        return;
+      }
       switch (name) {
         case "play":
           requestedPlaying = true;
@@ -881,7 +1391,8 @@ function createVideoStage(ctx, resolveUrl) {
         case "pause":
           requestedPlaying = false;
           video.pause();
-          if (audioEl.src) audioEl.pause();
+          activeFallbackSync?.pause();
+          updateMediaSessionPlayback();
           emitStatus("paused");
           break;
         case "toggle":
@@ -891,15 +1402,18 @@ function createVideoStage(ctx, resolveUrl) {
           } else {
             requestedPlaying = false;
             video.pause();
-            if (audioEl.src) audioEl.pause();
+            activeFallbackSync?.pause();
+            updateMediaSessionPlayback();
             emitStatus("paused");
           }
           break;
         case "stop":
           requestedPlaying = false;
           released = true;
+          clearSnapshot();
+          teardownEngines();
           video.pause();
-          if (audioEl.src) audioEl.pause();
+          updateMediaSessionPlayback();
           emitStatus("paused");
           break;
         case "seek": {
@@ -907,22 +1421,21 @@ function createVideoStage(ctx, resolveUrl) {
             args && typeof args === "object" ? (args.positionMs ?? args.ms ?? 0) : args,
           );
           if (Number.isFinite(targetMs) && targetMs >= 0) {
-            initialPositionMs = targetMs;
-            try {
-              video.currentTime = targetMs / 1000;
-            } catch {
-              pendingInitialSeek = true;
-            }
-            syncAudioTrack(true);
-            renderOverlaysNow();
-            emitStatus();
+            seekToMs(targetMs, false);
           }
+          break;
+        }
+        case "forward":
+        case "rewind": {
+          const delta = (skipSeconds || 10) * 1000 * (name === "forward" ? 1 : -1);
+          seekToMs(Math.max(0, currentPositionMs() + delta), false);
           break;
         }
         case "rate": {
           baseRate = clampRate(args && typeof args === "object" ? args.speed : args);
           video.playbackRate = activeRate();
-          syncAudioTrack(false);
+          activeFallbackSync?.sync(false);
+          updateMediaSessionPlayback();
           emitStatus();
           break;
         }
@@ -930,27 +1443,79 @@ function createVideoStage(ctx, resolveUrl) {
           const nextHold = Number(args && typeof args === "object" ? args.speed : args);
           holdRate = Number.isFinite(nextHold) && nextHold > 0 ? clampRate(nextHold) : 0;
           video.playbackRate = activeRate();
-          syncAudioTrack(false);
+          activeFallbackSync?.sync(false);
+          updateMediaSessionPlayback();
           emitStatus();
+          break;
+        }
+        case "volume": {
+          const v = Number(args);
+          if (Number.isFinite(v)) {
+            volumeLevel = Math.min(1, Math.max(0, v));
+            video.volume = volumeLevel;
+            video.muted = isMuted || volumeLevel <= 0;
+            activeFallbackSync?.sync(false);
+          }
+          break;
+        }
+        case "audioDelayMs": {
+          const ms = Number(args);
+          if (Number.isFinite(ms)) {
+            audioDelayMs = Math.max(-5000, Math.min(5000, Math.round(ms)));
+            activeVodMse?.setAudioDelayMs(audioDelayMs);
+            activeFallbackSync?.setAudioDelayMs(audioDelayMs);
+          }
           break;
         }
         case "mute": {
           isMuted = Boolean(args && typeof args === "object" ? args.muted : args);
           video.muted = isMuted || volumeLevel <= 0;
-          syncAudioTrack(false);
+          activeFallbackSync?.sync(false);
           emitStatus();
           break;
         }
+        case "previous":
+        case "next": {
+          if (sessionId) {
+            ctx.emit("skip", { id: sessionId, direction: name });
+          }
+          break;
+        }
+        case "mediaArtwork": {
+          if (
+            args &&
+            typeof args === "object" &&
+            Number(args.id) === sessionId &&
+            typeof args.jpeg === "string" &&
+            args.jpeg.trim()
+          ) {
+            sourceArtworkUrl = `data:image/jpeg;base64,${args.jpeg.trim()}`;
+            updateMediaSessionMetadata();
+          }
+          break;
+        }
         case "statistics": {
+          const liveStats = activeLivePlayer?.getStats() || activeVodMse?.getStats() || engineStats;
           ctx.emit("statistics", {
             id: sessionId,
-            entries: [
-              ["播放器内核", "HTML5 Video + Canvas Danmaku"],
-              ["视频分辨率", `${video.videoWidth || 960} × ${video.videoHeight || 540}`],
-              ["播放速率", `${activeRate().toFixed(2)}x`],
-              ["已渲染帧", String(renderedFrameCount())],
-              ["缓冲位置", `${(currentBufferedMs() / 1000).toFixed(1)} s`],
-            ],
+            request: Number(args) || 0,
+            width: video.videoWidth || 0,
+            height: video.videoHeight || 0,
+            decoder: sanitizeStatName(liveStats.decoder) || "HTML5 Video",
+            audioDecoder: sanitizeStatName(liveStats.audioDecoder) || "Browser Audio",
+            videoCodec: sanitizeStatName(liveStats.videoCodec),
+            audioCodec: sanitizeStatName(liveStats.audioCodec),
+            sourceFps: sourceDeclaredFps > 0 ? sourceDeclaredFps : undefined,
+            sampleRate: liveStats.sampleRate || undefined,
+            channels: liveStats.channels || undefined,
+            firstFrameMs: firstFrameMs > 0 ? firstFrameMs : undefined,
+            renderedFrames: renderedFrameCount(),
+            droppedFrames: droppedFrameCount(),
+            bufferMs: currentBufferAheadMs(),
+            candidate: liveStats.candidate ?? candidateIndex,
+            retries: liveStats.retries ?? retryCount,
+            decoderKind: "hardware",
+            videoOutput: "surface",
           });
           break;
         }
@@ -960,6 +1525,13 @@ function createVideoStage(ctx, resolveUrl) {
     },
     destroy() {
       destroyed = true;
+      loadToken += 1;
+      clearSnapshot();
+      teardownEngines();
+      clearMediaSessionIfOwned();
+      hooks.clearActiveVideo(video);
+      video.removeEventListener("enterpictureinpicture", onEnterPip);
+      video.removeEventListener("leavepictureinpicture", onLeavePip);
       if (rafId) {
         cancelAnimationFrame(rafId);
         rafId = 0;
@@ -968,6 +1540,7 @@ function createVideoStage(ctx, resolveUrl) {
         clearInterval(statusTimer);
         statusTimer = 0;
       }
+      overlayLayer.destroy();
       try {
         video.pause();
         video.removeAttribute("src");
@@ -986,6 +1559,7 @@ export async function mountNshApp(container, options = {}) {
     throw new Error("mountNshApp 需要有效的 DOM 容器元素");
   }
 
+  const assetBaseUrl = options.baseURL || new URL("./", import.meta.url).href;
   const nshJsUrl = options.nshJsUrl || new URL("./nsh.js", import.meta.url).href;
   const wasmUrl = options.wasmUrl || new URL("./giligili-nsh.wasm", import.meta.url).href;
   const glueUrl = options.glueUrl || new URL("./nsh-bindgen.js", import.meta.url).href;
@@ -995,22 +1569,107 @@ export async function mountNshApp(container, options = {}) {
 
   const { createPlayer } = await import(nshJsUrl);
 
-  let currentOptions = { ...options };
+  const embedded = options.embedded ?? (typeof window !== "undefined" && window.top !== window);
+  let currentOptions = { ...options, embedded };
   let envPayload = buildEnvironmentPayload(currentOptions);
-  const secureMap = new Map();
+  let activeVideoEl = null;
+  let mediaSessionOwner = null;
 
   const resolveMediaUrl = (rawUrl) => {
     const str = String(rawUrl || "").trim();
     if (!str) return "";
     if (/^[a-z][a-z\d+.-]*:/i.test(str)) return str;
-    return new URL(str, document.baseURI).href;
+    return new URL(str, assetBaseUrl).href;
+  };
+
+  const applyRouteUpdate = (args) => {
+    if (embedded || typeof window === "undefined") return false;
+    const rawPath = typeof args === "string" ? args : args?.path;
+    const title = typeof args === "object" && args ? args.title : undefined;
+    const replace = Boolean(typeof args === "object" && args && args.replace);
+
+    if (typeof title === "string" && title.trim()) {
+      document.title = title.trim();
+    }
+
+    if (typeof rawPath !== "string" || !rawPath.trim()) return true;
+    const normalizedPath = rawPath.startsWith("/") ? rawPath : `/${rawPath}`;
+    const currentPath = `${window.location.pathname}${window.location.search}`;
+    if (normalizedPath === currentPath) return true;
+
+    const nextState = {
+      ...(window.history.state && typeof window.history.state === "object"
+        ? window.history.state
+        : {}),
+      giligiliRoute: normalizedPath,
+    };
+    try {
+      if (replace) {
+        window.history.replaceState(nextState, "", normalizedPath);
+      } else {
+        window.history.pushState(nextState, "", normalizedPath);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const handleSetWebDeviceMode = async (args) => {
+    const raw =
+      typeof args === "string"
+        ? args
+        : args?.mode ?? args?.deviceKind ?? args?.device ?? "auto";
+    const nextKind = normalizeDeviceKind(raw);
+    const prevKind = normalizeDeviceKind(currentOptions.deviceKind);
+    try {
+      localStorage.setItem(DEVICE_MODE_STORAGE_KEY, nextKind);
+    } catch {}
+
+    const crossingTv = (prevKind === "tv") !== (nextKind === "tv");
+    if (crossingTv && !embedded && typeof window !== "undefined") {
+      try {
+        const nextUrl = new URL(window.location.href);
+        nextUrl.searchParams.delete("tv");
+        nextUrl.searchParams.delete("device");
+        nextUrl.searchParams.delete("deviceKind");
+        window.location.assign(nextUrl.href);
+      } catch {
+        window.location.reload();
+      }
+      return nextKind;
+    }
+
+    await setDeviceKind(nextKind);
+    return nextKind;
+  };
+
+  const handlePipRequest = async (args) => {
+    const want = Boolean(
+      typeof args === "boolean" ? args : args?.pip ?? !document.pictureInPictureElement,
+    );
+    try {
+      if (want) {
+        if (!document.pictureInPictureEnabled || !activeVideoEl) return false;
+        if (document.pictureInPictureElement === activeVideoEl) return true;
+        await activeVideoEl.requestPictureInPicture();
+        return document.pictureInPictureElement === activeVideoEl;
+      }
+      if (document.pictureInPictureElement) {
+        await document.exitPictureInPicture();
+      }
+      return !document.pictureInPictureElement;
+    } catch {
+      return false;
+    }
   };
 
   const player = await createPlayer(container, {
     wasm: wasmUrl,
     glue: glueUrl,
-    embedded: options.embedded ?? true,
-    history: options.history ?? false,
+    baseURL: assetBaseUrl,
+    embedded,
+    history: envPayload.url_routing ? false : (options.history ?? false),
     dark: options.theme ? options.theme !== "light" : true,
     host: {
       async call(name, args) {
@@ -1023,6 +1682,12 @@ export async function mountNshApp(container, options = {}) {
             return "";
           case "giligili.canRotate":
             return false;
+          case "giligili.pip":
+            return handlePipRequest(args);
+          case "giligili.setWebDeviceMode":
+            return handleSetWebDeviceMode(args);
+          case "giligili.route":
+            return applyRouteUpdate(args);
           case "giligili.fullscreen": {
             const want = Boolean(
               typeof args === "boolean" ? args : args?.fullscreen ?? !document.fullscreenElement,
@@ -1036,31 +1701,8 @@ export async function mountNshApp(container, options = {}) {
             } catch {}
             return Boolean(document.fullscreenElement);
           }
-          case "giligili.secure": {
-            const op = args?.op || args?.action;
-            const key = String(args?.key || "default");
-            if (op === "set" && args?.value != null) {
-              const val = String(args.value);
-              secureMap.set(key, val);
-              try {
-                sessionStorage.setItem(`giligili:secure:${key}`, val);
-              } catch {}
-              return true;
-            }
-            if (op === "delete" || op === "remove") {
-              secureMap.delete(key);
-              try {
-                sessionStorage.removeItem(`giligili:secure:${key}`);
-              } catch {}
-              return true;
-            }
-            if (secureMap.has(key)) return secureMap.get(key);
-            try {
-              return sessionStorage.getItem(`giligili:secure:${key}`);
-            } catch {
-              return null;
-            }
-          }
+          case "giligili.secure":
+            return applySecureSurface(container, args, true);
           case "giligili.exportSettings": {
             try {
               const text = typeof args === "string" ? args : JSON.stringify(args ?? {}, null, 2);
@@ -1087,6 +1729,18 @@ export async function mountNshApp(container, options = {}) {
           case "giligili.idbDelete":
             idbDelete(idb, args?.key);
             break;
+          case "giligili.route":
+            applyRouteUpdate(args);
+            break;
+          case "giligili.setWebDeviceMode":
+            handleSetWebDeviceMode(args).catch(() => {});
+            break;
+          case "giligili.pip":
+            handlePipRequest(args).catch(() => {});
+            break;
+          case "giligili.secure":
+            applySecureSurface(container, args, false);
+            break;
           case "giligili.fullscreen": {
             const want = Boolean(typeof args === "boolean" ? args : args?.fullscreen);
             if (!want && document.fullscreenElement) {
@@ -1103,61 +1757,62 @@ export async function mountNshApp(container, options = {}) {
     },
   });
 
-  player.registerComponent("giligili.video", (ctx) => createVideoStage(ctx, resolveMediaUrl));
+  const stageHooks = {
+    mediaSessionEnabled: !embedded,
+    setActiveVideo(el) {
+      activeVideoEl = el;
+    },
+    clearActiveVideo(el) {
+      if (activeVideoEl === el) activeVideoEl = null;
+    },
+    setMediaSessionOwner(el) {
+      mediaSessionOwner = el;
+    },
+    isMediaSessionOwner(el) {
+      return mediaSessionOwner === el;
+    },
+    clearMediaSessionOwner(el) {
+      if (mediaSessionOwner === el) mediaSessionOwner = null;
+    },
+    onPipChange(active) {
+      if (!disposed) {
+        player.hostEvent("giligili.pipMode", Boolean(active));
+      }
+    },
+  };
+
+  player.registerComponent("giligili.video", (ctx) =>
+    createVideoStage(ctx, resolveMediaUrl, stageHooks),
+  );
   player.hostEvent("giligili.environment", envPayload);
   player.runRust();
 
   let disposed = false;
+  const isMac = isMacPlatform();
 
   const isEditableTarget = (target) => {
     if (!target || typeof target !== "object") return false;
     const tag = String(target.tagName || "").toUpperCase();
-    return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || Boolean(target.isContentEditable);
-  };
-
-  const mapHostKey = (event) => {
-    switch (event.key) {
-      case "Escape":
-        return "back";
-      case "ArrowUp":
-        return "up";
-      case "ArrowDown":
-        return "down";
-      case "ArrowLeft":
-        return "left";
-      case "ArrowRight":
-        return "right";
-      case "Enter":
-        return "ok";
-      case "Tab":
-        return event.shiftKey ? "shiftTab" : "tab";
-      case " ":
-        return "media_play_pause";
-      default:
-        return null;
-    }
+    return (
+      tag === "INPUT" ||
+      tag === "TEXTAREA" ||
+      tag === "SELECT" ||
+      Boolean(target.isContentEditable)
+    );
   };
 
   const onKeyDown = (event) => {
     if (disposed || event.isComposing) return;
     if (isEditableTarget(event.target) && event.key !== "Escape") return;
-    if (event.metaKey || event.ctrlKey || event.altKey) {
-      const lower = String(event.key || "").toLowerCase();
-      if (lower.length === 1 && !event.altKey) {
-        if (lower === "k" || lower === "f" || lower === "r" || lower === ",") {
-          event.preventDefault();
-          player.hostEvent("giligili.shortcut", lower);
-        }
-      }
+    const mapped = mapKeyboardEvent(event, isMac);
+    if (!mapped) return;
+    if (mapped.channel === "giligili.key" && mapped.value === "back" && event.defaultPrevented) {
       return;
     }
-    const mapped = mapHostKey(event);
-    if (mapped) {
-      if (mapped === "media_play_pause" || mapped === "up" || mapped === "down" || mapped === "left" || mapped === "right") {
-        event.preventDefault();
-      }
-      player.hostEvent("giligili.key", mapped);
+    if (mapped.preventDefault) {
+      event.preventDefault();
     }
+    player.hostEvent(mapped.channel, mapped.value);
   };
 
   const onKeyUp = (event) => {
@@ -1169,8 +1824,26 @@ export async function mountNshApp(container, options = {}) {
     }
   };
 
+  const onWindowBlur = () => {
+    if (!disposed) {
+      player.hostEvent("giligili.keyUp", "cancel");
+    }
+  };
+
+  const onPopState = () => {
+    if (disposed || embedded) return;
+    player.hostEvent("giligili.navigate", {
+      path: window.location.pathname,
+      search: window.location.search,
+    });
+  };
+
   window.addEventListener("keydown", onKeyDown);
   window.addEventListener("keyup", onKeyUp);
+  window.addEventListener("blur", onWindowBlur);
+  if (!embedded) {
+    window.addEventListener("popstate", onPopState);
+  }
 
   const resize = () => {
     if (disposed) return;
@@ -1215,6 +1888,10 @@ export async function mountNshApp(container, options = {}) {
     disposed = true;
     window.removeEventListener("keydown", onKeyDown);
     window.removeEventListener("keyup", onKeyUp);
+    window.removeEventListener("blur", onWindowBlur);
+    if (!embedded) {
+      window.removeEventListener("popstate", onPopState);
+    }
     try {
       if (typeof player.destroy === "function") {
         player.destroy();
