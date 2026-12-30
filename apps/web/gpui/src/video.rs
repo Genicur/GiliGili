@@ -455,7 +455,6 @@ async fn run_video_loop(session: VideoLoopSession) {
         alive,
         subtitles,
     } = session;
-    reporter.begin_attempt();
 
     let mut volume = options.output.volume.level;
     let mut segment_muted = false;

@@ -48,6 +48,20 @@ impl app_core::Repositories for PlaybackProfile {
     }
 }
 
+fn connect_soak(
+    prefs: &app_core::NetworkPrefs,
+    fixture: adapter::BenchFixture,
+) -> Result<app_core::Application, String> {
+    let cache = Cache::open_or_memory(prefs.cache_max_bytes);
+    Ok(app_core::Application::new(
+        adapter::benchmark(prefs, cache, fixture),
+        storage::Repositories,
+        backup::WebDav,
+        offline::LocalFiles,
+    )
+    .with_snapshots(storage::snapshots::PageSnapshots::open_or_memory()))
+}
+
 fn main() {
     #[cfg(target_os = "linux")]
     memory_allocator::initialize_linux();
@@ -113,14 +127,7 @@ fn main() {
                     ProbeScenario::HomeScroll => adapter::BenchFixture::Home,
                     _ => adapter::BenchFixture::Memory,
                 };
-                let cache = Cache::open_or_memory(prefs.cache_max_bytes);
-                Ok(app_core::Application::new(
-                    adapter::benchmark(prefs, cache, fixture),
-                    storage::Repositories,
-                    backup::WebDav,
-                    offline::LocalFiles,
-                )
-                .with_snapshots(storage::snapshots::PageSnapshots::open_or_memory()))
+                connect_soak(prefs, fixture)
             },
             std::env::var("GILIGILI_PERF_VIDEO").ok(),
         );
@@ -128,16 +135,7 @@ fn main() {
     app_ui::soak::run_perf(
         backup::LocalFiles,
         media_mpv_desktop::MpvBackend::default(),
-        |prefs| {
-            let cache = Cache::open_or_memory(prefs.cache_max_bytes);
-            Ok(app_core::Application::new(
-                adapter::memory_soak(prefs, cache),
-                storage::Repositories,
-                backup::WebDav,
-                offline::LocalFiles,
-            )
-            .with_snapshots(storage::snapshots::PageSnapshots::open_or_memory()))
-        },
+        |prefs| connect_soak(prefs, adapter::BenchFixture::Memory),
         std::env::var("GILIGILI_PERF_VIDEO").ok(),
     );
 }

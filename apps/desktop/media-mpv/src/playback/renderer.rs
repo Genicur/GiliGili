@@ -199,7 +199,7 @@ impl<'mpv> Renderer<'mpv> {
         Self::software(mpv, hardware_decode, _super_resolution)
     }
 
-    pub fn set_hardware_decode(&mut self, mode: HardwareDecode) -> Result<(), String> {
+    fn set_hardware_decode(&mut self, mode: HardwareDecode) -> Result<(), String> {
         #[cfg(all(feature = "playback-test", target_os = "linux"))]
         let mode = if std::env::var_os("GILIGILI_TEST_SOFTWARE").is_some() {
             HardwareDecode::Off

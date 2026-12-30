@@ -1,4 +1,6 @@
-use gpui_kit::{App, Window, WindowBackgroundAppearance};
+#[cfg(not(target_arch = "wasm32"))]
+use gpui_kit::WindowBackgroundAppearance;
+use gpui_kit::{App, Window};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -90,7 +92,8 @@ impl WindowBackdrop {
         self == Self::Opaque
     }
 
-    pub fn initial_appearance(self, cx: &App) -> WindowBackgroundAppearance {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn initial_appearance(self, cx: &App) -> WindowBackgroundAppearance {
         let caps = BackdropCapabilities::detect(cx);
         let Self::Frosted(style) = self else {
             return WindowBackgroundAppearance::Opaque;
@@ -224,6 +227,7 @@ impl BackdropCapabilities {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn appearance_for_style(style: BackdropStyle) -> WindowBackgroundAppearance {
     #[cfg(windows)]
     {

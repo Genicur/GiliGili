@@ -328,7 +328,7 @@ impl PgcHomeLayout {
         }
     }
 
-    pub fn default_fallback_order(kind: BrowseKind) -> PgcSelection {
+    fn default_fallback_order(kind: BrowseKind) -> PgcSelection {
         match kind {
             BrowseKind::Anime => PgcSelection::order("8", Some("0")),
             BrowseKind::Film => PgcSelection::order("2", Some("0")),

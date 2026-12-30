@@ -45,7 +45,7 @@ pub fn render(text: &str, size: Size) -> Option<Image> {
     Some(Image { side: side as u32, rgba })
 }
 
-pub fn decode_luma(width: usize, height: usize, luma: &[u8]) -> Option<String> {
+fn decode_luma(width: usize, height: usize, luma: &[u8]) -> Option<String> {
     if width == 0 || height == 0 || width > 8192 || height > 8192 {
         return None;
     }

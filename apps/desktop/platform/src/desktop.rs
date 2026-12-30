@@ -876,7 +876,7 @@ impl<T: DesktopView> Desktop<T> {
         window.defer(cx, Self::close_managed);
     }
 
-    pub fn should_close(window: &mut Window, cx: &mut App) -> bool {
+    fn should_close(window: &mut Window, cx: &mut App) -> bool {
         Self::close_window(window, cx);
         false
     }

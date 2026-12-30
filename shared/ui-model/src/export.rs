@@ -148,7 +148,7 @@ pub fn format_timestamp(time: NaiveDateTime) -> String {
     time.format("%Y%m%d-%H%M%S").to_string()
 }
 
-pub fn format_position(position: Duration) -> String {
+fn format_position(position: Duration) -> String {
     let total = position.as_secs();
     let hours = total / 3600;
     let minutes = (total % 3600) / 60;
@@ -160,7 +160,7 @@ pub fn format_position(position: Duration) -> String {
     }
 }
 
-pub fn sanitize_segment(raw: &str, max_chars: usize) -> String {
+fn sanitize_segment(raw: &str, max_chars: usize) -> String {
     let mut output = String::new();
     let mut previous_space = false;
     for ch in raw.chars() {
@@ -356,7 +356,7 @@ pub fn render_screenshot_stem(
     finalize_stem(&output, &stamp)
 }
 
-pub fn screenshot_filename(
+fn screenshot_filename(
     prefs: &ScreenshotPrefs,
     context: &ScreenshotContext<'_>,
     time: NaiveDateTime,
