@@ -29,23 +29,13 @@ import {
   selectLiveMode,
 } from "./live-player.js";
 import {
+  concatBytes,
+  createBufferQueue,
   detectCodecFromMoov,
   findSegmentForTime,
   parseSidx,
   parseTopLevelBoxes,
 } from "./vod-mse.js";
-
-function concatBytes(parts) {
-  let total = 0;
-  for (const p of parts) total += p.byteLength;
-  const out = new Uint8Array(total);
-  let off = 0;
-  for (const p of parts) {
-    out.set(p, off);
-    off += p.byteLength;
-  }
-  return out;
-}
 
 function u32(v) {
   return new Uint8Array([(v >>> 24) & 0xff, (v >>> 16) & 0xff, (v >>> 8) & 0xff, v & 0xff]);
@@ -243,6 +233,111 @@ describe("vod-mse ISO-BMFF helpers", () => {
 
     const flacMoov = buildSimpleMoov("soun", "fLaC", 28, null, true);
     assert.equal(detectCodecFromMoov(flacMoov).mime, 'audio/mp4; codecs="fLaC"');
+  });
+
+  it("concatBytes merges arbitrary chunks and createBufferQueue serializes SourceBuffer operations", async () => {
+    assert.deepEqual(
+      concatBytes([new Uint8Array([1, 2]), new Uint8Array(0), new Uint8Array([3, 4, 5])]),
+      new Uint8Array([1, 2, 3, 4, 5]),
+    );
+    assert.deepEqual(concatBytes([]), new Uint8Array(0));
+
+    const makeMockBuffer = () => {
+      const listeners = new Map();
+      let abortedCount = 0;
+      const sb = {
+        updating: false,
+        get abortedCount() {
+          return abortedCount;
+        },
+        addEventListener(type, fn) {
+          if (!listeners.has(type)) listeners.set(type, new Set());
+          listeners.get(type).add(fn);
+        },
+        removeEventListener(type, fn) {
+          listeners.get(type)?.delete(fn);
+        },
+        emit(type) {
+          this.updating = false;
+          for (const fn of [...(listeners.get(type) || [])]) fn();
+        },
+        abort() {
+          abortedCount += 1;
+        },
+      };
+      return sb;
+    };
+
+    const ms = { readyState: "open" };
+    const sb = makeMockBuffer();
+    const queue = createBufferQueue(ms, sb);
+    const order = [];
+
+    const first = queue.enqueue((buf) => {
+      order.push("start-1");
+      buf.updating = true;
+      setTimeout(() => {
+        order.push("end-1");
+        buf.emit("updateend");
+      }, 5);
+      return "ok-1";
+    });
+    const failing = queue.enqueue(() => {
+      order.push("fail-2");
+      throw new Error("append failed");
+    });
+    const third = queue.enqueue((buf) => {
+      order.push("start-3");
+      buf.updating = true;
+      setTimeout(() => {
+        order.push("end-3");
+        buf.emit("error");
+      }, 5);
+      return "ok-3";
+    });
+
+    assert.equal(await first, "ok-1");
+    await assert.rejects(failing, /append failed/);
+    assert.equal(await third, "ok-3");
+    assert.deepEqual(order, ["start-1", "end-1", "fail-2", "start-3", "end-3"]);
+
+    let activeStarted;
+    const activeReady = new Promise((resolve) => {
+      activeStarted = resolve;
+    });
+    const active = queue.enqueue((buf) => {
+      buf.updating = true;
+      activeStarted();
+      return "active";
+    });
+    const cleared = queue.enqueue(() => "never");
+    await activeReady;
+    queue.clearAndAbort();
+    assert.equal(await cleared, false);
+    assert.equal(sb.abortedCount, 1);
+    sb.emit("updateend");
+    assert.equal(await active, "active");
+
+    ms.readyState = "ended";
+    assert.equal(await queue.enqueue(() => "closed"), false);
+
+    ms.readyState = "open";
+    let inflightStarted;
+    const inflightReady = new Promise((resolve) => {
+      inflightStarted = resolve;
+    });
+    const runningBeforeDestroy = queue.enqueue((buf) => {
+      buf.updating = true;
+      inflightStarted();
+      return "inflight";
+    });
+    const droppedOnDestroy = queue.enqueue(() => "dropped");
+    await inflightReady;
+    queue.destroy();
+    assert.equal(await droppedOnDestroy, false);
+    assert.equal(await queue.enqueue(() => "after-destroy"), false);
+    sb.emit("updateend");
+    assert.equal(await runningBeforeDestroy, "inflight");
   });
 });
 
