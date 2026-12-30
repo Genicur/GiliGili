@@ -57,7 +57,11 @@ resolve_wasm_opt() {
 
 WASM_OPT_BIN="$(resolve_wasm_opt)"
 
-export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C link-arg=-zstack-size=8388608 -C link-arg=--export=__stack_pointer --cfg getrandom_backend=\"custom\""
+if [[ ${1:-} == --check-tools ]]; then
+  exit 0
+fi
+
+export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--cfg getrandom_backend=\"custom\""
 
 cargo build \
   --manifest-path "$SCRIPT_DIR/Cargo.toml" \

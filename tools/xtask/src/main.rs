@@ -17,22 +17,6 @@ const SCRIPTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/deskto
 fn main() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     match args.as_slice() {
-        [operation, platform, arch] if operation == "mpv" && platform == "apple" => process::execute(
-            std::process::Command::new(env!("CARGO"))
-                .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
-                .args([
-                    "run",
-                    "--quiet",
-                    "--locked",
-                    "--manifest-path",
-                    "tools/ci/Cargo.toml",
-                    "--",
-                    "mobile",
-                    "mpv-apple",
-                    "outputs/mobile/build/mpv",
-                ])
-                .arg(arch),
-        ),
         [operation, rest @ ..] if operation == "aur" => aur::run(rest),
         [operation, rest @ ..] if operation == "bundle" => bundle::run(rest),
         [operation, dir] if operation == "build-libmpv" => build_mpv(Path::new(dir)),
@@ -55,7 +39,7 @@ fn main() -> Result<()> {
             github::stage(repository, branch, commit, Path::new(destination), platforms)
         }
         _ => bail!(
-            "Usage: xtask mpv apple <arch> | xtask stage <repository> <branch> <commit> <destination> [platforms] | xtask store | xtask aur ... | xtask bundle ... | xtask build-libmpv <directory> | xtask pack-rife <binary> <source> <target>"
+            "Usage: xtask stage <repository> <branch> <commit> <destination> [platforms] | xtask store | xtask aur ... | xtask bundle ... | xtask build-libmpv <directory> | xtask pack-rife <binary> <source> <target>"
         ),
     }
 }

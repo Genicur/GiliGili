@@ -4,7 +4,6 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 APP_DIR="$ROOT_DIR/apps/web/nsh"
-NSH_JS="$ROOT_DIR/outputs/mobile/build/sources/nsh-runtime/crates/nsh-platform-web/web/nsh.js"
 
 SKIP_WASM=0
 CHECK_ONLY=0
@@ -48,36 +47,6 @@ while (($# > 0)); do
   esac
 done
 
-wasm_opt_supported() {
-  local bin="$1"
-  [[ -x "$bin" ]] || return 1
-  local ver
-  ver="$("$bin" --version 2>/dev/null | grep -oE '[0-9]+' | head -n 1 || true)"
-  [[ -n "$ver" && "$ver" -ge 120 ]]
-}
-
-has_wasm_opt() {
-  if [[ -n "${WASM_OPT:-}" ]]; then
-    wasm_opt_supported "$WASM_OPT"
-    return $?
-  fi
-  if command -v wasm-opt >/dev/null 2>&1; then
-    if wasm_opt_supported "$(command -v wasm-opt)"; then
-      return 0
-    fi
-  fi
-  local candidate
-  shopt -s nullglob
-  for candidate in "$HOME"/.cache/giligili-web/binaryen-*/bin/wasm-opt; do
-    if wasm_opt_supported "$candidate"; then
-      shopt -u nullglob
-      return 0
-    fi
-  done
-  shopt -u nullglob
-  return 1
-}
-
 if ! command -v node >/dev/null 2>&1; then
   echo "[check-nsh] Missing node (>= 22 required)" >&2
   exit 1
@@ -93,22 +62,18 @@ cargo test --manifest-path "$APP_DIR/Cargo.toml"
 
 BUILT_WASM=0
 if (( SKIP_WASM == 0 )); then
+  if (( CHECK_ONLY == 0 && REQUIRE_WASM_BUILD == 0 )) && ! bash "$APP_DIR/build.sh" --check-tools; then
+    echo "[check-nsh] Full Wasm toolchain unavailable; falling back to wasm32 cargo check..."
+    CHECK_ONLY=1
+  fi
   if (( CHECK_ONLY == 1 )); then
     echo "[check-nsh] 2/4 Running wasm32 cargo check..."
     RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--cfg getrandom_backend=\"custom\"" \
       cargo check --manifest-path "$APP_DIR/Cargo.toml" --target wasm32-unknown-unknown
-  elif command -v wasm-bindgen >/dev/null 2>&1 && has_wasm_opt && [[ -f "$NSH_JS" ]]; then
+  else
     echo "[check-nsh] 2/4 Building NSH WebAssembly bundle via apps/web/nsh/build.sh..."
     bash "$APP_DIR/build.sh"
     BUILT_WASM=1
-  else
-    if (( REQUIRE_WASM_BUILD == 1 )); then
-      echo "[check-nsh] Missing wasm-bindgen, wasm-opt >= 120, or $NSH_JS for full Wasm build." >&2
-      exit 1
-    fi
-    echo "[check-nsh] 2/4 Full Wasm toolchain unavailable; falling back to wasm32 cargo check..."
-    RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--cfg getrandom_backend=\"custom\"" \
-      cargo check --manifest-path "$APP_DIR/Cargo.toml" --target wasm32-unknown-unknown
   fi
 else
   echo "[check-nsh] 2/4 Skipping Wasm32 check/build (--skip-wasm)."

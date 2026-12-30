@@ -2,7 +2,7 @@ mod mpv;
 mod stage;
 
 use anyhow::{Context, Result, bail};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{env, io, path::Path};
 
 fn proxy_options(proxy: &str) -> Option<String> {
@@ -33,30 +33,6 @@ fn runtime<'a>(list: &'a Value, name: &str) -> Result<&'a str> {
         .with_context(|| format!("No available {name} simulator runtime"))
 }
 
-fn timeline() -> Value {
-    let lines = [
-        ("中文弹幕：沿着时钟匀速移动", 0xffffff),
-        ("合成画面与固定时间轴", 0xffe082),
-        ("字幕区域保持清楚可读", 0x90caf9),
-        ("相同输入进行离线对照", 0xa5d6a7),
-    ];
-    let comments = (0..58)
-        .map(|i| {
-            let (text, color) = lines[i % lines.len()];
-            json!({"timeMs": 500 + i * 333, "text": text, "mode": "scroll", "color": color})
-        })
-        .collect::<Vec<_>>();
-    let subtitles = (0..5)
-        .map(|i| {
-            json!({
-                "startMs": i * 4000, "endMs": (i + 1) * 4000,
-                "text": "固定合成字幕：同画面、同输入、同速率\n本装置不读取网络或用户数据"
-            })
-        })
-        .collect::<Vec<_>>();
-    json!({"id": 1, "danmaku": comments, "subtitles": subtitles})
-}
-
 pub fn run(args: &[&str]) -> Result<()> {
     match args {
         ["java-proxy"] => {
@@ -64,7 +40,6 @@ pub fn run(args: &[&str]) -> Result<()> {
                 println!("{options}");
             }
         }
-        ["timeline"] => println!("{}", timeline()),
         ["stage", work] => stage::replace(Path::new("."), Path::new(work))?,
         ["mpv-apple", root, arch] => mpv::libraries(Path::new(root), arch)?,
         ["runtime", name] => {
@@ -72,7 +47,7 @@ pub fn run(args: &[&str]) -> Result<()> {
             println!("{}", runtime(&list, name)?);
         }
         _ => bail!(
-            "Usage: scripts/ci mobile java-proxy | timeline | stage WORK | mpv-apple ROOT ARCH | runtime NAME"
+            "Usage: scripts/ci mobile java-proxy | stage WORK | mpv-apple ROOT ARCH | runtime NAME"
         ),
     }
     Ok(())
@@ -81,6 +56,7 @@ pub fn run(args: &[&str]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn java_proxy_requires_an_explicit_port_and_omits_credentials() {

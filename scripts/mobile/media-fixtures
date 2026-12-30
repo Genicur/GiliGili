@@ -2,24 +2,8 @@
 set -euo pipefail
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 
-generate_video() {
-    local size=$1 duration=$2
-    shift 2
-    ffmpeg -hide_banner -loglevel error -nostdin -y \
-        -f lavfi -i "testsrc2=size=$size:rate=30" -t "$duration" -an \
-        -c:v libx264 -preset veryfast "$@" -pix_fmt yuv420p -g 30 -bf 0 \
-        -movflags +faststart "$out/video.mp4"
-}
-
-if [[ $# == 1 && $1 == --playback ]]; then
-    out="$root/outputs/mobile/build/playback"
-    mkdir -p "$out"
-    generate_video 1920x1080 20 -crf 23 -threads 2
-    "$root/scripts/ci" mobile timeline > "$out/timeline.json"
-    printf 'Generated playback video and timeline in %s\n' "$out"
-    exit 0
-elif (( $# )); then
-    printf 'Usage: %s [--playback]\n' "$0" >&2
+if (( $# )); then
+    printf 'Usage: %s\n' "$0" >&2
     exit 2
 fi
 
@@ -37,7 +21,10 @@ for part in 1 2; do
         -pix_fmt yuv420p -g 30 -bf 0 -c:a aac -ar 48000 -ac 2 \
         -movflags +faststart "$out/segment$part.mp4"
 done
-generate_video 640x360 10
+ffmpeg -hide_banner -loglevel error -nostdin -y \
+    -f lavfi -i 'testsrc2=size=640x360:rate=30' -t 10 -an \
+    -c:v libx264 -preset veryfast -pix_fmt yuv420p -g 30 -bf 0 \
+    -movflags +faststart "$out/video.mp4"
 ffmpeg -hide_banner -loglevel error -nostdin -y \
     -f lavfi -i 'sine=frequency=660:sample_rate=48000' -t 10 -vn \
     -c:a aac -ar 48000 -ac 2 -movflags +faststart "$out/audio.m4a"
