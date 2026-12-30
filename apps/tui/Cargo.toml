@@ -57,5 +57,97 @@ nsh-core = { git = "https://github.com/longbridge/nsh.git", rev = "7b4d3a7439256
 debug = 0
 
 [profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
 strip = "symbols"
-opt-level = 2
+
+[profile.release.package.aho-corasick]
+opt-level = 3
+
+[profile.release.package.cosmic-text]
+opt-level = 3
+
+[profile.release.package.crossterm]
+opt-level = 3
+
+[profile.release.package.danmaku-core]
+opt-level = 3
+
+[profile.release.package.fdeflate]
+opt-level = 3
+
+[profile.release.package.giligili-tui]
+opt-level = 3
+
+[profile.release.package.harfrust]
+opt-level = 3
+
+[profile.release.package.image]
+opt-level = 3
+
+[profile.release.package.image-webp]
+opt-level = 3
+
+[profile.release.package.media-core]
+opt-level = 3
+
+[profile.release.package.media-mpv]
+opt-level = 3
+
+[profile.release.package.miniz_oxide]
+opt-level = 3
+
+[profile.release.package.nsh-base]
+opt-level = 3
+
+[profile.release.package.nsh-core]
+opt-level = 3
+
+[profile.release.package.nsh-engine]
+opt-level = 3
+
+[profile.release.package.nsh-platform-tui]
+opt-level = 3
+
+[profile.release.package.png]
+opt-level = 3
+
+[profile.release.package.ratatui-core]
+opt-level = 3
+
+[profile.release.package.ratatui-crossterm]
+opt-level = 3
+
+[profile.release.package.ratatui-widgets]
+opt-level = 3
+
+[profile.release.package.read-fonts]
+opt-level = 3
+
+[profile.release.package.regex-automata]
+opt-level = 3
+
+[profile.release.package.resvg]
+opt-level = 3
+
+[profile.release.package.skrifa]
+opt-level = 3
+
+[profile.release.package.swash]
+opt-level = 3
+
+[profile.release.package.taffy]
+opt-level = 3
+
+[profile.release.package.tiny-skia]
+opt-level = 3
+
+[profile.release.package.ui-nsh-widgets]
+opt-level = 3
+
+[profile.release.package.zeno]
+opt-level = 3
+
+[profile.release.package.zune-jpeg]
+opt-level = 3
