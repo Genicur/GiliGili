@@ -545,9 +545,7 @@ fn estimate_row_height(
         let preview_limit = if in_sidebar { 1 } else { 2 };
         let preview_count = row.previews.len().min(preview_limit);
         if preview_count > 0 {
-            height += 44.0 + preview_count as f32 * 24.0;
-        } else {
-            height += 32.0;
+            height += 20.0 + preview_count as f32 * 27.0;
         }
     }
     if separated {

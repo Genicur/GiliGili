@@ -58,8 +58,8 @@ use ui_kit::ui::{
 
 const AVATAR_SIZE: f32 = 32.;
 const SIDEBAR_AVATAR_SIZE: f32 = 28.;
-const REPLY_AVATAR_SIZE: f32 = 24.;
-const SIDEBAR_REPLY_AVATAR_SIZE: f32 = 22.;
+const REPLY_AVATAR_SIZE: f32 = 22.;
+const REPLY_GAP: f32 = 8.;
 const COMMENT_GAP: f32 = 12.;
 const SIDEBAR_COMMENT_GAP: f32 = 10.;
 const COMMENT_PADDING: f32 = 14.;
@@ -67,13 +67,13 @@ const SIDEBAR_COMMENT_PADDING: f32 = 10.;
 const REPLY_INDENT: Rems = rem(AVATAR_SIZE + COMMENT_GAP);
 const SIDEBAR_REPLY_INDENT: Rems = rem(SIDEBAR_AVATAR_SIZE + SIDEBAR_COMMENT_GAP);
 #[cfg(test)]
-const REPLY_TEXT_INDENT: Rems = rem(REPLY_AVATAR_SIZE + COMMENT_GAP);
+const REPLY_TEXT_INDENT: Rems = rem(REPLY_AVATAR_SIZE + REPLY_GAP);
 const TREE_INDENT: Rems = rem(60.);
 const TREE_PADDING: Rems = rem(12.);
 const REPLY_ICON: &str = "messages-square";
 const COMMENT_CARD: &str = "comment-card";
 const SCROLLBAR_GUTTER: Pixels = px(ui::theme::SCROLLBAR_TRACK_WIDTH);
-const THREAD_PADDING: Rems = rems(0.75);
+const THREAD_PADDING: Rems = rem(12.);
 const PAGE_PADDING: Rems = rems(1.);
 const COMMENTS_MAX_WIDTH: Pixels = px(ui_core::preferences::DEFAULT_COMMENT_WIDTH);
 const BODY_MAX_WIDTH: Rems = rem(720.);
@@ -645,18 +645,7 @@ impl CommentsView {
                 .flex()
                 .flex_col()
                 .children(thread.filter(|thread| !self.feed_layout.contains_id(thread.root)).map(
-                    |thread| {
-                        self.thread_panel(
-                            thread.root,
-                            0,
-                            false,
-                            &[],
-                            Some(thread),
-                            self.content_width(window),
-                            window,
-                            cx,
-                        )
-                    },
+                    |thread| self.thread_panel(thread, true, self.content_width(window), window, cx),
                 ))
                 .when(count > 0, |rows| rows.child(self.virtual_feed(window, cx)))
                 .children(status)
@@ -729,42 +718,33 @@ impl CommentsView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let in_sidebar = self.scroll.presentation == super::CommentsPresentation::PlayerSidebar;
-        let reply_indent = if in_sidebar {
-            SIDEBAR_REPLY_INDENT
+        let (indent, padding) = if in_sidebar {
+            (SIDEBAR_REPLY_INDENT, SIDEBAR_COMMENT_PADDING)
         } else {
-            REPLY_INDENT
-        };
-        let padding = if in_sidebar {
-            SIDEBAR_COMMENT_PADDING
-        } else {
-            COMMENT_PADDING
+            (REPLY_INDENT, COMMENT_PADDING)
         };
         let active = self.inline_thread().filter(|thread| thread.root == row.id);
         let width = self.content_width(window);
+        let left = indent.to_pixels(window.rem_size());
         let has_replies = self.can_open_replies(row);
         let content = div()
             .id(("comment-row", row.id.get()))
             .w_full()
             .relative()
             .child(self.card(row, 0, false, width, window, cx))
-            .when(has_replies, |item| {
-                let width = width - reply_indent.to_pixels(window.rem_size());
-                let owner = self.content().and_then(|content| content.owner);
-                let author_replied = ui_model::comments::has_owner_reply(row, owner);
-                item.child(
-                    self.thread_panel(
-                        row.id,
-                        row.reply_count,
-                        author_replied,
-                        &row.previews,
-                        active,
-                        width,
-                        window,
-                        cx,
-                    )
-                    .ml(reply_indent)
-                    .mt_1p5(),
-                )
+            .when(has_replies && (active.is_some() || !row.previews.is_empty()), |item| {
+                let panel = if let Some(thread) = active {
+                    self.thread_panel(thread, false, width - left, window, cx)
+                } else {
+                    let owner = self.content().and_then(|content| content.owner);
+                    let limit = if in_sidebar { 1 } else { 2 };
+                    self.reply_panel(row.id)
+                        .children(row.previews.iter().take(limit).map(|preview| {
+                            let is_owner = owner.is_some() && preview.author_id == owner;
+                            self.preview_row(row.id, preview, is_owner, window, cx)
+                        }))
+                };
+                item.child(panel.ml(left).mt_1p5())
             })
             .children(active.and_then(|thread| {
                 self.thread_reveal_marker(thread, cx)
@@ -774,78 +754,26 @@ impl CommentsView {
                 item.on_action(cx.listener(move |view, _: &Dismiss, window, cx| {
                     view.dismiss_thread(root, window, cx);
                 }))
-            })
-            .when(active.is_some(), |item| item.child(self.thread_guide(in_sidebar, cx)));
+            });
         div()
             .w_full()
             .child(content.when(has_replies, |content| content.mb(rem(padding))))
             .when(separated, |item| {
-                item.child(
-                    div()
-                        .ml(reply_indent)
-                        .h(px(1.))
-                        .bg(self.palette.panel_border().opacity(0.55)),
-                )
+                item.child(div().ml(left).h(px(1.)).bg(self.palette.panel_border().opacity(0.55)))
             })
             .into_any_element()
     }
 
-    fn thread_guide(&self, in_sidebar: bool, cx: &Context<Self>) -> impl IntoElement {
-        let avatar_size = if in_sidebar {
-            SIDEBAR_AVATAR_SIZE
-        } else {
-            AVATAR_SIZE
-        };
-        let gap = if in_sidebar {
-            SIDEBAR_COMMENT_GAP
-        } else {
-            COMMENT_GAP
-        };
-        let padding = if in_sidebar {
-            SIDEBAR_COMMENT_PADDING
-        } else {
-            COMMENT_PADDING
-        };
-        let border = self.palette.panel_border().opacity(0.7);
-        let accent = rgb(self.palette.accent);
-        div()
-            .id("collapse-thread-guide")
-            .group("thread-guide")
-            .absolute()
-            .left(rem((avatar_size - gap) / 2.))
-            .top(rem(avatar_size + padding))
-            .bottom_0()
-            .w(rem(gap))
-            .flex()
-            .justify_center()
-            .items_stretch()
-            .cursor_pointer()
-            .role(gpui_kit::accesskit::Role::Button)
-            .aria_label("沿引导线收起回复")
-            .managed_tooltip(|window, cx| Tooltip::new("点击收起回复").build(window, cx))
-            .on_click(cx.listener(|view, _, window, cx| view.close_panel(window, cx)))
-            .child(
-                div()
-                    .w(px(1.))
-                    .bg(border)
-                    .group_hover("thread-guide", move |line| line.bg(accent)),
-            )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn thread_panel(
+    fn thread_toggle(
         &self,
         root: Id,
         reply_count: u64,
         author_replied: bool,
-        previews: &[ReplyPreview],
-        thread: Option<&Thread>,
-        width: Pixels,
         window: &Window,
         cx: &Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> RowButton {
+        let thread = self.inline_thread().filter(|thread| thread.root == root);
         let expanded = thread.is_some();
-        let in_sidebar = self.scroll.presentation == super::CommentsPresentation::PlayerSidebar;
         let total = match thread.map(|thread| &thread.data) {
             Some(Load::Ready(data)) if reply_count == 0 => data.replies.root.reply_count,
             _ => reply_count,
@@ -855,175 +783,168 @@ impl CommentsView {
         } else {
             String::new()
         };
-        let label = ui_model::comments::reply_thread_label(&count, author_replied, expanded);
-        let header = flow().flex_none().pr_2().items_start().justify_between().child(
-            self.row_button("toggle-comment-thread")
-                .pl_0()
-                .text_xs()
-                .text_color(rgb(self.palette.accent))
-                .font_features(ui::tabular_numbers())
-                .child(label)
-                .when(self.keyboard_row_focused(root, window), |button| {
-                    button.relative().children(
-                        self.shortcut_hints
-                            .cap(FixedAction::Comment(CommentCommand::ToggleReplies), cx)
-                            .map(|cap| cap.absolute().left_full().top_1()),
-                    )
-                })
-                .child(
+        let label: gpui_kit::SharedString =
+            ui_model::comments::reply_thread_label(&count, author_replied, expanded).into();
+        let hint = self
+            .keyboard_row_focused(root, window)
+            .then(|| {
+                self.shortcut_hints
+                    .cap(FixedAction::Comment(CommentCommand::ToggleReplies), cx)
+            })
+            .flatten();
+        self.row_button("toggle-comment-thread")
+            .text_size(rem(12.))
+            .text_color(rgb(self.palette.accent))
+            .font_features(ui::tabular_numbers())
+            .accessibility_label(label.clone())
+            .child(label)
+            .map(|button| match hint {
+                Some(cap) => button.child(cap),
+                None => button.child(
                     Icon::new(if expanded {
                         IconName::ChevronUp
                     } else {
                         IconName::ChevronDown
                     })
                     .size(rem(12.)),
-                )
-                .aria_expanded(expanded)
-                .disabled(!expanded && self.work.is_some())
-                .when(self.thread_buttons.opener == Some(root), |button| {
-                    button.track_focus(&self.thread_buttons.open)
-                })
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    view.open_thread_from_list(root, window, cx);
-                })),
-        );
-        let border = self.palette.panel_border();
-        let preview_limit = if in_sidebar { 1 } else { 2 };
-        let preview_rows: Vec<_> = if expanded {
-            Vec::new()
-        } else {
-            previews.iter().take(preview_limit).collect()
-        };
+                ),
+            })
+            .aria_expanded(expanded)
+            .disabled(!expanded && self.work.is_some())
+            .when(self.thread_buttons.opener == Some(root), |button| {
+                button.track_focus(&self.thread_buttons.open)
+            })
+            .on_click(cx.listener(move |view, _, window, cx| {
+                view.open_thread_from_list(root, window, cx);
+            }))
+    }
+
+    fn reply_panel(&self, root: Id) -> Stateful<Div> {
         div()
             .id(("inline-replies", root.get()))
             .min_w_0()
             .flex()
             .flex_col()
-            .map(|panel| match thread {
-                None if !preview_rows.is_empty() => {
-                    let palette = self.palette;
-                    let owner = self.content().and_then(|content| content.owner);
-                    let rem_size = window.rem_size();
-                    let hover = palette.hover_fill();
-                    panel.child(
-                        div()
-                            .id(("comment-previews", root.get()))
-                            .w_full()
-                            .max_w(BODY_MAX_WIDTH)
-                            .rounded_md()
-                            .border_1()
-                            .border_color(border.opacity(0.65))
-                            .bg(palette.surface_fill())
-                            .px_2p5()
-                            .py_2()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .children(preview_rows.into_iter().map(|preview| {
-                                let is_owner = owner.is_some() && preview.author_id == owner;
-                                let (prefix, body_text) = preview
-                                    .message
-                                    .strip_prefix("回复 @")
-                                    .or_else(|| preview.message.strip_prefix("回复@"))
-                                    .and_then(|rest| rest.split_once(['：', ':']))
-                                    .filter(|(name, _)| !name.is_empty() && name.chars().count() <= 32)
-                                    .map_or_else(
-                                        || (None, preview.message.as_str()),
-                                        |(name, body)| (Some(name), body.trim_start()),
-                                    );
-                                let message = super::inline::Message::preview(
-                                    body_text,
-                                    &preview.emotes,
-                                    rem_size,
-                                );
-                                let inline = message.has_images();
-                                let line_height = rem(20.).to_pixels(rem_size).round();
-                                let rendered = message.into_text(Vec::new(), false, palette);
-                                div()
-                                    .id(("comment-preview", preview.id.get()))
-                                    .min_w_0()
-                                    .rounded_sm()
-                                    .px_1()
-                                    .py_0p5()
-                                    .cursor_pointer()
-                                    .hover(move |row| row.bg(hover))
-                                    .on_click(cx.listener(move |view, _, window, cx| {
-                                        view.open_thread_from_list(root, window, cx);
-                                    }))
-                                    .flex()
-                                    .items_start()
-                                    .gap_1()
-                                    .text_xs()
-                                    .line_height(line_height)
-                                    .child(
-                                        div()
-                                            .flex_none()
-                                            .flex()
-                                            .items_center()
-                                            .gap_1()
-                                            .child(
-                                                div()
-                                                    .font_weight(FontWeight::MEDIUM)
-                                                    .text_color(rgb(palette.muted))
-                                                    .child(preview.author.clone()),
-                                            )
-                                            .when(is_owner, |author| {
-                                                author.child(ui::publisher_badge(palette))
-                                            })
-                                            .when_some(prefix, |author, target| {
-                                                author.child(
-                                                    div()
-                                                        .text_color(rgb(palette.muted))
-                                                        .child(format!("回复 @{target}")),
-                                                )
-                                            })
-                                            .child(div().text_color(rgb(palette.muted)).child("：")),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .text_color(rgb(palette.ink))
-                                            .overflow_hidden()
-                                            .when(inline, |text| text.max_h(line_height * 2.))
-                                            .when(!inline, |text| text.line_clamp(2).text_ellipsis())
-                                            .child(rendered),
-                                    )
-                            }))
-                            .child(header.pt_0p5()),
-                    )
-                }
-                None => panel.child(header),
-                Some(thread) => {
-                    let (height, measurement) = self.scroll.active().thread_viewport(window);
-                    panel
-                        .max_h(height)
-                        .relative()
-                        .child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .left(rems(-0.25))
-                                .rounded_md()
-                                .border_1()
-                                .border_color(border)
-                                .bg(self.palette.surface_fill()),
-                        )
-                        .child(measurement.absolute().inset_0())
-                        .on_action(cx.listener(move |view, _: &Dismiss, window, cx| {
-                            view.dismiss_thread(root, window, cx);
-                        }))
-                        .child(
-                            header
-                                .border_b_1()
-                                .border_color(border)
-                                .when(matches!(thread.data, Load::Ready(_)), |header| {
-                                    header.child(self.thread_sort(thread, cx))
-                                }),
-                        )
-                        .child(self.thread_body(thread, height, width, window, cx))
-                }
+            .rounded_md()
+            .border_1()
+            .border_color(self.palette.panel_border().opacity(0.45))
+            .bg(self.palette.surface_fill())
+            .px(THREAD_PADDING)
+            .py(rem(6.))
+    }
+
+    fn thread_panel(
+        &self,
+        thread: &Thread,
+        standalone: bool,
+        width: Pixels,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let root = thread.root;
+        let (height, measurement) = self.scroll.active().thread_viewport(window);
+        let inner_width =
+            (width - THREAD_PADDING.to_pixels(window.rem_size()) * 2. - px(2.)).max(px(1.));
+        let ready = matches!(thread.data, Load::Ready(_));
+        self.reply_panel(root)
+            .max_h(height)
+            .relative()
+            .child(measurement.absolute().inset_0())
+            .on_action(cx.listener(move |view, _: &Dismiss, window, cx| {
+                view.dismiss_thread(root, window, cx);
+            }))
+            .when(standalone || ready, |panel| {
+                panel.child(
+                    flow()
+                        .flex_none()
+                        .when(standalone, |header| {
+                            header.child(self.thread_toggle(root, 0, false, window, cx).pl_0())
+                        })
+                        .when(ready, |header| header.child(self.thread_sort(thread, cx))),
+                )
             })
+            .child(self.thread_body(thread, height, inner_width, window, cx))
+    }
+
+    fn preview_row(
+        &self,
+        root: Id,
+        preview: &ReplyPreview,
+        is_owner: bool,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let palette = self.palette;
+        let hover = palette.hover_fill();
+        let (prefix, body_text) = preview
+            .message
+            .strip_prefix("回复 @")
+            .or_else(|| preview.message.strip_prefix("回复@"))
+            .and_then(|rest| rest.split_once(['：', ':']))
+            .filter(|(name, _)| !name.is_empty() && name.chars().count() <= 32)
+            .map_or_else(
+                || (None, preview.message.as_str()),
+                |(name, body)| (Some(name), body.trim_start()),
+            );
+        let message = super::inline::Message::preview(body_text, &preview.emotes, window.rem_size());
+        let inline = message.has_images();
+        let line_height = message.reply_line_height();
+        let rendered = message.into_text(Vec::new(), false, palette);
+        div()
+            .id(("comment-preview", preview.id.get()))
+            .min_w_0()
+            .rounded_sm()
+            .py_1()
+            .cursor_pointer()
+            .hover(move |row| row.bg(hover))
+            .on_click(cx.listener(move |view, _, window, cx| {
+                view.open_thread_from_list(root, window, cx);
+            }))
+            .flex()
+            .items_start()
+            .gap_1()
+            .text_size(comment_font(
+                self.scroll.presentation == super::CommentsPresentation::PlayerSidebar,
+                true,
+            ))
+            .line_height(line_height)
+            .child(
+                div()
+                    .max_w(gpui_kit::relative(0.5))
+                    .min_w_0()
+                    .text_size(rem(12.))
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .truncate()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(palette.muted))
+                            .child(preview.author.clone()),
+                    )
+                    .when(is_owner, |author| author.child(ui::publisher_badge(palette)))
+                    .when_some(prefix, |author, target| {
+                        author.child(
+                            div()
+                                .text_color(rgb(palette.muted))
+                                .truncate()
+                                .child(format!("回复 @{target}")),
+                        )
+                    })
+                    .child(div().text_color(rgb(palette.muted)).child("：")),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .max_w(BODY_MAX_WIDTH)
+                    .text_color(rgb(palette.ink))
+                    .overflow_hidden()
+                    .when(inline, |text| text.max_h(line_height * 2.))
+                    .when(!inline, |text| text.line_clamp(2).text_ellipsis())
+                    .child(rendered),
+            )
     }
 
     fn thread_body(
@@ -1034,13 +955,7 @@ impl CommentsView {
         window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let left = THREAD_PADDING.to_pixels(window.rem_size());
-        let right = match self.scroll.presentation {
-            super::CommentsPresentation::Page => left,
-            super::CommentsPresentation::PlayerSidebar => Pixels::ZERO,
-        };
-        let width = width - left - right;
-        let body = div().min_w_0().min_h_0().flex().flex_col().pl(left).pr(right).pb_2();
+        let body = div().min_w_0().min_h_0().flex().flex_col();
         let data = match &thread.data {
             Load::Loading => {
                 return body
@@ -1179,15 +1094,27 @@ impl CommentsView {
     }
 
     fn thread_sort(&self, thread: &Thread, cx: &Context<Self>) -> impl IntoElement {
-        let busy = self.work.is_some();
-        ui::page::segmented_filter("thread-sort")
-            .last_empty_space(div())
-            .child(Tab::from("热度").disabled(busy))
-            .child(Tab::from("时间").disabled(busy))
-            .selected_index(usize::from(thread.sort == Sort::New))
-            .on_click(
-                cx.listener(|view, &index: &usize, _, cx| view.sort_thread(COMMENT_SORTS[index], cx)),
-            )
+        let button = |id: &'static str, label: &'static str, sort| {
+            let active = thread.sort == sort;
+            self.row_button(id)
+                .px_1p5()
+                .text_size(rem(12.))
+                .text_color(rgb(if active {
+                    self.palette.accent
+                } else {
+                    self.palette.muted
+                }))
+                .accessibility_label(label)
+                .aria_toggled(active.into())
+                .disabled(self.work.is_some())
+                .child(label)
+                .on_click(cx.listener(move |view, _, _, cx| view.sort_thread(sort, cx)))
+        };
+        div()
+            .flex()
+            .ml_auto()
+            .child(button("thread-sort-hot", "热度", Sort::Hot))
+            .child(button("thread-sort-new", "时间", Sort::New))
     }
 
     fn card(
@@ -1220,29 +1147,19 @@ impl CommentsView {
         let in_sidebar = self.scroll.presentation == super::CommentsPresentation::PlayerSidebar;
         let rem_size = window.rem_size();
         let is_reply = row.root.is_some();
-        let avatar_rem = match (in_sidebar, is_reply) {
-            (true, true) => SIDEBAR_REPLY_AVATAR_SIZE,
-            (true, false) => SIDEBAR_AVATAR_SIZE,
-            (false, true) => REPLY_AVATAR_SIZE,
-            (false, false) => AVATAR_SIZE,
-        };
-        let gap_rem = if in_sidebar {
-            SIDEBAR_COMMENT_GAP
-        } else {
-            COMMENT_GAP
-        };
-        let padding_rem = if is_reply {
-            8.
+        let (avatar_rem, gap_rem, padding_rem) = if is_reply {
+            (REPLY_AVATAR_SIZE, REPLY_GAP, 6.)
         } else if in_sidebar {
-            SIDEBAR_COMMENT_PADDING
+            (SIDEBAR_AVATAR_SIZE, SIDEBAR_COMMENT_GAP, SIDEBAR_COMMENT_PADDING)
         } else {
-            COMMENT_PADDING
+            (AVATAR_SIZE, COMMENT_GAP, COMMENT_PADDING)
         };
         let avatar = rem(avatar_rem).to_pixels(rem_size);
         let gap = rem(gap_rem).to_pixels(rem_size);
         let tree_indent = tree_text_indent(depth > 0, rem_size);
         let text_width =
             (width - avatar - gap - tree_indent).clamp(px(1.), BODY_MAX_WIDTH.to_pixels(rem_size));
+        let font_size = comment_font(in_sidebar, is_reply).to_pixels(rem_size);
         let lines = usize::from(self.prefs.fold_lines);
         let body = format::comment_body(
             &row.message,
@@ -1264,7 +1181,7 @@ impl CommentsView {
                 .collect()
         };
         let long = if is_reply {
-            message.exceeds_lines(text_width, lines, window)
+            message.exceeds_lines(text_width, font_size, lines, window)
         } else {
             self.feed_layout.cached_exceeds_lines(
                 id,
@@ -1272,10 +1189,11 @@ impl CommentsView {
                 rem_size,
                 lines,
                 message.text().len(),
-                || message.exceeds_lines(text_width, lines, window),
+                || message.exceeds_lines(text_width, font_size, lines, window),
             )
         };
         let clamped = long && !expanded;
+        let has_replies = self.can_open_replies(row);
         let card = div()
             .id(("comment-card", id.get() as usize))
             .group(COMMENT_CARD)
@@ -1301,7 +1219,7 @@ impl CommentsView {
             .flex()
             .gap(gap)
             .py(rem(padding_rem))
-            .when(self.can_open_replies(row), |card| card.pb_0())
+            .when(has_replies, |card| card.pb_0())
             .border_color(palette.panel_border())
             .when(depth > 0, |card| card.ml(TREE_INDENT).border_l_1().pl(TREE_PADDING))
             .child(
@@ -1402,7 +1320,11 @@ impl CommentsView {
                 .max_w(BODY_MAX_WIDTH)
                 .gap_1()
                 .when(!message.text().trim().is_empty(), |body| {
-                    let height = message.line_height();
+                    let height = if is_reply {
+                        message.reply_line_height()
+                    } else {
+                        message.line_height()
+                    };
                     let inline = message.has_images();
                     let message = message.into_interactive_text(
                         Vec::new(),
@@ -1412,8 +1334,7 @@ impl CommentsView {
                     );
                     body.child(
                         div()
-                            .when(in_sidebar, |text| text.text_sm())
-                            .when(!in_sidebar, |text| text.text_base())
+                            .text_size(font_size)
                             .line_height(height)
                             .when(clamped, |text| {
                                 text.overflow_hidden()
@@ -1446,12 +1367,14 @@ impl CommentsView {
         };
         let busy = self.work.is_some() || self.request_in_flight() || self.thread_request.is_some();
         let (likes, like_label) = comment_likes(row.likes, row.vote == Vote::Like);
+        let icon_size = rem(if is_reply { 14. } else { 15. });
         let vote = |target, label: &str, key, icon| {
             let previous = row.vote;
             let active = previous == target;
             self.action_with_hint(
                 key,
                 icon,
+                icon_size,
                 label,
                 active,
                 if target == Vote::Like {
@@ -1470,6 +1393,7 @@ impl CommentsView {
             .action_with_hint(
                 "reply-to-comment",
                 REPLY_ICON,
+                icon_size,
                 "回复",
                 false,
                 row_hint(CommentCommand::Reply),
@@ -1502,6 +1426,14 @@ impl CommentsView {
                     .px_0(),
                 )
                 .child(reply_button)
+                .when(has_replies, |bar| {
+                    let owner = self.content().and_then(|content| content.owner);
+                    let author_replied = ui_model::comments::has_owner_reply(row, owner);
+                    bar.child(
+                        self.thread_toggle(id, row.reply_count, author_replied, window, cx)
+                            .when(in_sidebar, |button| button.ml_auto().pr_0()),
+                    )
+                })
                 .when(long || row.folded, |bar| {
                     let (icon, label) = expansion_action(expanded);
                     let button = if in_sidebar {
@@ -1553,6 +1485,7 @@ impl CommentsView {
                 .id("comment-time")
                 .ml_auto()
                 .text_xs()
+                .when(is_reply, |time| time.text_size(rem(11.)))
                 .font_features(ui::tabular_numbers())
                 .whitespace_nowrap()
                 .managed_tooltip(move |window, cx| Tooltip::new(full_time.clone()).build(window, cx))
@@ -1690,6 +1623,7 @@ impl CommentsView {
                 .flex()
                 .flex_col()
                 .gap_1()
+                .when(is_reply, |body| body.gap(rem(2.)))
                 .child(
                     div()
                         .w_full()
@@ -1745,13 +1679,14 @@ impl CommentsView {
     }
 
     fn action_icon(&self, id: &'static str, icon: &str, label: &str, active: bool) -> RowButton {
-        self.action_with_hint(id, icon, label, active, None)
+        self.action_with_hint(id, icon, rem(15.), label, active, None)
     }
 
     fn action_with_hint(
         &self,
         id: &'static str,
         icon: &str,
+        icon_size: Rems,
         label: &str,
         active: bool,
         hint: Option<Div>,
@@ -1764,9 +1699,9 @@ impl CommentsView {
             .when(active, |button| button.bg(self.palette.soft_fill(0.15)).text_color(accent))
             .map(|button| match hint {
                 Some(cap) => {
-                    button.child(div().size(rem(15.)).flex().items_center().justify_center().child(cap))
+                    button.child(div().size(icon_size).flex().items_center().justify_center().child(cap))
                 }
-                None => button.child(Icon::empty().path(format!("iconoir/{icon}.svg")).size(rem(15.))),
+                None => button.child(Icon::empty().path(format!("iconoir/{icon}.svg")).size(icon_size)),
             })
             .managed_tooltip({
                 let label = label.clone();
@@ -2295,6 +2230,16 @@ fn comment_meta_text(time: &str, location: Option<&str>) -> String {
     }
 }
 
+fn comment_font(in_sidebar: bool, is_reply: bool) -> Rems {
+    if in_sidebar {
+        rems(0.875)
+    } else if is_reply {
+        rem(13.)
+    } else {
+        rems(1.)
+    }
+}
+
 fn flow() -> Div {
     div().flex().flex_wrap().items_center().gap_x_2().gap_y_1()
 }
@@ -2644,6 +2589,30 @@ mod tests {
             assert_eq!(card.get(), Some(travel));
             assert_eq!(next.get(), Some(px(72.)));
         }
+    }
+
+    #[test]
+    fn reply_fold_matches_the_rendered_font_at_a_line_boundary() {
+        let mut app = TestAppContext::build(TestDispatcher::new(0), None);
+        let cx = app.add_empty_window();
+        cx.update(|window, _| {
+            let rem_size = window.rem_size();
+            let message = super::super::inline::Message::new(
+                "这条回复刚好能在一行内完整显示",
+                &BTreeMap::new(),
+                rem_size,
+            );
+            let run = window.text_style().to_run(message.text().len());
+            for sidebar in [false, true] {
+                let font = comment_font(sidebar, true).to_pixels(rem_size);
+                let width = window
+                    .text_system()
+                    .shape_line(message.text().clone(), font, std::slice::from_ref(&run), None)
+                    .width;
+                assert!(!message.exceeds_lines(width + px(1.), font, 1, window));
+                assert!(message.exceeds_lines(width - font, font, 1, window));
+            }
+        });
     }
 
     #[test]

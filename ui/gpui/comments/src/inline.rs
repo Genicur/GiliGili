@@ -173,18 +173,32 @@ impl Message {
         .round()
     }
 
+    pub(super) fn reply_line_height(&self) -> Pixels {
+        if self.has_large_emote {
+            self.line_height()
+        } else {
+            rem(20.).to_pixels(self.rem_size).round()
+        }
+    }
+
     pub(super) fn has_images(&self) -> bool {
         !self.images.is_empty()
     }
 
-    pub(super) fn exceeds_lines(&self, width: Pixels, limit: usize, window: &Window) -> bool {
+    pub(super) fn exceeds_lines(
+        &self,
+        width: Pixels,
+        font_size: Pixels,
+        limit: usize,
+        window: &Window,
+    ) -> bool {
         if limit == 0 || self.text.is_empty() {
             return false;
         }
         if !self.may_exceed_lines(width, limit) {
             return false;
         }
-        inline_text::exceeds_lines(&self.text, self.rem_size, &self.images, width, limit, window)
+        inline_text::exceeds_lines(&self.text, font_size, &self.images, width, limit, window)
     }
 
     fn may_exceed_lines(&self, width: Pixels, limit: usize) -> bool {
@@ -614,7 +628,7 @@ mod exceeds_tests {
                         text.len()
                     );
                 }
-                assert_eq!(message.exceeds_lines(width, limit, window), exact);
+                assert_eq!(message.exceeds_lines(width, rem_size, limit, window), exact);
             }
             let short = Message::new("短评打卡", &emotes, rem_size);
             assert!(!short.may_exceed_lines(px(640.), 6));
