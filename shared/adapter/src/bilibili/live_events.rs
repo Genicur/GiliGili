@@ -32,6 +32,7 @@ use url::Host;
 use super::{
     Api, LIVE_API, LIVE_SITE, RequestError, USER_AGENT,
     danmaku::picture_url,
+    wire::{self, Packet, Packets},
     dynamics::read::response::{ident as positive, number, text as nonempty},
 };
 
@@ -40,7 +41,6 @@ const AUTH_REPLY: u32 = 8;
 const HEARTBEAT: u32 = 2;
 const HEARTBEAT_REPLY: u32 = 3;
 const NOTIFICATION: u32 = 5;
-const HEADER_BYTES: usize = 16;
 const MAX_FRAME_BYTES: usize = 1024 * 1024;
 const MAX_INFLATED_BYTES: usize = 4 * 1024 * 1024;
 const SOCKET_TIMEOUT: Duration = Duration::from_secs(8);
@@ -685,43 +685,7 @@ fn danmaku(info: &[&RawValue]) -> Option<LiveDanmaku> {
 }
 
 fn packet(operation: u32, body: &[u8]) -> Message {
-    let mut bytes = Vec::with_capacity(HEADER_BYTES + body.len());
-    bytes.extend(((HEADER_BYTES + body.len()) as u32).to_be_bytes());
-    bytes.extend((HEADER_BYTES as u16).to_be_bytes());
-    bytes.extend(1u16.to_be_bytes());
-    bytes.extend(operation.to_be_bytes());
-    bytes.extend(1u32.to_be_bytes());
-    bytes.extend(body);
-    Message::binary(bytes)
-}
-
-struct Packet<'a> {
-    version: u16,
-    operation: u32,
-    body: &'a [u8],
-}
-
-struct Packets<'a>(&'a [u8]);
-
-impl<'a> Iterator for Packets<'a> {
-    type Item = Packet<'a>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        let bytes = std::mem::take(&mut self.0);
-        let header = bytes.first_chunk::<HEADER_BYTES>()?;
-        let total = u32::from_be_bytes([header[0], header[1], header[2], header[3]]) as usize;
-        let header_len = u16::from_be_bytes([header[4], header[5]]) as usize;
-        if header_len < HEADER_BYTES {
-            return None;
-        }
-        let body = bytes.get(header_len..total)?;
-        self.0 = &bytes[total..];
-        Some(Packet {
-            version: u16::from_be_bytes([header[6], header[7]]),
-            operation: u32::from_be_bytes([header[8], header[9], header[10], header[11]]),
-            body,
-        })
-    }
+    Message::binary(wire::packet(operation, 1, body))
 }
 
 enum Signal {

@@ -24,6 +24,7 @@ pub mod pgc_reviews;
 pub mod search;
 pub mod segments;
 mod signing;
+mod wire;
 pub mod space;
 pub mod streams;
 pub mod subtitles;

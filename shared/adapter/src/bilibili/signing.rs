@@ -8,6 +8,7 @@ use reqwest::header::{self, HeaderValue};
 use serde::Deserialize;
 use url::{Url, form_urlencoded};
 
+use super::wire::signed_query;
 use super::{API, Api, Envelope, RequestError, SITE, api_error, http_error};
 use crate::bilibili::network::{HttpError, ResponseRead};
 
@@ -105,30 +106,6 @@ struct Nav {
 struct Images {
     img_url: String,
     sub_url: String,
-}
-
-fn signed_query(
-    params: impl IntoIterator<Item = (&'static str, String)>,
-    keys: &[u8; 64],
-    now: u64,
-) -> BTreeMap<&'static str, String> {
-    const ORDER: [usize; 32] = [
-        46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35, 27, 43, 5, 49, 33, 9, 42, 19, 29,
-        28, 14, 39, 12, 38, 41, 13,
-    ];
-    let mut params: BTreeMap<_, _> = params.into_iter().collect();
-    params.insert("wts", now.to_string());
-    let mut encoder = form_urlencoded::Serializer::new(String::new());
-    for (name, value) in &params {
-        let filtered = value.replace(['!', '\'', '(', ')', '*'], "");
-        encoder.append_pair(name, &filtered);
-    }
-    let query = encoder.finish().replace('+', "%20").replace("%7E", "~");
-    let mix = ORDER.map(|index| keys[index]);
-    let mut digest = Md5::new_with_prefix(query);
-    digest.update(mix);
-    params.insert("w_rid", format!("{:x}", digest.finalize()));
-    params
 }
 
 pub(super) fn sign_app_query<'a, S: Into<String>>(
