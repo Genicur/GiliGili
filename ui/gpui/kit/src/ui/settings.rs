@@ -814,14 +814,7 @@ fn preference_tab(
                     .focus_visible(|tab| tab.border_color(theme.ring))
             })
             .when(index > 0 && !chosen && selected != Some(index - 1), |tab| {
-                tab.child(
-                    div()
-                        .absolute()
-                        .left(-px(1.))
-                        .w(px(1.))
-                        .h(super::rem(14.))
-                        .bg(divider),
-                )
+                tab.child(div().absolute().left(-px(1.)).w(px(1.)).h(super::rem(14.)).bg(divider))
             })
             .child(label)
     }

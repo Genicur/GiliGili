@@ -382,8 +382,16 @@ fn switches_follow_desktop_contrast_and_custom_theme() {
     let light = light_glacier_palette();
     let dark = UiPalette::default();
     for (p, off, thumb) in [
-        (light, light.pressed.blend(light.ink.opacity(0.08)), light.popover),
-        (dark, dark.background.blend(dark.ink.opacity(0.24)), dark.ink),
+        (
+            light,
+            light.pressed.blend(light.ink.opacity(0.08)),
+            light.popover,
+        ),
+        (
+            dark,
+            dark.background.blend(dark.ink.opacity(0.24)),
+            dark.ink,
+        ),
     ] {
         assert_eq!(
             switch_colors(&p, true),
@@ -402,7 +410,10 @@ fn switches_follow_desktop_contrast_and_custom_theme() {
 #[test]
 fn light_settings_segments_follow_selection_tint_while_dark_stays_neutral() {
     let dark = UiPalette::default();
-    assert_eq!(tokens::segment_fill_for(&dark, true, false), dark.ink.opacity(0.09));
+    assert_eq!(
+        tokens::segment_fill_for(&dark, true, false),
+        dark.ink.opacity(0.09)
+    );
     assert_eq!(tokens::segment_ink_for(&dark, true), dark.ink);
     assert_eq!(tokens::segment_weight_for(&dark, true), FontWeight::MEDIUM);
     assert_eq!(tokens::segment_trough_bg_for(&dark), dark.background);

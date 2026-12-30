@@ -1,8 +1,8 @@
 use std::{path::PathBuf, rc::Rc};
 
 use gpui_kit::{
-    App, Context, Div, Entity, Focusable, IntoElement, PathPromptOptions, SharedString,
-    RenderOnce, Subscription, Window,
+    App, Context, Div, Entity, Focusable, IntoElement, PathPromptOptions, SharedString, RenderOnce,
+    Subscription, Window,
     assets::IconName,
     base::{
         input::{InputEvent, InputState},
@@ -374,7 +374,11 @@ pub(super) fn toggle_segment(
 ) -> ToggleSegment {
     let colors = ui::settings::SegmentColors::from_palette(palette);
     let style = ButtonCustomVariant::new(cx)
-        .foreground(if selected { colors.selected_ink } else { colors.muted })
+        .foreground(if selected {
+            colors.selected_ink
+        } else {
+            colors.muted
+        })
         .hover_foreground(if selected { colors.selected_ink } else { colors.ink })
         .hover(colors.hover(selected))
         .active(colors.pressed());
