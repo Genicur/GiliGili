@@ -1,0 +1,42 @@
+# 家庭局域网自托管模板（NAS / 软路由 / 家庭服务器）
+# 启动方式（仓库根目录执行）：docker compose -f apps/web/nsh/docker-compose.yml up -d --build
+# 若本机已执行 apps/web/nsh/build.sh 生成 dist/，可将下方 target 改为 runtime-prebuilt 以秒级构建。
+services:
+  giligili-web:
+    build:
+      context: ../../..
+      dockerfile: apps/web/nsh/Dockerfile
+      target: runtime
+    image: giligili-nsh-web:local
+    container_name: giligili-web
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=16m,noexec,nosuid,nodev
+    ports:
+      - "${GILIGILI_PORT:-8787}:8787"
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "8787"
+      # 可选：设置家庭访问口令（留空则不启用口令页，仍受默认局域网 IP 守卫保护）
+      GILIGILI_PASSCODE: "${GILIGILI_PASSCODE:-}"
+      # 默认仅允许局域网/回环/Tailscale 等私网 IP；不建议向公网开放
+      ALLOW_PUBLIC: "${ALLOW_PUBLIC:-0}"
+      # 仅在前方部署受信任的局域网反向代理时开启
+      # TRUST_PROXY: "1"
+      # ALLOWED_ORIGIN: "https://giligili.home.arpa"
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8787/healthz').then(r => r.ok ? r.json() : Promise.reject()).then(d => process.exit(d && d.ok && d.wasmBytes > 0 ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

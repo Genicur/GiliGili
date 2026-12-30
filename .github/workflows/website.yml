@@ -25,7 +25,13 @@ on:
       - 'assets/brand/logo.svg'
       - '.github/desktop-installers'
       - '.github/workflows/website.yml'
-      - 'scripts/web/package-site.py'
+      - 'scripts/web/**'
+      - 'scripts/mobile/nsh.rev'
+      - 'patches/nsh/core-test-id.patch'
+      - 'apps/web/nsh/**'
+      - 'apps/web/demo/**'
+      - 'ui/nsh/**'
+      - 'shared/**'
   workflow_dispatch:
     inputs:
       rebuild_nsh:
@@ -129,7 +135,7 @@ jobs:
             while IFS= read -r path; do
               [[ -z "$path" ]] && continue
               case "$path" in
-                apps/web/nsh/*|apps/web/demo/*|ui/nsh/*|shared/*|scripts/mobile/nsh.rev|patches/nsh/core-test-id.patch|scripts/web/sync-demos.sh)
+                apps/web/nsh/*|apps/web/demo/*|ui/nsh/*|shared/*|scripts/mobile/nsh.rev|patches/nsh/core-test-id.patch|scripts/web/sync-demos.sh|scripts/web/check-nsh.sh)
                   build_nsh=true
                   ;;
               esac
@@ -147,6 +153,69 @@ jobs:
             echo "r2_public_origin=$origin"
           } >> "$GITHUB_OUTPUT"
 
+  check_nsh_web:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Detect NSH web check scope
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          run_check=false
+          while IFS= read -r path; do
+            [[ -z "$path" ]] && continue
+            case "$path" in
+              apps/web/nsh/*|apps/web/demo/*|ui/nsh/*|shared/*|scripts/web/*|scripts/mobile/nsh.rev|patches/nsh/core-test-id.patch|.github/workflows/website.yml)
+                run_check=true
+                break
+                ;;
+            esac
+          done < <(git diff --name-only "$BASE_SHA" "$HEAD_SHA")
+          echo "run_check=$run_check" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        if: steps.scope.outputs.run_check == 'true'
+        with:
+          node-version: 24
+      - name: Check NSH web shell scripts
+        if: steps.scope.outputs.run_check == 'true'
+        run: bash -n apps/web/nsh/start.sh scripts/web/check-nsh.sh
+      - name: Install Rust target for NSH web check
+        if: steps.scope.outputs.run_check == 'true'
+        run: |
+          rustup toolchain install --profile minimal --no-self-update
+          rustup target add wasm32-unknown-unknown
+      - name: Cache NSH source
+        if: steps.scope.outputs.run_check == 'true'
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: outputs/mobile/build/sources/nsh-upstream
+          key: web-nsh-src-${{ hashFiles('scripts/mobile/nsh.rev') }}
+      - name: Checkout and patch pinned NSH runtime
+        if: steps.scope.outputs.run_check == 'true'
+        run: |
+          rev=$(tr -d '[:space:]' < scripts/mobile/nsh.rev)
+          mkdir -p outputs/mobile/build/sources
+          bash scripts/mobile/nsh-checkout outputs/mobile/build/sources/nsh-upstream "$rev"
+          rm -rf outputs/mobile/build/sources/nsh-runtime
+          cp -a outputs/mobile/build/sources/nsh-upstream outputs/mobile/build/sources/nsh-runtime
+          git -C outputs/mobile/build/sources/nsh-runtime apply "$PWD/patches/nsh/core-test-id.patch"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        if: steps.scope.outputs.run_check == 'true'
+        with:
+          shared-key: web-nsh-check-${{ hashFiles('scripts/mobile/nsh.rev', 'patches/nsh/core-test-id.patch') }}
+          cache-bin: 'false'
+          workspaces: apps/web/nsh
+      - name: Run NSH web regression checks
+        if: steps.scope.outputs.run_check == 'true'
+        run: bash scripts/web/check-nsh.sh --check-only
+
   build_nsh_demo:
     needs: detect
     if: needs.detect.outputs.build_nsh == 'true'
@@ -156,6 +225,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
       - name: Install Wasm optimization and bindgen tools
         run: |
           rustup toolchain install --profile minimal --no-self-update
@@ -195,8 +267,8 @@ jobs:
           shared-key: web-nsh-wasm-${{ hashFiles('scripts/mobile/nsh.rev', 'patches/nsh/core-test-id.patch') }}
           cache-bin: 'false'
           workspaces: apps/web/nsh
-      - name: Build NSH WebAssembly demo
-        run: bash apps/web/nsh/build.sh
+      - name: Build and verify NSH WebAssembly demo
+        run: bash scripts/web/check-nsh.sh --require-wasm-build
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: nsh-demo-dist
