@@ -21,7 +21,7 @@ pub use button::{
 pub(crate) use button::{phone_hit_slop, render_icon_button_outer};
 pub use filter_strip::{FilterItem, FilterStrip};
 pub(crate) use segmented::hold_feedback;
-pub use segmented::{SegmentedControl, SegmentedItem, segment_thumb_layer};
+pub use segmented::{SegmentedControl, SegmentedItem};
 
 pub(crate) trait ControlState {
     fn style(&self) -> tokens::ControlStyle;

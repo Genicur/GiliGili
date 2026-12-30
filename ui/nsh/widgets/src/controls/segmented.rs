@@ -34,15 +34,6 @@ impl SegmentedItem {
     }
 }
 
-pub fn segment_thumb_layer(radius: impl IntoReactive<f32> + Copy + 'static) -> View {
-    let radius = radius.into_reactive();
-    view()
-        .absolute()
-        .inset_0()
-        .pointer_events(PointerEvents::None)
-        .child(dynamic(move || thumb(radius.clone()).inset_0()))
-}
-
 fn thumb(radius: Reactive<f32>) -> View {
     view()
         .absolute()

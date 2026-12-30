@@ -758,7 +758,7 @@ fn extend_window(window: &mut Window, items: &Arc<[Danmaku]>) {
 }
 
 impl Window {
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     fn display_comments(
         &self,
         settings: &Comments,
