@@ -279,6 +279,34 @@ pub(super) fn editor_drag_row(
     }
 }
 
+pub(super) fn skeleton_row(b: Browser) -> View {
+    let geo = b.geometry.get();
+    let paged = b.in_home_pager();
+    view()
+        .flex_row()
+        .gap(px(geo.spacing))
+        .pb(px(geo.spacing))
+        .children((0..geo.columns).map(|_| {
+            view()
+                .w(px(geo.width))
+                .child(geo.metrics.skeleton(false, paged))
+        }))
+}
+
+pub(super) fn cards_row(b: Browser, start: usize, count: usize, preview: bool) -> View {
+    let geo = b.geometry.get();
+    view()
+        .w_full()
+        .flex_row()
+        .gap(px(geo.spacing))
+        .pb(px(geo.spacing))
+        .children((start..start + count).map(|idx| {
+            view()
+                .w(px(geo.width))
+                .child(b.video_card(move || idx, None, false, preview))
+        }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

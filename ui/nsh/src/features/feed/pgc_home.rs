@@ -978,17 +978,7 @@ fn notice(b: Browser, index: Option<usize>) -> View {
         });
         if status == Some(Status::Pending) || status.is_none() && b.load.with(FeedLoad::is_loading)
         {
-            let geo = b.geometry.get();
-            let paged = b.in_home_pager();
-            return view()
-                .flex_row()
-                .gap(px(geo.spacing))
-                .pb(px(geo.spacing))
-                .children((0..geo.columns).map(|_| {
-                    view()
-                        .w(px(geo.width))
-                        .child(geo.metrics.skeleton(false, paged))
-                }));
+            return modular::skeleton_row(b);
         }
         if status.is_none() && b.rows.with(|r| r.pgc_discovery.is_none()) {
             let error = b.load.with(|l| l.error().map(str::to_owned));
@@ -1057,22 +1047,7 @@ pub(super) fn line(b: Browser, at: Position, lines: Memo<Vec<Line>>, preview: bo
             }
             Line::Heading(i) => heading(b, i),
             Line::Notice(i, _) => notice(b, i),
-            Line::Cards(start, n) => {
-                let geo = b.geometry.get();
-                view()
-                    .w_full()
-                    .flex_row()
-                    .gap(px(geo.spacing))
-                    .pb(px(geo.spacing))
-                    .children((start..start + n).map(|idx| {
-                        view().w(px(geo.width)).child(b.video_card(
-                            move || idx,
-                            None,
-                            false,
-                            preview,
-                        ))
-                    }))
-            }
+            Line::Cards(start, n) => modular::cards_row(b, start, n, preview),
         })
     }))
 }
