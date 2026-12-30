@@ -12,9 +12,9 @@ use tokio::{
     time::timeout,
 };
 
-use app_core::cli::LaunchTarget;
+use app_core::cli::{LaunchTarget, MAX_PATH_BYTES};
 use super::{Activation, OPEN_FILE, ROOT_URI, Target, invalid_link, link_target, open_file_argument};
-use crate::desktop::video::{MAX_PATH_BYTES, validate_path_syntax};
+use crate::desktop::video::validate_path_syntax;
 
 const MAX_TOKEN_BYTES: usize = 4096;
 const MAX_FRAME_BYTES: usize = 6 * (MAX_PATH_BYTES + MAX_TOKEN_BYTES) + 128;

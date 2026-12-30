@@ -110,27 +110,43 @@ impl WindowClaims {
     }
 
     fn observe(&mut self, key: &ImageKey, cx: &mut App) {
-        if let Some(marker) = self.reads.get(key) {
-            marker.read(cx);
-        } else {
-            let marker = cx.new(|_| ());
-            marker.read(cx);
-            self.reads.insert(key.clone(), marker);
-        }
+        observe_read(&mut self.reads, key, cx);
     }
 
     fn retain_cached_views(&mut self, cx: &App) {
-        self.reads.retain(|key, marker| {
-            if self.images.contains(key) {
-                return true;
-            }
-            if cx.is_read_without_view(marker.entity_id()) {
-                self.images.insert(key.clone());
-                return true;
-            }
-            false
-        });
+        retain_cached_reads(&mut self.reads, &mut self.images, cx);
     }
+}
+
+pub(super) fn observe_read<K: Eq + std::hash::Hash + Clone>(
+    reads: &mut HashMap<K, Entity<()>>,
+    key: &K,
+    cx: &mut App,
+) {
+    if let Some(marker) = reads.get(key) {
+        marker.read(cx);
+    } else {
+        let marker = cx.new(|_| ());
+        marker.read(cx);
+        reads.insert(key.clone(), marker);
+    }
+}
+
+pub(super) fn retain_cached_reads<K: Eq + std::hash::Hash + Clone>(
+    reads: &mut HashMap<K, Entity<()>>,
+    active: &mut HashSet<K>,
+    cx: &App,
+) {
+    reads.retain(|key, marker| {
+        if active.contains(key) {
+            return true;
+        }
+        if cx.is_read_without_view(marker.entity_id()) {
+            active.insert(key.clone());
+            return true;
+        }
+        false
+    });
 }
 
 enum Status {

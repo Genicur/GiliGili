@@ -440,7 +440,6 @@ enum IconEffect {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MotionRule {
-    PulseOnChange,
     ConfirmOnTrue,
     Toggle { reject_when: bool },
 }
@@ -465,7 +464,6 @@ impl IconTransition {
                 IconEffect::None
             } else {
                 match rule {
-                    MotionRule::PulseOnChange => IconEffect::Pulse,
                     MotionRule::ConfirmOnTrue => {
                         if previous == 0 && key == 1 {
                             IconEffect::ConfirmPop
@@ -497,15 +495,6 @@ pub struct AnimatedIcon {
     key: u64,
     rule: MotionRule,
     icon: Icon,
-}
-
-pub fn pulse_on_change(id: impl Into<ElementId>, key: u64, icon: Icon) -> AnimatedIcon {
-    AnimatedIcon {
-        id: id.into(),
-        key,
-        rule: MotionRule::PulseOnChange,
-        icon,
-    }
 }
 
 pub fn confirm_pop(id: impl Into<ElementId>, confirmed: bool, icon: Icon) -> AnimatedIcon {

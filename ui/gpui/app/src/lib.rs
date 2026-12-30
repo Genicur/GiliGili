@@ -2773,7 +2773,7 @@ enum StartupInput {
     Resolved(Option<app_core::cli::LaunchTarget>),
 }
 
-#[allow(dead_code)]
+#[cfg(any(feature = "playback-test", feature = "memory-soak"))]
 fn run_with<B: Backend + 'static>(
     local: impl LocalData<Settings> + 'static,
     playback_backend: impl FnOnce(Application) -> B + 'static,

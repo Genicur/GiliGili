@@ -18,7 +18,7 @@ use app_core::{
     CoverSize,
     network::{Priority, ReadScope},
 };
-use gpui::{AppContext, BorrowAppContext, Entity};
+use gpui::{BorrowAppContext, Entity};
 use gpui_kit::{App, Bounds, Div, EntityId, Global, ObjectFit, Pixels, RenderImage, Task, Window, WindowId};
 use super::image_policy::{
     ImageRetry, Motion, Uploads, Visibility, FAST_UPLOADS, MAX_FAILURES, MAX_LOADS,
@@ -201,26 +201,11 @@ impl CoverWindow {
     }
 
     fn observe(&mut self, key: &CoverKey, cx: &mut App) {
-        if let Some(marker) = self.reads.get(key) {
-            marker.read(cx);
-        } else {
-            let marker = cx.new(|_| ());
-            marker.read(cx);
-            self.reads.insert(key.clone(), marker);
-        }
+        super::image_cache::observe_read(&mut self.reads, key, cx);
     }
 
     fn retain_cached_views(&mut self, cx: &App) {
-        self.reads.retain(|key, marker| {
-            if self.active.contains(key) {
-                return true;
-            }
-            if cx.is_read_without_view(marker.entity_id()) {
-                self.active.insert(key.clone());
-                return true;
-            }
-            false
-        });
+        super::image_cache::retain_cached_reads(&mut self.reads, &mut self.active, cx);
     }
 
     fn holds(&self, key: &CoverKey) -> bool {
@@ -1032,6 +1017,7 @@ pub(super) fn load(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::AppContext;
     const CACHE_BYTES: usize = 16 * 1024 * 1024;
     use image::DynamicImage;
     use super::super::render_cover;

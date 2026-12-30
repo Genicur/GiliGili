@@ -16,17 +16,9 @@ pub fn validate_path(path: &Path) -> io::Result<()> {
 }
 
 pub(super) fn validate_path_syntax(path: &Path) -> io::Result<()> {
-    if !path.is_absolute()
-        || !path
-            .to_str()
-            .is_some_and(|s| s.len() <= MAX_PATH_BYTES && !s.contains('\0'))
-    {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "播放器无法识别此本地路径"));
-    }
-    Ok(())
+    app_core::cli::validate_local_path_syntax(path)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error.to_string()))
 }
-
-pub(super) const MAX_PATH_BYTES: usize = 128 * 1024;
 
 #[cfg(any(target_os = "linux", windows))]
 pub use association::{enabled, set_enabled};
