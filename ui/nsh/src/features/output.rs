@@ -461,6 +461,55 @@ impl Levels {
     }
 }
 
+pub(super) fn set_audio_delay(shell: Shell, save: Task, dirty: Stored<Option<i32>>, ms: i32) {
+    let next = media_core::playback::normalize_audio_delay_ms(ms);
+    if shell.preferences.with_untracked(|p| p.audio_delay_ms) == next {
+        return;
+    }
+    shell.preferences.update(|p| p.audio_delay_ms = next);
+    dirty.replace(Some(next));
+    let client = shell.client.get();
+    save.start(async move {
+        timer(Duration::from_millis(250)).await;
+        if dirty.get() == Some(next) {
+            dirty.replace(None);
+            let _ = client.set_audio_delay_ms(next).await;
+        }
+    });
+}
+
+pub(super) fn flush_audio_delay(shell: Shell, save: Task, dirty: Stored<Option<i32>>) {
+    save.cancel();
+    if let Some(ms) = dirty.replace(None) {
+        let client = shell.client.get();
+        shell.owner.run(|| {
+            spawn(async move {
+                let _ = client.set_audio_delay_ms(ms).await;
+            });
+        });
+    }
+}
+
+pub(super) fn terminal_target() -> View {
+    view()
+        .role(AccessibilityRole::Button)
+        .flex_none()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .h(crate::terminal_cell().height)
+        .hover(|v| v.bg(tokens::HOVER))
+        .active(|v| v.bg(tokens::SELECTION))
+        .focus_visible(|v| v.bg(tokens::ACCENT_FILL))
+}
+
+pub(super) fn terminal_action(caption: &'static str, press: impl Fn() + 'static) -> View {
+    terminal_target()
+        .label(caption)
+        .on_press(press)
+        .child(label(caption, 14., tokens::INK))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

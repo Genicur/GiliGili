@@ -74,6 +74,18 @@ pub(crate) fn failure() -> RequestError {
     RequestError::Retryable("任务暂时无法执行，请重试。".to_owned())
 }
 
+pub(crate) fn recommendations_reader(app: &Application) -> Option<std::num::NonZeroU64> {
+    match app
+        .accounts()
+        .ok()?
+        .selected(app_core::accounts::Purpose::Recommendations)
+        .ok()?
+    {
+        app_core::accounts::Identity::Saved(uid) => Some(uid),
+        app_core::accounts::Identity::Guest => None,
+    }
+}
+
 #[cfg(any(test, feature = "test-fixtures"))]
 pub fn reset_transient_state_for_test() {
     history::set_remember(true);

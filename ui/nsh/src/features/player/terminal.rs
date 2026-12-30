@@ -1267,25 +1267,7 @@ impl Player {
     }
 }
 
-fn target() -> View {
-    view()
-        .role(AccessibilityRole::Button)
-        .flex_none()
-        .flex_row()
-        .items_center()
-        .justify_center()
-        .h(crate::terminal_cell().height)
-        .hover(|v| v.bg(tokens::HOVER))
-        .active(|v| v.bg(tokens::SELECTION))
-        .focus_visible(|v| v.bg(tokens::ACCENT_FILL))
-}
-
-fn action(caption: &'static str, press: impl Fn() + 'static) -> View {
-    target()
-        .label(caption)
-        .on_press(press)
-        .child(label(caption, 14., tokens::INK))
-}
+use crate::features::output::{terminal_action as action, terminal_target as target};
 
 fn icon_action(source: &'static str, caption: &'static str, press: impl Fn() + 'static) -> View {
     let button = target()

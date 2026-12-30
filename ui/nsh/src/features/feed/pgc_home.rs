@@ -730,49 +730,7 @@ pub(super) fn position(b: Browser, index: usize) -> usize {
         .unwrap_or_default()
 }
 
-fn chip(name: String, selected: bool, press: impl Fn() + 'static) -> View {
-    view()
-        .flex_none()
-        .h(px(44.))
-        .justify_center()
-        .role(AccessibilityRole::Button)
-        .accessibility_state(move || selection(selected))
-        .label(name.clone())
-        .on_press(press)
-        .active(|v| v.opacity(0.6))
-        .child(
-            view()
-                .rounded(px(tokens::radius::SM))
-                .px(px(9.))
-                .py(px(5.))
-                .bg(move || {
-                    if selected {
-                        tokens::active_fill_rgba()
-                    } else {
-                        tokens::transparent()
-                    }
-                })
-                .child(label(
-                    name,
-                    14.,
-                    if selected {
-                        tokens::ACCENT
-                    } else {
-                        tokens::MUTED
-                    },
-                )),
-        )
-}
-
-fn icon_action(
-    b: Browser,
-    glyph: &'static str,
-    name: &'static str,
-    press: impl Fn() + 'static,
-) -> View {
-    crate::kit::controls::icon_button(b.shell.ui_ctx, glyph, name, || false, || false, press)
-        .opacity(0.7)
-}
+use modular::{chip, icon_action};
 
 fn shortcuts(b: Browser) -> View {
     let home = b.pgc_home;
