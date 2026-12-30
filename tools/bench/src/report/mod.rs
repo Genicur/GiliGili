@@ -155,7 +155,8 @@ mod tests {
     fn auto_detects_and_compares_all_legacy_and_current_report_formats() -> Result<()> {
         let dir = tempfile::tempdir()?;
 
-        let published = showcase::Benchmark::published()?;
+        let mut published = showcase::Benchmark::published()?;
+        published.clients[0].version = "0.1.24".into();
         let base_show = dir.path().join("bench-a.json");
         let cand_show = dir.path().join("bench-b.json");
         fs::write(&base_show, serde_json::to_vec(&published)?)?;

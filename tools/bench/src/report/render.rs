@@ -1,6 +1,6 @@
 use super::showcase::{
-    ANDROID_CLIENTS, Benchmark, Client, DESKTOP_CLIENTS, HOME_SETTLE_SECS, PlaybackTiming, ScrollUsage,
-    Usage,
+    ANDROID_CLIENTS, Benchmark, Client, DESKTOP_CLIENTS, HOME_SETTLE_SECS, HomeMemory, PlaybackTiming,
+    ScrollUsage, Usage,
 };
 use crate::core::{TargetName, metrics::median};
 use anyhow::{Context, Result, bail, ensure};
@@ -71,7 +71,7 @@ fn build_summaries<'a>(
             client,
             name: label,
             color,
-            home: usage(&client.home)?,
+            home: HomeMemory::for_report(data).usage(&client.home)?,
             daily: usage(&client.daily)?,
             four_k: usage(&client.four_k)?,
             cold: middle(&client.cold_s)?,
@@ -106,18 +106,10 @@ fn timing_description(data: &Benchmark) -> (String, &'static str) {
     (conditions, warning)
 }
 
-fn rounds_text(runs: usize) -> String {
-    match runs {
-        1 => "单轮实测".to_string(),
-        3 => "各项取三轮中位数".to_string(),
-        _ => format!("各项取 {runs} 轮中位数"),
-    }
-}
-
 pub(super) fn desktop_report(data: &Benchmark) -> Result<(String, String)> {
     let clients = build_summaries(data, &DESKTOP_CLIENTS)?;
     let runs = clients[0].client.cold_s.len();
-    let count = rounds_text(runs);
+    let count = HomeMemory::for_report(data).rounds_label(runs);
     let giligili = clients
         .iter()
         .find(|c| c.client.name == TargetName::Giligili)
@@ -272,7 +264,7 @@ pub(super) fn desktop_report(data: &Benchmark) -> Result<(String, String)> {
 pub(super) fn android_report(data: &Benchmark) -> Result<(String, String, u32)> {
     let clients = build_summaries(data, &ANDROID_CLIENTS)?;
     let runs = clients[0].client.cold_s.len();
-    let count = rounds_text(runs);
+    let count = HomeMemory::for_report(data).rounds_label(runs);
     let giligili = clients
         .iter()
         .find(|c| c.client.name == TargetName::Giligili)
