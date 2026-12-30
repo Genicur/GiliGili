@@ -556,7 +556,7 @@ export function captureVideoSnapshot(video, container) {
   return { clear };
 }
 
-function concatBytes(parts) {
+export function concatBytes(parts) {
   let total = 0;
   for (const part of parts) total += part.byteLength;
   const out = new Uint8Array(total);
@@ -707,7 +707,7 @@ async function fetchDashHeader(candidates, startIdx, signal, onRetry) {
   return { mseEligible: false, candidateIndex: activeIdx };
 }
 
-function createBufferQueue(mediaSource, sourceBuffer) {
+export function createBufferQueue(mediaSource, sourceBuffer) {
   const queue = [];
   let running = false;
   let aborted = false;

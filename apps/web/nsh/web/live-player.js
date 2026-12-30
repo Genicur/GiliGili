@@ -1,4 +1,9 @@
-import { detectCodecFromMoov, getMediaSourceConstructor } from "./vod-mse.js";
+import {
+  concatBytes,
+  createBufferQueue,
+  detectCodecFromMoov,
+  getMediaSourceConstructor,
+} from "./vod-mse.js";
 
 const AAC_SAMPLE_RATES = [
   96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350,
@@ -218,7 +223,7 @@ function u32be(v) {
 function u64be(v) {
   const hi = Math.floor(v / 4294967296) >>> 0;
   const lo = v >>> 0;
-  return concatU8([u32be(hi), u32be(lo)]);
+  return concatBytes([u32be(hi), u32be(lo)]);
 }
 
 function asciiBytes(str) {
@@ -227,21 +232,9 @@ function asciiBytes(str) {
   return out;
 }
 
-function concatU8(parts) {
-  let total = 0;
-  for (const p of parts) total += p.byteLength;
-  const out = new Uint8Array(total);
-  let off = 0;
-  for (const p of parts) {
-    out.set(p, off);
-    off += p.byteLength;
-  }
-  return out;
-}
-
 function mp4Box(type, ...parts) {
-  const payload = concatU8(parts);
-  return concatU8([u32be(payload.byteLength + 8), asciiBytes(type), payload]);
+  const payload = concatBytes(parts);
+  return concatBytes([u32be(payload.byteLength + 8), asciiBytes(type), payload]);
 }
 
 function mp4FullBox(type, version, flags, ...parts) {
@@ -283,15 +276,15 @@ export function parseAudioSpecificConfig(asc) {
 
 function buildEsds(asc) {
   const ascLen = asc.byteLength;
-  const decSpecific = concatU8([new Uint8Array([0x05, ascLen]), asc]);
-  const decConfigBody = concatU8([
+  const decSpecific = concatBytes([new Uint8Array([0x05, ascLen]), asc]);
+  const decConfigBody = concatBytes([
     new Uint8Array([0x40, 0x15, 0x00, 0x00, 0x00, 0x00, 0x01, 0xf4, 0x00, 0x00, 0x01, 0xf4, 0x00]),
     decSpecific,
   ]);
-  const decConfig = concatU8([new Uint8Array([0x04, decConfigBody.byteLength]), decConfigBody]);
+  const decConfig = concatBytes([new Uint8Array([0x04, decConfigBody.byteLength]), decConfigBody]);
   const slConfig = new Uint8Array([0x06, 0x01, 0x02]);
-  const esBody = concatU8([new Uint8Array([0x00, 0x02, 0x00]), decConfig, slConfig]);
-  const esDesc = concatU8([new Uint8Array([0x03, esBody.byteLength]), esBody]);
+  const esBody = concatBytes([new Uint8Array([0x00, 0x02, 0x00]), decConfig, slConfig]);
+  const esDesc = concatBytes([new Uint8Array([0x03, esBody.byteLength]), esBody]);
   return mp4FullBox("esds", 0, 0, esDesc);
 }
 
@@ -495,7 +488,7 @@ export function buildFmp4InitSegment({ video = null, audio = null }) {
 
   moovParts.push(mp4Box("mvex", ...trexParts));
   const moov = mp4Box("moov", ...moovParts);
-  return concatU8([ftyp, moov]);
+  return concatBytes([ftyp, moov]);
 }
 
 export function buildFmp4MediaSegment({
@@ -537,7 +530,7 @@ export function buildFmp4MediaSegment({
   const traf = mp4Box("traf", tfhd, tfdt, trun);
   const moof = mp4Box("moof", mfhd, traf);
   const mdat = mp4Box("mdat", ...dataParts);
-  return concatU8([moof, mdat]);
+  return concatBytes([moof, mdat]);
 }
 
 export function parseFlvHeader(bytes) {
@@ -650,7 +643,7 @@ export function demuxMpegTsPackets(input) {
 
   const flushPes = (pes, target) => {
     if (!pes || pes.chunks.length === 0) return;
-    const raw = concatU8(pes.chunks);
+    const raw = concatBytes(pes.chunks);
     if (raw.byteLength < 9 || raw[0] !== 0 || raw[1] !== 0 || raw[2] !== 1) return;
     const ptsDtsFlags = (raw[7] >> 6) & 0x03;
     const headerLen = raw[8];
@@ -761,7 +754,7 @@ export function demuxMpegTsPackets(input) {
       cts: pes.pts - pes.dts,
       duration,
       isKeyframe,
-      data: concatU8(avccParts),
+      data: concatBytes(avccParts),
     });
   }
 
@@ -815,72 +808,6 @@ export function demuxMpegTsPackets(input) {
     channels,
     videoSamples,
     audioSamples,
-  };
-}
-
-function createLiveBufferQueue(mediaSource, sb) {
-  const queue = [];
-  let running = false;
-  let closed = false;
-
-  const waitEnd = () =>
-    new Promise((resolve) => {
-      if (!sb.updating) {
-        resolve();
-        return;
-      }
-      const done = () => {
-        sb.removeEventListener("updateend", done);
-        sb.removeEventListener("error", done);
-        resolve();
-      };
-      sb.addEventListener("updateend", done);
-      sb.addEventListener("error", done);
-    });
-
-  const drain = async () => {
-    if (running) return;
-    running = true;
-    try {
-      while (queue.length > 0 && !closed) {
-        const job = queue.shift();
-        if (mediaSource.readyState !== "open") {
-          job.resolve(false);
-          continue;
-        }
-        await waitEnd();
-        if (closed || mediaSource.readyState !== "open") {
-          job.resolve(false);
-          continue;
-        }
-        try {
-          const r = await job.fn(sb);
-          await waitEnd();
-          job.resolve(r);
-        } catch (err) {
-          job.reject(err);
-        }
-      }
-    } finally {
-      running = false;
-    }
-  };
-
-  return {
-    enqueue(fn) {
-      return new Promise((resolve, reject) => {
-        if (closed) {
-          resolve(false);
-          return;
-        }
-        queue.push({ fn, resolve, reject });
-        drain();
-      });
-    },
-    destroy() {
-      closed = true;
-      while (queue.length > 0) queue.shift().resolve(false);
-    },
   };
 }
 
@@ -1153,7 +1080,7 @@ export function createLivePlayer({
             throw new Error(`Unsupported live fMP4 MIME ${mime}`);
           }
           videoSb = mediaSource.addSourceBuffer(mime);
-          videoQueue = createLiveBufferQueue(mediaSource, videoSb);
+          videoQueue = createBufferQueue(mediaSource, videoSb);
           const vTrack = info?.tracks?.find((t) => t.kind === "video") || info;
           const aTrack = info?.tracks?.find((t) => t.kind === "audio");
           updateStats({
@@ -1182,7 +1109,7 @@ export function createLivePlayer({
             const vMime = `video/mp4; codecs="${vInfo.codec}"`;
             if (!Ctor.isTypeSupported(vMime)) throw new Error(`Unsupported TS video ${vMime}`);
             videoSb = mediaSource.addSourceBuffer(vMime);
-            videoQueue = createLiveBufferQueue(mediaSource, videoSb);
+            videoQueue = createBufferQueue(mediaSource, videoSb);
             const vInit = buildFmp4InitSegment({
               video: { trackId: 1, width: vInfo.width, height: vInfo.height, avcC: demuxed.avcC },
             });
@@ -1192,7 +1119,7 @@ export function createLivePlayer({
             const aMime = `audio/mp4; codecs="${aInfo.codec}"`;
             if (!Ctor.isTypeSupported(aMime)) throw new Error(`Unsupported TS audio ${aMime}`);
             audioSb = mediaSource.addSourceBuffer(aMime);
-            audioQueue = createLiveBufferQueue(mediaSource, audioSb);
+            audioQueue = createBufferQueue(mediaSource, audioSb);
             const aInit = buildFmp4InitSegment({
               audio: {
                 trackId: 2,
@@ -1458,7 +1385,7 @@ export function createLivePlayer({
           buffer = buffer.subarray(cursor);
           cursor = 0;
         }
-        buffer = buffer.byteLength === 0 ? value : concatU8([buffer, value]);
+        buffer = buffer.byteLength === 0 ? value : concatBytes([buffer, value]);
 
         if (!headerParsed) {
           if (buffer.byteLength < 13) continue;
@@ -1487,7 +1414,7 @@ export function createLivePlayer({
                   const vMime = `video/mp4; codecs="${videoInfo.codec}"`;
                   if (!Ctor.isTypeSupported(vMime)) throw new Error(`Unsupported FLV video ${vMime}`);
                   videoSb = mediaSource.addSourceBuffer(vMime);
-                  videoQueue = createLiveBufferQueue(mediaSource, videoSb);
+                  videoQueue = createBufferQueue(mediaSource, videoSb);
                   const initBytes = buildFmp4InitSegment({
                     video: {
                       trackId: 1,
@@ -1535,7 +1462,7 @@ export function createLivePlayer({
                   const aMime = `audio/mp4; codecs="${audioInfo.codec}"`;
                   if (!Ctor.isTypeSupported(aMime)) throw new Error(`Unsupported FLV audio ${aMime}`);
                   audioSb = mediaSource.addSourceBuffer(aMime);
-                  audioQueue = createLiveBufferQueue(mediaSource, audioSb);
+                  audioQueue = createBufferQueue(mediaSource, audioSb);
                   const initBytes = buildFmp4InitSegment({
                     audio: {
                       trackId: 2,

@@ -265,7 +265,7 @@ fn call_bili_json_raw_opts(
     wbi: bool,
     json_body: bool,
     referer: Option<&str>,
-) -> Result<(Value, Option<String>), RequestError> {
+) -> Result<Value, RequestError> {
     let reply = call_bili_proxy_opts(
         api_base,
         target,
@@ -278,9 +278,8 @@ fn call_bili_json_raw_opts(
         false,
         referer,
     )?;
-    let root: Value = serde_json::from_str(&reply.body)
-        .map_err(|_| RequestError::InvalidResponse(String::from("B 站接口返回非 JSON 数据。")))?;
-    Ok((root, None))
+    serde_json::from_str(&reply.body)
+        .map_err(|_| RequestError::InvalidResponse(String::from("B 站接口返回非 JSON 数据。")))
 }
 
 fn map_bili_code_error(code: i64, msg: &str) -> RequestError {
@@ -303,8 +302,8 @@ pub(crate) fn call_bili_json_opts(
     wbi: bool,
     json_body: bool,
     referer: Option<&str>,
-) -> Result<(Value, Option<String>), RequestError> {
-    let (root, _) = call_bili_json_raw_opts(
+) -> Result<Value, RequestError> {
+    let root = call_bili_json_raw_opts(
         api_base,
         target,
         method,
@@ -324,12 +323,11 @@ pub(crate) fn call_bili_json_opts(
             .unwrap_or("请求被拒绝");
         return Err(map_bili_code_error(code, msg));
     }
-    let payload = root
+    Ok(root
         .get("data")
         .or_else(|| root.get("result"))
         .cloned()
-        .unwrap_or(Value::Null);
-    Ok((payload, None))
+        .unwrap_or(Value::Null))
 }
 
 fn call_bili_json(
@@ -340,11 +338,11 @@ fn call_bili_json(
     cookie: Option<&HeaderValue>,
     form_body: Option<&str>,
     wbi: bool,
-) -> Result<(Value, Option<String>), RequestError> {
+) -> Result<Value, RequestError> {
     call_bili_json_opts(api_base, target, method, path_and_query, cookie, form_body, wbi, false, None)
 }
 
-fn encode_form_pairs<'a>(pairs: impl IntoIterator<Item = (&'a str, &'a str)>) -> String {
+pub(crate) fn encode_form_pairs<'a>(pairs: impl IntoIterator<Item = (&'a str, &'a str)>) -> String {
     let mut ser = url::form_urlencoded::Serializer::new(String::new());
     for (k, v) in pairs {
         ser.append_pair(k, v);
@@ -496,10 +494,6 @@ fn unsupported(feature: &str) -> RequestError {
     RequestError::Unavailable(format!("浏览器实时模式暂不支持{feature}。"))
 }
 
-fn danmaku_segment_index(position: Duration) -> u64 {
-    position.as_secs() / 360 + 1
-}
-
 fn parse_advanced_danmaku(content: &str, layer: DanmakuLayer) -> Option<DanmakuAdvanced> {
     let values: Vec<Value> = serde_json::from_str(content)
         .or_else(|_| serde_json::from_str(&content.replace('\n', "\\n").replace('\r', "\\r")))
@@ -645,7 +639,10 @@ fn parse_danmaku_rows(body: &str) -> Vec<Danmaku> {
                 .then(|| {
                     parse_advanced_danmaku(
                         &text,
-                        DanmakuLayer { segment: danmaku_segment_index(position), order: i },
+                        DanmakuLayer {
+                            segment: app_core::danmaku::segment_index(position),
+                            order: i,
+                        },
                     )
                     .map(Arc::new)
                 })
@@ -1463,9 +1460,7 @@ pub(crate) fn build_live_application_with_guest_ready(
     let mut client_state = LiveClientState::from_persisted(persisted, store, guest_ready.clone());
     client_state.account_revision = directory.revision;
     client_state.directory = directory.restore();
-    if !client_state.directory.sessions().is_empty()
-        || client_state.buvid.as_ref().is_some_and(|b| b.stored().contains(':'))
-    {
+    if !client_state.directory.sessions().is_empty() {
         guest_ready.store(true, Ordering::Release);
     }
     let state = Arc::new(Mutex::new(client_state));
@@ -1803,7 +1798,6 @@ impl Accounts for LiveAccounts {
         if next.stored().contains(':') {
             guard.guest_ready.store(true, Ordering::Release);
         }
-        guard.persist();
         Ok(true)
     }
 
@@ -1813,7 +1807,6 @@ impl Accounts for LiveAccounts {
         if value.is_some_and(|b| b.stored().contains(':')) {
             guard.guest_ready.store(true, Ordering::Release);
         }
-        guard.persist();
         Ok(())
     }
 }
@@ -2292,7 +2285,7 @@ struct LiveRemote {
 
 impl LiveRemote {
     fn bootstrap_guest(&self, existing: Option<Buvid>) -> Result<Buvid, AuthError> {
-        let (data, _) = call_bili_json_opts(
+        let data = call_bili_json_opts(
             &self.api_base,
             "api",
             "GET",
@@ -2425,7 +2418,7 @@ impl LiveRemote {
         wbi: bool,
         json_body: bool,
         referer: Option<&str>,
-    ) -> Result<(Value, Option<String>), RequestError> {
+    ) -> Result<Value, RequestError> {
         let eff = self.effective_cookie(target, path_and_query, cookie);
         call_bili_json_raw_opts(
             &self.api_base,
@@ -2451,7 +2444,7 @@ impl LiveRemote {
         wbi: bool,
         json_body: bool,
         referer: Option<&str>,
-    ) -> Result<(Value, Option<String>), RequestError> {
+    ) -> Result<Value, RequestError> {
         let eff = self.effective_cookie(target, path_and_query, cookie);
         call_bili_json_opts(
             &self.api_base,
@@ -2915,7 +2908,7 @@ impl Catalog for LiveRemote {
                 format!("https://www.bilibili.com/video/av{aid}/"),
             ),
         };
-        let (data, _) =
+        let data =
             self.bili_json_opts("api", "GET", &query, cookie, None, false, false, Some(&referer))?;
         let bvid = data
             .get("bvid")
@@ -3171,7 +3164,7 @@ impl Feeds for LiveRemote {
         };
         let guest_cookie = cookie.is_none().then(|| account_cookie(None, buvid)).flatten();
         let passed_cookie = cookie.or(guest_cookie.as_ref());
-        let (data, _) = self.bili_json_opts(
+        let data = self.bili_json_opts(
             "api",
             "GET",
             &path,
@@ -3197,7 +3190,7 @@ impl Feeds for LiveRemote {
     ) -> Result<FeedCardsPage, RequestError> {
         let pn = page.max(1);
         let path = format!("/x/web-interface/popular?ps=20&pn={pn}");
-        let (data, _) = self.bili_json_opts(
+        let data = self.bili_json_opts(
             "api",
             "GET",
             &path,
@@ -3227,7 +3220,7 @@ impl Feeds for LiveRemote {
         let pn = page.max(1);
         let path =
             format!("/x/web-interface/popular/precious?page={pn}&page_size=100&web_location=333.934");
-        let (data, _) = self.bili_json_opts(
+        let data = self.bili_json_opts(
             "api",
             "GET",
             &path,
@@ -3280,7 +3273,7 @@ impl Feeds for LiveRemote {
         match target {
             RankTarget::Region(rid) => {
                 let path = format!("/x/web-interface/ranking/v2?rid={rid}&type=all");
-                let (data, _) = self.bili_json_opts(
+                let data = self.bili_json_opts(
                     "api",
                     "GET",
                     &path,
@@ -3303,7 +3296,7 @@ impl Feeds for LiveRemote {
                     "/pgc/season/rank/web/list"
                 };
                 let path = format!("{endpoint}?season_type={kind}&day=3");
-                let (data, _) = self.bili_json_opts(
+                let data = self.bili_json_opts(
                     "api",
                     "GET",
                     &path,
@@ -3323,7 +3316,7 @@ impl Feeds for LiveRemote {
     }
 
     fn weekly_issues(&self, cookie: Option<&HeaderValue>) -> Result<Vec<WeeklyIssue>, RequestError> {
-        let (data, _) = self.bili_json_opts(
+        let data = self.bili_json_opts(
             "api",
             "GET",
             "/x/web-interface/popular/series/list?web_location=333.934",
@@ -3364,7 +3357,7 @@ impl Feeds for LiveRemote {
     fn weekly(&self, number: u32, cookie: Option<&HeaderValue>) -> Result<Vec<Card>, RequestError> {
         let path = format!("/x/web-interface/popular/series/one?number={number}&web_location=333.934");
         let referer = format!("https://www.bilibili.com/v/popular/weekly?num={number}");
-        let (data, _) =
+        let data =
             self.bili_json_opts("api", "GET", &path, cookie, None, true, false, Some(&referer))?;
         Ok(data
             .get("list")
@@ -3380,7 +3373,7 @@ impl Feeds for LiveRemote {
     ) -> Result<Vec<Card>, RequestError> {
         let path = format!("/x/web-interface/archive/related?bvid={bvid}");
         let referer = format!("https://www.bilibili.com/video/{bvid}/");
-        let (data, _) =
+        let data =
             self.bili_json_opts("api", "GET", &path, cookie, None, false, false, Some(&referer))?;
         let mut seen = HashSet::new();
         Ok(data
@@ -3446,7 +3439,7 @@ impl FeedActions for LiveRemote {
         .map(|_| ())
     }
     fn blocked_creators(&self, cookie: &HeaderValue) -> Result<HashSet<NonZeroU64>, RequestError> {
-        let (data, _) = call_bili_json(
+        let data = call_bili_json(
             &self.api_base,
             "api",
             "GET",
@@ -3593,7 +3586,7 @@ impl Search for LiveRemote {
             _ => {}
         }
         let referer = format!("https://search.bilibili.com/{search_type}?keyword={encoded_kw}");
-        let (data, _) =
+        let data =
             self.bili_json_opts("api", "GET", &path, cookie, None, true, false, Some(&referer))?;
         let rows = data.get("result").and_then(Value::as_array);
         let items: Vec<SearchItem> = rows
@@ -3774,7 +3767,7 @@ impl Search for LiveRemote {
     }
 
     fn search_hot(&self, cookie: Option<&HeaderValue>) -> Result<Vec<String>, RequestError> {
-        let (data, _) = self.bili_json_opts(
+        let data = self.bili_json_opts(
             "api",
             "GET",
             "/x/web-interface/wbi/search/square?limit=10",
@@ -3804,7 +3797,7 @@ impl Search for LiveRemote {
         &self,
         cookie: Option<&HeaderValue>,
     ) -> Result<Option<SearchDefault>, RequestError> {
-        if let Ok((data, _)) = self.bili_json_opts(
+        if let Ok(data) = self.bili_json_opts(
             "api",
             "GET",
             "/x/web-interface/wbi/search/default",
@@ -4538,7 +4531,7 @@ impl StreamsPort for LiveRemote {
                 };
                 let query = encode_form_pairs(params.iter().map(|(k, v)| (*k, v.as_str())));
                 let path = format!("{endpoint}?{query}");
-                let (data, _) = self.bili_json_opts(
+                let data = self.bili_json_opts(
                     "api",
                     "GET",
                     &path,
@@ -4672,7 +4665,7 @@ impl StreamsPort for LiveRemote {
         if audio_only {
             play_path.push_str("&only_audio=1");
         }
-        let (pdata, _) =
+        let pdata =
             self.bili_json_opts("live", "GET", &play_path, cookie, None, true, false, Some(&referer))?;
         if flag_enabled(pdata.get("encrypted")) && !flag_enabled(pdata.get("pwd_verified")) {
             return Err(RequestError::Unavailable(String::from("此直播间需要密码。")));
@@ -4722,7 +4715,7 @@ impl StreamsPort for LiveRemote {
     ) -> Result<LiveRoomInfo, RequestError> {
         let info_path = format!("/room/v1/Room/get_info?room_id={room}");
         let referer = format!("https://live.bilibili.com/{room}");
-        let (info_data, _) =
+        let info_data =
             self.bili_json_opts("live", "GET", &info_path, cookie, None, false, false, Some(&referer))?;
         let real_room_id = info_data
             .get("room_id")
@@ -4887,7 +4880,7 @@ impl Comments for LiveRemote {
             ("web_location", "1315875"),
         ]);
         let path = format!("/x/v2/reply/wbi/main?{query}");
-        let (root, _) = self.bili_json_raw_opts(
+        let root = self.bili_json_raw_opts(
             "api",
             "GET",
             &path,
@@ -4986,7 +4979,7 @@ impl Comments for LiveRemote {
         };
         let path =
             format!("/x/v2/reply/detail?type={type_code}&oid={}&root={id}&rpid={id}", subject.oid);
-        let (data, _) = self.bili_json_opts(
+        let data = self.bili_json_opts(
             "api",
             "GET",
             &path,
@@ -5018,7 +5011,7 @@ impl Comments for LiveRemote {
             "/x/v2/reply/reply?type={type_code}&oid={}&root={root}&pn={page}&ps=20",
             subject.oid
         );
-        let (data, _) = self.bili_json_opts(
+        let data = self.bili_json_opts(
             "api",
             "GET",
             &path,
@@ -5065,7 +5058,7 @@ impl Comments for LiveRemote {
             .and_then(|c| c.to_str().ok())
             .is_some_and(|s| s.split(';').any(|f| f.trim_start().starts_with("gili_web=")));
         let data = if signed_in {
-            let (panel, _) = self.bili_json_opts(
+            let panel = self.bili_json_opts(
                 "api",
                 "GET",
                 "/x/emote/user/panel/web?business=reply&web_location=333.1245",
@@ -5088,7 +5081,6 @@ impl Comments for LiveRemote {
                     false,
                     Some("https://www.bilibili.com/"),
                 )?
-                .0
             }
         } else {
             self.bili_json_opts(
@@ -5101,7 +5093,6 @@ impl Comments for LiveRemote {
                 false,
                 Some("https://www.bilibili.com/"),
             )?
-            .0
         };
         Ok(data
             .get("packages")
@@ -5197,7 +5188,7 @@ impl Comments for LiveRemote {
             fields.push(("at_name_to_mid", json!(draft.mentions).to_string()));
         }
         let body = encode_form_pairs(fields.iter().map(|(k, v)| (*k, v.as_str())));
-        let (data, _) = self.bili_json_opts(
+        let data = self.bili_json_opts(
             "api",
             "POST",
             "/x/v2/reply/add",
@@ -5469,7 +5460,10 @@ fn decode_dm_elem_pb(bytes: &[u8], order: usize) -> Result<Option<Danmaku>, ()> 
         .then(|| {
             parse_advanced_danmaku(
                 &text,
-                DanmakuLayer { segment: danmaku_segment_index(position), order },
+                DanmakuLayer {
+                    segment: app_core::danmaku::segment_index(position),
+                    order,
+                },
             )
             .map(Arc::new)
         })
@@ -5633,7 +5627,7 @@ impl DanmakuService for LiveRemote {
 
     fn block_rules(&self, session: &Session, buvid: Option<&Buvid>) -> Result<BlockRules, RequestError> {
         let cookie = session.cookie_header(buvid);
-        let (data, _) = self.bili_json_opts(
+        let data = self.bili_json_opts(
             "api",
             "GET",
             "/x/dm/filter/user",
@@ -5824,7 +5818,7 @@ impl DanmakuService for LiveRemote {
         let body = encode_form_pairs(fields.iter().map(|(k, v)| (*k, v.as_str())));
         let cookie = session.cookie_header(buvid);
         let referer = format!("https://www.bilibili.com/video/{bvid}/");
-        let (data, _) = self.bili_json_opts(
+        let data = self.bili_json_opts(
             "api",
             "POST",
             "/x/v2/dm/post",
@@ -5907,7 +5901,7 @@ impl DanmakuService for LiveRemote {
             ]);
         }
         let body = encode_form_pairs(fields.iter().map(|(k, v)| (*k, v.as_str())));
-        let (root, _) = self.bili_json_raw_opts(
+        let root = self.bili_json_raw_opts(
             "api",
             "POST",
             endpoint,
@@ -5932,7 +5926,7 @@ impl DanmakuService for LiveRemote {
 
     fn danmaku_vip(&self, session: &Session, buvid: Option<&Buvid>) -> Result<bool, RequestError> {
         let cookie = session.cookie_header(buvid);
-        let (nav, _) = self.bili_json_opts(
+        let nav = self.bili_json_opts(
             "api",
             "GET",
             "/x/web-interface/nav",
@@ -5979,7 +5973,7 @@ impl VideoActions for LiveRemote {
     fn video_tags(&self, bvid: &Bvid, cookie: Option<&HeaderValue>) -> Result<Vec<Tag>, RequestError> {
         let referer = format!("https://www.bilibili.com/video/{bvid}/");
         let path = format!("/x/web-interface/view/detail/tag?bvid={bvid}");
-        let (data, _) = self
+        let data = self
             .bili_json_opts("api", "GET", &path, cookie, None, false, false, Some(&referer))
             .or_else(|_| {
                 let fallback = format!("/x/tag/archive/tags?bvid={bvid}");
@@ -6013,7 +6007,7 @@ impl VideoActions for LiveRemote {
     ) -> Result<String, RequestError> {
         let referer = format!("https://www.bilibili.com/video/{bvid}/");
         let path = format!("/x/player/online/total?bvid={bvid}&cid={cid}");
-        let (data, _) =
+        let data =
             self.bili_json_opts("api", "GET", &path, cookie, None, false, false, Some(&referer))?;
         Ok(data.get("total").and_then(Value::as_str).unwrap_or("0").to_owned())
     }
@@ -6025,7 +6019,7 @@ impl VideoActions for LiveRemote {
     ) -> Result<Relation, RequestError> {
         let referer = format!("https://www.bilibili.com/video/{}/", target.bvid);
         let path = format!("/x/web-interface/archive/relation?aid={}&bvid={}", target.aid, target.bvid);
-        let (data, _) = self.bili_json_opts(
+        let data = self.bili_json_opts(
             "api",
             "GET",
             &path,
@@ -6112,7 +6106,7 @@ impl VideoActions for LiveRemote {
         pairs.push(("csrf", csrf));
         let body = encode_form_pairs(pairs);
         let referer = format!("https://www.bilibili.com/video/{}/", target.bvid);
-        let (root, _) = self.bili_json_raw_opts(
+        let root = self.bili_json_raw_opts(
             "api",
             "POST",
             "/x/web-interface/coin/add",
@@ -6146,7 +6140,7 @@ impl VideoActions for LiveRemote {
         pairs.push(("csrf", csrf));
         let body = encode_form_pairs(pairs);
         let referer = format!("https://www.bilibili.com/video/{}/", target.bvid);
-        let (root, _) = self.bili_json_raw_opts(
+        let root = self.bili_json_raw_opts(
             "api",
             "POST",
             "/x/web-interface/archive/like/triple",
@@ -6186,7 +6180,7 @@ impl VideoActions for LiveRemote {
             "/x/v3/fav/folder/created/list-all?type=2&rid={}&up_mid={}",
             target.aid, account.mid
         );
-        let (data, _) = self.bili_json_opts(
+        let data = self.bili_json_opts(
             "api",
             "GET",
             &path,
@@ -6277,7 +6271,7 @@ impl LiveDirectory for LiveRemote {
                 })
                 .unwrap_or_default()
         };
-        let (data, _) = match self.bili_json_opts(
+        let data = match self.bili_json_opts(
             "live",
             "GET",
             &path,
@@ -6318,7 +6312,7 @@ impl LiveDirectory for LiveRemote {
         cookie: &HeaderValue,
     ) -> Result<LiveRoomPage, RequestError> {
         let path = format!("/xlive/web-ucenter/user/following?page={page}&page_size=24");
-        let (data, _) = call_bili_json_opts(
+        let data = call_bili_json_opts(
             &self.api_base,
             "live",
             "GET",
@@ -6363,7 +6357,7 @@ impl LiveDirectory for LiveRemote {
     }
 
     fn live_areas(&self, cookie: Option<&HeaderValue>) -> Result<Vec<LiveArea>, RequestError> {
-        let (data, _) = call_bili_json_opts(
+        let data = call_bili_json_opts(
             &self.api_base,
             "live",
             "GET",
@@ -6427,7 +6421,7 @@ impl LiveDirectory for LiveRemote {
         let path = format!(
             "/xlive/web-interface/v1/second/getList?platform=web&parent_area_id={parent}&area_id={area_id}&sort_type={sort_str}&page={page}"
         );
-        let (data, _) = call_bili_json(&self.api_base, "live", "GET", &path, cookie, None, true)?;
+        let data = call_bili_json(&self.api_base, "live", "GET", &path, cookie, None, true)?;
         let rooms = data
             .get("list")
             .and_then(Value::as_array)
@@ -6461,7 +6455,7 @@ impl LiveDirectory for LiveRemote {
 
 impl Authentication for LiveRemote {
     fn begin_qr(&self) -> Result<QrChallenge, AuthError> {
-        let (data, _) = call_bili_json_opts(
+        let data = call_bili_json_opts(
             &self.api_base,
             "passport",
             "GET",
@@ -6504,7 +6498,7 @@ impl Authentication for LiveRemote {
         let encoded_key: String =
             url::form_urlencoded::byte_serialize(challenge.key().as_bytes()).collect();
         let path = format!("/x/passport-login/web/qrcode/poll?qrcode_key={encoded_key}");
-        let (data, _) = call_bili_json_opts(
+        let data = call_bili_json_opts(
             &self.api_base,
             "passport",
             "GET",
@@ -6540,7 +6534,7 @@ impl Authentication for LiveRemote {
 
     fn recheck_session(&self, session: &Session, buvid: Option<&Buvid>) -> Result<Session, AuthError> {
         let header = session.cookie_header(buvid);
-        let (nav, _) = call_bili_json_opts(
+        let nav = call_bili_json_opts(
             &self.api_base,
             "api",
             "GET",
@@ -6616,7 +6610,7 @@ impl Subtitles for LiveRemote {
     ) -> Result<Vec<OnlineTrack>, RequestError> {
         let path = format!("/x/player/wbi/v2?bvid={bvid}&cid={cid}");
         let referer = format!("https://www.bilibili.com/video/{bvid}/");
-        let (data, _) =
+        let data =
             self.bili_json_opts("api", "GET", &path, cookie, None, true, false, Some(&referer))?;
         let tracks = data
             .get("subtitle")
@@ -6645,7 +6639,7 @@ impl Subtitles for LiveRemote {
     ) -> Result<Option<NonZeroU64>, RequestError> {
         let path = format!("/x/player/wbi/v2?bvid={bvid}&cid={cid}");
         let referer = format!("https://www.bilibili.com/video/{bvid}/");
-        if let Ok((data, _)) =
+        if let Ok(data) =
             self.bili_json_opts("api", "GET", &path, Some(cookie), None, true, false, Some(&referer))
         {
             return Ok(data
@@ -6869,7 +6863,7 @@ impl Timeline for LiveRemote {
     ) -> Result<Vec<Chapter>, RequestError> {
         let path = format!("/x/player/wbi/v2?bvid={bvid}&cid={cid}");
         let referer = format!("https://www.bilibili.com/video/{bvid}/");
-        let (data, _) =
+        let data =
             self.bili_json_opts("api", "GET", &path, cookie, None, true, false, Some(&referer))?;
         let mut chapters: Vec<Chapter> = data
             .get("view_points")
@@ -6900,7 +6894,7 @@ impl Timeline for LiveRemote {
     ) -> Option<Storyboard> {
         let path = format!("/x/player/videoshot?bvid={bvid}&cid={cid}&index=1");
         let referer = format!("https://www.bilibili.com/video/{bvid}/");
-        let (data, _) = self
+        let data = self
             .bili_json_opts("api", "GET", &path, cookie, None, false, false, Some(&referer))
             .ok()?;
         if let Some(sb) = build_storyboard(&data, None) {
@@ -6940,7 +6934,7 @@ impl Articles for LiveRemote {
         match source {
             ArticleSource::Opus(id) => {
                 let path = format!("/x/polymer/web-dynamic/v1/opus/detail?id={id}");
-                let (data, _) = call_bili_json(&self.api_base, "api", "GET", &path, cookie, None, true)?;
+                let data = call_bili_json(&self.api_base, "api", "GET", &path, cookie, None, true)?;
                 let item = data.get("item").unwrap_or(&data);
                 let modules = item.get("modules").and_then(Value::as_array);
                 let mut title = None;
@@ -7048,8 +7042,7 @@ impl Articles for LiveRemote {
             }
             ArticleSource::Read(cvid) => {
                 let path = format!("/x/article/viewinfo?id={cvid}");
-                let (data, _) =
-                    call_bili_json(&self.api_base, "api", "GET", &path, cookie, None, false)?;
+                let data = call_bili_json(&self.api_base, "api", "GET", &path, cookie, None, false)?;
                 let title = data.get("title").and_then(Value::as_str).map(str::to_owned);
                 let author =
                     data.get("mid")
@@ -7179,7 +7172,7 @@ impl DynamicRead for LiveRemote {
             path.push_str("&offset=");
             path.push_str(&encoded);
         }
-        let (root, _) =
+        let root =
             self.bili_json_raw_opts("api", "GET", &path, cookie, None, true, false, Some(&referer))?;
         let code = root.get("code").and_then(Value::as_i64).unwrap_or(-1);
         if code == 4101132 {
@@ -7202,7 +7195,7 @@ impl DynamicRead for LiveRemote {
         let encoded: String = url::form_urlencoded::byte_serialize(baseline.as_bytes()).collect();
         let path =
             format!("/x/polymer/web-dynamic/v1/feed/all/update?type=all&update_baseline={encoded}");
-        if let Ok((data, _)) = self.bili_json_opts(
+        if let Ok(data) = self.bili_json_opts(
             "api",
             "GET",
             &path,
@@ -7235,7 +7228,7 @@ impl DynamicRead for LiveRemote {
                 id.0
             ),
         };
-        let (data, _) = self.bili_json_opts(
+        let data = self.bili_json_opts(
             "api",
             "GET",
             &path,
@@ -7256,7 +7249,7 @@ impl DynamicRead for LiveRemote {
                 "/x/polymer/web-dynamic/v1/opus/detail?id={}&timezone_offset=-480&features={opus_features}",
                 post.id.0
             );
-            if let Ok((opus_data, _)) = self.bili_json_opts(
+            if let Ok(opus_data) = self.bili_json_opts(
                 "api",
                 "GET",
                 &opus_path,
@@ -7281,7 +7274,7 @@ impl DynamicRead for LiveRemote {
         _offset: Option<&str>,
         cookie: Option<&HeaderValue>,
     ) -> Result<DynamicPage<FollowedAuthor>, RequestError> {
-        let (data, _) = call_bili_json_opts(
+        let data = call_bili_json_opts(
             &self.api_base,
             "api",
             "GET",
@@ -7326,7 +7319,7 @@ impl DynamicRead for LiveRemote {
         let kw: String =
             url::form_urlencoded::byte_serialize(keyword.unwrap_or("").trim().as_bytes()).collect();
         let path = format!("/x/topic/pub/search?keywords={kw}&page_size=20");
-        let (data, _) = call_bili_json(&self.api_base, "api", "GET", &path, cookie, None, false)?;
+        let data = call_bili_json(&self.api_base, "api", "GET", &path, cookie, None, false)?;
         Ok(data
             .get("topic_items")
             .and_then(Value::as_array)
@@ -7349,7 +7342,7 @@ impl DynamicRead for LiveRemote {
         cookie: Option<&HeaderValue>,
     ) -> Result<TopicDetail, RequestError> {
         let path = format!("/x/topic/web/details/top?topic_id={id}");
-        let (data, _) = call_bili_json(&self.api_base, "api", "GET", &path, cookie, None, false)?;
+        let data = call_bili_json(&self.api_base, "api", "GET", &path, cookie, None, false)?;
         let item = data.get("top_details").and_then(|d| d.get("topic_item"));
         Ok(TopicDetail {
             topic: Topic {
@@ -7388,7 +7381,7 @@ impl DynamicRead for LiveRemote {
             path.push_str("&offset=");
             path.push_str(off);
         }
-        let (data, _) = call_bili_json(&self.api_base, "api", "GET", &path, cookie, None, false)?;
+        let data = call_bili_json(&self.api_base, "api", "GET", &path, cookie, None, false)?;
         let items = data
             .get("items")
             .and_then(Value::as_array)
@@ -7429,7 +7422,7 @@ impl DynamicRead for LiveRemote {
         let kw: String =
             url::form_urlencoded::byte_serialize(keyword.unwrap_or("").trim().as_bytes()).collect();
         let path = format!("/x/polymer/web-dynamic/v1/mention/search?keyword={kw}");
-        let (data, _) = call_bili_json(&self.api_base, "api", "GET", &path, cookie, None, false)?;
+        let data = call_bili_json(&self.api_base, "api", "GET", &path, cookie, None, false)?;
         let mut out = Vec::new();
         if let Some(groups) = data.get("groups").and_then(Value::as_array) {
             for g in groups {
@@ -7461,7 +7454,7 @@ impl DynamicRead for LiveRemote {
         cookie: Option<&HeaderValue>,
     ) -> Result<DynamicVote, RequestError> {
         let path = format!("/x/vote/vote_info?vote_id={id}");
-        let (data, _) = call_bili_json(&self.api_base, "api", "GET", &path, cookie, None, false)?;
+        let data = call_bili_json(&self.api_base, "api", "GET", &path, cookie, None, false)?;
         let info = data.get("info").unwrap_or(&data);
         let options = info
             .get("options")
@@ -7632,7 +7625,7 @@ impl DynamicWrite for LiveRemote {
             ("x-bili-web-req-json", r#"{"spm_id": "333.999"}"#),
         ]);
         let path = format!("/x/dynamic/feed/create/dyn?{query}");
-        let (data, _) = self.bili_json_opts(
+        let data = self.bili_json_opts(
             "api",
             "POST",
             &path,
@@ -7831,7 +7824,7 @@ impl Favorites for LiveRemote {
         cookie: &HeaderValue,
     ) -> Result<Vec<Folder>, RequestError> {
         let path = format!("/x/v3/fav/folder/created/list-all?up_mid={owner}");
-        let (data, _) = call_bili_json(&self.api_base, "api", "GET", &path, Some(cookie), None, false)?;
+        let data = call_bili_json(&self.api_base, "api", "GET", &path, Some(cookie), None, false)?;
         Ok(data
             .get("list")
             .and_then(Value::as_array)
@@ -7891,7 +7884,7 @@ impl Favorites for LiveRemote {
         let path = format!(
             "/x/v3/fav/resource/list?media_id={media_id}&pn={pn}&ps=20&keyword={kw}&order={order_str}&type=0&tid=0&platform=web"
         );
-        let (data, _) = call_bili_json(&self.api_base, "api", "GET", &path, cookie, None, false)?;
+        let data = call_bili_json(&self.api_base, "api", "GET", &path, cookie, None, false)?;
         let info = data.get("info").and_then(|i| self.parse_folder(i));
         let items = data
             .get("medias")
@@ -7911,7 +7904,7 @@ impl Favorites for LiveRemote {
     ) -> Result<SubscriptionPage, RequestError> {
         let pn = page.max(1);
         let path = format!("/x/v3/fav/folder/collected/list?pn={pn}&ps=20&up_mid={owner}&platform=web");
-        let (data, _) = call_bili_json(&self.api_base, "api", "GET", &path, Some(cookie), None, false)?;
+        let data = call_bili_json(&self.api_base, "api", "GET", &path, Some(cookie), None, false)?;
         let items = data
             .get("list")
             .and_then(Value::as_array)
@@ -7946,7 +7939,7 @@ impl Favorites for LiveRemote {
     ) -> Result<FavoritePage, RequestError> {
         let pn = page.max(1);
         let path = format!("/x/space/fav/season/list?season_id={id}&pn={pn}&ps=20");
-        let (data, _) = call_bili_json(&self.api_base, "api", "GET", &path, cookie, None, false)?;
+        let data = call_bili_json(&self.api_base, "api", "GET", &path, cookie, None, false)?;
         let info = data.get("info").and_then(|i| self.parse_folder(i));
         let items = data
             .get("medias")
@@ -7982,7 +7975,7 @@ impl Favorites for LiveRemote {
                 format!("title={title}&intro={intro}&privacy={privacy}&csrf={csrf}"),
             )
         };
-        let (data, _) = call_bili_json(
+        let data = call_bili_json(
             &self.api_base,
             "api",
             "POST",
@@ -8268,7 +8261,7 @@ impl Library for LiveRemote {
                 };
                 let path =
                     format!("/x/v2/history/toview/web?ps=20&pn={pn}&key={kw}&viewed={viewed}&asc={asc}");
-                let (data, _) =
+                let data =
                     call_bili_json(&self.api_base, "api", "GET", &path, Some(cookie), None, false)?;
                 let items: Vec<ListItem> = data
                     .get("list")
@@ -8359,7 +8352,7 @@ impl Library for LiveRemote {
                     }
                     p
                 };
-                let (data, _) =
+                let data =
                     call_bili_json(&self.api_base, "api", "GET", &path, Some(cookie), None, false)?;
                 let categories = data.get("tab").and_then(Value::as_array).map(|tabs| {
                     tabs.iter()
@@ -8499,7 +8492,7 @@ impl Library for LiveRemote {
     }
 
     fn history_paused(&self, cookie: &HeaderValue) -> Result<bool, RequestError> {
-        let (data, _) = call_bili_json(
+        let data = call_bili_json(
             &self.api_base,
             "api",
             "GET",
@@ -8641,7 +8634,7 @@ impl SeasonCatalog for LiveRemote {
             SeasonLink::Season(id) => format!("/pgc/view/web/season?season_id={id}"),
             SeasonLink::Episode(id) => format!("/pgc/view/web/season?ep_id={id}"),
             SeasonLink::Media(id) => {
-                let (mdata, _) = call_bili_json(
+                let mdata = call_bili_json(
                     &self.api_base,
                     "api",
                     "GET",
@@ -8662,7 +8655,7 @@ impl SeasonCatalog for LiveRemote {
                 return Err(unsupported("课堂课程详情"));
             }
         };
-        let (data, _) = call_bili_json(&self.api_base, "api", "GET", &path, cookie, None, false)?;
+        let data = call_bili_json(&self.api_base, "api", "GET", &path, cookie, None, false)?;
         let id = data
             .get("season_id")
             .and_then(parse_u64_field)
@@ -8835,7 +8828,7 @@ impl SeasonCatalog for LiveRemote {
         cookie: Option<&HeaderValue>,
     ) -> Result<Vec<RelatedSeason>, RequestError> {
         let path = format!("/pgc/season/web/related/recommend?season_id={season_id}");
-        let (data, _) = call_bili_json(&self.api_base, "api", "GET", &path, cookie, None, false)?;
+        let data = call_bili_json(&self.api_base, "api", "GET", &path, cookie, None, false)?;
         Ok(data
             .get("season")
             .and_then(Value::as_array)
@@ -8883,7 +8876,7 @@ impl Seasons for LiveRemote {
         account: &VideoAccount<'_>,
     ) -> Result<FollowStatus, RequestError> {
         let path = format!("/pgc/view/web/season/user/status?season_id={season}");
-        let (data, _) =
+        let data =
             call_bili_json(&self.api_base, "api", "GET", &path, Some(account.cookie), None, false)?;
         if data.get("follow").and_then(Value::as_u64) != Some(1) {
             return Ok(FollowStatus::Unfollowed);
@@ -8933,7 +8926,7 @@ impl Seasons for LiveRemote {
         account: &VideoAccount<'_>,
     ) -> Result<Relation, RequestError> {
         let path = format!("/pgc/season/episode/community?ep_id={episode}");
-        let (data, _) =
+        let data =
             call_bili_json(&self.api_base, "api", "GET", &path, Some(account.cookie), None, false)?;
         Ok(Relation {
             vote: if data.get("like").and_then(Value::as_u64) == Some(1) {
@@ -8971,7 +8964,7 @@ impl SeasonDirectory for LiveRemote {
         let path = format!(
             "/pgc/season/index/result?st={season_type}&order=3&season_version=-1&spoken_language_type=-1&area=-1&is_finish=-1&copyright=-1&season_status=-1&season_month=-1&year=-1&style_id=-1&sort=0&page={page}&season_type={season_type}&pagesize=20&type=1"
         );
-        let (data, _) = call_bili_json(&self.api_base, "api", "GET", &path, cookie, None, false)?;
+        let data = call_bili_json(&self.api_base, "api", "GET", &path, cookie, None, false)?;
         let cards = data
             .get("list")
             .and_then(Value::as_array)
@@ -8989,7 +8982,7 @@ impl SeasonDirectory for LiveRemote {
         cookie: &HeaderValue,
     ) -> Result<PgcWatchPage, RequestError> {
         let path = build_history_cursor_path("archive", after, 30);
-        let (data, _) = self.bili_json_opts(
+        let data = self.bili_json_opts(
             "api",
             "GET",
             &path,
@@ -9022,7 +9015,7 @@ impl SeasonDirectory for LiveRemote {
             IndexCategory::Film(FilmCategory::All) => 2,
         };
         let path = format!("/pgc/season/index/condition?season_type={st}&type=1");
-        let (data, _) = call_bili_json(&self.api_base, "api", "GET", &path, cookie, None, false)?;
+        let data = call_bili_json(&self.api_base, "api", "GET", &path, cookie, None, false)?;
         let mut groups = Vec::new();
         if let Some(orders) = data.get("order").and_then(Value::as_array) {
             let opts: Vec<IndexOption> = orders
@@ -9127,7 +9120,7 @@ impl SeasonDirectory for LiveRemote {
             .collect::<Vec<_>>()
             .join("&");
         let path = format!("/pgc/season/index/result?{query}");
-        let (data, _) = call_bili_json(&self.api_base, "api", "GET", &path, cookie, None, false)?;
+        let data = call_bili_json(&self.api_base, "api", "GET", &path, cookie, None, false)?;
         let cards = data
             .get("list")
             .and_then(Value::as_array)
@@ -9161,7 +9154,7 @@ impl SeasonDirectory for LiveRemote {
         let path = format!(
             "/x/space/bangumi/follow/list?type={type_code}&follow_status={status_code}&pn={pn}&ps=15&vmid={uid}"
         );
-        let (data, _) = call_bili_json(&self.api_base, "api", "GET", &path, Some(cookie), None, false)?;
+        let data = call_bili_json(&self.api_base, "api", "GET", &path, Some(cookie), None, false)?;
         let items: Vec<FollowedSeason> = data
             .get("list")
             .and_then(Value::as_array)
@@ -9225,7 +9218,7 @@ impl Reviews for LiveRemote {
             ReviewSort::Newest => 1,
         };
         let path = format!("{endpoint}?media_id={media_id}&ps=20&sort={sort_code}");
-        let (data, _) = call_bili_json(&self.api_base, "api", "GET", &path, cookie, None, false)?;
+        let data = call_bili_json(&self.api_base, "api", "GET", &path, cookie, None, false)?;
         let items: Vec<Review> = data
             .get("list")
             .and_then(Value::as_array)
@@ -9631,7 +9624,7 @@ impl WatchRemote for LiveRemote {
         cookie: &HeaderValue,
     ) -> Result<RecentWatchPage, RequestError> {
         let path = build_history_cursor_path("archive", after, 20);
-        let (data, _) = self.bili_json_opts(
+        let data = self.bili_json_opts(
             "api",
             "GET",
             &path,
@@ -9653,7 +9646,7 @@ impl WatchRemote for LiveRemote {
     ) -> Result<Option<WatchPoint>, RequestError> {
         let path = format!("/x/player/wbi/v2?bvid={bvid}&cid={cid}");
         let referer = format!("https://www.bilibili.com/video/{bvid}/");
-        let (data, _) =
+        let data =
             self.bili_json_opts("api", "GET", &path, Some(cookie), None, true, false, Some(&referer))?;
         let resp_cid = data
             .get("cid")
@@ -9681,7 +9674,7 @@ impl WatchRemote for LiveRemote {
     ) -> Result<Option<Progress>, RequestError> {
         let path = format!("/pgc/view/web/season?season_id={}", target.season);
         let referer = SeasonLink::Episode(target.episode).address();
-        let (data, _) =
+        let data =
             self.bili_json_opts("api", "GET", &path, Some(cookie), None, false, false, Some(&referer))?;
         parse_season_progress_data(&data, target)
     }
@@ -9784,7 +9777,7 @@ impl LinkResolver for LiveRemote {
             path.push('?');
             path.push_str(q);
         }
-        let (data, _) = call_bili_json(&self.api_base, "shortlink", "GET", &path, None, None, false)?;
+        let data = call_bili_json(&self.api_base, "shortlink", "GET", &path, None, None, false)?;
         let resolved = data
             .get("url")
             .and_then(Value::as_str)

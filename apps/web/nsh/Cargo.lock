@@ -824,7 +824,6 @@ dependencies = [
  "chrono",
  "giligili-demo",
  "http",
- "log",
  "media-core",
  "nsh-base",
  "nsh-client",

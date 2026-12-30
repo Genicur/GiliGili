@@ -491,7 +491,7 @@ fn fetch_initial_history(
 ) {
     let referer = format!("https://live.bilibili.com/{room}");
     let history_path = format!("/xlive/web-room/v1/dM/gethistory?roomid={room}&room_type=0");
-    if let Ok((data, _)) = call_bili_json_opts(
+    if let Ok(data) = call_bili_json_opts(
         api_base,
         "live",
         "GET",
@@ -545,7 +545,7 @@ fn fetch_initial_history(
             Some(&referer),
         )
     });
-    if let Ok((data, _)) = sc_data
+    if let Ok(data) = sc_data
         && let Some(list) = data.get("list").and_then(Value::as_array)
     {
         let now = media_core::time::system_now();
@@ -568,7 +568,7 @@ fn fetch_danmu_join_info(
 ) -> Result<DanmuJoinInfo, RequestError> {
     let referer = format!("https://live.bilibili.com/{room}");
     let path = format!("/xlive/web-room/v1/index/getDanmuInfo?id={room}&type=0&web_location=444.8");
-    let (data, _) =
+    let data =
         call_bili_json_opts(api_base, "live", "GET", &path, cookie, None, true, false, Some(&referer))?;
     let token = data.get("token").and_then(Value::as_str).unwrap_or("").to_owned();
     let hosts = parse_danmu_hosts(&data);
