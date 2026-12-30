@@ -29,7 +29,12 @@ pub(super) fn large_geometry(
         let target = manual.map_or_else(
             || {
                 if timeline && width >= 1280. {
-                    DynamicsGrid::default_width(width, 1.).min(width)
+                    let auto = DynamicsGrid::default_width(width, 1.).min(width);
+                    if ctx.desktop_wide_sidebar {
+                        auto.min(1560.)
+                    } else {
+                        auto
+                    }
                 } else {
                     width.min(748.)
                 }

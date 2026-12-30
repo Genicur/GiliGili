@@ -117,6 +117,7 @@ pub(super) enum Setting {
     NightTheme,
     AccentColor,
     FontSize,
+    WebDeviceMode,
     ManageAccounts,
     Space(nsh_client::creator::Section),
     QuickFavorite,
@@ -361,6 +362,7 @@ impl Setting {
             Self::AccentColor => ("settings-accent", "强调色"),
             Self::Visual(item) => item.info(),
             Self::FontSize => ("settings-text-size", "文字大小"),
+            Self::WebDeviceMode => ("settings-web-device-mode", "TV 模式"),
             Self::Density => ("settings-density", "卡片密度"),
             Self::CardWidth(CardList::Browse) => ("settings-browse-width", "浏览卡片最小宽度"),
             Self::CardWidth(CardList::Search) => ("settings-search-width", "搜索卡片最小宽度"),
@@ -502,6 +504,9 @@ impl Setting {
                 "优先人工字幕。「仅静音 AI」只在静音且没有人工字幕时启用 AI 字幕。"
             }
             Self::Rules => "仅本机生效，在线和离线点播共用。",
+            Self::WebDeviceMode => {
+                "关闭时自动适配桌面、平板和手机窗口；开启后切换为 TV 大屏与遥控器模式。"
+            }
             _ => "",
         }
     }
@@ -1040,6 +1045,7 @@ impl Setting {
             Self::ManageAccounts | Self::FavoriteFolder => Link(String::new()),
             Self::Shortcuts => Link("查看".into()),
             Self::Navigation => Link(p.navigation.home_start.label().into()),
+            Self::WebDeviceMode => Switch(tv, None),
             Self::Rules => Link(format!("{} 条", p.danmaku.rules().len())),
         }
     }

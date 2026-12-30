@@ -129,6 +129,7 @@ impl Hit {
             Setting::DayTheme => "薄荷 暖白 冰川蓝",
             Setting::AccentColor => "主题色 颜色 配色",
             Setting::Navigation => "启动页 首页 默认页",
+            Setting::WebDeviceMode => "界面模式 TV 模式 网页 大屏 遥控器 自动 桌面",
             Setting::FontSize => "字号 缩放 字体 标准 大 超大",
             Setting::CardWidth(_) => "自定义 密度 列数 布局 网格",
             Setting::Shortcuts => "快捷键 速查 键盘 键位 帮助",

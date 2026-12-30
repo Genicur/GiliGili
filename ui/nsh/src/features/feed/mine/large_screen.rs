@@ -217,6 +217,10 @@ impl Browser {
                             .child(
                                 view()
                                     .w_full()
+                                    .when(
+                                        tablet && ctx.get_untracked().desktop_wide_sidebar,
+                                        |v| v.max_w(px(1440.)),
+                                    )
                                     .gap(px(16.))
                                     .child(
                                         self.shell

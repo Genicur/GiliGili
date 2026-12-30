@@ -21,7 +21,12 @@ impl Browser {
                 self.travel(true);
                 return;
             }
-            let Some(action) = nsh_client::preferences::keyboard::resolve_app(key) else {
+            let action = match key {
+                "secondary-k" => Some(Shortcut::OpenLink),
+                "secondary-/" => Some(Shortcut::Help),
+                _ => nsh_client::preferences::keyboard::resolve_app(key),
+            };
+            let Some(action) = action else {
                 return;
             };
             if let Some(sheet) = self.sheet.get_untracked() {

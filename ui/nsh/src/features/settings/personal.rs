@@ -23,7 +23,7 @@ pub(super) enum Visual {
 pub(super) const GROUPS: &[Group] = {
     use Setting::{
         AccentColor, CardWidth, DayTheme, Density, FontSize, More, NightTheme, ThemeMode,
-        Visual as V,
+        Visual as V, WebDeviceMode,
     };
     use Visual::*;
     &[
@@ -59,6 +59,7 @@ pub(super) const GROUPS: &[Group] = {
                 Density,
                 CardWidth(CardList::Browse),
                 CardWidth(CardList::Search),
+                WebDeviceMode,
             ],
         ),
         ("导航", &[More(Detail::Navigation)]),

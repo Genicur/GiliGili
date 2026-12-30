@@ -307,6 +307,9 @@ impl Editor {
                 else {
                     return;
                 };
+                if side == Sidebar::Navigation {
+                    self.shell.sidebars.set_navigation_collapsed(value.is_none());
+                }
                 side.set(&mut prefs.sidebars, value);
             }
             Step::Order(_) => return,

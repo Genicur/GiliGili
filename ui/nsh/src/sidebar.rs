@@ -186,15 +186,25 @@ pub(crate) struct Sidebars {
     owner: Owner,
     preview: Signal<Option<(Sidebar, Option<u16>)>>,
     pending: Signal<Option<LayoutPrefs>>,
+    navigation_collapsed: Signal<bool>,
 }
 
 impl Sidebars {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn with_navigation_collapsed(navigation_collapsed: Signal<bool>) -> Self {
         Self {
             owner: Owner::current(),
             preview: signal(None),
             pending: signal(None),
+            navigation_collapsed,
         }
+    }
+
+    pub(crate) fn navigation_collapsed(self) -> bool {
+        self.navigation_collapsed.get()
+    }
+
+    pub(crate) fn set_navigation_collapsed(self, collapsed: bool) {
+        self.navigation_collapsed.set(collapsed);
     }
 
     fn current(self, shell: Shell) -> LayoutPrefs {
@@ -216,6 +226,10 @@ impl Sidebars {
     }
 
     fn commit(self, shell: Shell, kind: Sidebar, width: Option<u16>) {
+        self.preview.set(None);
+        if kind == Sidebar::Navigation {
+            self.navigation_collapsed.set(width.is_none());
+        }
         self.save(shell, |w| kind.set(&mut w.sidebars, width));
     }
 
@@ -224,8 +238,10 @@ impl Sidebars {
         if !policy.is_tablet() || policy.rail_limit() < f32::from(SidebarWidths::RAIL_MIN) {
             return;
         }
+        let collapse = policy.shows_rail_labels();
+        self.navigation_collapsed.set(collapse);
         self.save(shell, |w| {
-            w.sidebars.toggle_navigation();
+            w.sidebars.navigation = (!collapse).then_some(SidebarWidths::RAIL_DEFAULT);
         });
     }
 

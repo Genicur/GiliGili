@@ -229,6 +229,8 @@ pub struct UiContext {
     pub safe_area: Inset,
     pub smallest_width_dp: Option<f32>,
     pub sidebars: SidebarWidths,
+    pub desktop_wide_sidebar: bool,
+    pub navigation_collapsed: bool,
     pub multi_window: bool,
     pub card_overflow_button: bool,
 }
@@ -308,9 +310,24 @@ impl UiContext {
             safe_area,
             smallest_width_dp: sw,
             sidebars: Default::default(),
+            desktop_wide_sidebar: false,
+            navigation_collapsed: false,
             multi_window: false,
             card_overflow_button: !device.is_tv(),
         }
+    }
+
+    pub const DESKTOP_WIDE_SIDEBAR_MIN_WIDTH: f32 = 1100.;
+    pub const DETAIL_MAX_WIDTH: f32 = 1680.;
+
+    pub const fn with_desktop_wide_sidebar(mut self, desktop_wide_sidebar: bool) -> Self {
+        self.desktop_wide_sidebar = desktop_wide_sidebar;
+        self
+    }
+
+    pub const fn with_navigation_collapsed(mut self, navigation_collapsed: bool) -> Self {
+        self.navigation_collapsed = navigation_collapsed;
+        self
     }
 
     pub const fn with_multi_window(mut self, multi_window: bool) -> Self {
@@ -458,10 +475,25 @@ impl UiContext {
             .min(f32::from(SidebarWidths::RAIL_MAX))
     }
 
+    pub fn default_expanded_rail(&self) -> bool {
+        self.desktop_wide_sidebar
+            && self.is_tablet()
+            && !self.navigation_collapsed
+            && self.safe_width() >= Self::DESKTOP_WIDE_SIDEBAR_MIN_WIDTH
+            && self.rail_limit() >= f32::from(SidebarWidths::RAIL_MIN)
+    }
+
+    pub fn effective_navigation_width(&self) -> Option<u16> {
+        self.sidebars.navigation.or_else(|| {
+            self.default_expanded_rail()
+                .then_some(SidebarWidths::RAIL_DEFAULT)
+        })
+    }
+
     pub fn rail_width(&self) -> f32 {
         let base = self.metrics().rail_width;
         if self.is_tablet()
-            && let Some(width) = self.sidebars.navigation
+            && let Some(width) = self.effective_navigation_width()
             && self.rail_limit() >= f32::from(SidebarWidths::RAIL_MIN)
         {
             return (f32::from(width).min(self.rail_limit()) * self.rail_scale())
@@ -496,8 +528,7 @@ impl UiContext {
         self.is_tablet()
             && self.rail_width() > self.metrics().rail_width
             && self
-                .sidebars
-                .navigation
+                .effective_navigation_width()
                 .is_some_and(|width| width >= SidebarWidths::RAIL_MIN)
     }
 
@@ -581,11 +612,17 @@ impl UiContext {
         match self.experience {
             Experience::Tv => 0.,
             Experience::Tablet | Experience::Phone => {
-                let room = self.workspace_width()
+                let workspace = self.workspace_width();
+                let room = workspace
                     - self.stage_minimum()
                     - self.sidebar_minimum()
                     - self.detail_gap();
-                (room * 0.5).clamp(design::ITEM_GAP, design::PAGE_INSET)
+                let base = (room * 0.5).clamp(design::ITEM_GAP, design::PAGE_INSET);
+                if self.desktop_wide_sidebar && self.is_tablet() {
+                    base.max((workspace - Self::DETAIL_MAX_WIDTH) * 0.5)
+                } else {
+                    base
+                }
             }
         }
     }
@@ -1408,5 +1445,69 @@ mod tests {
         let mw_phone = phone(360., 203., Inset::ZERO, true);
         assert!(!mw_phone.supports_orientation_controls(true));
         assert!(!mw_phone.auto_landscape_fullscreen(true, 16. / 9.));
+    }
+
+    #[test]
+    fn desktop_wide_sidebar_defaults_expanded_and_respects_collapse_override() {
+        let wide = ctx(
+            DeviceKind::Handheld,
+            InputMode::PointerKeyboard,
+            1280.,
+            800.,
+            Inset::ZERO,
+            None,
+        )
+        .with_desktop_wide_sidebar(true);
+        assert!(wide.default_expanded_rail());
+        assert_eq!(wide.rail_width(), f32::from(SidebarWidths::RAIL_DEFAULT));
+        assert!(wide.shows_rail_labels());
+        assert_eq!(wide.rail_label_reveal(), 1.);
+
+        let collapsed = wide.with_navigation_collapsed(true);
+        assert!(!collapsed.default_expanded_rail());
+        assert_eq!(collapsed.rail_width(), 56.);
+        assert!(!collapsed.shows_rail_labels());
+
+        let mut reexpanded = collapsed;
+        reexpanded.sidebars.navigation = Some(128);
+        assert_eq!(reexpanded.rail_width(), 128.);
+        assert!(reexpanded.shows_rail_labels());
+
+        let narrow = ctx(
+            DeviceKind::Handheld,
+            InputMode::PointerKeyboard,
+            1024.,
+            768.,
+            Inset::ZERO,
+            None,
+        )
+        .with_desktop_wide_sidebar(true);
+        assert!(!narrow.default_expanded_rail());
+        assert_eq!(narrow.rail_width(), 56.);
+        assert!(!narrow.shows_rail_labels());
+
+        let tv = ctx(
+            DeviceKind::AndroidTv,
+            InputMode::DpadRemote,
+            1920.,
+            1080.,
+            Inset::ZERO,
+            None,
+        )
+        .with_desktop_wide_sidebar(true);
+        assert!(!tv.default_expanded_rail());
+        assert_eq!(tv.rail_width(), 68.);
+        assert!(!tv.shows_rail_labels());
+
+        let ultrawide = ctx(
+            DeviceKind::Handheld,
+            InputMode::PointerKeyboard,
+            2560.,
+            1440.,
+            Inset::ZERO,
+            None,
+        )
+        .with_desktop_wide_sidebar(true);
+        assert_eq!(ultrawide.detail_content_width(), UiContext::DETAIL_MAX_WIDTH);
     }
 }

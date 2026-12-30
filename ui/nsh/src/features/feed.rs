@@ -756,6 +756,27 @@ fn browser(shell: Shell) -> Browser {
             geometry.width = (available + gap) / geometry.columns as f32 - gap;
             geometry.metrics = TileMetrics::new(ctx, geometry.width, geometry.portrait);
             geometry.estimated = geometry.metrics.estimated;
+        } else if ctx.desktop_wide_sidebar && ctx.is_tablet() {
+            let space = (ctx.content_width() - ctx.rail_width() - pane).max(1.);
+            let max_stage = crate::policy::UiContext::DETAIL_MAX_WIDTH;
+            let max_card = if geometry.portrait { 240. } else { 360. };
+            if space > max_stage || geometry.width > max_card {
+                let stage = (space - 2. * ctx.grid_margin()).min(max_stage);
+                let minimum = kind.minimum_width(density.widths().0);
+                let preferred = (minimum * 1.15).min(max_card);
+                let gap = ctx.grid_spacing();
+                let cols =
+                    usize::from(ui_model::design::grid_columns(stage, preferred, gap)).max(1);
+                let margin = (space - stage) * 0.5 - TileMetrics::INSET;
+                let card_gap = gap - 2. * TileMetrics::INSET;
+                let width = (stage + card_gap) / cols as f32 - card_gap;
+                geometry.columns = cols;
+                geometry.margin = margin;
+                geometry.spacing = card_gap;
+                geometry.width = width;
+                geometry.metrics = TileMetrics::new(ctx, width, geometry.portrait);
+                geometry.estimated = geometry.metrics.estimated;
+            }
         }
         if ctx.is_tablet() && route.with(filters::users) {
             use ui_model::design::{SEARCH_USER_COLUMNS, SEARCH_USER_MIN, grid_columns};
@@ -899,14 +920,15 @@ pub(crate) fn page(shell: Shell) -> View {
     );
     let root = view().size_full();
     #[cfg(feature = "screenshots")]
-    let root = if let Some(route) = shell.screenshot_route.get() {
-        screenshots::open(root, b, &route)
+    let (root, initial_raw_route) = if let Some(route) = shell.screenshot_route.get() {
+        (screenshots::open(root, b, &route), None)
     } else {
-        b.fetch(Load::Open);
-        root
+        let initial_raw = b.open_initial_route();
+        (root, initial_raw)
     };
     #[cfg(not(feature = "screenshots"))]
-    b.fetch(Load::Open);
+    let initial_raw_route = b.open_initial_route();
+    b.bind_web_routing(initial_raw_route);
     b.mine_state.observe_account(shell);
     if !shell.tv {
         b.follows.observe(b);
@@ -1360,6 +1382,237 @@ pub(crate) fn page(shell: Shell) -> View {
 }
 
 impl Browser {
+    fn open_initial_route(self) -> Option<String> {
+        let raw = self.shell.take_initial_route();
+        if let Some(ref path) = raw
+            && !crate::web_route::is_root_path(path)
+            && let Some(route) = crate::web_route::parse(path)
+        {
+            self.apply_web_route(route, true);
+            return raw;
+        }
+        self.fetch(Load::Open);
+        raw
+    }
+
+    fn current_web_route(self) -> crate::web_route::RouteSnapshot {
+        let sheet = match self.sheet.get() {
+            Some(Sheet::Settings) => Some(crate::web_route::SheetRoute::Settings),
+            Some(Sheet::Notifications | Sheet::NotificationsFor(_) | Sheet::Chat(_)) => {
+                Some(crate::web_route::SheetRoute::Notifications)
+            }
+            _ => None,
+        };
+        let search_open = self.search.get();
+        let detail_open = self.detail.is_open();
+        let detail_target = if detail_open {
+            self.detail.route.with(|r| r.target().cloned())
+        } else {
+            None
+        };
+        self.route.with(|browse| {
+            crate::web_route::encode_state(browse, detail_target.as_ref(), search_open, sheet)
+        })
+    }
+
+    fn current_web_route_untracked(self) -> crate::web_route::RouteSnapshot {
+        untracked(|| self.current_web_route())
+    }
+
+    fn web_browse_for(self, route: &crate::web_route::WebRoute) -> Option<Browse> {
+        use crate::web_route::WebRoute;
+        match route {
+            WebRoute::Home(tab) => Some(Browse::Home(*tab)),
+            WebRoute::Dynamics => Some(if self.shell.tv {
+                social::tv_start()
+            } else {
+                social::start(self.shell.caps.secure_storage, nsh_client::social::Filter::All)
+            }),
+            WebRoute::Following => Some(if self.shell.caps.secure_storage && !self.shell.tv {
+                Browse::Social(nsh_client::social::Stream::Authors.into())
+            } else if self.shell.tv {
+                social::tv_start()
+            } else {
+                social::start(false, nsh_client::social::Filter::All)
+            }),
+            WebRoute::Live => Some(Browse::Live(
+                nsh_client::live::Browse::Hot,
+                "热门".into(),
+            )),
+            WebRoute::Mine => Some(Browse::Mine),
+            WebRoute::Favorites => Some(library::section(2)),
+            WebRoute::History => Some(Self::initial_history(self.shell)),
+            WebRoute::WatchLater => Some(library::section(1)),
+            WebRoute::Search(Some(term)) => Some(Browse::Search(nsh_client::search::Query {
+                term: term.clone(),
+                ..Default::default()
+            })),
+            WebRoute::Space(uid) => Some(Browse::Creator(
+                nsh_client::creator::Location {
+                    uid: *uid,
+                    shelf: if self.shell.tv {
+                        nsh_client::creator::Shelf::Videos
+                    } else {
+                        nsh_client::creator::Shelf::Start
+                    },
+                }
+                .into(),
+            )),
+            WebRoute::Notifications
+            | WebRoute::Settings
+            | WebRoute::Search(None)
+            | WebRoute::Detail(_) => None,
+        }
+    }
+
+    fn apply_web_route(self, route: crate::web_route::WebRoute, initial: bool) {
+        use crate::web_route::WebRoute;
+        self.departed.replace(None);
+        if let Some(browse) = self.web_browse_for(&route) {
+            if !initial {
+                if self.detail.is_open_untracked() {
+                    let _ = self.detail.depart();
+                }
+                self.sheet.set(None);
+                self.search.set(false);
+                dismiss_keyboard();
+                if self.route.get_untracked() != browse {
+                    self.go(browse);
+                }
+            } else {
+                self.route.set(browse);
+                self.fetch(Load::Open);
+            }
+            return;
+        }
+        match route {
+            WebRoute::Settings => {
+                if initial {
+                    self.fetch(Load::Open);
+                } else {
+                    if self.detail.is_open_untracked() {
+                        let _ = self.detail.depart();
+                    }
+                    self.search.set(false);
+                    dismiss_keyboard();
+                }
+                self.sheet.set(Some(Sheet::Settings));
+            }
+            WebRoute::Notifications => {
+                if initial {
+                    self.fetch(Load::Open);
+                } else {
+                    if self.detail.is_open_untracked() {
+                        let _ = self.detail.depart();
+                    }
+                    self.search.set(false);
+                    dismiss_keyboard();
+                }
+                if !self.shell.tv {
+                    self.sheet.set(Some(Sheet::Notifications));
+                }
+            }
+            WebRoute::Search(None) => {
+                if initial {
+                    self.fetch(Load::Open);
+                } else {
+                    if self.detail.is_open_untracked() {
+                        let _ = self.detail.depart();
+                    }
+                    self.sheet.set(None);
+                }
+                self.search.set(true);
+            }
+            WebRoute::Detail(target) => {
+                if initial {
+                    self.fetch(Load::Open);
+                    self.detail.start(target);
+                } else {
+                    self.sheet.set(None);
+                    self.search.set(false);
+                    dismiss_keyboard();
+                    let same = self.detail.is_open_untracked()
+                        && self.detail.current_target_untracked().as_ref() == Some(&target);
+                    if !same {
+                        if self.detail.is_open_untracked() {
+                            let _ = self.detail.depart();
+                        }
+                        self.detail.start(target);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn bind_web_routing(self, initial_raw_route: Option<String>) {
+        if !self.shell.caps.url_routing {
+            return;
+        }
+        let initial_snapshot = self.current_web_route_untracked();
+        let initial_parsed_path = initial_raw_route
+            .as_deref()
+            .and_then(crate::web_route::parse)
+            .map(|r| r.encode().path);
+        let needs_initial_replace = initial_raw_route
+            .as_deref()
+            .is_some_and(|raw| !crate::web_route::is_root_path(raw))
+            && initial_parsed_path.as_deref() != Some(initial_snapshot.path.as_str());
+        crate::host::post(
+            crate::host::ROUTE,
+            json!({
+                "path": if needs_initial_replace { initial_snapshot.path.as_str() } else { "" },
+                "title": initial_snapshot.title,
+                "replace": true,
+            }),
+        );
+        let last_synced_path = stored(initial_snapshot.path);
+        let suppress_sync = stored(false);
+        effect(move || {
+            let next = self.current_web_route();
+            if suppress_sync.get() {
+                return;
+            }
+            if last_synced_path.with(|prev| prev.as_str() != next.path.as_str()) {
+                last_synced_path.replace(next.path.clone());
+                crate::host::post(
+                    crate::host::ROUTE,
+                    json!({
+                        "path": next.path,
+                        "title": next.title,
+                        "replace": false,
+                    }),
+                );
+            }
+        });
+        crate::host::on_event(crate::host::NAVIGATE, move |value| {
+            let Some(raw) = crate::web_route::extract_navigate_path(value) else {
+                return;
+            };
+            let parsed = crate::web_route::parse(&raw)
+                .unwrap_or(crate::web_route::WebRoute::Home(Home::Recommended));
+            let expected_path = parsed.encode().path;
+            suppress_sync.replace(true);
+            self.apply_web_route(parsed, false);
+            let settled = self.current_web_route_untracked();
+            last_synced_path.replace(settled.path.clone());
+            let path = if settled.path != expected_path {
+                settled.path.as_str()
+            } else {
+                ""
+            };
+            crate::host::post(
+                crate::host::ROUTE,
+                json!({
+                    "path": path,
+                    "title": settled.title,
+                    "replace": true,
+                }),
+            );
+            suppress_sync.replace(false);
+        });
+    }
+
     pub(super) fn remove_relation_cards(
         self,
         removed: &std::collections::BTreeSet<std::num::NonZeroU64>,

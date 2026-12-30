@@ -8,6 +8,7 @@ mod sidebar;
 pub mod stage;
 pub mod theme;
 mod updates;
+mod web_route;
 
 use features::{library, sleep_timer};
 use kit::{picker, status::Notice, style};
@@ -69,6 +70,7 @@ pub struct Capabilities {
     pub system_media: bool,
     pub audio_disconnect: bool,
     pub playback_tuning: bool,
+    pub super_resolution: bool,
     pub caption_drag: bool,
     pub flv: bool,
     pub system_menu: bool,
@@ -94,6 +96,8 @@ pub struct Capabilities {
     pub pause_on_link_open: bool,
     pub live_card_preview: bool,
     pub command_modifier: bool,
+    pub url_routing: bool,
+    pub web_device_mode: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,6 +123,7 @@ fn build_web_platform(
         "system_media": false,
         "audio_disconnect": false,
         "playback_tuning": false,
+        "super_resolution": false,
         "caption_drag": true,
         "flv": false,
         "system_menu": false,
@@ -209,6 +214,8 @@ struct Platform {
     #[serde(default)]
     playback_tuning: bool,
     #[serde(default)]
+    super_resolution: Option<bool>,
+    #[serde(default)]
     caption_drag: bool,
     #[serde(default)]
     flv: bool,
@@ -264,6 +271,14 @@ struct Platform {
     live_card_preview: Option<bool>,
     #[serde(default)]
     command_modifier: Option<bool>,
+    #[serde(default)]
+    desktop_wide_sidebar: Option<bool>,
+    #[serde(default)]
+    url_routing: bool,
+    #[serde(default)]
+    initial_route: Option<String>,
+    #[serde(default)]
+    web_device_mode: Option<Value>,
 }
 
 impl Platform {
@@ -296,6 +311,7 @@ impl Platform {
             system_media: self.system_media,
             audio_disconnect: self.audio_disconnect,
             playback_tuning: self.playback_tuning,
+            super_resolution: self.super_resolution.unwrap_or(!tv && !is_web),
             caption_drag: self.caption_drag,
             flv: self.flv,
             system_menu: self.system_menu,
@@ -321,7 +337,43 @@ impl Platform {
             pause_on_link_open: self.pause_on_link_open.unwrap_or(!is_android),
             live_card_preview: self.live_card_preview.unwrap_or(is_android && !tv),
             command_modifier: self.command_modifier.unwrap_or(is_ios),
+            url_routing: self.url_routing,
+            web_device_mode: resolve_web_device_mode(
+                is_web,
+                self.url_routing,
+                self.web_device_mode.as_ref(),
+            ),
         }
+    }
+}
+
+fn resolve_web_device_mode(is_web: bool, url_routing: bool, raw: Option<&Value>) -> bool {
+    if !is_web {
+        return false;
+    }
+    match raw {
+        Some(Value::Bool(enabled)) => *enabled,
+        Some(Value::String(mode)) => url_routing && !mode.trim().is_empty(),
+        _ => false,
+    }
+}
+
+fn normalize_host_key(key: &str) -> &str {
+    match key {
+        "media_play_pause" => "toggle",
+        "media_play" => "play",
+        "media_pause" => "pause",
+        "media_next" => "next",
+        "media_previous" => "previous",
+        other => other,
+    }
+}
+
+fn normalize_host_shortcut(key: &str) -> &str {
+    match key {
+        "cmd-[" | "ctrl-[" => "[",
+        "cmd-]" | "ctrl-]" => "]",
+        other => other,
     }
 }
 
@@ -349,6 +401,7 @@ impl OrientationMode {
 struct Shell {
     client: Stored<Client>,
     initial_page: Stored<Option<&'static str>>,
+    initial_route: Stored<Option<String>>,
     #[cfg(feature = "screenshots")]
     screenshot_route: Stored<Option<String>>,
     caps: Capabilities,
@@ -458,6 +511,10 @@ impl Shell {
             .unwrap_or_else(|| try_os() == Some(Os::Ios))
     }
 
+    pub(crate) fn take_initial_route(self) -> Option<String> {
+        self.initial_route.replace(None)
+    }
+
     pub(crate) fn open_web(self, req: features::web::WebRequest) {
         self.web.open(self, req);
     }
@@ -483,7 +540,7 @@ impl Shell {
                 return;
             }
             if let Some(key) = event.as_str() {
-                handler(key);
+                handler(normalize_host_key(key));
             }
         });
     }
@@ -497,7 +554,7 @@ impl Shell {
                 return;
             }
             if let Some(key) = event.as_str() {
-                handler(key);
+                handler(normalize_host_shortcut(key));
             }
         });
     }
@@ -586,12 +643,17 @@ impl Shell {
     }
 
     fn picture_in_picture(self, denied: impl FnOnce() + 'static) {
-        if !self.caps.pip || self.in_pip.get_untracked() {
+        if !self.caps.pip {
             return;
         }
+        let in_pip = self.in_pip.get_untracked();
+        if in_pip && try_os() != Some(Os::Web) {
+            return;
+        }
+        let want = !in_pip;
         spawn(async move {
             if !matches!(
-                host::call(host::PIP, Value::Bool(true)).await,
+                host::call(host::PIP, Value::Bool(want)).await,
                 Ok(Value::Bool(true))
             ) {
                 denied();
@@ -1082,11 +1144,17 @@ fn with_shell(page: fn(Shell) -> View) -> impl IntoElement {
                 let smallest_width_dp = platform.smallest_width_dp;
                 let responsive_window = platform.responsive_window;
                 let report_home = platform.report_home;
+                let initial_route = stored(platform.initial_route.clone());
                 #[cfg(feature = "screenshots")]
                 let screenshot_route = platform.screenshot_route;
                 let initial_multi_window = platform.multi_window;
                 let initial_rotation = platform.can_rotate;
                 let tv = device_kind.is_tv();
+                let desktop_wide_sidebar = !tv
+                    && platform
+                        .desktop_wide_sidebar
+                        .unwrap_or(try_os() == Some(Os::Web));
+                let navigation_collapsed = signal(false);
                 let keys = signal(tv);
                 let form_sw = signal(smallest_width_dp);
                 let form_responsive = signal(responsive_window);
@@ -1234,11 +1302,14 @@ fn with_shell(page: fn(Shell) -> View) -> impl IntoElement {
                 }
                 let active_family = computed(move || base.get().family());
                 let mount_shell = move |family: UiFamily| {
-                    let sidebars = sidebar::Sidebars::new();
+                    let sidebars =
+                        sidebar::Sidebars::with_navigation_collapsed(navigation_collapsed);
                     let ui_ctx = computed(move || {
                         let mut ctx = base.get();
                         ctx.multi_window = multi_window.get();
                         ctx.card_overflow_button = caps.card_overflow_button;
+                        ctx.desktop_wide_sidebar = desktop_wide_sidebar;
+                        ctx.navigation_collapsed = sidebars.navigation_collapsed();
                         if ctx.is_tablet() {
                             ctx.sidebars = sidebars.widths(preferences);
                         }
@@ -1247,6 +1318,7 @@ fn with_shell(page: fn(Shell) -> View) -> impl IntoElement {
                     let shell = Shell {
                         owner: Owner::current(),
                         initial_page: stored(report_home.then_some("load")),
+                        initial_route,
                         #[cfg(feature = "screenshots")]
                         screenshot_route: stored(screenshot_route.clone()),
                         caps,
@@ -1686,5 +1758,77 @@ mod tests {
         let mut off_live = serde_json::json!({});
         apply_live_tuning(&mut off_live, off_buf, &prefs);
         assert!(off_live.get("buffer").is_none());
+    }
+
+    #[test]
+    fn platform_deserializes_legacy_and_web_payloads() {
+        let legacy: Platform = serde_json::from_value(serde_json::json!({
+            "tv": false,
+            "smallest_width_dp": 412.0
+        }))
+        .unwrap();
+        assert!(!legacy.url_routing);
+        assert_eq!(legacy.initial_route, None);
+        assert_eq!(legacy.desktop_wide_sidebar, None);
+        assert!(!resolve_web_device_mode(
+            false,
+            legacy.url_routing,
+            legacy.web_device_mode.as_ref()
+        ));
+
+        let web_standalone: Platform = serde_json::from_value(serde_json::json!({
+            "tv": false,
+            "desktop_wide_sidebar": true,
+            "url_routing": true,
+            "initial_route": "/video/BV1xx411c7mD?p=2&t=45",
+            "web_device_mode": "auto"
+        }))
+        .unwrap();
+        assert!(web_standalone.url_routing);
+        assert_eq!(
+            web_standalone.initial_route.as_deref(),
+            Some("/video/BV1xx411c7mD?p=2&t=45")
+        );
+        assert_eq!(web_standalone.desktop_wide_sidebar, Some(true));
+        assert!(resolve_web_device_mode(
+            true,
+            web_standalone.url_routing,
+            web_standalone.web_device_mode.as_ref()
+        ));
+
+        let web_embedded: Platform = serde_json::from_value(serde_json::json!({
+            "tv": false,
+            "url_routing": false,
+            "web_device_mode": "auto"
+        }))
+        .unwrap();
+        assert!(!resolve_web_device_mode(
+            true,
+            web_embedded.url_routing,
+            web_embedded.web_device_mode.as_ref()
+        ));
+
+        let web_bool: Platform = serde_json::from_value(serde_json::json!({
+            "tv": false,
+            "web_device_mode": true
+        }))
+        .unwrap();
+        assert!(resolve_web_device_mode(
+            true,
+            web_bool.url_routing,
+            web_bool.web_device_mode.as_ref()
+        ));
+        assert!(!resolve_web_device_mode(
+            false,
+            web_bool.url_routing,
+            web_bool.web_device_mode.as_ref()
+        ));
+
+        assert_eq!(normalize_host_key("media_play_pause"), "toggle");
+        assert_eq!(normalize_host_key("media_next"), "next");
+        assert_eq!(normalize_host_key("back"), "back");
+        assert_eq!(normalize_host_shortcut("cmd-["), "[");
+        assert_eq!(normalize_host_shortcut("ctrl-]"), "]");
+        assert_eq!(normalize_host_shortcut("secondary-b"), "secondary-b");
     }
 }

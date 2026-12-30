@@ -36,6 +36,9 @@ pub const VOICE_SEARCH: &str = "giligili.voiceSearch";
 pub const BACKGROUND_DOWNLOAD: &str = "giligili.backgroundDownload";
 pub const BACKGROUND_DOWNLOAD_CONTROL: &str = "giligili.backgroundDownloadControl";
 pub const SCREENSHOT_READY: &str = "giligili.screenshotReady";
+pub const ROUTE: &str = "giligili.route";
+pub const NAVIGATE: &str = "giligili.navigate";
+pub const SET_WEB_DEVICE_MODE: &str = "giligili.setWebDeviceMode";
 
 pub const WEB_HOST_CHANNELS: &[&str] = &[
     ENVIRONMENT,
@@ -56,7 +59,12 @@ pub const WEB_HOST_CHANNELS: &[&str] = &[
     EXPORT_SETTINGS,
     FINISH,
     CAN_BACK,
+    PIP,
+    PIP_MODE,
     MULTI_WINDOW,
+    ROUTE,
+    NAVIGATE,
+    SET_WEB_DEVICE_MODE,
 ];
 
 pub async fn call(name: &str, data: Value) -> Result<Value, HostError> {

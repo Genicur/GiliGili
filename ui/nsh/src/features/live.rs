@@ -944,7 +944,9 @@ pub(super) fn page(
         r.sync_live_danmaku();
     });
     spawn(async move {
-        crate::host::post(crate::host::FULLSCREEN, Value::Bool(true));
+        if nsh_core::element::os() != nsh_core::element::Os::Web {
+            crate::host::post(crate::host::FULLSCREEN, Value::Bool(true));
+        }
         r.load(saved.autoplay);
     });
     on_leave(Rc::new(move || r.leave()));
@@ -1367,7 +1369,15 @@ impl Room {
                     self.quality.set(actual);
                     let format = preferred_transport
                         .filter(|v| catalog.transports().contains(v))
-                        .or_else(|| catalog.preferred(shell.caps.flv));
+                        .or_else(|| {
+                            if try_os() == Some(Os::Web)
+                                && catalog.transports().contains(&Transport::Hls)
+                            {
+                                Some(Transport::Hls)
+                            } else {
+                                catalog.preferred(shell.caps.flv)
+                            }
+                        });
                     let playback = Rc::new(catalog);
                     match format {
                         Some(format) => {
@@ -2822,6 +2832,9 @@ impl Room {
     fn set_full(self, yes: bool) {
         self.cancel_touch_gesture();
         self.full.set(yes);
+        if nsh_core::element::os() == nsh_core::element::Os::Web {
+            crate::host::post(crate::host::FULLSCREEN, Value::Bool(yes));
+        }
         if !yes {
             self.shell.release_orientation();
         } else if !self.audio_only.get_untracked() {

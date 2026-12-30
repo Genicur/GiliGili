@@ -221,7 +221,7 @@ impl Category {
                 }
             }
             Self::Appearance if experience == Experience::Tv => {
-                &[("外观与启动", &[FontSize, Navigation])]
+                &[("外观与启动", &[FontSize, Navigation, WebDeviceMode])]
             }
             Self::Appearance => personal::GROUPS,
             Self::Danmaku => &[
@@ -979,7 +979,7 @@ impl Editor {
             Setting::CellularQuality => !self.shell.tv,
             Setting::More(Detail::Engine) => self.shell.can_tune_buffers(),
             Setting::More(Detail::Decoding) => !self.shell.can_tune_buffers(),
-            Setting::SuperResolution => !self.shell.tv,
+            Setting::SuperResolution => self.shell.caps.super_resolution,
             Setting::VolumeBalance => self.shell.can_balance_volume(),
             Setting::AudioDelay => true,
             Setting::VodSize | Setting::VodDuration | Setting::LiveSize | Setting::LiveDuration => {
@@ -1016,6 +1016,7 @@ impl Editor {
                 !self.shell.tv && self.messages.available(item, self.shell.tv)
             }
             Setting::Shortcuts => self.shell.supports_shortcuts(),
+            Setting::WebDeviceMode => self.shell.caps.web_device_mode,
             Setting::Space(_) => {
                 self.shell.caps.secure_storage && !self.shell.tv && self.rail.has_browser()
             }
@@ -1528,6 +1529,7 @@ impl Editor {
 
     fn checked(self, setting: Setting) -> bool {
         match setting {
+            Setting::WebDeviceMode => self.shell.tv,
             Setting::Message(messages::Item::Toggle(key)) => self.messages.checked(key),
             Setting::Message(messages::Item::SystemNotifications) => {
                 self.shell.preferences.with(|p| p.system_notifications)
@@ -1760,6 +1762,22 @@ impl Editor {
             }
             Setting::Blocked(kind) => return self.block_item(kind, false),
             Setting::AddBlock(kind) => return self.block_item(kind, true),
+            Setting::WebDeviceMode => {
+                let mode = if self.shell.tv { "auto" } else { "tv" };
+                self.message.set(
+                    if self.shell.tv {
+                        "正在切换为自动模式…"
+                    } else {
+                        "正在切换为 TV 模式…"
+                    }
+                    .into(),
+                );
+                crate::host::post(
+                    crate::host::SET_WEB_DEVICE_MODE,
+                    Value::String(mode.into()),
+                );
+                return;
+            }
             _ => {}
         }
         if let Setting::Search(hint) = setting {
@@ -2312,7 +2330,7 @@ mod tests {
         {
             for choice in 0..setting.field(&original).count() {
                 let edited = setting.apply(&original, choice);
-                if setting == Setting::Proxy && choice == 2 {
+                if setting == Setting::WebDeviceMode || (setting == Setting::Proxy && choice == 2) {
                     assert_eq!(edited, original);
                     continue;
                 }
