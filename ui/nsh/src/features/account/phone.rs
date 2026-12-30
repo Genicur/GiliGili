@@ -491,8 +491,8 @@ impl AccountPage {
             s.as_ref()
                 .is_some_and(|saved| saved.assignments.contains(&Identity::Saved(mid)))
         });
-        let detail = if crate::terminal() {
-            format!("将从本机桌面版和终端版移除「{name}」，相关用途改用游客模式。")
+        let detail = if self.shell.caps.shared_accounts {
+            format!("将从本机桌面版、终端版和网页版移除「{name}」，相关用途改用游客模式。")
         } else if used {
             format!("移除「{name}」后，相关用途改用游客模式。")
         } else {

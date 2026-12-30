@@ -186,7 +186,7 @@ pub async fn guard(
         );
         headers.insert(
             "access-control-allow-headers",
-            HeaderValue::from_static("Content-Type, Range, X-Bili-Ref"),
+            HeaderValue::from_static("Content-Type, Range, X-Bili-Ref, X-Gili-Session"),
         );
         headers.insert(
             "access-control-expose-headers",

@@ -63,6 +63,7 @@ async fn gate_protects_pages_api_media_and_live_until_login() {
     for (method, path) in [
         (Method::GET, "/bili-live/ws"),
         (Method::GET, "/bili-media/i0.hdslb.com/image.jpg"),
+        (Method::POST, "/bili-api/session"),
         (Method::POST, "/bili-api/proxy"),
         (Method::GET, "/giligili-nsh.wasm"),
     ] {
@@ -95,6 +96,38 @@ async fn gate_protects_pages_api_media_and_live_until_login() {
         .await
         .unwrap();
     assert!(header(logout.headers(), "set-cookie").contains("Max-Age=0"));
+}
+
+#[tokio::test]
+async fn independent_browsers_resume_only_their_own_account_store() {
+    let site = Site::start(&["--lan"]).await;
+    let login = site.login("family").send().await.unwrap();
+    let cookie = header(login.headers(), "set-cookie").split(';').next().unwrap();
+    let open = |session: &str| {
+        site.request(Method::POST, "/bili-api/session")
+            .header("cookie", cookie)
+            .header("x-gili-session", session)
+            .header("content-type", "application/json")
+            .body("{}")
+    };
+    let start = async |key: &str| {
+        let reply = open(key).send().await.unwrap();
+        assert_eq!(reply.status(), 200);
+        let state: Value = serde_json::from_slice(&reply.bytes().await.unwrap()).unwrap();
+        assert_eq!(state["directory"]["shared"], false);
+        assert_eq!(state["directory"]["accounts"], json!([]));
+        state["session"].as_str().unwrap().to_owned()
+    };
+    let first = start("").await;
+    assert_ne!(start("").await, first);
+    assert_eq!(start(&first).await, first);
+    let proxy = site
+        .request(Method::POST, "/bili-api/proxy")
+        .header("cookie", cookie)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(proxy.status(), 401);
 }
 
 #[tokio::test]

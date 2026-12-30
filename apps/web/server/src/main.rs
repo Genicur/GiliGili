@@ -2,6 +2,7 @@ mod access;
 mod live;
 mod proxy;
 mod assets;
+mod sessions;
 #[cfg(test)]
 mod tests;
 #[path = "../../../../shared/adapter/src/bilibili/wire.rs"]
@@ -65,6 +66,7 @@ struct Options {
 }
 
 struct Server {
+    sessions: sessions::Sessions,
     access: access::Access,
     proxy: proxy::Proxy,
     assets: assets::Assets,
@@ -73,7 +75,12 @@ type App = Arc<Server>;
 
 impl Server {
     fn new(options: &Options) -> Result<App, Box<dyn std::error::Error>> {
+        let accounts = match env::var_os("GILIGILI_WEB_DATA_DIR").filter(|path| !path.is_empty()) {
+            Some(path) => PathBuf::from(path).join("accounts"),
+            None => storage::web_accounts_dir()?,
+        };
         Ok(Arc::new(Self {
+            sessions: sessions::Sessions::new(accounts),
             access: access::Access::new(options)?,
             assets: assets::Assets::load(options)?,
             proxy: proxy::Proxy::new()?,
@@ -110,6 +117,7 @@ fn router(server: App) -> Router {
         .route("/_gate", get(access::page))
         .route("/_gate/login", post(access::login).layer(DefaultBodyLimit::max(16 * 1024)))
         .route("/_gate/logout", post(access::logout))
+        .route("/bili-api/session", post(sessions::open).layer(DefaultBodyLimit::max(1024)))
         .route("/bili-api/proxy", post(proxy::api))
         .route("/bili-media/{*path}", get(proxy::media))
         .route("/bili-live/ws", get(live::upgrade))
@@ -184,11 +192,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "未启用"
         }
     );
-    if let Some(target) = options.target {
+    if let Some(target) = &options.target {
         url.set_path("/open");
-        url.query_pairs_mut().append_pair("url", &target);
+        url.query_pairs_mut().append_pair("url", target);
     }
     if !options.no_open && env::var("GILIGILI_WEB_OPEN").as_deref() == Ok("1") {
+        server.sessions.start(&options, listener.local_addr()?, &mut url)?;
         open(url);
     } else if url.query().is_some() && std::io::stdout().is_terminal() {
         println!("打开目标  {url}");

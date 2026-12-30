@@ -47,7 +47,11 @@ impl Assets {
         let directory = {
             let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../nsh");
             let dir = opts.dist.clone().unwrap_or_else(|| app.join("dist"));
-            if opts.build || opts.dist.is_none() && !dir.join("giligili-nsh.wasm").is_file() {
+            let needs_build = opts.dist.is_none()
+                && (!dir.join("giligili-nsh.wasm").is_file()
+                    || std::fs::read(dir.join("giligili-nsh-host.js")).ok()
+                        != std::fs::read(app.join("web/giligili-nsh-host.js")).ok());
+            if opts.build || needs_build {
                 if opts.dist.is_some() {
                     return Err("--build 与 --dist 不能同时使用".into());
                 }

@@ -208,6 +208,14 @@ fn decode_cookies<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Cookies,
 impl AccountStore {
     pub const FILENAME: &str = "accounts.sqlite3";
 
+    pub fn local_path() -> Result<std::path::PathBuf, String> {
+        Ok(crate::paths::accounts_dir()?.join(Self::FILENAME))
+    }
+
+    pub fn data_version(&self) -> Result<i64, StoreError> {
+        Ok(self.connection.query_row("PRAGMA data_version", [], |row| row.get(0))?)
+    }
+
     pub fn open_read_only(path: impl AsRef<Path>) -> Result<Self, StoreError> {
         let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         Ok(Self { connection })
@@ -551,7 +559,7 @@ fn saved_mid(identity: Identity) -> Option<String> {
 }
 
 pub(crate) fn account_repository() -> Result<Box<dyn Accounts>, String> {
-    let path = crate::paths::accounts_dir()?.join(AccountStore::FILENAME);
+    let path = AccountStore::local_path()?;
     AccountStore::open(path)
         .map(|store| Box::new(store) as Box<dyn Accounts>)
         .map_err(|error| error.to_string())

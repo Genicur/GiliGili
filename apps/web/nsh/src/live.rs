@@ -15,8 +15,8 @@ use app_core::{
     Application, Assets, Catalog, CoverSize, NetworkPrefs, Remote, Repositories, RequestError,
     VideoDetail, VideoPart,
     accounts::{
-        Account, AccountDirectory, AccountReader, Accounts, Buvid, Cookies, Identity, LoginAssignment,
-        LoginMethod, LoginOutcome, LoginRequest, Purpose, Session, account_cookie,
+        Account, AccountDirectory, AccountReader, Accounts, Buvid, Identity, LoginAssignment,
+        LoginOutcome, LoginRequest, Purpose, Session, account_cookie,
         auth::{AuthError, Authentication, QrChallenge, QrPoll},
     },
     article::{
@@ -163,8 +163,6 @@ pub(crate) struct BridgeReply {
     status: u16,
     body: String,
     #[serde(default)]
-    set_cookie: Option<String>,
-    #[serde(default)]
     error: Option<String>,
 }
 
@@ -194,13 +192,17 @@ pub(crate) fn call_bili_proxy_opts(
     binary: bool,
     referer: Option<&str>,
 ) -> Result<BridgeReply, RequestError> {
-    let cookie_str = cookie.and_then(|h| h.to_str().ok()).unwrap_or("");
+    let reference = cookie
+        .and_then(|h| h.to_str().ok())
+        .and_then(|raw| raw.strip_prefix("gili_web="))
+        .and_then(|raw| raw.split(';').next())
+        .unwrap_or_default();
     let req = json!({
         "apiBase": api_base,
         "target": target,
         "method": method,
         "path": path_and_query,
-        "cookie": cookie_str,
+        "account": reference,
         "body": body,
         "wbi": wbi,
         "contentType": if json_body { "json" } else { "form" },
@@ -278,7 +280,7 @@ fn call_bili_json_raw_opts(
     )?;
     let root: Value = serde_json::from_str(&reply.body)
         .map_err(|_| RequestError::InvalidResponse(String::from("B 站接口返回非 JSON 数据。")))?;
-    Ok((root, reply.set_cookie))
+    Ok((root, None))
 }
 
 fn map_bili_code_error(code: i64, msg: &str) -> RequestError {
@@ -302,7 +304,7 @@ pub(crate) fn call_bili_json_opts(
     json_body: bool,
     referer: Option<&str>,
 ) -> Result<(Value, Option<String>), RequestError> {
-    let (root, set_cookie) = call_bili_json_raw_opts(
+    let (root, _) = call_bili_json_raw_opts(
         api_base,
         target,
         method,
@@ -327,7 +329,7 @@ pub(crate) fn call_bili_json_opts(
         .or_else(|| root.get("result"))
         .cloned()
         .unwrap_or(Value::Null);
-    Ok((payload, set_cookie))
+    Ok((payload, None))
 }
 
 fn call_bili_json(
@@ -1327,13 +1329,40 @@ pub(crate) fn parse_dynamic_feed_for_source(
     }
 }
 
-#[derive(Clone, Serialize, Deserialize)]
-struct PersistedAccountEntry {
-    mid: u64,
-    name: String,
-    method: LoginMethod,
-    cookie: String,
-    access_key: Option<String>,
+#[derive(Deserialize)]
+struct WebAccount {
+    account: Account,
+    reference: String,
+}
+
+impl WebAccount {
+    fn session(self) -> Option<Session> {
+        Session::web_reference(self.account, self.reference)
+    }
+}
+
+#[derive(Default, Deserialize)]
+pub(crate) struct WebDirectory {
+    revision: u64,
+    accounts: Vec<WebAccount>,
+    purposes: HashMap<Purpose, Option<u64>>,
+}
+
+impl WebDirectory {
+    fn restore(self) -> AccountDirectory {
+        let selected = Purpose::ALL.map(|purpose| {
+            self.purposes
+                .get(&purpose)
+                .copied()
+                .flatten()
+                .and_then(NonZeroU64::new)
+                .map_or(Identity::Guest, Identity::Saved)
+        });
+        AccountDirectory::restore(
+            self.accounts.into_iter().filter_map(WebAccount::session).collect(),
+            selected,
+        )
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -1409,11 +1438,6 @@ fn decode_progress_ms(ms: i64) -> Option<WatchProgress> {
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct PersistedLiveState {
-    accounts: Vec<PersistedAccountEntry>,
-    selected_mid: Option<u64>,
-    #[serde(default)]
-    purposes: Option<HashMap<Purpose, Option<u64>>>,
-    buvid: Option<String>,
     search_history: Vec<String>,
     search_recording: Option<bool>,
     #[serde(default)]
@@ -1438,17 +1462,21 @@ pub fn build_live_application(
         media_base_url,
         store,
         Arc::new(AtomicBool::new(false)),
+        WebDirectory::default(),
     )
 }
 
-pub fn build_live_application_with_guest_ready(
+pub(crate) fn build_live_application_with_guest_ready(
     api_base_url: String,
     media_base_url: String,
     store: Arc<BrowserLocalStore>,
     guest_ready: Arc<AtomicBool>,
+    directory: WebDirectory,
 ) -> Application {
     let persisted: PersistedLiveState = store.get_json("live_state").unwrap_or_default();
-    let client_state = LiveClientState::from_persisted(persisted, store, guest_ready.clone());
+    let mut client_state = LiveClientState::from_persisted(persisted, store, guest_ready.clone());
+    client_state.account_revision = directory.revision;
+    client_state.directory = directory.restore();
     if !client_state.directory.sessions().is_empty()
         || client_state.buvid.as_ref().is_some_and(|b| b.stored().contains(':'))
     {
@@ -1515,6 +1543,7 @@ struct LiveClientState {
     store: Arc<BrowserLocalStore>,
     guest_ready: Arc<AtomicBool>,
     directory: AccountDirectory,
+    account_revision: u64,
     buvid: Option<Buvid>,
     search_history: Vec<String>,
     search_recording: bool,
@@ -1532,27 +1561,8 @@ impl LiveClientState {
         store: Arc<BrowserLocalStore>,
         guest_ready: Arc<AtomicBool>,
     ) -> Self {
-        let mut saved_accounts = Vec::new();
-        for entry in p.accounts {
-            if let Some(mid) = NonZeroU64::new(entry.mid)
-                && let Some(cookies) = Cookies::parse(&entry.cookie)
-            {
-                saved_accounts.push(Session::new(
-                    Account { mid, name: entry.name, method: entry.method },
-                    cookies,
-                    entry.access_key,
-                ));
-            }
-        }
-        let selected = Purpose::ALL.map(|purpose| {
-            let mid = match &p.purposes {
-                Some(ids) => ids.get(&purpose).copied().flatten(),
-                None => p.selected_mid,
-            };
-            mid.and_then(NonZeroU64::new).map_or(Identity::Guest, Identity::Saved)
-        });
-        let directory = AccountDirectory::restore(saved_accounts, selected);
-        let buvid = p.buvid.as_deref().and_then(Buvid::from_stored);
+        let directory = AccountDirectory::default();
+        let buvid = None;
         let mut resumes = HashMap::new();
         if !p.scoped_resumes.is_empty() {
             for entry in p.scoped_resumes {
@@ -1618,6 +1628,7 @@ impl LiveClientState {
             store,
             guest_ready,
             directory,
+            account_revision: 0,
             buvid,
             search_history: p.search_history,
             search_recording: p.search_recording.unwrap_or(true),
@@ -1631,25 +1642,6 @@ impl LiveClientState {
     }
 
     fn persist(&self) {
-        let accounts = self
-            .directory
-            .sessions()
-            .iter()
-            .map(|s| PersistedAccountEntry {
-                mid: s.account().mid.get(),
-                name: s.account().name.clone(),
-                method: s.account().method,
-                cookie: s.cookies().encoded(None),
-                access_key: s.access_key().map(str::to_owned),
-            })
-            .collect();
-        let purposes = Purpose::ALL.map(|purpose| {
-            let mid = match self.directory.selected(purpose) {
-                Identity::Saved(mid) => Some(mid.get()),
-                Identity::Guest => None,
-            };
-            (purpose, mid)
-        });
         let scoped_resumes = self
             .resumes
             .iter()
@@ -1683,10 +1675,6 @@ impl LiveClientState {
             .map(|(uid, links)| (uid.get(), links.clone()))
             .collect();
         let snapshot = PersistedLiveState {
-            accounts,
-            selected_mid: purposes[Purpose::Main.index()].1,
-            purposes: Some(purposes.into()),
-            buvid: self.buvid.as_ref().map(Buvid::stored),
             search_history: self.search_history.clone(),
             search_recording: Some(self.search_recording),
             resumes: Vec::new(),
@@ -1705,6 +1693,14 @@ struct LiveRepositories {
 }
 
 impl Repositories for LiveRepositories {
+    fn account_revision(&self) -> Option<std::time::SystemTime> {
+        let accounts = LiveAccounts { state: self.state.clone() };
+        let previous = self.state.lock().ok()?.account_revision;
+        accounts.update("/snapshot", None, json!(previous)).ok()?;
+        let revision = self.state.lock().ok()?.account_revision;
+        std::time::UNIX_EPOCH.checked_add(Duration::from_secs(revision))
+    }
+
     fn accounts(&self) -> Result<Box<dyn Accounts>, String> {
         Ok(Box::new(LiveAccounts { state: self.state.clone() }))
     }
@@ -1716,6 +1712,39 @@ impl Repositories for LiveRepositories {
 
 struct LiveAccounts {
     state: Arc<Mutex<LiveClientState>>,
+}
+
+impl LiveAccounts {
+    fn update(&self, path: &str, session: Option<&Session>, data: Value) -> Result<Value, String> {
+        let header = session.map(|s| s.cookie_header(None));
+        let reply = call_bili_proxy(
+            "/bili-api",
+            "session",
+            "POST",
+            path,
+            header.as_ref(),
+            Some(&data.to_string()),
+            false,
+        )
+        .map_err(|_| "无法同步账号，请刷新网页后重试")?;
+        #[derive(Deserialize)]
+        struct Reply {
+            directory: Option<WebDirectory>,
+            result: Value,
+        }
+        let reply: Reply = serde_json::from_str(&reply.body).map_err(|_| "账号信息格式错误")?;
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(directory) = reply.directory
+            && directory.revision > guard.account_revision
+        {
+            guard.account_revision = directory.revision;
+            guard.directory = directory.restore();
+            if !guard.directory.sessions().is_empty() {
+                guard.guest_ready.store(true, Ordering::Release);
+            }
+        }
+        Ok(reply.result)
+    }
 }
 
 impl AccountReader for LiveAccounts {
@@ -1751,12 +1780,8 @@ impl Accounts for LiveAccounts {
         purpose: Option<Purpose>,
         identity: Identity,
     ) -> Result<Vec<Purpose>, String> {
-        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let changed = guard.directory.select_identity(purpose, identity)?;
-        if !changed.is_empty() {
-            guard.persist();
-        }
-        Ok(changed)
+        let result = self.update("/select", None, json!({"purpose":purpose,"identity":identity}))?;
+        serde_json::from_value(result).map_err(|_| "账号用途格式错误".into())
     }
 
     fn preview_login(&self, request: LoginRequest) -> Result<LoginAssignment, String> {
@@ -1765,29 +1790,22 @@ impl Accounts for LiveAccounts {
     }
 
     fn login(&self, request: LoginRequest, session: &Session) -> Result<LoginOutcome, String> {
-        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let outcome = guard.directory.login(request, session)?;
-        guard.guest_ready.store(true, Ordering::Release);
-        guard.persist();
-        Ok(outcome)
+        let result = self.update("/login", Some(session), json!(request))?;
+        Ok(LoginOutcome {
+            bound_guest_history: result.as_bool().ok_or("登录结果格式错误")?,
+        })
     }
 
     fn forget(&self, mid: NonZeroU64) -> Result<bool, String> {
-        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let removed = guard.directory.forget(mid);
-        if removed {
-            guard.persist();
-        }
-        Ok(removed)
+        let Some(session) = self.session(mid)? else {
+            return Ok(false);
+        };
+        self.forget_session(&session)
     }
 
     fn forget_session(&self, session: &Session) -> Result<bool, String> {
-        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let removed = guard.directory.forget_session(session);
-        if removed {
-            guard.persist();
-        }
-        Ok(removed)
+        let result = self.update("/forget", Some(session), Value::Null)?;
+        result.as_bool().ok_or_else(|| "移除账号结果格式错误".into())
     }
 
     fn initialize_guest(&self, previous: Option<&Buvid>, next: &Buvid) -> Result<bool, String> {
@@ -2286,65 +2304,14 @@ struct LiveRemote {
     guest_gate: Arc<Mutex<GuestBootstrapState>>,
 }
 
-fn extract_cookie_pair<'a>(raw: &'a str, key: &str) -> Option<&'a str> {
-    for part in raw.split(';') {
-        if let Some((name, val)) = part.trim().split_once('=')
-            && name.trim() == key
-        {
-            let cleaned = val.trim();
-            if !cleaned.is_empty() {
-                return Some(cleaned);
-            }
-        }
-    }
-    None
-}
-
 impl LiveRemote {
     fn bootstrap_guest(&self, existing: Option<Buvid>) -> Result<Buvid, AuthError> {
-        let home_cookie = call_bili_proxy_opts(
-            &self.api_base,
-            "www",
-            "GET",
-            "/",
-            None,
-            None,
-            false,
-            false,
-            false,
-            Some("https://www.bilibili.com/"),
-        )
-        .ok()
-        .and_then(|reply| reply.set_cookie);
-
-        let third = existing.or_else(|| {
-            home_cookie
-                .as_deref()
-                .and_then(|raw| extract_cookie_pair(raw, "buvid3"))
-                .and_then(Buvid::parse)
-        });
-        let nut = home_cookie
-            .as_deref()
-            .and_then(|raw| extract_cookie_pair(raw, "b_nut"))
-            .and_then(|v| v.parse::<u64>().ok());
-
-        let mut pairs = Vec::new();
-        if let Some(id) = &third {
-            pairs.push(format!("buvid3={}", id.as_str()));
-        }
-        if let Some(n) = nut {
-            pairs.push(format!("b_nut={n}"));
-        }
-        let spi_cookie = (!pairs.is_empty())
-            .then(|| HeaderValue::from_str(&pairs.join("; ")).ok())
-            .flatten();
-
         let (data, _) = call_bili_json_opts(
             &self.api_base,
             "api",
             "GET",
             "/x/frontend/finger/spi",
-            spi_cookie.as_ref(),
+            None,
             None,
             false,
             false,
@@ -2358,9 +2325,9 @@ impl LiveRemote {
             .and_then(Value::as_str)
             .ok_or(AuthError::InvalidResponse)?;
         let now = u64::try_from(now_unix_secs().max(0)).unwrap_or(1_767_000_000);
-        third
+        existing
             .or_else(|| b3.and_then(Buvid::parse))
-            .and_then(|id| id.with_guest(b4, nut, now))
+            .and_then(|id| id.with_guest(b4, None, now))
             .ok_or(AuthError::InvalidResponse)
     }
 
@@ -5107,7 +5074,7 @@ impl Comments for LiveRemote {
     ) -> Result<Vec<EmotePackage>, RequestError> {
         let signed_in = cookie
             .and_then(|c| c.to_str().ok())
-            .is_some_and(|s| s.split(';').any(|f| f.trim_start().starts_with("SESSDATA=")));
+            .is_some_and(|s| s.split(';').any(|f| f.trim_start().starts_with("gili_web=")));
         let data = if signed_in {
             let (panel, _) = self.bili_json_opts(
                 "api",
@@ -6503,90 +6470,6 @@ impl LiveDirectory for LiveRemote {
     }
 }
 
-fn merge_qr_cookies(set_cookie: Option<&str>, redirect_url: Option<&str>) -> Option<Cookies> {
-    const ALLOWED: [&str; 8] = [
-        "SESSDATA",
-        "bili_jct",
-        "DedeUserID",
-        "DedeUserID__ckMd5",
-        "sid",
-        "buvid3",
-        "buvid4",
-        "b_nut",
-    ];
-    let mut merged: BTreeMap<&'static str, String> = BTreeMap::new();
-    let mut absorb = |name: &str, value: &str| {
-        if let Some(&key) = ALLOWED.iter().find(|&&k| k == name) {
-            let trimmed = value
-                .trim()
-                .strip_prefix('"')
-                .and_then(|v| v.strip_suffix('"'))
-                .unwrap_or(value.trim());
-            if !trimmed.is_empty() {
-                merged.entry(key).or_insert_with(|| trimmed.to_owned());
-            }
-        }
-    };
-    if let Some(raw) = set_cookie {
-        for pair in raw.split(';') {
-            if let Some((k, v)) = pair.trim().split_once('=') {
-                absorb(k.trim(), v);
-            }
-        }
-    }
-    if let Some(raw_url) = redirect_url
-        && let Ok(parsed) = Url::parse(raw_url)
-    {
-        for (k, v) in parsed.query_pairs() {
-            absorb(&k, &v);
-        }
-    }
-    let pairs: Vec<String> = merged.into_iter().map(|(k, v)| format!("{k}={v}")).collect();
-    Cookies::from_pairs(pairs.iter().map(String::as_str))
-}
-
-impl LiveRemote {
-    fn verify_cookies_with_method(
-        &self,
-        cookies: Cookies,
-        method: LoginMethod,
-    ) -> Result<Session, AuthError> {
-        let header = cookies.header(None);
-        let (nav, _) = call_bili_json_opts(
-            &self.api_base,
-            "api",
-            "GET",
-            "/x/web-interface/nav",
-            Some(&header),
-            None,
-            false,
-            false,
-            Some("https://www.bilibili.com/"),
-        )
-        .map_err(|err| match err {
-            RequestError::SignIn(_) => AuthError::Expired,
-            RequestError::RiskControl => AuthError::RiskControl,
-            _ => AuthError::InvalidResponse,
-        })?;
-        if nav.get("isLogin").and_then(Value::as_bool) != Some(true) {
-            return Err(AuthError::Expired);
-        }
-        let mid = nav
-            .get("mid")
-            .and_then(parse_u64_field)
-            .and_then(NonZeroU64::new)
-            .ok_or(AuthError::InvalidResponse)?;
-        let uname = nav
-            .get("uname")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or("B站用户")
-            .to_owned();
-        Ok(Session::new(Account { mid, name: uname, method }, cookies, None))
-    }
-}
-
 impl Authentication for LiveRemote {
     fn begin_qr(&self) -> Result<QrChallenge, AuthError> {
         let (data, _) = call_bili_json_opts(
@@ -6632,7 +6515,7 @@ impl Authentication for LiveRemote {
         let encoded_key: String =
             url::form_urlencoded::byte_serialize(challenge.key().as_bytes()).collect();
         let path = format!("/x/passport-login/web/qrcode/poll?qrcode_key={encoded_key}");
-        let (data, set_cookie) = call_bili_json_opts(
+        let (data, _) = call_bili_json_opts(
             &self.api_base,
             "passport",
             "GET",
@@ -6652,25 +6535,18 @@ impl Authentication for LiveRemote {
             86101 | 86039 => Ok(QrPoll::WaitingForScan),
             86090 => Ok(QrPoll::WaitingForConfirmation),
             86038 => Ok(QrPoll::Expired),
-            0 => {
-                let redirect_url = data.get("url").and_then(Value::as_str);
-                let _refresh_token = data
-                    .get("refresh_token")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.trim().is_empty());
-                let cookies = merge_qr_cookies(set_cookie.as_deref(), redirect_url)
-                    .ok_or(AuthError::InvalidResponse)?;
-                self.verify_cookies_with_method(cookies, LoginMethod::App)
-                    .map(QrPoll::Confirmed)
-            }
+            0 => serde_json::from_value::<WebAccount>(data["grant"].clone())
+                .ok()
+                .and_then(WebAccount::session)
+                .map(QrPoll::Confirmed)
+                .ok_or(AuthError::InvalidResponse),
             -352 | -401 | -412 | -429 => Err(AuthError::RiskControl),
             _ => Err(AuthError::InvalidResponse),
         }
     }
 
-    fn import_cookie(&self, cookie: &str) -> Result<Session, AuthError> {
-        let cookies = Cookies::parse(cookie).ok_or(AuthError::InvalidCookie)?;
-        self.verify_cookies_with_method(cookies, LoginMethod::Cookie)
+    fn import_cookie(&self, _cookie: &str) -> Result<Session, AuthError> {
+        Err(AuthError::InvalidCookie)
     }
 
     fn recheck_session(&self, session: &Session, buvid: Option<&Buvid>) -> Result<Session, AuthError> {
@@ -10356,97 +10232,38 @@ mod tests {
         assert!(recent.next.is_some());
     }
 
-    fn account_fixture(mid: u64, generation: u8) -> Session {
-        Session::new(
-            Account {
-                mid: nz64(mid),
-                name: format!("user-{mid}"),
-                method: LoginMethod::Cookie,
-            },
-            Cookies::parse(&format!("SESSDATA=test-{mid}-{generation}")).unwrap(),
-            None,
-        )
-    }
-
-    fn live_accounts(store: Arc<BrowserLocalStore>) -> LiveAccounts {
-        let data = store.get_json("live_state").unwrap_or_default();
-        LiveAccounts {
-            state: Arc::new(Mutex::new(LiveClientState::from_persisted(
-                data,
-                store,
-                Arc::new(AtomicBool::new(false)),
-            ))),
-        }
-    }
-
     #[test]
-    fn legacy_main_is_used_until_individual_assignments_are_saved() {
-        let store = Arc::new(BrowserLocalStore::new("legacy-main"));
-        let mut saved = PersistedLiveState {
-            accounts: vec![PersistedAccountEntry {
-                mid: 1,
-                name: "test".into(),
-                method: LoginMethod::Cookie,
-                cookie: "SESSDATA=fixture".into(),
-                access_key: None,
+    fn browser_restores_only_the_server_directory_and_discards_legacy_credentials() {
+        let store = Arc::new(BrowserLocalStore::new("session"));
+        let data = serde_json::from_value(json!({
+            "accounts":[{"mid":1,"cookie":"SESSDATA=fixture"}],
+            "selected_mid":1,
+            "search_history":["test"],"search_recording":true
+        }))
+        .unwrap();
+        let mut state =
+            LiveClientState::from_persisted(data, store.clone(), Arc::new(AtomicBool::new(false)));
+        assert!(state.directory.accounts().is_empty());
+        state.directory = WebDirectory {
+            revision: 1,
+            accounts: vec![WebAccount {
+                account: Account {
+                    mid: nz64(2),
+                    name: "web".into(),
+                    method: app_core::accounts::LoginMethod::App,
+                },
+                reference: "a".repeat(43),
             }],
-            selected_mid: Some(1),
-            ..Default::default()
-        };
-        store.set_json("live_state", &saved);
-        let (_, choices) = live_accounts(store.clone()).snapshot().unwrap();
-        assert_eq!(choices, [Identity::Saved(nz64(1)); Purpose::ALL.len()]);
-        saved.purposes = Some(HashMap::from([
-            (Purpose::Main, Some(1)),
-            (Purpose::History, Some(0)),
-            (Purpose::Playback, Some(2)),
-        ]));
-        store.set_json("live_state", &saved);
-        let (_, choices) = live_accounts(store).snapshot().unwrap();
-        assert_eq!(
-            choices,
-            [
-                Identity::Saved(nz64(1)),
-                Identity::Guest,
-                Identity::Guest,
-                Identity::Guest
-            ]
-        );
-    }
-
-    #[test]
-    fn independent_account_purposes_survive_reload_and_removal() {
-        let store = Arc::new(BrowserLocalStore::new("account-purposes"));
-        let accounts = live_accounts(store.clone());
-        let first = Identity::Saved(nz64(1));
-        let second = Identity::Saved(nz64(2));
-        accounts.login(LoginRequest::Add, &account_fixture(1, 1)).unwrap();
-        accounts.login(LoginRequest::Add, &account_fixture(2, 1)).unwrap();
-        accounts
-            .select_identity(Some(Purpose::History), Identity::Guest)
-            .unwrap();
-        accounts.select_identity(Some(Purpose::Playback), second).unwrap();
-        let accounts = live_accounts(store.clone());
-        assert_eq!(accounts.selected(Purpose::History).unwrap(), Identity::Guest);
-        assert_eq!(accounts.selected(Purpose::Recommendations).unwrap(), first);
-        assert_eq!(accounts.selected(Purpose::Playback).unwrap(), second);
-        assert!(accounts.forget(nz64(1)).unwrap());
-        let accounts = live_accounts(store);
-        assert_eq!(accounts.selected(Purpose::Main).unwrap(), Identity::Guest);
-        assert_eq!(accounts.selected(Purpose::Recommendations).unwrap(), Identity::Guest);
-        assert_eq!(accounts.selected(Purpose::Playback).unwrap(), second);
-        assert!(accounts.select_identity(Some(Purpose::History), first).is_err());
-    }
-
-    #[test]
-    fn late_logout_keeps_a_new_login_for_the_same_account() {
-        let accounts = live_accounts(Arc::new(BrowserLocalStore::new("late-logout")));
-        let old = account_fixture(1, 1);
-        accounts.login(LoginRequest::Add, &old).unwrap();
-        let new = account_fixture(1, 2);
-        accounts.login(LoginRequest::Refresh(nz64(1)), &new).unwrap();
-        assert!(!accounts.forget_session(&old).unwrap());
-        assert!(accounts.forget_session(&new).unwrap());
+            purposes: HashMap::from([(Purpose::Main, Some(2))]),
+        }
+        .restore();
+        assert_eq!(state.directory.selected(Purpose::Main), Identity::Saved(nz64(2)));
+        assert_eq!(state.directory.selected(Purpose::History), Identity::Guest);
+        state.persist();
+        let persisted: Value = store.get_json("live_state").unwrap();
+        assert!(persisted.get("accounts").is_none());
+        assert_eq!(persisted["search_history"], json!(["test"]));
+        assert!(!persisted.to_string().contains("SESSDATA"));
     }
 
     #[test]
@@ -10626,16 +10443,7 @@ mod tests {
     }
 
     #[test]
-    fn merges_qr_cookies_from_headers_and_url_and_preserves_proxy_idempotency() {
-        let cookies = merge_qr_cookies(
-            Some("SESSDATA=abc%2C123; Path=/"),
-            Some("https://passport.biligame.com/x/passport-login/web/crossDomain?DedeUserID=42&bili_jct=csrf999&SESSDATA=abc%2C123"),
-        )
-        .unwrap();
-        assert_eq!(cookies.get("SESSDATA"), Some("abc%2C123"));
-        assert_eq!(cookies.get("bili_jct"), Some("csrf999"));
-        assert_eq!(cookies.get("DedeUserID"), Some("42"));
-
+    fn preserves_proxy_idempotency() {
         let first =
             proxy_image_url("/bili-media", "//i0.hdslb.com/bfs/archive/a.jpg@100w.webp").unwrap();
         assert_eq!(first, "/bili-media/i0.hdslb.com/bfs/archive/a.jpg");

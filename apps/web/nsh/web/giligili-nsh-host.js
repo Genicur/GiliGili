@@ -324,6 +324,8 @@ export function buildEnvironmentPayload(options = {}) {
     mediaBaseUrl,
     apiBaseUrl,
     storageScope,
+    webDirectory: options.webDirectory,
+    shared_accounts: options.webDirectory?.shared === true,
     theme: options.theme || undefined,
     signedIn: options.signedIn ?? !isLive,
   };
@@ -1561,6 +1563,66 @@ function createVideoStage(ctx, resolveUrl, hooks) {
   };
 }
 
+function clearLegacyAccounts(db) {
+  const sanitize = (raw) => {
+    const state = JSON.parse(raw);
+    if (!state || !("accounts" in state || "selected_mid" in state || "purposes" in state || "buvid" in state)) return raw;
+    delete state.accounts;
+    delete state.selected_mid;
+    delete state.purposes;
+    delete state.buvid;
+    return JSON.stringify(state);
+  };
+  const isLiveState = (key) => key.startsWith("giligili:") && key.endsWith(":live_state");
+  for (const [key, raw] of idbCache) {
+    if (!isLiveState(key)) continue;
+    try {
+      const clean = sanitize(raw);
+      if (clean !== raw) idbPut(db, key, clean);
+    } catch {
+      idbDelete(db, key);
+    }
+  }
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (!isLiveState(canonicalStorageKey(key))) continue;
+      try {
+        const raw = localStorage.getItem(key);
+        const clean = sanitize(raw);
+        if (clean !== raw) localStorage.setItem(key, clean);
+      } catch {
+        localStorage.removeItem(key);
+      }
+    }
+  } catch {}
+}
+
+async function openWebSession(scope) {
+  const ticket = new URLSearchParams(location.hash.slice(1)).get("gili-launch");
+  if (ticket) history.replaceState(history.state, "", location.pathname + location.search);
+  const launch = ticket || sessionStorage.getItem("gili.web.launch") || "";
+  sessionStorage.removeItem("gili.web.launch");
+  const independent = `gili.web.independent.${scope || "live"}`;
+  let previous = sessionStorage.getItem("gili.web.session");
+  if (!previous && !launch) {
+    try { previous = localStorage.getItem(independent); } catch {}
+  }
+  const headers = { "Content-Type": "application/json" };
+  if (previous && !launch) headers["X-Gili-Session"] = previous;
+  const start = (ticket) => fetch("/bili-api/session", {
+    method: "POST", headers, body: JSON.stringify({ ticket }), redirect: "error",
+  });
+  let response = await start(launch);
+  if (launch && response.status === 401) response = await start("");
+  if (!response.ok) throw new Error("无法创建网页会话");
+  const { session, directory } = await response.json();
+  sessionStorage.setItem("gili.web.session", session);
+  if (!directory.shared) {
+    try { localStorage.setItem(independent, session); } catch {}
+  }
+  return directory;
+}
+
 export async function mountNshApp(container, options = {}) {
   if (!container || !(container instanceof HTMLElement)) {
     throw new Error("mountNshApp 需要有效的 DOM 容器元素");
@@ -1573,6 +1635,11 @@ export async function mountNshApp(container, options = {}) {
 
   const idb = await openIdb();
   await hydrateIdbToLocalStorage(idb);
+  if (options.mode === "live") {
+    clearLegacyAccounts(idb);
+    const webDirectory = await openWebSession(options.storageScope);
+    options = { ...options, apiBaseUrl: "/bili-api", webDirectory };
+  }
 
   const { createPlayer } = await import(nshJsUrl);
 

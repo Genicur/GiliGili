@@ -15,6 +15,8 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+    volumes:
+      - web-data:/data
     tmpfs:
       - /tmp:size=16m,noexec,nosuid,nodev
     ports:
@@ -29,3 +31,6 @@ services:
       # 仅在前方部署受信任的局域网反向代理时开启
       # TRUST_PROXY: "1"
       # ALLOWED_ORIGIN: "https://giligili.home.arpa"
+
+volumes:
+  web-data:

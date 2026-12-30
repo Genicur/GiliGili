@@ -70,6 +70,10 @@ RUN bash apps/web/nsh/build.sh
 
 FROM ${RUST_IMAGE} AS server
 WORKDIR /src
+COPY Cargo.toml ./
+COPY shared/app-core shared/app-core
+COPY shared/media-core shared/media-core
+COPY shared/storage shared/storage
 COPY shared/adapter/src/bilibili/wire.rs shared/adapter/src/bilibili/wire.rs
 COPY apps/web/server/Cargo.toml apps/web/server/Cargo.lock apps/web/server/
 COPY apps/web/server/src apps/web/server/src
@@ -81,7 +85,9 @@ RUN apt-get update && \
     rm -rf /var/lib/apt/lists/*
 COPY --from=server /src/apps/web/server/target/release/giligili-web /usr/local/bin/giligili-web
 WORKDIR /app
-ENV HOST=0.0.0.0 PORT=8787 NSH_DIST_DIR=/app/dist
+RUN install -d -m 0700 -o 1000 -g 1000 /data
+ENV HOST=0.0.0.0 PORT=8787 NSH_DIST_DIR=/app/dist GILIGILI_WEB_DATA_DIR=/data
+VOLUME ["/data"]
 EXPOSE 8787
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD curl -fsS "http://127.0.0.1:${PORT}/healthz" | grep -Eq '"wasmBytes":[1-9][0-9]*'

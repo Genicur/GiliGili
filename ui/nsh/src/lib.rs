@@ -71,6 +71,7 @@ fn codec_order(available: &[Value]) -> Vec<Codec> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Capabilities {
     pub secure_storage: bool,
+    pub shared_accounts: bool,
     pub offline: bool,
     pub background_download: bool,
     pub download_notification_permission: bool,
@@ -196,6 +197,8 @@ struct Platform {
     #[serde(default)]
     secure_storage: bool,
     #[serde(default)]
+    shared_accounts: bool,
+    #[serde(default)]
     device_kind: Option<String>,
     #[serde(default)]
     smallest_width_dp: Option<f32>,
@@ -311,6 +314,7 @@ impl Platform {
         let update_check = self.update_check.unwrap_or(true);
         Capabilities {
             secure_storage: self.secure_storage,
+            shared_accounts: terminal() || self.shared_accounts,
             offline,
             background_download: self.background_download && offline,
             download_notification_permission: self
@@ -1110,19 +1114,28 @@ fn startup_error(
     Notice::Error.action(ctx, message, "重试", || true, retry)
 }
 
-fn monitor_terminal_accounts(shell: Shell) {
-    use ui_model::accounts::AccountMonitor;
+fn monitor_shared_accounts(shell: Shell) {
+    use ui_model::accounts::{AccountMonitor, SavedAccounts};
 
     let watch = Task::new();
     effect(move || {
         let epoch = shell.identity_epoch.get();
         let client = shell.client.get();
         watch.start(async move {
-            let monitor = std::sync::Arc::new(std::sync::Mutex::new(AccountMonitor::default()));
+            let previous = if cfg!(target_arch = "wasm32") {
+                client
+                    .app()
+                    .accounts()
+                    .and_then(|store| SavedAccounts::read(store.as_ref()))
+                    .ok()
+            } else {
+                None
+            };
+            let monitor = std::sync::Arc::new(std::sync::Mutex::new(AccountMonitor::new(previous)));
             loop {
                 let reader = monitor.clone();
                 let changed = client
-                    .read_local(move |app| {
+                    .read(Priority::Background, move |app| {
                         let mut monitor = reader.lock().unwrap_or_else(|e| e.into_inner());
                         Ok(monitor.poll(app).unwrap_or(false))
                     })
@@ -1477,8 +1490,10 @@ fn with_shell(page: fn(Shell) -> View) -> impl IntoElement {
                             let _ = shell.web.key(key);
                         }
                     });
+                    if shell.caps.shared_accounts {
+                        monitor_shared_accounts(shell);
+                    }
                     if terminal() {
-                        monitor_terminal_accounts(shell);
                         ui_nsh_widgets::controls::provide_terminal_tooltip();
                         provide_context(sidebar::TerminalNavigation(shell));
                     }

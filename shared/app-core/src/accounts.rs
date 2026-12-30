@@ -42,6 +42,17 @@ impl Session {
         Self { account, cookies, access_key }
     }
 
+    pub fn web_reference(account: Account, reference: String) -> Option<Self> {
+        if reference.len() != 43
+            || !reference
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        {
+            return None;
+        }
+        Some(Self::new(account, Cookies(vec![("gili_web", reference)]), None))
+    }
+
     pub fn cookies(&self) -> &Cookies {
         &self.cookies
     }
@@ -51,6 +62,9 @@ impl Session {
     }
 
     pub fn csrf(&self) -> Option<&str> {
+        if self.cookies.get("gili_web").is_some() {
+            return Some(WEB_CSRF);
+        }
         self.cookies.get("bili_jct")
     }
 
@@ -222,6 +236,8 @@ impl Buvid {
 #[derive(Clone, PartialEq, Eq)]
 pub struct Cookies(Vec<(&'static str, String)>);
 
+pub const WEB_CSRF: &str = "gili_web_csrf";
+
 const MAX_COOKIE_BYTES: usize = 16 * 1024;
 
 impl Cookies {
@@ -351,7 +367,7 @@ pub trait AccountReader {
     fn buvid(&self, identity: Identity) -> Result<Option<Buvid>, String>;
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Serialize, Deserialize)]
 pub struct LoginTarget {
     pub purpose: Purpose,
     pub identity: Identity,
@@ -373,7 +389,7 @@ impl LoginTarget {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Serialize, Deserialize)]
 pub enum LoginRequest {
     Add,
     Refresh(NonZeroU64),

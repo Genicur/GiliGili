@@ -107,6 +107,11 @@ pub fn build_web_client(params: &Value) -> Result<Client, String> {
             media_base.to_owned(),
             store.clone(),
             guest_ready.clone(),
+            params
+                .get("webDirectory")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default(),
         )
     } else {
         let media_base =

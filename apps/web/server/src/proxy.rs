@@ -1,6 +1,13 @@
 use super::*;
-use std::{collections::HashMap, sync::Mutex, time::Instant};
+use std::{
+    collections::{BTreeMap, HashMap},
+    num::NonZeroU64,
+    sync::Mutex,
+    time::Instant,
+};
+use app_core::accounts::{Account, Buvid, Cookies, LoginMethod, Session, WEB_CSRF, account_cookie};
 use axum::{
+    extract::ConnectInfo,
     body::{Body, Bytes},
     http::{Method, Uri, header},
 };
@@ -50,6 +57,8 @@ struct Payload {
     target: String,
     method: String,
     path: String,
+    account: String,
+    #[serde(skip)]
     cookie: String,
     body: Option<String>,
     content_type: String,
@@ -236,6 +245,9 @@ impl Proxy {
             if !matches!(status, 301 | 302 | 303 | 307 | 308) {
                 return Ok(response);
             }
+            if matches!(scope, Scope::Api) && url.host_str() == Some("passport.bilibili.com") {
+                return Err(DENIED);
+            }
             let target = header(response.headers(), "location");
             if target.is_empty() {
                 return Err(FAILED);
@@ -342,14 +354,6 @@ impl Proxy {
                 .send(endpoint, scope, method.clone(), &referer, Some(&input), None)
                 .await?;
             let status = reply.status().as_u16();
-            let cookies = reply
-                .headers()
-                .get_all(header::SET_COOKIE)
-                .iter()
-                .filter_map(|v| v.to_str().ok()?.split(';').next())
-                .filter(|s| s.contains('='))
-                .collect::<Vec<_>>()
-                .join("; ");
             let bytes = limited(reply, 12 * 1024 * 1024).await?;
             let mut body = if input.binary {
                 STANDARD.encode(bytes)
@@ -378,11 +382,7 @@ impl Proxy {
                 body = danmaku(&body)?;
             }
             let ok = status < if input.binary { 400 } else { 500 };
-            let mut result = json!({"ok": ok, "status": status, "body": body});
-            if !cookies.is_empty() {
-                result["set_cookie"] = Value::String(cookies)
-            }
-            return Ok(result);
+            return Ok(json!({"ok":ok,"status":status,"body":body}));
         }
         Err(FAILED)
     }
@@ -424,11 +424,182 @@ fn danmaku(xml: &str) -> Result<String> {
     Ok(json!({"code":0,"message":"0","data":items}).to_string())
 }
 
-pub async fn api(State(app): State<App>, body: Bytes) -> Response {
+fn merge_qr_cookies(headers: &HeaderMap, redirect_url: Option<&str>) -> Option<Cookies> {
+    let mut merged = BTreeMap::new();
+    for value in headers.get_all(header::SET_COOKIE) {
+        if let Some((name, value)) = value.to_str().ok()?.split(';').next()?.split_once('=')
+            && !value.is_empty()
+        {
+            merged.insert(name.trim().to_owned(), value.trim().to_owned());
+        }
+    }
+    if let Some(url) = redirect_url.and_then(|raw| Url::parse(raw).ok()) {
+        for (key, value) in url.query_pairs() {
+            merged.entry(key.into_owned()).or_insert_with(|| value.into_owned());
+        }
+    }
+    let pairs: Vec<_> = merged.into_iter().map(|(k, v)| format!("{k}={v}")).collect();
+    Cookies::from_pairs(pairs.iter().map(String::as_str))
+}
+
+fn replace_csrf(raw: &mut String, csrf: Option<&str>) -> Result<()> {
+    if !raw.contains(WEB_CSRF) {
+        return Ok(());
+    }
+    let mut fields = Vec::new();
+    for field in raw.split('&') {
+        match field.split_once('=') {
+            Some((key @ ("csrf" | "csrf_token" | "biliCSRF"), WEB_CSRF)) => {
+                let value = csrf.ok_or(DENIED)?;
+                let encoded: String = url::form_urlencoded::byte_serialize(value.as_bytes()).collect();
+                fields.push(format!("{key}={encoded}"));
+            }
+            _ => fields.push(field.to_owned()),
+        }
+    }
+    *raw = fields.join("&");
+    Ok(())
+}
+
+fn success(body: Value) -> Value {
+    json!({"ok":true, "status":200, "body":body.to_string()})
+}
+
+impl Proxy {
+    async fn authorized(&self, pool: sessions::Pool, mut input: Payload) -> Result<Value> {
+        if input.target == "session" {
+            if input.method != "POST" {
+                return Err(BAD);
+            }
+            let reply = pool
+                .change(input.path, input.account, input.body.unwrap_or_default())
+                .await?;
+            return Ok(success(reply));
+        }
+        let path = input.path.split('?').next().unwrap_or_default();
+        if input.target == "passport" {
+            match (input.method.as_str(), path) {
+                (
+                    "GET",
+                    "/x/passport-login/web/qrcode/generate" | "/x/passport-login/web/qrcode/poll",
+                ) => {
+                    return self.qr(&pool, &input.path).await;
+                }
+                ("POST", "/login/exit/v2") if !input.account.is_empty() => {
+                    input.body = Some(format!("biliCSRF={WEB_CSRF}"));
+                    input.content_type = "form".into();
+                }
+                ("GET", "/x/safecenter/user_login_devices") => {}
+                _ => return Err(DENIED),
+            }
+        }
+        let spi = input.target == "api" && path == "/x/frontend/finger/spi";
+        if !matches!(input.target.as_str(), "shortlink" | "media" | "subtitle") {
+            let (cookie, csrf) = pool.credentials(std::mem::take(&mut input.account)).await?;
+            input.cookie = cookie;
+            if let Some((endpoint, raw)) = input.path.split_once('?')
+                && raw.contains(WEB_CSRF)
+            {
+                let mut query = raw.to_owned();
+                replace_csrf(&mut query, csrf.as_deref())?;
+                input.path = format!("{endpoint}?{query}");
+            }
+            if let Some(body) = input.body.as_mut()
+                && input.content_type != "json"
+            {
+                replace_csrf(body, csrf.as_deref())?;
+            }
+        }
+        let result = self.execute(input).await?;
+        if spi
+            && let Some(data) = result["body"]
+                .as_str()
+                .and_then(|s| serde_json::from_str::<Value>(s).ok())
+        {
+            let data = &data["data"];
+            if let Some(id) = data["b_3"].as_str().and_then(Buvid::parse)
+                && let Some(guest) =
+                    data["b_4"].as_str().and_then(|value| id.with_guest(value, None, now()))
+                && let Some(cookie) = account_cookie(None, Some(&guest))
+            {
+                pool.guest(cookie.to_str().map_err(|_| FAILED)?.to_owned()).await?;
+            }
+        }
+        Ok(result)
+    }
+
+    async fn qr(&self, pool: &sessions::Pool, path: &str) -> Result<Value> {
+        let mut url = Url::parse("https://passport.bilibili.com/x/passport-login/web/qrcode/generate")
+            .map_err(|_| FAILED)?;
+        let poll = path.starts_with("/x/passport-login/web/qrcode/poll");
+        let key = if poll {
+            let key = url::form_urlencoded::parse(path.split_once('?').ok_or(BAD)?.1.as_bytes())
+                .find(|(k, _)| k == "qrcode_key")
+                .map(|(_, v)| v.into_owned())
+                .ok_or(BAD)?;
+            let key = pool.challenge_key(key).await?;
+            url.set_path("/x/passport-login/web/qrcode/poll");
+            url.query_pairs_mut().append_pair("qrcode_key", &key);
+            key
+        } else {
+            String::new()
+        };
+        let response = self.send(url, Scope::Api, Method::GET, WWW, None, None).await?;
+        let headers = response.headers().clone();
+        let root: Value =
+            serde_json::from_slice(&limited(response, 1024 * 1024).await?).map_err(|_| FAILED)?;
+        let code = root["code"].as_i64().ok_or(FAILED)?;
+        if code != 0 {
+            return Ok(success(json!({"code":code})));
+        }
+        let data = &root["data"];
+        if !poll {
+            let challenge = data["qrcode_key"]
+                .as_str()
+                .filter(|s| !s.is_empty() && s.len() <= 512)
+                .ok_or(FAILED)?;
+            let challenge = pool.challenge(challenge.to_owned()).await?;
+            return Ok(success(json!({"code":0,"data":{"url":data["url"],"qrcode_key":challenge}})));
+        }
+        let code = data["code"].as_i64().ok_or(FAILED)?;
+        if code != 0 {
+            return Ok(success(json!({"code":0,"data":{"code":code}})));
+        }
+        let cookies = merge_qr_cookies(&headers, data["url"].as_str()).ok_or(FAILED)?;
+        let reply = self
+            .execute(Payload {
+                path: "/x/web-interface/nav".into(),
+                cookie: cookies.encoded(None),
+                ..Payload::default()
+            })
+            .await?;
+        let nav: Value =
+            serde_json::from_str(reply["body"].as_str().ok_or(FAILED)?).map_err(|_| FAILED)?;
+        if nav["code"] != 0 || nav["data"]["isLogin"] != true {
+            return Err(FAILED);
+        }
+        let mid = nav["data"]["mid"].as_u64().and_then(NonZeroU64::new).ok_or(FAILED)?;
+        let name = nav["data"]["uname"].as_str().unwrap_or("B站用户").to_owned();
+        let account = Account { mid, name, method: LoginMethod::App };
+        let grant = pool.confirm(key, Session::new(account, cookies, None)).await?;
+        Ok(success(json!({"code":0,"data":{"code":0,"grant":grant}})))
+    }
+}
+
+pub async fn api(
+    State(app): State<App>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let pool = match app.sessions.get(peer.ip(), &headers) {
+        Ok(pool) => pool,
+        Err(status) => return error(status, "网页会话已过期，请刷新页面"),
+    };
     let Ok(input) = serde_json::from_slice::<Payload>(&body) else {
         return error(BAD, "无效的代理请求");
     };
-    match tokio::time::timeout(Duration::from_secs(60), app.proxy.execute(input)).await {
+    match tokio::time::timeout(Duration::from_secs(60), app.proxy.authorized(pool, input)).await {
         Ok(Ok(reply)) => Json(reply).into_response(),
         Ok(Err(status)) => error(status, "代理请求失败"),
         Err(_) => error(StatusCode::GATEWAY_TIMEOUT, "代理请求超时"),
@@ -599,6 +770,93 @@ pub async fn media(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn qr_and_logout_keep_credentials_on_server() {
+        use app_core::accounts::LoginRequest;
+        use storage::accounts::AccountStore;
+
+        let root = tempfile::tempdir().unwrap();
+        let database = root.path().join(AccountStore::FILENAME);
+        let desktop = AccountStore::open(&database).unwrap();
+        let pool = sessions::Pool::new(sessions::Database::Desktop(database))
+            .await
+            .unwrap();
+        let mut proxy = Proxy::new().unwrap();
+        proxy.upstream = Some(Box::new(|request| {
+            let mut response = axum::http::Response::builder();
+            let body = match request.url().path() {
+                "/x/passport-login/web/qrcode/generate" => {
+                    json!({"code":0,"data":{"url":"https://example.org/scan","qrcode_key":"test-key"}})
+                }
+                "/x/passport-login/web/qrcode/poll" => {
+                    assert_eq!(request.url().query(), Some("qrcode_key=test-key"));
+                    response = response.header(header::SET_COOKIE, "SESSDATA=private-id; HttpOnly");
+                    json!({"code":0,"data":{"code":0,"url":"https://example.org/?bili_jct=test-csrf","refresh_token":"private-refresh"}})
+                }
+                "/x/web-interface/nav" => {
+                    assert!(header(request.headers(), "cookie").contains("SESSDATA=private-id"));
+                    json!({"code":0,"data":{"mid":42,"uname":"Fixture","isLogin":true}})
+                }
+                "/login/exit/v2" => {
+                    assert!(header(request.headers(), "cookie").contains("SESSDATA=private-id"));
+                    assert_eq!(request.body().unwrap().as_bytes().unwrap(), b"biliCSRF=test-csrf");
+                    json!({"code":0})
+                }
+                _ => panic!("unexpected endpoint"),
+            };
+            response.body(body.to_string()).unwrap().into()
+        }));
+        let qr = |path: &str| Payload {
+            method: "GET".into(),
+            target: "passport".into(),
+            path: format!("/x/passport-login/web/qrcode/{path}"),
+            ..Default::default()
+        };
+        let generated = proxy.authorized(pool.clone(), qr("generate")).await.unwrap();
+        let data: Value = serde_json::from_str(generated["body"].as_str().unwrap()).unwrap();
+        let challenge = data["data"]["qrcode_key"].as_str().unwrap();
+        assert_ne!(challenge, "test-key");
+        assert!(
+            proxy
+                .authorized(pool.clone(), qr("poll?qrcode_key=test-key"))
+                .await
+                .is_err()
+        );
+        let poll = || proxy.authorized(pool.clone(), qr(&format!("poll?qrcode_key={challenge}")));
+        let reply = poll().await.unwrap();
+        for secret in ["private-id", "test-csrf", "private-refresh"] {
+            assert!(!reply.to_string().contains(secret));
+        }
+        assert!(poll().await.is_err());
+        let body: Value = serde_json::from_str(reply["body"].as_str().unwrap()).unwrap();
+        let reference = body["data"]["grant"]["reference"].as_str().unwrap().to_owned();
+        assert!(desktop.accounts().unwrap().is_empty());
+        let saved = pool
+            .change("/login".into(), reference, serde_json::to_string(&LoginRequest::Add).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(desktop.accounts().unwrap()[0].mid.get(), 42);
+        let account = saved["directory"]["accounts"][0]["reference"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        proxy
+            .authorized(
+                pool.clone(),
+                Payload {
+                    account: account.clone(),
+                    method: "POST".into(),
+                    target: "passport".into(),
+                    path: "/login/exit/v2".into(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        pool.change("/forget".into(), account, String::new()).await.unwrap();
+        assert!(desktop.accounts().unwrap().is_empty());
+    }
 
     #[tokio::test]
     async fn signing_cache_is_per_account_and_refreshes_once() {

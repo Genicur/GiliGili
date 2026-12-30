@@ -754,8 +754,10 @@ impl Editor {
                         } else {
                             "移除本机信息"
                         };
-                        let message =
-                            ui_model::accounts::removal_message(*logout, crate::terminal());
+                        let message = ui_model::accounts::removal_message(
+                            *logout,
+                            self.shell.caps.shared_accounts,
+                        );
                         (
                             action,
                             format!("{}（UID {}）。{message}", account.name, account.mid),

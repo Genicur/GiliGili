@@ -4,8 +4,10 @@ pub const GUEST_MODE: &str = "游客模式";
 
 pub fn removal_message(logout: bool, desktop: bool) -> &'static str {
     match (logout, desktop) {
-        (true, true) => "将注销 B 站会话，并从本机桌面版和终端版移除该账号。相关用途将切换到游客模式。",
-        (false, true) => "将从本机桌面版和终端版移除该账号。相关用途将切换到游客模式。",
+        (true, true) => {
+            "将注销 B 站会话，并从本机桌面版、终端版和网页版移除该账号。相关用途将切换到游客模式。"
+        }
+        (false, true) => "将从本机桌面版、终端版和网页版移除该账号。相关用途将切换到游客模式。",
         (true, false) => "将注销 B 站会话并删除本机登录信息。相关用途将切换到游客模式。",
         (false, false) => "将删除本机登录信息。相关用途将切换到游客模式。",
     }

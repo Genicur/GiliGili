@@ -89,6 +89,13 @@
   </style>
 </head>
 <body>
+  <script>
+    const launch = new URLSearchParams(location.hash.slice(1)).get("gili-launch");
+    if (launch) {
+      history.replaceState(null, "", location.pathname + location.search);
+      sessionStorage.setItem("gili.web.launch", launch);
+    }
+  </script>
   <main>
     <h1>GiliGili 访问验证</h1>
     <p class="sub">请输入家庭访问口令以继续浏览。</p>

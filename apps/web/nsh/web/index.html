@@ -74,6 +74,9 @@
       history: false,
     }).then((handle) => {
       window.__giligiliNsh = handle;
+    }).catch(() => {
+      container.style.cssText = "padding: 24px; color: #888";
+      container.textContent = "无法启动网页会话，请允许本站使用浏览器存储后刷新。";
     });
   </script>
 </body>

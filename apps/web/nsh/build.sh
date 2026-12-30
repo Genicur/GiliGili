@@ -413,9 +413,15 @@ function __giligiliStartFetch(slot, reqJson) {
         try {
             const req = JSON.parse(reqJson);
             const base = String(req.apiBase || "/bili-api").replace(/\\/+$/, "");
+            const headers = { "Content-Type": "application/json" };
+            if (base === "/bili-api") {
+                const session = sessionStorage.getItem("gili.web.session");
+                if (session) headers["X-Gili-Session"] = session;
+            }
             const res = await fetch(`${base}/proxy`, {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                redirect: "error",
+                headers,
                 credentials: "same-origin",
                 body: reqJson,
             });

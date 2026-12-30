@@ -21,6 +21,10 @@ pub fn component_dir() -> Result<std::path::PathBuf, String> {
     Ok(paths::data_root()?.join("components"))
 }
 
+pub fn web_accounts_dir() -> Result<std::path::PathBuf, String> {
+    Ok(paths::data_root()?.join("web").join("accounts"))
+}
+
 pub struct Repositories;
 
 impl app_core::Repositories for Repositories {

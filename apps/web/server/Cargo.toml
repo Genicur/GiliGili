@@ -12,6 +12,8 @@ publish = false
 embedded = []
 
 [dependencies]
+app-core = { path = "../../../shared/app-core" }
+storage = { path = "../../../shared/storage" }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "ws"] }
 base64 = "0.22"
 clap = { version = "4", features = ["derive", "env"] }
@@ -37,3 +39,6 @@ opt-level = "s"
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+[dev-dependencies]
+tempfile = "3"
