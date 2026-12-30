@@ -14,8 +14,8 @@ const html = `<!doctype html>
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background: #0b0d11;
-      color: #f4f4f6;
+      background: #202429;
+      color: #eceff1;
       font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
       -webkit-font-smoothing: antialiased;
     }

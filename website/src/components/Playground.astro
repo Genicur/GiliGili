@@ -3,125 +3,125 @@ import { demoBase } from '../release';
 
 const mediaPrefix = `${demoBase}/demo-media`;
 const previewCards = [
-  { cover: `${mediaPrefix}/covers/0.webp`, title: '从国际空间站看地球，24 秒飞过昼夜', meta: 'NASA · 00:24 · 4K 实景' },
-  { cover: `${mediaPrefix}/covers/2.webp`, title: '东京湾日落前，等一架飞机经过', meta: 'Shellparakeet · 03:18' },
-  { cover: `${mediaPrefix}/covers/6.webp`, title: '今天的猫又睡在窗边了', meta: 'Yanko Peyankov · 01:42' },
-  { cover: `${mediaPrefix}/covers/8.webp`, title: '练习了三个月，终于能拉出树叶了', meta: 'Drew Coffman · 04:05' },
+  { cover: `${mediaPrefix}/covers/0.webp`, title: '从国际空间站看地球，24 秒飞过昼夜', owner: '近地轨道观测站', meta: '128.5万 · 00:24' },
+  { cover: `${mediaPrefix}/covers/1.webp`, title: '赤狐的耳朵为什么总在转？', owner: '山野自然志', meta: '48.6万 · 00:24' },
+  { cover: `${mediaPrefix}/covers/2.webp`, title: '东京湾日落前，等一架飞机经过', owner: '铁道与海岸线', meta: '32万 · 00:24' },
+  { cover: `${mediaPrefix}/covers/3.webp`, title: '叉烧和溏心蛋，一碗味噌拉面怎么做', owner: '深夜食堂手记', meta: '74.3万 · 00:24' },
+  { cover: `${mediaPrefix}/covers/4.webp`, title: '沿着溪流，走到冰岛高地的瀑布前', owner: '极地行者阿岚', meta: '52.8万 · 00:24' },
+  { cover: `${mediaPrefix}/covers/5.webp`, title: '京都梅小路车库里的嵯峨野小火车', owner: '铁道与海岸线', meta: '21.5万 · 00:24' },
+  { cover: `${mediaPrefix}/covers/6.webp`, title: '今天的猫又睡在窗边了', owner: '街角胶片馆', meta: '63.9万 · 00:24' },
+  { cover: `${mediaPrefix}/covers/7.webp`, title: '巴黎散步｜傍晚六点的蒙马特街区', owner: '街角胶片馆', meta: '27.8万 · 00:24' },
 ];
 ---
-<section id="playground" class="section playground" aria-labelledby="playground-title">
-  <div class="playground-header">
-    <div class="playground-intro">
-      <div class="eyebrow-row">
-        <span class="badge-pill accent">零分支真实客户端</span>
-        <span class="badge-pill">首屏 0 Wasm 开销</span>
-      </div>
-      <h2 id="playground-title">在线交互演示</h2>
-      <p class="section-lead">直接按需加载由同一套 Rust 源码编译的 WebAssembly 客户端。内置完整离线演示数据集与实景视频弹幕，无需登录，不向哔哩哔哩服务器发起任何外部请求。</p>
-    </div>
-
-    <div class="playground-controls">
-      <div class="mode-tabs" role="tablist" aria-label="客户端形态切换">
-        <button type="button" role="tab" id="tab-phone" class="mode-tab" data-demo-mode="phone" aria-selected="true" aria-controls="playground-stage">
-          <svg aria-hidden="true"><use href="#i-phone" /></svg>
-          <span>
-            <strong>手机端</strong>
-            <small>NSH · 390×844</small>
-          </span>
-        </button>
-        <button type="button" role="tab" id="tab-tablet" class="mode-tab" data-demo-mode="tablet" aria-selected="false" aria-controls="playground-stage">
-          <svg aria-hidden="true"><use href="#i-tablet" /></svg>
-          <span>
-            <strong>平板端</strong>
-            <small>NSH · 1180×820</small>
-          </span>
-        </button>
-        <button type="button" role="tab" id="tab-gpui" class="mode-tab" data-demo-mode="gpui" aria-selected="false" aria-controls="playground-stage">
+<div id="playground" class="stage-wrap">
+  <div id="playground-stage" class="playground-stage" data-active-mode="gpui" data-stage-state="idle" data-demo-base={demoBase}>
+    <div class="stage-bar">
+      <div class="mode-switch" role="tablist" aria-label="演示形态">
+        <button type="button" role="tab" id="tab-gpui" class="mode-btn" data-demo-mode="gpui" aria-selected="true" aria-controls="stage-viewport-area">
           <svg aria-hidden="true"><use href="#i-desktop" /></svg>
-          <span>
-            <strong>桌面端</strong>
-            <small>GPUI · 1280×800</small>
-          </span>
+          <span>桌面</span>
+        </button>
+        <button type="button" role="tab" id="tab-tablet" class="mode-btn" data-demo-mode="tablet" aria-selected="false" aria-controls="stage-viewport-area">
+          <svg aria-hidden="true"><use href="#i-tablet" /></svg>
+          <span>平板</span>
+        </button>
+        <button type="button" role="tab" id="tab-phone" class="mode-btn" data-demo-mode="phone" aria-selected="false" aria-controls="stage-viewport-area">
+          <svg aria-hidden="true"><use href="#i-phone" /></svg>
+          <span>手机</span>
         </button>
       </div>
-    </div>
-  </div>
 
-  <div id="playground-stage" class="playground-stage" data-active-mode="phone" data-stage-state="idle" data-demo-base={demoBase}>
-    <div class="stage-toolbar">
-      <div class="stage-status">
-        <span class="status-dot" aria-hidden="true"></span>
-        <span id="demo-cap-badge" class="status-text">待机预览 · 点击后按需加载 WebAssembly</span>
-        <span class="meta-divider" aria-hidden="true">/</span>
-        <span id="demo-build-badge" class="status-mono">390 × 844 · 离线会话</span>
-      </div>
-      <div class="stage-actions">
-        <span class="privacy-chip">
-          <svg aria-hidden="true"><use href="#i-shield" /></svg>
-          <span>本地演示数据 · 零外部请求</span>
-        </span>
-        <button type="button" id="demo-theme" class="stage-btn" disabled aria-label="切换客户端深浅色主题">
-          <span id="demo-theme-label">浅色主题</span>
+      <div class="stage-tools">
+        <button type="button" id="demo-launch-bar" class="bar-launch-btn">
+          <svg aria-hidden="true"><use href="#i-play" /></svg>
+          <span id="demo-launch-bar-text">启动实时交互</span>
         </button>
-        <button type="button" id="demo-reset" class="stage-btn" disabled aria-label="重置演示会话">
-          <svg aria-hidden="true"><use href="#i-refresh" /></svg>
-          <span>重置会话</span>
-        </button>
-        <button type="button" id="demo-fullscreen" class="stage-btn" aria-pressed="false" aria-label="全屏展开演示舞台">
-          <svg aria-hidden="true"><use id="demo-fs-icon" href="#i-expand" /></svg>
-          <span id="demo-fs-label">全屏</span>
-        </button>
+
+        <div id="stage-running-tools" class="running-tools" hidden>
+          <button type="button" id="demo-theme" class="icon-btn" title="切换浅色 / 深色主题" aria-label="切换客户端深浅色主题">
+            <svg aria-hidden="true"><use id="demo-theme-icon" href="#i-sun" /></svg>
+          </button>
+          <button type="button" id="demo-reset" class="icon-btn" title="重置演示会话" aria-label="重置演示会话">
+            <svg aria-hidden="true"><use href="#i-refresh" /></svg>
+          </button>
+          <button type="button" id="demo-fullscreen" class="icon-btn" title="全屏展开" aria-pressed="false" aria-label="全屏展开演示舞台">
+            <svg aria-hidden="true"><use id="demo-fs-icon" href="#i-expand" /></svg>
+          </button>
+        </div>
       </div>
     </div>
 
     <div id="stage-viewport-area" class="stage-viewport-area">
-      <div id="device-bezel" class="device-bezel" data-bezel="phone">
-        <div class="bezel-chrome" aria-hidden="true">
-          <div class="desktop-traffic"><span></span><span></span><span></span></div>
-          <div class="desktop-title">GiliGili Desktop — GPUI WebAssembly</div>
-          <div class="phone-island"></div>
-        </div>
-
+      <div id="device-bezel" class="device-bezel" data-bezel="gpui">
         <div id="device-scale-box" class="device-scale-box">
           <div id="device-canvas" class="device-canvas">
             <div id="demo-mount-slot" class="demo-mount-slot"></div>
 
             <div id="demo-idle-overlay" class="demo-overlay idle-overlay">
-              <div class="preview-backdrop" aria-hidden="true">
-                {previewCards.map((item) => (
-                  <div class="preview-tile">
-                    <img src={item.cover} alt="" loading="lazy" decoding="async" width="320" height="180" />
-                    <div class="preview-tile-text">
-                      <strong>{item.title}</strong>
-                      <span>{item.meta}</span>
-                    </div>
-                  </div>
-                ))}
+              <div class="preview-desktop" data-preview="gpui">
+                <img src="/assets/home.webp" alt="GiliGili 桌面端首页预览" fetchpriority="high" decoding="async" width="1790" height="1153" />
               </div>
 
-              <div class="launch-card">
-                <span id="launch-target-tag" class="launch-tag">手机端 · NSH WebAssembly</span>
-                <h3 id="launch-target-title">在浏览器中体验真实 GiliGili 客户端</h3>
-                <p id="launch-target-desc">支持推荐流浏览、搜索、番剧目录、空间站实景视频播放与弹幕、深浅色主题切换，以及点赞、投币、收藏、发评论等会话内交互。</p>
-                <div class="launch-actions">
-                  <button type="button" id="demo-launch" class="button primary demo-launch-btn">
-                    <svg aria-hidden="true"><use href="#i-play" /></svg>
-                    <span id="demo-launch-text">启动手机端交互演示</span>
-                  </button>
+              <div class="preview-nsh preview-tablet" data-preview="tablet" hidden>
+                <div class="mock-rail" aria-hidden="true">
+                  <span class="mock-rail-active"></span>
+                  <span></span>
+                  <span></span>
+                  <span></span>
+                  <span></span>
                 </div>
-                <div class="quick-modes" aria-label="快捷启动形态">
-                  <button type="button" class="quick-mode-btn" data-quick-launch="phone">直接启动手机端</button>
-                  <button type="button" class="quick-mode-btn" data-quick-launch="tablet">直接启动平板端</button>
-                  <button type="button" class="quick-mode-btn" data-quick-launch="gpui">直接启动桌面端</button>
+                <div class="mock-body">
+                  <div class="mock-tabs" aria-hidden="true">
+                    <span class="active">推荐</span>
+                    <span>热门</span>
+                    <span>排行榜</span>
+                    <span>每周必看</span>
+                    <span>入站必刷</span>
+                  </div>
+                  <div class="mock-grid tablet-grid">
+                    {previewCards.map((item) => (
+                      <div class="mock-card">
+                        <img src={item.cover} alt="" loading="lazy" decoding="async" width="320" height="180" />
+                        <strong>{item.title}</strong>
+                        <span>{item.owner} · {item.meta}</span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
+              </div>
+
+              <div class="preview-nsh preview-phone" data-preview="phone" hidden>
+                <div class="mock-tabs phone-tabs" aria-hidden="true">
+                  <span>直播</span>
+                  <span class="active">推荐</span>
+                  <span>热门</span>
+                  <span>番剧</span>
+                  <span>影视</span>
+                </div>
+                <div class="mock-grid phone-grid">
+                  {previewCards.slice(0, 5).map((item, idx) => (
+                    <div class:list={['mock-card', idx === 0 && 'featured']}>
+                      <img src={item.cover} alt="" loading="lazy" decoding="async" width="320" height="180" />
+                      <strong>{item.title}</strong>
+                      <span>{item.owner}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div class="idle-dock">
+                <button type="button" id="demo-launch" class="dock-launch-btn">
+                  <svg aria-hidden="true"><use href="#i-play" /></svg>
+                  <span id="demo-launch-text">点击启动实时桌面端</span>
+                </button>
               </div>
             </div>
 
             <div id="demo-loading-overlay" class="demo-overlay loading-overlay" hidden>
               <div class="loading-card" role="status" aria-live="polite">
                 <div class="spinner" aria-hidden="true"></div>
-                <strong id="demo-progress-label">正在检测浏览器运行环境…</strong>
-                <p id="demo-progress-detail">按需拉取客户端运行时与离线媒体索引</p>
+                <strong id="demo-progress-label">正在准备运行环境…</strong>
+                <p id="demo-progress-detail">按需加载客户端与演示媒体</p>
                 <div class="progress-track" aria-hidden="true">
                   <div id="demo-progress-bar" class="progress-fill" style="width: 12%"></div>
                 </div>
@@ -130,15 +130,14 @@ const previewCards = [
 
             <div id="demo-diagnostic" class="demo-overlay diagnostic-overlay" hidden>
               <div class="diagnostic-card" role="alertdialog" aria-labelledby="diag-title" aria-describedby="diag-desc">
-                <span id="diag-badge" class="launch-tag warn">图形能力诊断</span>
-                <h3 id="diag-title">当前浏览器未启用 WebGPU 图形加速</h3>
-                <p id="diag-desc">GPUI 桌面端优先使用 WebGPU 硬件渲染。您可以一键切换至无需 WebGPU 的 NSH 平板端或手机端体验完整功能。</p>
+                <h3 id="diag-title">当前浏览器暂不支持该模式</h3>
+                <p id="diag-desc">桌面端演示需要 WebGPU 或 WebGL2 加速，可以切换至平板端或手机端继续体验。</p>
                 <dl id="diag-caps" class="diag-caps"></dl>
                 <div class="diag-actions">
-                  <button type="button" class="button primary" data-fallback-mode="tablet">切换至平板端 (NSH Tablet)</button>
-                  <button type="button" class="button secondary" data-fallback-mode="phone">切换至手机端 (NSH Phone)</button>
-                  <button type="button" id="demo-force-gpui" class="button ghost" hidden>使用 WebGL2 兼容模式尝试启动</button>
-                  <button type="button" id="demo-retry" class="button ghost">重试当前形态</button>
+                  <button type="button" class="btn btn-primary" data-fallback-mode="tablet">切换至平板端</button>
+                  <button type="button" class="btn btn-ghost" data-fallback-mode="phone">切换至手机端</button>
+                  <button type="button" id="demo-force-gpui" class="btn btn-ghost" hidden>使用 WebGL2 尝试启动</button>
+                  <button type="button" id="demo-retry" class="btn btn-ghost">重试</button>
                 </div>
               </div>
             </div>
@@ -147,10 +146,11 @@ const previewCards = [
       </div>
     </div>
   </div>
-</section>
+  <p class="stage-caption">内置演示视频与弹幕，无需登录，所有操作仅在本地运行</p>
+</div>
 
 <script>
-  type DemoMode = 'phone' | 'tablet' | 'gpui';
+  type DemoMode = 'gpui' | 'tablet' | 'phone';
 
   interface TargetManifest {
     available: boolean;
@@ -200,41 +200,29 @@ const previewCards = [
     target: 'nsh' | 'gpui';
     width: number;
     height: number;
-    tag: string;
-    title: string;
-    desc: string;
     launchText: string;
     defaultEntry: string;
   }> = {
-    phone: {
-      target: 'nsh',
-      width: 390,
-      height: 844,
-      tag: '手机端 · NSH WebAssembly',
-      title: '在浏览器中体验真实 GiliGili 手机端',
-      desc: '单手拇指可达的紧凑移动布局。支持推荐流、搜索、番剧、实景视频弹幕播放，以及点赞、投币、收藏与发评论。',
-      launchText: '启动手机端交互演示',
-      defaultEntry: '/demo/nsh/giligili-nsh-host.js',
+    gpui: {
+      target: 'gpui',
+      width: 1280,
+      height: 800,
+      launchText: '点击启动实时桌面端',
+      defaultEntry: '/demo/gpui/giligili-gpui-host.js',
     },
     tablet: {
       target: 'nsh',
       width: 1180,
       height: 820,
-      tag: '平板端 · NSH 自适应分栏',
-      title: '横屏大视野平板端与侧边导航体验',
-      desc: '共享 ui/nsh 响应式策略，在宽屏视口下自动展开导航栏、多列视频网格与播放详情分栏阅读体验。',
-      launchText: '启动平板端交互演示',
+      launchText: '点击启动实时平板端',
       defaultEntry: '/demo/nsh/giligili-nsh-host.js',
     },
-    gpui: {
-      target: 'gpui',
-      width: 1280,
-      height: 800,
-      tag: '桌面端 · GPUI WebAssembly',
-      title: '桌面级高帧率 GPUI 原生架构演示',
-      desc: '与 macOS / Windows / Linux 桌面客户端共享 app-ui 与 GPUI 组件体系，支持统一工具栏、影院播放、弹幕与快捷键。',
-      launchText: '启动桌面端交互演示',
-      defaultEntry: '/demo/gpui/giligili-gpui-host.js',
+    phone: {
+      target: 'nsh',
+      width: 390,
+      height: 844,
+      launchText: '点击启动实时手机端',
+      defaultEntry: '/demo/nsh/giligili-nsh-host.js',
     },
   };
 
@@ -254,25 +242,20 @@ const previewCards = [
   const loadingOverlay = document.querySelector<HTMLElement>('#demo-loading-overlay')!;
   const diagnosticOverlay = document.querySelector<HTMLElement>('#demo-diagnostic')!;
 
-  const capBadge = document.querySelector<HTMLElement>('#demo-cap-badge')!;
-  const buildBadge = document.querySelector<HTMLElement>('#demo-build-badge')!;
-  const launchTag = document.querySelector<HTMLElement>('#launch-target-tag')!;
-  const launchTitle = document.querySelector<HTMLElement>('#launch-target-title')!;
-  const launchDesc = document.querySelector<HTMLElement>('#launch-target-desc')!;
   const launchBtn = document.querySelector<HTMLButtonElement>('#demo-launch')!;
   const launchText = document.querySelector<HTMLElement>('#demo-launch-text')!;
+  const launchBarBtn = document.querySelector<HTMLButtonElement>('#demo-launch-bar')!;
+  const runningTools = document.querySelector<HTMLElement>('#stage-running-tools')!;
   const themeBtn = document.querySelector<HTMLButtonElement>('#demo-theme')!;
-  const themeLabel = document.querySelector<HTMLElement>('#demo-theme-label')!;
+  const themeIcon = document.querySelector<SVGUseElement>('#demo-theme-icon')!;
   const resetBtn = document.querySelector<HTMLButtonElement>('#demo-reset')!;
   const fsBtn = document.querySelector<HTMLButtonElement>('#demo-fullscreen')!;
   const fsIcon = document.querySelector<SVGUseElement>('#demo-fs-icon')!;
-  const fsLabel = document.querySelector<HTMLElement>('#demo-fs-label')!;
 
   const progressLabel = document.querySelector<HTMLElement>('#demo-progress-label')!;
   const progressDetail = document.querySelector<HTMLElement>('#demo-progress-detail')!;
   const progressBar = document.querySelector<HTMLElement>('#demo-progress-bar')!;
 
-  const diagBadge = document.querySelector<HTMLElement>('#diag-badge')!;
   const diagTitle = document.querySelector<HTMLElement>('#diag-title')!;
   const diagDesc = document.querySelector<HTMLElement>('#diag-desc')!;
   const diagCaps = document.querySelector<HTMLElement>('#diag-caps')!;
@@ -280,8 +263,11 @@ const previewCards = [
   const retryBtn = document.querySelector<HTMLButtonElement>('#demo-retry')!;
 
   const modeTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-demo-mode]'));
+  const previews = Array.from(document.querySelectorAll<HTMLElement>('[data-preview]'));
 
-  let activeMode: DemoMode = 'phone';
+  const isNarrowScreen = () => window.matchMedia('(max-width: 720px)').matches;
+
+  let activeMode: DemoMode = isNarrowScreen() ? 'phone' : 'gpui';
   let activated = false;
   let allowWebglFallback = false;
   let demoTheme: 'dark' | 'light' = 'dark';
@@ -302,14 +288,14 @@ const previewCards = [
 
   function formatBytes(bytes: number): string {
     if (!bytes || bytes <= 0) return '';
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   }
 
   function currentDimensions(mode: DemoMode): { width: number; height: number } {
     if (isExpanded && mode === 'gpui') {
       const rect = viewportArea.getBoundingClientRect();
-      const w = Math.max(960, Math.floor(rect.width - 24));
-      const h = Math.max(640, Math.floor(rect.height - 56));
+      const w = Math.max(960, Math.floor(rect.width));
+      const h = Math.max(640, Math.floor(rect.height));
       return { width: w, height: h };
     }
     const meta = MODE_META[mode];
@@ -321,16 +307,13 @@ const previewCards = [
     const cs = window.getComputedStyle(viewportArea);
     const areaPadX = (Number.parseFloat(cs.paddingLeft) || 0) + (Number.parseFloat(cs.paddingRight) || 0);
     const areaPadY = (Number.parseFloat(cs.paddingTop) || 0) + (Number.parseFloat(cs.paddingBottom) || 0);
-    const bezelExtraX = activeMode === 'gpui' ? 4 : 24;
-    const bezelExtraY = activeMode === 'gpui' ? 36 : 24;
 
-    const rawInnerW = (viewportArea.clientWidth || (window.innerWidth - 24)) - areaPadX - bezelExtraX;
-    const availW = Math.max(240, rawInnerW);
+    const availW = Math.max(240, (viewportArea.clientWidth || (window.innerWidth - 24)) - areaPadX);
     const maxViewportH = isExpanded
-      ? Math.max(420, (viewportArea.clientHeight || (window.innerHeight - 60)) - areaPadY - bezelExtraY)
+      ? Math.max(420, (viewportArea.clientHeight || (window.innerHeight - 48)) - areaPadY)
       : activeMode === 'phone'
-        ? Math.min(844, Math.max(560, window.innerHeight - 190))
-        : Math.min(targetH, Math.max(500, window.innerHeight - 210));
+        ? Math.min(760, Math.max(540, window.innerHeight - 180))
+        : Math.min(targetH, Math.max(500, window.innerHeight - 180));
 
     const scale = Math.min(1, availW / targetW, maxViewportH / targetH);
     const scaledW = Math.floor(targetW * scale);
@@ -349,9 +332,6 @@ const previewCards = [
         frame.style.height = `${targetH}px`;
       }
     }
-
-    const hash = cachedManifest?.targets?.[MODE_META[activeMode].target]?.hash;
-    buildBadge.textContent = `${targetW} × ${targetH}${hash ? ` · #${hash}` : ' · 离线会话'}`;
   }
 
   function setStageState(state: 'idle' | 'loading' | 'running' | 'diagnostic') {
@@ -359,9 +339,8 @@ const previewCards = [
     idleOverlay.hidden = state !== 'idle';
     loadingOverlay.hidden = state !== 'loading';
     diagnosticOverlay.hidden = state !== 'diagnostic';
-    const anyMounted = mountedTargets.nsh || mountedTargets.gpui;
-    resetBtn.disabled = !anyMounted;
-    themeBtn.disabled = state !== 'running';
+    launchBarBtn.hidden = state !== 'idle';
+    runningTools.hidden = state !== 'running';
   }
 
   function updateModePreviewUI(mode: DemoMode) {
@@ -369,12 +348,11 @@ const previewCards = [
     stage.dataset.activeMode = mode;
     bezel.dataset.bezel = mode;
     for (const tab of modeTabs) {
-      const selected = tab.dataset.demoMode === mode;
-      tab.setAttribute('aria-selected', String(selected));
+      tab.setAttribute('aria-selected', String(tab.dataset.demoMode === mode));
     }
-    launchTag.textContent = meta.tag;
-    launchTitle.textContent = meta.title;
-    launchDesc.textContent = meta.desc;
+    for (const preview of previews) {
+      preview.hidden = preview.dataset.preview !== mode;
+    }
     launchText.textContent = meta.launchText;
     applyStageScale();
   }
@@ -432,9 +410,9 @@ const previewCards = [
   function renderCapsList(caps: BrowserCaps, targetInfo?: TargetManifest) {
     const items: Array<[string, string]> = [
       ['WebAssembly', caps.wasm ? '支持' : '不支持'],
-      ['WebGPU', caps.webgpu ? '已启用' : '未启用'],
-      ['WebGL2', caps.webgl2 ? '支持' : '未检测到'],
-      ['演示包状态', targetInfo?.available ? `已同步 (${formatBytes(targetInfo.wasmBytes) || '就绪'})` : '待同步构建'],
+      ['WebGPU', caps.webgpu ? '可用' : '不可用'],
+      ['WebGL2', caps.webgl2 ? '可用' : '不可用'],
+      ['演示包', targetInfo?.available ? (formatBytes(targetInfo.wasmBytes) || '就绪') : '未同步'],
     ];
     diagCaps.replaceChildren(
       ...items.map(([k, v]) => {
@@ -450,19 +428,16 @@ const previewCards = [
   }
 
   function showDiagnostic(opts: {
-    badge: string;
     title: string;
     desc: string;
     caps: BrowserCaps;
     targetInfo?: TargetManifest;
     canForceWebgl?: boolean;
   }) {
-    diagBadge.textContent = opts.badge;
     diagTitle.textContent = opts.title;
     diagDesc.textContent = opts.desc;
     forceGpuiBtn.hidden = !opts.canForceWebgl;
     renderCapsList(opts.caps, opts.targetInfo);
-    capBadge.textContent = opts.title;
     setStageState('diagnostic');
   }
 
@@ -475,20 +450,20 @@ const previewCards = [
     }
     frame = document.createElement('iframe');
     frame.className = 'demo-host-frame';
-    frame.title = target === 'nsh' ? 'GiliGili NSH WebAssembly 客户端' : 'GiliGili GPUI WebAssembly 桌面客户端';
+    frame.title = target === 'nsh' ? 'GiliGili 移动与平板交互演示' : 'GiliGili 桌面端交互演示';
     frame.setAttribute('allow', 'autoplay; fullscreen; clipboard-read; clipboard-write');
     frame.style.width = `${width}px`;
     frame.style.height = `${height}px`;
     frame.hidden = false;
     const loaded = new Promise<void>((resolve, reject) => {
-      const timer = window.setTimeout(() => reject(new Error('演示沙箱加载超时')), 10000);
+      const timer = window.setTimeout(() => reject(new Error('加载超时')), 10000);
       frame!.addEventListener('load', () => {
         window.clearTimeout(timer);
         resolve();
       }, { once: true });
       frame!.addEventListener('error', () => {
         window.clearTimeout(timer);
-        reject(new Error('演示沙箱加载失败'));
+        reject(new Error('加载失败'));
       }, { once: true });
     });
     frame.src = `/demo-host.html?target=${target}`;
@@ -511,7 +486,7 @@ const previewCards = [
     }
 
     setStageState('loading');
-    setProgress('正在检测浏览器图形与 WebAssembly 能力…', 15, '首屏零预载 · 按需初始化运行时');
+    setProgress('正在检测浏览器能力…', 15, '按需加载客户端运行时');
 
     const [caps, manifest] = await Promise.all([probeCapabilities(), loadManifest()]);
     if (token !== runToken) return;
@@ -522,9 +497,8 @@ const previewCards = [
 
     if (!caps.wasm) {
       showDiagnostic({
-        badge: '运行环境受限',
-        title: '当前浏览器未启用 WebAssembly',
-        desc: '在线交互演示需要在支持 WebAssembly 的现代浏览器中运行，或前往下方下载各平台原生安装包。',
+        title: '浏览器未启用 WebAssembly',
+        desc: '请在现代浏览器中打开，或直接下载原生客户端体验。',
         caps,
         targetInfo,
       });
@@ -533,9 +507,8 @@ const previewCards = [
 
     if (manifest.targets && targetInfo && !targetInfo.available) {
       showDiagnostic({
-        badge: '构建产物待同步',
-        title: `${mode === 'gpui' ? 'GPUI 桌面端' : 'NSH 移动/平板端'}演示包尚未同步`,
-        desc: '运行 pnpm --dir website run demo:sync 同步 WebAssembly 客户端构建产物后即可在此舞台直接体验。',
+        title: `${mode === 'gpui' ? '桌面端' : '移动 / 平板端'}演示包尚未同步`,
+        desc: '本地开发请先同步 WebAssembly 演示产物，或切换其他形态。',
         caps,
         targetInfo,
       });
@@ -544,9 +517,8 @@ const previewCards = [
 
     if (mode === 'gpui' && !caps.webgpu && !caps.webgl2) {
       showDiagnostic({
-        badge: 'WebGPU 能力诊断',
-        title: '当前浏览器未启用 WebGPU 或 WebGL2 图形加速',
-        desc: '未检测到 WebGPU 或 WebGL2 硬件图形接口。建议切换至零 WebGPU 依赖的 NSH 平板端或手机端继续体验完整离线演示。',
+        title: '浏览器未启用 WebGPU 或 WebGL2',
+        desc: '桌面端演示依赖 GPU 图形加速，可切换至平板端或手机端继续体验。',
         caps,
         targetInfo,
         canForceWebgl: false,
@@ -559,10 +531,10 @@ const previewCards = [
     const entryUrl = targetInfo?.hash && !rawEntry.includes(targetInfo.hash)
       ? `${rawEntry}?v=${targetInfo.hash}`
       : rawEntry;
-    const sizeHint = targetInfo?.wasmBytes ? `Wasm 体积 ${formatBytes(targetInfo.wasmBytes)}` : '正在连接本地离线演示数据源';
+    const sizeHint = targetInfo?.wasmBytes ? `正在加载 ${formatBytes(targetInfo.wasmBytes)}` : '正在初始化演示数据';
 
     try {
-      setProgress('正在准备隔离视口沙箱…', 30, sizeHint);
+      setProgress('正在准备运行视口…', 30, sizeHint);
       const frame = await ensureHostFrame(meta.target, width, height);
       if (token !== runToken) return;
 
@@ -573,7 +545,7 @@ const previewCards = [
 
       const hostWin = frame.contentWindow as HostWindow | null;
       if (!hostWin || typeof hostWin.__giligiliMount !== 'function') {
-        throw new Error('演示宿主接口初始化失败');
+        throw new Error('演示宿主初始化失败');
       }
 
       if (meta.target === 'nsh') {
@@ -584,7 +556,7 @@ const previewCards = [
           theme: demoTheme,
         };
         if (mountedTargets.nsh && typeof hostWin.__giligiliUpdate === 'function') {
-          setProgress('正在切换 NSH 响应式视口形态…', 82, `${width} × ${height}`);
+          setProgress('正在切换界面形态…', 82, '');
           await hostWin.__giligiliUpdate(options);
         } else {
           await hostWin.__giligiliMount({
@@ -598,25 +570,20 @@ const previewCards = [
           mountedTargets.nsh = true;
         }
         if (token !== runToken) return;
-        capBadge.textContent = mode === 'tablet'
-          ? 'NSH 平板端运行中 · 离线演示模式'
-          : 'NSH 手机端运行中 · 离线演示模式';
       } else {
         const options = {
           mediaBaseUrl,
           theme: demoTheme,
           backend: allowWebglFallback ? 'webgl2' : 'auto',
         };
-        let resolvedBackend: string | null | undefined = caps.webgpu ? 'webgpu' : 'webgl2';
         if (!mountedTargets.gpui) {
           if (typeof hostWin.__giligiliCheck === 'function') {
             const check = await hostWin.__giligiliCheck(entryUrl, 'gpui');
             if (token !== runToken) return;
             if (check && check.ok === false) {
               showDiagnostic({
-                badge: 'GPUI 图形能力诊断',
-                title: check.reason || '当前环境不满足 GPUI 桌面端图形要求',
-                desc: '可一键切换至 NSH 平板端或手机端继续体验同一套离线演示数据集与实景弹幕视频。',
+                title: check.reason || '当前环境不支持桌面端图形加速',
+                desc: '可以切换至平板端或手机端继续体验同一套演示内容。',
                 caps,
                 targetInfo,
               });
@@ -624,20 +591,16 @@ const previewCards = [
             }
             if (check && check.requiresWebGpu && !check.webgpu && !allowWebglFallback) {
               showDiagnostic({
-                badge: 'WebGPU 能力诊断',
-                title: '当前浏览器未启用 WebGPU 图形加速',
-                desc: '未检测到可用 WebGPU 适配器。推荐切换至零 WebGPU 依赖的 NSH 平板端或手机端体验。',
+                title: '当前浏览器未启用 WebGPU',
+                desc: '可切换至平板端或手机端，或使用 WebGL2 兼容模式尝试启动。',
                 caps,
                 targetInfo,
                 canForceWebgl: Boolean(check.webgl2),
               });
               return;
             }
-            if (check?.backend) {
-              resolvedBackend = check.backend;
-            }
           }
-          const mountResult = await hostWin.__giligiliMount({
+          await hostWin.__giligiliMount({
             target: 'gpui',
             entryUrl,
             options,
@@ -645,35 +608,25 @@ const previewCards = [
               if (token === runToken) setProgress(label, pct, sizeHint);
             },
           });
-          if (mountResult?.capabilities?.backend) {
-            resolvedBackend = mountResult.capabilities.backend;
-          }
           mountedTargets.gpui = true;
         } else if (typeof hostWin.__giligiliUpdate === 'function') {
           await hostWin.__giligiliUpdate(options);
         }
         if (token !== runToken) return;
-        capBadge.textContent = resolvedBackend === 'webgpu'
-          ? 'GPUI 桌面端运行中 (WebGPU 硬件加速) · 离线演示模式'
-          : 'GPUI 桌面端运行中 (WebGL2 兼容回退) · 离线演示模式';
       }
 
       setStageState('running');
       applyStageScale();
-      const activeFrame = frames[meta.target];
-      activeFrame?.focus({ preventScroll: true });
+      frames[meta.target]?.focus({ preventScroll: true });
     } catch (error) {
       if (token !== runToken) return;
       const message = error instanceof Error ? error.message : String(error);
       const missingBundle = /Failed to fetch|dynamically imported module|404|未找到客户端挂载入口/i.test(message);
       showDiagnostic({
-        badge: missingBundle ? '演示包未就绪' : '运行时诊断',
-        title: missingBundle
-          ? `${mode === 'gpui' ? 'GPUI 桌面端' : 'NSH 客户端'} WebAssembly 产物尚未同步`
-          : '客户端启动遇到环境限制',
+        title: missingBundle ? '演示产物尚未同步' : '客户端启动受限',
         desc: missingBundle
-          ? '请先执行 scripts/web/sync-demos.sh 将编译后的 WebAssembly 演示产物同步至 website/public/demo/ 目录。'
-          : `${message}。您可以切换至 NSH 平板端 / 手机端重试，或下载原生桌面与移动端安装包。`,
+          ? '请先同步 WebAssembly 演示产物至站点目录后再试。'
+          : `${message}。可切换至平板端或手机端重试，或下载原生安装包。`,
         caps,
         targetInfo,
         canForceWebgl: mode === 'gpui' && !caps.webgpu && caps.webgl2 && !allowWebglFallback,
@@ -713,8 +666,8 @@ const previewCards = [
     const active = nativeFs || stage.classList.contains('is-maximized');
     isExpanded = active;
     fsBtn.setAttribute('aria-pressed', String(active));
+    fsBtn.title = active ? '退出全屏' : '全屏展开';
     fsIcon.setAttribute('href', active ? '#i-compress' : '#i-expand');
-    fsLabel.textContent = active ? '退出全屏' : '全屏';
     applyStageScale();
     const target = MODE_META[activeMode].target;
     const hostWin = frames[target]?.contentWindow as HostWindow | null;
@@ -728,7 +681,7 @@ const previewCards = [
     }
     if (stage.classList.contains('is-maximized')) {
       stage.classList.remove('is-maximized');
-      document.body.classList.remove('stage-ScrollLocked');
+      document.body.classList.remove('stage-scroll-locked');
       syncFullscreenState();
       return;
     }
@@ -740,7 +693,7 @@ const previewCards = [
       }
     }
     stage.classList.add('is-maximized');
-    document.body.classList.add('stage-ScrollLocked');
+    document.body.classList.add('stage-scroll-locked');
     syncFullscreenState();
   }
 
@@ -760,12 +713,16 @@ const previewCards = [
     void activateMode(activeMode);
   });
 
-  for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-quick-launch]')) {
-    btn.addEventListener('click', () => {
-      const mode = btn.dataset.quickLaunch as DemoMode;
-      void activateMode(mode);
-    });
-  }
+  launchBarBtn.addEventListener('click', () => {
+    void activateMode(activeMode);
+  });
+
+  window.addEventListener('giligili:launch-demo', () => {
+    stage.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (!activated) {
+      void activateMode(activeMode);
+    }
+  });
 
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-fallback-mode]')) {
     btn.addEventListener('click', () => {
@@ -786,7 +743,8 @@ const previewCards = [
 
   themeBtn.addEventListener('click', () => {
     demoTheme = demoTheme === 'dark' ? 'light' : 'dark';
-    themeLabel.textContent = demoTheme === 'dark' ? '浅色主题' : '深色主题';
+    themeIcon.setAttribute('href', demoTheme === 'dark' ? '#i-sun' : '#i-moon');
+    themeBtn.title = demoTheme === 'dark' ? '切换浅色主题' : '切换深色主题';
     const target = MODE_META[activeMode].target;
     const hostWin = frames[target]?.contentWindow as HostWindow | null;
     void hostWin?.__giligiliUpdate?.({ theme: demoTheme });
@@ -804,7 +762,7 @@ const previewCards = [
   window.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && stage.classList.contains('is-maximized')) {
       stage.classList.remove('is-maximized');
-      document.body.classList.remove('stage-ScrollLocked');
+      document.body.classList.remove('stage-scroll-locked');
       syncFullscreenState();
     }
   });
