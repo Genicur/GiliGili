@@ -5,7 +5,70 @@ use nsh_core::{platform::Os, prelude::*};
 use nsh_engine::EngineConfig;
 use nsh_testing::{Headless, windowed_root};
 use serde_json::{Value, json};
-use ui_nsh::{App, WebFormFactor, host, set_bootstrap, web_demo_platform};
+use ui_nsh::{App, host, set_bootstrap};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WebFormFactor {
+    Phone,
+    Tablet,
+}
+
+fn web_demo_platform(form_factor: WebFormFactor) -> Value {
+    let mut obj = json!({
+        "tv": false,
+        "secure_storage": true,
+        "offline": false,
+        "background_download": false,
+        "download_notification_permission": false,
+        "online_audio": true,
+        "background_audio": false,
+        "system_media": false,
+        "audio_disconnect": false,
+        "playback_tuning": false,
+        "super_resolution": false,
+        "caption_drag": true,
+        "flv": false,
+        "system_menu": false,
+        "pip": false,
+        "multi_window": false,
+        "can_rotate": false,
+        "incoming": false,
+        "foreground_links": false,
+        "clipboard": true,
+        "qr_scan": false,
+        "voice_search": false,
+        "screenshot": false,
+        "app_update": false,
+        "auto_update_check": false,
+        "update_check": false,
+        "fullscreen_input": false,
+        "cast": false,
+        "network_proxy": false,
+        "media_export": false,
+        "embedded_webview": false,
+        "error_log": false,
+        "clear_app_data": false,
+        "local_backup": false,
+        "card_overflow_button": true,
+        "pause_on_link_open": true,
+        "live_card_preview": false,
+    });
+    if let Some(map) = obj.as_object_mut() {
+        match form_factor {
+            WebFormFactor::Phone => {
+                map.insert("device_kind".into(), json!("phone"));
+                map.insert("smallest_width_dp".into(), json!(390.0));
+                map.insert("responsive_window".into(), json!(false));
+            }
+            WebFormFactor::Tablet => {
+                map.insert("device_kind".into(), json!("tablet"));
+                map.insert("smallest_width_dp".into(), json!(800.0));
+                map.insert("responsive_window".into(), json!(false));
+            }
+        }
+    }
+    obj
+}
 
 fn start_web_demo(form_factor: WebFormFactor, width: f32, height: f32) -> Result<Headless, String> {
     nsh_client::reset_transient_state_for_test();

@@ -320,6 +320,7 @@ impl UiContext {
     pub const DESKTOP_WIDE_SIDEBAR_MIN_WIDTH: f32 = 1100.;
     pub const DETAIL_MAX_WIDTH: f32 = 1680.;
 
+    #[cfg(test)]
     pub const fn with_desktop_wide_sidebar(mut self, desktop_wide_sidebar: bool) -> Self {
         self.desktop_wide_sidebar = desktop_wide_sidebar;
         self
@@ -330,6 +331,7 @@ impl UiContext {
         self
     }
 
+    #[cfg(test)]
     pub const fn with_multi_window(mut self, multi_window: bool) -> Self {
         self.multi_window = multi_window;
         self
@@ -593,10 +595,6 @@ impl UiContext {
         self.metrics().bar_height
     }
 
-    pub const fn shows_top_bar_refresh(&self) -> bool {
-        matches!(self.family(), UiFamily::LargeScreen)
-    }
-
     // ---- Browse grid & card queries ----
 
     pub const fn grid_margin(&self) -> f32 {
@@ -803,10 +801,6 @@ impl UiContext {
             && matches!(self.window, WindowClass::ShortWide)
     }
 
-    pub const fn supports_orientation_controls(&self, can_rotate: bool) -> bool {
-        !self.is_tv() && !self.multi_window && can_rotate
-    }
-
     /// Whether the inline/fullscreen HUD has room for +/-15s skip buttons.
     pub fn player_shows_skip_buttons(&self, stage_width: f32) -> bool {
         !self.is_phone() && stage_width >= 680.
@@ -984,7 +978,6 @@ mod tests {
         assert!(c.player_starts_fullscreen());
         assert!(!c.prefers_bottom_sheet());
         assert_eq!(c.sheet_drawer_width(), 380.);
-        assert!(c.shows_top_bar_refresh());
         assert!(!c.search_auto_focus(false));
     }
 
@@ -1018,7 +1011,6 @@ mod tests {
         assert!(!c.shows_rail_labels());
         assert!(c.detail_two_pane());
         assert!((c.detail_right_pane_width(844.) - 319.2).abs() < 0.01);
-        assert!(c.shows_top_bar_refresh());
     }
 
     #[test]
@@ -1047,7 +1039,6 @@ mod tests {
         assert!(!c.prefers_bottom_sheet());
         assert_eq!(c.sheet_drawer_width(), 340.);
         assert!(c.card_shows_overflow_button());
-        assert!(c.shows_top_bar_refresh());
         assert!(!c.player_starts_fullscreen());
         assert!(!c.auto_landscape_fullscreen(true, 16. / 9.));
         assert!(c.search_auto_focus(false));
@@ -1107,7 +1098,6 @@ mod tests {
         assert_eq!(split_b.window, WindowClass::Medium);
         assert!(!split_b.detail_two_pane());
         assert!(split_b.uses_side_rail());
-        assert!(split_b.shows_top_bar_refresh());
     }
 
     #[test]
@@ -1196,7 +1186,6 @@ mod tests {
         assert!(c.uses_bottom_nav());
         assert!(!c.detail_two_pane());
         assert!(c.prefers_bottom_sheet());
-        assert!(!c.shows_top_bar_refresh());
         assert!(c.auto_landscape_fullscreen(true, 16. / 9.));
         assert!(!c.auto_landscape_fullscreen(true, 9. / 16.));
         assert!(!c.auto_landscape_fullscreen(false, 16. / 9.));
@@ -1227,7 +1216,6 @@ mod tests {
         assert!(!c.prefers_bottom_sheet());
         assert_eq!(c.sheet_drawer_width(), 320.);
         assert!(!c.detail_two_pane());
-        assert!(!c.shows_top_bar_refresh());
         assert_eq!(c.grid_columns(767., false, CardDensity::Standard), 3);
     }
 
@@ -1363,8 +1351,6 @@ mod tests {
             Inset::ZERO,
             Some(540.),
         );
-        assert!(phone.supports_orientation_controls(true));
-        assert!(!phone.supports_orientation_controls(false));
         assert!(phone.auto_landscape_fullscreen(true, 16. / 9.));
         assert!(!phone.auto_landscape_fullscreen(true, 9. / 16.));
         assert!(!phone.auto_fullscreen_on_landscape(true, 16. / 9.));
@@ -1399,15 +1385,12 @@ mod tests {
         assert!(!mw_phone_land.auto_fullscreen_on_landscape(true, 16. / 9.));
         assert!(!mw_phone_land.return_portrait_on_exit_fullscreen(true));
 
-        assert!(tablet.supports_orientation_controls(true));
-        assert!(!tablet.supports_orientation_controls(false));
         assert!(!tablet.auto_landscape_fullscreen(true, 16. / 9.));
         assert!(!tablet.auto_fullscreen_on_landscape(true, 16. / 9.));
         assert!(!tablet.auto_exit_fullscreen_on_portrait(true, 16. / 9.));
         assert!(!tablet.portrait_player(9. / 16.));
         assert!(!tablet.return_portrait_on_exit_fullscreen(true));
 
-        assert!(!tv.supports_orientation_controls(true));
         assert!(!tv.auto_landscape_fullscreen(true, 16. / 9.));
         assert!(!tv.auto_fullscreen_on_landscape(true, 16. / 9.));
         assert!(!tv.auto_exit_fullscreen_on_portrait(true, 16. / 9.));
@@ -1508,7 +1491,6 @@ mod tests {
         assert!(!tv.floating_player_only());
 
         let mw_phone = phone(360., 203., Inset::ZERO, true);
-        assert!(!mw_phone.supports_orientation_controls(true));
         assert!(!mw_phone.auto_landscape_fullscreen(true, 16. / 9.));
     }
 

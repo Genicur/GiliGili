@@ -38,7 +38,7 @@ fn hosts_share_the_root_model_without_pulling_in_desktop_renderers() {
                 "nsh-client",
                 "storage",
             ],
-            "native-overlay" => &["app-core", "danmaku-core", "media-core"],
+            "native-overlay" => &["danmaku-core", "media-core"],
             "nsh-client" => &["app-core", "danmaku-core", "media-core", "ui-model"],
             "ui-nsh" => &[
                 "app-core",

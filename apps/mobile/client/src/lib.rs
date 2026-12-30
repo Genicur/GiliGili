@@ -8,18 +8,13 @@ pub mod updates;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub use in_memory_fixture::in_memory_replay_application;
 
-pub mod article {
-    pub use crate::export;
-    pub use nsh_client::article::*;
-}
-
 pub use nsh_client::{
     BackgroundProgress, Client, Diagnostics, Executor, InlineExecutor, Job, LocalStore,
     MediaExporter, MemoryLocalStore, NetworkKind, NetworkState, NoopDiagnostics, OfflineService,
-    Queue, Runtime, UpdateInstaller, account, backup, blocks, captions, cast, catalog, comments,
-    continue_watching, creator, history, incoming, island, library, live, live_chat, media_artwork,
-    messages, mine, overlay, playback, playlist, preferences, replies, rich, runtime, search,
-    series, snapshots, social, sponsor, subjects, timeline, watch, watched, web,
+    Queue, Runtime, UpdateInstaller, account, article, backup, blocks, captions, cast, catalog,
+    comments, continue_watching, creator, history, incoming, island, library, live, live_chat,
+    media_artwork, messages, mine, overlay, playback, playlist, preferences, replies, rich,
+    runtime, search, series, snapshots, social, sponsor, subjects, timeline, watch, watched, web,
 };
 
 use std::{
