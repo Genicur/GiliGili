@@ -12,14 +12,12 @@ use app_core::{
     pgc::{FollowStatus, SeasonLink},
     pgc_browse::{BrowseKind, FollowSort},
 };
-use mobile_client::{
+use nsh_client::{
     catalog::{Card, channels::FollowQuery},
     series::{self, FollowMeta, RecentAnime},
 };
-use std::{
-    num::NonZeroU64,
-    time::{Duration, Instant},
-};
+use nsh_core::time::{Instant, now};
+use std::{num::NonZeroU64, time::Duration};
 
 #[derive(Clone)]
 struct UndoFollow {
@@ -125,14 +123,14 @@ impl Featured {
 
     pub(super) fn load(self, b: Browser, kind: BrowseKind, refresh: bool) {
         let shell = b.shell;
-        if !shell.secure_storage || shell.policy_untracked().is_tv() {
+        if !shell.caps.secure_storage || shell.policy_untracked().is_tv() {
             return;
         }
         let i = slot(kind);
         if !refresh
-            && self.loaded[i]
-                .get()
-                .is_some_and(|t| t.elapsed() < app_core::snapshots::FOLLOW_POLICY.fresh_for)
+            && self.loaded[i].get().is_some_and(|t| {
+                now().saturating_duration_since(t) < app_core::snapshots::FOLLOW_POLICY.fresh_for
+            })
         {
             return;
         }
@@ -160,7 +158,7 @@ impl Featured {
                         fix_focus();
                         has_cached = true;
                         if !needs_refresh {
-                            self.loaded[i].replace(Some(Instant::now()));
+                            self.loaded[i].replace(Some(now()));
                             return;
                         }
                     }
@@ -186,7 +184,7 @@ impl Featured {
                     if epoch != shell.identity_epoch.get_untracked() {
                         return;
                     }
-                    self.loaded[i].replace(Some(Instant::now()));
+                    self.loaded[i].replace(Some(now()));
                     self.items[i].set(Rc::new(items));
                 }
                 Err(e) if e.needs_sign_in() => {
@@ -669,7 +667,7 @@ impl Featured {
                             q.status.is_some_and(|s| s != next)
                         }
                         Browse::Library(
-                            mobile_client::library::Query::Category(
+                            nsh_client::library::Query::Category(
                                 app_core::favorites::FavoriteCategory::Pgc(_, s),
                             ),
                             _,
@@ -1071,7 +1069,9 @@ mod tests {
                     })
                     .collect(),
             ));
-            on_host_event("giligili.key", move |value| b.key(value.as_str().unwrap()));
+            crate::host::on_event(crate::host::KEY, move |value| {
+                b.key(value.as_str().unwrap())
+            });
             view()
                 .size_full()
                 .child(b.large_workspace())
@@ -1164,7 +1164,7 @@ mod tests {
             let sid = NonZeroU64::new(99).unwrap();
             let target = Target::Series(SeasonLink::Season(sid));
             let key = target.key();
-            let mut follows = mobile_client::series::FollowMap::new();
+            let mut follows = nsh_client::series::FollowMap::new();
             follows.insert(
                 key.clone(),
                 FollowMeta {
@@ -1195,10 +1195,10 @@ mod tests {
                 progress: None,
             };
             b.display(
-                mobile_client::catalog::Loaded {
+                nsh_client::catalog::Loaded {
                     follows,
                     follow_total: Some(1),
-                    ..mobile_client::catalog::Page {
+                    ..nsh_client::catalog::Page {
                         items: vec![card],
                         next: None,
                     }

@@ -136,7 +136,7 @@ fn series_page(b: Browser, initial: IndexCategory) -> View {
             b.shell.load(
                 request,
                 Priority::Interactive,
-                move |app| mobile_client::series::index_filters(app, current),
+                move |app| nsh_client::series::index_filters(app, current),
                 move |response| {
                     result.set(Some(response.map_err(|error| {
                         log::warn!("series index: {}", error.diagnostic());

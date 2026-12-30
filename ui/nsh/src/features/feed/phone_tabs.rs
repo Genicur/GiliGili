@@ -291,11 +291,11 @@ impl Browser {
                 format!("影视索引 · {}", cat.label())
             }
             Browse::Live(
-                mobile_client::live::Browse::Following | mobile_client::live::Browse::History,
+                nsh_client::live::Browse::Following | nsh_client::live::Browse::History,
                 _,
             ) => "关注与历史".into(),
             Browse::Live(
-                mobile_client::live::Browse::Channel {
+                nsh_client::live::Browse::Channel {
                     area, detail: true, ..
                 },
                 name,

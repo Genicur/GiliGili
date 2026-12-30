@@ -1,6 +1,8 @@
 use app_core::links::LinkTarget;
 use gpui_kit::Window;
-use std::{ffi::OsString, io, path::PathBuf};
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+use std::{ffi::OsString, io};
+use std::path::PathBuf;
 
 #[cfg(any(target_os = "linux", windows))]
 mod ipc;
@@ -9,8 +11,11 @@ pub(super) use ipc::remove_appimage_entry;
 #[cfg(any(target_os = "linux", windows))]
 pub use ipc::{Startup, start};
 
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 const MAX_URI_BYTES: usize = 32 * 1024;
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 const ROOT_URI: &str = "bilibili://root";
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub(super) const OPEN_FILE: &str = "--open-file";
 
 pub enum Target {
@@ -24,10 +29,12 @@ pub struct Activation {
     token: Option<String>,
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn invalid_link() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, "无法识别哔哩哔哩深度链接")
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn open_file_argument(mut args: impl Iterator<Item = OsString>) -> io::Result<PathBuf> {
     let path = args
         .next()
@@ -38,6 +45,7 @@ fn open_file_argument(mut args: impl Iterator<Item = OsString>) -> io::Result<Pa
     Ok(path)
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn link_target(uri: &str) -> Option<Target> {
     if uri.len() > MAX_URI_BYTES {
         return None;

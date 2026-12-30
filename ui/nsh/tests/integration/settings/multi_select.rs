@@ -1,5 +1,4 @@
 use crate::common::*;
-use mobile_client::preferences::Preferences;
 use nsh_core::{
     Checked,
     prelude::{Size, px},
@@ -164,10 +163,12 @@ fn phone_and_tablet_groups_reflow_without_changing_independent_choices() -> Resu
         })?;
         group(&ui, &info, 4)?;
     }
-    let before = Preferences::load().map_err(|_| "load comments")?.comments;
+    let before = mobile_client::load_preferences()
+        .map_err(|_| "load comments")?
+        .comments;
     ui.press(sections[0])?;
     ui.wait_until("comment visibility saved", Duration::from_secs(4), |_| {
-        Preferences::load().is_ok_and(|p| p.comments.show_video != before.show_video)
+        mobile_client::load_preferences().is_ok_and(|p| p.comments.show_video != before.show_video)
     })?;
     ui.set_viewport(Size {
         width: px(390.),
@@ -175,7 +176,9 @@ fn phone_and_tablet_groups_reflow_without_changing_independent_choices() -> Resu
     })?;
     group(&ui, &sections, 2)?;
     group(&ui, &info, 2)?;
-    let after = Preferences::load().map_err(|_| "reload comments")?.comments;
+    let after = mobile_client::load_preferences()
+        .map_err(|_| "reload comments")?
+        .comments;
     assert_eq!(after.show_bangumi, before.show_bangumi);
     assert_ne!(after.show_video, before.show_video);
     Ok(())

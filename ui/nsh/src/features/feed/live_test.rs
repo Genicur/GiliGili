@@ -1,5 +1,5 @@
 use super::*;
-use mobile_client::live::{Browse as LiveSection, LiveArea, LiveSubarea};
+use nsh_client::live::{Browse as LiveSection, LiveArea, LiveSubarea};
 use nsh_core::platform::Os;
 use nsh_engine::EngineConfig;
 use nsh_testing::{Headless, windowed_root};
@@ -115,10 +115,10 @@ fn index_fixture() -> app_core::pgc_browse::IndexFilters {
     ])
 }
 
-fn gallery(ids: std::ops::RangeInclusive<u64>) -> mobile_client::live::Page {
-    mobile_client::live::Page {
+fn gallery(ids: std::ops::RangeInclusive<u64>) -> nsh_client::live::Page {
+    nsh_client::live::Page {
         rooms: ids
-            .map(|id| mobile_client::live::LiveRoomCard {
+            .map(|id| nsh_client::live::LiveRoomCard {
                 room: NonZeroU64::new(id).unwrap(),
                 title: format!("直播间 {id}"),
                 streamer_id: None,
@@ -171,8 +171,8 @@ fn LiveHarness() -> impl IntoElement {
         let stale_released = signal(false);
         let mut b = browser(shell);
         b.live_preview.resolve = |_, room, _, _| {
-            let transport = mobile_client::live::Transport::Hls;
-            Ok(Some(mobile_client::live::Source {
+            let transport = nsh_client::live::Transport::Hls;
+            Ok(Some(nsh_client::live::Source {
                 urls: vec![format!("https://example.com/{room}.m3u8")],
                 referer: String::new(),
                 mime: transport.mime(),
@@ -190,7 +190,7 @@ fn LiveHarness() -> impl IntoElement {
         b.route.set(initial.clone());
         b.display(live_page(101..=112, None).into(), Load::Open);
         b.load.set(FeedLoad::Idle);
-        on_host_event("giligili.key", move |event| {
+        crate::host::on_event(crate::host::KEY, move |event| {
             if b.detail.is_open_untracked() || b.sheet.get_untracked().is_some() {
                 if event.as_str() == Some("back") && b.detail.is_open_untracked() {
                     b.detail.pop();
@@ -203,7 +203,7 @@ fn LiveHarness() -> impl IntoElement {
         });
         on_host_event("test.live", move |event| match event.as_str() {
             Some("dynamic_strip") => {
-                use mobile_client::social::{Filter, FollowedAuthor, FollowingStrip};
+                use nsh_client::social::{Filter, FollowedAuthor, FollowingStrip};
                 b.reset_grid();
                 b.route.set(if shell.tv {
                     social::tv_start()

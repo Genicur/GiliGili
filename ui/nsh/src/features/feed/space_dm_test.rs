@@ -10,7 +10,7 @@ use app_core::space::{
         ContentKind, Live as SpaceLive, Profile as CreatorProfile, SpaceTab, Tab as SpaceSection,
     },
 };
-use mobile_client::creator::{Location, Query, Section as AccountSection, Shelf};
+use nsh_client::creator::{Location, Query, Section as AccountSection, Shelf};
 use nsh_core::platform::Os;
 use nsh_engine::EngineConfig;
 use nsh_testing::{Headless, windowed_root};
@@ -1084,7 +1084,7 @@ fn phone_and_tablet_space_subfilters_switch_between_segmented_and_filter_strip()
 }
 
 fn light_glacier_palette() -> tokens::UiPalette {
-    let appearance = mobile_client::preferences::appearance::Appearance::default();
+    let appearance = nsh_client::preferences::appearance::Appearance::default();
     crate::theme::widget_palette(
         ui_model::design::theme::Palette::new(
             appearance.light,

@@ -9,7 +9,7 @@ use crate::{
     picker::{Choice, Picker},
 };
 use app_core::space::content::{ContentKind, SpaceTab};
-use mobile_client::creator::{self, Query, Section as AccountSection, Shelf};
+use nsh_client::creator::{self, Query, Section as AccountSection, Shelf};
 
 const RECORD_SHELVES: [Shelf; 2] = [
     Shelf::Account(AccountSection::Coins),
@@ -366,7 +366,7 @@ impl Space {
             banner: profile
                 .banner
                 .as_deref()
-                .and_then(|url| mobile_client::rich::width_thumbnail(url, 1280)),
+                .and_then(|url| nsh_client::rich::width_thumbnail(url, 1280)),
             medals: !tv && profile.medals_visible,
             loaded: true,
             ..Default::default()
@@ -397,7 +397,7 @@ impl Space {
             if let Some(avatar) = profile
                 .avatar
                 .as_deref()
-                .and_then(|url| mobile_client::rich::thumbnail(url, 160))
+                .and_then(|url| nsh_client::rich::thumbnail(url, 160))
             {
                 u.avatar = Some(avatar);
             }
@@ -423,7 +423,7 @@ impl Space {
             info.actions(
                 q.at.shelf,
                 playable,
-                b.shell.clipboard,
+                b.shell.caps.clipboard,
                 b.shell.ui_ctx.get().is_tablet(),
                 b.shell.tv,
             )
@@ -563,7 +563,7 @@ impl Space {
                 )
             })
             .collect();
-        if b.shell.clipboard {
+        if b.shell.caps.clipboard {
             rows.push(Choice::new("分享主页", "复制链接", false));
         }
         picker.set("空间", rows, None);
@@ -574,7 +574,7 @@ impl Space {
             close();
             if let Some(s) = sections.with(|v| v.get(index).copied()) {
                 self.visit(b, &Query::mine(uid, q.at.shelf), s, false);
-            } else if b.shell.clipboard {
+            } else if b.shell.caps.clipboard {
                 b.copy(app_core::links::LinkTarget::user_home(uid).into());
             }
         };
@@ -605,7 +605,7 @@ impl Space {
             b.mine_state.user.with(|user| {
                 user.avatar
                     .as_deref()
-                    .and_then(|s| mobile_client::rich::thumbnail(s, 96))
+                    .and_then(|s| nsh_client::rich::thumbnail(s, 96))
             })
         });
         let hide_hero = computed(move || {
@@ -766,7 +766,7 @@ impl Space {
                 _ => {}
             }
         }
-        if !b.shell.clipboard {
+        if !b.shell.caps.clipboard {
             details = details.child(label(format!("UID {}", q.at.uid), 12., white));
         }
         view()

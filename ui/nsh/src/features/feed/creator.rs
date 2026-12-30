@@ -7,7 +7,7 @@ use crate::{
     tokens::{self, ControlScale, TypeScale},
 };
 use app_core::space::content::{ContentKind, SpaceTab, Tab as SpaceSection};
-use mobile_client::creator::{self, Location, Query, Shelf};
+use nsh_client::creator::{self, Location, Query, Shelf};
 
 #[derive(Default, Clone, PartialEq, Eq)]
 struct Profile {
@@ -216,7 +216,7 @@ impl Header {
         done: impl FnOnce(Result<Rc<creator::Profile>, RequestError>) + 'static,
     ) {
         let owner = shell.identity_epoch.get_untracked();
-        let epoch = mobile_client::snapshots::epoch();
+        let epoch = nsh_client::snapshots::epoch();
         if !refresh
             && let Some(profile) = self.recent.with(|cache| {
                 cache
@@ -289,7 +289,7 @@ impl Header {
         let avatar = profile
             .avatar
             .as_deref()
-            .and_then(|url| mobile_client::rich::thumbnail(url, 160));
+            .and_then(|url| nsh_client::rich::thumbnail(url, 160));
         let name = profile.name.clone();
         let room = profile
             .live
@@ -323,7 +323,7 @@ impl Header {
             banner: profile
                 .banner
                 .as_deref()
-                .and_then(|url| mobile_client::rich::width_thumbnail(url, 1280)),
+                .and_then(|url| nsh_client::rich::width_thumbnail(url, 1280)),
             level: profile.level.and_then(crate::kit::user_level),
             avatar,
             stats,
@@ -418,9 +418,9 @@ impl Header {
     ) -> Option<View> {
         let ctx = browser.shell.ui_ctx;
         let other = browser.main_uid() != Some(uid);
-        let show_follow = !top && other && browser.shell.secure_storage;
-        let show_whisper = !browser.shell.tv && other && browser.shell.secure_storage;
-        let show_more = browser.shell.clipboard || browser.shell.secure_storage;
+        let show_follow = !top && other && browser.shell.caps.secure_storage;
+        let show_whisper = !browser.shell.tv && other && browser.shell.caps.secure_storage;
+        let show_more = browser.shell.caps.clipboard || browser.shell.caps.secure_storage;
         if !(show_follow || show_whisper || room.is_some() || show_more) {
             return None;
         }
@@ -542,7 +542,7 @@ impl Header {
             .child(view().px(move || px(margin())).pt(px(12.)).child(when(
                 move || uid.with(Option::is_some),
                 move || {
-                    let can_copy = browser.shell.clipboard;
+                    let can_copy = browser.shell.caps.clipboard;
                     let uid_meta =
                         view()
                             .flex_row()
@@ -926,8 +926,8 @@ impl Header {
                                         .gap(px(4.))
                                         .child(browser.follows.button(browser, q.at.uid))
                                         .child(
-                                            (browser.shell.clipboard
-                                                || browser.shell.secure_storage)
+                                            (browser.shell.caps.clipboard
+                                                || browser.shell.caps.secure_storage)
                                                 .then(|| {
                                                     crate::kit::controls::icon_button(
                                                         ctx,
@@ -1286,7 +1286,7 @@ pub(super) fn more(b: Browser) -> View {
                     );
                 }
             }
-            if b.shell.secure_storage {
+            if b.shell.caps.secure_storage {
                 push(Choice::new("发私信", "", false), SpaceChoice::Chat);
             }
             if signed_in {
@@ -1310,7 +1310,7 @@ pub(super) fn more(b: Browser) -> View {
                 SpaceChoice::MineShelf(Shelf::Blacklist),
             );
         }
-        if b.shell.clipboard {
+        if b.shell.caps.clipboard {
             push(
                 Choice::new("分享主页", "复制链接", false),
                 SpaceChoice::CopyHome,

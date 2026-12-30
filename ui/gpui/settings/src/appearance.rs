@@ -157,7 +157,7 @@ impl SettingsView {
         if matches(Card::Theme, SOURCE_LABEL) {
             rows.push((Card::Theme, self.source_row(palette, cx).id(SOURCE_LABEL)));
         }
-        if matches(Card::Wallpaper, wallpaper::LABEL) {
+        if platform::capabilities().local_filesystem && matches(Card::Wallpaper, wallpaper::LABEL) {
             let mut row = div().child(self.wallpaper.controls(palette, cx));
             if let Some(effects) = self.wallpaper.adjustment_rows(palette, cx) {
                 row = row.child(inset_panel(palette).children(effects));

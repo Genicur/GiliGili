@@ -321,7 +321,14 @@ impl MainView {
         let settings = cx.global::<CurrentSettings>().0.clone();
         let shared_settings = cx.observe_global_in::<CurrentSettings>(window, |view, window, cx| {
             let settings = &cx.global::<CurrentSettings>().0;
+            let style_changed = view.settings.theme != settings.theme
+                || view.settings.window.toolbar_height != settings.window.toolbar_height
+                || view.settings.scale != settings.scale
+                || view.settings.font_family != settings.font_family;
             view.replace_settings(settings.clone(), window);
+            if style_changed {
+                view.apply_theme(window, cx);
+            }
             if view.settings.wallpaper.path.is_some() {
                 view.settings_view(window, cx);
             }
@@ -2736,9 +2743,11 @@ fn run_with<B: Backend + 'static>(
 ) {
     let trace_startup = (std::env::var_os("GILIGILI_TRACE_STARTUP").as_deref()
         == Some(std::ffi::OsStr::new("1")))
-    .then(std::time::Instant::now);
+    .then(ui_core::time::Instant::now);
     let perf_worker = std::env::var_os("GILIGILI_PERF_WORKER");
     let passive = !background && perf_worker.as_deref() == Some(std::ffi::OsStr::new("1"));
+    #[cfg(target_arch = "wasm32")]
+    let (activations, restore_session) = (async_channel::unbounded().1, false);
     #[cfg(any(target_os = "linux", windows))]
     let (activations, restore_session) = if background
         || matches!(
@@ -2814,11 +2823,17 @@ fn run_with<B: Backend + 'static>(
             .install(cx);
         ui::icons::install(cx);
         let (data, startup::WindowResources { fonts, placement }) =
-            startup.finish().unwrap_or_else(|error| {
-                local.record_error("无法初始化网络", &error);
-                eprintln!("无法初始化网络。{error}");
-                std::process::exit(1);
-            });
+            match startup.finish(cx.text_system()) {
+                Ok(ready) => ready,
+                Err(error) => {
+                    local.record_error("无法初始化网络", &error);
+                    eprintln!("无法初始化网络。{error}");
+                    #[cfg(not(target_arch = "wasm32"))]
+                    std::process::exit(1);
+                    #[cfg(target_arch = "wasm32")]
+                    return;
+                }
+            };
         let startup::Data {
             accounts,
             session,
@@ -2932,7 +2947,10 @@ fn run_with<B: Backend + 'static>(
             if let Err(error) = opening.await {
                 local.record_error("无法打开主窗口", &error.to_string());
                 eprintln!("Could not open the {APP_NAME} window: {error:#}");
+                #[cfg(not(target_arch = "wasm32"))]
                 std::process::exit(1);
+                #[cfg(target_arch = "wasm32")]
+                return;
             }
             if background || passive {
                 return;
@@ -2943,7 +2961,9 @@ fn run_with<B: Backend + 'static>(
             });
             let _ = first_draw.recv().await;
             cx.update(|cx| {
-                downloads::start(cx);
+                if ui_core::capabilities().offline_downloads {
+                    downloads::start(cx);
+                }
                 if watch_sync::scope(cx).is_some() {
                     watch_sync::refresh(false, cx);
                 }
@@ -2952,4 +2972,153 @@ fn run_with<B: Backend + 'static>(
         })
         .detach();
     });
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn run_web<B: Backend + 'static>(
+    app: gpui_kit::Application,
+    fonts: Vec<std::borrow::Cow<'static, [u8]>>,
+    initial_dark: Option<bool>,
+    local: impl LocalData<Settings> + 'static,
+    playback_backend: impl FnOnce(Application) -> B + 'static,
+    connect: impl FnOnce(&app_core::NetworkPrefs) -> Result<Application, String> + Send + 'static,
+    on_ready: impl FnOnce(&mut Window, &mut gpui_kit::App) + 'static,
+) -> gpui::ApplicationHandle {
+    let local: Arc<dyn LocalData<Settings>> = Arc::new(local);
+    diagnostics::install_panic_hook(local.clone());
+    let startup = startup::prepare_web(local.clone(), connect, false);
+    let app = app.with_assets(ui::icons::Icons).with_quit_mode(QuitMode::Explicit);
+    app.run_embedded(move |cx| {
+        cx.set_global(gpui::ScrollPhysics::Exponential { decay_per_ms: 0.9975 });
+        gpui_kit::init(cx);
+        gpui_kit::component::set_locale("zh-CN");
+        gpui_kit::component::tooltip::TooltipDefaults::new()
+            .with_move_transition(false)
+            .install(cx);
+        ui::icons::install(cx);
+        if !fonts.is_empty()
+            && let Err(error) = cx.text_system().add_fonts(fonts)
+        {
+            local.record_error("浏览器内置字体加载失败", &error.to_string());
+        }
+        let (data, startup::WindowResources { fonts: interface_fonts, placement }) =
+            match startup.finish(cx.text_system()) {
+                Ok(ready) => ready,
+                Err(error) => {
+                    local.record_error("无法初始化网络", &error);
+                    return;
+                }
+            };
+        let startup::Data {
+            accounts,
+            session,
+            mut settings,
+            mut settings_error,
+            wallpaper,
+            api,
+            history,
+            local_blocks,
+        } = data;
+        if let Some(dark) = initial_dark {
+            settings.theme.set_mode(if dark {
+                AppearanceMode::Dark
+            } else {
+                AppearanceMode::Light
+            });
+        }
+        if let Err(error) = InterfaceFonts::install(interface_fonts, cx) {
+            local.record_error("自定义字体加载失败", &error);
+            settings_error.get_or_insert(error);
+        }
+        cx.set_global(history);
+        cx.set_global(local_blocks);
+        let backend = playback_backend(api.clone());
+        Services::install(api, local.clone(), Arc::new(backend), cx);
+        AccountChanges::on_publish(watch_sync::reconcile, cx);
+        media_session::init(settings.media.system_media, cx);
+        let incognito = Incognito::from_settings(&settings);
+        application(cx).set_browsing_persistence(!incognito.is_enabled());
+        cx.set_global(incognito);
+        SuspendedPlayback::init(ui::release_visit_images, cx);
+        cx.observe_global::<ReclaimCaches>(|cx| {
+            navigation::PageSnapshotCache::clear(cx);
+            ui_core::feed::VideoIntent::clear(cx);
+        })
+        .detach();
+        let offline_root = downloads::cache_path(settings.offline_cache_path.as_ref(), cx);
+        let window_prefs = settings.window;
+        sponsor::init(&settings.segments, cx);
+        cx.set_global(CurrentSettings(settings));
+        watch_sync::init(cx);
+        ui_core::danmaku::RuleSync::init(cx);
+        downloads::init(offline_root, cx);
+        cx.set_global(comments::Integrations {
+            login_button: |id, purpose, cx, resume| {
+                account_view::login_button(id, purpose, cx, resume).into_any_element()
+            },
+            offer_login: |target, window, cx, resume| {
+                account_view::offer_login(target, window, cx, resume);
+            },
+            download_panel: |source, window, cx| {
+                cx.new(|cx| {
+                    downloads::DownloadPanel::new(source, downloads::Origin::Comments, window, cx)
+                })
+                .into()
+            },
+        });
+        ui_settings::init_updates(cx);
+        desktop::shell::init(accounts.as_ref().ok(), cx);
+        bind_application_keys(cx);
+        ui::player::input::bind_fullscreen_tabs(cx);
+        cx.set_global(gallery::VideoFilterMenu(MainView::video_filter_menu));
+        gallery::bind_keys(cx);
+        let mut startup = MainView::prepare(session, accounts, cx);
+        startup.wallpaper = wallpaper;
+        let (presented, first_draw) = async_channel::bounded(1);
+        let opening = desktop::Desktop::open(cx, window_prefs, placement, false, move |window, cx| {
+            ui::after_next_draw(window, move |window, cx| {
+                on_ready(window, cx);
+                let _ = presented.try_send(());
+            });
+            cx.new(|cx| MainView::new(startup, settings_error, true, window, cx))
+        });
+        cx.spawn(async move |cx| {
+            if let Err(error) = opening.await {
+                local.record_error("无法打开主窗口", &error.to_string());
+                return;
+            }
+            cx.update(|cx| cx.activate(true));
+            let _ = first_draw.recv().await;
+            cx.update(|cx| {
+                if ui_core::capabilities().offline_downloads {
+                    downloads::start(cx);
+                }
+                if watch_sync::scope(cx).is_some() {
+                    watch_sync::refresh(false, cx);
+                }
+                ui_settings::check_on_startup(cx);
+            });
+        })
+        .detach();
+    })
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn set_web_theme(dark: bool, cx: &mut gpui_kit::App) {
+    if !cx.has_global::<CurrentSettings>() {
+        return;
+    }
+    let mode = if dark {
+        AppearanceMode::Dark
+    } else {
+        AppearanceMode::Light
+    };
+    let mut next = cx.global::<CurrentSettings>().0.clone();
+    if next.theme.mode() == mode {
+        return;
+    }
+    next.theme.set_mode(mode);
+    let _ = local_data(cx).save_settings(&next);
+    MainView::publish_settings(next, cx);
+    cx.refresh_windows();
 }

@@ -19,13 +19,18 @@ pub use wayland::{WaylandCapabilities, WaylandOwner};
 
 use std::{collections::HashMap, time::Duration};
 
+#[cfg(not(target_arch = "wasm32"))]
+use gpui_kit::WindowDecorations;
 use gpui_kit::{
     AnyWindowHandle, App, Context, Decorations, Entity, Global, Result, Subscription, Task, WeakEntity,
-    Window, WindowDecorations, WindowOptions, component::TitleBar, prelude::*,
+    Window, WindowOptions, component::TitleBar, prelude::*,
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{APP_NAME, desktop_id};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::APP_NAME;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::desktop_id;
 #[cfg(target_os = "linux")]
 use entry::{desktop_entry_path, write_desktop_entry};
 pub use geometry::{PipZoom, Placement, WindowMode};
@@ -143,7 +148,9 @@ impl WindowPrefs {
     pub const TOOLBAR_RANGE: std::ops::RangeInclusive<u8> = 36..=56;
 
     pub fn titlebar(self) -> TitleBar {
-        TitleBar::new().window_controls(self.controls == WindowControls::Auto)
+        TitleBar::new().window_controls(
+            crate::capabilities().window_controls && self.controls == WindowControls::Auto,
+        )
     }
 
     fn uses_system_titlebar(self, cx: &App) -> bool {
@@ -528,25 +535,37 @@ impl<T: DesktopView> Desktop<T> {
     ) -> WindowOptions {
         let (bounds, display_id, min_size) =
             geometry::restore(&desktop.screens, placement, mode, display);
-        let wayland = cfg!(target_os = "linux") && cx.compositor_name() == "Wayland";
-        let system = desktop.prefs.uses_system_titlebar(cx);
-        let (defaults, decorations) = if system {
-            (WindowOptions::default(), WindowDecorations::Server)
-        } else if wayland {
-            (TitleBar::window_options(), WindowDecorations::Client)
-        } else {
-            (TitleBar::window_options(), WindowDecorations::Automatic)
-        };
-        let mut options = WindowOptions {
-            window_bounds: Some(bounds),
-            display_id,
-            window_min_size: Some(min_size),
-            window_decorations: Some(decorations),
-            app_id: Some(desktop_id()),
-            ..defaults
-        };
-        options.titlebar.get_or_insert_default().title = Some(APP_NAME.into());
-        options
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (min_size, cx);
+            return WindowOptions {
+                window_bounds: Some(bounds),
+                display_id,
+                ..WindowOptions::default()
+            };
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let wayland = cfg!(target_os = "linux") && cx.compositor_name() == "Wayland";
+            let system = desktop.prefs.uses_system_titlebar(cx);
+            let (defaults, decorations) = if system {
+                (WindowOptions::default(), WindowDecorations::Server)
+            } else if wayland {
+                (TitleBar::window_options(), WindowDecorations::Client)
+            } else {
+                (TitleBar::window_options(), WindowDecorations::Automatic)
+            };
+            let mut options = WindowOptions {
+                window_bounds: Some(bounds),
+                display_id,
+                window_min_size: Some(min_size),
+                window_decorations: Some(decorations),
+                app_id: Some(desktop_id()),
+                ..defaults
+            };
+            options.titlebar.get_or_insert_default().title = Some(APP_NAME.into());
+            options
+        }
     }
 
     pub fn open_browser(

@@ -8,14 +8,15 @@ use futures_util::{
     future::{LocalBoxFuture, WeakShared},
     stream::{self, FuturesUnordered},
 };
-use mobile_client::live::{
+use nsh_client::live::{
     self, Browse as Section, LiveArea, LiveRoomCard, LiveSort,
     discovery::{self as model, Area, Layout, Source},
 };
+use nsh_core::time::{Instant, now};
 use std::{
     num::{NonZeroU32, NonZeroU64},
     ops::Range,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 type Directory = LocalBoxFuture<'static, Result<Rc<Vec<LiveArea>>, String>>;
@@ -106,7 +107,7 @@ impl Snapshot {
     fn reuse_popular(&mut self, home: &Self) -> bool {
         let Some(loaded) = home
             .popular_at
-            .filter(|t| t.elapsed() < Duration::from_secs(60))
+            .filter(|t| now().saturating_duration_since(*t) < Duration::from_secs(60))
         else {
             return false;
         };
@@ -490,7 +491,7 @@ impl Home {
                         }
                         s.set(source, data.rooms.into_iter(), &areas, false);
                         if source == Source::Popular {
-                            s.popular_at = Some(Instant::now());
+                            s.popular_at = Some(now());
                             if s.ranking {
                                 s.balanced_order = s.blocks[0].pool.clone();
                                 s.order(s.balanced);
@@ -1318,7 +1319,7 @@ mod tests {
         let layout = Layout::default();
         let mut home = Snapshot::new(&layout, false);
         home.set(Source::Popular, rooms(1..=8), &[], false);
-        home.popular_at = Some(Instant::now());
+        home.popular_at = Some(now());
         let mut ranking = Snapshot::new(&layout, true);
         assert!(ranking.reuse_popular(&home));
         assert!(!ranking.pending());
@@ -1333,7 +1334,7 @@ mod tests {
             &ranking.blocks[0].pool[0],
             &home.blocks[0].pool[0]
         ));
-        home.popular_at = Instant::now().checked_sub(Duration::from_secs(61));
+        home.popular_at = now().checked_sub(Duration::from_secs(61));
         assert!(!Snapshot::new(&layout, true).reuse_popular(&home));
     }
 

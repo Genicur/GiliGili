@@ -1,4 +1,5 @@
 use gpui_kit::{App, Bounds, Pixels, Window};
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 pub fn pip_bounds(window: &Window) -> Bounds<Pixels> {
@@ -78,6 +79,8 @@ pub fn set_pip_bounds(window: &mut Window, bounds: Bounds<Pixels>, cx: &App) {
     if super::geometry::configure_x11(window, bounds.origin, Some(bounds.size), cx).is_some() {
         return;
     }
+    #[cfg(target_arch = "wasm32")]
+    let _ = cx;
     window.resize(bounds.size);
 }
 
@@ -619,6 +622,21 @@ pub(super) fn restore(window: &Window, was_hidden: bool, cx: &App) -> bool {
         || x11_window(window, cx).is_some_and(|(connection, _, id)| {
             connection.map_window(id).is_ok_and(|cookie| cookie.check().is_ok())
         })
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+pub(super) fn is_minimized(_window: &Window, _cx: &App) -> bool {
+    false
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+pub(super) fn hide(_window: &Window, _cx: &App) -> bool {
+    false
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+pub(super) fn restore(_window: &Window, _was_hidden: bool, _cx: &App) -> bool {
+    true
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]

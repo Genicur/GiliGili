@@ -1,26 +1,27 @@
 ---
 import { readFile } from 'node:fs/promises';
 import Command from './Command.astro';
-import { downloads, github, notes, publish, version } from '../release';
+import { downloads, notes, publish, version } from '../release';
 
 const required = new Set((await readFile('../.github/desktop-installers', 'utf8')).trim().split(/\r?\n/));
-const platforms = [
+
+const desktopPlatforms = [
   {
-    id: 'macos', icon: 'mac', title: 'macOS',
+    id: 'macos', icon: 'mac', title: 'macOS', subtitle: 'Apple 芯片与 Intel · GPUI 原生',
     packages: [
       ['Apple 芯片', 'ARM64 · DMG', 'giligili-macos-arm64.dmg'],
       ['Intel 芯片', 'x64 · DMG', 'giligili-macos-x64.dmg'],
     ],
   },
   {
-    id: 'windows', icon: 'windows', title: 'Windows',
+    id: 'windows', icon: 'windows', title: 'Windows', subtitle: 'Windows 10 / 11 · x64 与 ARM64',
     packages: [
       ['安装程序', 'x64 · EXE', 'giligili-windows-x64.exe'],
       ['安装程序', 'ARM64 · EXE', 'giligili-windows-arm64.exe'],
     ],
   },
   {
-    id: 'linux', icon: 'linux', title: 'Linux',
+    id: 'linux', icon: 'linux', title: 'Linux', subtitle: 'Wayland / X11 · AppImage · Flatpak · AUR',
     packages: [
       ['AppImage', 'x64', 'giligili-linux-x64.AppImage'],
       ['AppImage', 'ARM64', 'giligili-linux-arm64.AppImage'],
@@ -29,28 +30,84 @@ const platforms = [
     ],
   },
 ];
+
+const devicePlatforms = [
+  {
+    id: 'android',
+    icon: 'android',
+    title: 'Android',
+    badge: '手机与平板',
+    asset: 'giligili-android.apk',
+    assetLabel: 'Android 安装包',
+    assetType: 'ARM64 · APK',
+    releaseLabel: 'GitHub Releases 查看 APK',
+    releaseSub: '支持手机竖屏与平板分栏布局',
+    command: ['ADB 安装命令', 'adb install -r giligili-android.apk'] as const,
+  },
+  {
+    id: 'ios',
+    icon: 'mac',
+    title: 'iOS / iPadOS',
+    badge: 'iPhone 与 iPad',
+    asset: 'giligili-ios-arm64.ipa',
+    assetLabel: 'iOS 安装包',
+    assetType: 'ARM64 · IPA',
+    releaseLabel: 'GitHub Releases 获取 IPA',
+    releaseSub: '支持 AltStore / SideStore / Xcode 自签',
+    tipText: 'AltStore 与自签名安装说明',
+  },
+  {
+    id: 'android-tv',
+    icon: 'tv',
+    title: 'Android TV',
+    badge: '电视与机顶盒',
+    asset: 'giligili-android-tv.apk',
+    assetLabel: 'Android TV 专版',
+    assetType: 'ARM64 · Leanback APK',
+    releaseLabel: 'GitHub Releases 查看 TV 版',
+    releaseSub: '十英尺远距排版与遥控器焦点导航',
+    command: ['Android TV 局域网安装命令', 'adb install -r giligili-android-tv.apk'] as const,
+  },
+  {
+    id: 'tvos',
+    icon: 'tv',
+    title: 'tvOS',
+    badge: 'Apple TV',
+    asset: 'giligili-tvos-arm64.ipa',
+    assetLabel: 'Apple TV 安装包',
+    assetType: 'ARM64 · tvOS IPA',
+    releaseLabel: 'GitHub Releases 获取 tvOS 版',
+    releaseSub: '适配 Siri Remote 遥控器与原生硬解',
+    tipText: 'Apple TV 侧载与构建说明',
+  },
+];
 ---
 <section id="download" class="section download" aria-labelledby="download-title">
   <div class="section-heading">
     <div>
-      <h2 id="download-title">下载安装</h2>
+      <h2 id="download-title">全平台下载安装</h2>
       <p class="release-meta">
         <span>{version}</span>
         {publish && <><span class="meta-divider">/</span><time datetime="@DATE@">@DATE@ 发布</time></>}
+        <span class="meta-divider">/</span>
+        <span>桌面端 · 移动端 · 电视端</span>
       </p>
     </div>
     {publish && (
-      <div class="source-switch" role="group" aria-label="安装包下载源">
-        <button data-source={downloads} aria-pressed="true">Cloudflare</button>
-        <button data-source={github} aria-pressed="false">GitHub Releases</button>
-      </div>
+      <div class="source-switch" role="group" aria-label="安装包下载源">@SOURCES@</div>
     )}
   </div>
+
+  <div class="download-group-label">桌面端 · GPUI + libmpv</div>
   <div class="download-grid">
-    {platforms.map(({ id, title, icon, packages }) => (
+    {desktopPlatforms.map(({ id, title, subtitle, icon, packages }) => (
       <article class="platform" id={id}>
         <div class="platform-heading">
-          <svg aria-hidden="true"><use href={`#i-${icon}`} /></svg><h3>{title}</h3>
+          <svg aria-hidden="true"><use href={`#i-${icon}`} /></svg>
+          <div>
+            <h3>{title}</h3>
+            <p class="platform-sub">{subtitle}</p>
+          </div>
         </div>
         <div class="download-rows">
           {id === 'windows' && (
@@ -83,10 +140,47 @@ const platforms = [
       </article>
     ))}
   </div>
+
+  <div class="download-group-label mobile-group-label">移动端与电视大屏 · NSH + 原生视频层</div>
+  <div class="download-grid mobile-download-grid">
+    {devicePlatforms.map(({ id, icon, title, badge, asset, assetLabel, assetType, releaseLabel, releaseSub, command, tipText }) => (
+      <article class="platform" id={id}>
+        <div class="platform-heading">
+          <svg aria-hidden="true"><use href={`#i-${icon}`} /></svg>
+          <div class="platform-title-wrap">
+            <h3>{title}</h3>
+            <span class="platform-tag">{badge}</span>
+          </div>
+        </div>
+        <div class="download-rows">
+          {publish && `@OPTIONAL:${asset}@`}
+          <a class="download-row" data-asset={asset} href={downloads + asset}>
+            <span>{assetLabel}<small>{assetType}</small></span>
+            <span class="file-meta">
+              {publish && `@SIZE:${asset}@ MiB`}
+              <svg aria-hidden="true"><use href="#i-arrow" /></svg>
+            </span>
+          </a>
+          {publish && '@END@'}
+          <a class="download-row subtle-row" href={notes}>
+            <span>{releaseLabel}<small>{releaseSub}</small></span>
+            <span class="file-meta"><svg aria-hidden="true"><use href="#i-external" /></svg></span>
+          </a>
+        </div>
+        {command && <Command label={command[0]} command={command[1]} />}
+        {tipText && (
+          <a class="platform-footnote" href="#install-tips">
+            {tipText}<svg aria-hidden="true"><use href="#i-chevron" /></svg>
+          </a>
+        )}
+      </article>
+    ))}
+  </div>
+
   <details id="install-tips" class="install-tips">
     <summary>
-      <span>安装说明</span>
-      <span class="tips-summary">首次运行与文件校验<svg aria-hidden="true"><use href="#i-chevron" /></svg></span>
+      <span>安装与校验说明</span>
+      <span class="tips-summary">桌面端首次运行 · 移动与电视端侧载 · SHA-256 校验<svg aria-hidden="true"><use href="#i-chevron" /></svg></span>
     </summary>
     <div class="tips-content">
       <div>
@@ -97,26 +191,22 @@ const platforms = [
         <Command label="macOS 命令" command={'xattr -dr com.apple.quarantine "/Applications/GiliGili.app"'} />
       </div>
       <div>
-        <h3>Windows</h3>
-        <p>推荐从 Microsoft Store 安装。使用 EXE 安装时，勾选添加到用户 PATH 后，<code>gili</code> 和 <code>giligili</code> 会优先启动独立版。请重新打开终端。直接下载的 EXE 未签名，浏览器可能拦截下载。</p>
-        <h3>AppImage</h3>
-        <p>添加执行权限即可运行。ARM64 用户请将文件名中的 x64 改为 arm64。</p>
+        <h3>Windows 与 Linux AppImage</h3>
+        <p>Windows 推荐从 Microsoft Store 安装；使用 EXE 安装并勾选添加到用户 PATH 后可在终端运行 <code>gili</code>。Linux AppImage 添加执行权限即可直接运行：</p>
         <Command label="AppImage 权限命令" command="chmod +x giligili-linux-x64.AppImage" />
-        <p>也可以安装到当前用户目录，然后打开安装后的文件。</p>
         <Command label="AppImage 用户安装命令" command="install -Dm755 giligili-linux-x64.AppImage ~/.local/opt/giligili/GiliGili.AppImage" />
-        <p>AppImage 和 macOS DMG 版可在「设置 → 系统 → 通用 → 窗口与系统」开启<a href="/assets/terminal-commands.webp">「终端命令」</a>。若终端找不到命令，请在 shell 配置中加入 <code>export PATH="$HOME/.local/bin:$PATH"</code> 并打开新终端。</p>
+        <p>AppImage 和 macOS DMG 版可在「设置 → 系统 → 通用 → 窗口与系统」开启<a href="/assets/terminal-commands.webp">「终端命令」</a>。</p>
       </div>
       <div>
-        <h3>Flatpak</h3>
-        <p>也可以通过软件源安装 x64 版，方便后续更新。</p>
+        <h3>Flatpak 与 Arch Linux</h3>
+        <p>Flatpak 可通过软件源安装 x64 版以便自动更新；Arch Linux 用户可从 AUR 安装预编译包 <a href="https://aur.archlinux.org/packages/giligili-bin">giligili-bin</a> 或源码包 <a href="https://aur.archlinux.org/packages/giligili">giligili</a>。</p>
         <Command label="Flatpak 安装命令" command="flatpak install --user --from https://download.giligili.wenmou.top/flatpak/top.wenmou.giligili.flatpakref" />
-        <p>安装后可从应用菜单打开 GiliGili，也可在终端运行以下命令。</p>
-        <Command label="Flatpak 启动命令" command="flatpak run top.wenmou.giligili" />
+        <Command label="AUR 源码构建命令" command="paru -S giligili" />
       </div>
       <div>
-        <h3>Arch Linux</h3>
-        <p>从 AUR 安装预编译版 <a href="https://aur.archlinux.org/packages/giligili-bin">giligili-bin</a>，或从源码构建 <a href="https://aur.archlinux.org/packages/giligili">giligili</a>。</p>
-        <Command label="AUR 源码构建命令" command="paru -S giligili" />
+        <h3>Android / Android TV 与 iOS / tvOS</h3>
+        <p>Android 手机、平板可直接下载 <code>giligili-android.apk</code> 安装；Android TV 电视与盒子请使用专版 <code>giligili-android-tv.apk</code> 并通过局域网 <code>adb connect</code> 安装。</p>
+        <p>iOS / iPadOS 安装包 <code>giligili-ios-arm64.ipa</code> 可通过 AltStore、SideStore 或 Xcode 导入个人开发者证书签名安装；tvOS 安装包 <code>giligili-tvos-arm64.ipa</code> 可通过 Xcode Devices 或 Apple Configurator 安装至 Apple TV。</p>
       </div>
       <p class="checksum">下载后可校验文件完整性。
         <a href={publish ? `/releases/${version}/SHA256SUMS` : notes}>
@@ -140,24 +230,35 @@ const platforms = [
   }
 
   function platformId() {
-    if (/Android|iPhone|iPad|iPod/.test(navigator.userAgent)) return;
-    if (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints < 2) return 'macos';
-    if (/Windows/.test(navigator.userAgent)) return 'windows';
-    if (/Linux/.test(navigator.userAgent)) return 'linux';
+    const ua = navigator.userAgent;
+    if (/\b(?:Android.*(?:TV|AFT|BRAVIA|Shield)|GoogleTV)\b/i.test(ua)) return 'android-tv';
+    if (/\bAndroid\b/i.test(ua)) return 'android';
+    if (/\b(?:iPhone|iPad|iPod)\b/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints >= 2)) return 'ios';
+    if (/Macintosh/.test(ua)) return 'macos';
+    if (/Windows/.test(ua)) return 'windows';
+    if (/Linux/.test(ua)) return 'linux';
   }
 
   const id = platformId();
   const platform = id && document.getElementById(id);
   if (platform) {
-    const primary = document.querySelector<HTMLAnchorElement>('#primary-download')!;
-    primary.href = '#' + platform.id;
-    primary.querySelector('span')!.textContent = `下载 ${platform.querySelector('h3')!.textContent} 版`;
-    primary.querySelector('use')!.setAttribute('href', platform.querySelector('use')!.getAttribute('href')!);
+    const primary = document.querySelector<HTMLAnchorElement>('#primary-download');
+    const heading = platform.querySelector('h3')?.textContent;
+    const iconHref = platform.querySelector('.platform-heading use')?.getAttribute('href');
+    if (primary && heading && iconHref) {
+      primary.href = '#' + platform.id;
+      primary.querySelector('span')!.textContent = `下载 ${heading} 版`;
+      primary.querySelector('use')!.setAttribute('href', iconHref);
+    }
   }
 
-  document.querySelector('.platform-footnote')!.addEventListener('click', () => {
-    const details = document.querySelector<HTMLDetailsElement>('#install-tips')!;
-    details.open = true;
-    details.querySelector('summary')!.focus({ preventScroll: true });
-  });
+  for (const footnote of document.querySelectorAll<HTMLAnchorElement>('.platform-footnote')) {
+    footnote.addEventListener('click', () => {
+      const details = document.querySelector<HTMLDetailsElement>('#install-tips');
+      if (details) {
+        details.open = true;
+        details.querySelector('summary')?.focus({ preventScroll: true });
+      }
+    });
+  }
 </script>

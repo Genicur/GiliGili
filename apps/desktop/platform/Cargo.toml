@@ -19,16 +19,18 @@ screenshots = [
 [dependencies]
 app-core.workspace = true
 async-channel.workspace = true
-dirs.workspace = true
 futures-util.workspace = true
 gpui-kit.workspace = true
 media-core.workspace = true
-resvg.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+url.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+dirs.workspace = true
+resvg.workspace = true
 sysinfo = { version = "0.31.4", default-features = false, features = ["system"] }
 tempfile.workspace = true
-url.workspace = true
 
 [target.'cfg(any(target_os = "linux", windows))'.dependencies]
 interprocess.workspace = true

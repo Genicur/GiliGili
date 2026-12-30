@@ -23,7 +23,7 @@ fn slide(b: Browser, old: &Browse, new: &Browse) -> Option<f32> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PhoneContentKind {
-    SpaceAccount(std::num::NonZeroU64, mobile_client::creator::Section),
+    SpaceAccount(std::num::NonZeroU64, nsh_client::creator::Section),
     Directory,
     Posts,
     LiveDetail,
@@ -38,7 +38,7 @@ impl Browser {
         let route = self.route;
         let ctx = shell.ui_ctx;
         let in_subpage = computed(move || route.with(phone_subpage));
-        let embedded_downloads = move || b.phone_downloads.get() && shell.offline;
+        let embedded_downloads = move || b.phone_downloads.get() && shell.caps.offline;
         let embedded_search = move || b.search.get() && !embedded_downloads();
         let search_open_id = computed(move || {
             !b.search.get()
@@ -324,7 +324,7 @@ impl Browser {
                     .test_id("phone-toolbar")
                     .child(self.phone_tabs(social, pager))
                     .child(when(
-                        move || social && self.shell.secure_storage,
+                        move || social && self.shell.caps.secure_storage,
                         move || self.social.compose_button(self),
                     )),
             )
