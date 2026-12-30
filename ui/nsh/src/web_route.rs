@@ -126,6 +126,26 @@ pub(crate) fn extract_navigate_path(value: &serde_json::Value) -> Option<String>
     }
 }
 
+pub(crate) fn launch_route(raw: &str) -> Option<app_core::links::LinkTarget> {
+    let query = raw.strip_prefix("/open?")?;
+    let link = query_param(query, "url")?;
+    app_core::links::LinkTarget::from_web(&link)
+}
+
+pub(crate) fn from_link(link: app_core::links::LinkTarget) -> Option<WebRoute> {
+    use app_core::links::{LinkTarget, PageLink};
+
+    if let LinkTarget::Page(url) = &link {
+        match PageLink::from_url(url) {
+            Some(PageLink::Search(term)) => return Some(WebRoute::Search(Some(term))),
+            Some(PageLink::History) => return Some(WebRoute::History),
+            Some(PageLink::WatchLater) => return Some(WebRoute::WatchLater),
+            _ => {}
+        }
+    }
+    Target::from_link(link).map(WebRoute::Detail)
+}
+
 pub(crate) fn parse(raw: &str) -> Option<WebRoute> {
     let without_fragment = raw.trim().split('#').next().unwrap_or_default();
     let (raw_path, raw_query) = match without_fragment.split_once('?') {
@@ -502,6 +522,23 @@ fn hex_digit(byte: u8) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opens_cli_targets_without_accepting_external_urls() {
+        let route = |url: &str| {
+            launch_route(&format!("/open?url={}", percent_encode(url))).and_then(from_link)
+        };
+        assert_eq!(
+            route("https://search.bilibili.com/all?keyword=a%2Bb+%E8%A7%86%E9%A2%91"),
+            Some(WebRoute::Search(Some("a+b 视频".into())))
+        );
+        assert_eq!(
+            route("https://www.bilibili.com/video/BV1GJ411x7h7?p=2&t=45"),
+            parse("/video/BV1GJ411x7h7?p=2&t=45")
+        );
+        assert_eq!(route("https://example.org/"), None);
+        assert_eq!(route("file:///tmp/video.mp4"), None);
+    }
 
     #[test]
     fn round_trips_core_routes_and_deep_links() {

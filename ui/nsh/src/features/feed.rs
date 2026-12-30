@@ -1395,6 +1395,25 @@ pub(crate) fn page(shell: Shell) -> View {
 impl Browser {
     fn open_initial_route(self) -> Option<String> {
         let raw = self.shell.take_initial_route();
+        if let Some(link) = raw.as_deref().and_then(crate::web_route::launch_route) {
+            if let app_core::links::LinkTarget::Short(url) = link {
+                self.shell.load(
+                    self.request,
+                    Priority::Interactive,
+                    move |app| app.links().resolve_short_link(&url),
+                    move |result| match result {
+                        Ok(link) => self.open_web_link(link),
+                        Err(error) => {
+                            self.fetch(Load::Open);
+                            self.notify(describe(&error));
+                        }
+                    },
+                );
+            } else {
+                self.open_web_link(link);
+            }
+            return raw;
+        }
         if let Some(ref path) = raw
             && !crate::web_route::is_root_path(path)
             && let Some(route) = crate::web_route::parse(path)
@@ -1404,6 +1423,15 @@ impl Browser {
         }
         self.fetch(Load::Open);
         raw
+    }
+
+    fn open_web_link(self, link: app_core::links::LinkTarget) {
+        if let Some(route) = crate::web_route::from_link(link) {
+            self.apply_web_route(route, true);
+        } else {
+            self.fetch(Load::Open);
+            self.notify("网页版暂不支持此链接");
+        }
     }
 
     fn current_web_route(self) -> crate::web_route::RouteSnapshot {
