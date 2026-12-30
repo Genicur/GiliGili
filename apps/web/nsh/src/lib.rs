@@ -70,10 +70,12 @@ pub fn build_web_client(params: &Value) -> Result<Client, String> {
     let app = if is_live {
         let api_base = string_param(params, &["api_base_url", "apiBaseUrl"], "/bili-api");
         let media_base = string_param(params, &["media_base_url", "mediaBaseUrl"], "/bili-media");
+        nsh_client::catalog::set_trusted_image_base(Some(media_base));
         build_live_application(api_base.to_owned(), media_base.to_owned(), store.clone())
     } else {
         let media_base =
             string_param(params, &["media_base_url", "mediaBaseUrl"], DEFAULT_MEDIA_BASE_URL);
+        nsh_client::catalog::set_trusted_image_base(Some(media_base));
         let signed_in = params
             .get("signed_in")
             .or_else(|| params.get("signedIn"))

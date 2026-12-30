@@ -1183,25 +1183,55 @@ fn display_image(mut url: url::Url) -> String {
     url.into()
 }
 
-pub(crate) fn safe_relative_image_path(raw: &str) -> Option<&str> {
-    if raw.len() > 4096 || !raw.starts_with('/') || raw.starts_with("//") {
-        return None;
+static TRUSTED_IMAGE_BASE: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
+
+pub fn set_trusted_image_base(base: Option<&str>) {
+    let normalized = base
+        .map(str::trim)
+        .filter(|raw| !raw.is_empty())
+        .and_then(|raw| {
+            let url = app_core::https_url(raw)?;
+            (url.query().is_none() && url.fragment().is_none())
+                .then(|| raw.trim_end_matches('/').to_owned())
+        });
+    if let Ok(mut guard) = TRUSTED_IMAGE_BASE.write() {
+        *guard = normalized;
     }
-    if raw
+}
+
+fn safe_relative_segments(path: &str) -> bool {
+    if !path.starts_with('/') || path.starts_with("//") {
+        return false;
+    }
+    if path
         .bytes()
         .any(|b| matches!(b, b'\\' | b'?' | b'#') || b.is_ascii_control())
-        || raw.chars().any(char::is_control)
+        || path.chars().any(char::is_control)
     {
-        return None;
+        return false;
     }
     let mut has_segment = false;
-    for segment in raw.split('/').skip(1) {
+    for segment in path.split('/').skip(1) {
         if segment.is_empty() || segment == "." || segment == ".." {
-            return None;
+            return false;
         }
         has_segment = true;
     }
-    has_segment.then_some(raw)
+    has_segment
+}
+
+pub(crate) fn safe_relative_image_path(raw: &str) -> Option<&str> {
+    if raw.len() > 4096 {
+        return None;
+    }
+    if let Ok(guard) = TRUSTED_IMAGE_BASE.read()
+        && let Some(base) = guard.as_deref()
+        && let Some(rest) = raw.strip_prefix(base)
+        && safe_relative_segments(rest)
+    {
+        return Some(raw);
+    }
+    safe_relative_segments(raw).then_some(raw)
 }
 
 pub(crate) fn safe_relative_media_url(raw: &str) -> Option<&str> {
@@ -1418,6 +1448,26 @@ mod tests {
         );
         assert!(safe_relative_media_url("//evil.invalid/earth.mp4").is_none());
         assert!(safe_relative_media_url("/demo-media/../earth.mp4").is_none());
+
+        set_trusted_image_base(Some("https://cdn.example.com/website/demo-media/"));
+        assert_eq!(
+            cover_url(
+                Some("https://cdn.example.com/website/demo-media/covers/0.webp"),
+                320,
+                false
+            ),
+            Some("https://cdn.example.com/website/demo-media/covers/0.webp".into())
+        );
+        assert!(
+            cover_url(
+                Some("https://cdn.example.com/website/demo-media/../secret.webp"),
+                320,
+                false
+            )
+            .is_none()
+        );
+        assert!(cover_url(Some("https://evil.example.com/a.webp"), 320, false).is_none());
+        set_trusted_image_base(None);
     }
 
     #[test]
