@@ -162,12 +162,12 @@ fn check_button_inner(
 ) -> View {
     let marked = style == CheckStyle::Button;
     let ink = state.bind(move |s| {
-        if !s.active() {
+        if !marked {
+            tokens::segment_ink(s.active())
+        } else if !s.active() {
             tokens::MUTED.rgba()
-        } else if marked {
-            tokens::ACCENT.rgba()
         } else {
-            tokens::INK.rgba()
+            tokens::ACCENT.rgba()
         }
     });
     let base = state
@@ -179,15 +179,25 @@ fn check_button_inner(
         .h(px(30.))
         .px(px(style.padding()))
         .hit_slop(state.bind(|s| touch_insets(s.style(), 30., Some(4.))))
-        .child(
-            text(caption)
-                .text_size(state.bind(|s| px(s.style().typography.label)))
-                .font_weight(FontWeight::MEDIUM)
-                .number_of_lines(1)
-                .text_color(ink),
-        )
         .when(marked, |v| {
-            v.gap(px(CHECK_GAP)).child(state.check_mark(|_| CHECK_ICON))
+            v.gap(px(CHECK_GAP))
+                .child(
+                    text(caption)
+                        .text_size(state.bind(|s| px(s.style().typography.label)))
+                        .font_weight(FontWeight::MEDIUM)
+                        .number_of_lines(1)
+                        .text_color(ink.clone()),
+                )
+                .child(state.check_mark(|_| CHECK_ICON))
+        })
+        .when(!marked, |v| {
+            v.child(dynamic(state.bind(move |s| {
+                text(caption)
+                    .text_size(px(s.style().typography.label))
+                    .font_weight(tokens::segment_weight(s.active()))
+                    .number_of_lines(1)
+                    .text_color(ink.clone())
+            })))
         });
     let radius = if style == CheckStyle::Segment {
         tokens::radius::SEGMENT

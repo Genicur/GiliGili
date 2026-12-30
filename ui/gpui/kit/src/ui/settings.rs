@@ -61,7 +61,12 @@ pub fn more_settings_button(
 }
 
 pub fn control_surface(cx: &App) -> Hsla {
-    cx.theme().input_surface.unwrap_or(cx.theme().background)
+    let theme = cx.theme();
+    theme.input_surface.unwrap_or(if theme.is_dark() {
+        theme.background
+    } else {
+        theme.popover
+    })
 }
 
 pub fn input_surface(cx: &App) -> Hsla {
@@ -90,13 +95,16 @@ pub fn toggle_chip(
         .toggled(selected)
         .selected(selected)
         .text_color(colors.muted)
+        .when(!selected, |button| {
+            button.when_some(colors.unselected_chip_bg(), |button, bg| button.bg(bg))
+        })
         .when(selected, |button| {
             button
                 .bg(colors.selected())
                 .active(|style| style.bg(colors.pressed()))
-                .text_color(colors.ink)
-                .font_weight(FontWeight::MEDIUM)
-                .border_color(transparent_black())
+                .text_color(colors.selected_ink)
+                .font_weight(colors.selected_weight())
+                .border_color(colors.selected_border())
         })
 }
 
@@ -540,27 +548,150 @@ pub fn segmented_control(
 #[derive(Clone, Copy)]
 pub struct SegmentColors {
     pub ink: Hsla,
+    pub selected_ink: Hsla,
     pub muted: Hsla,
+    selected: Hsla,
+    hover_selected: Hsla,
+    hover_unselected: Hsla,
+    pressed: Hsla,
+    divider: Hsla,
+    selected_border: Hsla,
+    unselected_chip_bg: Option<Hsla>,
+    selected_weight: FontWeight,
 }
 
 impl SegmentColors {
     pub fn from_palette(palette: Palette) -> Self {
+        use ui_core::design::theme::{LightSegmentPalette, light_translucent_segment, shade};
+
+        let ink: Hsla = rgb(palette.panel_ink()).into();
+        let muted: Hsla = rgb(palette.panel_muted()).into();
+        if palette.is_dark() {
+            return Self::dark(ink, muted);
+        }
+        if palette.has_wallpaper() {
+            let alpha = palette.interface_alpha();
+            let accent = palette.panel_accent();
+            let base = light_translucent_segment(palette.selection, accent);
+            return Self {
+                ink,
+                selected_ink: ink,
+                muted,
+                selected: rgb(base).opacity(0.28 + 0.56 * alpha).into(),
+                hover_selected: rgb(shade(base, accent, 10)).opacity(0.36 + 0.54 * alpha).into(),
+                hover_unselected: rgb(base).opacity(0.14 + 0.24 * alpha).into(),
+                pressed: rgb(shade(base, accent, 18)).opacity(0.42 + 0.52 * alpha).into(),
+                divider: rgb(accent).opacity(0.22 + 0.14 * alpha).into(),
+                selected_border: rgb(accent).opacity(0.22 + 0.20 * alpha).into(),
+                unselected_chip_bg: None,
+                selected_weight: FontWeight::MEDIUM,
+            };
+        }
+        Self::light_solid(
+            LightSegmentPalette::new(palette.popover, palette.selection, palette.accent, palette.ink),
+            palette.popover,
+            palette.accent,
+            ink,
+            muted,
+        )
+    }
+
+    pub fn from_theme(cx: &App) -> Self {
+        use ui_core::design::theme::LightSegmentPalette;
+
+        if let Some(palette) = Palette::wallpaper(cx) {
+            return Self::from_palette(palette);
+        }
+        let theme = cx.theme();
+        if theme.is_dark() {
+            return Self::dark(theme.foreground, theme.muted_foreground);
+        }
+        let hex = |color: Hsla| {
+            let rgb = color.to_rgb();
+            let ch = |v: f32| (v.clamp(0., 1.) * 255.).round() as u32;
+            (ch(rgb.r) << 16) | (ch(rgb.g) << 8) | ch(rgb.b)
+        };
+        let popover = hex(theme.popover);
+        let selection = hex(theme.selection);
+        let accent = hex(theme.link);
+        let ink = hex(theme.foreground);
+        Self::light_solid(
+            LightSegmentPalette::new(popover, selection, accent, ink),
+            popover,
+            accent,
+            theme.foreground,
+            theme.muted_foreground,
+        )
+    }
+
+    fn dark(ink: Hsla, muted: Hsla) -> Self {
         Self {
-            ink: rgb(palette.panel_ink()).into(),
-            muted: rgb(palette.panel_muted()).into(),
+            ink,
+            selected_ink: ink,
+            muted,
+            selected: ink.opacity(0.09),
+            hover_selected: ink.opacity(0.13),
+            hover_unselected: ink.opacity(0.045),
+            pressed: ink.opacity(0.16),
+            divider: ink.opacity(0.16),
+            selected_border: transparent_black(),
+            unselected_chip_bg: None,
+            selected_weight: FontWeight::MEDIUM,
+        }
+    }
+
+    fn light_solid(
+        tone: ui_core::design::theme::LightSegmentPalette,
+        popover: u32,
+        accent: u32,
+        ink: Hsla,
+        muted: Hsla,
+    ) -> Self {
+        Self {
+            ink,
+            selected_ink: rgb(tone.selected_ink).into(),
+            muted,
+            selected: rgb(tone.selected).into(),
+            hover_selected: rgb(tone.hover_selected).into(),
+            hover_unselected: rgb(tone.hover_unselected).into(),
+            pressed: rgb(tone.pressed).into(),
+            divider: rgb(tone.divider).into(),
+            selected_border: rgb(accent).opacity(0.32).into(),
+            unselected_chip_bg: Some(rgb(popover).into()),
+            selected_weight: FontWeight::NORMAL,
         }
     }
 
     pub fn selected(self) -> Hsla {
-        self.ink.opacity(0.09)
+        self.selected
     }
 
     pub fn hover(self, selected: bool) -> Hsla {
-        self.ink.opacity(if selected { 0.13 } else { 0.045 })
+        if selected {
+            self.hover_selected
+        } else {
+            self.hover_unselected
+        }
     }
 
     pub fn pressed(self) -> Hsla {
-        self.ink.opacity(0.16)
+        self.pressed
+    }
+
+    pub fn divider(self) -> Hsla {
+        self.divider
+    }
+
+    pub fn selected_border(self) -> Hsla {
+        self.selected_border
+    }
+
+    pub fn unselected_chip_bg(self) -> Option<Hsla> {
+        self.unselected_chip_bg
+    }
+
+    pub fn selected_weight(self) -> FontWeight {
+        self.selected_weight
     }
 }
 
@@ -589,7 +720,8 @@ impl ToggleSegment {
 pub fn joined_segments(
     mut group: Div,
     buttons: impl IntoIterator<Item = ToggleSegment>,
-    divider: Hsla,
+    selected_divider: Hsla,
+    unselected_divider: Hsla,
 ) -> Div {
     let mut buttons = buttons.into_iter().peekable();
     let mut previous = None;
@@ -597,6 +729,11 @@ pub fn joined_segments(
         let next = buttons.peek().map(|next| next.selected);
         let edges = ui_core::navigation::SegmentEdges::for_selection(previous, segment.selected, next);
         if edges.divider_left {
+            let divider = if segment.selected {
+                selected_divider
+            } else {
+                unselected_divider
+            };
             group = group.child(div().w(px(1.)).ml(-px(1.)).h(super::rem(16.)).flex_none().bg(divider));
         }
         let button = segment
@@ -646,15 +783,11 @@ fn preference_tab(
     cx: &App,
 ) -> impl Fn(usize, SharedString) -> Tab {
     let theme = cx.theme();
-    let colors = Palette::wallpaper(cx).map_or(
-        SegmentColors {
-            ink: theme.foreground,
-            muted: theme.muted_foreground,
-        },
-        SegmentColors::from_palette,
-    );
+    let colors = SegmentColors::from_theme(cx);
+    let divider = theme.border;
     move |index, label| {
         let chosen = selected == Some(index);
+        let active_ink = if chosen { colors.selected_ink } else { colors.ink };
         Tab::new(("choice", index))
             .accessibility_label(label.clone())
             .selected(chosen)
@@ -671,13 +804,13 @@ fn preference_tab(
             .rounded(SEGMENT_RADIUS)
             .when(chosen, |tab| {
                 tab.bg(colors.selected())
-                    .text_color(colors.ink)
-                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(colors.selected_ink)
+                    .font_weight(colors.selected_weight())
             })
             .when(disabled, |tab| tab.opacity(0.55))
             .when(!disabled, |tab| {
-                tab.hover(|tab| tab.bg(colors.hover(chosen)).text_color(colors.ink))
-                    .active(|tab| tab.bg(colors.pressed()).text_color(colors.ink))
+                tab.hover(move |tab| tab.bg(colors.hover(chosen)).text_color(active_ink))
+                    .active(|tab| tab.bg(colors.pressed()).text_color(colors.selected_ink))
                     .focus_visible(|tab| tab.border_color(theme.ring))
             })
             .when(index > 0 && !chosen && selected != Some(index - 1), |tab| {
@@ -687,7 +820,7 @@ fn preference_tab(
                         .left(-px(1.))
                         .w(px(1.))
                         .h(super::rem(14.))
-                        .bg(theme.input),
+                        .bg(divider),
                 )
             })
             .child(label)

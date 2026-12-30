@@ -381,15 +381,15 @@ fn switches_follow_desktop_contrast_and_custom_theme() {
     use crate::controls::switch_colors;
     let light = light_glacier_palette();
     let dark = UiPalette::default();
-    for (p, thumb) in [(light, light.surface), (dark, dark.ink)] {
+    for (p, off, thumb) in [
+        (light, light.pressed.blend(light.ink.opacity(0.08)), light.popover),
+        (dark, dark.background.blend(dark.ink.opacity(0.24)), dark.ink),
+    ] {
         assert_eq!(
             switch_colors(&p, true),
             (p.background.blend(p.accent.opacity(0.62)), thumb)
         );
-        assert_eq!(
-            switch_colors(&p, false),
-            (p.background.blend(p.ink.opacity(0.24)), thumb)
-        );
+        assert_eq!(switch_colors(&p, false), (off, thumb));
         let custom = UiPalette {
             accent_fill: Some(p.success),
             ..p
@@ -397,6 +397,39 @@ fn switches_follow_desktop_contrast_and_custom_theme() {
         assert_eq!(switch_colors(&custom, true), (p.success, p.on_accent));
         assert_eq!(switch_colors(&custom, false), (p.input, p.on_accent));
     }
+}
+
+#[test]
+fn light_settings_segments_follow_selection_tint_while_dark_stays_neutral() {
+    let dark = UiPalette::default();
+    assert_eq!(tokens::segment_fill_for(&dark, true, false), dark.ink.opacity(0.09));
+    assert_eq!(tokens::segment_ink_for(&dark, true), dark.ink);
+    assert_eq!(tokens::segment_weight_for(&dark, true), FontWeight::MEDIUM);
+    assert_eq!(tokens::segment_trough_bg_for(&dark), dark.background);
+    assert_eq!(tokens::slider_rail_for(&dark), dark.ink.opacity(0.2));
+
+    let light = light_glacier_palette();
+    assert_eq!(
+        tokens::segment_fill_for(&light, true, false),
+        light.popover.blend(light.selection.opacity(0.88))
+    );
+    assert_eq!(
+        tokens::segment_ink_for(&light, true),
+        light.accent.blend(light.ink.opacity(0.25))
+    );
+    assert_eq!(tokens::segment_weight_for(&light, true), FontWeight::NORMAL);
+    assert_eq!(tokens::segment_trough_bg_for(&light), light.popover);
+    assert_eq!(
+        tokens::slider_rail_for(&light),
+        light.hover.blend(light.pressed.opacity(0.50))
+    );
+
+    let mut glass = light;
+    glass.surface = glass.surface.opacity(0.3);
+    assert!(tokens::segment_fill_for(&glass, true, false).a >= 0.44);
+    assert_eq!(tokens::segment_ink_for(&glass, true), glass.ink);
+    assert_eq!(tokens::segment_weight_for(&glass, true), FontWeight::MEDIUM);
+    assert!((tokens::segment_trough_bg_for(&glass).a - 0.3 * 0.36).abs() < 0.001);
 }
 
 #[component]

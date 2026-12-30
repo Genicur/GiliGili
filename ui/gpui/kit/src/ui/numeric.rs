@@ -83,11 +83,7 @@ impl RenderOnce for NumericSlider {
         let keyboard = focused && window.last_input_was_keyboard();
         let fill = relative(state.read(cx).percentage().end);
         let accent = rgb(self.palette.panel_accent());
-        let rail = rgb(self.palette.panel_ink()).opacity(if self.palette.has_wallpaper() {
-            0.32
-        } else {
-            0.18
-        });
+        let rail = self.palette.slider_rail();
         let gradient = self.gradient.is_some();
         let track = self.gradient.unwrap_or_else(|| {
             div()

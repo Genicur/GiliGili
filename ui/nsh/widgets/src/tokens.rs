@@ -327,13 +327,90 @@ pub fn hairline_strong() -> Rgba {
     HAIRLINE_COLOR.rgba().opacity(HAIRLINE_STRONG_ALPHA)
 }
 
-pub(crate) fn segment_fill(selected: bool, hovered: bool) -> Rgba {
+pub(crate) fn segment_fill_for(p: &UiPalette, selected: bool, hovered: bool) -> Rgba {
+    if p.is_dark {
+        return match (selected, hovered) {
+            (true, true) => p.ink.opacity(0.13),
+            (true, false) => p.ink.opacity(0.09),
+            (false, true) => p.ink.opacity(0.045),
+            (false, false) => transparent(),
+        };
+    }
+    let alpha = p.surface.a;
+    if alpha < 1. {
+        let base = p.selection.blend(p.accent.opacity(0.10));
+        return match (selected, hovered) {
+            (true, true) => base
+                .blend(p.accent.opacity(0.10))
+                .opacity(0.36 + 0.54 * alpha),
+            (true, false) => base.opacity(0.28 + 0.56 * alpha),
+            (false, true) => base.opacity(0.14 + 0.24 * alpha),
+            (false, false) => transparent(),
+        };
+    }
+    let chosen = p.popover.blend(p.selection.opacity(0.88));
     match (selected, hovered) {
-        (true, true) => INK.rgba().opacity(0.13),
-        (true, false) => INK.rgba().opacity(0.09),
-        (false, true) => INK.rgba().opacity(0.045),
+        (true, true) => chosen.blend(p.accent.opacity(0.08)),
+        (true, false) => chosen,
+        (false, true) => p.popover.blend(p.selection.opacity(0.42)),
         (false, false) => transparent(),
     }
+}
+
+pub(crate) fn segment_fill(selected: bool, hovered: bool) -> Rgba {
+    crate::palette::with_palette(|p| segment_fill_for(p, selected, hovered))
+}
+
+pub(crate) fn segment_ink_for(p: &UiPalette, selected: bool) -> Rgba {
+    if !selected {
+        p.muted
+    } else if p.is_dark || p.surface.a < 1. {
+        p.ink
+    } else {
+        p.accent.blend(p.ink.opacity(0.25))
+    }
+}
+
+pub(crate) fn segment_ink(selected: bool) -> Rgba {
+    crate::palette::with_palette(|p| segment_ink_for(p, selected))
+}
+
+pub(crate) fn segment_weight_for(p: &UiPalette, selected: bool) -> FontWeight {
+    if selected && (p.is_dark || p.surface.a < 1.) {
+        FontWeight::MEDIUM
+    } else {
+        FontWeight::NORMAL
+    }
+}
+
+pub(crate) fn segment_weight(selected: bool) -> FontWeight {
+    crate::palette::with_palette(|p| segment_weight_for(p, selected))
+}
+
+pub(crate) fn segment_trough_bg_for(p: &UiPalette) -> Rgba {
+    if p.is_dark {
+        p.background
+    } else if p.surface.a < 1. {
+        p.background.opacity(p.surface.a * 0.36)
+    } else {
+        p.popover
+    }
+}
+
+pub(crate) fn segment_trough_bg() -> Rgba {
+    crate::palette::with_palette(segment_trough_bg_for)
+}
+
+pub(crate) fn slider_rail_for(p: &UiPalette) -> Rgba {
+    if p.is_dark || p.surface.a < 1. {
+        p.ink.opacity(0.2)
+    } else {
+        p.hover.blend(p.pressed.opacity(0.50))
+    }
+}
+
+pub(crate) fn slider_rail() -> Rgba {
+    crate::palette::with_palette(slider_rail_for)
 }
 
 /// Whisper-soft borderless accent tint for active/selected unfocused controls (`~13%` accent).

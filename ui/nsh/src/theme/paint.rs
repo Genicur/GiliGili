@@ -1,6 +1,8 @@
 use nsh_client::preferences::{Preferences, appearance::AppearanceMode};
 use nsh_core::prelude::*;
-use ui_model::design::theme::{AccentChoice, DarkTheme, LightTheme, Palette, shade, wallpaper};
+use ui_model::design::theme::{
+    AccentChoice, DarkTheme, LightTheme, Palette, light_segmented_trough, shade, wallpaper,
+};
 
 use ui_nsh_widgets::tokens::{UiPalette, provide_palette};
 
@@ -101,8 +103,8 @@ pub(crate) fn widget_palette(p: Palette, generated: bool) -> UiPalette {
         )
     } else {
         (
-            rgb(p.base.ink).opacity(0.06),
-            rgb(p.base.surface),
+            rgb(light_segmented_trough(p.base.popover, p.base.hover)),
+            rgb(p.base.popover),
             rgb(p.base.ink).opacity(0.08),
         )
     };

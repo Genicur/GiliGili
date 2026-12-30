@@ -219,10 +219,12 @@ impl DetailView {
                 }));
             ToggleSegment::new(button, shown)
         });
+        let divider = rgb(palette.ink).opacity(0.16).into();
         player::danmaku_setting("显示类型").child(joined_segments(
             player::danmaku_presets(palette).gap_0().items_center(),
             types,
-            rgb(palette.ink).opacity(0.16).into(),
+            divider,
+            divider,
         ))
     }
 

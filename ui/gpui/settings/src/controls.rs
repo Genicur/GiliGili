@@ -1,7 +1,7 @@
 use std::{path::PathBuf, rc::Rc};
 
 use gpui_kit::{
-    App, Context, Div, Entity, Focusable, FontWeight, IntoElement, PathPromptOptions, SharedString,
+    App, Context, Div, Entity, Focusable, IntoElement, PathPromptOptions, SharedString,
     RenderOnce, Subscription, Window,
     assets::IconName,
     base::{
@@ -17,7 +17,7 @@ use gpui_kit::{
     },
     div,
     prelude::*,
-    rems, rgb,
+    rems,
 };
 
 use crate::{
@@ -300,11 +300,7 @@ pub(super) fn inset_panel(palette: Palette) -> Div {
         .mx(ui::rem(ui::settings::SECTION_PADDING))
         .mb_3()
         .rounded(CONTROL_RADIUS)
-        .bg(if palette.has_wallpaper() {
-            palette.surface_fill()
-        } else {
-            rgb(palette.ink).opacity(0.035)
-        })
+        .bg(palette.inset_fill())
 }
 
 pub(super) fn disclosure_row(
@@ -378,8 +374,8 @@ pub(super) fn toggle_segment(
 ) -> ToggleSegment {
     let colors = ui::settings::SegmentColors::from_palette(palette);
     let style = ButtonCustomVariant::new(cx)
-        .foreground(if selected { colors.ink } else { colors.muted })
-        .hover_foreground(colors.ink)
+        .foreground(if selected { colors.selected_ink } else { colors.muted })
+        .hover_foreground(if selected { colors.selected_ink } else { colors.ink })
         .hover(colors.hover(selected))
         .active(colors.pressed());
     let button = Styled::rounded(Button::new(id), ui::settings::SEGMENT_RADIUS)
@@ -397,13 +393,19 @@ pub(super) fn toggle_segment(
                 .min_w_0()
                 .truncate()
                 .text_size(ui::rem(12.))
-                .when(selected, |label| label.font_weight(FontWeight::MEDIUM))
+                .when(selected, |label| label.font_weight(colors.selected_weight()))
                 .child(label),
         );
     ToggleSegment::new(button, selected)
 }
 
 pub(super) fn multi_select(buttons: impl IntoIterator<Item = ToggleSegment>, cx: &App) -> Div {
+    let colors = ui::settings::SegmentColors::from_theme(cx);
+    let unselected_divider = if cx.theme().is_dark() {
+        colors.divider()
+    } else {
+        cx.theme().border
+    };
     let group = div()
         .flex()
         .items_center()
@@ -414,7 +416,7 @@ pub(super) fn multi_select(buttons: impl IntoIterator<Item = ToggleSegment>, cx:
         .border_color(cx.theme().input)
         .rounded(CONTROL_RADIUS)
         .bg(ui::settings::input_surface(cx));
-    ui::settings::joined_segments(group, buttons, cx.theme().foreground.alpha(0.16))
+    ui::settings::joined_segments(group, buttons, colors.divider(), unselected_divider)
 }
 
 pub(super) fn numeric_input(state: &Entity<InputState>, unit: &'static str, cx: &App) -> Input {

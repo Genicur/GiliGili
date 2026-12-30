@@ -14,7 +14,10 @@ use ui_core::{
 
 use super::player;
 use ui_core::design;
-use ui_core::design::theme::{Accent, Base, StatusColors, shade};
+use ui_core::design::theme::{
+    Accent, Base, StatusColors, light_input_border, light_inset_panel, light_segmented_trough,
+    light_slider_rail, light_switch_off, shade,
+};
 pub use ui_core::design::theme::StatusColor;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -324,6 +327,50 @@ impl Palette {
         } else {
             rgb(self.border)
         }
+    }
+
+    pub fn input_border(self) -> Rgba {
+        if self.has_wallpaper() {
+            self.panel_border()
+        } else if self.is_dark() {
+            rgb(self.border)
+        } else {
+            rgb(light_input_border(self.pressed, self.ink))
+        }
+    }
+
+    pub fn inset_fill(self) -> Rgba {
+        if self.has_wallpaper() {
+            self.surface_fill()
+        } else if self.is_dark() {
+            rgb(self.ink).opacity(0.035)
+        } else {
+            rgb(light_inset_panel(self.popover, self.chrome))
+        }
+    }
+
+    pub fn slider_rail(self) -> Rgba {
+        if self.has_wallpaper() {
+            rgb(self.panel_ink()).opacity(0.32)
+        } else if self.is_dark() {
+            rgb(self.panel_ink()).opacity(0.18)
+        } else {
+            rgb(light_slider_rail(self.hover, self.pressed))
+        }
+    }
+
+    pub(in crate::ui) fn switch_off_fill(self) -> Rgba {
+        if self.has_generated_colors() {
+            rgb(self.input)
+        } else if self.is_dark() {
+            rgb(self.background).blend(rgb(self.ink).opacity(0.24))
+        } else {
+            rgb(light_switch_off(self.pressed, self.ink))
+        }
+    }
+
+    pub(in crate::ui) fn light_segmented_trough(self) -> Rgba {
+        rgb(light_segmented_trough(self.popover, self.hover))
     }
 
     pub fn pressed_fill(self) -> Rgba {
@@ -655,7 +702,7 @@ impl Palette {
             self.border = if dark {
                 shade(self.background, self.ink, 12)
             } else {
-                shade(self.background, 0, 9)
+                shade(self.background, self.ink, 9)
             };
             self.hover = shade(self.background, self.ink, 8);
             self.pressed = shade(self.background, self.ink, 13);
@@ -1154,5 +1201,92 @@ mod tests {
         assert!(!fallback.has_window_backdrop());
         assert_eq!(fallback.window_fill().a, 1.);
         assert_eq!(fallback.workspace_fill().a, 1.);
+    }
+
+    #[test]
+    fn light_segments_stay_readable_across_presets_generated_custom_and_wallpapers() {
+        use crate::ui::settings::SegmentColors;
+
+        let hex = |color: gpui_kit::Hsla| u32::from(color.to_rgb()) >> 8;
+        let check_solid = |p: Palette| {
+            let colors = SegmentColors::from_palette(p);
+            for bg in [colors.selected(), colors.hover(true), colors.pressed()] {
+                check_text(hex(colors.selected_ink), hex(bg));
+            }
+            check_text(hex(colors.ink), hex(colors.hover(false)));
+            check_text(hex(colors.muted), p.popover);
+        };
+
+        for theme in LightTheme::ALL {
+            check_solid(Palette::for_light(theme));
+        }
+
+        for seed in [
+            [0, 0, 0],
+            [128, 128, 128],
+            [255, 255, 255],
+            [251, 114, 153],
+            [56, 120, 237],
+            [50, 188, 119],
+            [255, 204, 0],
+            [153, 51, 255],
+        ] {
+            let p = Palette::generated(seed, ThemeMode::Light);
+            check_solid(p);
+            if seed[0] == seed[1] && seed[1] == seed[2] {
+                let colors = SegmentColors::from_palette(p);
+                for color in [
+                    u32::from(p.input_border()) >> 8,
+                    u32::from(p.inset_fill()) >> 8,
+                    u32::from(p.slider_rail()) >> 8,
+                    u32::from(p.switch_off_fill()) >> 8,
+                    hex(colors.selected()),
+                    hex(colors.divider()),
+                ] {
+                    let [_, r, g, b] = color.to_be_bytes();
+                    assert!(r == g && g == b, "seed {seed:?} drifted to #{color:06x}");
+                }
+            }
+        }
+
+        for accent in [[169, 22, 75, 255], [220, 130, 10, 255], [40, 150, 90, 255]] {
+            let custom = Palette::LIGHT.customized(ThemeColors {
+                accent: Some(accent),
+                background: Some([248, 245, 235, 255]),
+                chrome: Some([238, 233, 220, 255]),
+            });
+            check_solid(custom);
+        }
+
+        for seed in [0x7da5c2_u32, 0xfb7299, 0xff8822, 0x32bc77, 0x808080] {
+            let [_, r, g, b] = seed.to_be_bytes();
+            let scheme = design::theme::generated::schemes([r, g, b]).light;
+            for base in [Palette::LIGHT, Palette::LIGHT.with_wallpaper_scheme(scheme)] {
+                for backdrop in [0xffffff_u32, 0xf0f4f8, 0x80919f, 0x738b9e] {
+                    for opacity in [0, 30, 42, 100] {
+                        let p = base.with_wallpaper(
+                            WallpaperAdjustments {
+                                follow_colors: base.follows_wallpaper(),
+                                interface_opacity: Some(opacity),
+                                ..Default::default()
+                            },
+                            rgb(backdrop),
+                        );
+                        let colors = SegmentColors::from_palette(p);
+                        let selected = colors.selected().to_rgb();
+                        assert!(selected.a >= 0.27);
+                        let panel = rgb(backdrop).blend(p.surface_fill());
+                        let over = u32::from(panel.blend(selected)) >> 8;
+                        check_text(hex(colors.selected_ink), over);
+                    }
+                }
+            }
+        }
+
+        for dark in DarkTheme::ALL.map(Palette::for_dark) {
+            let colors = SegmentColors::from_palette(dark);
+            assert_eq!(colors.selected_ink, colors.ink);
+            assert_eq!(colors.selected(), colors.ink.opacity(0.09));
+        }
     }
 }

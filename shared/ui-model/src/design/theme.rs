@@ -110,6 +110,54 @@ pub const fn shade(color: u32, toward: u32, percent: u32) -> u32 {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+pub struct LightSegmentPalette {
+    pub selected: u32,
+    pub selected_ink: u32,
+    pub hover_selected: u32,
+    pub hover_unselected: u32,
+    pub pressed: u32,
+    pub divider: u32,
+}
+
+impl LightSegmentPalette {
+    pub const fn new(popover: u32, selection: u32, accent: u32, ink: u32) -> Self {
+        let selected = shade(popover, selection, 88);
+        Self {
+            selected,
+            selected_ink: shade(accent, ink, 25),
+            hover_selected: shade(selected, accent, 8),
+            hover_unselected: shade(popover, selection, 42),
+            pressed: shade(selected, accent, 15),
+            divider: shade(selected, accent, 14),
+        }
+    }
+}
+
+pub const fn light_input_border(pressed: u32, ink: u32) -> u32 {
+    shade(pressed, ink, 4)
+}
+
+pub const fn light_inset_panel(popover: u32, chrome: u32) -> u32 {
+    shade(popover, chrome, 55)
+}
+
+pub const fn light_slider_rail(hover: u32, pressed: u32) -> u32 {
+    shade(hover, pressed, 50)
+}
+
+pub const fn light_switch_off(pressed: u32, ink: u32) -> u32 {
+    shade(pressed, ink, 8)
+}
+
+pub const fn light_segmented_trough(popover: u32, hover: u32) -> u32 {
+    shade(popover, hover, 70)
+}
+
+pub const fn light_translucent_segment(selection: u32, accent: u32) -> u32 {
+    shade(selection, accent, 10)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct StatusColor {
     pub ink: u32,
     pub tint: u32,
@@ -144,12 +192,12 @@ impl Base {
         chrome: 0xe6f1fa,
         surface: 0xfafcff,
         popover: 0xffffff,
-        ink: 0x192e40,
+        ink: 0x253e54,
         muted: 0x486176,
         meta: 0x546b80,
         input: 0x76899a,
         scrollbar_hover: 0x486176,
-        border: shade(0xf4f9fd, 0, 9),
+        border: shade(0xe0ebf4, 0x253e54, 2),
         hover: 0xe0ebf4,
         pressed: 0xd4e2ef,
     };
@@ -158,12 +206,12 @@ impl Base {
         chrome: 0xf4f4f5,
         surface: 0xf8f8f9,
         popover: 0xffffff,
-        ink: 0x242426,
+        ink: 0x2c2d30,
         muted: 0x5c5c60,
         meta: 0x68686c,
         input: 0x86868b,
         scrollbar_hover: 0x5c5c60,
-        border: shade(0xffffff, 0, 9),
+        border: shade(0xededee, 0x2c2d30, 2),
         hover: 0xededee,
         pressed: 0xe3e3e5,
     };
@@ -172,12 +220,12 @@ impl Base {
         chrome: 0xefeeea,
         surface: 0xfaf9f6,
         popover: 0xffffff,
-        ink: 0x24292d,
+        ink: 0x2d3338,
         muted: 0x585f65,
         meta: 0x626c75,
         input: 0x888880,
         scrollbar_hover: 0x585f65,
-        border: shade(0xfaf9f6, 0, 9),
+        border: shade(0xe8e7e1, 0x2d3338, 2),
         hover: 0xe8e7e1,
         pressed: 0xdfded7,
     };
@@ -186,12 +234,12 @@ impl Base {
         chrome: 0xeaf2ef,
         surface: 0xfbfcfc,
         popover: 0xffffff,
-        ink: 0x20312e,
+        ink: 0x293f3b,
         muted: 0x50635f,
         meta: 0x5b6c69,
         input: 0x7a8a86,
         scrollbar_hover: 0x50635f,
-        border: shade(0xf7faf9, 0, 9),
+        border: shade(0xe3ede9, 0x293f3b, 2),
         hover: 0xe3ede9,
         pressed: 0xd8e5e0,
     };

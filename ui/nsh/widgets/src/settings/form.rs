@@ -88,7 +88,7 @@ pub fn segment_trough<T>(
         .gap(px(SEGMENT_INSET))
         .p(px(SEGMENT_INSET))
         .rounded(px(tokens::radius::MD))
-        .bg(tokens::BG)
+        .bg(tokens::segment_trough_bg)
         .border(tokens::hairline_width)
         .border_color(tokens::BORDER);
     for (row_index, row) in items.chunks(columns).enumerate() {
@@ -170,19 +170,8 @@ pub fn segments(
                     .flex_shrink(1.)
                     .number_of_lines(1)
                     .text_size(px(SEGMENT_FONT))
-                    .font_weight(if is_active {
-                        FontWeight::MEDIUM
-                    } else {
-                        FontWeight::NORMAL
-                    })
-                    .text_color(move || {
-                        (if is_active {
-                            tokens::INK
-                        } else {
-                            tokens::MUTED
-                        })
-                        .rgba()
-                    })
+                    .font_weight(tokens::segment_weight(is_active))
+                    .text_color(move || tokens::segment_ink(is_active))
             }))
             .test_id(&format!("{}-option-{i}", id))
             .on_press(move || {
@@ -338,7 +327,7 @@ pub fn slider_track<S: Styled>(style: S) -> S {
     style
         .h(px(TRACK_HEIGHT))
         .rounded_full()
-        .bg(|| tokens::INK.rgba().opacity(0.2))
+        .bg(tokens::slider_rail)
 }
 
 pub fn slider_thumb<S: Styled>(style: S) -> S {

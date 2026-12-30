@@ -361,17 +361,19 @@ pub(crate) fn switch_colors(palette: &tokens::UiPalette, checked: bool) -> (Rgba
             palette.on_accent,
         );
     }
-    let tint = if checked {
-        palette.accent.opacity(0.62)
+    let track = if checked {
+        palette.background.blend(palette.accent.opacity(0.62))
+    } else if palette.is_dark {
+        palette.background.blend(palette.ink.opacity(0.24))
     } else {
-        palette.ink.opacity(0.24)
+        palette.pressed.blend(palette.ink.opacity(0.08))
     };
     let thumb = if palette.is_dark {
         palette.ink
     } else {
-        palette.surface
+        palette.popover
     };
-    (palette.background.blend(tint), thumb)
+    (track, thumb)
 }
 
 pub fn loading_spinner(size: f32, color: impl Fn() -> Rgba + Copy + 'static) -> View {

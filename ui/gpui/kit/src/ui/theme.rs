@@ -10,7 +10,6 @@ use app_core::segments::Category;
 use gpui_kit::{
     AnyElement, App, FontWeight, Global, IntoElement, RenderScope, Rgba, Window,
     base::{self, ScrollbarMode, ScrollbarStyles},
-    black,
     component::{Theme, ThemeMode},
     px, rgb,
 };
@@ -207,7 +206,7 @@ impl Palette {
         } else if self.is_dark() {
             rgb(self.hover).into()
         } else {
-            black().opacity(0.05)
+            self.light_segmented_trough().into()
         }
     }
 }
@@ -222,13 +221,7 @@ fn apply_colors(theme: &mut Theme, palette: Palette) {
     let chrome = palette.navigation_fill().into();
     let ink = rgb(palette.ink).into();
     let muted = rgb(palette.muted).into();
-    let border = if palette.has_wallpaper() {
-        palette.panel_border().into()
-    } else if palette.is_dark() {
-        rgb(palette.border).into()
-    } else {
-        black().opacity(0.09)
-    };
+    let border = palette.panel_border().into();
     let hover = palette.hover_fill().into();
     let pressed = palette.pressed_fill().into();
     let selection = palette.selection_fill().into();
@@ -253,11 +246,7 @@ fn apply_colors(theme: &mut Theme, palette: Palette) {
         border
     };
     colors.sidebar_border = colors.title_bar_border;
-    colors.input = if palette.has_wallpaper() || palette.is_dark() {
-        border
-    } else {
-        black().opacity(0.12)
-    };
+    colors.input = palette.input_border().into();
     colors.scrollbar = gpui_kit::transparent_black();
     colors.scrollbar_thumb = rgb(palette.input).into();
     colors.scrollbar_thumb_hover = rgb(palette.scrollbar_hover).into();
@@ -294,17 +283,13 @@ fn apply_colors(theme: &mut Theme, palette: Palette) {
     colors.ring = rgb(palette.focus_ring()).into();
     colors.caret = accent;
     colors.primary = rgb(palette.primary_fill()).into();
-    colors.switch = if palette.has_generated_colors() {
-        rgb(palette.input).into()
-    } else {
-        colors.background.blend(colors.foreground.alpha(0.24))
-    };
+    colors.switch = palette.switch_off_fill().into();
     colors.switch_thumb = if palette.has_generated_colors() {
         rgb(palette.on_accent()).into()
     } else if palette.is_dark() {
         ink
     } else {
-        background
+        rgb(palette.popover).into()
     };
     colors.primary_hover = rgb(palette.primary_hover).into();
     colors.primary_active = rgb(palette.primary_active).into();
@@ -448,8 +433,41 @@ mod tests {
             if base.is_dark() {
                 assert_eq!(theme.input, theme.border);
             } else {
-                assert_eq!(theme.input, black().opacity(0.12));
+                assert_eq!(theme.input, base.input_border().into());
+                assert_ne!(theme.input, theme.border);
             }
+        }
+    }
+
+    #[test]
+    fn segment_colors_from_theme_match_palette_for_light_generated_and_dark() {
+        use gpui_kit::{AppContext, Empty, TestAppContext, TestDispatcher, component::Root};
+
+        let mut app = TestAppContext::build(TestDispatcher::new(0), None);
+        app.update(gpui_kit::init);
+        let (_, cx) = app.add_window_view(|window, cx| Root::new(cx.new(|_| Empty), window, cx));
+        for palette in [
+            Palette::LIGHT,
+            Palette::for_light(ui_core::preferences::LightTheme::Mint),
+            Palette::generated([251, 114, 153], ThemeMode::Light),
+            Palette::DARK,
+        ] {
+            cx.update(|_, cx| {
+                Theme::change(palette.mode(), None, cx);
+                Theme::update(cx, |theme| {
+                    apply_colors(theme, palette);
+                });
+                let from_theme = crate::ui::settings::SegmentColors::from_theme(cx);
+                let from_palette = crate::ui::settings::SegmentColors::from_palette(palette);
+                let rgba_hex = |color: gpui_kit::Hsla| {
+                    let c = color.to_rgb();
+                    let ch = |v: f32| (v.clamp(0., 1.) * 255.).round() as u32;
+                    (ch(c.r) << 24) | (ch(c.g) << 16) | (ch(c.b) << 8) | ch(c.a)
+                };
+                assert_eq!(rgba_hex(from_theme.selected()), rgba_hex(from_palette.selected()));
+                assert_eq!(rgba_hex(from_theme.selected_ink), rgba_hex(from_palette.selected_ink));
+                assert_eq!(rgba_hex(from_theme.divider()), rgba_hex(from_palette.divider()));
+            });
         }
     }
 }
