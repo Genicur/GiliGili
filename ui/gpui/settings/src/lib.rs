@@ -3,6 +3,7 @@ mod appearance;
 mod cache_path;
 mod cards;
 mod cdn;
+mod cli_default;
 mod controls;
 mod content;
 mod danmaku;
@@ -207,6 +208,9 @@ impl SettingsView {
                     return true;
                 }
                 if title == desktop_shortcut::TITLE && desktop_shortcut::search_matches(query) {
+                    return true;
+                }
+                if title == cli_default::TITLE && cli_default::search_matches(query) {
                     return true;
                 }
                 #[cfg(windows)]
@@ -455,6 +459,10 @@ impl SettingsView {
                 .then(|| desktop_shortcut::row(cx))
                 .flatten()
                 .and_then(|setting| render_row(Card::WindowAndSystem, desktop_shortcut::TITLE, setting)),
+            caps.local_filesystem
+                .then(|| cli_default::row(cx))
+                .flatten()
+                .and_then(|setting| render_row(Card::WindowAndSystem, cli_default::TITLE, setting)),
             caps.system_tray
                 .then(|| {
                     row(

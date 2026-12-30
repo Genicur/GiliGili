@@ -2731,13 +2731,48 @@ pub fn run<B: Backend + 'static>(
     playback_backend: impl FnOnce(Application) -> B + 'static,
     connect: impl FnOnce(&app_core::NetworkPrefs) -> Result<Application, String> + Send + 'static,
 ) {
-    run_with(local, playback_backend, connect, false, |_, _| {});
+    run_with_input(local, playback_backend, connect, StartupInput::FromEnv, false, |_, _| {});
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+pub fn run_with_target<B: Backend + 'static>(
+    local: impl LocalData<Settings> + 'static,
+    playback_backend: impl FnOnce(Application) -> B + 'static,
+    connect: impl FnOnce(&app_core::NetworkPrefs) -> Result<Application, String> + Send + 'static,
+    target: Option<app_core::cli::LaunchTarget>,
+) {
+    run_with_input(
+        local,
+        playback_backend,
+        connect,
+        StartupInput::Resolved(target),
+        false,
+        |_, _| {},
+    );
+}
+
+enum StartupInput {
+    FromEnv,
+    #[cfg(not(target_arch = "wasm32"))]
+    Resolved(Option<app_core::cli::LaunchTarget>),
+}
+
+#[allow(dead_code)]
 fn run_with<B: Backend + 'static>(
     local: impl LocalData<Settings> + 'static,
     playback_backend: impl FnOnce(Application) -> B + 'static,
     connect: impl FnOnce(&app_core::NetworkPrefs) -> Result<Application, String> + Send + 'static,
+    background: bool,
+    started: impl FnOnce(&mut Window, &mut Context<MainView>) + 'static,
+) {
+    run_with_input(local, playback_backend, connect, StartupInput::FromEnv, background, started);
+}
+
+fn run_with_input<B: Backend + 'static>(
+    local: impl LocalData<Settings> + 'static,
+    playback_backend: impl FnOnce(Application) -> B + 'static,
+    connect: impl FnOnce(&app_core::NetworkPrefs) -> Result<Application, String> + Send + 'static,
+    startup_input: StartupInput,
     background: bool,
     started: impl FnOnce(&mut Window, &mut Context<MainView>) + 'static,
 ) {
@@ -2756,7 +2791,10 @@ fn run_with<B: Backend + 'static>(
         ) {
         (async_channel::unbounded().1, false)
     } else {
-        match platform::desktop::links::start() {
+        match match startup_input {
+            StartupInput::FromEnv => platform::desktop::links::start(),
+            StartupInput::Resolved(target) => platform::desktop::links::start_with_target(target),
+        } {
             Ok(platform::desktop::links::Startup::Primary { activations, restore_session }) => {
                 (activations, restore_session)
             }
@@ -2791,7 +2829,11 @@ fn run_with<B: Backend + 'static>(
         use platform::desktop::links::Activation;
 
         let (sender, receiver) = async_channel::unbounded();
-        match Activation::from_args(std::env::args_os().skip(1)) {
+        let initial = match startup_input {
+            StartupInput::FromEnv => Activation::from_args(std::env::args_os().skip(1)),
+            StartupInput::Resolved(target) => Activation::from_launch_target(target),
+        };
+        match initial {
             Ok(Some(activation)) => {
                 let _ = sender.try_send(activation);
             }

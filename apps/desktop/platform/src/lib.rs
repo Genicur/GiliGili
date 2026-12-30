@@ -11,6 +11,13 @@ pub mod updates;
 #[cfg(windows)]
 pub mod package;
 
+#[cfg(windows)]
+pub fn attach_parent_console() -> bool {
+    use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+
+    unsafe { AttachConsole(ATTACH_PARENT_PROCESS) != 0 }
+}
+
 pub use app_core::{APP_NAME, REPOSITORY_URL};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -2485,6 +2485,7 @@ dependencies = [
  "anyhow",
  "app-core",
  "app-ui",
+ "dirs 5.0.1",
  "embed-resource",
  "libc",
  "media-mpv-desktop",

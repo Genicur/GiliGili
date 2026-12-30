@@ -140,6 +140,27 @@ fn refresh(change: Option<bool>, cx: &mut App) {
 pub(super) fn refresh_on_entry(_section: Section, _cx: &mut App) {}
 
 #[cfg(not(target_arch = "wasm32"))]
+pub(super) fn terminal_available(cx: &App) -> bool {
+    #[cfg(unix)]
+    {
+        if platform::flatpak_id().is_some() {
+            return false;
+        }
+        match cx.try_global::<Status>() {
+            Some(Status::Hidden) => true,
+            Some(Status::Ready(present)) => *present,
+            Some(Status::Pending { checked, .. }) => checked.unwrap_or(false),
+            Some(Status::Failed { .. }) | None => false,
+        }
+    }
+    #[cfg(windows)]
+    {
+        let _ = cx;
+        true
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn refresh_on_entry(section: Section, cx: &mut App) {
     match cx.try_global::<Status>() {
         None => refresh(None, cx),

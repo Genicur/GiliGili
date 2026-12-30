@@ -4,6 +4,7 @@ pub mod backup;
 pub mod cache;
 pub mod cast;
 mod catalog;
+pub mod cli;
 pub mod comments;
 pub mod danmaku;
 pub mod download;
