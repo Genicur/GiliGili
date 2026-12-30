@@ -737,6 +737,9 @@ mod tests {
         let data = tmp.path().join("data");
         let cache = tmp.path().join("cache");
         bridge::prepare(&data, &cache)?;
+        ui_nsh::set_bootstrap(|req| {
+            Box::pin(mobile_client::open_from_launch(req.params, req.offline, true))
+        });
         ui_nsh::set_terminal_graphics(false);
         let mut options = AppOptions::default();
         options.data_dir = Some(data.join("nsh"));
@@ -752,7 +755,14 @@ mod tests {
         )?;
 
         let area = Rect::new(0, 0, 160, 40);
-        let idle = render_settled(&mut view, area, 8);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let idle = loop {
+            let frame = render_settled(&mut view, area, 2);
+            if (0..area.height).any(|y| row_text(&frame, y, 0, 14).contains("首页")) {
+                break frame;
+            }
+            assert!(Instant::now() < deadline, "home navigation rail did not appear");
+        };
         assert!(find_rail_glyphs(&idle).is_empty(), "resize rails must be hidden at rest");
 
         let mut sidebar_cols = Vec::new();

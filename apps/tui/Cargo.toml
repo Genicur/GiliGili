@@ -48,6 +48,9 @@ unicode-segmentation = "1"
 unicode-width = "0.2"
 url = "2"
 
+[dev-dependencies]
+mobile-client = { path = "../mobile/client", features = ["test-fixtures"] }
+
 [patch.crates-io]
 libmpv2-sys = { path = "../../vendor/libmpv2-sys" }
 nsh-base = { git = "https://github.com/longbridge/nsh.git", rev = "7b4d3a743925613d6b709ed111032741c7f49383" }
