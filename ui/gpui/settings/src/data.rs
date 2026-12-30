@@ -364,7 +364,14 @@ impl SettingsView {
                 .status(Some("保留登录信息与离线缓存".into_any_element()))
                 .render(cx),
             SettingRow::new("全部本地数据", everything)
-                .status(Some("清除登录信息、历史和离线内容并重启".into_any_element()))
+                .status(Some(
+                    if cfg!(target_arch = "wasm32") {
+                        "清除浏览器中保存的设置并重启"
+                    } else {
+                        "清除登录信息、历史和离线内容并重启"
+                    }
+                    .into_any_element(),
+                ))
                 .render(cx),
         ]
     }
@@ -780,10 +787,11 @@ impl SettingsView {
             window,
             cx,
             "重置全部数据",
-            Some(
-                "重启后将清除本机设置、登录信息、历史记录、黑名单、字体、日志及已下载的离线内容。"
-                    .into(),
-            ),
+            Some(if cfg!(target_arch = "wasm32") {
+                "重启后将清除浏览器中保存的设置。"
+            } else {
+                "重启后将清除本机设置、登录信息、历史记录、黑名单、字体、日志及已下载的离线内容。终端版也会退出共用账号。"
+            }.into()),
             ui::ConfirmAction::Danger("重置并重启"),
         );
         self.data_task(

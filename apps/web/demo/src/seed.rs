@@ -7,7 +7,10 @@ use std::{
 
 use app_core::{
     VideoPart,
-    accounts::{Account, Buvid, Cookies, Identity, LoginMethod, Purpose, Session},
+    accounts::{
+        Account, AccountDirectory, Buvid, Cookies, Identity, LoginMethod, MemoryAccounts, Purpose,
+        Session,
+    },
     article::{Article, ArticleBlock, ArticleImage, ArticleSource, ArticleSpan, TextKind, Toggle},
     comments::{
         Author as CommentAuthor, Comment, Emote, EmoteChoice, EmotePackage, EmoteSize,
@@ -517,10 +520,7 @@ pub(crate) fn build_initial_state(media_base_url: &str, signed_in: bool) -> Demo
     } else {
         Identity::Guest
     };
-    let mut selected_identities = HashMap::new();
-    for purpose in Purpose::ALL {
-        selected_identities.insert(purpose, active_identity);
-    }
+    let directory = AccountDirectory::restore(saved_accounts, [active_identity; Purpose::ALL.len()]);
 
     let creators = build_creators(&base, demo_mid);
     let mut relationships = BTreeMap::new();
@@ -657,9 +657,7 @@ pub(crate) fn build_initial_state(media_base_url: &str, signed_in: bool) -> Demo
         cache_generation: 1,
         next_id: 900_000,
         demo_session,
-        saved_accounts,
-        selected_identities,
-        buvids,
+        accounts: MemoryAccounts::new(directory, buvids),
         creators,
         relationships,
         follow_groups: vec![

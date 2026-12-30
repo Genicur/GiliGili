@@ -215,7 +215,6 @@ impl AccountStore {
 
     pub fn in_memory() -> Result<Self, StoreError> {
         let connection = Connection::open_in_memory()?;
-        #[cfg(any(target_os = "android", target_os = "ios", target_os = "tvos"))]
         connection.execute_batch("PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;")?;
         connection.execute_batch(SCHEMA)?;
         Ok(Self { connection })
@@ -461,11 +460,6 @@ impl AccountStore {
     }
 }
 
-fn set_all_purposes(connection: &Connection, identity: Identity) -> Result<(), StoreError> {
-    connection.execute("UPDATE purposes SET mid = ?", [saved_mid(identity)])?;
-    Ok(())
-}
-
 fn save_session(
     connection: &Connection,
     account: &Account,
@@ -557,7 +551,7 @@ fn saved_mid(identity: Identity) -> Option<String> {
 }
 
 pub(crate) fn account_repository() -> Result<Box<dyn Accounts>, String> {
-    let path = crate::paths::data_dir()?.join(AccountStore::FILENAME);
+    let path = crate::paths::accounts_dir()?.join(AccountStore::FILENAME);
     AccountStore::open(path)
         .map(|store| Box::new(store) as Box<dyn Accounts>)
         .map_err(|error| error.to_string())
@@ -568,15 +562,31 @@ impl Accounts for AccountStore {
         Self::accounts(self).map_err(|error| error.to_string())
     }
 
-    fn assign(&self, purposes: &[Purpose], identity: Identity) -> Result<(), String> {
-        let transaction = self
-            .connection
-            .unchecked_transaction()
-            .map_err(|error| error.to_string())?;
-        for &purpose in purposes {
-            self.switch(purpose, identity).map_err(|error| error.to_string())?;
+    fn snapshot(&self) -> Result<(Vec<Account>, [Identity; Purpose::ALL.len()]), String> {
+        let transaction = self.connection.unchecked_transaction().map_err(|e| e.to_string())?;
+        let accounts = self.accounts().map_err(|e| e.to_string())?;
+        let mut assignments = [Identity::Guest; Purpose::ALL.len()];
+        for purpose in Purpose::ALL {
+            assignments[purpose.index()] = self.selected(purpose).map_err(|e| e.to_string())?;
         }
-        transaction.commit().map_err(|error| error.to_string())
+        transaction.commit().map_err(|e| e.to_string())?;
+        Ok((accounts, assignments))
+    }
+
+    fn select_identity(
+        &self,
+        purpose: Option<Purpose>,
+        identity: Identity,
+    ) -> Result<Vec<Purpose>, String> {
+        let database_error = |error| StoreError::from(error).to_string();
+        let transaction = Transaction::new_unchecked(&self.connection, TransactionBehavior::Immediate)
+            .map_err(database_error)?;
+        let changed = Purpose::changes(purpose, identity, |item| AccountReader::selected(self, item))?;
+        for &item in &changed {
+            self.switch(item, identity).map_err(|error| error.to_string())?;
+        }
+        transaction.commit().map_err(database_error)?;
+        Ok(changed)
     }
 
     fn preview_login(&self, request: LoginRequest) -> Result<LoginAssignment, String> {
@@ -596,12 +606,9 @@ impl Accounts for AccountStore {
         save_session(&transaction, session.account(), session.cookies(), session.access_key())
             .map_err(|error| error.to_string())?;
         let identity = Identity::Saved(session.account().mid);
-        match assignment {
-            LoginAssignment::Preserve => Ok(()),
-            LoginAssignment::All => set_all_purposes(&transaction, identity),
-            LoginAssignment::GuestPurpose(purpose) => self.switch(purpose, identity),
+        for &purpose in assignment.purposes() {
+            self.switch(purpose, identity).map_err(|error| error.to_string())?;
         }
-        .map_err(|error| error.to_string())?;
         transaction.commit().map_err(database_error)?;
         Ok(LoginOutcome {
             bound_guest_history: assignment.binds_guest_history(),
@@ -793,7 +800,7 @@ mod tests {
         let other_identity = Identity::Saved(other.account().mid);
         store.login(LoginRequest::Add, &history).unwrap();
         store.login(LoginRequest::Add, &other).unwrap();
-        set_all_purposes(&store.connection, other_identity).unwrap();
+        store.select_identity(None, other_identity).unwrap();
         store.switch(Purpose::History, Identity::Saved(history_uid)).unwrap();
 
         assert!(store.forget(history_uid).unwrap());
@@ -863,7 +870,7 @@ mod tests {
         }
         store.login(LoginRequest::Add, &account).unwrap();
         store.login(LoginRequest::Add, &second).unwrap();
-        set_all_purposes(&store.connection, identity).unwrap();
+        store.select_identity(None, identity).unwrap();
         store.switch(Purpose::Recommendations, Identity::Guest).unwrap();
         store.switch(Purpose::Playback, other).unwrap();
         let device = Buvid::parse("saved-id").unwrap();
@@ -911,10 +918,10 @@ mod tests {
         assert_eq!(store.buvid(identity).unwrap(), Some(device));
         assert_eq!(store.buvid(Identity::Guest).unwrap(), Some(guest_device));
         assert_eq!(store.selected(Purpose::Main).unwrap(), identity);
-        assert!(matches!(
-            set_all_purposes(&store.connection, Identity::Saved(99.try_into().unwrap())),
-            Err(StoreError::UnknownAccount)
-        ));
+        assert_eq!(
+            store.select_identity(None, Identity::Saved(99.try_into().unwrap())),
+            Err(StoreError::UnknownAccount.to_string())
+        );
         assert_eq!(store.selected(Purpose::Main).unwrap(), identity);
         assert!(!store.forget_session(&previous_session).unwrap());
         assert_eq!(store.selected(Purpose::Main).unwrap(), identity);

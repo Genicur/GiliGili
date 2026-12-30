@@ -21,7 +21,7 @@ pub(super) fn directory(shell: Shell) -> AccountPage {
                 method: LoginMethod::App,
             })
             .to_vec(),
-        selected: Purpose::ALL.map(|purpose| (purpose, Identity::Saved(first))),
+        assignments: [Identity::Saved(first); Purpose::ALL.len()],
     }));
     page.reading.set(false);
     page
@@ -71,7 +71,7 @@ fn PhoneDirectory() -> impl IntoElement {
         page.snapshot.with(|s| {
             let saved = s.as_mut().unwrap();
             saved.accounts[0].name = "非常长的用户名".repeat(10);
-            saved.selected[Purpose::History.index()].1 = Identity::Saved(saved.accounts[1].mid);
+            saved.assignments[Purpose::History.index()] = Identity::Saved(saved.accounts[1].mid);
         });
         page.rebuild();
         on_host_event("test.avatar", move |value| {

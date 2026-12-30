@@ -1,5 +1,6 @@
 //! Presentation rules shared by GPUI and NSH. Opening a link, dispatching
 //! an action and drawing a control are responsibilities of the host.
+pub mod accounts;
 pub mod comments;
 pub mod content_links;
 pub mod design;

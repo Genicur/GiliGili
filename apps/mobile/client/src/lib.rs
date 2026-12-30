@@ -710,6 +710,10 @@ pub fn load_preferences() -> Result<Preferences, RequestError> {
 }
 
 pub fn set_roots(files: PathBuf, cache: PathBuf) -> std::io::Result<()> {
+    #[cfg(not(any(target_os = "android", target_os = "ios", target_os = "tvos")))]
+    if cfg!(feature = "terminal-defaults") {
+        return storage::set_terminal_roots(files, cache);
+    }
     storage::set_roots(files.join("giligili"), cache.join("giligili"))
 }
 

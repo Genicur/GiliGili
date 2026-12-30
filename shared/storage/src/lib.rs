@@ -10,6 +10,8 @@ pub use paths::cache_dir;
 #[cfg(feature = "test-roots")]
 pub use paths::reset_roots_for_test;
 pub use paths::set_roots;
+#[cfg(not(any(target_os = "android", target_os = "ios", target_os = "tvos")))]
+pub use paths::set_terminal_roots;
 pub mod reset;
 pub mod settings;
 pub mod snapshots;
@@ -20,6 +22,15 @@ pub struct Repositories;
 impl app_core::Repositories for Repositories {
     fn accounts(&self) -> Result<Box<dyn app_core::accounts::Accounts>, String> {
         accounts::account_repository()
+    }
+
+    fn account_revision(&self) -> Option<std::time::SystemTime> {
+        let path = paths::accounts_root().ok()?.join(accounts::AccountStore::FILENAME);
+        match std::fs::metadata(path) {
+            Ok(metadata) => metadata.modified().ok(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(std::time::UNIX_EPOCH),
+            Err(_) => None,
+        }
     }
 
     fn playback_reader(&self) -> Result<Box<dyn app_core::history::PlaybackHistory>, String> {

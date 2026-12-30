@@ -15,8 +15,8 @@ use app_core::{
     Application, Assets, Catalog, CoverSize, NetworkPrefs, Remote, Repositories, RequestError,
     VideoDetail, VideoPart,
     accounts::{
-        Account, AccountReader, Accounts, Buvid, Cookies, Identity, LoginAssignment, LoginMethod,
-        LoginOutcome, LoginRequest, Purpose, Session, account_cookie,
+        Account, AccountDirectory, AccountReader, Accounts, Buvid, Cookies, Identity, LoginAssignment,
+        LoginMethod, LoginOutcome, LoginRequest, Purpose, Session, account_cookie,
         auth::{AuthError, Authentication, QrChallenge, QrPoll},
     },
     article::{
@@ -1411,6 +1411,8 @@ fn decode_progress_ms(ms: i64) -> Option<WatchProgress> {
 struct PersistedLiveState {
     accounts: Vec<PersistedAccountEntry>,
     selected_mid: Option<u64>,
+    #[serde(default)]
+    purposes: Option<HashMap<Purpose, Option<u64>>>,
     buvid: Option<String>,
     search_history: Vec<String>,
     search_recording: Option<bool>,
@@ -1447,7 +1449,7 @@ pub fn build_live_application_with_guest_ready(
 ) -> Application {
     let persisted: PersistedLiveState = store.get_json("live_state").unwrap_or_default();
     let client_state = LiveClientState::from_persisted(persisted, store, guest_ready.clone());
-    if !client_state.saved_accounts.is_empty()
+    if !client_state.directory.sessions().is_empty()
         || client_state.buvid.as_ref().is_some_and(|b| b.stored().contains(':'))
     {
         guest_ready.store(true, Ordering::Release);
@@ -1512,8 +1514,7 @@ impl ImageCache {
 struct LiveClientState {
     store: Arc<BrowserLocalStore>,
     guest_ready: Arc<AtomicBool>,
-    saved_accounts: Vec<Session>,
-    selected: HashMap<Purpose, Identity>,
+    directory: AccountDirectory,
     buvid: Option<Buvid>,
     search_history: Vec<String>,
     search_recording: bool,
@@ -1543,15 +1544,14 @@ impl LiveClientState {
                 ));
             }
         }
-        let default_identity = p
-            .selected_mid
-            .and_then(NonZeroU64::new)
-            .filter(|mid| saved_accounts.iter().any(|s| s.account().mid == *mid))
-            .map_or(Identity::Guest, Identity::Saved);
-        let mut selected = HashMap::new();
-        for purpose in Purpose::ALL {
-            selected.insert(purpose, default_identity);
-        }
+        let selected = Purpose::ALL.map(|purpose| {
+            let mid = match &p.purposes {
+                Some(ids) => ids.get(&purpose).copied().flatten(),
+                None => p.selected_mid,
+            };
+            mid.and_then(NonZeroU64::new).map_or(Identity::Guest, Identity::Saved)
+        });
+        let directory = AccountDirectory::restore(saved_accounts, selected);
         let buvid = p.buvid.as_deref().and_then(Buvid::from_stored);
         let mut resumes = HashMap::new();
         if !p.scoped_resumes.is_empty() {
@@ -1617,8 +1617,7 @@ impl LiveClientState {
         Self {
             store,
             guest_ready,
-            saved_accounts,
-            selected,
+            directory,
             buvid,
             search_history: p.search_history,
             search_recording: p.search_recording.unwrap_or(true),
@@ -1633,7 +1632,8 @@ impl LiveClientState {
 
     fn persist(&self) {
         let accounts = self
-            .saved_accounts
+            .directory
+            .sessions()
             .iter()
             .map(|s| PersistedAccountEntry {
                 mid: s.account().mid.get(),
@@ -1643,10 +1643,13 @@ impl LiveClientState {
                 access_key: s.access_key().map(str::to_owned),
             })
             .collect();
-        let selected_mid = match self.selected.get(&Purpose::Main).copied() {
-            Some(Identity::Saved(uid)) => Some(uid.get()),
-            _ => None,
-        };
+        let purposes = Purpose::ALL.map(|purpose| {
+            let mid = match self.directory.selected(purpose) {
+                Identity::Saved(mid) => Some(mid.get()),
+                Identity::Guest => None,
+            };
+            (purpose, mid)
+        });
         let scoped_resumes = self
             .resumes
             .iter()
@@ -1681,7 +1684,8 @@ impl LiveClientState {
             .collect();
         let snapshot = PersistedLiveState {
             accounts,
-            selected_mid,
+            selected_mid: purposes[Purpose::Main.index()].1,
+            purposes: Some(purposes.into()),
             buvid: self.buvid.as_ref().map(Buvid::stored),
             search_history: self.search_history.clone(),
             search_recording: Some(self.search_recording),
@@ -1717,12 +1721,12 @@ struct LiveAccounts {
 impl AccountReader for LiveAccounts {
     fn selected(&self, purpose: Purpose) -> Result<Identity, String> {
         let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        Ok(guard.selected.get(&purpose).copied().unwrap_or(Identity::Guest))
+        Ok(guard.directory.selected(purpose))
     }
 
     fn session(&self, mid: NonZeroU64) -> Result<Option<Session>, String> {
         let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        Ok(guard.saved_accounts.iter().find(|s| s.account().mid == mid).cloned())
+        Ok(guard.directory.session(mid).cloned())
     }
 
     fn buvid(&self, _identity: Identity) -> Result<Option<Buvid>, String> {
@@ -1734,84 +1738,63 @@ impl AccountReader for LiveAccounts {
 impl Accounts for LiveAccounts {
     fn accounts(&self) -> Result<Vec<Account>, String> {
         let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        Ok(guard.saved_accounts.iter().map(|s| s.account().clone()).collect())
+        Ok(guard.directory.accounts())
     }
 
-    fn assign(&self, purposes: &[Purpose], identity: Identity) -> Result<(), String> {
+    fn snapshot(&self) -> Result<(Vec<Account>, [Identity; Purpose::ALL.len()]), String> {
+        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(guard.directory.snapshot())
+    }
+
+    fn select_identity(
+        &self,
+        purpose: Option<Purpose>,
+        identity: Identity,
+    ) -> Result<Vec<Purpose>, String> {
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        for &p in purposes {
-            guard.selected.insert(p, identity);
+        let changed = guard.directory.select_identity(purpose, identity)?;
+        if !changed.is_empty() {
+            guard.persist();
         }
-        guard.persist();
-        Ok(())
+        Ok(changed)
     }
 
     fn preview_login(&self, request: LoginRequest) -> Result<LoginAssignment, String> {
-        let first = self
-            .state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .saved_accounts
-            .is_empty();
-        request.assignment(self, || Ok(first))
+        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        guard.directory.preview_login(request)
     }
 
     fn login(&self, request: LoginRequest, session: &Session) -> Result<LoginOutcome, String> {
-        request.validate_session(self, session)?;
-        let assignment = self.preview_login(request)?;
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let mid = session.account().mid;
-        if let Some(slot) = guard.saved_accounts.iter_mut().find(|s| s.account().mid == mid) {
-            *slot = session.clone();
-        } else {
-            guard.saved_accounts.push(session.clone());
-        }
-        let saved_id = Identity::Saved(mid);
-        match assignment {
-            LoginAssignment::Preserve => {}
-            LoginAssignment::All => {
-                for p in Purpose::ALL {
-                    guard.selected.insert(p, saved_id);
-                }
-            }
-            LoginAssignment::GuestPurpose(p) => {
-                guard.selected.insert(p, saved_id);
-            }
-        }
+        let outcome = guard.directory.login(request, session)?;
         guard.guest_ready.store(true, Ordering::Release);
         guard.persist();
-        Ok(LoginOutcome {
-            bound_guest_history: assignment.binds_guest_history(),
-        })
+        Ok(outcome)
     }
 
     fn forget(&self, mid: NonZeroU64) -> Result<bool, String> {
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let before = guard.saved_accounts.len();
-        guard.saved_accounts.retain(|s| s.account().mid != mid);
-        let removed = guard.saved_accounts.len() < before;
+        let removed = guard.directory.forget(mid);
         if removed {
-            let next = guard
-                .saved_accounts
-                .first()
-                .map(|s| Identity::Saved(s.account().mid))
-                .unwrap_or(Identity::Guest);
-            for val in guard.selected.values_mut() {
-                if *val == Identity::Saved(mid) {
-                    *val = next;
-                }
-            }
             guard.persist();
         }
         Ok(removed)
     }
 
     fn forget_session(&self, session: &Session) -> Result<bool, String> {
-        self.forget(session.account().mid)
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let removed = guard.directory.forget_session(session);
+        if removed {
+            guard.persist();
+        }
+        Ok(removed)
     }
 
-    fn initialize_guest(&self, _previous: Option<&Buvid>, next: &Buvid) -> Result<bool, String> {
+    fn initialize_guest(&self, previous: Option<&Buvid>, next: &Buvid) -> Result<bool, String> {
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.buvid.as_ref() != previous {
+            return Ok(false);
+        }
         guard.buvid = Some(next.clone());
         if next.stored().contains(':') {
             guard.guest_ready.store(true, Ordering::Release);
@@ -10371,6 +10354,99 @@ mod tests {
         assert_eq!(recent.entries.seasons[0].episode, nz64(21));
         assert_eq!(recent.entries.seasons[0].progress, Some(Progress::Completed));
         assert!(recent.next.is_some());
+    }
+
+    fn account_fixture(mid: u64, generation: u8) -> Session {
+        Session::new(
+            Account {
+                mid: nz64(mid),
+                name: format!("user-{mid}"),
+                method: LoginMethod::Cookie,
+            },
+            Cookies::parse(&format!("SESSDATA=test-{mid}-{generation}")).unwrap(),
+            None,
+        )
+    }
+
+    fn live_accounts(store: Arc<BrowserLocalStore>) -> LiveAccounts {
+        let data = store.get_json("live_state").unwrap_or_default();
+        LiveAccounts {
+            state: Arc::new(Mutex::new(LiveClientState::from_persisted(
+                data,
+                store,
+                Arc::new(AtomicBool::new(false)),
+            ))),
+        }
+    }
+
+    #[test]
+    fn legacy_main_is_used_until_individual_assignments_are_saved() {
+        let store = Arc::new(BrowserLocalStore::new("legacy-main"));
+        let mut saved = PersistedLiveState {
+            accounts: vec![PersistedAccountEntry {
+                mid: 1,
+                name: "test".into(),
+                method: LoginMethod::Cookie,
+                cookie: "SESSDATA=fixture".into(),
+                access_key: None,
+            }],
+            selected_mid: Some(1),
+            ..Default::default()
+        };
+        store.set_json("live_state", &saved);
+        let (_, choices) = live_accounts(store.clone()).snapshot().unwrap();
+        assert_eq!(choices, [Identity::Saved(nz64(1)); Purpose::ALL.len()]);
+        saved.purposes = Some(HashMap::from([
+            (Purpose::Main, Some(1)),
+            (Purpose::History, Some(0)),
+            (Purpose::Playback, Some(2)),
+        ]));
+        store.set_json("live_state", &saved);
+        let (_, choices) = live_accounts(store).snapshot().unwrap();
+        assert_eq!(
+            choices,
+            [
+                Identity::Saved(nz64(1)),
+                Identity::Guest,
+                Identity::Guest,
+                Identity::Guest
+            ]
+        );
+    }
+
+    #[test]
+    fn independent_account_purposes_survive_reload_and_removal() {
+        let store = Arc::new(BrowserLocalStore::new("account-purposes"));
+        let accounts = live_accounts(store.clone());
+        let first = Identity::Saved(nz64(1));
+        let second = Identity::Saved(nz64(2));
+        accounts.login(LoginRequest::Add, &account_fixture(1, 1)).unwrap();
+        accounts.login(LoginRequest::Add, &account_fixture(2, 1)).unwrap();
+        accounts
+            .select_identity(Some(Purpose::History), Identity::Guest)
+            .unwrap();
+        accounts.select_identity(Some(Purpose::Playback), second).unwrap();
+        let accounts = live_accounts(store.clone());
+        assert_eq!(accounts.selected(Purpose::History).unwrap(), Identity::Guest);
+        assert_eq!(accounts.selected(Purpose::Recommendations).unwrap(), first);
+        assert_eq!(accounts.selected(Purpose::Playback).unwrap(), second);
+        assert!(accounts.forget(nz64(1)).unwrap());
+        let accounts = live_accounts(store);
+        assert_eq!(accounts.selected(Purpose::Main).unwrap(), Identity::Guest);
+        assert_eq!(accounts.selected(Purpose::Recommendations).unwrap(), Identity::Guest);
+        assert_eq!(accounts.selected(Purpose::Playback).unwrap(), second);
+        assert!(accounts.select_identity(Some(Purpose::History), first).is_err());
+    }
+
+    #[test]
+    fn late_logout_keeps_a_new_login_for_the_same_account() {
+        let accounts = live_accounts(Arc::new(BrowserLocalStore::new("late-logout")));
+        let old = account_fixture(1, 1);
+        accounts.login(LoginRequest::Add, &old).unwrap();
+        let new = account_fixture(1, 2);
+        accounts.login(LoginRequest::Refresh(nz64(1)), &new).unwrap();
+        assert!(!accounts.forget_session(&old).unwrap());
+        assert!(accounts.forget_session(&new).unwrap());
     }
 
     #[test]

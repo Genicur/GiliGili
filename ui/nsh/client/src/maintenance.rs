@@ -36,7 +36,9 @@ pub fn clear_account_and_cache_data(app: &Application) {
         }
         let _ = history.clear_search_history();
     }
-    if let Some(snapshot) = accounts {
+    if !cfg!(feature = "terminal-defaults")
+        && let Some(snapshot) = accounts
+    {
         for account in snapshot.accounts {
             let _ = crate::account::forget_local(app, account.mid);
         }

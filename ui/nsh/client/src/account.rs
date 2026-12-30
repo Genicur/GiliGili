@@ -43,21 +43,11 @@ pub fn authenticate(app: &Application, action: LoginAction) -> Result<Step, Acco
     .map_err(AccountError::Authentication)
 }
 
-pub struct AccountSnapshot {
-    pub accounts: Vec<Account>,
-    pub selected: [(Purpose, Identity); 4],
-}
+pub use ui_model::accounts::SavedAccounts as AccountSnapshot;
 
 pub fn snapshot(app: &Application) -> Result<AccountSnapshot, AccountError> {
     let store = app.accounts().map_err(|_| AccountError::Storage)?;
-    let accounts = store.accounts().map_err(|_| AccountError::Storage)?;
-    let mut selected = Purpose::ALL.map(|purpose| (purpose, Identity::Guest));
-    for (purpose, identity) in &mut selected {
-        *identity = store
-            .selected(*purpose)
-            .map_err(|_| AccountError::Storage)?;
-    }
-    Ok(AccountSnapshot { accounts, selected })
+    AccountSnapshot::read(store.as_ref()).map_err(|_| AccountError::Storage)
 }
 
 pub fn cached_avatar(app: &Application, mid: NonZeroU64) -> Option<String> {

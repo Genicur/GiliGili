@@ -474,6 +474,9 @@ impl Setting {
             Self::Import if crate::terminal() => "支持终端版和移动端导出的 JSON 设置备份。",
             Self::Import => "仅支持移动端导出的 JSON 文件。",
             Self::Reset => "保留账号、记录与同步偏好、收藏夹关联和离线下载。",
+            Self::ClearAllData if crate::terminal() => {
+                "重启后删除终端版的历史、设置、日志和离线下载，保留与桌面版共用的账号。"
+            }
             Self::ClearAllData => {
                 "删除本机账号、观看与搜索历史、偏好设置、壁纸与字体、运行日志及离线下载，重启应用后生效。"
             }

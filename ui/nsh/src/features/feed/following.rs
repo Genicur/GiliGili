@@ -382,7 +382,7 @@ impl Following {
             self.mine,
             |app| {
                 nsh_client::account::snapshot(app)
-                    .map(|snapshot| snapshot.selected[Purpose::Main.index()].1)
+                    .map(|snapshot| snapshot.selected(Purpose::Main))
                     .map_err(|_| RequestError::Retryable("无法读取主账号".into()))
             },
             move |result| {

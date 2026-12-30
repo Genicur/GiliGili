@@ -1110,6 +1110,38 @@ fn startup_error(
     Notice::Error.action(ctx, message, "重试", || true, retry)
 }
 
+fn monitor_terminal_accounts(shell: Shell) {
+    use ui_model::accounts::AccountMonitor;
+
+    let watch = Task::new();
+    effect(move || {
+        let epoch = shell.identity_epoch.get();
+        let client = shell.client.get();
+        watch.start(async move {
+            let monitor = std::sync::Arc::new(std::sync::Mutex::new(AccountMonitor::default()));
+            loop {
+                let reader = monitor.clone();
+                let changed = client
+                    .read_local(move |app| {
+                        let mut monitor = reader.lock().unwrap_or_else(|e| e.into_inner());
+                        Ok(monitor.poll(app).unwrap_or(false))
+                    })
+                    .await;
+                if shell.identity_epoch.try_get() != Some(epoch) {
+                    return;
+                }
+                if matches!(changed, Ok(true)) {
+                    nsh_client::history::invalidate();
+                    nsh_client::snapshots::invalidate();
+                    shell.identity_epoch.set(epoch.wrapping_add(1));
+                    return;
+                }
+                timer(AccountMonitor::INTERVAL).await;
+            }
+        });
+    });
+}
+
 fn with_shell(page: fn(Shell) -> View) -> impl IntoElement {
     install_wasm_clock();
     let ready = signal_with(None, SignalEquals::Never);
@@ -1446,6 +1478,7 @@ fn with_shell(page: fn(Shell) -> View) -> impl IntoElement {
                         }
                     });
                     if terminal() {
+                        monitor_terminal_accounts(shell);
                         ui_nsh_widgets::controls::provide_terminal_tooltip();
                         provide_context(sidebar::TerminalNavigation(shell));
                     }

@@ -108,7 +108,7 @@ impl Panel {
     pub(super) fn selected_uid(self, purpose: Purpose) -> Option<NonZeroU64> {
         self.profile.with(|state| {
             let profile = state.as_ref()?.as_ref().ok()?;
-            match profile.selected[purpose.index()].1 {
+            match profile.selected(purpose) {
                 Identity::Saved(id) => Some(id),
                 Identity::Guest => None,
             }
@@ -151,7 +151,7 @@ impl Panel {
             None => "正在读取".to_owned(),
             Some(Err(_)) => "读取失败".to_owned(),
             Some(Ok(snapshot)) => {
-                let main = snapshot.selected[Purpose::Main.index()].1;
+                let main = snapshot.selected(Purpose::Main);
                 let name = snapshot
                     .accounts
                     .iter()
@@ -179,54 +179,6 @@ impl Panel {
                 .find(|f| f.key.account == main && f.key.id == selected)
                 .map_or_else(|| "已设置".to_owned(), |f| f.title.clone())
         })
-    }
-}
-
-fn identity_label(snapshot: &AccountSnapshot, identity: Identity) -> String {
-    match identity {
-        Identity::Guest => "游客模式".into(),
-        Identity::Saved(uid) => snapshot
-            .accounts
-            .iter()
-            .find(|a| a.mid == uid)
-            .map_or_else(|| format!("UID {uid}"), |a| a.name.clone()),
-    }
-}
-
-fn scenario_summary(snapshot: &AccountSnapshot) -> String {
-    let main = snapshot.selected[Purpose::Main.index()].1;
-    if main == Identity::Guest {
-        return "尚未设置主账号".into();
-    }
-    let mut overrides = snapshot
-        .selected
-        .iter()
-        .copied()
-        .filter(|(purpose, id)| *purpose != Purpose::Main && *id != main);
-    let Some((purpose, id)) = overrides.next() else {
-        return "全部跟随主账号".into();
-    };
-    let count = 1 + overrides.count();
-    if count > 1 {
-        return format!("{count} 个场景未跟随主账号");
-    }
-    let label = match purpose {
-        Purpose::Playback => "取流",
-        _ => purpose.label(),
-    };
-    match id {
-        Identity::Guest => format!("{label}使用游客模式"),
-        Identity::Saved(_) => format!("{label}使用 {}", identity_label(snapshot, id)),
-    }
-}
-
-fn history_sync_hint(snapshot: &AccountSnapshot) -> Option<String> {
-    let history = snapshot.selected[Purpose::History.index()].1;
-    let main = snapshot.selected[Purpose::Main.index()].1;
-    match history {
-        Identity::Guest => Some("游客模式下暂停同步".into()),
-        _ if history == main => None,
-        Identity::Saved(_) => Some(format!("同步至 {}", identity_label(snapshot, history))),
     }
 }
 
@@ -703,7 +655,7 @@ impl Editor {
     fn open_purpose_picker(self, purpose: Purpose) {
         let Some((options, choices)) = self.accounts.profile.with_untracked(|state| {
             let snapshot = state.as_ref()?.as_ref().ok()?;
-            let current = snapshot.selected[purpose.index()].1;
+            let current = snapshot.selected(purpose);
             let mut options = Vec::with_capacity(snapshot.accounts.len() + 1);
             let mut choices = Vec::with_capacity(snapshot.accounts.len() + 1);
             for account in &snapshot.accounts {
@@ -792,28 +744,26 @@ impl Editor {
     }
 
     pub(super) fn account_remove_view(self) -> View {
-        let (title, body, confirm_label) = self
-            .accounts
-            .remove_confirm
-            .with_untracked(|target| match target {
-                Some((account, true)) => (
-                    "注销平台会话",
-                    format!(
-                        "{}（UID {}）。此操作会注销 B 站会话并删除本机信息，使用此账号的场景将切换到游客模式。",
-                        account.name, account.mid
-                    ),
-                    "注销平台会话",
-                ),
-                Some((account, false)) => (
-                    "移除本机信息",
-                    format!(
-                        "{}（UID {}）。此操作会删除本机登录信息，使用此账号的场景将切换到游客模式。",
-                        account.name, account.mid
-                    ),
-                    "移除本机信息",
-                ),
-                None => ("移除账号", String::new(), "确认"),
-            });
+        let (title, body, confirm_label) =
+            self.accounts
+                .remove_confirm
+                .with_untracked(|target| match target {
+                    Some((account, logout)) => {
+                        let action = if *logout {
+                            "注销平台会话"
+                        } else {
+                            "移除本机信息"
+                        };
+                        let message =
+                            ui_model::accounts::removal_message(*logout, crate::terminal());
+                        (
+                            action,
+                            format!("{}（UID {}）。{message}", account.name, account.mid),
+                            action,
+                        )
+                    }
+                    None => ("移除账号", String::new(), "确认"),
+                });
         confirmation_dialog(
             self.shell,
             title,
@@ -933,7 +883,7 @@ impl Editor {
             let snapshot = self.accounts.profile.with(|state| match state {
                 None => None,
                 Some(Err(_)) => Some(Err(())),
-                Some(Ok(s)) => Some(Ok((s.accounts.clone(), s.selected))),
+                Some(Ok(s)) => Some(Ok(s.clone())),
             });
             match snapshot {
                 None => view()
@@ -956,7 +906,7 @@ impl Editor {
                             .text_size(px(scale.meta))
                             .text_color(tokens::status::DANGER),
                     ),
-                Some(Ok((accounts, _))) if accounts.is_empty() => view()
+                Some(Ok(snapshot)) if snapshot.accounts.is_empty() => view()
                     .w_full()
                     .min_h(px(52.))
                     .px(px(pad))
@@ -974,10 +924,9 @@ impl Editor {
                             .text_size(px(scale.meta))
                             .text_color(tokens::MUTED),
                     ),
-                Some(Ok((accounts, selected))) => {
-                    let snapshot = AccountSnapshot { accounts, selected };
-                    let main = snapshot.selected[Purpose::Main.index()].1;
-                    let scenarios_summary = scenario_summary(&snapshot);
+                Some(Ok(snapshot)) => {
+                    let main = snapshot.selected(Purpose::Main);
+                    let scenarios_summary = snapshot.scenario_summary();
                     let summaries = self.accounts.summaries.get();
                     let statuses = self.accounts.session_status.get();
                     let mut list = view().w_full().flex_col();
@@ -1161,10 +1110,7 @@ impl Editor {
                                 .px(px(pad))
                                 .py(px(12.))
                                 .children(purposes.into_iter().map(|purpose| {
-                                    let assigned = identity_label(
-                                        &snapshot,
-                                        snapshot.selected[purpose.index()].1,
-                                    );
+                                    let assigned = snapshot.label(snapshot.selected(purpose));
                                     view()
                                         .flex_1()
                                         .min_w(px(180.))
@@ -1280,7 +1226,7 @@ impl Editor {
                 }
                 let hint = self.accounts.profile.with(|state| {
                     let snapshot = state.as_ref()?.as_ref().ok()?;
-                    history_sync_hint(snapshot)
+                    snapshot.history_sync_hint()
                 })?;
                 Some(
                     text(hint)
@@ -1344,9 +1290,9 @@ impl Editor {
                     let meta_size = TypeScale::for_distance(ctx.get().distance).meta;
                     let history_account = self.accounts.profile.with(|state| {
                         let snapshot = state.as_ref()?.as_ref().ok()?;
-                        let id = snapshot.selected[Purpose::History.index()].1;
+                        let id = snapshot.selected(Purpose::History);
                         match id {
-                            Identity::Saved(uid) => Some((uid, identity_label(snapshot, id))),
+                            Identity::Saved(uid) => Some((uid, snapshot.label(id))),
                             Identity::Guest => None,
                         }
                     });
@@ -1498,8 +1444,8 @@ impl Editor {
         let aside = view().child(dynamic(move || {
             let main_name = self.accounts.profile.with(|state| {
                 let snapshot = state.as_ref()?.as_ref().ok()?;
-                let main = snapshot.selected[Purpose::Main.index()].1;
-                (main != Identity::Guest).then(|| identity_label(snapshot, main))
+                let main = snapshot.selected(Purpose::Main);
+                (main != Identity::Guest).then(|| snapshot.label(main))
             })?;
             Some(
                 text(format!("同步至 {main_name}"))

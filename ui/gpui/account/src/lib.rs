@@ -49,99 +49,8 @@ use ui_kit::ui::{
 
 use login::LoginIntent;
 
-pub const GUEST_MODE: &str = "游客模式";
+pub use ui_core::accounts::{GUEST_MODE, SavedAccounts};
 const PROFILE_REFRESH_INTERVAL: Duration = Duration::from_secs(60);
-
-pub struct SavedAccounts {
-    pub accounts: Vec<Account>,
-    assignments: [Identity; Purpose::ALL.len()],
-}
-
-impl SavedAccounts {
-    pub fn read(store: &dyn Accounts) -> Result<Self, String> {
-        let [main, history, recommendations, playback] = Purpose::ALL;
-        Ok(Self {
-            accounts: store.accounts()?,
-            assignments: [
-                store.selected(main)?,
-                store.selected(history)?,
-                store.selected(recommendations)?,
-                store.selected(playback)?,
-            ],
-        })
-    }
-
-    pub fn selected(&self, purpose: Purpose) -> Identity {
-        self.assignments[purpose.index()]
-    }
-
-    pub fn switch_choices(&self) -> Vec<(Identity, String, bool)> {
-        let main = self.selected(Purpose::Main);
-        let unified = self.assignments().all(|(_, identity)| identity == main);
-        self.accounts
-            .iter()
-            .map(|account| (Identity::Saved(account.mid), account.name.clone()))
-            .chain([(Identity::Guest, GUEST_MODE.to_owned())])
-            .map(|(id, name)| (id, name, unified && main == id))
-            .collect()
-    }
-
-    pub fn selected_account(&self, purpose: Purpose) -> Option<&Account> {
-        let Identity::Saved(uid) = self.selected(purpose) else {
-            return None;
-        };
-        self.accounts.iter().find(|account| account.mid == uid)
-    }
-
-    pub fn assignments(&self) -> impl Iterator<Item = (Purpose, Identity)> + '_ {
-        Purpose::ALL
-            .into_iter()
-            .map(|purpose| (purpose, self.selected(purpose)))
-    }
-
-    pub fn history_sync_hint(&self) -> Option<String> {
-        let history = self.selected(Purpose::History);
-        match history {
-            Identity::Guest => Some("游客模式下暂停同步".into()),
-            _ if history == self.selected(Purpose::Main) => None,
-            Identity::Saved(_) => Some(format!("同步至 {}", self.label(history))),
-        }
-    }
-
-    fn scenario_summary(&self) -> String {
-        let main = self.selected(Purpose::Main);
-        if main == Identity::Guest {
-            return "尚未设置主账号".into();
-        }
-        let mut overrides = self.assignments().filter(|(_, id)| *id != main);
-        let Some((purpose, id)) = overrides.next() else {
-            return "全部跟随主账号".into();
-        };
-        let count = 1 + overrides.count();
-        if count > 1 {
-            return format!("{count} 个场景未跟随主账号");
-        }
-        let label = match purpose {
-            Purpose::Playback => "取流",
-            _ => purpose.label(),
-        };
-        match id {
-            Identity::Guest => format!("{label}使用{GUEST_MODE}"),
-            Identity::Saved(_) => format!("{label}使用 {}", self.label(id)),
-        }
-    }
-
-    pub fn label(&self, identity: Identity) -> String {
-        match identity {
-            Identity::Guest => GUEST_MODE.into(),
-            Identity::Saved(uid) => self
-                .accounts
-                .iter()
-                .find(|account| account.mid == uid)
-                .map_or_else(|| format!("UID {uid}"), |account| account.name.clone()),
-        }
-    }
-}
 
 #[derive(Clone, PartialEq, Eq)]
 struct AccountOption {
@@ -484,6 +393,8 @@ pub struct AccountView {
     pending: Option<(&'static str, Task<()>)>,
     notice: Option<String>,
     _account_events: Subscription,
+    #[cfg(not(target_arch = "wasm32"))]
+    _monitor: Option<Task<()>>,
 }
 
 impl AccountView {
@@ -497,6 +408,10 @@ impl AccountView {
             let _ = view.update(cx, Self::refresh_memberships);
         });
         Self {
+            #[cfg(not(target_arch = "wasm32"))]
+            _monitor: cx
+                .has_global::<ui_core::services::Services>()
+                .then(|| Self::monitor(saved.as_ref().ok().cloned(), cx)),
             saved,
             profiles: BTreeMap::new(),
             scenarios_open: false,
@@ -509,6 +424,39 @@ impl AccountView {
             notice: None,
             _account_events: cx.observe_global::<AccountChanges>(Self::refresh),
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn monitor(saved: Option<SavedAccounts>, cx: &mut Context<Self>) -> Task<()> {
+        use ui_core::accounts::AccountMonitor;
+
+        let api = application(cx);
+        cx.spawn(async move |view, cx| {
+            let mut monitor = AccountMonitor::new(saved);
+            loop {
+                cx.background_executor().timer(AccountMonitor::INTERVAL).await;
+                let app = api.clone();
+                let (next, changed) = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let changed = monitor.poll(&app).unwrap_or(false);
+                        (monitor, changed)
+                    })
+                    .await;
+                monitor = next;
+                if changed
+                    && view
+                        .update(cx, |view, cx| {
+                            if let Some(current) = monitor.current() {
+                                AccountChanges::reconcile(view.saved.as_ref().ok(), current, cx);
+                            }
+                        })
+                        .is_err()
+                {
+                    break;
+                }
+            }
+        })
     }
 
     pub fn set_palette(&mut self, palette: Palette, cx: &mut Context<Self>) {
@@ -755,11 +703,10 @@ impl AccountView {
                         .text_size(ui::rem(14.))
                         .line_height(ui::rem(22.))
                         .child(format!("{}（UID {}）", account.name, account.mid))
-                        .child(div().mt_2().child(if logout {
-                            "此操作会注销 B 站会话并删除本机信息。使用此账号的场景将切换到游客模式。"
-                        } else {
-                            "此操作会删除本机登录信息。使用此账号的场景将切换到游客模式。"
-                        })),
+                        .child(div().mt_2().child(ui_core::accounts::removal_message(
+                            logout,
+                            !cfg!(target_arch = "wasm32"),
+                        ))),
                 )
                 .footer(
                     div()

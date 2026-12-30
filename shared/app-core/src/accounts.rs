@@ -1,4 +1,8 @@
 pub mod auth;
+mod directory;
+mod memory;
+pub use directory::AccountDirectory;
+pub use memory::MemoryAccounts;
 
 use std::{fmt, num::NonZeroU64};
 
@@ -86,6 +90,27 @@ impl Purpose {
             Self::Recommendations => 2,
             Self::Playback => 3,
         }
+    }
+
+    pub fn changes(
+        purpose: Option<Purpose>,
+        identity: Identity,
+        selected: impl Fn(Purpose) -> Result<Identity, String>,
+    ) -> Result<Vec<Purpose>, String> {
+        let mut changed = Vec::new();
+        let previous_main = if purpose == Some(Purpose::Main) {
+            Some(selected(Purpose::Main)?)
+        } else {
+            None
+        };
+        for item in Purpose::ALL {
+            let current = selected(item)?;
+            let follows_main = previous_main == Some(current);
+            if (purpose.is_none_or(|purpose| purpose == item) || follows_main) && current != identity {
+                changed.push(item);
+            }
+        }
+        Ok(changed)
     }
 
     pub fn read_error(self, details: impl fmt::Display) -> RequestError {
@@ -194,7 +219,7 @@ impl Buvid {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Cookies(Vec<(&'static str, String)>);
 
 const MAX_COOKIE_BYTES: usize = 16 * 1024;
@@ -363,8 +388,16 @@ pub enum LoginAssignment {
 }
 
 impl LoginAssignment {
+    pub fn purposes(&self) -> &[Purpose] {
+        match self {
+            Self::Preserve => &[],
+            Self::All => &Purpose::ALL,
+            Self::GuestPurpose(purpose) => std::slice::from_ref(purpose),
+        }
+    }
+
     pub fn binds_guest_history(self) -> bool {
-        matches!(self, Self::All | Self::GuestPurpose(Purpose::History))
+        self.purposes().contains(&Purpose::History)
     }
 }
 
@@ -379,6 +412,14 @@ impl LoginRequest {
         accounts: &dyn AccountReader,
         session: &Session,
     ) -> Result<(), String> {
+        self.validate(session, |uid| Ok(accounts.session(uid)?.is_some()))
+    }
+
+    fn validate(
+        self,
+        session: &Session,
+        saved: impl FnOnce(NonZeroU64) -> Result<bool, String>,
+    ) -> Result<(), String> {
         let uid = match self {
             Self::Refresh(uid)
             | Self::ForPurpose(LoginTarget { identity: Identity::Saved(uid), .. }) => uid,
@@ -387,7 +428,7 @@ impl LoginRequest {
         if uid != session.account().mid {
             return Err(format!("请登录原账号 UID {uid}。"));
         }
-        if matches!(self, Self::Refresh(_)) && accounts.session(uid)?.is_none() {
+        if matches!(self, Self::Refresh(_)) && !saved(uid)? {
             return Err("此账号已移除，请使用「添加账号」重新登录。".into());
         }
         Ok(())
@@ -398,11 +439,19 @@ impl LoginRequest {
         accounts: &dyn AccountReader,
         is_first_account: impl FnOnce() -> Result<bool, String>,
     ) -> Result<LoginAssignment, String> {
+        self.resolve(|purpose| accounts.selected(purpose), is_first_account)
+    }
+
+    fn resolve(
+        self,
+        selected: impl FnOnce(Purpose) -> Result<Identity, String>,
+        is_first_account: impl FnOnce() -> Result<bool, String>,
+    ) -> Result<LoginAssignment, String> {
         let guest_purpose = match self {
             Self::Refresh(_) => return Ok(LoginAssignment::Preserve),
             Self::Add => None,
             Self::ForPurpose(target) => {
-                if accounts.selected(target.purpose)? != target.identity {
+                if selected(target.purpose)? != target.identity {
                     return Err("账号用途已切换，请返回原页面重试。".into());
                 }
                 if target.identity != Identity::Guest {
@@ -438,7 +487,7 @@ impl PlaybackAccount {
 
 pub trait Accounts: AccountReader {
     fn accounts(&self) -> Result<Vec<Account>, String>;
-    fn assign(&self, purposes: &[Purpose], identity: Identity) -> Result<(), String>;
+    fn snapshot(&self) -> Result<(Vec<Account>, [Identity; Purpose::ALL.len()]), String>;
     fn preview_login(&self, request: LoginRequest) -> Result<LoginAssignment, String>;
     fn login(&self, request: LoginRequest, session: &Session) -> Result<LoginOutcome, String>;
     fn forget(&self, mid: NonZeroU64) -> Result<bool, String>;
@@ -450,25 +499,7 @@ pub trait Accounts: AccountReader {
         &self,
         purpose: Option<Purpose>,
         identity: Identity,
-    ) -> Result<Vec<Purpose>, String> {
-        let mut changed = Vec::new();
-        let previous_main = if purpose == Some(Purpose::Main) {
-            Some(self.selected(Purpose::Main)?)
-        } else {
-            None
-        };
-        for item in Purpose::ALL {
-            let current = self.selected(item)?;
-            let follows_main = previous_main == Some(current);
-            if (purpose.is_none_or(|purpose| purpose == item) || follows_main) && current != identity {
-                changed.push(item);
-            }
-        }
-        if !changed.is_empty() {
-            self.assign(&changed, identity)?;
-        }
-        Ok(changed)
-    }
+    ) -> Result<Vec<Purpose>, String>;
 }
 
 #[derive(Clone, Copy)]

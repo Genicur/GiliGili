@@ -94,6 +94,9 @@ pub trait Remote:
 
 pub trait Repositories: Send + Sync {
     fn accounts(&self) -> Result<Box<dyn accounts::Accounts>, String>;
+    fn account_revision(&self) -> Option<std::time::SystemTime> {
+        None
+    }
     fn history(&self) -> Result<Box<dyn history::History>, String>;
     fn playback_reader(&self) -> Result<Box<dyn history::PlaybackHistory>, String> {
         Ok(self.history()?)
@@ -158,6 +161,10 @@ impl Application {
 
     pub fn accounts(&self) -> Result<Box<dyn accounts::Accounts>, String> {
         self.repositories.accounts()
+    }
+
+    pub fn account_revision(&self) -> Option<std::time::SystemTime> {
+        self.repositories.account_revision()
     }
 
     pub fn history(&self) -> Result<Box<dyn history::History>, String> {

@@ -8,6 +8,7 @@ use std::{fs, io, path::PathBuf};
 struct Roots {
     files: PathBuf,
     cache: PathBuf,
+    accounts: PathBuf,
 }
 
 #[cfg(not(feature = "test-roots"))]
@@ -20,12 +21,26 @@ fn requires_explicit_roots(os: &str) -> bool {
     matches!(os, "android" | "ios" | "tvos")
 }
 
-#[cfg(any(not(feature = "test-roots"), test))]
-fn set_roots_in(slot: &OnceLock<Option<Roots>>, files: PathBuf, cache: PathBuf) -> io::Result<()> {
-    if !files.is_absolute() || !cache.is_absolute() || files == cache {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "需要独立的绝对路径"));
+impl Roots {
+    fn private(files: PathBuf, cache: PathBuf) -> Self {
+        Self { accounts: files.join("data"), files, cache }
     }
-    let requested = Roots { files, cache };
+
+    fn validate(&self) -> io::Result<()> {
+        if !self.files.is_absolute()
+            || !self.cache.is_absolute()
+            || !self.accounts.is_absolute()
+            || self.files == self.cache
+        {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "需要独立的绝对路径"));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(any(not(feature = "test-roots"), test))]
+fn set_roots_in(slot: &OnceLock<Option<Roots>>, requested: Roots) -> io::Result<()> {
+    requested.validate()?;
     if let Err(other) = slot.set(Some(requested))
         && slot.get() != Some(&other)
     {
@@ -46,17 +61,28 @@ fn roots_in(slot: &OnceLock<Option<Roots>>, explicit_only: bool) -> io::Result<O
     Ok(slot.get_or_init(|| None).as_ref())
 }
 
-#[cfg(not(feature = "test-roots"))]
 pub fn set_roots(files: PathBuf, cache: PathBuf) -> io::Result<()> {
-    set_roots_in(&ROOTS, files, cache)
+    bind(Roots::private(files, cache))
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios", target_os = "tvos")))]
+pub fn set_terminal_roots(files: PathBuf, cache: PathBuf) -> io::Result<()> {
+    let base = files.parent().ok_or_else(|| io::Error::other("找不到用户数据目录"))?;
+    bind(Roots {
+        accounts: base.join(APPLICATION_DIRECTORY),
+        files: files.join(APPLICATION_DIRECTORY),
+        cache: cache.join(APPLICATION_DIRECTORY),
+    })
+}
+
+#[cfg(not(feature = "test-roots"))]
+fn bind(requested: Roots) -> io::Result<()> {
+    set_roots_in(&ROOTS, requested)
 }
 
 #[cfg(feature = "test-roots")]
-pub fn set_roots(files: PathBuf, cache: PathBuf) -> io::Result<()> {
-    if !files.is_absolute() || !cache.is_absolute() || files == cache {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "需要独立的绝对路径"));
-    }
-    let requested = Roots { files, cache };
+fn bind(requested: Roots) -> io::Result<()> {
+    requested.validate()?;
     let mut slot = ROOTS.write().unwrap_or_else(|e| e.into_inner());
     match slot.as_ref() {
         None => {
@@ -132,8 +158,22 @@ pub fn http_cache_dir() -> Result<PathBuf, String> {
     cache_dir().map(|root| root.join("http-cache"))
 }
 
+pub fn accounts_root() -> Result<PathBuf, String> {
+    match roots().map_err(|error| error.to_string())? {
+        Some(roots) => Ok(roots.accounts),
+        None => data_root(),
+    }
+}
+
+pub fn accounts_dir() -> Result<PathBuf, String> {
+    ensure_dir(accounts_root()?)
+}
+
 pub fn data_dir() -> Result<PathBuf, String> {
-    let path = data_root()?;
+    ensure_dir(data_root()?)
+}
+
+fn ensure_dir(path: PathBuf) -> Result<PathBuf, String> {
     fs::create_dir_all(&path).map_err(|error| format!("无法创建应用数据目录。{error}"))?;
     Ok(path)
 }
@@ -158,7 +198,7 @@ mod tests {
         let ios_slot = OnceLock::new();
         let error = roots_in(&ios_slot, requires_explicit_roots("ios")).err().unwrap();
         assert_eq!(error.kind(), io::ErrorKind::NotConnected);
-        set_roots_in(&ios_slot, files.clone(), cache.clone()).unwrap();
+        set_roots_in(&ios_slot, Roots::private(files.clone(), cache.clone())).unwrap();
         let bound = roots_in(&ios_slot, requires_explicit_roots("ios")).unwrap().unwrap();
         assert_eq!(bound.files, files);
         assert_eq!(bound.cache, cache);
@@ -170,7 +210,9 @@ mod tests {
                 .is_none()
         );
         assert_eq!(
-            set_roots_in(&desktop_slot, files, cache).unwrap_err().kind(),
+            set_roots_in(&desktop_slot, Roots::private(files, cache))
+                .unwrap_err()
+                .kind(),
             io::ErrorKind::AlreadyExists
         );
     }

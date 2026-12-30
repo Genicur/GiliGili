@@ -322,6 +322,20 @@ fn open_page(
     let page = account_page(shell, browser, purpose, entry, feedback, close);
     page.rebuild();
     page.reload(true);
+    if crate::terminal() {
+        let initial = shell.identity_epoch.get_untracked();
+        effect(move || {
+            if shell.identity_epoch.get() != initial
+                && page
+                    .mode
+                    .with_untracked(|mode| matches!(mode, AccountMode::Directory { .. }))
+                && !page.reading.get_untracked()
+            {
+                page.session_health.with(|health| health.clear());
+                page.reload(true);
+            }
+        });
+    }
     if login || entry != Entry::Directory {
         let pending = stored(true);
         effect(move || {
@@ -514,9 +528,9 @@ fn page_content(page: AccountPage) -> View {
                         text(move || {
                             let width = page.rail.content_width(ctx.get());
                             if width < 40. * cell.0 {
-                                "账号存于本机，未加密"
+                                "与桌面版共用，未加密"
                             } else {
-                                "账号保存在本机终端专用目录，未加密"
+                                "与本机桌面版共用账号和用途选择，登录信息未加密"
                             }
                         })
                         .min_w_0()
@@ -737,7 +751,7 @@ impl AccountPage {
         };
         if self.snapshot.with(|s| {
             s.as_ref()
-                .is_some_and(|s| s.selected[purpose.index()].1 == Identity::Guest)
+                .is_some_and(|s| s.selected(purpose) == Identity::Guest)
         }) {
             LoginRequest::ForPurpose(app_core::accounts::LoginTarget {
                 purpose,
@@ -771,12 +785,10 @@ impl AccountPage {
                 .map(|key| Role {
                     key,
                     label: key.label(),
-                    selected: saved
-                        .as_ref()
-                        .and_then(|s| match s.selected[key.index()].1 {
-                            Identity::Guest => None,
-                            Identity::Saved(uid) => Some(uid),
-                        }),
+                    selected: saved.as_ref().and_then(|s| match s.selected(key) {
+                        Identity::Guest => None,
+                        Identity::Saved(uid) => Some(uid),
+                    }),
                 })
                 .to_vec();
             let manager = Manager { profiles, roles };

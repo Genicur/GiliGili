@@ -1,3 +1,4 @@
+pub use ui_model::accounts::{AccountMonitor, GUEST_MODE, SavedAccounts, removal_message};
 pub use app_core::accounts::numeric_uid;
 use app_core::accounts::{Accounts, Identity, Purpose};
 pub use app_core::video::VideoIdentity;
@@ -31,6 +32,15 @@ impl AccountChanges {
 
     pub fn notify(cx: &mut App, purpose: Option<Purpose>) {
         Self::publish(cx, true, |item| purpose.is_none_or(|purpose| purpose == item));
+    }
+
+    pub fn reconcile(previous: Option<&SavedAccounts>, current: &SavedAccounts, cx: &mut App) {
+        match previous {
+            Some(saved) if saved.accounts == current.accounts => {
+                Self::publish(cx, false, |purpose| saved.selected(purpose) != current.selected(purpose));
+            }
+            _ => Self::notify(cx, None),
+        }
     }
 
     pub fn switch(

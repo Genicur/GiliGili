@@ -6,7 +6,7 @@ use std::{
 
 use app_core::{
     Collection, Episode, SupporterAccess, VideoDetail, VideoPart,
-    accounts::{Buvid, Identity, Purpose, Session},
+    accounts::{MemoryAccounts, Session},
     article::Article,
     comments::{Comment, EmotePackage, Subject},
     danmaku::{AccountRule, Danmaku},
@@ -390,9 +390,7 @@ pub(crate) struct DemoState {
     pub next_id: u64,
 
     pub demo_session: Session,
-    pub saved_accounts: Vec<Session>,
-    pub selected_identities: HashMap<Purpose, Identity>,
-    pub buvids: Vec<(Identity, Buvid)>,
+    pub accounts: MemoryAccounts,
 
     pub creators: BTreeMap<NonZeroU64, CreatorRecord>,
     pub relationships: BTreeMap<NonZeroU64, Relationship>,

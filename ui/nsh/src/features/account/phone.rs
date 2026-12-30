@@ -30,11 +30,10 @@ impl AccountPage {
         if self.scope.get() == Some(Purpose::Main)
             && self.snapshot.with(|s| {
                 s.as_ref().is_some_and(|saved| {
-                    let main = saved.selected[Purpose::Main.index()].1;
+                    let main = saved.selected(Purpose::Main);
                     saved
-                        .selected
-                        .iter()
-                        .any(|(key, value)| *key != Purpose::Main && *value == main)
+                        .assignments()
+                        .any(|(key, value)| key != Purpose::Main && value == main)
                 })
             })
         {
@@ -489,14 +488,12 @@ impl AccountPage {
             })
             .unwrap_or_else(|| format!("UID {mid}"));
         let used = self.snapshot.with(|s| {
-            s.as_ref().is_some_and(|saved| {
-                saved
-                    .selected
-                    .iter()
-                    .any(|(_, value)| *value == Identity::Saved(mid))
-            })
+            s.as_ref()
+                .is_some_and(|saved| saved.assignments.contains(&Identity::Saved(mid)))
         });
-        let detail = if used {
+        let detail = if crate::terminal() {
+            format!("将从本机桌面版和终端版移除「{name}」，相关用途改用游客模式。")
+        } else if used {
             format!("移除「{name}」后，相关用途改用游客模式。")
         } else {
             format!("从本机移除「{name}」？")

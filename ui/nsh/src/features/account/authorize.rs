@@ -96,7 +96,7 @@ impl AccountPage {
     fn default_authorize_account(self) -> Option<NonZeroU64> {
         self.snapshot.with(|saved| {
             let saved = saved.as_ref()?;
-            device_login::default_account(&saved.accounts, saved.selected[Purpose::Main.index()].1)
+            device_login::default_account(&saved.accounts, saved.selected(Purpose::Main))
         })
     }
 

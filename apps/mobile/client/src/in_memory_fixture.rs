@@ -12,10 +12,7 @@ use std::{
 
 use app_core::{
     Application, NetworkPrefs, Repositories,
-    accounts::{
-        Account, AccountReader, Accounts, Buvid, Identity, LoginAssignment, LoginOutcome,
-        LoginRequest, Purpose, Session,
-    },
+    accounts::{Accounts, Identity, MemoryAccounts},
     backup::{BackupTransfer, WebDavPrefs},
     cache::{CacheStats, Key as CacheKey, ResponseCache},
     download::OfflineDownloads,
@@ -103,9 +100,6 @@ impl ResponseCache for MemoryCache {
 
 #[derive(Default)]
 struct MemoryState {
-    selected: HashMap<Purpose, Identity>,
-    sessions: Vec<Session>,
-    buvids: Vec<(Identity, Buvid)>,
     player_options: PlayerOptions,
     playback_settings: PlaybackSettings,
     resumes: HashMap<Bvid, ResumePoint>,
@@ -122,6 +116,7 @@ struct MemoryState {
 
 #[derive(Clone, Default)]
 struct MemoryRepositories {
+    accounts: MemoryAccounts,
     state: Arc<Mutex<MemoryState>>,
 }
 
@@ -133,139 +128,20 @@ impl MemoryRepositories {
         };
         Self {
             state: Arc::new(Mutex::new(state)),
+            accounts: MemoryAccounts::default(),
         }
     }
 }
 
 impl Repositories for MemoryRepositories {
     fn accounts(&self) -> Result<Box<dyn Accounts>, String> {
-        Ok(Box::new(MemoryAccounts {
-            state: self.state.clone(),
-        }))
+        Ok(Box::new(self.accounts.clone()))
     }
 
     fn history(&self) -> Result<Box<dyn History>, String> {
         Ok(Box::new(MemoryHistory {
             state: self.state.clone(),
         }))
-    }
-}
-
-struct MemoryAccounts {
-    state: Arc<Mutex<MemoryState>>,
-}
-
-impl AccountReader for MemoryAccounts {
-    fn selected(&self, purpose: Purpose) -> Result<Identity, String> {
-        Ok(self
-            .state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .selected
-            .get(&purpose)
-            .copied()
-            .unwrap_or(Identity::Guest))
-    }
-
-    fn session(&self, mid: NonZeroU64) -> Result<Option<Session>, String> {
-        Ok(self
-            .state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .sessions
-            .iter()
-            .find(|s| s.account().mid == mid)
-            .cloned())
-    }
-
-    fn buvid(&self, identity: Identity) -> Result<Option<Buvid>, String> {
-        Ok(self
-            .state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .buvids
-            .iter()
-            .find(|(id, _)| *id == identity)
-            .map(|(_, value)| value.clone()))
-    }
-}
-
-impl Accounts for MemoryAccounts {
-    fn accounts(&self) -> Result<Vec<Account>, String> {
-        Ok(self
-            .state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .sessions
-            .iter()
-            .map(|s| s.account().clone())
-            .collect())
-    }
-
-    fn assign(&self, purposes: &[Purpose], identity: Identity) -> Result<(), String> {
-        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        for &p in purposes {
-            s.selected.insert(p, identity);
-        }
-        Ok(())
-    }
-
-    fn preview_login(&self, request: LoginRequest) -> Result<LoginAssignment, String> {
-        let first = self
-            .state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .sessions
-            .is_empty();
-        request.assignment(self, || Ok(first))
-    }
-
-    fn login(&self, request: LoginRequest, session: &Session) -> Result<LoginOutcome, String> {
-        let assignment = self.preview_login(request)?;
-        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let mid = session.account().mid;
-        s.sessions.retain(|old| old.account().mid != mid);
-        s.sessions.push(session.clone());
-        if matches!(assignment, LoginAssignment::All) {
-            for p in Purpose::ALL {
-                s.selected.insert(p, Identity::Saved(mid));
-            }
-        } else if let LoginAssignment::GuestPurpose(p) = assignment {
-            s.selected.insert(p, Identity::Saved(mid));
-        }
-        Ok(LoginOutcome {
-            bound_guest_history: assignment.binds_guest_history(),
-        })
-    }
-
-    fn forget(&self, mid: NonZeroU64) -> Result<bool, String> {
-        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let before = s.sessions.len();
-        s.sessions.retain(|item| item.account().mid != mid);
-        for value in s.selected.values_mut() {
-            if *value == Identity::Saved(mid) {
-                *value = Identity::Guest;
-            }
-        }
-        Ok(s.sessions.len() < before)
-    }
-
-    fn forget_session(&self, session: &Session) -> Result<bool, String> {
-        self.forget(session.account().mid)
-    }
-
-    fn initialize_guest(&self, _previous: Option<&Buvid>, next: &Buvid) -> Result<bool, String> {
-        self.set_buvid(Identity::Guest, Some(next))?;
-        Ok(true)
-    }
-
-    fn set_buvid(&self, identity: Identity, value: Option<&Buvid>) -> Result<(), String> {
-        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        s.buvids.retain(|(id, _)| *id != identity);
-        if let Some(v) = value {
-            s.buvids.push((identity, v.clone()));
-        }
-        Ok(())
     }
 }
 

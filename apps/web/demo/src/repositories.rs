@@ -12,10 +12,7 @@ use std::{
 
 use app_core::{
     Repositories,
-    accounts::{
-        Account, AccountReader, Accounts, Buvid, Identity, LoginAssignment, LoginOutcome, LoginRequest,
-        Purpose, Session,
-    },
+    accounts::{Accounts, Identity},
     backup::{BackupTransfer, WebDavPrefs},
     download::OfflineDownloads,
     history::{
@@ -49,136 +46,12 @@ pub(crate) struct DemoRepositories {
 
 impl Repositories for DemoRepositories {
     fn accounts(&self) -> Result<Box<dyn Accounts>, String> {
-        Ok(Box::new(DemoAccounts { state: self.state.clone() }))
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(Box::new(state.accounts.clone()))
     }
 
     fn history(&self) -> Result<Box<dyn History>, String> {
         Ok(Box::new(DemoHistory { state: self.state.clone() }))
-    }
-}
-
-struct DemoAccounts {
-    state: Arc<Mutex<DemoState>>,
-}
-
-impl DemoAccounts {
-    fn with_state<T>(&self, f: impl FnOnce(&mut DemoState) -> Result<T, String>) -> Result<T, String> {
-        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        f(&mut guard)
-    }
-}
-
-impl AccountReader for DemoAccounts {
-    fn selected(&self, purpose: Purpose) -> Result<Identity, String> {
-        self.with_state(|s| Ok(s.selected_identities.get(&purpose).copied().unwrap_or(Identity::Guest)))
-    }
-
-    fn session(&self, mid: NonZeroU64) -> Result<Option<Session>, String> {
-        self.with_state(|s| Ok(s.saved_accounts.iter().find(|sess| sess.account().mid == mid).cloned()))
-    }
-
-    fn buvid(&self, identity: Identity) -> Result<Option<Buvid>, String> {
-        self.with_state(|s| Ok(s.buvids.iter().find_map(|(id, b)| (*id == identity).then(|| b.clone()))))
-    }
-}
-
-impl Accounts for DemoAccounts {
-    fn accounts(&self) -> Result<Vec<Account>, String> {
-        self.with_state(|s| Ok(s.saved_accounts.iter().map(|sess| sess.account().clone()).collect()))
-    }
-
-    fn assign(&self, purposes: &[Purpose], identity: Identity) -> Result<(), String> {
-        self.with_state(|s| {
-            if let Identity::Saved(uid) = identity
-                && !s.saved_accounts.iter().any(|sess| sess.account().mid == uid)
-            {
-                return Err(String::from("所选账号未在本机保存。"));
-            }
-            for &purpose in purposes {
-                s.selected_identities.insert(purpose, identity);
-            }
-            Ok(())
-        })
-    }
-
-    fn preview_login(&self, request: LoginRequest) -> Result<LoginAssignment, String> {
-        let first = self.with_state(|s| Ok(s.saved_accounts.is_empty()))?;
-        request.assignment(self, || Ok(first))
-    }
-
-    fn login(&self, request: LoginRequest, session: &Session) -> Result<LoginOutcome, String> {
-        request.validate_session(self, session)?;
-        let assignment = self.preview_login(request)?;
-        self.with_state(|s| {
-            let mid = session.account().mid;
-            if let Some(existing) = s.saved_accounts.iter_mut().find(|item| item.account().mid == mid) {
-                *existing = session.clone();
-            } else {
-                s.saved_accounts.push(session.clone());
-            }
-            let saved_id = Identity::Saved(mid);
-            if !s.buvids.iter().any(|(id, _)| *id == saved_id)
-                && let Some(guest_buvid) = s
-                    .buvids
-                    .iter()
-                    .find_map(|(id, b)| (*id == Identity::Guest).then(|| b.clone()))
-            {
-                s.buvids.push((saved_id, guest_buvid));
-            }
-            match assignment {
-                LoginAssignment::Preserve => {}
-                LoginAssignment::All => {
-                    for purpose in Purpose::ALL {
-                        s.selected_identities.insert(purpose, saved_id);
-                    }
-                }
-                LoginAssignment::GuestPurpose(purpose) => {
-                    s.selected_identities.insert(purpose, saved_id);
-                }
-            }
-            Ok(LoginOutcome {
-                bound_guest_history: assignment.binds_guest_history(),
-            })
-        })
-    }
-
-    fn forget(&self, mid: NonZeroU64) -> Result<bool, String> {
-        self.with_state(|s| {
-            let before = s.saved_accounts.len();
-            s.saved_accounts.retain(|sess| sess.account().mid != mid);
-            let removed = s.saved_accounts.len() < before;
-            if removed {
-                let fallback = s
-                    .saved_accounts
-                    .first()
-                    .map(|sess| Identity::Saved(sess.account().mid))
-                    .unwrap_or(Identity::Guest);
-                for identity in s.selected_identities.values_mut() {
-                    if *identity == Identity::Saved(mid) {
-                        *identity = fallback;
-                    }
-                }
-            }
-            Ok(removed)
-        })
-    }
-
-    fn forget_session(&self, session: &Session) -> Result<bool, String> {
-        self.forget(session.account().mid)
-    }
-
-    fn initialize_guest(&self, _previous: Option<&Buvid>, next: &Buvid) -> Result<bool, String> {
-        self.set_buvid(Identity::Guest, Some(next)).map(|()| true)
-    }
-
-    fn set_buvid(&self, identity: Identity, value: Option<&Buvid>) -> Result<(), String> {
-        self.with_state(|s| {
-            s.buvids.retain(|(id, _)| *id != identity);
-            if let Some(v) = value {
-                s.buvids.push((identity, v.clone()));
-            }
-            Ok(())
-        })
     }
 }
 
