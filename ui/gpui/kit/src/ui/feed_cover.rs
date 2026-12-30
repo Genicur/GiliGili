@@ -1526,12 +1526,12 @@ mod tests {
     #[test]
     fn reflow_keeps_visible_covers_painted_while_uploading_new_sizes() {
         use gpui_kit::{Context, TestAppContext, TestDispatcher, div, prelude::*, px, size};
-        use super::super::{ImageClaimScope, begin_image_cache_frame};
+        use super::super::begin_image_cache_frame;
 
         struct Grid;
         impl Render for Grid {
             fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-                begin_image_cache_frame(window, 1, ImageClaimScope::Visit, cx);
+                begin_image_cache_frame(window, 1, cx);
                 begin_feed_cover_frame(window, FeedCoverFrame::Home, cx);
                 ImageCache::set_motion(Motion { horizontal: false, speed: 12. }, window, cx);
                 let (columns, width) = if window.viewport_size().width < px(500.) {

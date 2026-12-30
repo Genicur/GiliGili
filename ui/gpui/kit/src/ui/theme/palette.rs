@@ -34,7 +34,6 @@ struct WallpaperPanel {
 struct WallpaperColors {
     on_selection: u32,
     panel_accent: u32,
-    panel_selection: u32,
     chrome_accent: u32,
     focus_ring: u32,
 }
@@ -176,7 +175,6 @@ impl Palette {
         palette.colors = Some(WallpaperColors {
             on_selection: palette.accent,
             panel_accent: palette.accent,
-            panel_selection: palette.accent,
             chrome_accent: palette.accent,
             focus_ring: palette.accent,
         });
@@ -223,8 +221,6 @@ impl Palette {
             let selection = self.selection_fill();
             let selected = luminance(u32::from(backdrop.blend(selection)) >> 8);
             let selected_chrome = luminance(u32::from(chrome.blend(selection)) >> 8);
-            let selected_panel = luminance(u32::from(backdrop.blend(surface).blend(selection)) >> 8);
-            colors.panel_selection = readable(colors.panel_selection, selected_panel, 4.5);
             colors.on_selection = readable(colors.on_selection, selected, 4.5);
             colors.chrome_accent = readable(self.accent, selected_chrome, 4.5);
             colors.panel_accent = readable(self.accent, panel, 4.5);
@@ -257,10 +253,6 @@ impl Palette {
 
     pub fn panel_accent(self) -> u32 {
         self.colors.map_or(self.accent, |colors| colors.panel_accent)
-    }
-
-    pub fn panel_selection(self) -> u32 {
-        self.colors.map_or(self.accent, |colors| colors.panel_selection)
     }
 
     pub fn focus_ring(self) -> u32 {
@@ -515,14 +507,6 @@ impl Palette {
         rgb(self.chrome).opacity(opacity)
     }
 
-    pub fn chrome_divider(self) -> Rgba {
-        if self.has_wallpaper() && self.chrome == self.background {
-            gpui_kit::transparent_black().into()
-        } else {
-            self.panel_border()
-        }
-    }
-
     pub fn chrome_fill(self) -> Rgba {
         let opacity = if self.has_wallpaper() && self.chrome == self.background {
             0.
@@ -618,7 +602,8 @@ impl Palette {
         self
     }
 
-    pub fn has_window_backdrop(self) -> bool {
+    #[cfg(test)]
+    fn has_window_backdrop(self) -> bool {
         !self.backdrop.is_opaque()
     }
 
@@ -749,7 +734,6 @@ impl Palette {
         self.accent = readable(fill, limit(&[self.selection]));
         if let Some(wallpaper) = &mut self.colors {
             wallpaper.on_selection = self.accent;
-            wallpaper.panel_selection = self.accent;
         }
         if colors.accent.is_some() || (self.primary.is_none() && self.accent != requested) {
             self.primary = self.primary.map(|_| self.accent);
@@ -861,10 +845,6 @@ mod tests {
                     check_text(p.accent, backdrop);
                     check_text(p.panel_accent(), over(p.surface_fill()));
                     check_text(p.selection_ink(), over(p.soft_fill(0.14)));
-                    check_text(
-                        p.panel_selection(),
-                        u32::from(rgb(backdrop).blend(p.surface_fill()).blend(p.soft_fill(0.14))) >> 8,
-                    );
                     check_text(
                         p.chrome_accent(),
                         u32::from(rgb(backdrop).blend(p.navigation_fill()).blend(p.selection_fill()))
@@ -992,7 +972,6 @@ mod tests {
                     assert_eq!(palette.navigation_fill().a, f32::from(chrome_opacity) / 100.);
                     assert_eq!(palette.navigation_divider().a > 0., chrome_divider);
                     assert_eq!(palette.chrome_fill().a, 0.);
-                    assert_eq!(palette.chrome_divider().a, 0.);
                 }
             }
         }

@@ -24,15 +24,6 @@ pub fn icon_button(id: impl Into<ElementId>, icon: IconName, label: &'static str
         .accessibility_label(label)
 }
 
-pub fn navigation_button(
-    id: impl Into<ElementId>,
-    icon: IconName,
-    label: &'static str,
-    size: f32,
-) -> Button {
-    icon_button(id, icon, label, size)
-}
-
 #[derive(IntoElement)]
 struct ToolbarHint(gpui_kit::SharedString);
 
@@ -54,7 +45,7 @@ pub fn hinted_icon_button(
             .tooltip(label)
             .accessibility_label(label)
             .child(ToolbarHint(key)),
-        None => navigation_button(id, icon, label, TOOLBAR_BUTTON),
+        None => icon_button(id, icon, label, TOOLBAR_BUTTON),
     }
 }
 
@@ -240,7 +231,7 @@ mod tests {
         struct Bar(Vec<usize>);
         impl Render for Bar {
             fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-                let button = navigation_button("go", IconName::Search, "搜索", 32.)
+                let button = icon_button("go", IconName::Search, "搜索", 32.)
                     .on_click(cx.listener(|bar, _, _, _| bar.0.push(1)));
                 let tab = ToolbarTab::new("推荐", true, cx.listener(|bar, _, _, _| bar.0.push(2)));
                 div().flex().child(button).child(tab.segment(1., Palette::DARK))

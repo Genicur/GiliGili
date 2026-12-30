@@ -757,7 +757,8 @@ impl Hint {
         }
     }
 
-    pub fn active_volume(&self) -> Option<VolumeHint> {
+    #[cfg(test)]
+    pub(crate) fn active_volume(&self) -> Option<VolumeHint> {
         if !self.visible {
             return None;
         }

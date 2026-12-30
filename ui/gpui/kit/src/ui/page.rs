@@ -197,7 +197,6 @@ pub struct PageLayout {
     scroll: ScrollHandle,
     header: AnyElement,
     body: Stateful<Div>,
-    footer: Option<AnyElement>,
     content_width: Option<Pixels>,
     library: bool,
 }
@@ -274,7 +273,6 @@ impl PageLayout {
             scroll: scroll.clone(),
             header: header.into_any_element(),
             body,
-            footer: None,
             content_width: None,
             library: false,
         }
@@ -315,11 +313,6 @@ impl PageLayout {
         }
     }
 
-    pub fn footer(mut self, footer: Option<impl IntoElement>) -> Self {
-        self.footer = footer.map(IntoElement::into_any_element);
-        self
-    }
-
     pub fn content_width(mut self, width: Option<Pixels>) -> Self {
         self.content_width = width;
         self
@@ -354,7 +347,6 @@ impl PageLayout {
                 &self.scroll,
                 body.pb_4().when(gutter, |body| body.pr(LIBRARY_SCROLL_GUTTER)),
             ))
-            .children(self.footer)
     }
 }
 

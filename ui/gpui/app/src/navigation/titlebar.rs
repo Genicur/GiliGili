@@ -26,8 +26,7 @@ use crate::{
 
 use super::{TheaterView, theater};
 use ui_kit::ui::toolbar::{
-    TOOLBAR_BUTTON, ToolbarButton, ToolbarTab, hinted_icon_button, navigation_button as icon_button,
-    toolbar_tabs_menu,
+    TOOLBAR_BUTTON, ToolbarButton, ToolbarTab, hinted_icon_button, icon_button, toolbar_tabs_menu,
 };
 
 const TOOLBAR_INSET: f32 = 8.;

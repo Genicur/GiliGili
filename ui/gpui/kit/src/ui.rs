@@ -76,7 +76,7 @@ pub use feed_cover::{FeedCoverFrame, begin_feed_cover_frame, feed_cover, release
 #[cfg(feature = "memory-soak")]
 pub use feed_cover::take_painted_covers;
 use image_cache::{ImageCache, ImageKey, PageImage};
-pub use image_cache::{ImageClaimScope, begin_image_cache_frame, release_visit_images};
+pub use image_cache::{begin_image_cache_frame, release_visit_images};
 pub use theme::Palette;
 
 const BASE_REM_PX: f32 = 14.;
@@ -1435,7 +1435,7 @@ mod tests {
 
         impl Render for LocalHost {
             fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-                begin_image_cache_frame(window, self.visit, ImageClaimScope::Visit, cx);
+                begin_image_cache_frame(window, self.visit, cx);
                 div().size_full().children(self.path.clone().map(|path| {
                     div().w(px(64.)).h(px(64.)).child(local_cover(
                         Some(path),

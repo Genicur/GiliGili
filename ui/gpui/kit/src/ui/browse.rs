@@ -150,30 +150,21 @@ pub fn section_divider(section: Div, palette: Palette) -> Div {
 }
 
 pub struct BrowseSections {
-    column: Div,
     header: Option<Div>,
 }
 
 impl BrowseSections {
     pub fn new() -> Self {
-        Self {
-            column: div().flex().flex_col().pt_2().gap_4(),
-            header: None,
-        }
+        Self { header: None }
     }
 
     pub fn tabbed(header: impl IntoElement, palette: Palette) -> Self {
         let header = section_divider(div().flex().flex_col().pb_2(), palette).child(header);
-        Self { header: Some(header), ..Self::new() }
-    }
-
-    pub fn leading(mut self, element: Option<impl IntoElement>) -> Self {
-        self.column = self.column.children(element);
-        self
+        Self { header: Some(header) }
     }
 
     pub fn render(self) -> Div {
-        self.column.children(self.header)
+        div().flex().flex_col().pt_2().gap_4().children(self.header)
     }
 }
 

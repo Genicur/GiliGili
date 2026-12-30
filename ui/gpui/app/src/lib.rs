@@ -2223,8 +2223,7 @@ impl Render for MainView {
             self.reduce_live_preview_motion(window, cx);
             self.clear_feed_preview(Some(window), cx);
         }
-        let image_scope = self.history.current().image_claim_scope();
-        ui::begin_image_cache_frame(window, self.history.current_visit_id(), image_scope, cx);
+        ui::begin_image_cache_frame(window, self.history.current_visit_id(), cx);
         let feed_cover_frame = match self.history.current() {
             Route::List(Page::Home(_), _) => ui::FeedCoverFrame::Home,
             Route::List(Page::Section(Destination::Search), _) => ui::FeedCoverFrame::Search,
@@ -2742,14 +2741,6 @@ impl Render for MainView {
     }
 }
 
-pub fn run<B: Backend + 'static>(
-    local: impl LocalData<Settings> + 'static,
-    playback_backend: impl FnOnce(Application) -> B + 'static,
-    connect: impl FnOnce(&app_core::NetworkPrefs) -> Result<Application, String> + Send + 'static,
-) {
-    run_with_input(local, playback_backend, connect, StartupInput::FromEnv, false, |_, _| {});
-}
-
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run_with_target<B: Backend + 'static>(
     local: impl LocalData<Settings> + 'static,
@@ -2767,13 +2758,17 @@ pub fn run_with_target<B: Backend + 'static>(
     );
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 enum StartupInput {
+    #[cfg(any(feature = "playback-test", feature = "memory-soak"))]
     FromEnv,
-    #[cfg(not(target_arch = "wasm32"))]
     Resolved(Option<app_core::cli::LaunchTarget>),
 }
 
-#[cfg(any(feature = "playback-test", feature = "memory-soak"))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(feature = "playback-test", feature = "memory-soak")
+))]
 fn run_with<B: Backend + 'static>(
     local: impl LocalData<Settings> + 'static,
     playback_backend: impl FnOnce(Application) -> B + 'static,
@@ -2784,6 +2779,7 @@ fn run_with<B: Backend + 'static>(
     run_with_input(local, playback_backend, connect, StartupInput::FromEnv, background, started);
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn run_with_input<B: Backend + 'static>(
     local: impl LocalData<Settings> + 'static,
     playback_backend: impl FnOnce(Application) -> B + 'static,
@@ -2797,10 +2793,6 @@ fn run_with_input<B: Backend + 'static>(
     .then(ui_core::time::Instant::now);
     let perf_worker = std::env::var_os("GILIGILI_PERF_WORKER");
     let passive = !background && perf_worker.as_deref() == Some(std::ffi::OsStr::new("1"));
-    #[cfg(target_arch = "wasm32")]
-    let _ = startup_input;
-    #[cfg(target_arch = "wasm32")]
-    let (activations, restore_session) = (async_channel::unbounded().1, false);
     #[cfg(any(target_os = "linux", windows))]
     let (activations, restore_session) = if background
         || matches!(
@@ -2810,6 +2802,7 @@ fn run_with_input<B: Backend + 'static>(
         (async_channel::unbounded().1, false)
     } else {
         match match startup_input {
+            #[cfg(any(feature = "playback-test", feature = "memory-soak"))]
             StartupInput::FromEnv => platform::desktop::links::start(),
             StartupInput::Resolved(target) => platform::desktop::links::start_with_target(target),
         } {
@@ -2848,6 +2841,7 @@ fn run_with_input<B: Backend + 'static>(
 
         let (sender, receiver) = async_channel::unbounded();
         let initial = match startup_input {
+            #[cfg(any(feature = "playback-test", feature = "memory-soak"))]
             StartupInput::FromEnv => Activation::from_args(std::env::args_os().skip(1)),
             StartupInput::Resolved(target) => Activation::from_launch_target(target),
         };
@@ -2888,10 +2882,7 @@ fn run_with_input<B: Backend + 'static>(
                 Err(error) => {
                     local.record_error("无法初始化网络", &error);
                     eprintln!("无法初始化网络。{error}");
-                    #[cfg(not(target_arch = "wasm32"))]
                     std::process::exit(1);
-                    #[cfg(target_arch = "wasm32")]
-                    return;
                 }
             };
         let startup::Data {
@@ -3021,10 +3012,7 @@ fn run_with_input<B: Backend + 'static>(
             if let Err(error) = opening.await {
                 local.record_error("无法打开主窗口", &error.to_string());
                 eprintln!("Could not open the {APP_NAME} window: {error:#}");
-                #[cfg(not(target_arch = "wasm32"))]
                 std::process::exit(1);
-                #[cfg(target_arch = "wasm32")]
-                return;
             }
             if background || passive {
                 return;
@@ -3060,7 +3048,7 @@ pub fn run_web<B: Backend + 'static>(
 ) -> gpui::ApplicationHandle {
     let local: Arc<dyn LocalData<Settings>> = Arc::new(local);
     diagnostics::install_panic_hook(local.clone());
-    let startup = startup::prepare_web(local.clone(), connect, false);
+    let startup = startup::prepare_web(local.clone(), connect);
     let app = app.with_assets(ui::icons::Icons).with_quit_mode(QuitMode::Explicit);
     app.run_embedded(move |cx| {
         cx.set_global(gpui::ScrollPhysics::Exponential { decay_per_ms: 0.9975 });

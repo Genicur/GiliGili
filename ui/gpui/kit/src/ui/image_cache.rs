@@ -80,12 +80,6 @@ struct WindowClaims {
     waiting: HashSet<EntityId>,
 }
 
-#[derive(Clone, Copy)]
-pub enum ImageClaimScope {
-    Visit,
-    Frame,
-}
-
 enum ClaimChange {
     None,
     NewVisit(HashSet<ImageKey>),
@@ -93,7 +87,7 @@ enum ClaimChange {
 }
 
 impl WindowClaims {
-    fn begin_frame(&mut self, visit: u64, _scope: ImageClaimScope) -> ClaimChange {
+    fn begin_frame(&mut self, visit: u64) -> ClaimChange {
         if self.visit != Some(visit) {
             self.visit = Some(visit);
             self.nearby.clear();
@@ -374,7 +368,7 @@ impl ImageCache {
                 .get(&id)
                 .and_then(|claims| claims.visit)
                 .unwrap_or(0);
-            begin_image_cache_frame(window, visit, ImageClaimScope::Frame, cx);
+            begin_image_cache_frame(window, visit, cx);
         }
         let key = A::key(source);
         if !Self::ensure_started::<A>(source, &key, Priority::Cover, cx) {
@@ -743,7 +737,7 @@ impl ImageCache {
     }
 }
 
-pub fn begin_image_cache_frame(window: &Window, visit: u64, scope: ImageClaimScope, cx: &mut App) {
+pub fn begin_image_cache_frame(window: &Window, visit: u64, cx: &mut App) {
     ImageCache::ensure(cx);
     #[cfg(target_os = "macos")]
     ImageCache::sample_gpu(window.frame_time(), cx);
@@ -755,7 +749,7 @@ pub fn begin_image_cache_frame(window: &Window, visit: u64, scope: ImageClaimSco
     let shrinking = bytes < claims.viewport_bytes;
     claims.resize_frame = (bytes != claims.viewport_bytes).then(|| window.frame_time());
     claims.viewport_bytes = bytes;
-    let (previous, changed) = match claims.begin_frame(visit, scope) {
+    let (previous, changed) = match claims.begin_frame(visit) {
         ClaimChange::None if !shrinking => return,
         ClaimChange::None => (HashSet::new(), false),
         ClaimChange::NewVisit(previous) => (previous, true),
@@ -828,14 +822,14 @@ mod tests {
     #[test]
     fn resizing_and_scrolling_release_emotes_top_cropped_and_sized_images_each_frame() {
         let mut window = WindowClaims::default();
-        window.begin_frame(1, ImageClaimScope::Visit);
+        window.begin_frame(1);
         let emote = ImageKey::Cover(CoverVariant::Emote.source("emote"));
         let top = ImageKey::Cover(CoverVariant::TopCropped(app_core::CoverSize::VIDEO).source("tall"));
         for width in 1..20 {
             let size = super::super::cover_size(gpui_kit::px(width as f32), gpui_kit::px(80.), 2.);
             let art = ImageKey::Cover(CoverVariant::Contained(size).source("art"));
             window.images.extend([emote.clone(), top.clone(), art.clone()]);
-            let ClaimChange::PreviousFrame(old) = window.begin_frame(1, ImageClaimScope::Visit) else {
+            let ClaimChange::PreviousFrame(old) = window.begin_frame(1) else {
                 panic!("expected previous frame claims");
             };
             assert_eq!(old.len(), 3);
@@ -860,28 +854,24 @@ mod tests {
         let key = ImageKey::Cover(CoverVariant::Emote.source("shared"));
         let mut first = WindowClaims::default();
         let mut second = WindowClaims::default();
-        first.begin_frame(2, ImageClaimScope::Visit);
-        second.begin_frame(2, ImageClaimScope::Visit);
+        first.begin_frame(2);
+        second.begin_frame(2);
         first.images.insert(key.clone());
         second.images.insert(key.clone());
-        let ClaimChange::PreviousFrame(released) = first.begin_frame(2, ImageClaimScope::Visit) else {
+        let ClaimChange::PreviousFrame(released) = first.begin_frame(2) else {
             panic!("expected emote claim to be released between frames");
         };
         assert!(released.contains(&key));
         assert!(!first.images.contains(&key));
         assert!(second.images.contains(&key));
         first.images.insert(key.clone());
-        assert!(matches!(
-            first.begin_frame(3, ImageClaimScope::Visit),
-            ClaimChange::NewVisit(_)
-        ));
+        assert!(matches!(first.begin_frame(3), ClaimChange::NewVisit(_)));
         assert!(!first.images.contains(&key));
         assert!(second.images.contains(&key));
     }
 
     #[test]
     fn scrolling_browse_routes_reclaim_old_covers_and_can_revisit_them() {
-        let scope = ImageClaimScope::Frame;
         let mut claims = WindowClaims::default();
         let keys: Vec<_> = (0..4096)
             .map(|i| {
@@ -891,7 +881,7 @@ mod tests {
             })
             .collect();
         for start in (0..=keys.len() - 16).step_by(8).chain([0]) {
-            claims.begin_frame(1, scope);
+            claims.begin_frame(1);
             claims.images.extend(keys[start..start + 16].iter().cloned());
             assert_eq!(claims.images.len(), 16);
             assert!(claims.images.contains(&keys[start]));
@@ -905,10 +895,10 @@ mod tests {
         let second =
             ImageKey::Cover(CoverVariant::Contained(app_core::CoverSize::VIDEO).source("second"));
         let mut claims = WindowClaims::default();
-        claims.begin_frame(3, ImageClaimScope::Frame);
+        claims.begin_frame(3);
         claims.images.extend([first.clone(), second.clone()]);
 
-        let ClaimChange::PreviousFrame(previous) = claims.begin_frame(3, ImageClaimScope::Frame) else {
+        let ClaimChange::PreviousFrame(previous) = claims.begin_frame(3) else {
             panic!("expected claims from the preceding frame");
         };
         claims.images.insert(second.clone());
@@ -953,7 +943,7 @@ mod tests {
         }
         impl Render for Page {
             fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-                begin_image_cache_frame(window, 1, ImageClaimScope::Visit, cx);
+                begin_image_cache_frame(window, 1, cx);
                 div().size_full().child(self.tick.to_string()).children(
                     self.row
                         .clone()
