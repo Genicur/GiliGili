@@ -384,16 +384,11 @@ impl LiveView {
     }
 
     fn set_audio_delay(&mut self, ms: i32, cx: &mut Context<Self>) {
-        let next = media_core::playback::normalize_audio_delay_ms(ms);
-        if self.prefs.audio_delay_ms == next {
-            return;
-        }
-        self.prefs.audio_delay_ms = next;
-        if let Some(active) = self.active() {
-            active.player.send(Command::SetAudioDelay(next));
-        }
-        cx.emit(MediaChange::AudioDelay(next));
-        cx.notify();
+        let player = match &self.state {
+            State::Active(active) => Some(active.player.as_ref()),
+            _ => None,
+        };
+        ui_kit::ui::player::apply_audio_delay(&mut self.prefs.audio_delay_ms, ms, player, cx);
     }
 
     pub fn activate(&mut self, prefs: MediaPrefs, window: &mut Window, cx: &mut Context<Self>) {

@@ -152,7 +152,7 @@ fn workspace_dependencies_respect_architecture_boundaries() -> Result<(), Box<dy
             ],
             "ui-dynamics" => &["app-core", "ui-account", "ui-comments", "ui-core", "ui-kit"],
             "ui-library" => &["app-core", "ui-account", "ui-core", "ui-kit"],
-            "ui-messages" => &["app-core", "platform", "ui-account", "ui-comments", "ui-core", "ui-kit"],
+            "ui-messages" => &["app-core", "ui-account", "ui-comments", "ui-core", "ui-kit"],
             "ui-settings" => &[
                 "app-core",
                 "media-core",

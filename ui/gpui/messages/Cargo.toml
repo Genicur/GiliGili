@@ -16,7 +16,6 @@ app-core.workspace = true
 chrono.workspace = true
 gpui.workspace = true
 gpui-kit.workspace = true
-regex.workspace = true
 ui-account.workspace = true
 ui-comments.workspace = true
 ui-core.workspace = true

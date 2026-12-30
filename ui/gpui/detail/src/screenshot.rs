@@ -1,13 +1,10 @@
 use std::time::Duration;
 
 use app_core::pgc::SeasonKind;
-use gpui_kit::{
-    Context, Window,
-    component::{WindowExt, button::Button},
-};
+use gpui_kit::{Context, Window, component::button::Button};
 use ui_core::{export::ScreenshotKind, services::CurrentSettings};
 use ui_kit::ui;
-use ui_kit::ui::player::frame::{ScreenshotCapture, notify_screenshot_saved, save_screenshot};
+use ui_kit::ui::player::frame::{ScreenshotCapture, spawn_screenshot_save};
 
 use super::{DetailView, Load, PlaybackKind};
 
@@ -53,17 +50,6 @@ impl DetailView {
         };
         let prefs = cx.global::<CurrentSettings>().0.media.screenshot.clone();
         let capture = ScreenshotCapture { title, author, id, position, kind };
-        let saving = save_screenshot(frame, player, prefs, capture, cx.background_executor());
-        window
-            .spawn(cx, async move |cx| {
-                let result = saving.await;
-                let _ = cx.update(|window, cx| match result {
-                    Ok(path) => notify_screenshot_saved(path, window, cx),
-                    Err(error) => {
-                        window.push_notification(format!("保存截图失败。{error}"), cx);
-                    }
-                });
-            })
-            .detach();
+        spawn_screenshot_save(frame, player, prefs, capture, window, cx);
     }
 }

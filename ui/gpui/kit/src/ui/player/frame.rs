@@ -16,8 +16,8 @@ use ui_core::time::FrameInstant as Instant;
 
 use gpui_kit::{
     AnyWindowHandle, App, BackgroundExecutor, Context, Div, Entity, EntityId, ObjectFit, Pixels,
-    RenderImage, Size, Subscription, Task, Window, base::ElementExt, canvas, div, img, prelude::*, px,
-    size,
+    RenderImage, Size, Subscription, Task, Window, base::ElementExt, canvas, component::WindowExt, div,
+    img, prelude::*, px, size,
 };
 use media_core::playback::{DisplayTiming, PictureFit, StartupStage, StartupTrace, VideoCommand};
 use media_output::{BgraImage, Command, Frame, FrameRelease, OutputGate, Player, SharedFrame};
@@ -553,11 +553,11 @@ impl ScreenshotCapture {
     }
 }
 
-pub fn notify_screenshot_saved(path: PathBuf, window: &mut Window, cx: &mut App) {
+fn notify_screenshot_saved(path: PathBuf, window: &mut Window, cx: &mut App) {
     export::notify_saved("截图", &path, window, cx);
 }
 
-pub fn save_screenshot(
+fn save_screenshot(
     frame: RenderedFrame,
     player: Option<&dyn Player>,
     mut prefs: ScreenshotPrefs,
@@ -576,6 +576,28 @@ pub fn save_screenshot(
         let now = chrono::Local::now().naive_local();
         executor.spawn(async move { write_screenshot(image.await?, &prefs, &capture, now) })
     }
+}
+
+pub fn spawn_screenshot_save<V: 'static>(
+    frame: RenderedFrame,
+    player: Option<&dyn Player>,
+    prefs: ScreenshotPrefs,
+    capture: ScreenshotCapture,
+    window: &Window,
+    cx: &mut Context<V>,
+) {
+    let saving = save_screenshot(frame, player, prefs, capture, cx.background_executor());
+    window
+        .spawn(cx, async move |cx| {
+            let result = saving.await;
+            let _ = cx.update(|window, cx| match result {
+                Ok(path) => notify_screenshot_saved(path, window, cx),
+                Err(error) => {
+                    window.push_notification(format!("保存截图失败。{error}"), cx);
+                }
+            });
+        })
+        .detach();
 }
 
 #[cfg(not(target_arch = "wasm32"))]

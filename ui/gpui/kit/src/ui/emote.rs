@@ -1,6 +1,7 @@
 use std::{
     collections::{HashMap, HashSet},
     io::Cursor,
+    ops::Range,
     sync::{Arc, Weak},
     time::Duration,
 };
@@ -29,6 +30,36 @@ const LIMITS: AnimationLimits = AnimationLimits { frames: 100, bytes: 4 * 1024 *
 const MIN_DELAY: Duration = Duration::from_millis(20);
 const MIN_WAKE_DELAY: Duration = Duration::from_millis(1);
 const FRAME_CLOCK_COALESCE: Duration = Duration::from_millis(1);
+
+pub fn emote_token_ranges(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
+    let bytes = text.as_bytes();
+    let mut index = 0;
+    std::iter::from_fn(move || {
+        let mut open = None;
+        while index < bytes.len() {
+            let byte = bytes[index];
+            let pos = index;
+            index += 1;
+            match byte {
+                b'[' => open = Some(pos),
+                b'\r' | b'\n' => open = None,
+                b']' => {
+                    if let Some(start) = open.take()
+                        && pos > start + 1
+                    {
+                        return Some(start..pos + 1);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    })
+}
+
+pub fn has_emote_token(text: &str) -> bool {
+    emote_token_ranges(text).next().is_some()
+}
 
 fn source(url: &Arc<str>) -> CoverSource {
     CoverSource { url: url.clone(), variant: CoverVariant::Emote }
@@ -1306,6 +1337,35 @@ mod tests {
         draw(cx);
         assert!(has_frame(cx, &static_image, 0));
         assert!(!has_armed_timer(cx));
+    }
+
+    #[test]
+    fn emote_token_scanner_matches_non_empty_single_line_bracketed_tokens() {
+        fn collect(text: &str) -> Vec<&str> {
+            emote_token_ranges(text).map(|range| &text[range]).collect()
+        }
+
+        assert!(collect("").is_empty());
+        assert!(!has_emote_token(""));
+        assert!(collect("[]").is_empty());
+        assert!(!has_emote_token("[]"));
+        assert!(collect("plain text without brackets").is_empty());
+        assert!(collect("[unclosed").is_empty());
+        assert!(collect("]unopened").is_empty());
+        assert!(collect("[line1\nline2]").is_empty());
+        assert!(collect("[line1\rline2]").is_empty());
+        assert!(collect("[line1\r\nline2]").is_empty());
+        assert!(collect("[]a]").is_empty());
+
+        assert_eq!(collect("[doge]"), vec!["[doge]"]);
+        assert!(has_emote_token("prefix [doge] suffix"));
+        assert_eq!(collect("[a][b]"), vec!["[a]", "[b]"]);
+        assert_eq!(collect("[a[b]"), vec!["[b]"]);
+        assert_eq!(collect("[[a]]"), vec!["[a]"]);
+        assert_eq!(collect("[][a]"), vec!["[a]"]);
+        assert_eq!(collect("][表情] mid [😀][x]"), vec!["[表情]", "[😀]", "[x]"]);
+        assert_eq!(collect("[bad\n[ok]"), vec!["[ok]"]);
+        assert_eq!(collect("[bad\r[ok]"), vec!["[ok]"]);
     }
 
     #[cfg(feature = "memory-soak")]

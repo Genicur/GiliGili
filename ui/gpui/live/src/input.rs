@@ -1,5 +1,5 @@
 use ui_kit::ui::player::overlay::PlayerControls;
-use gpui_kit::{Context, ScrollEvent, Window, component::WindowExt};
+use gpui_kit::{Context, ScrollEvent, Window};
 
 use ui_core::{
     export::ScreenshotKind,
@@ -8,7 +8,7 @@ use ui_core::{
 };
 use ui_kit::ui::player::{
     danmaku_hint,
-    frame::{ScreenshotCapture, notify_screenshot_saved, save_screenshot},
+    frame::{ScreenshotCapture, spawn_screenshot_save},
     input::{FullscreenMode, ScrollAction, editing_input, playback_character, scroll_action},
     volume::{STEP, VolumeAction},
 };
@@ -324,17 +324,6 @@ impl LiveView {
             position: None,
             kind: ScreenshotKind::Live,
         };
-        let saving = save_screenshot(frame, player, prefs, capture, cx.background_executor());
-        window
-            .spawn(cx, async move |cx| {
-                let result = saving.await;
-                let _ = cx.update(|window, cx| match result {
-                    Ok(path) => notify_screenshot_saved(path, window, cx),
-                    Err(error) => {
-                        window.push_notification(format!("保存截图失败。{error}"), cx);
-                    }
-                });
-            })
-            .detach();
+        spawn_screenshot_save(frame, player, prefs, capture, window, cx);
     }
 }

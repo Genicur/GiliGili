@@ -20,7 +20,8 @@ use std::{f32::consts::TAU, time::Duration};
 use ui_core::time::FrameInstant as Instant;
 
 use gpui_kit::{
-    App, Context, Div, ElementId, PathBuilder, Pixels, SharedString, Stateful, Task, Window,
+    App, Context, Div, ElementId, EventEmitter, PathBuilder, Pixels, SharedString, Stateful, Task,
+    Window,
     assets::IconName,
     base::motion::{Presence, PresenceSample, Transition},
     base::slider::{SliderEvent, SliderState},
@@ -36,12 +37,30 @@ use gpui_kit::{
     px, relative, rgb, rgba, white,
 };
 use media_core::playback::Phase;
-use ui_core::{services::CurrentSettings, shortcuts::Shortcut};
+use ui_core::{preferences::media::MediaChange, services::CurrentSettings, shortcuts::Shortcut};
 
 use super::{Palette, numeric, rem, theme::player as color};
 
 pub use panel::CachedPanel;
 pub use fullscreen::{FULLSCREEN_HEADER_HEIGHT, FullscreenHeader};
+
+pub fn apply_audio_delay<V: EventEmitter<MediaChange> + 'static>(
+    current_ms: &mut i32,
+    requested_ms: i32,
+    player: Option<&dyn media_output::Player>,
+    cx: &mut Context<V>,
+) {
+    let next = media_core::playback::normalize_audio_delay_ms(requested_ms);
+    if *current_ms == next {
+        return;
+    }
+    *current_ms = next;
+    if let Some(player) = player {
+        player.send(media_output::Command::SetAudioDelay(next));
+    }
+    cx.emit(MediaChange::AudioDelay(next));
+    cx.notify();
+}
 
 pub struct MiniPlayerContent {
     pub stage: Div,

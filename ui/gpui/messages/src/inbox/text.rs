@@ -1,4 +1,4 @@
-use std::{ops::Range, sync::LazyLock};
+use std::ops::Range;
 
 use app_core::{
     comments::{Emote, EmoteSize},
@@ -30,18 +30,13 @@ fn inline_emotes<'a>(
     rem_size: Pixels,
     lookup: impl Fn(&str) -> Option<&'a Emote>,
 ) -> (String, Vec<InlineImage>, bool) {
-    #[expect(
-        clippy::expect_used,
-        reason = "the emote pattern is a fixed regular expression"
-    )]
-    static TOKENS: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r"\[[^\[\]\r\n]+\]").expect("emote token"));
     let mut text = String::with_capacity(source.len());
     let mut images = Vec::new();
     let mut end = 0;
     let mut large = false;
-    for token in TOKENS.find_iter(source) {
-        let Some(emote) = lookup(token.as_str()) else {
+    for range in ui::emote::emote_token_ranges(source) {
+        let token = &source[range.clone()];
+        let Some(emote) = lookup(token) else {
             continue;
         };
         let (size, padding) = match emote.size {
@@ -51,7 +46,7 @@ fn inline_emotes<'a>(
             }
             EmoteSize::Small => (20., 1.),
         };
-        text.push_str(&source[end..token.start()]);
+        text.push_str(&source[end..range.start]);
         images.push(
             InlineImage::new(
                 text.len(),
@@ -59,10 +54,10 @@ fn inline_emotes<'a>(
                 ui::rem(size).to_pixels(rem_size),
                 ui::rem(padding).to_pixels(rem_size),
             )
-            .copy_as(token.as_str().to_owned()),
+            .copy_as(token.to_owned()),
         );
         text.push(INLINE_OBJECT);
-        end = token.end();
+        end = range.end;
     }
     text.push_str(&source[end..]);
     (text, images, large)
