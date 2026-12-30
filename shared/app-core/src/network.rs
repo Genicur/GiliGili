@@ -70,6 +70,10 @@ impl ReadContext {
         CURRENT.with_borrow(Clone::clone)
     }
 
+    pub fn swap_current(next: Self) -> Self {
+        CURRENT.replace(next)
+    }
+
     pub fn for_asset() -> Self {
         let mut context = Self::current();
         if context.scope.is_none() {
@@ -558,5 +562,28 @@ mod tests {
         parent_scope.cancel();
         assert!(second_child_ctx.cancelled());
         assert!(rx2.try_recv().is_ok());
+    }
+
+    #[test]
+    fn swap_current_saves_and_restores_context_without_leaking() {
+        let scope_a = ReadScope::default();
+        let ctx_a = scope_a.context(Priority::Playback);
+        let scope_b = ReadScope::default();
+        let ctx_b = scope_b.context(Priority::Background);
+
+        let initial = ReadContext::swap_current(ctx_a);
+        assert_eq!(initial.effective_priority(), Priority::Interactive);
+        assert_eq!(ReadContext::current().effective_priority(), Priority::Playback);
+
+        let saved_a = ReadContext::swap_current(ctx_b);
+        assert_eq!(saved_a.effective_priority(), Priority::Playback);
+        assert_eq!(ReadContext::current().effective_priority(), Priority::Background);
+
+        let saved_b = ReadContext::swap_current(saved_a);
+        assert_eq!(saved_b.effective_priority(), Priority::Background);
+        assert_eq!(ReadContext::current().effective_priority(), Priority::Playback);
+
+        let _ = ReadContext::swap_current(initial);
+        assert_eq!(ReadContext::current().effective_priority(), Priority::Interactive);
     }
 }

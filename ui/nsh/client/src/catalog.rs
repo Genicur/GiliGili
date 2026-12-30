@@ -1190,9 +1190,14 @@ pub fn set_trusted_image_base(base: Option<&str>) {
         .map(str::trim)
         .filter(|raw| !raw.is_empty())
         .and_then(|raw| {
-            let url = app_core::https_url(raw)?;
-            (url.query().is_none() && url.fragment().is_none())
-                .then(|| raw.trim_end_matches('/').to_owned())
+            let url = url::Url::parse(raw).ok()?;
+            (matches!(url.scheme(), "http" | "https")
+                && url.host().is_some()
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.query().is_none()
+                && url.fragment().is_none())
+            .then(|| raw.trim_end_matches('/').to_owned())
         });
     if let Ok(mut guard) = TRUSTED_IMAGE_BASE.write() {
         *guard = normalized;
@@ -1235,17 +1240,28 @@ pub(crate) fn safe_relative_image_path(raw: &str) -> Option<&str> {
 }
 
 pub(crate) fn safe_relative_media_url(raw: &str) -> Option<&str> {
-    if raw.len() > 16384 || !raw.starts_with('/') || raw.starts_with("//") {
+    if raw.len() > 16384 {
         return None;
     }
-    if raw
+    let rel = if let Ok(guard) = TRUSTED_IMAGE_BASE.read()
+        && let Some(base) = guard.as_deref()
+        && let Some(rest) = raw.strip_prefix(base)
+    {
+        rest
+    } else {
+        raw
+    };
+    if !rel.starts_with('/') || rel.starts_with("//") {
+        return None;
+    }
+    if rel
         .bytes()
         .any(|b| matches!(b, b'\\' | b'#') || b.is_ascii_control())
-        || raw.chars().any(char::is_control)
+        || rel.chars().any(char::is_control)
     {
         return None;
     }
-    let path = raw.split('?').next()?;
+    let path = rel.split('?').next()?;
     let mut has_segment = false;
     for segment in path.split('/').skip(1) {
         if segment.is_empty() || segment == "." || segment == ".." {
