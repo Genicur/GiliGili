@@ -1,6 +1,6 @@
 use std::num::NonZeroU64;
 
-use media_core::source::Source;
+use media_core::source::{Media, Source};
 
 use super::{
     AudioQuality, AudioQualityPreference, Codec, Selection, StreamCatalog, StreamOptions, VideoQuality,
@@ -123,7 +123,51 @@ impl VideoPreview {
     }
 }
 
+fn silent_selection(catalog: &mut StreamCatalog) -> Result<Selection, RequestError> {
+    if catalog.access.is_limited() {
+        return Err(RequestError::Unavailable("受限视频不支持速览。".into()));
+    }
+    catalog.video.retain_mut(|track| {
+        track.sources.retain(|source| source.separate_audio);
+        !track.sources.is_empty()
+    });
+    if catalog.video.is_empty() {
+        return Err(RequestError::Unavailable("该视频没有可用的静音预览。".into()));
+    }
+    Ok(VideoPreview::Hover.selection(catalog))
+}
+
 impl Application {
+    fn video_preview_catalog(
+        &self,
+        bvid: &Bvid,
+        cid: NonZeroU64,
+        account: &crate::accounts::PlaybackAccount,
+    ) -> Result<StreamCatalog, RequestError> {
+        self.streams().stream_catalog(
+            bvid,
+            cid,
+            None,
+            StreamOptions {
+                guest_1080: false,
+                authenticated: account.authenticated,
+                cookie: account.cookie.as_ref(),
+                translation: None,
+            },
+        )
+    }
+
+    pub fn silent_video_preview(
+        &self,
+        bvid: &Bvid,
+        cid: NonZeroU64,
+        account: &crate::accounts::PlaybackAccount,
+    ) -> Result<Media, RequestError> {
+        let mut catalog = self.video_preview_catalog(bvid, cid, account)?;
+        let selection = silent_selection(&mut catalog)?;
+        Ok(self.vod_media(&catalog, selection, None, false))
+    }
+
     pub fn preview_source(
         &self,
         target: &PreviewTarget,
@@ -140,17 +184,7 @@ impl Application {
                 translation: None,
             }
             .fetch(self.streams())?,
-            PreviewTarget::Video(bvid, cid) => self.streams().stream_catalog(
-                bvid,
-                *cid,
-                None,
-                StreamOptions {
-                    guest_1080: false,
-                    authenticated: account.authenticated,
-                    cookie: account.cookie.as_ref(),
-                    translation: None,
-                },
-            )?,
+            PreviewTarget::Video(bvid, cid) => self.video_preview_catalog(bvid, *cid, account)?,
         };
         let media = self.vod_media(&catalog, preview.selection(&catalog), None, false);
         if media.candidates.is_empty() {
@@ -215,9 +249,8 @@ mod tests {
         assert!(select_episode(&sections, None, PreviewProgress::Unknown).is_none());
     }
 
-    #[test]
-    fn quick_look_keeps_audio_and_falls_back_below_720p() {
-        let mut catalog = StreamCatalog {
+    fn catalog() -> StreamCatalog {
+        StreamCatalog {
             volume: None,
             video: [
                 VideoQuality::P1080,
@@ -248,7 +281,38 @@ mod tests {
             pgc_segments: vec![],
             resume_position: None,
             referer: String::new(),
+        }
+    }
+
+    #[test]
+    fn silent_preview_rejects_restrictions_and_excludes_muxed_fallbacks() {
+        let mut catalog = catalog();
+        let source = |url: &str, separate_audio| crate::streams::VideoSource {
+            manifest: Default::default(),
+            segments: vec![vec![url.to_owned()]],
+            separate_audio,
         };
+        let track = &mut catalog.video[2];
+        track.sources.push(source("muxed", false));
+        track.sources.push(source("video", true));
+        catalog.access = PlaybackAccess::Preview {
+            restriction: PlaybackRestriction::Region,
+            limit: None,
+        };
+        assert!(silent_selection(&mut catalog).is_err());
+        catalog.access = PlaybackAccess::Full;
+        let selection = silent_selection(&mut catalog).unwrap();
+        let media = catalog.media_with_hosts(selection, None, None, false);
+        assert_eq!(media.candidates.len(), 1);
+        assert_eq!(media.candidates[0].url, "video");
+        assert!(media.candidates[0].audio.is_none());
+        catalog.video[0].sources = vec![source("muxed", false)];
+        assert!(silent_selection(&mut catalog).is_err());
+    }
+
+    #[test]
+    fn quick_look_keeps_audio_and_falls_back_below_720p() {
+        let mut catalog = catalog();
         let quick = VideoPreview::QuickLook.selection(&catalog);
         assert_eq!(quick.video, 3);
         assert_eq!(quick.audio, Some(0));

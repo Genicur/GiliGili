@@ -837,12 +837,10 @@ fn play(
         relay: None,
         gate: Default::default(),
     };
-    let shutdown = unsafe { libmpv2_sys::mpv_create_client(mpv.ctx.as_ptr(), std::ptr::null()) };
-    if shutdown.is_null() {
-        return Err("mpv client".into());
-    }
+    let core = media_mpv::PlaybackCore::new(mpv)?;
+    let mpv = core.client();
     let enhancement = MobileEnhancement::new(
-        &mpv,
+        mpv,
         output.super_resolution,
         platform::platform(),
         platform::default_decode(&runtime),
@@ -850,18 +848,14 @@ fn play(
         shader_dir,
         surface_size,
     );
-    let result = Session::new(&mpv, gain).and_then(|mut session| {
-        session.play(job, |_, _| {
-            Ok(Direct {
-                mpv: &mpv,
-                runtime,
-                enhancement,
-            })
+    let mut session = Session::new(mpv, gain)?;
+    session.play(job, |_, _| {
+        Ok(Direct {
+            mpv,
+            runtime,
+            enhancement,
         })
-    });
-    drop(mpv);
-    unsafe { libmpv2_sys::mpv_terminate_destroy(shutdown) };
-    result
+    })
 }
 
 struct Player {

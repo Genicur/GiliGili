@@ -112,13 +112,18 @@ pub struct Updates<F> {
 pub struct Reporter<F> {
     changed: async_channel::Sender<()>,
     latest: Arc<Mutex<PendingUpdate<F>>>,
+    wake: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl<F> Updates<F> {
     pub fn channel() -> (Self, Reporter<F>) {
         let (sender, changed) = async_channel::bounded(1);
         let latest = Arc::new(Mutex::new(PendingUpdate::default()));
-        let reporter = Reporter { changed: sender, latest: latest.clone() };
+        let reporter = Reporter {
+            changed: sender,
+            latest: latest.clone(),
+            wake: None,
+        };
         (
             Self {
                 changed: Some(changed),
@@ -207,20 +212,33 @@ impl<F> Drop for Updates<F> {
 }
 
 impl<F> Reporter<F> {
+    pub fn with_wake(mut self, wake: Arc<dyn Fn() + Send + Sync>) -> Self {
+        self.wake = Some(wake);
+        self
+    }
+
+    fn notify(&self) {
+        if let Some(wake) = &self.wake {
+            wake();
+        }
+    }
+
     pub fn is_closed(&self) -> bool {
         self.changed.is_closed()
     }
 
     pub fn close(&self) {
         self.changed.close();
+        self.notify();
     }
 
     pub fn discard(&self) {
         let pending = {
             let mut latest = self.latest.lock().unwrap_or_else(PoisonError::into_inner);
-            self.close();
+            self.changed.close();
             std::mem::take(&mut *latest)
         };
+        self.notify();
         drop(pending);
     }
 
@@ -231,6 +249,8 @@ impl<F> Reporter<F> {
         }
         latest.attempt = Some(Instant::now());
         let _ = self.changed.try_send(());
+        drop(latest);
+        self.notify();
     }
 
     pub fn discard_frame(&self) {
@@ -259,6 +279,7 @@ impl<F> Reporter<F> {
             frame.and_then(|frame| latest.update.frame.replace(frame))
         };
         let _ = self.changed.try_send(());
+        self.notify();
         drop(previous_frame);
     }
 }
@@ -280,6 +301,7 @@ impl<F> Clone for Reporter<F> {
         Self {
             changed: self.changed.clone(),
             latest: self.latest.clone(),
+            wake: self.wake.clone(),
         }
     }
 }
@@ -364,5 +386,21 @@ mod tests {
         assert!(matches!(update.status.unwrap().phase, Phase::Playing));
         assert!(matches!(updates.startup, Startup::Finished));
         assert!(!reporter.is_closed());
+    }
+
+    #[test]
+    fn reporter_notifies_wake_callback_on_attempt_publish_and_close() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let hits = Arc::new(AtomicUsize::new(0));
+        let count = hits.clone();
+        let (_updates, reporter) = Updates::<()>::channel();
+        let reporter = reporter.with_wake(Arc::new(move || {
+            count.fetch_add(1, Ordering::Relaxed);
+        }));
+        reporter.begin_attempt();
+        reporter.publish(Some(Status::default()), None);
+        reporter.close();
+        assert_eq!(hits.load(Ordering::Relaxed), 3);
     }
 }

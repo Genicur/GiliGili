@@ -57,6 +57,31 @@ const STATUS_PROPERTIES: &[(&str, Format)] = &[
     ("video-out-params/rotate", Format::Int64),
 ];
 
+pub struct PlaybackCore {
+    client: Mpv,
+    _shutdown: Shutdown,
+}
+
+struct Shutdown(std::ptr::NonNull<libmpv2_sys::mpv_handle>);
+
+impl PlaybackCore {
+    pub fn new(client: Mpv) -> Result<Self, String> {
+        let handle = unsafe { libmpv2_sys::mpv_create_client(client.ctx.as_ptr(), std::ptr::null()) };
+        let handle = std::ptr::NonNull::new(handle).ok_or("mpv client")?;
+        Ok(Self { client, _shutdown: Shutdown(handle) })
+    }
+
+    pub fn client(&self) -> &Mpv {
+        &self.client
+    }
+}
+
+impl Drop for Shutdown {
+    fn drop(&mut self) {
+        unsafe { libmpv2_sys::mpv_terminate_destroy(self.0.as_ptr()) };
+    }
+}
+
 pub struct Job<T, F, C> {
     pub relay: Option<RelayFactory>,
     pub media: Source,
