@@ -14,7 +14,7 @@ const MOBILE: [&str; 2] = ["mobile", "apple"];
 pub const BENCH: [&str; 3] = ["bench_linux", "bench_macos", "bench_windows"];
 
 fn all() -> Jobs {
-    DESKTOP.into_iter().chain(MOBILE).chain(BENCH).collect()
+    DESKTOP.into_iter().chain(["tui"]).chain(MOBILE).chain(BENCH).collect()
 }
 
 fn all_previews() -> PreviewPlatforms {
@@ -54,6 +54,14 @@ fn affected(path: &str) -> Jobs {
     if path == "scripts/mobile/tvos" {
         return MOBILE.into();
     }
+    if path.starts_with("apps/tui/") {
+        return Jobs::from(["tui"]);
+    }
+    if under(&["apps/mobile/client/", "ui/nsh/"]) && !path.starts_with("ui/nsh/tests/")
+        || matches!(path, "apps/mobile/Cargo.toml" | "scripts/mobile/nsh.rev")
+    {
+        return Jobs::from(["mobile", "tui"]);
+    }
     if under(&[
         "apps/android/",
         "apps/mobile/",
@@ -65,10 +73,10 @@ fn affected(path: &str) -> Jobs {
     ]) {
         return Jobs::from(["mobile"]);
     }
-    if path == "Cargo.toml"
-        || matches!(path, "scripts/libmpv-sources" | "scripts/desktop/fetch-source")
-        || under(&["shared/", "vendor/libmpv2-sys/", "assets/"])
-    {
+    if path == "Cargo.toml" || under(&["shared/", "vendor/libmpv2-sys/", "assets/"]) {
+        return DESKTOP.into_iter().chain(["mobile", "tui"]).collect();
+    }
+    if matches!(path, "scripts/libmpv-sources" | "scripts/desktop/fetch-source") {
         return DESKTOP.into_iter().chain(["mobile"]).collect();
     }
     if path == "scripts/desktop/check-playback" {
@@ -287,7 +295,8 @@ pub fn changes(base: &str, head: &str, pre_push: bool) -> Result<(Jobs, PreviewP
 pub fn print() -> Result<()> {
     let jobs = match env::var("SCOPE").unwrap_or_default().as_str() {
         "all" => all(),
-        "desktop" => DESKTOP.into(),
+        "desktop" => DESKTOP.into_iter().chain(["tui"]).collect(),
+        "tui" => Jobs::from(["tui"]),
         "mobile" => MOBILE.into(),
         "bench" => BENCH.into(),
         "" => {
@@ -378,6 +387,11 @@ mod tests {
             ("docs/readme.md", Jobs::new()),
             ("website/src/pages/index.astro", Jobs::new()),
             ("apps/web/nsh/src/live.rs", Jobs::new()),
+            ("apps/tui/src/video.rs", Jobs::from(["tui"])),
+            ("apps/tui/tests/accounts.rs", Jobs::from(["tui"])),
+            ("apps/tui/Cargo.lock", Jobs::from(["tui"])),
+            ("ui/nsh/src/lib.rs", Jobs::from(["mobile", "tui"])),
+            ("apps/mobile/client/src/lib.rs", Jobs::from(["mobile", "tui"])),
             ("scripts/web/package-site.py", Jobs::new()),
             ("README.md", Jobs::new()),
             (".gitignore", Jobs::new()),
@@ -389,14 +403,14 @@ mod tests {
             (".github/actions/install-rustup/action.yml", Jobs::from(["linux"])),
             (
                 "assets/icons/iconoir/wifi.svg",
-                Jobs::from(["linux", "macos", "windows", "mobile"]),
+                Jobs::from(["linux", "macos", "windows", "mobile", "tui"]),
             ),
             ("apps/tvos/Tests/MediaTests.swift", Jobs::from(["apple"])),
             ("scripts/mobile/tvos", MOBILE.into()),
             ("apps/tvos/Cargo.toml", Jobs::from(["mobile"])),
             (
                 "shared/storage/Cargo.toml",
-                Jobs::from(["linux", "macos", "windows", "mobile"]),
+                Jobs::from(["linux", "macos", "windows", "mobile", "tui"]),
             ),
             ("scripts/desktop/check-playback", Jobs::from(["linux", "macos"])),
             (

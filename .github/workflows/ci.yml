@@ -18,7 +18,7 @@ on:
       scope:
         description: Checks to run
         type: choice
-        options: [all, mobile, desktop, bench]
+        options: [all, mobile, desktop, tui, bench]
         default: all
       runner:
         description: Runner preference for macOS and Linux checks on main
@@ -39,6 +39,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       mobile: ${{ steps.select.outputs.mobile }}
+      tui: ${{ steps.select.outputs.tui }}
       linux: ${{ steps.select.outputs.linux }}
       macos: ${{ steps.select.outputs.macos }}
       windows: ${{ steps.select.outputs.windows }}
@@ -280,6 +281,34 @@ jobs:
 
       - name: Test workspace
         run: xvfb-run -a bash scripts/desktop/linux/test-playback check
+
+  tui:
+    needs: scope
+    if: needs.scope.outputs.tui == 'true'
+    runs-on: ${{ needs.scope.outputs.linux_test_runner }}
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - *checkout
+      - *install-rust
+      - name: Install TUI dependencies
+        if: runner.environment == 'github-hosted'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libglib2.0-dev libssl-dev pkg-config libmpv2 mold
+      - *linux-linker
+      - if: runner.environment == 'github-hosted'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: tui-ci
+          workspaces: apps/tui
+          cache-bin: 'false'
+          save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+      - name: Check TUI formatting
+        run: cargo fmt --manifest-path apps/tui/Cargo.toml --check
+      - name: Test TUI
+        run: cargo test --locked --manifest-path apps/tui/Cargo.toml --all-targets -- --include-ignored --test-threads=1
 
   windows-arm64:
     needs: scope
