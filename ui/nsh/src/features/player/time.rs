@@ -54,17 +54,18 @@ impl Tools {
 
 impl Player {
     pub(in crate::features) fn confirmed(self) -> Option<u64> {
-        if self.access.get_untracked().is_limited()
-            || self
-                .session
-                .with_untracked(SessionState::pending_seek)
-                .is_some()
-            || self.has_error_untracked()
-        {
+        if self.access.get_untracked().is_limited() || self.has_error_untracked() {
             return None;
         }
-        self.with_native_untracked(|s| {
-            let s = s?;
+        let now = now();
+        self.session.with_untracked(|state| {
+            let s = state.native()?;
+            if state
+                .pending_seek()
+                .is_some_and(|seek| seek.projected(s.position_ms, now) != s.position_ms)
+            {
+                return None;
+            }
             (s.output_ready() && s.duration_ms > 0 && !s.is_released())
                 .then_some(s.position_ms.min(s.duration_ms))
         })
@@ -213,10 +214,21 @@ impl Player {
     }
 
     pub(in crate::features) fn copy_position(self) {
-        if let Some(address) = self
-            .confirmed()
-            .and_then(|at| self.public_address(Some(at)))
-        {
+        let at = self.confirmed().or_else(|| {
+            if !crate::terminal()
+                || self.access.get_untracked().is_limited()
+                || self.has_error_untracked()
+            {
+                return None;
+            }
+            let position = self.position();
+            self.with_native_untracked(|s| {
+                let s = s?;
+                (s.output_ready() && s.duration_ms > 0 && !s.is_released())
+                    .then_some(position.min(s.duration_ms))
+            })
+        });
+        if let Some(address) = at.and_then(|at| self.public_address(Some(at))) {
             self.copy_address(address, false);
         } else {
             self.message("当前没有可分享的播放位置");

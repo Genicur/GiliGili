@@ -705,7 +705,11 @@ pub(super) fn filters_bar(b: Browser) -> View {
                             crate::kit::controls::pill_button(
                                 b.shell.ui_ctx,
                                 None,
-                                "切换同步账号",
+                                if crate::terminal() && !b.history_account() {
+                                    "登录同步账号"
+                                } else {
+                                    "切换同步账号"
+                                },
                                 focused,
                                 || false,
                                 press,

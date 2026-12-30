@@ -460,6 +460,7 @@ impl Panel {
         self.committing.set(true);
         let queue_client = client.clone();
         self.request.start(async move {
+            self.detail.shell.refresh_download_network().await;
             let result = client
                 .write(move |_| {
                     let Some(queue) = queue_client.downloads() else {

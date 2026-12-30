@@ -11,12 +11,16 @@ impl Browser {
             })
         };
         if self.shell.tv || directory {
-            return self.video_card(
-                move || self.geometry.get().card_index(at.index()),
-                Some(at),
-                directory,
-                false,
-            );
+            return self
+                .video_card(
+                    move || self.geometry.get().card_index(at.index()),
+                    Some(at),
+                    directory,
+                    false,
+                )
+                .when(crate::terminal(), |tile| {
+                    self.bind_jump(tile, move || self.geometry.get().card_index(at.index()))
+                });
         }
         view()
             .w_full()
@@ -41,6 +45,9 @@ impl Browser {
                         directory,
                         false,
                     )
+                    .when(crate::terminal(), |tile| {
+                        self.bind_jump(tile, move || index().unwrap_or(usize::MAX))
+                    })
                 },
             ))
     }
@@ -53,6 +60,7 @@ impl Browser {
         preview: bool,
     ) -> View {
         let ctx = self.shell.ui_ctx;
+        let terminal = crate::terminal();
         let focused = move || !preview && self.focused(Focus::Card(index()));
         let ranked = move || {
             self.shell.family == UiFamily::Phone
@@ -123,6 +131,13 @@ impl Browser {
                         .as_ref()?
                         .badge(self, card.active_live_room()?, index())
                 });
+                if terminal && let Some(online) = item.views.take() {
+                    let online = ui_model::format::abbreviated_count(online);
+                    item.badge = Some(match item.badge {
+                        Some(area) => format!("{area} · {online}人在线"),
+                        None => format!("{online}人在线"),
+                    });
+                }
             }
             if !ctx.get().is_tv() && self.route.with(library::history) {
                 item.history = true;
@@ -176,6 +191,9 @@ impl Browser {
                 })
         };
         let single = computed(move || {
+            if terminal {
+                return false;
+            }
             self.revision.get();
             let layout = geo.get();
             if let Some(groups) = self.history_sections.get() {
@@ -199,7 +217,7 @@ impl Browser {
             })
         });
         let tile = VideoTile { cover, metrics };
-        let reveal_slot = (!self.in_home_pager()).then(|| {
+        let reveal_slot = (!terminal && !self.in_home_pager()).then(|| {
             let reveal_slot = self.grid_reveal.dynamic_slot();
             effect(move || {
                 self.revision.get();
@@ -378,7 +396,13 @@ impl Browser {
                     tile.grid_revealed(
                         index,
                         move || TileState {
-                            focused: focused(),
+                            focused: focused()
+                                || (terminal
+                                    && !preview
+                                    && self.shell.terminal_tab.get()
+                                    && self.shell.keys.get()
+                                    && self.sheet.get().is_none()
+                                    && self.focus.get() == Focus::Card(index())),
                             ranked: ranked(),
                             editing: ctx.get().is_tv() && self.history.editing.get(),
                             has_menu: has_menu(),
@@ -399,6 +423,7 @@ impl Browser {
             }),
         );
         let card = if self.shell.caps.secure_storage && !self.shell.tv {
+            let card = card.when(terminal, |v| v.group_named("video-card"));
             card.child(dynamic(move || {
                 if list_mode()
                     || self
@@ -417,13 +442,66 @@ impl Browser {
                 let index = index();
                 self.later
                     .button(self, (!preview).then_some(index), &link.id)
-                    .map(|button| button.test_id(&format!("watch-later-toggle-{index}")))
+                    .map(|button| {
+                        button
+                            .test_id(&format!("watch-later-toggle-{index}"))
+                            .when(terminal, |v| {
+                                v.opacity(0.)
+                                    .group_hover_named("video-card", |s| s.opacity(1.))
+                                    .focus_visible(|s| s.opacity(1.))
+                            })
+                    })
             }))
         } else {
             card
         };
         if position.is_none() {
             return card;
+        }
+        fn cover_close(
+            terminal: bool,
+            label: &'static str,
+            id: impl Fn() -> String + 'static,
+            press: impl Fn() + 'static,
+        ) -> View {
+            let button = view()
+                .absolute()
+                .items_center()
+                .justify_center()
+                .hover(|s| s.bg(tokens::status::DANGER))
+                .active(|s| s.opacity(0.75))
+                .role(AccessibilityRole::Button)
+                .label(label)
+                .tooltip(crate::kit::controls::icon_hint(label))
+                .bind_test_id(id)
+                .on_press(press);
+            if terminal {
+                let cell = crate::terminal_cell();
+                let button = button
+                    .top_0()
+                    .right(cell.width)
+                    .w(cell.width * 3.)
+                    .h(cell.height)
+                    .bg(tokens::CHROME);
+                if ui_nsh_widgets::icons::terminal_graphics() {
+                    button.child(ui_nsh_widgets::icons::terminal_icon(CLOSE, || {
+                        tokens::INK.rgba()
+                    }))
+                } else {
+                    button.child(text("×").number_of_lines(1).text_color(tokens::INK))
+                }
+            } else {
+                button
+                    .top(px(8.))
+                    .right(px(8.))
+                    .size(px(26.))
+                    .hit_slop(EdgeInsets::all(px(6.)))
+                    .rounded_full()
+                    .bg(move || {
+                        rgb(tokens::player::SCRIM).opacity(tokens::player::COVER_ICON_BG_ALPHA)
+                    })
+                    .child(icon_bold(CLOSE, 13., || rgb(tokens::player::COVER_ICON)))
+            }
         }
         let card = card
             .child(when(
@@ -441,31 +519,17 @@ impl Browser {
                             self.watch_later_removing.with(|keys| keys.contains(&key))
                         })
                     };
-                    view()
-                        .absolute()
-                        .top(px(8.))
-                        .right(px(8.))
-                        .size(px(26.))
-                        .hit_slop(EdgeInsets::all(px(6.)))
-                        .rounded_full()
-                        .items_center()
-                        .justify_center()
-                        .bg(move || {
-                            rgb(tokens::player::SCRIM).opacity(tokens::player::COVER_ICON_BG_ALPHA)
-                        })
-                        .hover(|s| s.bg(tokens::status::DANGER))
-                        .active(|s| s.opacity(0.75))
-                        .opacity(move || if pending() { 0.45_f32 } else { 1_f32 })
-                        .disabled(pending)
-                        .role(AccessibilityRole::Button)
-                        .label("移出稍后再看")
-                        .tooltip(crate::kit::controls::icon_hint("移出稍后再看"))
-                        .bind_test_id(move || format!("watch-later-remove-{}", index()))
-                        .on_press(move || {
+                    cover_close(
+                        terminal,
+                        "移出稍后再看",
+                        move || format!("watch-later-remove-{}", index()),
+                        move || {
                             self.shell.note_touch_input();
                             self.remove_watch_later(index());
-                        })
-                        .child(icon_bold(CLOSE, 13., || rgb(tokens::player::COVER_ICON)))
+                        },
+                    )
+                    .opacity(move || if pending() { 0.45_f32 } else { 1_f32 })
+                    .disabled(pending)
                 },
             ))
             .child(when(
@@ -479,31 +543,17 @@ impl Browser {
                         && read().is_some_and(|c| c.history_key.is_some())
                 },
                 move || {
-                    view()
-                        .absolute()
-                        .top(px(8.))
-                        .right(px(8.))
-                        .size(px(26.))
-                        .hit_slop(EdgeInsets::all(px(6.)))
-                        .rounded_full()
-                        .items_center()
-                        .justify_center()
-                        .bg(move || {
-                            rgb(tokens::player::SCRIM).opacity(tokens::player::COVER_ICON_BG_ALPHA)
-                        })
-                        .hover(|s| s.bg(tokens::status::DANGER))
-                        .active(|s| s.opacity(0.75))
-                        .role(AccessibilityRole::Button)
-                        .label("删除观看记录")
-                        .tooltip(crate::kit::controls::icon_hint("删除观看记录"))
-                        .bind_test_id(move || format!("cloud-history-remove-{}", index()))
-                        .on_press(move || {
+                    cover_close(
+                        terminal,
+                        "删除观看记录",
+                        move || format!("cloud-history-remove-{}", index()),
+                        move || {
                             self.shell.note_touch_input();
                             if let Some(key) = read().and_then(|c| c.history_key.clone()) {
                                 self.cloud_history.delete_single(self, key);
                             }
-                        })
-                        .child(icon_bold(CLOSE, 13., || rgb(tokens::player::COVER_ICON)))
+                        },
+                    )
                 },
             ))
             .child(when(

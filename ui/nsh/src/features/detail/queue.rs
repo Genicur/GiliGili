@@ -3,6 +3,35 @@ use nsh_client::playlist::Move;
 use ui_model::playlist::{ORDERS, playback_position};
 
 impl Details {
+    pub(super) fn enqueue_related(self, card: &Card) {
+        let result = self.nav.playlist.queue.with(|queue| {
+            nsh_client::playlist::Queue::enqueue_related(
+                queue,
+                &self.data.get(),
+                self.player.part.get_untracked(),
+                self.player.collection_order(),
+                card,
+            )
+        });
+        if let Err(message) = result {
+            self.player.message(message);
+            return;
+        }
+        self.player.order_changed.set(None);
+        self.player.update_media_navigation();
+        if self.player.drawer_tab_untracked().is_none() && self.split_recommendations() {
+            self.switch(Tab::Queue);
+        }
+        self.player.message("已加入播放列表");
+    }
+
+    pub(super) fn show_queue(self) {
+        if let Some((current, _)) = self.nav.playlist.queue_position() {
+            self.drawer_row(FullscreenDrawerTab::Episodes).set(current);
+            self.player.open_drawer(FullscreenDrawerTab::Episodes);
+        }
+    }
+
     pub(super) fn load_queue_history(self) {
         let Some(session) = self.data.get().history else {
             return;
@@ -163,6 +192,13 @@ impl Details {
                         })
                     };
                     let selected = move || at.index() == current;
+                    let highlighted = move || {
+                        if crate::terminal() {
+                            self.focus.get() == Focus::Row(at.index())
+                        } else {
+                            selected()
+                        }
+                    };
                     let row = widgets::episode_button(
                         self.row(at),
                         move || {
@@ -170,10 +206,10 @@ impl Details {
                                 format!("第 {} 条  {}", at.index() + 1, c.title())
                             })
                         },
-                        selected,
+                        highlighted,
                     )
                     .bg(move || {
-                        if selected() {
+                        if highlighted() {
                             ACTIVE.rgba()
                         } else {
                             transparent()
@@ -182,7 +218,11 @@ impl Details {
                     if self.shell.family == UiFamily::LargeScreen {
                         let cover = VideoCover::new(self.shell.ui_ctx, move || {
                             item().map_or_else(Default::default, |v| kit::media::Video {
-                                title: v.title().to_owned(),
+                                title: if crate::terminal() && selected() {
+                                    format!("▶ {}", v.title())
+                                } else {
+                                    v.title().to_owned()
+                                },
                                 duration: v.duration(),
                                 cover: v.cover_url(224),
                                 ..Default::default()
@@ -219,7 +259,9 @@ impl Details {
                 .on_scroll(move |event: &ScrollEvent| {
                     self.scroll.replace(*event);
                 })
-                .estimated_item_size(px(if tv {
+                .estimated_item_size(px(if crate::terminal() {
+                    2. * crate::terminal_cell().height.0
+                } else if tv {
                     62.
                 } else if self.shell.family == UiFamily::LargeScreen {
                     50.
@@ -227,7 +269,11 @@ impl Details {
                     76.
                 }))
                 .content_padding(px(6.))
-                .row_gap(px(4.))
+                .row_gap(if crate::terminal() {
+                    crate::terminal_cell().height
+                } else {
+                    px(4.)
+                })
                 .flex_1(),
             )
     }

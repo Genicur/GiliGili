@@ -545,6 +545,11 @@ impl Details {
         theater: bool,
     ) -> List {
         const HEIGHT: f32 = 36.;
+        let height = if crate::terminal() {
+            crate::terminal_cell().height.0
+        } else {
+            HEIGHT
+        };
         let visible = count.min(COMPACT_EPISODE_ROWS);
         let scroll = element_ref();
         let start = current
@@ -576,8 +581,8 @@ impl Details {
                     view()
                         .test_id(&format!("{prefix}-{index}"))
                         .w_full()
-                        .h(px(HEIGHT))
-                        .px(px(6.))
+                        .h(px(height))
+                        .px(px(if crate::terminal() { 0. } else { 6. }))
                         .flex_row()
                         .items_center()
                         .gap(px(8.))
@@ -591,9 +596,19 @@ impl Details {
                 )
                 .child(
                     view()
-                        .min_w(px(28.))
+                        .min_w(px(if crate::terminal() {
+                            crate::terminal_cell().width.0 * 2.
+                        } else {
+                            28.
+                        }))
                         .flex_none()
-                        .child(selected.then(|| icon(PLAY_SOLID, 12., || tokens::ACCENT.rgba())))
+                        .child(selected.then(|| {
+                            if crate::terminal() {
+                                label("▶", 12., tokens::ACCENT).into_element()
+                            } else {
+                                icon(PLAY_SOLID, 12., || tokens::ACCENT.rgba()).into_element()
+                            }
+                        }))
                         .child((!selected).then(|| label(episode.number, 12., tokens::MUTED))),
                 )
                 .child(
@@ -628,9 +643,9 @@ impl Details {
         .initial_scroll_index(start)
         .element_ref(&scroll)
         .w_full()
-        .h(px(visible as f32 * HEIGHT))
+        .h(px(visible as f32 * height))
         .scrollbar(false)
-        .estimated_item_size(px(HEIGHT))
+        .estimated_item_size(px(height))
     }
 
     pub(super) fn overview_links(self) -> View {

@@ -674,11 +674,7 @@ impl Details {
         match (focus, key) {
             (Focus::Phone(item), "ok") => self.activate_phone(panel, item),
             (Focus::Row(i), "ok") => self.choose_in(Tab::Related, i),
-            (Focus::Row(i), "menu") => {
-                if let Some(card) = self.related.with_untracked(|rows| rows.get(i).cloned()) {
-                    panel.more(&card);
-                }
-            }
+            (Focus::Row(i), "menu") => self.more_related(i),
             (Focus::Tab(_), "down")
             | (
                 Focus::Phone(_) | Focus::Row(_) | Focus::Author,
@@ -741,7 +737,7 @@ impl Details {
                     (if wide {
                         self.related_card(move || at.index(), false, false, false)
                     } else {
-                        self.phone_related(panel, at)
+                        self.phone_related(at)
                     })
                     .when(wide, |row| row.py(px(6.)))
                     .bind_test_id(move || format!("detail-related-{}", at.index()))
@@ -1357,7 +1353,7 @@ impl Details {
             })
     }
 
-    fn phone_related(self, panel: Panel, at: Position) -> View {
+    fn phone_related(self, at: Position) -> View {
         let focused = move || self.shell.keys.get() && self.focus.get() == Focus::Row(at.index());
         VideoRow {
             cover: self.related_cover(move || at.index(), 384),
@@ -1372,12 +1368,7 @@ impl Details {
             },
             move || {
                 self.shell.note_touch_input();
-                if let Some(card) = self
-                    .related
-                    .with_untracked(|rows| rows.get(at.index()).cloned())
-                {
-                    panel.more(&card)
-                }
+                self.more_related(at.index());
             },
         )
     }

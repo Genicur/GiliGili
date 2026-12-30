@@ -15,6 +15,8 @@ mod phone_tests;
 mod queue;
 mod reviews;
 mod strip;
+mod terminal;
+pub(super) use terminal::{playback_shortcut, window_frame};
 mod theater_sidebar;
 mod timeline;
 mod workflow;
@@ -326,7 +328,8 @@ pub(super) fn page(
         }
     };
     on_back_press(move || {
-        if nav.audio.get_untracked().is_some()
+        if shell.terminal_mini.get_untracked()
+            || nav.audio.get_untracked().is_some()
             || loading.with_untracked(|v| matches!(v, Some(Ok(_))))
         {
             return false;
@@ -335,7 +338,8 @@ pub(super) fn page(
         true
     });
     shell.on_key(move |key| {
-        if nav.audio.get_untracked().is_none()
+        if !shell.terminal_mini.get_untracked()
+            && nav.audio.get_untracked().is_none()
             && !loading.with_untracked(|v| matches!(v, Some(Ok(_))))
         {
             match key {
@@ -521,7 +525,7 @@ impl Details {
                             .text_color(ink)
                             .number_of_lines(move || if expanded.get() { 0u32 } else { 2u32 }),
                     )
-                    .child(self.intro_indicator(muted)),
+                    .children((!crate::terminal()).then(|| self.intro_indicator(muted))),
             )
     }
 
@@ -553,6 +557,15 @@ impl Details {
             )
     }
 
+    fn terminal_theater_allowed(self) -> bool {
+        self.can_toggle_theater()
+            && (!crate::terminal() || self.inline.get().two_pane || self.player.is_theater())
+    }
+
+    fn terminal_app_focus(self, focused: bool) -> bool {
+        focused && !self.shell.terminal_tab.get()
+    }
+
     fn toggle_player_sidebar(self) -> bool {
         if !self.shell.policy_untracked().is_tablet() {
             return false;
@@ -578,6 +591,20 @@ impl Details {
         use ui_model::shortcuts::Shortcut;
 
         self.shell.on_shortcut(move |key| {
+            if self.shell.terminal_mini.get_untracked() && !terminal::playback_shortcut(key) {
+                match nsh_client::preferences::keyboard::resolve(key) {
+                    Some(Shortcut::Fullscreen) => {
+                        self.shell.terminal_mini.set(false);
+                        self.player.set_full(true);
+                    }
+                    Some(Shortcut::Theater) if untracked(|| self.terminal_theater_allowed()) => {
+                        self.shell.terminal_mini.set(false);
+                        self.player.set_theater(true);
+                    }
+                    _ => {}
+                }
+                return;
+            }
             if self.nav.audio.get_untracked().is_some()
                 || self.workspace.actions().is_some_and(|p| p.visible())
             {
@@ -619,6 +646,10 @@ impl Details {
                 key,
                 || self.links.visible() || self.discussion.in_replies(),
                 |action| match action {
+                    Shortcut::RefreshPage if crate::terminal() => {
+                        self.refresh_workspace();
+                        true
+                    }
                     Shortcut::Search => {
                         matches!(self.focus.get_untracked(), Focus::Tab(_) | Focus::Row(_))
                             && self.open_locator(true)
@@ -642,7 +673,7 @@ impl Details {
                         self.open_author();
                         true
                     }
-                    Shortcut::Theater if untracked(|| self.can_toggle_theater()) => {
+                    Shortcut::Theater if untracked(|| self.terminal_theater_allowed()) => {
                         self.toggle_theater();
                         true
                     }
@@ -800,7 +831,8 @@ impl Details {
         let scroll = stored(ScrollEvent::default());
         let split = split::Panes::new(Tab::About, scroll);
         let phone_stage = phone::PhoneStage::new();
-        let tablet_upload = shell.policy_untracked().is_tablet() && data.get().is_upload();
+        let tablet_upload =
+            !crate::terminal() && shell.policy_untracked().is_tablet() && data.get().is_upload();
         let inline = computed(move || {
             let mut policy = shell.policy();
             let base_policy = policy;
@@ -820,6 +852,11 @@ impl Details {
                 StageHeightMode::Expanded
             };
             let mut layout = Layout::read_stage(policy, false, aspect, stage_mode);
+            let reading_lower =
+                read_comments.get() || about_expanded.get() || discussion.in_replies();
+            if crate::terminal() {
+                layout = terminal::inline(layout, reading_lower);
+            }
             if !ime
                 && let Some((expanded, compact)) = bounds
                 && let Some(height) = phone_stage.preview_height()
@@ -832,10 +869,7 @@ impl Details {
             if ime && layout.two_pane {
                 layout.h = (layout.h - (keyboard_height().0 - policy.safe_area.bottom)).max(1.);
             }
-            if layout.two_pane
-                && !tablet_upload
-                && (ime || read_comments.get() || about_expanded.get() || discussion.in_replies())
-            {
+            if !crate::terminal() && layout.two_pane && !tablet_upload && (ime || reading_lower) {
                 layout.player_h = layout.player_h.min(layout.h * 0.35);
                 layout.summary_h = layout.h - layout.player_h;
             }
@@ -896,6 +930,9 @@ impl Details {
         });
         let layout = computed(move || {
             let policy = shell.policy();
+            if shell.terminal_mini.get() {
+                return terminal::mini(shell, policy);
+            }
             let floating_only = policy.floating_player_only()
                 && !shell.in_pip.get()
                 && !player.audio_only()
@@ -964,8 +1001,15 @@ impl Details {
                     && !shell.in_pip.get()
                 {
                     let panel = policy.playback_panel_insets();
-                    layout.player_w -= panel.right;
-                    layout.player_h -= panel.bottom;
+                    if crate::terminal() && !player.fills_window() {
+                        let right = policy.viewport.width.0 - panel.right;
+                        let bottom = policy.viewport.height.0 - panel.bottom;
+                        layout.player_w = layout.player_w.min((right - layout.x).max(1.));
+                        layout.player_h = layout.player_h.min((bottom - layout.y).max(1.));
+                    } else {
+                        layout.player_w -= panel.right;
+                        layout.player_h -= panel.bottom;
+                    }
                 }
                 layout
             }
@@ -975,6 +1019,12 @@ impl Details {
             if phone.is_some() {
                 return Arc::<[Tab]>::from(phone::TABS);
             }
+            let queued = if crate::terminal() {
+                player.order_changed.get();
+                nav.playlist.queued()
+            } else {
+                queued
+            };
             let has_chapters = player.chapter_count() > 0;
             let tabs = Self::tabs_for(&data.get(), queued, has_chapters, shell.family);
             if shell.tv {
@@ -1096,6 +1146,16 @@ impl Details {
         }
         if shell.policy_untracked().is_tablet() {
             player
+                .sidebar_toggle
+                .replace(Some(std::rc::Rc::new(move || {
+                    this.toggle_theater_sidebar()
+                })));
+            player
+                .episodes_toggle
+                .replace(Some(std::rc::Rc::new(move || {
+                    this.toggle_theater_episodes()
+                })));
+            player
                 .open_subtitles
                 .replace(Some(std::rc::Rc::new(move || {
                     this.open_theater_subtitles()
@@ -1125,7 +1185,14 @@ impl Details {
             });
         }
         links.bind(move |action| this.text_action(action));
-        player.bind_exit(move || this.back());
+        player.bind_exit(move || {
+            if shell.terminal_mini.get_untracked() {
+                shell.terminal_mini.set(false);
+                nav.return_to_grid();
+            } else {
+                this.back();
+            }
+        });
         if let Some(browser) = browser {
             let detail_ref = data.get();
             if detail_ref.is_upload() && detail_ref.local().is_none() {
@@ -1148,8 +1215,10 @@ impl Details {
                 });
             }
         }
-        if nav.playlist.queued() {
+        if queued || crate::terminal() {
             this.observe_order();
+        }
+        if queued {
             player.prefetch_queue();
             if tablet_upload {
                 this.load_queue_history();
@@ -1340,8 +1409,83 @@ impl Details {
                 }
                 return false;
             }
+            if shell.terminal_mini.get_untracked() {
+                return false;
+            }
             this.back();
             true
+        });
+        if crate::terminal() {
+            on_host_event("giligili.terminal", move |request| {
+                if request == "dismissModal" {
+                    this.player.dismiss_terminal_modal();
+                    for _ in 0..2 {
+                        if !this.links.key("back") {
+                            break;
+                        }
+                    }
+                    let _ = this.locator.back();
+                    if this.discussion.in_replies() {
+                        this.discussion.close_replies();
+                    }
+                    let _ = this.discussion.key("back");
+                    if let Some(actions) = this.workspace.actions() {
+                        for _ in 0..4 {
+                            if !untracked(|| actions.visible()) || !actions.key(this, "back") {
+                                break;
+                            }
+                        }
+                    }
+                    shell.clear_modal_slot(crate::ModalSlot::Detail);
+                    return;
+                }
+                if shell.terminal_modal_untracked() {
+                    return;
+                }
+                if request.is_object() && nav.is_open_untracked() {
+                    this.player.terminal_adjust(request);
+                } else if request == "screenshot" {
+                    this.player.capture_screenshot();
+                } else if request == "locate"
+                    && !shell.terminal_mini.get_untracked()
+                    && nav.is_open_untracked()
+                {
+                    this.terminal_locate();
+                }
+            });
+            effect(move || {
+                let readonly = this.player.statistics_visible();
+                if shell.terminal_readonly_panel.get_untracked() != readonly {
+                    shell.terminal_readonly_panel.set(readonly);
+                }
+            });
+            cleanup(move || {
+                shell.terminal_readonly_panel.set(false);
+            });
+            effect(move || {
+                let caps = crate::TerminalPlayerCaps {
+                    drawer: this.player.drawer_tab().is_some(),
+                    can_theater: this.terminal_theater_allowed(),
+                    can_sidebar: this.shell.policy().is_tablet()
+                        && ((this.player.is_fullscreen() && !this.drawer_tabs().is_empty())
+                            || this.theater_active()),
+                };
+                if shell.terminal_player_caps.get_untracked() != caps {
+                    shell.terminal_player_caps.set(caps);
+                }
+            });
+            cleanup(move || {
+                shell
+                    .terminal_player_caps
+                    .set(crate::TerminalPlayerCaps::default());
+            });
+        }
+        shell.bind_terminal_modal_slot(crate::ModalSlot::Detail, move || {
+            this.modal_open()
+                || player.reading()
+                || this.discussion.has_modal()
+                || this.discussion.in_replies()
+                || player.drawer_tab().is_some()
         });
         this.listen_for_shortcuts();
         shell.on_key(move |key| {
@@ -1566,7 +1710,10 @@ impl Details {
         let fills = untracked(|| self.player_fills_window());
         let floating_only = untracked(|| self.floating_player_only());
         let details = untracked(|| self.player.detail_fraction()) > 0.;
-        if (!fills || details || self.player.drawer_tab_untracked().is_some())
+        if (!fills
+            || details
+            || self.player.drawer_tab_untracked().is_some()
+            || untracked(|| self.theater_sidebar_visible()))
             && self.discussion.key("back")
         {
             return;
@@ -1581,6 +1728,16 @@ impl Details {
             self.focus.set(Focus::MainComment(index));
             return;
         }
+        if crate::terminal()
+            && !fills
+            && matches!(self.focus.get_untracked(), Focus::Tab(_) | Focus::Row(_))
+            && self.tab.get_untracked() == Tab::Danmaku
+            && self.timeline_open.get_untracked()
+            && untracked(|| self.collapsible_timeline())
+        {
+            self.select_tab(0);
+            return;
+        }
         if self.tab.get_untracked() == Tab::Notes && self.split_recommendations() && !fills {
             self.toggle_notes();
             return;
@@ -1589,7 +1746,10 @@ impl Details {
             self.about_expanded.set(false);
             return;
         }
-        if untracked(|| self.theater_sidebar_visible()) && self.close_theater_sidebar() {
+        if !crate::terminal()
+            && untracked(|| self.theater_sidebar_visible())
+            && self.close_theater_sidebar()
+        {
             return;
         }
         if self.about_expanded.get_untracked()
@@ -1623,6 +1783,10 @@ impl Details {
             self.select_tab(0);
             return;
         }
+        self.navigate_back();
+    }
+
+    pub(super) fn navigate_back(self) {
         if self.player.can_browse_audio() {
             self.nav
                 .audio
@@ -1786,6 +1950,9 @@ impl Details {
     fn drawer_tabs(self) -> Vec<FullscreenDrawerTab> {
         let mut list = Vec::new();
         let data = self.data.get();
+        if crate::terminal() {
+            self.player.order_changed.get();
+        }
         if self.player.has_episodes() {
             list.push(FullscreenDrawerTab::Episodes);
         }
@@ -1858,6 +2025,30 @@ impl Details {
         let count = self.count_for(backing);
         let focus = self.drawer_row(current);
         let at = focus.get_untracked();
+        if matches!(key, "previousTab" | "nextTab") {
+            let tabs = self.drawer_tabs();
+            if tabs.len() > 1 {
+                let index = tabs.iter().position(|&t| t == current).unwrap_or(0);
+                let next = if key == "previousTab" {
+                    (index + tabs.len() - 1) % tabs.len()
+                } else {
+                    (index + 1) % tabs.len()
+                };
+                self.drawer_tool.set(None);
+                self.player.open_drawer(tabs[next]);
+            }
+            return;
+        }
+        if crate::terminal() && key == "menu" {
+            if at < count
+                && (backing != Tab::Comments || self.drawer_tool.get_untracked().is_none())
+                && self.terminal_row_menu(backing, at)
+            {
+                return;
+            }
+            self.player.key("menu");
+            return;
+        }
         if !self.shell.tv && backing == Tab::Comments {
             if let Some(tool) = self.drawer_tool.get_untracked() {
                 match step_key(key, false) {
@@ -1936,6 +2127,14 @@ impl Details {
     }
 
     fn key(self, key: &str) {
+        let key = if crate::terminal() {
+            let Some(key) = self.terminal_key(key) else {
+                return;
+            };
+            key
+        } else {
+            key
+        };
         if self.shell.in_pip.get_untracked() {
             return;
         }
@@ -1956,6 +2155,9 @@ impl Details {
         if let Some(drawer_tab) = self.player.drawer_tab_untracked() {
             return self.drawer_key(key, drawer_tab);
         }
+        if self.theater_sidebar_key(key) {
+            return;
+        }
         if untracked(|| self.inspector_hidden())
             || self.player.selecting()
             || matches!(
@@ -1963,11 +2165,34 @@ impl Details {
                 "toggle" | "pause" | "play" | "forward" | "rewind" | "previous" | "next"
             )
         {
+            let key = if crate::terminal()
+                && untracked(|| self.inspector_hidden())
+                && !self.player.selecting()
+            {
+                match key {
+                    "up" => "volumeUp",
+                    "down" => "volumeDown",
+                    other => other,
+                }
+            } else {
+                key
+            };
             self.player.key(key);
             return;
         }
         if self.discussion.key(key) {
             return;
+        }
+        if crate::terminal() && key == "menu" {
+            match self.focus.get_untracked() {
+                Focus::Row(i) if self.terminal_row_menu(self.tab.get_untracked(), i) => return,
+                Focus::MainComment(i) | Focus::CommentAction(i, _)
+                    if self.terminal_row_menu(Tab::Comments, i) =>
+                {
+                    return;
+                }
+                _ => {}
+            }
         }
         if (self.inline.get_untracked().two_pane || self.stacked_actions())
             && self.data.get().local().is_none()
@@ -2194,8 +2419,11 @@ impl Details {
     fn render(self) -> View {
         let g = self.layout;
         let ctx = self.shell.ui_ctx;
-        let tv_inline_card =
-            move || !self.player_fills_window() && (ctx.get().is_tv() || g.get().two_pane);
+        let tv_inline_card = move || {
+            !crate::terminal()
+                && !self.player_fills_window()
+                && (ctx.get().is_tv() || g.get().two_pane)
+        };
         let left_bleed = move || {
             let policy = ctx.get();
             if !self.player_fills_window()
@@ -2207,12 +2435,10 @@ impl Details {
                 0.
             }
         };
-        view()
-            .size_full()
+        terminal::layer()
             .bg(tokens::BG)
             .child(
-                view()
-                    .size_full()
+                terminal::layer()
                     .accessibility_elements_hidden(move || self.modal_open())
                     .child(
                         view()
@@ -2262,6 +2488,7 @@ impl Details {
                                     let frame = g.get();
                                     px(
                                         if frame.two_pane
+                                            && !crate::terminal()
                                             && !self.player.showing_story()
                                             && !self.tablet_upload()
                                         {
@@ -2273,14 +2500,23 @@ impl Details {
                                 },
                             ))
                             .child(when(
-                                move || ctx.get().is_tablet() && self.player.ended(),
+                                move || {
+                                    ctx.get().is_tablet()
+                                        && !self.shell.terminal_mini.get()
+                                        && self.player.ended()
+                                },
                                 move || self.finished_panel(),
                             )),
                     )
-                    .child(match self.workspace {
-                        Workspace::Phone(_, panel) => self.phone_workspace(panel),
-                        Workspace::LargeScreen(..) => self.large_workspace(),
-                    }),
+                    .child(
+                        match self.workspace {
+                            Workspace::Phone(_, panel) => self.phone_workspace(panel),
+                            Workspace::LargeScreen(..) => self.large_workspace(),
+                        }
+                        .when(crate::terminal(), |v| {
+                            v.style_when(move || self.shell.terminal_mini.get(), |s| s.hidden())
+                        }),
+                    ),
             )
             .child(self.fullscreen_drawer_layer())
             .child(self.player.menu_layer())
@@ -2319,7 +2555,7 @@ impl Details {
     }
 
     fn comment_title(self) -> String {
-        if self.shell.tv {
+        if self.shell.tv || crate::terminal() {
             self.discussion.title("评论")
         } else {
             Tab::Comments.label().to_owned()
@@ -2369,9 +2605,15 @@ impl Details {
             move || self.tab.get() == Tab::Comments,
             move || {
                 self.discussion.tab_tools(
-                    move || match self.focus.get() {
-                        Focus::CommentTool(tool) => Some(tool),
-                        _ => None,
+                    move || {
+                        if self.shell.terminal_tab.get() {
+                            None
+                        } else {
+                            match self.focus.get() {
+                                Focus::CommentTool(tool) => Some(tool),
+                                _ => None,
+                            }
+                        }
                     },
                     move |tool| self.comment_tool(tool, false),
                 )
@@ -2382,11 +2624,12 @@ impl Details {
     fn comment_panel(self, drawer: bool) -> View {
         let tab = FullscreenDrawerTab::Comments;
         let focused = move |i| {
-            if drawer {
-                self.drawer_tool.get().is_none() && self.drawer_row(tab).get() == i
-            } else {
-                self.focus.get() == Focus::Row(i)
-            }
+            !self.shell.terminal_tab.get()
+                && if drawer {
+                    self.drawer_tool.get().is_none() && self.drawer_row(tab).get() == i
+                } else {
+                    self.focus.get() == Focus::Row(i)
+                }
         };
         let press = move |i| {
             if drawer {
@@ -2452,7 +2695,9 @@ impl Details {
                     } else {
                         self.discussion.toolbar(
                             move || {
-                                if drawer {
+                                if self.shell.terminal_tab.get() {
+                                    None
+                                } else if drawer {
                                     self.drawer_tool.get()
                                 } else if let Focus::CommentTool(tool) = self.focus.get() {
                                     Some(tool)
@@ -2520,7 +2765,25 @@ impl Details {
                     .get()
                     .iter()
                     .map(|&(i, tab)| {
-                        let title = if sidebar() && self.tablet_upload() && tab == Tab::Danmaku {
+                        let title = if crate::terminal()
+                            && tab == Tab::Danmaku
+                            && self.collapsible_timeline()
+                        {
+                            let arrow = if self.sidebar_collapsed() {
+                                "▸"
+                            } else {
+                                "▾"
+                            };
+                            let count = self.data.with(|data| {
+                                data.video.stats.as_ref().and_then(|stats| stats.danmaku)
+                            });
+                            let suffix = count
+                                .map(|n| format!(" · {}", number(n)))
+                                .unwrap_or_default();
+                            format!("{arrow} 弹幕列表{suffix}")
+                        } else if crate::terminal() && tab == Tab::Queue {
+                            "播放列表".to_owned()
+                        } else if sidebar() && self.tablet_upload() && tab == Tab::Danmaku {
                             "弹幕".to_owned()
                         } else if sidebar() && self.tablet_upload() && tab.is_section() {
                             "选集".to_owned()
@@ -2557,9 +2820,15 @@ impl Details {
                     .collect()
             },
             move || visible_index(self.tab.get()).filter(|_| !self.sidebar_collapsed()),
-            move || match self.focus.get() {
-                Focus::Tab(i) => self.tabs.get().get(i).copied().and_then(visible_index),
-                _ => None,
+            move || {
+                if self.shell.terminal_tab.get() {
+                    None
+                } else {
+                    match self.focus.get() {
+                        Focus::Tab(i) => self.tabs.get().get(i).copied().and_then(visible_index),
+                        _ => None,
+                    }
+                }
             },
             move |i| {
                 self.shell.note_touch_input();
@@ -2583,6 +2852,27 @@ impl Details {
             .flex_row()
             .items_center()
             .child(tabs)
+            .child(crate::terminal().then(|| {
+                when(
+                    move || self.collapsible_timeline() && self.player.captions_available(),
+                    move || {
+                        kit::controls::button(
+                            ctx,
+                            None,
+                            "字幕列表",
+                            kit::controls::ButtonVariant::Ghost,
+                            || false,
+                            move || self.player.reading(),
+                            || true,
+                            move || {
+                                self.shell.note_touch_input();
+                                self.player.show_transcript();
+                            },
+                        )
+                        .test_id("detail-subtitle-list")
+                    },
+                )
+            }))
             .child(self.lower.then(|| self.close_pane_button()))
             .child(dynamic(move || {
                 let g = self.inline.get();
@@ -2827,6 +3117,15 @@ impl Details {
                 self.inline.get()
             }
         });
+        let docked_stats = move || {
+            crate::terminal()
+                && g.get().two_pane
+                && !self.player_fills_window()
+                && !self.player.is_theater()
+                && !self.shell.terminal_mini.get()
+                && !self.player.showing_story()
+                && self.player.statistics_visible()
+        };
         view()
             .accessibility_elements_hidden(move || self.inspector_hidden())
             .style_when(move || self.inspector_hidden(), |s| s.invisible())
@@ -2858,12 +3157,13 @@ impl Details {
             })
             .top(move || px(g.get().panel().1))
             .w(move || px(g.get().panel().2))
-            .h(move || px(g.get().panel().3))
+            .map(terminal::panel_height(g, false))
             .child(
                 view()
                     .flex_1()
                     .min_h_0()
                     .overflow_hidden()
+                    .style_when(docked_stats, |s| s.invisible())
                     .child(self.sidebar_panes(self.pane(tabs, body)))
                     .child(replies),
             )
@@ -2884,6 +3184,9 @@ impl Details {
                 move || self.player.reading() && !self.player_fills_window(),
                 move || self.player.reader_view(),
             ))
+            .child(when(docked_stats, move || {
+                self.player.statistics_docked_view()
+            }))
     }
 
     fn fullscreen_drawer_layer(self) -> impl IntoElement {
@@ -2981,7 +3284,14 @@ impl Details {
                                 .into_iter()
                                 .enumerate()
                                 .map(|(i, t)| {
-                                    let title = t.label();
+                                    let title = if crate::terminal()
+                                        && t == FullscreenDrawerTab::Episodes
+                                        && self.nav.playlist.queued()
+                                    {
+                                        "播放列表"
+                                    } else {
+                                        t.label()
+                                    };
                                     TabItem::new(title).with_test_id(format!("drawer-tab-{i}"))
                                 })
                                 .collect()
@@ -3027,23 +3337,79 @@ impl Details {
             } else {
                 view()
             };
-            let body = view().flex_1().flex_col().children(tab_bar).child(
+            let footer = crate::terminal().then(|| {
+                let cell = crate::terminal_cell();
+                let enter_label = match backing {
+                    Tab::Comments => "展开",
+                    Tab::Danmaku => "跳转",
+                    _ => "播放",
+                };
+                let menu_label = match backing {
+                    Tab::Comments | Tab::Danmaku | Tab::Related => "操作",
+                    _ => "选项",
+                };
                 view()
-                    .flex_1()
+                    .flex_none()
+                    .w_full()
+                    .h(cell.height)
+                    .bg(tokens::CHROME)
+                    .px(cell.width)
+                    .justify_center()
                     .child(
-                        panel.flex_1().child(
-                            view()
-                                .key(tab_key(backing))
-                                .flex_1()
-                                .min_h_0()
-                                .child(content),
-                        ),
+                        text(move || {
+                            let policy = ctx.get();
+                            let insets = policy.playback_panel_insets();
+                            let width = if insets.right > 0. {
+                                insets.right
+                            } else {
+                                policy.viewport.width.0
+                            };
+                            let cols = width / cell.width.0;
+                            if cols >= 58. {
+                                let tabs_hint = if has_tabs { "h/l [/] 切栏  " } else { "" };
+                                format!(
+                                    "{tabs_hint}j/k 移动  Enter {enter_label}  x {menu_label}  b/Esc 关闭"
+                                )
+                            } else if cols >= 50. {
+                                let tabs_hint = if has_tabs { "[/] 切栏  " } else { "" };
+                                format!(
+                                    "{tabs_hint}jk 移动  Enter {enter_label}  x {menu_label}  b/Esc 关"
+                                )
+                            } else {
+                                let tabs_hint = if has_tabs { "[/] 栏 " } else { "" };
+                                format!(
+                                    "{tabs_hint}jk 移 Enter {enter_label} x {menu_label} Esc 关"
+                                )
+                            }
+                        })
+                        .text_size(px(TypeScale::ARMS_LENGTH.meta))
+                        .text_color(tokens::MUTED)
+                        .number_of_lines(1),
                     )
-                    .children(
-                        (!self.shell.tv && backing == Tab::Comments)
-                            .then(|| self.discussion.replies(self.drawer_panel)),
-                    ),
-            );
+            });
+            let body = view()
+                .flex_1()
+                .flex_col()
+                .children(tab_bar)
+                .child(
+                    view()
+                        .flex_1()
+                        .min_h_0()
+                        .child(
+                            panel.flex_1().child(
+                                view()
+                                    .key(tab_key(backing))
+                                    .flex_1()
+                                    .min_h_0()
+                                    .child(content),
+                            ),
+                        )
+                        .children(
+                            (!self.shell.tv && backing == Tab::Comments)
+                                .then(|| self.discussion.replies(self.drawer_panel)),
+                        ),
+                )
+                .children(footer);
 
             Some(adaptive_sheet(ctx, config, dismiss, body).child(when(
                 move || ctx.get().is_tablet() && ctx.get().playback_panel_insets().right > 0.,
@@ -3118,7 +3484,7 @@ impl Details {
                 None,
                 label_fn,
                 None,
-                move || focus.get() == at.index(),
+                move || self.terminal_app_focus(focus.get() == at.index()),
                 selected,
                 false,
                 true,
@@ -3129,9 +3495,26 @@ impl Details {
             )
         })
         .flex_1()
-        .content_padding(px(tokens::space::SM))
-        .row_gap(px(tokens::space::XS))
-        .estimated_item_size(px(ctx.get_untracked().sheet_row_height()));
+        .content_padding_x(if crate::terminal() {
+            crate::terminal_cell().width
+        } else {
+            px(tokens::space::SM)
+        })
+        .content_padding_y(if crate::terminal() {
+            px(0.)
+        } else {
+            px(tokens::space::SM)
+        })
+        .row_gap(if crate::terminal() {
+            px(0.)
+        } else {
+            px(tokens::space::XS)
+        })
+        .estimated_item_size(px(if crate::terminal() {
+            crate::terminal_cell().height.0
+        } else {
+            ctx.get_untracked().sheet_row_height()
+        }));
         self.drawer_list(FullscreenDrawerTab::Episodes, list)
     }
 
@@ -3165,7 +3548,7 @@ impl Details {
         focus_ring_only(
             base,
             ctx,
-            move || self.focus.get() == Focus::Row(at.index()),
+            move || self.terminal_app_focus(self.focus.get() == Focus::Row(at.index())),
             tokens::radius::MD,
         )
     }
@@ -3228,14 +3611,15 @@ impl Details {
         let ctx = self.shell.ui_ctx;
         let cover = self.related_cover(index, if grid_tile { 480 } else { 360 });
         let focused = move || {
-            if secondary {
-                self.focus.get() == Focus::Recommendation(index())
-            } else if drawer {
-                self.drawer_row(FullscreenDrawerTab::Related).get() == index()
-            } else {
-                matches!(self.tab.get(), Tab::Related | Tab::About)
-                    && self.focus.get() == Focus::Row(index())
-            }
+            !self.shell.terminal_tab.get()
+                && if secondary {
+                    self.focus.get() == Focus::Recommendation(index())
+                } else if drawer {
+                    self.drawer_row(FullscreenDrawerTab::Related).get() == index()
+                } else {
+                    matches!(self.tab.get(), Tab::Related | Tab::About)
+                        && self.focus.get() == Focus::Row(index())
+                }
         };
         let open = move || {
             self.shell.note_touch_input();
@@ -3323,7 +3707,7 @@ impl Details {
                 ctx,
                 "推荐加载失败",
                 "重试",
-                move || self.focus.get() == Focus::Row(0),
+                move || self.terminal_app_focus(self.focus.get() == Focus::Row(0)),
                 move || self.load_related(),
             ),
             RelatedState::Ready => Notice::Empty.panel(ctx, "暂无相关视频", None),
@@ -3368,19 +3752,32 @@ impl Details {
             .flex_1()
             .columns(columns as u32)
             .column_gap(px(tokens::space::SM))
-            .estimated_item_size(px(if tiles {
+            .estimated_item_size(px(if crate::terminal() {
+                3. * crate::terminal_cell().height.0
+            } else if tiles {
                 270.
             } else if self.shell.tv {
                 98.
             } else {
                 90.
             }))
-            .content_padding(px(if secondary && !self.shell.tv {
+            .content_padding_x(px(if secondary && !self.shell.tv {
+                0.
+            } else if crate::terminal() {
+                crate::terminal_cell().width.0
+            } else {
+                tokens::space::SM
+            }))
+            .content_padding_y(px(if (secondary && !self.shell.tv) || crate::terminal() {
                 0.
             } else {
                 tokens::space::SM
             }))
-            .row_gap(px(tokens::space::XS + 2.));
+            .row_gap(if crate::terminal() {
+                crate::terminal_cell().height
+            } else {
+                px(tokens::space::XS + 2.)
+            });
             if drawer {
                 self.drawer_list(FullscreenDrawerTab::Related, list)
             } else {
@@ -3456,7 +3853,10 @@ impl Details {
             })
             .justify_center()
             .bg(move || {
-                if shows_focus(ctx.get(), self.focus.get() == Focus::Row(at.index())) {
+                if shows_focus(
+                    ctx.get(),
+                    self.terminal_app_focus(self.focus.get() == Focus::Row(at.index())),
+                ) {
                     tokens::FOCUS_FILL.rgba()
                 } else if playing() {
                     tokens::SELECTION.rgba()
@@ -3487,7 +3887,9 @@ impl Details {
         .flex_1()
         .scrollable(move || !self.modal_open())
         .estimated_item_size(move || {
-            px(if compact() {
+            px(if crate::terminal() && compact() {
+                crate::terminal_cell().height.0
+            } else if compact() {
                 PART_HEIGHT
             } else if tv_two_pane() {
                 TV_PART_HEIGHT
@@ -3736,7 +4138,10 @@ impl Details {
             .on_scroll_drag_start(move |_: &Point<Points>| self.shell.note_touch_input())
             .border(move || px(focus_border_width(ctx.get())))
             .border_color(move || {
-                if shows_focus(ctx.get(), self.focus.get() == Focus::Row(0)) {
+                if shows_focus(
+                    ctx.get(),
+                    self.terminal_app_focus(self.focus.get() == Focus::Row(0)),
+                ) {
                     tokens::FOCUS_RING.rgba()
                 } else {
                     transparent()

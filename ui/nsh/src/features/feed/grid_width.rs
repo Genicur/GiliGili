@@ -24,6 +24,7 @@ struct Pane {
 pub(super) struct GridResize {
     pane: Memo<Option<Pane>>,
     preview: Signal<Option<(f32, bool)>>,
+    terminal_width: Signal<Option<(f32, f32)>>,
 }
 
 impl GridResize {
@@ -45,7 +46,12 @@ impl GridResize {
                 _ => None,
             })?;
             let viewport = ctx.content_width() - ctx.rail_width();
-            let maximum = (viewport - 2. * ctx.grid_margin()).max(1.);
+            let margin = if crate::terminal() {
+                ctx.terminal_grid_margin()
+            } else {
+                ctx.grid_margin()
+            };
+            let maximum = (viewport - 2. * margin).max(1.);
             let (minimum, custom) = match target {
                 ResizeTarget::Grid(kind) => {
                     let list = if kind == GridKind::Shared {
@@ -56,7 +62,13 @@ impl GridResize {
                     let (base, custom) = shell
                         .preferences
                         .with(|p| (p.card_width(list), p.card_widths.get(list).is_some()));
-                    (kind.minimum_width(base).min(maximum), custom)
+                    let width = kind.minimum_width(base);
+                    let minimum = if crate::terminal() && !custom {
+                        Geometry::terminal_minimum(ctx, width)
+                    } else {
+                        width
+                    };
+                    (minimum.min(maximum), custom)
                 }
                 ResizeTarget::Dynamics => (MIN_DYNAMICS_WIDTH.min(maximum), false),
             };
@@ -71,6 +83,7 @@ impl GridResize {
         Self {
             pane,
             preview: signal(None),
+            terminal_width: signal(None),
         }
     }
 
@@ -81,6 +94,12 @@ impl GridResize {
         };
         let width = match self.preview.get() {
             Some((width, _)) => width,
+            None if crate::terminal() => self
+                .terminal_width
+                .get()
+                .filter(|(_, viewport)| (*viewport - p.viewport).abs() < 1.)
+                .map(|(width, _)| width)
+                .or_else(|| p.custom.then_some(p.maximum))?,
             None => shell
                 .sidebars
                 .grid(shell, kind)
@@ -119,22 +138,34 @@ impl GridResize {
         let shell = b.shell;
         let geometry = b.geometry;
         const HIT_WIDTH: f32 = 20.;
+        let hit_width = if crate::terminal() {
+            crate::terminal_cell().width.0 * 3.
+        } else {
+            HIT_WIDTH
+        };
         let dynamics = pane.target == ResizeTarget::Dynamics;
         let inset = if dynamics { 0. } else { TileMetrics::INSET };
         let gutter = move || geometry.get().margin + inset;
         let width = move || pane.viewport - 2. * gutter();
         let pending = stored(None);
         let commit = move |value: Option<(f32, bool)>| match pane.target {
+            ResizeTarget::Grid(_) if crate::terminal() => {
+                let next = value
+                    .filter(|(_, fill)| !fill)
+                    .map(|(width, _)| (width, pane.viewport));
+                self.terminal_width.set(next);
+                self.preview.set(None);
+            }
             ResizeTarget::Grid(kind) => shell.sidebars.commit_grid(shell, kind, value),
             ResizeTarget::Dynamics => shell.sidebars.commit_dynamics_width(shell, value),
         };
         let handle = move |left: bool| {
-            let offset = move || px((gutter() - HIT_WIDTH).max(0.));
+            let offset = move || px((gutter() - hit_width).max(0.));
             let base = view()
                 .absolute()
                 .top_0()
                 .bottom_0()
-                .w(move || px(gutter().min(HIT_WIDTH)))
+                .w(move || px(gutter().min(hit_width)))
                 .label(if dynamics {
                     "动态栏宽度"
                 } else {

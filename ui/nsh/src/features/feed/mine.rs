@@ -5,7 +5,7 @@ use crate::policy::UiFamily;
 mod strips;
 
 use super::*;
-use crate::kit::focus::{focus_chrome, reveal_focused};
+use crate::kit::focus::{focus_chrome, reveal_focused, shows_focus};
 pub(super) use state::State;
 use std::num::NonZeroU64;
 
@@ -13,6 +13,22 @@ use Entry::*;
 pub(super) use ui_nsh_widgets::mine::{Entry, Rail, header};
 impl Browser {
     pub(super) fn mine_start(self) -> Focus {
+        if crate::terminal() {
+            let state = self.mine_state;
+            for rail in ui_nsh_widgets::mine::strips(
+                untracked(|| self.shows_later()),
+                Some(state.reaction.get_untracked()),
+                self.shell.caps.offline,
+            ) {
+                if state.rows[rail as usize].with_untracked(|cards| !cards.is_empty()) {
+                    return Focus::Mine(Video(rail, 0));
+                }
+            }
+            if self.shell.caps.secure_storage {
+                return Focus::Mine(Account);
+            }
+            return Focus::Mine(Section(Rail::History));
+        }
         Focus::Mine(if self.shell.family == UiFamily::LargeScreen {
             Media
         } else if self.shell.caps.secure_storage {
@@ -40,6 +56,7 @@ impl Browser {
             }
             Space | Favorites
                 if self.shell.family == UiFamily::LargeScreen
+                    && (entry == Space || !crate::terminal())
                     && state.user.with_untracked(|u| u.id.is_none()) =>
             {
                 self.select_rail(Primary::Account)
@@ -136,6 +153,43 @@ impl Browser {
     ) -> View {
         let ctx = self.shell.ui_ctx;
         let focused = move || self.focused(Focus::Mine(entry));
+        if crate::terminal() {
+            let cell = crate::terminal_cell();
+            let ring = move || shows_focus(ctx.get(), focused());
+            return base
+                .relative()
+                .test_id(&entry.id())
+                .element_ref(&reveal_focused(ctx, focused))
+                .role(AccessibilityRole::Button)
+                .label(name)
+                .accessibility_state(move || selection(ring() || active()))
+                .bg(move || {
+                    if ring() {
+                        tokens::SELECTION.rgba()
+                    } else if active() {
+                        tokens::SURFACE.rgba()
+                    } else {
+                        tokens::transparent()
+                    }
+                })
+                .hover(|v| v.bg(tokens::HOVER))
+                .focus_visible(|v| v.bg(tokens::SELECTION))
+                .on_press(move || {
+                    self.shell.note_touch_input();
+                    self.open_mine(entry);
+                })
+                .child(when(ring, move || {
+                    view()
+                        .absolute()
+                        .left_0()
+                        .top_0()
+                        .bottom_0()
+                        .w(cell.width)
+                        .pointer_events(PointerEvents::None)
+                        .justify_center()
+                        .child(text("▎").text_color(tokens::ACCENT))
+                }));
+        }
         focus_chrome(
             base.test_id(&entry.id())
                 .element_ref(&reveal_focused(ctx, focused))

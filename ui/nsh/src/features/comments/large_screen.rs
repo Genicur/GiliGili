@@ -72,13 +72,20 @@ impl Discussion {
                     attach(self.discussion_list(panel, render))
                         .flex_1()
                         .content_padding(px(tokens::space::SM))
-                        .row_gap(px(tokens::space::XS))
-                        .estimated_item_size(px(116.)),
+                        .row_gap(if crate::terminal() {
+                            crate::terminal_cell().height
+                        } else {
+                            px(tokens::space::XS)
+                        })
+                        .estimated_item_size(px(116.))
+                        .when(crate::terminal(), |list| {
+                            list.footer(self.list_status(focused))
+                        }),
                 ),
             )
             .child(self.continuation(focused))
             .child(self.reply_editor(panel))
-            .child(self.list_status(focused))
+            .when(!crate::terminal(), |v| v.child(self.list_status(focused)))
     }
 
     fn card(
@@ -168,6 +175,7 @@ impl Discussion {
         let interaction = |kind| match kind {
             CardAction::Like => Some(Interaction::Like),
             CardAction::Dislike => Some(Interaction::Dislike),
+            CardAction::Thread if crate::terminal() => None,
             CardAction::Reply | CardAction::Thread => Some(Interaction::Reply),
             _ => None,
         };

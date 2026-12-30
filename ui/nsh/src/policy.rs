@@ -469,8 +469,25 @@ impl UiContext {
         }
     }
 
+    pub(crate) fn navigation_scale(&self) -> f32 {
+        if crate::terminal() {
+            12. * crate::terminal_cell().width.0 / f32::from(SidebarWidths::RAIL_DEFAULT)
+        } else {
+            self.rail_scale()
+        }
+    }
+
+    pub(crate) fn terminal_collapsed_width(&self) -> f32 {
+        let columns = if ui_nsh_widgets::icons::terminal_graphics() {
+            5.
+        } else {
+            6.
+        };
+        columns * crate::terminal_cell().width.0
+    }
+
     pub(crate) fn rail_limit(&self) -> f32 {
-        (self.content_width() * 0.2 / self.rail_scale())
+        (self.content_width() * 0.2 / self.navigation_scale())
             .floor()
             .min(f32::from(SidebarWidths::RAIL_MAX))
     }
@@ -490,7 +507,43 @@ impl UiContext {
         })
     }
 
+    pub(crate) fn terminal_columns(&self) -> f32 {
+        self.content_width() / crate::terminal_cell().width.0
+    }
+
+    pub fn terminal_rail_hidden(&self) -> bool {
+        crate::terminal() && self.terminal_columns() < 56.
+    }
+
+    pub(crate) fn terminal_grid_margin(&self) -> f32 {
+        let cell = crate::terminal_cell().width.0;
+        let cols = self.terminal_columns();
+        if cols < 56. {
+            cell
+        } else if cols < 96. {
+            2. * cell
+        } else {
+            3. * cell
+        }
+    }
+
     pub fn rail_width(&self) -> f32 {
+        if crate::terminal() {
+            let cell = crate::terminal_cell().width.0;
+            let cols = self.content_width() / cell;
+            if cols < 56. {
+                return 0.;
+            }
+            if cols < 96. {
+                return self.terminal_collapsed_width();
+            }
+            let Some(width) = self.sidebars.navigation else {
+                return self.terminal_collapsed_width();
+            };
+            let preferred = f32::from(width).min(self.rail_limit()) * self.navigation_scale();
+            let columns = (preferred / cell).round().max(11.);
+            return cell * columns;
+        }
         let base = self.metrics().rail_width;
         if self.is_tablet()
             && let Some(width) = self.effective_navigation_width()
@@ -533,7 +586,10 @@ impl UiContext {
     }
 
     /// Height of the browse top tab bar (in dp).
-    pub const fn top_bar_height(&self) -> f32 {
+    pub fn top_bar_height(&self) -> f32 {
+        if crate::terminal() {
+            return 32.;
+        }
         self.metrics().bar_height
     }
 
@@ -584,7 +640,12 @@ impl UiContext {
     }
 
     pub fn detail_two_pane(&self) -> bool {
-        self.expanded()
+        let expanded = if crate::terminal() {
+            self.is_tablet() && self.content_height() >= 22. * crate::terminal_cell().height.0
+        } else {
+            self.expanded()
+        };
+        expanded
             && self.detail_content_width()
                 >= self.stage_minimum() + self.sidebar_minimum() + self.detail_gap()
     }
@@ -594,6 +655,9 @@ impl UiContext {
     }
 
     fn stage_minimum(&self) -> f32 {
+        if crate::terminal() {
+            return 60. * crate::terminal_cell().width.0;
+        }
         match self.experience {
             Experience::Tv => 400.,
             Experience::Tablet | Experience::Phone => ui_model::design::VIDEO_STAGE_MIN,
@@ -816,8 +880,12 @@ impl UiContext {
     }
 
     /// Standard row height inside adaptive sheets and menus (in dp).
-    pub const fn sheet_row_height(&self) -> f32 {
-        self.metrics().sheet_row_height
+    pub fn sheet_row_height(&self) -> f32 {
+        if crate::terminal() {
+            crate::terminal_cell().height.0
+        } else {
+            self.metrics().sheet_row_height
+        }
     }
 
     /// Never auto-focus the search input on full-screen native keyboard hosts (Apple TV),

@@ -270,14 +270,48 @@ impl Statistics {
             .scroll_to_offset(px((self.offset.get() + step).max(0.)), true);
     }
 
-    pub fn panel(
+    fn terminal_header(
+        ctx: Memo<policy::UiContext>,
+        audio: bool,
+        close: impl Fn() + Copy + 'static,
+    ) -> View {
+        view()
+            .flex_none()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap(px(tokens::space::SM))
+            .h(move || px(ctx.get().sheet_row_height()))
+            .px(px(tokens::space::MD))
+            .border_b(tokens::hairline_width)
+            .border_color(tokens::hairline)
+            .child(
+                nsh_core::prelude::text(text::title(audio))
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(move || {
+                        px(tokens::TypeScale::for_distance(ctx.get().distance).section)
+                    })
+                    .text_color(tokens::INK)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .number_of_lines(1),
+            )
+            .child(kit::controls::icon_button(
+                ctx,
+                CLOSE,
+                "关闭",
+                || false,
+                || false,
+                close,
+            ))
+    }
+
+    pub fn docked_view(
         self,
         ctx: Memo<policy::UiContext>,
         audio: bool,
         close: impl Fn() + Copy + 'static,
     ) -> View {
-        let config =
-            kit::sheet::SheetConfig::new("media-statistics", text::title(audio)).translucent();
         let body = ui_nsh_widgets::player::statistics(
             ctx,
             self.phase,
@@ -286,6 +320,89 @@ impl Statistics {
             LABELS,
             self.rows,
         );
+        view()
+            .test_id("media-statistics")
+            .absolute()
+            .inset_0()
+            .bg(tokens::BG)
+            .border_l(tokens::hairline_width)
+            .border_color(tokens::hairline)
+            .flex_col()
+            .overflow_hidden()
+            .child(Self::terminal_header(ctx, audio, close))
+            .child(view().flex_1().min_h_0().child(body))
+    }
+
+    pub fn panel(
+        self,
+        ctx: Memo<policy::UiContext>,
+        audio: bool,
+        close: impl Fn() + Copy + 'static,
+    ) -> View {
+        let body = ui_nsh_widgets::player::statistics(
+            ctx,
+            self.phase,
+            self.reader,
+            self.offset,
+            LABELS,
+            self.rows,
+        );
+        if crate::terminal() {
+            let cell = crate::terminal_cell();
+            let width = move || {
+                let safe = ctx.get().safe_width();
+                px((safe - 4. * cell.width.0).min(56. * cell.width.0).max(
+                    (28. * cell.width.0)
+                        .min(safe - 2. * cell.width.0)
+                        .max(cell.width.0),
+                ))
+            };
+            let height = move || {
+                let policy = ctx.get();
+                let row = policy.sheet_row_height();
+                let room = (policy.safe_height() - 4. * row).max(5. * row);
+                let count = self
+                    .rows
+                    .iter()
+                    .filter(|item| item.with(Option::is_some))
+                    .count();
+                let desired = if self.phase.get() == Phase::Received {
+                    (count.max(3) as f32 * 1.5 + 3.).ceil() * row
+                } else {
+                    6. * row
+                };
+                px(desired.min(room))
+            };
+            let panel = view()
+                .test_id("media-statistics")
+                .w(width)
+                .h(height)
+                .basis(height)
+                .bg(tokens::POPOVER)
+                .overflow_hidden()
+                .child(
+                    view()
+                        .flex_1()
+                        .w_full()
+                        .h_full()
+                        .flex_col()
+                        .bg(tokens::CHROME)
+                        .child(Self::terminal_header(ctx, audio, close))
+                        .child(view().flex_1().min_h_0().child(body)),
+                );
+            let modal =
+                ui_nsh_widgets::sheet::modal_backdrop(ui_nsh_widgets::sheet::modal_scrim, close)
+                    .pt(move || px(ctx.get().overscan_padding().top))
+                    .pb(move || px(ctx.get().overscan_padding().bottom))
+                    .pl(move || px(ctx.get().overscan_padding().left))
+                    .pr(move || px(ctx.get().overscan_padding().right))
+                    .items_center()
+                    .justify_center()
+                    .child(panel);
+            return kit::sheet::terminal_modal_shell(close, modal);
+        }
+        let config =
+            kit::sheet::SheetConfig::new("media-statistics", text::title(audio)).translucent();
         kit::sheet::adaptive_sheet(ctx, config, close, body)
     }
 }

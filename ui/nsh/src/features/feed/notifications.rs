@@ -253,9 +253,13 @@ pub(super) fn page(
     } else {
         MessagePage::Notices(NoticeKind::Reply)
     });
+    let owner = signal(None);
+    let terminal = crate::terminal();
+    let show_inbox = move || !terminal || owner.get().is_some();
     let split = computed(move || {
         let c = ctx.get();
-        c.is_tablet()
+        show_inbox()
+            && c.is_tablet()
             && c.content_width() >= 840.
             && c.safe_width() > c.safe_height()
             && matches!(
@@ -290,7 +294,7 @@ pub(super) fn page(
         confirming: stored(false),
         revision: signal(0),
         status: signal(String::new()),
-        owner: signal(None),
+        owner,
         shell,
         rail: PageRail::new(Some(b), Primary::Notifications, || false),
         badges: b.notices,
@@ -447,6 +451,7 @@ pub(super) fn page(
     });
     view()
         .size_full()
+        .when(crate::terminal(), |v| v.flex_1().min_h_0())
         .bg(tokens::BG)
         .test_id("notifications")
         .when(ctx.get_untracked().is_tablet(), kit::back::page)
@@ -469,7 +474,11 @@ pub(super) fn page(
                         || false,
                         move || {
                             shell.note_touch_input();
-                            back()
+                            if crate::terminal() && split() {
+                                close();
+                            } else {
+                                back();
+                            }
                         },
                     )
                     .test_id("notifications-back"),
@@ -507,11 +516,15 @@ pub(super) fn page(
                             ctx,
                             move || {
                                 let counts = p.badges.counts.get();
+                                let compact = terminal && ctx.get().safe_width() < crate::terminal_cell().width.0 * 62.;
                                 workspace::tabs(
                                     inbox.then_some(counts.conversations),
                                     NoticeKind::ALL
                                         .into_iter()
-                                        .map(|kind| (kind.label(), counts.for_notice(kind))),
+                                        .map(|kind| {
+                                            let label = if compact { short_label(kind) } else { kind.label() };
+                                            (label, counts.for_notice(kind))
+                                        }),
                                 )
                             },
                             move || p.tab.get(),
@@ -585,6 +598,7 @@ pub(super) fn page(
                                                 .child(when(
                                                     move || {
                                                         inbox
+                                                            && show_inbox()
                                                             && p.tab.get() == 0
                                                             && !single()
                                                             && !matches!(p.state.get(), State::Guest)
@@ -813,6 +827,15 @@ pub(super) fn page(
         }))
 }
 
+fn short_label(kind: NoticeKind) -> &'static str {
+    match kind {
+        NoticeKind::Reply => "回复",
+        NoticeKind::Mention => "@我",
+        NoticeKind::Like => "点赞",
+        NoticeKind::System => "通知",
+    }
+}
+
 impl Panel {
     fn phone_tabs(self) -> View {
         use crate::kit::tabs::{TopTabItem, TopTabs};
@@ -822,13 +845,7 @@ impl Panel {
             .with_test_id("notifications-inbox")
             .with_unread(computed(move || counts.get().conversations > 0));
         let notices = NoticeKind::ALL.into_iter().enumerate().map(|(i, kind)| {
-            let title = match kind {
-                NoticeKind::Reply => "回复",
-                NoticeKind::Mention => "@我",
-                NoticeKind::Like => "点赞",
-                NoticeKind::System => "通知",
-            };
-            TopTabItem::new(title)
+            TopTabItem::new(short_label(kind))
                 .with_test_id(format!("notifications-tab-{i}"))
                 .with_unread(computed(move || counts.get().for_notice(kind) > 0))
         });
@@ -1194,8 +1211,8 @@ impl Panel {
                 return;
             }
             (Focus::Refresh, "ok") => return self.refresh(),
-            (Focus::Tabs, "left") if i > 0 => return self.select(i - 1),
-            (Focus::Tabs, "right")
+            (Focus::Tabs, "left") | (_, "previousTab") if i > 0 => return self.select(i - 1),
+            (Focus::Tabs, "right") | (_, "nextTab")
                 if i + 1 < NoticeKind::ALL.len() + usize::from(!self.shell.tv) =>
             {
                 return self.select(i + 1);
@@ -1203,6 +1220,9 @@ impl Panel {
             (Focus::Tabs, "left") => Focus::Back,
             (Focus::Tabs, "right") => Focus::Refresh,
             (Focus::Back, "right") | (Focus::Refresh, "left") => Focus::Tabs,
+            (Focus::Tabs, "ok") if crate::terminal() && len == 0 && self.has_action() => {
+                return self.action();
+            }
             (Focus::Action, "ok") => return self.action(),
             (Focus::Action, "up") if len > 0 => Focus::Row(len - 1),
             (Focus::Row(n), "up") if n > 0 => Focus::Row(n - 1),
@@ -1231,13 +1251,20 @@ impl Panel {
             move || {
                 dynamic(move || match self.state.get() {
                     State::Loading => Notice::Loading.panel(ctx, "正在加载消息", None),
-                    State::Guest if self.shell.caps.secure_storage => Notice::SignIn
-                        .panel(
-                            ctx,
-                            "登录以查看消息",
-                            Some("接收私信、评论回复、点赞与系统提醒。".into()),
-                        )
-                        .child(
+                    State::Guest if self.shell.caps.secure_storage => {
+                        let (title, detail) = if crate::terminal() {
+                            let title = self.page.with(|page| match page {
+                                MessagePage::Notices(NoticeKind::Reply) => "登录后查看回复",
+                                MessagePage::Notices(NoticeKind::Mention) => "登录后查看谁提到了你",
+                                MessagePage::Notices(NoticeKind::Like) => "登录后查看收到的赞",
+                                MessagePage::Notices(NoticeKind::System) => "登录后查看系统通知",
+                                _ => "登录后查看私信",
+                            });
+                            (title, "可在账号设置中切换主账号。")
+                        } else {
+                            ("登录以查看消息", "接收私信、评论回复、点赞与系统提醒。")
+                        };
+                        Notice::SignIn.panel(ctx, title, Some(detail.into())).child(
                             button(
                                 ctx,
                                 None,
@@ -1248,8 +1275,12 @@ impl Panel {
                                 || true,
                                 press,
                             )
-                            .test_id("notifications-login"),
-                        ),
+                            .test_id("notifications-login")
+                            .when(crate::terminal(), |v| {
+                                v.accessibility_state(move || crate::style::selection(focused()))
+                            }),
+                        )
+                    }
                     State::Guest => Notice::SignIn.panel(ctx, "请先登录主账号", None),
                     State::Failed(message) => {
                         Notice::Error.action(ctx, message, "重试", focused, press)

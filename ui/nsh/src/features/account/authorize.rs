@@ -1,9 +1,10 @@
 use std::num::NonZeroU64;
 
+use crate::kit::files::{self, Paste};
 use crate::picker::{Choice, Picker};
 use app_core::accounts::Purpose;
 use nsh_client::account::{self, AuthorizeError, AuthorizeScene, AuthorizeTarget};
-use nsh_core::element::{clipboard_image, clipboard_text};
+use nsh_core::element::clipboard_image;
 use ui_model::device_login;
 use ui_nsh_widgets::{
     controls::{ButtonVariant, button, check_button},
@@ -190,7 +191,13 @@ impl AccountPage {
         self.authorize.error.set(String::new());
         self.authorize.stage.set(AuthorizeStage::Inspecting);
         self.authorize.work.start(async move {
-            let text = clipboard_text().await;
+            let Some(text) = files::paste(Paste::DeviceLogin).await else {
+                self.authorize.stage.set(AuthorizeStage::Entry);
+                return;
+            };
+            if crate::terminal() {
+                return self.accept_scanned_text(&text);
+            }
             if let Ok(target) = account::parse_device_login(&text) {
                 self.accept_target(target);
                 return;
@@ -552,7 +559,11 @@ impl AccountPage {
                 button(
                     ctx,
                     None,
-                    "粘贴二维码",
+                    if crate::terminal() {
+                        "粘贴二维码链接"
+                    } else {
+                        "粘贴二维码"
+                    },
                     if can_scan {
                         ButtonVariant::Outlined
                     } else {

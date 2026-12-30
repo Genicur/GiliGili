@@ -1,7 +1,7 @@
 //! Adaptive modal lists and input dialogs for directory, filter and media choices.
 use crate::{
     Task, list_item,
-    style::{BACK, CHEVRON_RIGHT, DONE, SEARCH},
+    style::{BACK, CHEVRON_RIGHT, CLOSE, DONE, SEARCH},
 };
 use crate::{
     kit::{
@@ -73,6 +73,7 @@ impl Choice {
 pub(crate) struct Picker {
     input: InputContext,
     title: Signal<String>,
+    can_back: Signal<bool>,
     entries: Signal<Vec<Choice>>,
     search: Option<Stored<filter::Filter>>,
     pub focus: Signal<usize>,
@@ -85,12 +86,17 @@ impl Picker {
         Self {
             input: input.into(),
             title: signal(String::new()),
+            can_back: signal(false),
             entries: signal_with(vec![], SignalEquals::Never),
             search: None,
             focus: signal(0),
             list: element_ref(),
             reveal_task: Task::new(),
         }
+    }
+
+    pub fn set_back(self, back: bool) {
+        self.can_back.set(back);
     }
 
     pub fn set(self, title: impl Into<String>, entries: Vec<Choice>, initial: Option<usize>) {
@@ -155,9 +161,10 @@ impl Picker {
         let close = back.clone();
         let count = move || self.count();
 
-        let header = choice_header(
+        let header = choice_header_with_back(
             ctx,
             move || self.title.get(),
+            move || self.can_back.get(),
             move || {
                 self.input.note_touch();
                 close();
@@ -251,15 +258,49 @@ pub(crate) fn choice_header(
     title: impl IntoReactive<SharedString>,
     back: impl Fn() + 'static,
 ) -> View {
+    choice_header_with_back(ctx, title, || false, back)
+}
+
+pub(crate) fn choice_header_with_back(
+    ctx: Memo<UiContext>,
+    title: impl IntoReactive<SharedString>,
+    show_back: impl Fn() -> bool + Copy + 'static,
+    back: impl Fn() + 'static,
+) -> View {
+    if !crate::terminal() {
+        return view()
+            .flex_row()
+            .items_center()
+            .gap(px(tokens::space::SM))
+            .min_h(move || px(if ctx.get().is_tv() { 60. } else { 48. }))
+            .px(px(tokens::space::MD))
+            .border_b(tokens::hairline_width)
+            .border_b_color(tokens::hairline)
+            .child(icon_button(ctx, BACK, "返回", || false, || false, back))
+            .child(
+                text(title)
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(move || px(TypeScale::for_distance(ctx.get().distance).section))
+                    .text_color(tokens::INK)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .number_of_lines(1),
+            );
+    }
+    let dismiss = Rc::new(back);
+    let back_action = dismiss.clone();
     view()
         .flex_row()
         .items_center()
         .gap(px(tokens::space::SM))
-        .min_h(move || px(if ctx.get().is_tv() { 60. } else { 48. }))
+        .min_h(move || px(ctx.get().sheet_row_height()))
         .px(px(tokens::space::MD))
         .border_b(tokens::hairline_width)
         .border_b_color(tokens::hairline)
-        .child(icon_button(ctx, BACK, "返回", || false, || false, back))
+        .child(when(show_back, move || {
+            let back_action = back_action.clone();
+            icon_button(ctx, BACK, "返回", || false, || false, move || back_action())
+        }))
         .child(
             text(title)
                 .flex_1()
@@ -269,6 +310,13 @@ pub(crate) fn choice_header(
                 .font_weight(FontWeight::SEMIBOLD)
                 .number_of_lines(1),
         )
+        .child(when(
+            move || !show_back(),
+            move || {
+                let dismiss = dismiss.clone();
+                icon_button(ctx, CLOSE, "关闭", || false, || false, move || dismiss())
+            },
+        ))
 }
 
 pub(crate) fn choice_panel(
@@ -280,6 +328,47 @@ pub(crate) fn choice_panel(
     dismiss: impl Fn() + 'static,
 ) -> View {
     if ctx.get_untracked().family() == UiFamily::LargeScreen {
+        let height = move || {
+            let policy = ctx.get();
+            let visible = count().clamp(1, 9) as f32;
+            let pad = policy.overscan_padding();
+            let room = policy.viewport.height.0 - pad.top - pad.bottom;
+            let row = policy.sheet_row_height();
+            if crate::terminal() {
+                return px(((visible + 3.) * row).min((room - 2. * row).max(row)));
+            }
+            px((row * visible + if policy.is_tv() { 82. } else { 72. }).min((room - 24.).max(96.)))
+        };
+        if crate::terminal() {
+            let dismiss = Rc::new(dismiss);
+            let backdrop_dismiss = dismiss.clone();
+            let panel = view()
+                .test_id("choice-panel")
+                .w(move || px((ctx.get().safe_width() - 24.).clamp(160., 420.)))
+                .h(height)
+                .basis(height)
+                .bg(tokens::POPOVER)
+                .overflow_hidden()
+                .child(
+                    view()
+                        .flex_1()
+                        .w_full()
+                        .h_full()
+                        .bg(tokens::CHROME)
+                        .child(header)
+                        .child(view().flex_1().min_h_0().child(rows)),
+                );
+            let backdrop = modal_backdrop(modal_scrim, move || backdrop_dismiss())
+                .test_id(id)
+                .pt(move || px(ctx.get().overscan_padding().top))
+                .pb(move || px(ctx.get().overscan_padding().bottom))
+                .pl(move || px(ctx.get().overscan_padding().left))
+                .pr(move || px(ctx.get().overscan_padding().right))
+                .items_center()
+                .justify_center()
+                .child(panel);
+            return crate::kit::sheet::terminal_modal_shell(move || dismiss(), backdrop);
+        }
         let panel = view()
             .map(crate::kit::transition::dialog(ctx))
             .test_id("choice-panel")
@@ -287,13 +376,7 @@ pub(crate) fn choice_panel(
                 px((ctx.get().safe_width() - 24.)
                     .clamp(160., if ctx.get().is_tv() { 504. } else { 420. }))
             })
-            .h(move || {
-                let policy = ctx.get();
-                let h = policy.sheet_row_height() * count().clamp(1, 9) as f32
-                    + if policy.is_tv() { 82. } else { 72. };
-                let pad = policy.overscan_padding();
-                px(h.min((policy.viewport.height.0 - pad.top - pad.bottom - 24.).max(96.)))
-            })
+            .h(height)
             .map(dialog_surface)
             .overflow_hidden()
             .child(header)
@@ -430,90 +513,102 @@ fn filter_dialog_inner(
     let auto_focus = ctx
         .get_untracked()
         .search_auto_focus(shell.fullscreen_input);
-    modal_backdrop(modal_scrim, move || dismiss())
+    let modal_cancel = dismiss.clone();
+    let content = view()
+        .w_full()
+        .p(px(tokens::space::SM))
+        .gap(px(tokens::space::SM))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(tokens::space::SM))
+                .child(icon_button(
+                    ctx,
+                    BACK,
+                    "取消",
+                    || false,
+                    || false,
+                    move || cancel(),
+                ))
+                .child(
+                    ui_nsh_widgets::controls::field_surface(
+                        nsh_core::element::input(),
+                        ctx,
+                        || false,
+                    )
+                    .element_ref(&field)
+                    .test_id(id)
+                    .auto_focus(auto_focus)
+                    .select_text_on_focus(true)
+                    .masked(matches!(prompt, Prompt::Credential(_, _, _, true)))
+                    .auto_correct(!exact)
+                    .auto_capitalize(if exact {
+                        nsh_core::AutoCapitalize::None
+                    } else {
+                        nsh_core::AutoCapitalize::Sentences
+                    })
+                    .max_length(limit)
+                    .text_size(move || px(TypeScale::for_distance(ctx.get().distance).body))
+                    .text_color(tokens::INK)
+                    .placeholder(placeholder)
+                    .placeholder_color(Hsla::from(tokens::MUTED.rgba()))
+                    .value(move || query.get())
+                    .return_key_type(key)
+                    .submit_behavior(
+                        if shell.fullscreen_input
+                            || matches!(prompt, Prompt::Search(_) | Prompt::Episode(_))
+                        {
+                            nsh_core::SubmitBehavior::BlurAndSubmit
+                        } else {
+                            nsh_core::SubmitBehavior::Submit
+                        },
+                    )
+                    .on_change(move |s: &str| query.set(s.to_owned()))
+                    .on_submit(move |text: &str| on_submit(text))
+                    .h(move || px(ControlScale::for_distance(ctx.get().distance).button))
+                    .flex_1(),
+                )
+                .child(icon_button(
+                    ctx,
+                    glyph,
+                    confirm,
+                    || false,
+                    || true,
+                    move || submit(&query.get_untracked()),
+                )),
+        )
+        .child(
+            text(hint)
+                .text_size(move || px(TypeScale::for_distance(ctx.get().distance).meta))
+                .text_color(tokens::MUTED)
+                .number_of_lines(2)
+                .px(px(tokens::space::XS)),
+        );
+    let card = if crate::terminal() {
+        view()
+            .w_full()
+            .max_w(px(620.))
+            .bg(tokens::POPOVER)
+            .overflow_hidden()
+            .child(content.bg(tokens::CHROME))
+    } else {
+        content
+            .map(crate::kit::transition::dialog(ctx))
+            .max_w(px(620.))
+            .map(dialog_surface)
+    };
+    let modal = modal_backdrop(modal_scrim, move || dismiss())
         .pt(move || px(ctx.get().overscan_padding().top + tokens::space::MD))
         .pl(move || px(ctx.get().overscan_padding().left + tokens::space::SM))
         .pr(move || px(ctx.get().overscan_padding().right + tokens::space::SM))
         .items_center()
-        .child(
-            view()
-                .map(crate::kit::transition::dialog(ctx))
-                .w_full()
-                .max_w(px(620.))
-                .map(dialog_surface)
-                .p(px(tokens::space::SM))
-                .gap(px(tokens::space::SM))
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(tokens::space::SM))
-                        .child(icon_button(
-                            ctx,
-                            BACK,
-                            "取消",
-                            || false,
-                            || false,
-                            move || cancel(),
-                        ))
-                        .child(
-                            ui_nsh_widgets::controls::field_surface(
-                                nsh_core::element::input(),
-                                ctx,
-                                || false,
-                            )
-                            .element_ref(&field)
-                            .test_id(id)
-                            .auto_focus(auto_focus)
-                            .select_text_on_focus(true)
-                            // Android's decimal keyboard excludes the colon.
-                            .masked(matches!(prompt, Prompt::Credential(_, _, _, true)))
-                            .auto_correct(!exact)
-                            .auto_capitalize(if exact {
-                                nsh_core::AutoCapitalize::None
-                            } else {
-                                nsh_core::AutoCapitalize::Sentences
-                            })
-                            .max_length(limit)
-                            .text_size(move || px(TypeScale::for_distance(ctx.get().distance).body))
-                            .text_color(tokens::INK)
-                            .placeholder(placeholder)
-                            .placeholder_color(Hsla::from(tokens::MUTED.rgba()))
-                            .value(move || query.get())
-                            .return_key_type(key)
-                            // Return to the dialog for validation when a
-                            // full-screen keyboard would hide the message.
-                            .submit_behavior(
-                                if shell.fullscreen_input
-                                    || matches!(prompt, Prompt::Search(_) | Prompt::Episode(_))
-                                {
-                                    nsh_core::SubmitBehavior::BlurAndSubmit
-                                } else {
-                                    nsh_core::SubmitBehavior::Submit
-                                },
-                            )
-                            .on_change(move |s: &str| query.set(s.to_owned()))
-                            .on_submit(move |text: &str| on_submit(text))
-                            .h(move || px(ControlScale::for_distance(ctx.get().distance).button))
-                            .flex_1(),
-                        )
-                        .child(icon_button(
-                            ctx,
-                            glyph,
-                            confirm,
-                            || false,
-                            || true,
-                            move || submit(&query.get_untracked()),
-                        )),
-                )
-                .child(
-                    text(hint)
-                        .text_size(move || px(TypeScale::for_distance(ctx.get().distance).meta))
-                        .text_color(tokens::MUTED)
-                        .number_of_lines(2)
-                        .px(px(tokens::space::XS)),
-                ),
-        )
+        .child(card);
+    if crate::terminal() {
+        crate::kit::sheet::terminal_modal_shell(move || modal_cancel(), modal)
+    } else {
+        modal
+    }
 }
 
 #[cfg(test)]

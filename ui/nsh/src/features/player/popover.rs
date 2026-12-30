@@ -58,7 +58,7 @@ impl Player {
 
     fn can_anchor(self) -> bool {
         self.shell.family == UiFamily::LargeScreen
-            && self.width.get() >= COMPACT_WIDTH
+            && self.width.get() >= compact_width()
             && (!self.shell.tv || self.is_fullscreen())
     }
 

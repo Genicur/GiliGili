@@ -236,6 +236,20 @@ pub fn confirmation_dialog(
     confirmation_surface(ctx, title, message, actions, move || press(false))
 }
 
+pub(crate) fn terminal_modal_shell(
+    dismiss: impl Fn() + 'static,
+    content: impl IntoElement,
+) -> View {
+    view().absolute().inset_0().child(
+        nsh_base::dialog()
+            .auto_focus(false)
+            .close_on_escape(false)
+            .close_on_backdrop_press(false)
+            .on_cancel(dismiss)
+            .child(content),
+    )
+}
+
 pub(crate) fn confirmation_surface(
     ctx: Memo<UiContext>,
     title: impl IntoReactive<SharedString>,
@@ -243,20 +257,40 @@ pub(crate) fn confirmation_surface(
     actions: View,
     dismiss: impl Fn() + 'static,
 ) -> View {
-    modal_backdrop(ui_nsh_widgets::sheet::modal_scrim, dismiss)
-        .pt(move || px(ctx.get().overscan_padding().top + tokens::space::SM))
-        .pb(move || px(ctx.get().overscan_padding().bottom + tokens::space::SM))
-        .pl(move || px(ctx.get().overscan_padding().left + tokens::space::LG))
-        .pr(move || px(ctx.get().overscan_padding().right + tokens::space::LG))
-        .items_center()
-        .justify_center()
-        .child(ui_nsh_widgets::sheet::dialog(
-            view().map(crate::kit::transition::dialog(ctx)),
-            ctx,
-            title,
-            message,
-            actions,
-        ))
+    let dismiss = std::rc::Rc::new(dismiss);
+    let backdrop_dismiss = dismiss.clone();
+    let panel = ui_nsh_widgets::sheet::dialog(
+        view().map(crate::kit::transition::dialog(ctx)),
+        ctx,
+        title,
+        message,
+        actions,
+    );
+    let panel = if crate::terminal() {
+        view()
+            .w_full()
+            .max_w(px(420.))
+            .bg(tokens::POPOVER)
+            .overflow_hidden()
+            .child(panel.bg(tokens::CHROME))
+    } else {
+        panel
+    };
+    let modal = modal_backdrop(ui_nsh_widgets::sheet::modal_scrim, move || {
+        backdrop_dismiss()
+    })
+    .pt(move || px(ctx.get().overscan_padding().top + tokens::space::SM))
+    .pb(move || px(ctx.get().overscan_padding().bottom + tokens::space::SM))
+    .pl(move || px(ctx.get().overscan_padding().left + tokens::space::LG))
+    .pr(move || px(ctx.get().overscan_padding().right + tokens::space::LG))
+    .items_center()
+    .justify_center()
+    .child(panel);
+    if crate::terminal() {
+        terminal_modal_shell(move || dismiss(), modal)
+    } else {
+        modal
+    }
 }
 
 #[cfg(test)]

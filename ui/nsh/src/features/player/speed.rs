@@ -7,6 +7,14 @@ use ui_nsh_widgets::settings::{THUMB_SIZE, numeric_readout};
 const PANEL_HEIGHT: f32 = 138.;
 const POPOVER_WIDTH: f32 = 296.;
 
+fn panel_height() -> f32 {
+    if crate::terminal() {
+        crate::terminal_cell().height.0 * 4.
+    } else {
+        PANEL_HEIGHT
+    }
+}
+
 fn nearest(rates: &[u16], target: f64) -> Option<u16> {
     nearest_numeric(target, rates.iter().map(|&r| (r, f64::from(r) / 100.)))
 }
@@ -132,13 +140,13 @@ impl Player {
         let width = move || POPOVER_WIDTH.min(ctx.get().safe_width() - 16.).max(1.);
         let height = move || {
             let max_h = room.get().unwrap_or(ctx.get().viewport.height.0).max(1.);
-            px(PANEL_HEIGHT.min(max_h))
+            px(panel_height().min(max_h))
         };
         let panel = kit::transition::panel(ctx)
             .test_id("player-options")
             .w(move || px(width()))
             .h(height)
-            .py(px(6.))
+            .py(px(if crate::terminal() { 0. } else { 6. }))
             .child(
                 scroll()
                     .w_full()
@@ -174,11 +182,14 @@ impl Player {
             self.shell.note_touch_input();
             self.select_rate(hold, rate);
         };
+        let terminal = crate::terminal();
+        let cell = crate::terminal_cell();
         let title = if hold { "长按倍速" } else { "倍速" };
         let header = view()
             .flex_row()
             .items_center()
-            .h(px(44.))
+            .h(if terminal { cell.height } else { px(44.) })
+            .when(terminal, |v| v.gap(cell.width))
             .children((!hold && self.menu_parent_untracked().is_some()).then(|| {
                 kit::controls::icon_button(
                     ctx,
@@ -211,7 +222,7 @@ impl Player {
                         }
                     },
                 )
-                .w(px(52.)),
+                .w(if terminal { cell.width * 7. } else { px(52.) }),
             )
             .child(view().flex_1())
             .children((!hold).then(|| {
@@ -231,7 +242,7 @@ impl Player {
                 )
                 .test_id("player-speed-default")
                 .px(px(4.))
-                .h(px(44.))
+                .h(if terminal { cell.height } else { px(44.) })
             }))
             .child(
                 kit::controls::icon_button(
@@ -285,7 +296,12 @@ impl Player {
             .w_full()
             .px(px(tokens::space::SM))
             .child(header)
-            .child(view().h(px(44.)).px(inset).child(track))
+            .child(
+                view()
+                    .h(if terminal { cell.height } else { px(44.) })
+                    .px(move || if terminal { px(0.) } else { inset() })
+                    .child(track),
+            )
             .child(view().flex_row().children((0..marks).map(move |i| {
                 let index = mark(i);
                 let rate = rates.with(|r| r[index]);
@@ -298,7 +314,9 @@ impl Player {
                         tokens::MUTED.rgba()
                     }
                 };
-                view()
+                let always_show =
+                    marks <= 4 || i == 0 || i + 1 == marks || matches!(rate, 100 | 200);
+                let item = view()
                     .test_id(&format!("player-choice-{index}"))
                     .role(AccessibilityRole::Button)
                     .label(format!("切换到 {}", format_rate(rate)))
@@ -308,27 +326,50 @@ impl Player {
                     })
                     .flex_1()
                     .min_w_0()
-                    .h(px(38.))
                     .items_center()
+                    .on_press(move || select(rate));
+                if terminal {
+                    return item
+                        .h(cell.height)
+                        .justify_center()
+                        .bg(move || {
+                            if focused() {
+                                tokens::SELECTION.rgba()
+                            } else {
+                                tokens::transparent()
+                            }
+                        })
+                        .child(
+                            text(move || {
+                                if focused() {
+                                    format!("›{}", format_rate(rate))
+                                } else if selected() || always_show {
+                                    format_rate(rate)
+                                } else {
+                                    "·".to_owned()
+                                }
+                            })
+                            .text_size(px(12.))
+                            .tabular_nums()
+                            .number_of_lines(1)
+                            .text_color(color),
+                        );
+                }
+                item.h(px(38.))
                     .gap(px(4.))
-                    .on_press(move || select(rate))
                     .child(
                         view()
                             .w(move || px(if selected() { 2. } else { 1. }))
                             .h(px(5.))
                             .bg(color),
                     )
-                    .children(
-                        (marks <= 4 || i == 0 || i + 1 == marks || matches!(rate, 100 | 200)).then(
-                            || {
-                                text(format_rate(rate))
-                                    .text_size(px(12.))
-                                    .tabular_nums()
-                                    .number_of_lines(1)
-                                    .text_color(color)
-                            },
-                        ),
-                    )
+                    .children(always_show.then(|| {
+                        text(format_rate(rate))
+                            .text_size(px(12.))
+                            .tabular_nums()
+                            .number_of_lines(1)
+                            .text_color(color)
+                    }))
             })))
     }
 }

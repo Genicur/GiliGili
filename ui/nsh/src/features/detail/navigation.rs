@@ -323,7 +323,7 @@ impl Navigation {
         self.back_video();
     }
 
-    pub(super) fn back_video(self) {
+    pub(in crate::features) fn back_video(self) {
         let current = self.take_departure().or_else(|| {
             let target = self.current_target_untracked()?;
             Some(Previous::Reload(

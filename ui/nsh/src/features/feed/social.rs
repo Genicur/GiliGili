@@ -211,6 +211,11 @@ pub(super) fn tile(
                 .overflow_hidden()
             })
             .otherwise(move || {
+                if crate::terminal() && b.route.with(topics) {
+                    return view().flex_none().child(
+                        text(move || if focused() { "›" } else { "#" }).text_color(tokens::ACCENT),
+                    );
+                }
                 view()
                     .size(move || px(if ctx.get().is_tv() { 54. } else { 44. }))
                     .flex_none()

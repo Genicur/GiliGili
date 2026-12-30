@@ -208,6 +208,7 @@ impl Editor {
                         continue;
                     }
                     if ctx.is_tablet()
+                        && !crate::terminal()
                         && matches!(
                             setting,
                             Setting::Space(
@@ -219,7 +220,7 @@ impl Editor {
                         continue;
                     }
                     if let Setting::More(detail) = setting
-                        && !(detail == Detail::Badges && ctx.is_tablet())
+                        && !(detail == Detail::Badges && ctx.is_tablet() && !crate::terminal())
                     {
                         pages.push(Category::Detail(detail));
                     }
@@ -251,13 +252,42 @@ impl Editor {
         self.search.list.scroll_to_offset(px(0.), false);
     }
 
+    pub(super) fn terminal_search(self, term: &str) {
+        if !matches!(self.overlay.get_untracked(), None | Some(Overlay::Search)) {
+            return;
+        }
+        let term = match term.to_ascii_lowercase().as_str() {
+            "theme" => "主题",
+            "accent" => Setting::AccentColor.title(),
+            "density" => Setting::Density.title(),
+            "quality" => Setting::Quality.title(),
+            "proxy" => Setting::Proxy.title(),
+            "autoplay" => "自动播放",
+            "privacy" => "无痕",
+            "backup" => "备份",
+            "cache" => "缓存",
+            "network" => "网络",
+            "subtitle" | "subtitles" => "字幕",
+            "danmaku" => "弹幕",
+            "keyboard" | "keys" => Setting::Shortcuts.title(),
+            "speed" => "倍速",
+            "download" | "downloads" => "下载",
+            _ => term,
+        };
+        self.search_for(term);
+    }
+
     pub(super) fn open_search(self) {
+        self.search_for("");
+    }
+
+    fn search_for(self, term: &str) {
         if self.busy.get_untracked() {
             return;
         }
         self.focus.set(FocusArea::Search);
         self.open_overlay(Overlay::Search);
-        self.find("");
+        self.find(term);
     }
 
     pub(super) fn close_search(self) {

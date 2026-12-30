@@ -1,6 +1,7 @@
 mod large_screen;
 mod navigation;
 mod panel;
+pub(super) mod terminal;
 mod words;
 
 use super::feed::PageRail;
@@ -19,6 +20,36 @@ use nsh_client::{
     search::{Destination, Query},
 };
 use words::Words;
+
+pub(super) fn submit(
+    shell: Shell,
+    task: Task,
+    request: Query,
+    finish: impl FnOnce(Result<Destination, RequestError>) + 'static,
+) {
+    let recording = nsh_client::history::recording(
+        shell
+            .preferences
+            .with_untracked(|p| p.remember() && p.search.is_some_and(|options| options.recording)),
+    );
+    shell.load(
+        task,
+        Priority::Interactive,
+        move |app| nsh_client::search::submit(app, request),
+        move |result| {
+            if let Ok(Destination::Results(query)) = &result
+                && let Some(recording) = recording
+            {
+                let term = query.term.clone();
+                let _ = shell.client.get().save(move |app| {
+                    recording.check()?;
+                    catalog::record_search(app, &term)
+                });
+            }
+            finish(result);
+        },
+    );
+}
 
 #[derive(Default)]
 pub(crate) struct Cache {
@@ -516,41 +547,21 @@ impl Search {
         self.pending.set(true);
         self.input.blur();
         dismiss_keyboard();
-        let recording =
-            nsh_client::history::recording(self.shell.preferences.with_untracked(|p| {
-                p.remember() && p.search.is_some_and(|options| options.recording)
-            }));
-        self.shell.load(
-            self.request,
-            Priority::Interactive,
-            move |app| nsh_client::search::submit(app, request),
-            move |result| {
-                self.pending.set(false);
-                match result {
-                    Err(error) => {
-                        self.error.set(match error {
-                            RequestError::Unavailable(_) => {
-                                "无法打开链接，请检查地址是否完整。".into()
-                            }
-                            _ => describe(&error),
-                        });
-                        self.focused.set(Item::Field);
-                    }
-                    Ok(destination) => {
-                        if let Destination::Results(query) = &destination
-                            && let Some(recording) = recording
-                        {
-                            let term = query.term.clone();
-                            let _ = self.shell.client.get().save(move |app| {
-                                recording.check()?;
-                                catalog::record_search(app, &term)
-                            });
-                        }
-                        finish.with(|f| f(Some(Selection::Content(destination))));
-                    }
+        submit(self.shell, self.request, request, move |result| {
+            self.pending.set(false);
+            match result {
+                Err(error) => {
+                    self.error.set(match error {
+                        RequestError::Unavailable(_) => "无法打开链接，请检查地址是否完整。".into(),
+                        _ => describe(&error),
+                    });
+                    self.focused.set(Item::Field);
                 }
-            },
-        );
+                Ok(destination) => {
+                    finish.with(|f| f(Some(Selection::Content(destination))));
+                }
+            }
+        });
     }
 
     fn activate(self, target: Item) {

@@ -46,6 +46,7 @@ pub(super) struct Reader {
     focus: Signal<Focus>,
     pub(super) input: ElementRef,
     list: ElementRef,
+    offset: Stored<(f32, Option<f32>)>,
     query: Signal<String>,
     following: Signal<bool>,
     results: Signal<Option<Arc<[usize]>>>,
@@ -64,6 +65,7 @@ impl Reader {
             focus: signal(Focus::Close),
             input: element_ref(),
             list: element_ref(),
+            offset: stored((0., None)),
             query: signal(String::new()),
             following: signal(true),
             results: signal(None),
@@ -89,6 +91,7 @@ impl Reader {
         self.results.set(None);
         self.pending.set(false);
         self.following.set(true);
+        self.offset.replace((0., None));
     }
 
     fn resolve(self, row: usize) -> Option<usize> {
@@ -136,31 +139,44 @@ impl Player {
     }
 
     pub(in crate::features) fn ensure_sidebar_transcript(self) {
-        if self.transcript().is_some() {
-            return;
+        if self.transcript().is_none() {
+            self.load_transcript(move |doc| {
+                if let Some(doc) = doc {
+                    self.reader.document.set(Some(doc));
+                }
+            });
         }
+    }
+
+    fn load_transcript(self, ready: impl FnOnce(Option<Arc<Transcript>>) + 'static) {
         let state = self.captions;
         let active = state.active.get_untracked().map_or(0, |s| s.primary);
         if let Some(doc) = state
             .local_transcript(active)
             .or_else(|| state.local_transcript(0))
         {
-            self.reader.document.set(Some(doc));
+            ready(Some(doc));
             return;
         }
-        if let Some(catalog) = state.ready().filter(|c| !c.tracks().is_empty()) {
-            let index = active.min(catalog.tracks().len().saturating_sub(1));
-            self.shell.load(
-                self.reader.load,
-                Priority::Interactive,
-                move |app| catalog.fetch(app, index),
-                move |result| {
-                    if let Ok(doc) = result {
-                        self.reader.document.set(Some(doc));
-                    }
-                },
-            );
-        }
+        let Some(catalog) = state.ready().filter(|c| !c.tracks().is_empty()) else {
+            ready(None);
+            return;
+        };
+        let index = active.min(catalog.tracks().len() - 1);
+        let source = catalog.clone();
+        self.shell.load(
+            self.reader.load,
+            Priority::Interactive,
+            move |app| catalog.fetch(app, index),
+            move |result| {
+                if state
+                    .ready()
+                    .is_some_and(|current| Arc::ptr_eq(&current, &source))
+                {
+                    ready(result.ok());
+                }
+            },
+        );
     }
 
     pub(in crate::features) fn subtitle_preview(self) -> Option<String> {
@@ -175,19 +191,54 @@ impl Player {
             .filter(|text| !text.is_empty())
     }
 
+    pub(in crate::features) fn terminal_find_caption(self) -> bool {
+        self.reveal();
+        if self.audio_only() || !self.captions_available() {
+            return false;
+        }
+        if let Some(doc) = self
+            .captions
+            .content
+            .with_untracked(|c| c.as_ref().map(|c| c.primary.clone()))
+        {
+            self.open_caption_search(doc);
+            return true;
+        }
+        let session = self.session_id();
+        self.load_transcript(move |doc| {
+            if self.session_id() != session
+                || self.shell.terminal_mini.get_untracked()
+                || self.shell.terminal_modal_untracked()
+                || self.is_locked_untracked()
+                || self.selecting()
+            {
+                return;
+            }
+            match doc {
+                Some(doc) => self.open_caption_search(doc),
+                None => self.message("字幕未加载，请重试或更换轨道"),
+            }
+        });
+        true
+    }
+
     pub(super) fn find_caption(self) {
         if let Some(doc) = self.transcript() {
-            self.open_reader(doc);
-            let reader = self.reader;
-            spawn(async move {
-                next_frame().await;
-                if reader.is_open_untracked() {
-                    reader.focus(Focus::Search);
-                }
-            });
+            self.open_caption_search(doc);
         } else {
             self.subtitle_menu();
         }
+    }
+
+    fn open_caption_search(self, doc: Arc<Transcript>) {
+        self.open_reader(doc);
+        let reader = self.reader;
+        spawn(async move {
+            next_frame().await;
+            if reader.is_open_untracked() {
+                reader.focus(Focus::Search);
+            }
+        });
     }
 
     pub(super) fn open_reader(self, doc: Arc<Transcript>) {
@@ -657,11 +708,40 @@ impl Player {
                 .content_padding(px(2.))
                 .estimated_item_size(px(52.))
                 .key_at(move |i| reader.resolve(i))
+                .on_scroll(move |e: &ScrollEvent| {
+                    let max = (e.content_size.height.0 - e.size.height.0).max(0.);
+                    reader.offset.replace((e.offset.y.0, Some(max)));
+                })
                 .on_scroll_drag_start(move |_: &Point<Points>| {
                     reader.following.set(false);
                     self.shell.note_touch_input();
                 }),
             )
+    }
+
+    pub(in crate::features) fn scroll_sidebar_reader(self, target: Option<f32>) {
+        self.reader.following.set(false);
+        let (current, max) = self.reader.offset.get();
+        match target {
+            Some(delta) if delta.is_infinite() => {
+                if let Some(limit) = max {
+                    self.reader.offset.replace((limit, Some(limit)));
+                    self.reader.list.scroll_to_offset(px(limit), false);
+                } else {
+                    self.reader.list.scroll_to_offset(px(1_000_000.), false);
+                }
+            }
+            Some(delta) => {
+                let next = (current + delta).max(0.);
+                let next = max.map_or(next, |limit| next.min(limit));
+                self.reader.offset.replace((next, max));
+                self.reader.list.scroll_to_offset(px(next), false);
+            }
+            None => {
+                self.reader.offset.replace((0., max));
+                self.reader.list.scroll_to_offset(px(0.), false);
+            }
+        }
     }
 
     pub(in crate::features) fn reader_view(self) -> View {
@@ -847,6 +927,10 @@ impl Player {
                 .content_padding(px(5.))
                 .estimated_item_size(px(if tv { 85. } else { 76. }))
                 .key_at(move |i| reader.resolve(i))
+                .on_scroll(move |e: &ScrollEvent| {
+                    let max = (e.content_size.height.0 - e.size.height.0).max(0.);
+                    reader.offset.replace((e.offset.y.0, Some(max)));
+                })
                 .on_scroll_drag_start(move |_: &Point<Points>| {
                     reader.following.set(false);
                     self.shell.note_touch_input();

@@ -63,6 +63,9 @@ impl Editor {
     pub(super) fn show(self, cat: Category) {
         self.restore.cancel();
         self.highlight.set(None);
+        if crate::terminal() {
+            self.hovered.set(None);
+        }
         let page = cat.page();
         if self.shell.family != UiFamily::Phone && page.category() == Section::Viewing {
             self.viewing.replace(page);
@@ -206,9 +209,16 @@ impl Editor {
                 move || self.shell.note_touch_input(),
                 dynamic(move || self.settings_group(self.category.get())),
             ))
+            .when(crate::terminal(), |body| body.child(self.terminal_footer()))
     }
 
     pub(super) fn large_key(self, key: &str, mut focus: FocusArea) -> bool {
+        let key = if crate::terminal() && matches!(key, "nextTab" | "previousTab") {
+            focus = FocusArea::Category(self.category.get_untracked().page().category());
+            if key == "nextTab" { "right" } else { "left" }
+        } else {
+            key
+        };
         if let FocusArea::Item(item) = focus
             && matches!(key, "left" | "right" | "up" | "down")
             && let Some((items, at)) = self.grouped_row(item)

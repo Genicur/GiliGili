@@ -19,7 +19,13 @@ impl MediaRail {
         self.ctx.get_untracked().family() == UiFamily::LargeScreen
     }
     fn gap(self) -> f32 {
-        if self.large() { design::GUTTER } else { 6. }
+        if crate::terminal() {
+            crate::terminal_cell().width.0 * 2.
+        } else if self.large() {
+            design::GUTTER
+        } else {
+            6.
+        }
     }
     fn inset(self) -> f32 {
         if self.large() { 0. } else { 12. }
@@ -43,6 +49,20 @@ impl MediaRail {
         let ctx = self.ctx.get();
         if !self.large() {
             return ((ctx.content_width() - 2. * self.inset()) * 0.41).clamp(112., 182.);
+        }
+        if crate::terminal() {
+            let cell = crate::terminal_cell().width.0.max(1.);
+            let gap = self.gap();
+            let raw = self.width.get();
+            let available = if raw > 1. {
+                raw
+            } else {
+                (ctx.content_width() - ctx.rail_width()).max(cell * 20.)
+            };
+            let cols = (available / cell).floor().max(1.);
+            let gap_cols = (gap / cell).round().max(1.);
+            let visible = ((cols + gap_cols) / (26. + gap_cols)).floor().clamp(1., 6.);
+            return ((available + gap) / visible - gap).max(cell * 14.);
         }
         let width = self.width.get().max(1.);
         let target = if ctx.is_tv() { 238. } else { 204. };
@@ -91,6 +111,11 @@ impl MediaRail {
     }
 
     pub fn row_height(self) -> f32 {
+        if crate::terminal() {
+            let row = crate::terminal_cell().height.0.max(1.);
+            let cover = (self.item_width() * 9. / 16. / row).ceil().max(1.) * row;
+            return cover + row * 3.;
+        }
         let border = 2. * crate::kit::focus::focus_border_width(self.ctx.get());
         (self.item_width() - border) * 9. / 16. + self.style().caption_height() + border
     }
@@ -206,6 +231,129 @@ impl MediaRail {
             data: computed(move || video.clone()),
         };
         let policy = ctx.get_untracked();
+        if crate::terminal() {
+            let cell = crate::terminal_cell();
+            let hovered = signal(false);
+            let nav = use_context::<crate::sidebar::TerminalNavigation>();
+            let active_focus = move || {
+                shows_focus(ctx.get(), focused())
+                    && !nav.is_some_and(|nav| nav.0.terminal_tab.get())
+            };
+            let more_id = format!("{id}-more");
+            let more_button = more.map(|open| {
+                let more_id = more_id.clone();
+                when(
+                    move || active_focus() || hovered.get(),
+                    move || {
+                        view()
+                            .flex_none()
+                            .test_id(&more_id)
+                            .role(AccessibilityRole::Button)
+                            .label("更多操作")
+                            .tooltip(super::super::controls::icon_hint("更多操作"))
+                            .hover(|v| v.bg(tokens::HOVER))
+                            .focus_visible(|v| v.bg(tokens::SELECTION))
+                            .child(text("⋮").text_color(tokens::MUTED))
+                            .on_press(open)
+                    },
+                )
+            });
+            let extra = watched
+                .map(|(progress, color)| label(progress, style.subtitle_size, color))
+                .or_else(|| {
+                    views.filter(|_| large).map(|count| {
+                        label(
+                            format!("▷ {}", number(count)),
+                            style.subtitle_size,
+                            tokens::META,
+                        )
+                    })
+                });
+            let card = view()
+                .flex_none()
+                .w(move || px(self.item_width()))
+                .role(AccessibilityRole::Button)
+                .test_id(id)
+                .element_ref(&reveal_focused(ctx, focused))
+                .label(summary)
+                .accessibility_state(move || selection(active_focus()))
+                .on_press(press)
+                .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
+                .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
+                .focus_visible(|v| v.bg(tokens::SELECTION))
+                .child(
+                    cover
+                        .render_revealed(Format::Rail(scale.badge, visible), reveal)
+                        .w_full(),
+                )
+                .child(
+                    view()
+                        .w_full()
+                        .px(cell.width)
+                        .bg(move || {
+                            if active_focus() {
+                                tokens::SELECTION.rgba()
+                            } else if hovered.get() {
+                                tokens::HOVER.rgba()
+                            } else {
+                                tokens::SURFACE
+                                    .rgba()
+                                    .blend(tokens::INK.rgba().opacity(0.026))
+                            }
+                        })
+                        .child(when(active_focus, move || {
+                            view()
+                                .absolute()
+                                .left_0()
+                                .top_0()
+                                .w(cell.width)
+                                .pointer_events(PointerEvents::None)
+                                .children((0..3).map(|_| text("▎").text_color(tokens::ACCENT)))
+                        }))
+                        .child(
+                            view().h(cell.height * 2.).child(
+                                text(title)
+                                    .absolute()
+                                    .inset_0()
+                                    .number_of_lines(2)
+                                    .font_weight(FontWeight(600))
+                                    .text_color(move || {
+                                        if active_focus() {
+                                            tokens::ACCENT.rgba()
+                                        } else {
+                                            tokens::INK.rgba()
+                                        }
+                                    }),
+                            ),
+                        )
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .gap(cell.width)
+                                .child(
+                                    text(owner)
+                                        .flex_1()
+                                        .min_w_0()
+                                        .number_of_lines(1)
+                                        .text_color(move || {
+                                            if active_focus() {
+                                                tokens::INK.rgba()
+                                            } else {
+                                                tokens::MUTED.rgba()
+                                            }
+                                        }),
+                                )
+                                .children(extra)
+                                .children(more_button),
+                        ),
+                );
+            return if let Some(open) = more {
+                with_card_menu(card, open)
+            } else {
+                card
+            };
+        }
         let action = more
             .filter(|_| policy.card_shows_overflow_button() || policy.is_tv())
             .map(|open| {

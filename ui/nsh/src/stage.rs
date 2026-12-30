@@ -79,8 +79,33 @@ impl MediaStage {
         self
     }
 
+    pub fn auxiliary(mut self) -> Self {
+        if crate::terminal() {
+            self.inner = self.inner.prop("auxiliary", Value::Bool(true));
+        }
+        self
+    }
+
     pub fn on_event(mut self, listener: impl Fn(&NativeEvent) + 'static) -> Self {
-        self.inner = self.inner.on_native_event(listener);
+        if crate::terminal() {
+            use std::sync::atomic::{AtomicU32, Ordering};
+
+            static NEXT: AtomicU32 = AtomicU32::new(1);
+            let id = u64::from(NEXT.fetch_add(1, Ordering::Relaxed));
+            on_host_event("giligili.videoEvent", move |event| {
+                if event["surface"].as_u64() == Some(id)
+                    && let Some(name) = event["name"].as_str()
+                {
+                    listener(&NativeEvent {
+                        name: name.into(),
+                        data: event["data"].clone(),
+                    });
+                }
+            });
+            self.inner = self.inner.prop("terminalId", Value::from(id));
+        } else {
+            self.inner = self.inner.on_native_event(listener);
+        }
         self
     }
 

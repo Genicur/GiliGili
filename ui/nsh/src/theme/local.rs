@@ -19,7 +19,7 @@ struct Personal {
     original: Stored<Tokens>,
     pending_font: Stored<Option<String>>,
     font_bytes: Stored<usize>,
-    pending: Stored<Option<ImageSrc>>,
+    pending: Stored<Option<Picture>>,
     image: Signal<Option<ImageSrc>>,
     backdrop: Memo<Backdrop>,
     preview: Signal<Option<Backdrop>>,
@@ -94,30 +94,113 @@ pub(crate) fn install(client: Client, prefs: Signal<Preferences>) {
             personal.apply(None);
         }
     });
+    #[cfg(not(target_arch = "wasm32"))]
+    let terminal = crate::terminal().then(|| terminal_wallpaper(personal, prefs));
+    let show = move |picture: Option<Picture>| {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(input) = terminal {
+            input.set(picture.and_then(|image| {
+                image::RgbaImage::from_raw(image.width, image.height, image.pixels)
+                    .map(std::sync::Arc::new)
+            }));
+            return;
+        }
+        personal.image.set(picture.map(source));
+    };
     let read = Task::new();
     let wallpaper = computed(move || prefs.with(|p| p.visuals.wallpaper()));
     effect(move || {
         read.cancel();
         personal.failed.set(false);
         let Some(slot) = wallpaper.get() else {
-            personal.image.set(None);
+            show(None);
             return;
         };
         if let Some(next) = personal.pending.replace(None) {
-            personal.image.set(Some(next));
+            show(Some(next));
             return;
         }
         let client = client.clone();
         read.start(async move {
             match client.wallpaper(slot).await {
-                Ok(picture) => personal.image.set(Some(source(picture))),
+                Ok(picture) => show(Some(picture)),
                 Err(_) => {
-                    personal.image.set(None);
+                    show(None);
                     personal.failed.set(true);
                 }
             }
         });
     });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn terminal_wallpaper(
+    personal: Personal,
+    prefs: Signal<Preferences>,
+) -> Signal<Option<std::sync::Arc<image::RgbaImage>>> {
+    let tint = computed(move || {
+        prefs.with(|p| {
+            let a = p.appearance;
+            a.palette(a.active_seed(p.visuals), super::dark_for(a.mode))
+                .base
+                .background
+        })
+    });
+    let original = signal_with(
+        None::<std::sync::Arc<image::RgbaImage>>,
+        SignalEquals::Never,
+    );
+    let render = Task::new();
+    effect(move || {
+        render.cancel();
+        let Some(image) = original.get() else {
+            personal.image.set(None);
+            return;
+        };
+        let Backdrop { blur, mask, .. } = personal.backdrop.get();
+        let [_, r, g, b] = tint.get().to_be_bytes();
+        let color = [r, g, b];
+        render.start(async move {
+            timer(std::time::Duration::from_millis(80)).await;
+            let processed = nsh_core::element::blocking(move || {
+                let max = image.width().max(image.height());
+                let scale = if blur > 0 { 480 } else { 1440 };
+                let mut out = if max > scale {
+                    image::imageops::thumbnail(
+                        &*image,
+                        (image.width() * scale / max).max(1),
+                        (image.height() * scale / max).max(1),
+                    )
+                } else {
+                    (*image).clone()
+                };
+                if blur > 0 {
+                    let radius = f32::from(blur) * out.width().max(out.height()) as f32 / 1024.;
+                    out = image::imageops::fast_blur(&out, radius);
+                }
+                for pixel in out.pixels_mut() {
+                    let shown = (100 - u32::from(mask.min(100))) * u32::from(pixel[3]);
+                    for (value, base) in pixel.0[..3].iter_mut().zip(color) {
+                        *value = ((u32::from(*value) * shown + u32::from(base) * (25500 - shown))
+                            / 25500) as u8;
+                    }
+                    pixel[3] = 255;
+                }
+                out
+            })
+            .await;
+            if let Ok(image) = processed {
+                personal.image.set(Some(ImageSrc::rgba(
+                    image.width(),
+                    image.height(),
+                    image.into_raw(),
+                )));
+            } else {
+                personal.failed.set(true);
+            }
+        });
+    });
+    original
 }
 
 fn source(picture: Picture) -> ImageSrc {
@@ -137,7 +220,7 @@ pub(crate) fn prepare_font(name: String) {
 
 pub(crate) fn prepare_wallpaper(picture: Picture) {
     if let Some(personal) = use_context::<Personal>() {
-        personal.pending.replace(Some(source(picture)));
+        personal.pending.replace(Some(picture));
     }
 }
 
@@ -190,6 +273,7 @@ pub(crate) fn wallpaper_hidden(hidden: impl Fn() -> bool + Copy + 'static) -> im
         let p = active?;
         let src = p.image.get()?;
         let blur = blur.get();
+        let terminal = crate::terminal();
         Some(
             view()
                 .absolute()
@@ -203,7 +287,7 @@ pub(crate) fn wallpaper_hidden(hidden: impl Fn() -> bool + Copy + 'static) -> im
                         .test_id("wallpaper-image")
                         .size_full()
                         .object_fit(ResizeMode::Cover)
-                        .blur_radius(px(f32::from(blur)))
+                        .blur_radius(px(if terminal { 0. } else { f32::from(blur) }))
                         .fade_duration(0.),
                 )
                 .child(
@@ -211,9 +295,13 @@ pub(crate) fn wallpaper_hidden(hidden: impl Fn() -> bool + Copy + 'static) -> im
                         .absolute()
                         .inset_0()
                         .bg(move || {
-                            tokens::BG
-                                .rgba()
-                                .opacity(f32::from(p.backdrop.get().mask) / 100.)
+                            if terminal {
+                                tokens::transparent()
+                            } else {
+                                tokens::BG
+                                    .rgba()
+                                    .opacity(f32::from(p.backdrop.get().mask) / 100.)
+                            }
                         })
                         .test_id("wallpaper-mask"),
                 ),

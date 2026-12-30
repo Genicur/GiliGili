@@ -182,6 +182,7 @@ impl CardPreview for Hold {
                 move || active.get(),
                 move || {
                     MediaStage::new("live-preview")
+                        .auxiliary()
                         .prepare_surface(|| json!(true))
                         .volume(|| json!(0.))
                         .source(preview.source)

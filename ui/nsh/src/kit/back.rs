@@ -210,6 +210,10 @@ pub(crate) fn on_back_press(f: impl Fn() -> bool + 'static) {
     });
 }
 
+pub(crate) fn dispatch() -> bool {
+    use_context::<Back>().is_some_and(Back::press)
+}
+
 pub(super) fn returning() -> bool {
     use_context::<Back>().is_some_and(|back| back.returning.get())
 }

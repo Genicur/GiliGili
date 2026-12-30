@@ -160,6 +160,7 @@ impl Player {
             (Colored, "彩色"),
             (Advanced, "高级"),
         ];
+        let terminal = crate::terminal();
         let shown =
             move |(control, _): (Control, &str)| self.danmaku.with(|p| control.selected(p) == 0);
         let group = joined_segments(&types, shown, |item @ (control, label)| {
@@ -195,17 +196,27 @@ impl Player {
                     self.edit_comment(|p| control.apply(p, 1 - control.selected(p)));
                 })
                 .child(
-                    text(label)
-                        .number_of_lines(1)
-                        .text_size(px(13.))
-                        .text_color(move || {
+                    text(move || {
+                        if terminal {
                             if shown(item) {
-                                tokens::ACCENT
+                                format!("✓{label}")
                             } else {
-                                tokens::MUTED
+                                format!(" {label}")
                             }
-                            .rgba()
-                        }),
+                        } else {
+                            label.to_owned()
+                        }
+                    })
+                    .number_of_lines(1)
+                    .text_size(px(13.))
+                    .text_color(move || {
+                        if shown(item) {
+                            tokens::ACCENT
+                        } else {
+                            tokens::MUTED
+                        }
+                        .rgba()
+                    }),
                 )
         });
         named("显示类型").child(
@@ -239,26 +250,74 @@ impl Player {
                 "弹幕字号",
             ))
             .child(self.adjust(Control::Duration, "滚动速度"));
-        let areas = ["1/4", "半屏", "3/4", "全屏"]
-            .into_iter()
-            .enumerate()
-            .map(|(i, label)| {
-                let active = move || self.danmaku.with(|p| Area.selected(p) == i);
-                button(label, move || {
-                    self.shell.note_touch_input();
-                    self.edit_comment(|p| Area.apply(p, i))
-                })
-                .flex_1()
-                .h(px(28.))
-                .bg(move || {
-                    if active() {
-                        tokens::ACCENT.rgba().opacity(0.19)
-                    } else {
-                        tokens::INK.rgba().opacity(0.05)
+        let terminal = crate::terminal();
+        let areas =
+            ["1/4", "半屏", "3/4", "全屏"]
+                .into_iter()
+                .enumerate()
+                .map(move |(i, label)| {
+                    let active = move || self.danmaku.with(|p| Area.selected(p) == i);
+                    if terminal {
+                        return view()
+                            .role(AccessibilityRole::Button)
+                            .label(label)
+                            .accessibility_state(move || AccessibilityState {
+                                selected: active(),
+                                ..Default::default()
+                            })
+                            .on_press(move || {
+                                self.shell.note_touch_input();
+                                self.edit_comment(|p| Area.apply(p, i))
+                            })
+                            .flex_1()
+                            .h(px(28.))
+                            .min_w(px(32.))
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(6.))
+                            .bg(move || {
+                                if active() {
+                                    tokens::ACCENT.rgba().opacity(0.26)
+                                } else {
+                                    tokens::INK.rgba().opacity(0.05)
+                                }
+                            })
+                            .hover(|v| v.bg(tokens::HOVER))
+                            .child(
+                                text(move || {
+                                    if active() {
+                                        format!("✓{label}")
+                                    } else {
+                                        label.to_owned()
+                                    }
+                                })
+                                .number_of_lines(1)
+                                .text_size(px(13.))
+                                .text_color(move || {
+                                    if active() {
+                                        tokens::ACCENT
+                                    } else {
+                                        tokens::MUTED
+                                    }
+                                    .rgba()
+                                }),
+                            );
                     }
-                })
-                .opacity(move || if active() { 1. } else { 0.48_f32 })
-            });
+                    button(label, move || {
+                        self.shell.note_touch_input();
+                        self.edit_comment(|p| Area.apply(p, i))
+                    })
+                    .flex_1()
+                    .h(px(28.))
+                    .bg(move || {
+                        if active() {
+                            tokens::ACCENT.rgba().opacity(0.19)
+                        } else {
+                            tokens::INK.rgba().opacity(0.05)
+                        }
+                    })
+                    .opacity(move || if active() { 1. } else { 0.48_f32 })
+                });
         body = body
             .child(named("显示区域").children(areas))
             .child(line())
@@ -372,9 +431,8 @@ impl Player {
                 .min_h_0()
                 .child(
                     row()
-                        .child(
-                            view()
-                                .size(px(32.))
+                        .child({
+                            let mute = view()
                                 .items_center()
                                 .justify_center()
                                 .on_press(move || {
@@ -382,11 +440,47 @@ impl Player {
                                     self.toggle_mute();
                                 })
                                 .test_id("player-choice-0")
+                                .role(AccessibilityRole::Button)
                                 .accessibility_state(move || {
                                     kit::controls::switch_state(self.silent(), false, true)
                                 })
-                                .label("静音")
-                                .child(dynamic(move || {
+                                .label("静音");
+                            if crate::terminal() {
+                                let cell = crate::terminal_cell();
+                                let mute = mute
+                                    .h(cell.height)
+                                    .tooltip(crate::kit::controls::icon_hint("静音"))
+                                    .hover(|v| v.bg(tokens::HOVER));
+                                if ui_nsh_widgets::icons::terminal_graphics() {
+                                    mute.w(cell.width * 3.).child(dynamic(move || {
+                                        let muted = self.silent();
+                                        ui_nsh_widgets::icons::terminal_icon(
+                                            if muted { tokens::icons::MUTE } else { SOUND },
+                                            move || {
+                                                if muted {
+                                                    tokens::ACCENT.rgba()
+                                                } else {
+                                                    tokens::INK.rgba()
+                                                }
+                                            },
+                                        )
+                                    }))
+                                } else {
+                                    mute.px(cell.width).child(
+                                        text(move || if self.silent() { "已静音" } else { "静音" })
+                                            .number_of_lines(1)
+                                            .text_color(move || {
+                                                if self.silent() {
+                                                    tokens::ACCENT
+                                                } else {
+                                                    tokens::MUTED
+                                                }
+                                                .rgba()
+                                            }),
+                                    )
+                                }
+                            } else {
+                                mute.size(px(32.)).child(dynamic(move || {
                                     icon(
                                         if self.silent() {
                                             tokens::icons::MUTE
@@ -396,8 +490,9 @@ impl Player {
                                         18.,
                                         || tokens::INK.rgba(),
                                     )
-                                })),
-                        )
+                                }))
+                            }
+                        })
                         .child(
                             kit::sheet::volume_slider(
                                 self.shell.ui_ctx,

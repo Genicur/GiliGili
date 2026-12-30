@@ -136,6 +136,8 @@ impl Player {
         dynamic(move || {
             let time = state.get()?;
             let tv = self.shell.tv;
+            let terminal = crate::terminal();
+            let cell = crate::terminal_cell();
             let ctx = self.shell.ui_ctx.get();
             let full = self.is_fullscreen();
             let size = if tv {
@@ -158,10 +160,30 @@ impl Player {
                             134.
                         })
                     })
+            } else if terminal {
+                view()
+                    .absolute()
+                    .role(AccessibilityRole::Button)
+                    .bg(tokens::CHROME)
+                    .px(cell.width)
+                    .h(cell.height)
+                    .justify_center()
+                    .hover(|s| s.bg(tokens::HOVER))
+                    .active(|s| s.bg(tokens::SELECTION))
+                    .bottom(move || {
+                        let inset = self.terminal_inset();
+                        px(if inset > 0. {
+                            inset + cell.height.0
+                        } else {
+                            cell.height.0
+                        })
+                    })
             } else {
                 self.touch_prompt()
             }
-            .left(px(if tv && time.is_none() {
+            .left(px(if terminal {
+                cell.width.0
+            } else if tv && time.is_none() {
                 tokens::space::LG
             } else if full {
                 ctx.playback_hud_insets().left
@@ -176,12 +198,24 @@ impl Player {
                         .test_id("play-next-season")
                         .on_press(move || self.step(Move::Next))
                         .child(
-                            label("播放下一季", size, tokens::player::INK)
-                                .when(!tv, tokens::overlay_text),
+                            label(
+                                "播放下一季",
+                                size,
+                                if terminal {
+                                    tokens::INK
+                                } else {
+                                    tokens::Tone::from(tokens::player::INK)
+                                },
+                            )
+                            .when(!tv && !terminal, tokens::overlay_text),
                         ),
                 );
             };
-            if self.shell.in_pip.get() || self.is_locked() || self.scrub.get().is_some() {
+            if self.shell.in_pip.get()
+                || self.shell.terminal_mini.get()
+                || self.is_locked()
+                || self.scrub.get().is_some()
+            {
                 return None;
             }
             let action = if tv && full {
@@ -197,35 +231,51 @@ impl Player {
                     .rounded(px(tokens::radius::XS))
                     .flex_row()
                     .items_center()
-                    .min_h(px(tokens::MIN_TOUCH_TARGET))
-                    .gap(px(if tv {
-                        tokens::space::MD
+                    .when(!terminal, |v| v.min_h(px(tokens::MIN_TOUCH_TARGET)))
+                    .gap(if terminal {
+                        cell.width * 2.
                     } else {
-                        tokens::space::SM
-                    }))
+                        px(if tv {
+                            tokens::space::MD
+                        } else {
+                            tokens::space::SM
+                        })
+                    })
                     .child(
                         label(
                             format!("续播至 {}", clock(time)),
                             size,
-                            if tv {
-                                tokens::player::MUTED
+                            if terminal {
+                                tokens::INK
+                            } else if tv {
+                                tokens::Tone::from(tokens::player::MUTED)
                             } else {
-                                tokens::player::INK
+                                tokens::Tone::from(tokens::player::INK)
                             },
                         )
-                        .when(!tv, tokens::overlay_text),
+                        .when(!tv && !terminal, tokens::overlay_text),
                     )
                     .child(
                         view()
                             .flex_row()
                             .items_center()
                             .gap(px(tokens::space::XS))
-                            .child(icon(tokens::icons::RESTART, size, || {
-                                tokens::PLAYER_ACCENT.rgba()
+                            .children((!terminal).then(|| {
+                                icon(tokens::icons::RESTART, size, || {
+                                    tokens::PLAYER_ACCENT.rgba()
+                                })
                             }))
                             .child(
-                                label(action, size, tokens::PLAYER_ACCENT)
-                                    .when(!tv, tokens::overlay_text),
+                                label(
+                                    action,
+                                    size,
+                                    if terminal {
+                                        tokens::ACCENT
+                                    } else {
+                                        tokens::PLAYER_ACCENT
+                                    },
+                                )
+                                .when(!tv && !terminal, tokens::overlay_text),
                             ),
                     ),
             )
@@ -959,7 +1009,7 @@ impl Player {
             ))
     }
 
-    pub(super) fn capture_screenshot(self) {
+    pub(in crate::features) fn capture_screenshot(self) {
         if !self.shell.caps.screenshot || self.audio_only() {
             return;
         }

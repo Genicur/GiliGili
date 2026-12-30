@@ -32,6 +32,7 @@ enum Action {
     Queue,
     PlayFromHere,
     Listen,
+    Preview,
     CopyLink,
     Retry,
     Later(NonZeroU64),
@@ -273,6 +274,7 @@ impl Menu {
     fn set(self, title: impl Into<String>, rows: Vec<(Action, Choice)>, focus: usize) {
         let (actions, entries) = rows.into_iter().unzip();
         self.options.replace(actions);
+        self.picker.set_back(!matches!(self.step.get(), Step::Main));
         self.picker.set(title, entries, Some(focus));
     }
 
@@ -290,6 +292,7 @@ impl Menu {
         }
         let watch_later = self.in_watch_later();
         self.busy.replace(true);
+        self.picker.set_back(false);
         self.picker.set(
             "视频操作",
             vec![Choice::new("正在读取账号…", "", false)],
@@ -330,8 +333,10 @@ impl Menu {
             self.browser.route.with_untracked(Browse::tab) == Some(Home::Recommended);
         let later_entry = self.later.get().map(|action| {
             let detail = match action {
+                Action::Login if crate::terminal() => "v · 请先登录主账号",
                 Action::Login => "请先登录主账号",
                 Action::Retry => "重试读取账号",
+                _ if crate::terminal() => "v",
                 _ => "",
             };
             let title = if watch_later || matches!(action, Action::RemoveLater(_)) {
@@ -376,6 +381,15 @@ impl Menu {
             rows.push((
                 Action::Author,
                 Choice::new("进入 UP 主空间", card.owner, false).icon(icons::PROFILE),
+            ));
+        }
+        if crate::terminal()
+            && self.browser.can_preview()
+            && matches!(self.browser.sheet.get_untracked(), Some(Sheet::Card(_)))
+        {
+            rows.push((
+                Action::Preview,
+                Choice::new("视频速览", "i", false).icon(icons::PLAY),
             ));
         }
         if shell.caps.online_audio {
@@ -428,7 +442,8 @@ impl Menu {
         if shell.caps.clipboard && !tv {
             rows.push((
                 Action::CopyLink,
-                Choice::new("复制链接", "", false).icon(icons::LINK),
+                Choice::new("复制链接", if crate::terminal() { "y" } else { "" }, false)
+                    .icon(icons::LINK),
             ));
         }
         self.set(card.title, rows, focus);
@@ -530,6 +545,17 @@ impl Menu {
                     b.copy(link.to_url().into());
                 }
             }
+            Action::Preview => {
+                if let Some(Sheet::Card(index)) = b.sheet.get_untracked()
+                    && b.rows.with(|r| {
+                        r.items
+                            .get(index)
+                            .is_some_and(|item| self.source.with(|card| Rc::ptr_eq(item, card)))
+                    })
+                {
+                    b.open_preview(index);
+                }
+            }
             Action::Listen => {
                 let (target, preview) = self.source.with(|c| {
                     (
@@ -614,6 +640,7 @@ impl Menu {
         self.folders.replace(None);
         self.busy.replace(true);
         self.options.replace(Vec::new());
+        self.picker.set_back(true);
         self.picker.set(
             "收藏夹",
             vec![Choice::new("正在加载收藏夹…", "", false)],

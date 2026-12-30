@@ -242,6 +242,12 @@ impl Locator {
                 } else {
                     details
                 };
+                if crate::terminal() && details.inspector_hidden() {
+                    if matches!(action, Action::Play(_)) && row < details.count_for(tab) {
+                        details.choose_in(tab, row);
+                    }
+                    return;
+                }
                 if details.tab.get_untracked() != tab || row >= details.count() {
                     return;
                 }
@@ -258,11 +264,55 @@ impl Locator {
 }
 
 impl Details {
+    pub(super) fn terminal_locate(self) {
+        if self.player.is_locked_untracked() || self.player.selecting() {
+            return;
+        }
+        self.shell.note_key_input();
+        if self.player.terminal_find_caption() {
+            return;
+        }
+        let current = self.tab.get_untracked();
+        let tabs = self.tabs.get_untracked();
+        for tab in [
+            current,
+            Tab::Queue,
+            Tab::Parts,
+            Tab::Collection,
+            Tab::Seasons,
+        ] {
+            if !matches!(
+                tab,
+                Tab::Queue | Tab::Parts | Tab::Collection | Tab::Seasons
+            ) || !tabs.contains(&tab)
+                || self.count_for(tab) <= self.episode_offset(tab) + 1
+            {
+                continue;
+            }
+            if self.show_locator(tab, true) {
+                if tab != current && !self.inspector_hidden() {
+                    self.switch(tab);
+                }
+                return;
+            }
+        }
+        self.player.message(
+            if self.player.captions_loading() && !self.player.audio_only() {
+                "正在读取字幕，请稍后重试"
+            } else {
+                "没有可查找的字幕或分集列表"
+            },
+        );
+    }
+
     pub(super) fn open_locator(self, edit: bool) -> bool {
         if self.inspector_hidden() || self.player.selecting() || self.player.showing_story() {
             return false;
         }
-        let tab = self.tab.get_untracked();
+        self.show_locator(self.tab.get_untracked(), edit)
+    }
+
+    fn show_locator(self, tab: Tab, edit: bool) -> bool {
         let data = self.data.get();
         let index = match tab {
             Tab::Queue => {

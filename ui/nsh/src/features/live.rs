@@ -2,6 +2,7 @@ mod chat;
 mod interactions;
 mod large_screen;
 mod phone;
+mod terminal;
 use crate::{MediaInstant as Instant, media_now as now, policy::UiFamily};
 
 use std::{num::NonZeroU64, rc::Rc, time::Duration};
@@ -890,6 +891,17 @@ pub(super) fn page(
         audio_delay_dirty: stored(None),
     };
     shell.sleep.bind(move |_| r.pause_for_timer());
+    shell.bind_terminal_modal_slot(crate::ModalSlot::Live, move || {
+        r.overlay.get() != LiveOverlay::None
+    });
+    if crate::terminal() {
+        effect(move || {
+            shell
+                .terminal_readonly_panel
+                .set(r.overlay.get() == LiveOverlay::Statistics);
+        });
+        cleanup(move || shell.terminal_readonly_panel.set(false));
+    }
     effect(move || {
         if !shell.can_rotate.get()
             && matches!(
@@ -943,22 +955,45 @@ pub(super) fn page(
     effect(move || {
         r.sync_live_danmaku();
     });
+    if crate::terminal() {
+        r.listen_terminal_volume();
+        effect(move || {
+            if shell.terminal_mini.get() {
+                untracked(|| {
+                    r.set_overlay(LiveOverlay::None);
+                    r.focus.set(Tool::Play);
+                });
+            }
+        });
+    }
     spawn(async move {
         if nsh_core::element::os() != nsh_core::element::Os::Web {
-            crate::host::post(crate::host::FULLSCREEN, Value::Bool(true));
+            crate::host::post(crate::host::FULLSCREEN, Value::Bool(!crate::terminal()));
         }
         r.load(saved.autoplay);
     });
     on_leave(Rc::new(move || r.leave()));
     kit::back::stationary(|| true);
     on_back_press(move || {
+        if shell.terminal_mini.get_untracked() {
+            return false;
+        }
         r.back();
         true
     });
     shell.on_shortcut(move |key| {
         use ui_model::shortcuts::Shortcut;
         let current_overlay = r.overlay.get_untracked();
+        if shell.terminal_mini.get_untracked()
+            && nsh_client::preferences::keyboard::resolve(key) == Some(Shortcut::Fullscreen)
+            && !r.audio_only.get_untracked()
+        {
+            shell.terminal_mini.set(false);
+            r.set_full(true);
+            return;
+        }
         if shell.in_pip.get_untracked()
+            || (shell.terminal_mini.get_untracked() && !detail::playback_shortcut(key))
             || current_overlay.blocks_shortcuts()
             || lifecycle() == Lifecycle::Background
         {
@@ -993,6 +1028,14 @@ pub(super) fn page(
         }
     });
     shell.on_key(move |key| {
+        let key = if crate::terminal() {
+            let Some(key) = r.terminal_key(key) else {
+                return;
+            };
+            key
+        } else {
+            key
+        };
         r.key(step_key(key, r.overlay.get_untracked().repeat_step_keys()));
     });
     r.render()
@@ -2042,6 +2085,7 @@ impl Room {
         self.hide.cancel();
         self.visible.set(true);
         if self.stream.with_untracked(LiveStreamState::is_playing)
+            && (!crate::terminal() || self.full.get_untracked())
             && !self.audio_only.get_untracked()
             && !self.overlay.get_untracked().blocks_auto_hide()
         {
@@ -2391,6 +2435,9 @@ impl Room {
             }
             self.activate(tool);
         };
+        if crate::terminal() {
+            return self.terminal_control(tool, press).into_element();
+        }
         match tool {
             Tool::Lock => {
                 floating_pill_button(ctx, tokens::icons::UNLOCK, "锁定控件", focused, press)
@@ -2741,6 +2788,7 @@ impl Room {
     fn expanded(self) -> bool {
         let ctx = self.shell.ui_ctx.get();
         self.shell.tv
+            || self.shell.terminal_mini.get()
             || self.full.get()
             || self.shell.in_pip.get()
             || self.overlay.get() == LiveOverlay::Locked
@@ -2832,7 +2880,7 @@ impl Room {
     fn set_full(self, yes: bool) {
         self.cancel_touch_gesture();
         self.full.set(yes);
-        if nsh_core::element::os() == nsh_core::element::Os::Web {
+        if nsh_core::element::os() == nsh_core::element::Os::Web || crate::terminal() {
             crate::host::post(crate::host::FULLSCREEN, Value::Bool(yes));
         }
         if !yes {
@@ -3111,7 +3159,7 @@ impl Room {
             let dy = point.page.y.0 - *y;
             let (next, hit_edge) = drag.step(dy);
             if !self.levels.dragging(drag.channel()) {
-                self.shell.keys.set(false);
+                self.shell.note_touch_input();
                 self.clear_hint.cancel();
                 self.hint.set(String::new());
             }
@@ -3294,7 +3342,16 @@ impl Room {
                     .top(px(0.))
                     .left(px(0.))
                     .right(move || px(self.sidebar()))
-                    .h(move || px(self.stage_height()))
+                    .map(move |v| {
+                        if crate::terminal() {
+                            v.bottom(move || {
+                                let h = ctx.get().viewport.height.0;
+                                px((h - self.stage_height()).max(0.))
+                            })
+                        } else {
+                            v.h(move || px(self.stage_height()))
+                        }
+                    })
                     .child(
                         crate::stage::MediaStage::new("live-player")
                             .prepare_surface(move || json!(!self.audio_only.get()))
@@ -3320,7 +3377,11 @@ impl Room {
                             .on_event(move |e: &NativeEvent| self.event(e))
                             .build()
                             .absolute()
-                            .inset_0(),
+                            .inset_0()
+                            .when(crate::terminal(), |v| {
+                                v.top(move || self.terminal_inset(true))
+                                    .bottom(move || self.terminal_inset(false))
+                            }),
                     )
                     .child(when(
                         move || !self.shell.in_pip.get() && self.audio_only.get(),
@@ -3467,37 +3528,62 @@ impl Room {
                     .items_center()
                     .justify_center()
                     .test_id("live-stage")
+                    .when(crate::terminal(), |v| v.focusable(false))
                     .on_layout(move |b: &Bounds<Points>| {
                         self.stage_size.set([b.size.width.0, b.size.height.0]);
                     })
                     .when(self.shell.supports_playback_wheel(), |v| {
                         v.on_wheel(move |e: &WheelEvent| self.wheel(e))
                     })
+                    .when(crate::terminal(), |v| {
+                        v.on_mouse_move(move |event: &MouseEvent| {
+                            if self.full.get_untracked()
+                                && !self.visible.get_untracked()
+                                && event.pressed_button.is_none()
+                                && !self.shell.terminal_mini.get_untracked()
+                            {
+                                self.reveal();
+                            }
+                        })
+                    })
                     .on_context_menu(move |_: &ContextMenuEvent| {
                         if self.overlay.get_untracked() != LiveOverlay::Locked
+                            && !self.shell.terminal_mini.get_untracked()
                             && !self.shell.in_pip.get_untracked()
                         {
                             self.shell.note_touch_input();
                             self.open_more_tools(None);
                         }
                     })
-                    .on_press(move |e: &PressEvent| {
-                        if self.suppress_click() {
-                            return;
-                        }
-                        self.shell.note_touch_input();
-                        if e.clicks == 2 {
-                            self.activate(Tool::Play);
-                        } else if self.visible.get_untracked()
-                            && self.stream.with_untracked(LiveStreamState::is_playing)
+                    .when(!crate::terminal(), |v| {
+                        v.on_press(move |e: &PressEvent| {
+                            if self.suppress_click() {
+                                return;
+                            }
+                            self.shell.note_touch_input();
+                            if e.clicks == 2 {
+                                self.activate(Tool::Play);
+                            } else if self.visible.get_untracked()
+                                && self.stream.with_untracked(LiveStreamState::is_playing)
+                            {
+                                self.hide.cancel();
+                                self.visible.set(false);
+                            } else {
+                                self.reveal();
+                            }
+                        })
+                    })
+                    .on_touch(move |e: &TouchEvent| {
+                        self.stage_touch(e);
+                        if crate::terminal() && e.phase == TouchPhase::End && !self.suppress_click()
                         {
-                            self.hide.cancel();
-                            self.visible.set(false);
-                        } else {
-                            self.reveal();
+                            self.shell.note_touch_input();
+                            self.activate(Tool::Play);
+                            if self.full.get_untracked() {
+                                self.reveal();
+                            }
                         }
                     })
-                    .on_touch(move |e: &TouchEvent| self.stage_touch(e))
                     .on_pinch_end(move |e: &GestureEvent| self.pinch_end_fallback(e.value))
                     .child(dynamic(move || {
                         if self.audio_only.get() || self.stream.with(LiveStreamState::is_failed) {
@@ -3505,6 +3591,16 @@ impl Room {
                         }
                         match stage_overlay.get() {
                             StageOverlay::None => None,
+                            StageOverlay::Loading | StageOverlay::Buffering
+                                if crate::terminal() =>
+                            {
+                                let msg = if stage_overlay.get() == StageOverlay::Loading {
+                                    "正在连接直播间…"
+                                } else {
+                                    "缓冲中…"
+                                };
+                                Some(label(msg, 14., tokens::MUTED).into_element())
+                            }
                             StageOverlay::Loading => Some(
                                 ui_nsh_widgets::player::waiting_spinner(
                                     ctx.get().is_tv(),
@@ -3631,8 +3727,16 @@ impl Room {
                 },
             ))
             .child(when(
-                move || self.visible.get() && self.overlay.get().allows_hud(self.use_popover()),
                 move || {
+                    (self.visible.get()
+                        || (crate::terminal()
+                            && (!self.full.get() || self.shell.terminal_mini.get())))
+                        && self.overlay.get().allows_hud(self.use_popover())
+                },
+                move || {
+                    if crate::terminal() {
+                        return self.terminal_hud();
+                    }
                     view()
                         .absolute()
                         .inset_0()
@@ -3776,7 +3880,12 @@ impl Room {
             ))
             // Touch/Tablet edge Lock (left) and Rotate (right) inside cutout-safe insets.
             .child(when(
-                move || self.expanded() && self.visible.get() && !ctx.get().is_tv(),
+                move || {
+                    !crate::terminal()
+                        && self.expanded()
+                        && self.visible.get()
+                        && !ctx.get().is_tv()
+                },
                 move || stage_side(true).child(self.control(Tool::Lock)),
             ))
             .child(when(

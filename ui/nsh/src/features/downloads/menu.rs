@@ -250,10 +250,11 @@ impl Manager {
                 push(
                     Action::ToggleWifiOnly,
                     "仅 Wi-Fi 下载",
-                    if wifi_only {
-                        "已开启 · 点击关闭"
-                    } else {
-                        "已关闭 · 点击开启"
+                    match (crate::terminal(), wifi_only) {
+                        (true, true) => "已开启 · 网络未知仍下载",
+                        (true, false) => "已关闭 · 网络未知仍下载",
+                        (false, true) => "已开启 · 点击关闭",
+                        (false, false) => "已关闭 · 点击开启",
                     }
                     .into(),
                 );

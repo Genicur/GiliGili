@@ -3,7 +3,7 @@
 use ui_nsh_widgets::player::timeline;
 
 use app_core::timeline::{Chapter, Heatmap, Storyboard, TimeRange};
-use nsh_client::timeline::{Timeline, decode_sheet};
+use nsh_client::timeline::{Sheet, Timeline, decode_sheet};
 use nsh_client::watched::{self, Tracker as WatchedTracker};
 use nsh_core::{ResizeMode, element::ImageSrc};
 
@@ -47,6 +47,7 @@ enum SheetCache {
     Empty,
     Fetching { url: String },
     Ready { url: String, image: ImageSrc },
+    Terminal { url: String, sheet: Arc<Sheet> },
     Failed { url: String },
 }
 
@@ -54,7 +55,9 @@ impl SheetCache {
     fn image(&self) -> Option<ImageSrc> {
         match self {
             Self::Ready { image, .. } => Some(image.clone()),
-            Self::Empty | Self::Fetching { .. } | Self::Failed { .. } => None,
+            Self::Empty | Self::Fetching { .. } | Self::Failed { .. } | Self::Terminal { .. } => {
+                None
+            }
         }
     }
 
@@ -63,6 +66,7 @@ impl SheetCache {
             Self::Empty => false,
             Self::Fetching { url: current }
             | Self::Ready { url: current, .. }
+            | Self::Terminal { url: current, .. }
             | Self::Failed { url: current } => current == url,
         }
     }
@@ -72,8 +76,14 @@ impl SheetCache {
     }
 
     fn is_ready(&self) -> bool {
-        matches!(self, Self::Ready { .. })
+        matches!(self, Self::Ready { .. } | Self::Terminal { .. })
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum PreviewPoint {
+    Pointer(u64),
+    Keyboard(u64),
 }
 
 #[derive(Clone, Copy)]
@@ -90,6 +100,7 @@ pub(super) struct Guide {
     load_sheet: Task,
     sheet_cache: Signal<SheetCache>,
     cell: Signal<Option<(u32, u32)>>,
+    terminal_hover: Option<Signal<Option<PreviewPoint>>>,
     clear: Task,
     discard: Task,
     gesture: Stored<ActiveGesture>,
@@ -112,6 +123,7 @@ impl Guide {
             load_sheet: Task::new(),
             sheet_cache: signal_with(SheetCache::Empty, SignalEquals::Never),
             cell: signal(None),
+            terminal_hover: crate::terminal().then(|| signal(None)),
             clear: Task::new(),
             discard: Task::new(),
             gesture: stored(ActiveGesture::Idle {
@@ -130,6 +142,9 @@ impl Guide {
         self.clear.cancel();
         self.discard.cancel();
         self.started.replace(false);
+        if let Some(hover) = self.terminal_hover {
+            hover.set(None);
+        }
         self.chapters.set(None);
         self.heat_data.replace(None);
         self.heat_duration_ms.replace(0);
@@ -198,7 +213,36 @@ impl Guide {
         })
     }
 
-    fn current_chapter(self, seconds: f64) -> Option<String> {
+    pub(super) fn has_tile(self) -> bool {
+        self.cell.with(Option::is_some)
+    }
+
+    pub(super) fn terminal_tile(self) -> Option<(ImageSrc, f32)> {
+        let (column, row) = self.cell.get()?;
+        let grid = self
+            .board
+            .with(|board| board.as_ref().map(Storyboard::grid))?;
+        self.sheet_cache.with(|cache| {
+            let SheetCache::Terminal { sheet, .. } = cache else {
+                return None;
+            };
+            let w = sheet.width / grid.columns;
+            let h = sheet.height / grid.rows;
+            let stride = sheet.width as usize * 4;
+            let bytes = w as usize * 4;
+            let mut tile = Vec::with_capacity(h as usize * bytes);
+            for y in row * h..(row + 1) * h {
+                let start = y as usize * stride + column as usize * bytes;
+                tile.extend_from_slice(sheet.rgba.get(start..start + bytes)?);
+            }
+            Some((
+                ImageSrc::rgba(w, h, tile),
+                grid.width as f32 / grid.height as f32,
+            ))
+        })
+    }
+
+    pub(super) fn current_chapter(self, seconds: f64) -> Option<String> {
         self.chapters.with(|value| {
             let chapters = value.as_ref()?.as_ref().ok()?;
             let at = chapters.partition_point(|chapter| chapter.start <= seconds);
@@ -319,9 +363,81 @@ impl Player {
         }
     }
 
+    pub(super) fn terminal_sample(self) -> Option<u64> {
+        let hover = self.guide.terminal_hover?;
+        self.scrub
+            .get()
+            .filter(|_| matches!(self.guide.gesture.get(), ActiveGesture::Bar { .. }))
+            .or_else(|| {
+                hover.get().map(|point| match point {
+                    PreviewPoint::Pointer(ms) | PreviewPoint::Keyboard(ms) => ms,
+                })
+            })
+    }
+
+    pub(super) fn scan_start(self) -> Option<u64> {
+        if !matches!(self.guide.gesture.get(), ActiveGesture::Idle { .. }) {
+            return None;
+        }
+        let Some(target) = self.scrub.get_untracked() else {
+            return Some(self.position());
+        };
+        self.guide.clear.cancel();
+        self.end_sample();
+        Some(target)
+    }
+
+    pub(super) fn scan_position(self) -> Option<u64> {
+        match self.guide.terminal_hover?.get()? {
+            PreviewPoint::Keyboard(ms) => Some(ms),
+            PreviewPoint::Pointer(_) => None,
+        }
+    }
+
+    pub(super) fn terminal_hover(self, next: Option<u64>) {
+        if untracked(|| self.scan_position()).is_none() {
+            self.terminal_point(next.map(PreviewPoint::Pointer));
+        }
+    }
+
+    pub(super) fn terminal_point(self, next: Option<PreviewPoint>) {
+        let Some(hover) = self.guide.terminal_hover else {
+            return;
+        };
+        let old = hover.get_untracked();
+        if old == next {
+            return;
+        }
+        hover.set(next);
+        if next.is_some() {
+            if old.is_none() {
+                self.guide.discard.cancel();
+                if self.is_fullscreen_untracked() {
+                    self.chrome.pin();
+                }
+            }
+            self.update_tile();
+        } else if self.scrub.get_untracked().is_none() {
+            self.discard_preview();
+            if self.is_fullscreen_untracked() {
+                self.reveal();
+            }
+        }
+    }
+
+    fn tile_position(self) -> Option<u64> {
+        if self.guide.terminal_hover.is_some() {
+            if !untracked(|| self.terminal_has_picture()) {
+                return None;
+            }
+            return untracked(|| self.terminal_sample());
+        }
+        self.scrub.get_untracked()
+    }
+
     fn update_tile(self) {
         let guide = self.guide;
-        let Some(position) = self.scrub.get_untracked() else {
+        let Some(position) = self.tile_position() else {
             return;
         };
         let action = guide.board.with(|board| {
@@ -348,7 +464,7 @@ impl Player {
             timer(Duration::from_millis(65)).await;
             // Skip sheets crossed during the debounce. Only the current
             // destination can schedule the next request.
-            if self.scrub.get_untracked().is_some_and(|position| {
+            if self.tile_position().is_some_and(|position| {
                 guide.board.with(|board| {
                     board
                         .as_ref()
@@ -371,9 +487,16 @@ impl Player {
                         if cfg!(debug_assertions) {
                             log::info!("storyboard sheet={}x{}", s.width, s.height);
                         }
-                        guide.sheet_cache.set(SheetCache::Ready {
-                            url: key,
-                            image: ImageSrc::rgba(s.width, s.height, s.rgba),
+                        guide.sheet_cache.set(if guide.terminal_hover.is_some() {
+                            SheetCache::Terminal {
+                                url: key,
+                                sheet: Arc::new(s),
+                            }
+                        } else {
+                            SheetCache::Ready {
+                                url: key,
+                                image: ImageSrc::rgba(s.width, s.height, s.rgba),
+                            }
                         });
                     }
                     Err(_) => {
@@ -440,14 +563,26 @@ impl Player {
             return;
         }
         self.scrub.set(None);
-        self.guide.cell.set(None);
         self.guide.scrub_chapter.replace(None);
+        if self
+            .guide
+            .terminal_hover
+            .is_some_and(|hover| hover.get_untracked().is_some())
+        {
+            self.update_tile();
+        } else {
+            self.discard_preview();
+        }
+        self.reveal();
+    }
+
+    fn discard_preview(self) {
+        self.guide.cell.set(None);
         self.guide.discard.start(async move {
             timer(Duration::from_secs(12)).await;
             self.guide.load_sheet.cancel();
             self.guide.drop_sheet();
         });
-        self.reveal();
     }
 
     pub(super) fn pinch_end_fallback(self, scale: f32) {
@@ -618,7 +753,13 @@ impl Player {
                 return;
             }
         }
-        let target = gesture.update(point.page.x.0, point.page.y.0, point.location.x.0);
+        let mut local = point.location.x.0;
+        if let Some(width) = bar
+            && guide.terminal_hover.is_some()
+        {
+            local = super::terminal::track_x(local, width, crate::terminal_cell().width.0);
+        }
+        let target = gesture.update(point.page.x.0, point.page.y.0, local);
         let moved = !matches!(gesture, ActiveGesture::Pending { .. });
         if let ActiveGesture::Vertical { y, vertical, .. } = &mut gesture {
             let dy = point.page.y.0 - *y;
@@ -1148,6 +1289,33 @@ mod tests {
             ]
         );
         assert_eq!(watched_spans(&ranges, 100., 1000.).len(), 3);
+    }
+
+    #[test]
+    fn timeline_preview_uses_chapter_bounds_even_without_a_storyboard() -> Result<(), String> {
+        use nsh_engine::EngineConfig;
+        use nsh_testing::{Headless, windowed_root};
+
+        #[component]
+        fn ChapterFixture() -> impl IntoElement {
+            let guide = Guide::new();
+            guide.chapters.set(Some(Ok(std::sync::Arc::from([Chapter {
+                start: 30.5,
+                end: 32.,
+                title: "山路".into(),
+            }]))));
+            text(move || {
+                [30.499, 30.5, 31.999, 32.]
+                    .map(|second| guide.current_chapter(second).unwrap_or_default())
+                    .join("/")
+            })
+        }
+
+        let config = EngineConfig::new(windowed_root::<ChapterFixture>());
+        let mut ui = Headless::start(config).map_err(|e| e.to_string())?;
+        ui.first_render()?;
+        ui.wait_for("text:/山路/山路/")?;
+        Ok(())
     }
 
     #[test]

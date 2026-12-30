@@ -243,7 +243,11 @@ impl Browser {
             .when(!grid, |v| v.w_full())
             .flex_col()
             .child(inner);
-        Some(focus_ring_only(wrapped, ctx, focused, radius))
+        Some(
+            focus_ring_only(wrapped, ctx, focused, radius).when(crate::terminal(), |tile| {
+                self.bind_jump(tile, move || index)
+            }),
+        )
     }
 }
 

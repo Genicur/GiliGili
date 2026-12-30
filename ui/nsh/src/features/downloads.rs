@@ -4,6 +4,7 @@ use crate::policy::UiFamily;
 use large_screen::Section;
 mod menu;
 mod rows;
+mod terminal_network;
 
 use nsh_core::time::{Instant, now};
 use std::{cell::RefCell, collections::HashSet, rc::Rc, time::Duration};
@@ -221,9 +222,15 @@ fn page_inner(
         }
     });
     effect(move || {
-        let route = crate::map_network(network());
         let _wifi_only = shell.preferences.with(|p| p.wifi_only_download);
-        shell.client.get().set_network(route);
+        if let Some(link) = shell.download_link {
+            link.get();
+        } else {
+            shell
+                .client
+                .get()
+                .set_network(crate::map_network(network()));
+        }
         if manager.active.get_untracked() && !manager.work.get_untracked().is_loading() {
             untracked(|| manager.refresh());
         }
@@ -246,7 +253,7 @@ fn page_inner(
             && ctx.get().safe_width() >= 540.
             && !manager.filtered()
     };
-    let root = if embedded {
+    let root = if embedded || crate::terminal() {
         view().flex_1().min_w_0().min_h_0()
     } else {
         view().size_full()
@@ -460,7 +467,11 @@ fn page_inner(
                             || false,
                             move || {
                                 shell.note_touch_input();
-                                manager.back(close);
+                                if crate::terminal() {
+                                    manager.leave(close);
+                                } else {
+                                    manager.back(close);
+                                }
                             },
                         ),
                         when(inline, move || manager.sections()).otherwise(move || {
@@ -544,9 +555,9 @@ impl Manager {
                             "没有匹配的离线任务".into()
                         } else {
                             match self.section.get() {
-                                Some(Section::Cached) => "暂无已缓存媒体",
-                                Some(Section::Queue) => "暂无下载任务",
-                                None => "暂无下载，可在视频详情页添加",
+                                Some(Section::Cached) if !crate::terminal() => "暂无已缓存媒体",
+                                Some(Section::Queue) if !crate::terminal() => "暂无下载任务",
+                                _ => "暂无下载，可在视频详情页添加",
                             }
                             .into()
                         }
@@ -601,13 +612,16 @@ impl Manager {
         let term = self.filter.term.get_untracked();
         let query = term.clone();
         let client = self.shell.client.get();
+        let use_system_network = self.shell.download_link.is_none();
         self.shell.load_local(
             self.read,
             move |_| {
                 let Some(service) = client.downloads() else {
                     return Ok(None);
                 };
-                let _ = service.set_network(client.network());
+                if use_system_network {
+                    let _ = service.set_network(client.network());
+                }
                 service.snapshot(&query).map(Some)
             },
             move |result| {
@@ -899,6 +913,12 @@ impl Manager {
             Operation::Resume(_) | Operation::SetPaused(false)
         );
         self.write.start(async move {
+            if matches!(
+                operation,
+                Operation::Resume(_) | Operation::SetPaused(false)
+            ) {
+                self.shell.refresh_download_network().await;
+            }
             let result = client
                 .write(move |_| {
                     let service = write_client
@@ -1050,13 +1070,17 @@ impl Manager {
                 } else if self.filtered() {
                     self.filter_by("");
                 } else {
-                    self.stop_poll();
-                    self.read.cancel();
-                    self.cancel_update();
-                    close();
+                    self.leave(close);
                 }
             }
         }
+    }
+
+    fn leave(self, close: impl Fn()) {
+        self.stop_poll();
+        self.read.cancel();
+        self.cancel_update();
+        close();
     }
 
     fn key(self, key: &str, close: impl Fn()) {

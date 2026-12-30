@@ -48,11 +48,12 @@ impl Room {
 
     pub(super) fn large_controls(self) -> View {
         let ctx = self.shell.ui_ctx;
+        let terminal = crate::terminal();
         let tools: Vec<_> = self
             .tools
             .get()
             .into_iter()
-            .filter(|tool| tool.in_bar())
+            .filter(|tool| tool.in_bar() || terminal && *tool == Tool::Lock)
             .collect();
         let (transport, options) = tools.split_at(
             tools
@@ -67,7 +68,9 @@ impl Room {
                 .gap(px(2.))
                 .children(items.iter().copied().map(move |t| self.control(t)))
         };
-        let narrow = move || ctx.get().safe_width() < 500.;
+        let narrow = move || !terminal && ctx.get().safe_width() < 500.;
+        let compact =
+            move || terminal && self.stage_size.get()[0] < crate::terminal_cell().width.0 * 72.;
         view()
             .test_id("live-controls-large")
             .w_full()
@@ -75,7 +78,7 @@ impl Room {
             .style_when(move || !narrow(), |v| v.flex_row())
             .child(buttons(transport))
             .child(when(
-                move || !narrow(),
+                move || !narrow() && !compact(),
                 move || {
                     self.stream_info()
                         .flex_1()
@@ -83,6 +86,36 @@ impl Room {
                         .mx(px(tokens::space::MD))
                 },
             ))
-            .child(buttons(options).child((!self.shell.tv).then(|| self.expand_button())))
+            .when(terminal, |v| {
+                v.child(when(compact, || view().flex_1().min_w_0()))
+            })
+            .child(
+                buttons(options)
+                    .when(terminal, |options| {
+                        options.child(when(
+                            move || {
+                                !self.full.get()
+                                    && !self.shell.terminal_modal()
+                                    && self.stage_size.get()[0]
+                                        >= crate::terminal_cell().width.0 * 55.
+                            },
+                            move || {
+                                terminal::icon_action(
+                                    ui_nsh_widgets::icons::PICTURE,
+                                    "小窗",
+                                    "小窗",
+                                    move || self.shell.terminal_mini.set(true),
+                                )
+                            },
+                        ))
+                    })
+                    .child((!self.shell.tv).then(|| {
+                        if terminal {
+                            self.terminal_expand()
+                        } else {
+                            self.expand_button()
+                        }
+                    })),
+            )
     }
 }

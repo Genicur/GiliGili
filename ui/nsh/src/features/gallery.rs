@@ -1,5 +1,5 @@
 use super::*;
-use crate::{host, stage::MediaStage};
+use crate::stage::MediaStage;
 use nsh_client::rich::{Picture, live_photo_source, thumbnail};
 use nsh_core::prelude::*;
 use serde_json::{Value, json};
@@ -15,9 +15,68 @@ pub(crate) struct Gallery {
     tv: bool,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn rotate_bitmap(
+    url: String,
+    turns: u8,
+    done: Box<dyn FnOnce(Option<nsh_core::element::ImageSrc>)>,
+) {
+    spawn(async move {
+        let result = nsh_core::element::blocking(move || {
+            let bytes = nsh_core::image::loader::loader().encoded(&url)?;
+            let mut limits = image::Limits::default();
+            limits.max_image_width = Some(8192);
+            limits.max_image_height = Some(8192);
+            limits.max_alloc = Some(64 << 20);
+            let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes.bytes()))
+                .with_guessed_format()
+                .ok()?;
+            reader.limits(limits);
+            let image = reader.decode().ok()?;
+            let image = if image.width().max(image.height()) > 2560 {
+                image.thumbnail(2560, 2560)
+            } else {
+                image
+            };
+            let image = match turns {
+                1 => image.rotate90(),
+                2 => image.rotate180(),
+                3 => image.rotate270(),
+                _ => return None,
+            };
+            Some(image.into_rgba8())
+        })
+        .await
+        .ok()
+        .flatten();
+        done(result.map(|image| {
+            nsh_core::element::ImageSrc::rgba(image.width(), image.height(), image.into_raw())
+        }));
+    });
+}
+
+#[cfg(target_arch = "wasm32")]
+fn rotate_bitmap(
+    _url: String,
+    _turns: u8,
+    done: Box<dyn FnOnce(Option<nsh_core::element::ImageSrc>)>,
+) {
+    done(None);
+}
+
 impl Gallery {
     pub fn new(shell: Shell) -> Self {
         let mut lightbox = Lightbox::new(shell.tv, shell.keys, crate::kit::transition::overlay);
+        if crate::terminal() {
+            let visible = computed(move || lightbox.visible());
+            effect(move || {
+                if visible.get() {
+                    shell.terminal_gallery.set(true);
+                    cleanup(move || shell.terminal_gallery.set(false));
+                }
+            });
+            lightbox = lightbox.terminal(shell.terminal_cell, rotate_bitmap);
+        }
         if shell.caps.media_export {
             let save_box = lightbox;
             lightbox = lightbox.on_save(move |picture, kind| {
@@ -41,52 +100,27 @@ impl Gallery {
                     };
                     match result {
                         Ok(saved) => {
-                            let host_result = host::call(
-                                host::SAVE_MEDIA,
-                                json!({
-                                    "path": saved.path.to_string_lossy(),
-                                    "filename": saved.filename,
-                                    "mime": saved.mime,
-                                    "video": saved.is_video,
-                                }),
+                            let feedback = crate::kit::files::save_media(
+                                &saved.path,
+                                &saved.filename,
+                                &saved.mime,
+                                saved.is_video,
                             )
                             .await;
-                            let feedback = match host_result {
-                                Ok(Value::Object(map))
-                                    if map.get("ok").and_then(Value::as_bool) == Some(true) =>
-                                {
-                                    map.get("message")
-                                        .and_then(Value::as_str)
-                                        .filter(|s| !s.trim().is_empty())
-                                        .map(str::to_owned)
-                                        .unwrap_or_else(|| {
-                                            if saved.is_video {
-                                                "实况照片已保存到相册".into()
-                                            } else {
-                                                "原图已保存到相册".into()
-                                            }
-                                        })
+                            let label = if saved.is_video {
+                                "实况照片"
+                            } else {
+                                "原图"
+                            };
+                            let feedback = match feedback {
+                                Some(message) => message,
+                                None if crate::terminal() => {
+                                    format!("无法将{label}保存至下载目录，请检查权限与可用空间")
                                 }
-                                Ok(Value::Bool(true)) => {
-                                    if saved.is_video {
-                                        "实况照片已保存到相册".into()
-                                    } else {
-                                        "原图已保存到相册".into()
-                                    }
+                                None if open_path(saved.path.clone()).await.is_ok() => {
+                                    format!("已保存并打开{label}：{}", saved.filename)
                                 }
-                                _ => {
-                                    let opened = open_path(saved.path.clone()).await.is_ok();
-                                    let label = if saved.is_video {
-                                        "实况照片"
-                                    } else {
-                                        "原图"
-                                    };
-                                    if opened {
-                                        format!("已保存并打开{label}：{}", saved.filename)
-                                    } else {
-                                        format!("已保存{label}：{}", saved.filename)
-                                    }
-                                }
+                                None => format!("已保存{label}：{}", saved.filename),
                             };
                             finish(feedback);
                         }
@@ -104,7 +138,7 @@ impl Gallery {
                 let playback_id = LIVE_PLAYBACK_ID.fetch_add(1, Ordering::Relaxed);
                 let client = shell.client.get();
                 let stop_load = stop.clone();
-                let initial_muted = muted.get_untracked();
+                let initial_muted = !crate::terminal() && muted.get_untracked();
                 spawn(async move {
                     let built = client
                         .read(Priority::Interactive, move |app| {
@@ -123,6 +157,7 @@ impl Gallery {
                 });
                 let stop_event = stop;
                 MediaStage::new("gallery-live-video")
+                    .auxiliary()
                     .handle(&video_ref)
                     .source(source)
                     .volume(move || json!(if muted.get() { 0. } else { 1. }))

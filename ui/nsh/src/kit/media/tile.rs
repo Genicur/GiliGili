@@ -45,6 +45,11 @@ impl VideoTile {
     ) -> View {
         let state = computed(state);
         let focused = move || state.get().focused;
+        let nav = crate::terminal()
+            .then(use_context::<crate::sidebar::TerminalNavigation>)
+            .flatten();
+        let tab_active = move || nav.is_some_and(|nav| nav.0.terminal_tab.get());
+        let active_focus = move || focused() && !tab_active();
         let ranked = move || state.get().ranked;
         let editing = move || state.get().editing;
         let hovered = signal(false);
@@ -131,7 +136,7 @@ impl VideoTile {
             .p(move || {
                 px(if large {
                     TileMetrics::INSET
-                        - if shows_focus(ctx.get(), focused()) {
+                        - if shows_focus(ctx.get(), active_focus()) {
                             2.
                         } else {
                             1.
@@ -141,7 +146,7 @@ impl VideoTile {
                 })
             })
             .bind_test_id(move || format!("video-card-{}", index()))
-            .accessibility_state(move || selection(shows_focus(ctx.get(), focused())))
+            .accessibility_state(move || selection(shows_focus(ctx.get(), active_focus())))
             .child(when(editing, || {
                 view()
                     .absolute()
@@ -159,7 +164,7 @@ impl VideoTile {
         let primary = if large {
             VideoCard::interactive(
                 base,
-                move || shows_focus(ctx.get(), focused()),
+                move || shows_focus(ctx.get(), active_focus()),
                 tile_surface,
                 open,
                 options,
@@ -179,12 +184,17 @@ impl VideoTile {
             })
         };
         let wrapper = view().w_full().child(primary);
+        if crate::terminal() {
+            return wrapper
+                .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
+                .on_mouse_leave(move |_: &MouseEvent| hovered.set(false));
+        }
         if large {
             return wrapper
                 .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
                 .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
                 .child(when(has_menu, move || {
-                    more_button("更多卡片操作", options)
+                    more_button("更多卡片操作", MORE_HORIZ, 18., options)
                         .bind_test_id(move || format!("card-more-{}", index()))
                         .right_0()
                         .bottom_0()
@@ -193,14 +203,13 @@ impl VideoTile {
                         .w(move || px(geo.get().menu_width() + TileMetrics::INSET))
                         .h(move || px(geo.get().metadata_height + 2. * TileMetrics::INSET))
                         .pr(px(TileMetrics::INSET))
-                        .child(icon(MORE_HORIZ, 18., || tokens::MUTED.rgba()))
                 }));
         }
         if !overflow {
             return wrapper;
         }
         wrapper.child(when(has_menu, move || {
-            more_button("更多卡片操作", options)
+            more_button("更多卡片操作", MORE_VERT, 16., options)
                 .bottom_0()
                 .right_0()
                 .bind_test_id(move || format!("card-more-{}", index()))
@@ -216,7 +225,6 @@ impl VideoTile {
                             .max(4.),
                     )
                 })
-                .child(icon(MORE_VERT, 16., || tokens::MUTED.rgba()))
         }))
     }
     fn caption(
@@ -241,7 +249,7 @@ impl VideoTile {
                     move || geo.get().owner_scale(phone),
                     portrait,
                     move || {
-                        if portrait {
+                        if portrait || crate::terminal() {
                             tokens::MUTED.rgba()
                         } else if policy.is_tv() {
                             tokens::INK.rgba()
@@ -253,6 +261,112 @@ impl VideoTile {
             })
             .into_element()
         };
+        let owner = self.creator_slot(state, index, creator, options, meta_height, owner);
+        if crate::terminal() {
+            let cell = crate::terminal_cell();
+            let nav = use_context::<crate::sidebar::TerminalNavigation>();
+            let tab_active = move || nav.is_some_and(|nav| nav.0.terminal_tab.get());
+            let extra = move || {
+                data.with(|video| {
+                    let Some(views) = video.views else {
+                        return video.published.clone().unwrap_or_default();
+                    };
+                    let count = format!("▷ {}", number(views));
+                    if let Some(date) = &video.published {
+                        let line = format!("{count} · {date}");
+                        let row = format!("  {} {line}  ", video.owner);
+                        if geo.get().inner_width >= measure_text("12px sans-serif", &row).0 {
+                            return line;
+                        }
+                    }
+                    count
+                })
+            };
+            let selected = move || state.get().focused;
+            let active_focus = move || selected() && !tab_active();
+            return view()
+                .w_full()
+                .px(cell.width)
+                .bg(move || {
+                    let surface = if active_focus() {
+                        tokens::SELECTION.rgba()
+                    } else if selected() {
+                        tokens::SURFACE.rgba()
+                    } else if hovered.get() {
+                        tokens::HOVER.rgba()
+                    } else {
+                        tokens::SURFACE
+                            .rgba()
+                            .blend(tokens::INK.rgba().opacity(0.026))
+                    };
+                    if crate::theme::local::backdrop().is_some() {
+                        surface.opacity(0.84)
+                    } else {
+                        surface
+                    }
+                })
+                .child(when(selected, move || {
+                    view()
+                        .absolute()
+                        .left_0()
+                        .top_0()
+                        .w(cell.width)
+                        .pointer_events(PointerEvents::None)
+                        .children((0..3).map(move |_| {
+                            text("▎").text_color(move || {
+                                if active_focus() {
+                                    tokens::ACCENT.rgba()
+                                } else {
+                                    tokens::MUTED.rgba()
+                                }
+                            })
+                        }))
+                }))
+                .child(
+                    view().h(cell.height * 2.).child(
+                        text(move || data.get().title.clone())
+                            .absolute()
+                            .inset_0()
+                            .number_of_lines(2)
+                            .font_weight(FontWeight(600))
+                            .text_color(move || {
+                                if active_focus() {
+                                    tokens::ACCENT.rgba()
+                                } else {
+                                    tokens::INK.rgba()
+                                }
+                            }),
+                    ),
+                )
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(cell.width)
+                        .child(owner)
+                        .child(text(extra).number_of_lines(1).text_color(move || {
+                            if active_focus() {
+                                tokens::INK.rgba()
+                            } else {
+                                tokens::META.rgba()
+                            }
+                        }))
+                        .child(when(
+                            move || state.get().has_menu && (active_focus() || hovered.get()),
+                            move || {
+                                view()
+                                    .role(AccessibilityRole::Button)
+                                    .label("更多卡片操作")
+                                    .tooltip(super::super::controls::icon_hint("更多卡片操作"))
+                                    .bind_test_id(move || format!("card-more-{}", index()))
+                                    .on_press(options)
+                                    .hover(|v| v.bg(tokens::HOVER))
+                                    .focus_visible(|v| v.bg(tokens::SELECTION))
+                                    .child(text("⋮").text_color(tokens::MUTED))
+                            },
+                        )),
+                );
+        }
         ui_nsh_widgets::tile_caption(
             move || data.get().title.clone(),
             move || ui_nsh_widgets::TitleMetrics {
@@ -269,11 +383,7 @@ impl VideoTile {
                 })
                 .rgba()
             },
-            self.metadata(
-                state,
-                overflow,
-                self.creator_slot(state, index, creator, options, meta_height, owner),
-            ),
+            self.metadata(state, overflow, owner),
         )
         .mt(move || px(design::TITLE_GAP * geo.get().scale))
     }

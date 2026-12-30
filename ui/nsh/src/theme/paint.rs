@@ -50,7 +50,7 @@ pub(crate) fn install(preferences: Signal<Preferences>, tv: bool) {
     let palette = computed(move || {
         preferences.with(|p| {
             let a = p.appearance;
-            (a.mode, a.light, a.dark, a.accent, a.active_seed(p.visuals))
+            (a, a.active_seed(p.visuals))
         })
     });
     let colors = computed(move || {
@@ -65,12 +65,8 @@ pub(crate) fn install(preferences: Signal<Preferences>, tv: bool) {
                 false,
             );
         }
-        let (mode, light, night, accent, seed) = palette.get();
-        let dark = dark_for(mode);
-        match seed {
-            Some(seed) => widget_palette(Palette::generated(seed, dark), true),
-            None => widget_palette(Palette::new(light, night, accent, dark), false),
-        }
+        let (a, seed) = palette.get();
+        widget_palette(a.palette(seed, dark_for(a.mode)), seed.is_some())
     });
     provide_palette(computed(move || {
         let mut palette = colors.get();

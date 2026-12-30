@@ -20,6 +20,7 @@ mod rules;
 mod search;
 mod sponsor;
 mod switches;
+mod terminal;
 mod updates;
 
 use backup::Confirm;
@@ -307,6 +308,28 @@ impl Category {
                     ],
                 ),
             ],
+            Self::Accounts if crate::terminal() => &[
+                ("账号管理", &[ManageAccounts]),
+                (
+                    "隐私与消息入口",
+                    &[Remember, WatchSync, More(Detail::Badges)],
+                ),
+                (
+                    "B 站云端设置",
+                    &[
+                        Space(nsh_client::creator::Section::Privacy),
+                        More(Detail::Inbox),
+                        More(Detail::Keywords),
+                    ],
+                ),
+                (
+                    "个人空间",
+                    &[
+                        Space(nsh_client::creator::Section::Profile),
+                        Space(nsh_client::creator::Section::Security),
+                    ],
+                ),
+            ],
             Self::Accounts if experience == Experience::Tv => &[
                 ("家庭成员与账号", &[ManageAccounts]),
                 ("记录与同步", &[Remember, WatchSync]),
@@ -451,6 +474,7 @@ struct Editor {
     rates: Signal<Vec<u16>>,
     highlight: Signal<Option<Setting>>,
     focus: Signal<FocusArea>,
+    hovered: Signal<Option<&'static str>>,
     choice: Signal<usize>,
     busy: Signal<bool>,
     message: Signal<String>,
@@ -498,6 +522,7 @@ fn editor(shell: Shell, browser: Option<Browser>) -> Editor {
         rates: signal(Vec::new()),
         highlight: signal(None),
         focus: signal(FocusArea::Item(Setting::Quality)),
+        hovered: signal(None),
         choice: signal(0),
         busy,
         message: signal(String::new()),
@@ -640,7 +665,8 @@ pub(super) fn page_for(
     } else {
         view()
     }
-    .size_full();
+    .size_full()
+    .when(crate::terminal(), |root| root.flex_1().min_h_0());
     #[cfg(feature = "screenshots")]
     let root = if let Some(route) = shell.screenshot_route.get() {
         let category = match route.as_str() {
@@ -666,6 +692,16 @@ pub(super) fn page_for(
     } else {
         root
     };
+    if crate::terminal()
+        && let Some(browser) = browser
+    {
+        effect(move || {
+            if let Some(term) = browser.settings_query.get() {
+                browser.settings_query.set(None);
+                untracked(|| editor.terminal_search(&term));
+            }
+        });
+    }
     editor.observe_accounts();
     shell.on_key(move |key| {
         if lifecycle() != Lifecycle::Background && !editor.overlay_delegates_events() {
@@ -1075,7 +1111,8 @@ impl Editor {
     }
 
     fn paired_folds(self) -> bool {
-        self.shell.ui_ctx.get().is_tablet()
+        !crate::terminal()
+            && self.shell.ui_ctx.get().is_tablet()
             && self.row_usable_width() >= 320. * font_scale().max(1.)
     }
 
@@ -1103,14 +1140,21 @@ impl Editor {
                 .copied()
                 .enumerate()
                 .map(|(i, setting)| self.setting_row(setting, input, i + 1 < items.len()));
-            settings::section_with_aside(
-                ctx,
-                (separate > 0).then_some(title),
-                self.group_reset(items),
-                rows.chain(switches.map(|(name, fields)| self.switch_buttons(name, fields, input))),
-                None,
-                raised,
-            )
+            let title = (separate > 0).then_some(title);
+            let rows =
+                rows.chain(switches.map(|(name, fields)| self.switch_buttons(name, fields, input)));
+            if crate::terminal() {
+                self.terminal_section(title, self.group_reset(items), rows)
+            } else {
+                settings::section_with_aside(
+                    ctx,
+                    title,
+                    self.group_reset(items),
+                    rows,
+                    None,
+                    raised,
+                )
+            }
         };
         if cat == Category::Accounts && ctx.get().is_tablet() {
             return self.tablet_accounts_view();
@@ -1152,10 +1196,15 @@ impl Editor {
         let anchor = element_ref();
         self.anchors.with(|refs| refs.insert(setting.id(), anchor));
         let title = match setting {
+            Setting::Visual(Visual::Font) if crate::terminal() => "界面字体",
+            Setting::ManageAccounts if crate::terminal() => "管理与切换账号",
             Setting::Hold if self.shell.family == UiFamily::Phone => "长按倍速",
             Setting::Skip if self.shell.family == UiFamily::Phone => "快进快退",
             Setting::FoldLines if self.paired_folds() => "长评论",
             Setting::FoldDepth if self.paired_folds() => "树形回复",
+            _ if !self.shell.tv => setting
+                .danmaku_visibility()
+                .unwrap_or_else(|| setting.title()),
             _ => setting.title(),
         };
         let (unavailable, note) = self.setting_help(setting, input);
@@ -1197,6 +1246,10 @@ impl Editor {
                 self.shell.preferences.with(|prefs| match setting {
                     Setting::ManageAccounts => self.accounts.name(),
                     Setting::Message(item) => self.messages.summary(item),
+                    Setting::Visual(Visual::Font) | Setting::FontSize if crate::terminal() => {
+                        "由终端管理".into()
+                    }
+                    Setting::SuperResolution if crate::terminal() => "需要 GPU 渲染".into(),
                     Setting::Visual(Visual::Font) => crate::theme::local::font_name(),
                     Setting::Visual(Visual::Wallpaper)
                         if crate::theme::local::wallpaper_error() =>
@@ -1291,6 +1344,9 @@ impl Editor {
             } else {
                 false
             };
+            let compact_menu = crate::terminal() && inline && stacked && !slider && !stepper;
+            let inline = inline && !compact_menu;
+            let stacked = stacked && !compact_menu;
             let mut trailing = if matches!(field, Field::Copy) {
                 self.copy_indicator(setting)
             } else if setting == Setting::CacheUsage {
@@ -1389,6 +1445,8 @@ impl Editor {
                     let labels = labels.get();
                     self.segments(setting, labels, selected, stacked)
                 }))
+            } else if crate::terminal() {
+                self.terminal_value(setting, value, selector)
             } else {
                 value_indicator(ctx, value, selector)
             };
@@ -1498,9 +1556,10 @@ impl Editor {
             setting.id(),
             self.setting_target(setting),
             move || self.highlight.get() == Some(setting),
-            show_divider,
+            show_divider && !crate::terminal(),
             row,
         )
+        .when(crate::terminal(), |row| self.terminal_row(row, setting))
     }
 
     fn setting_help(self, setting: Setting, input: InputMode) -> (bool, kit::controls::RowNote) {
@@ -1517,7 +1576,9 @@ impl Editor {
                 self.shell.supports_keyboard_navigation(),
                 self.shell.tv,
             ) {
-                "" => kit::controls::RowNote::Subtitle(None),
+                help if help.is_empty() || crate::terminal() => {
+                    kit::controls::RowNote::Subtitle(None)
+                }
                 help if self.shell.tv && setting == Setting::SponsorEnabled => {
                     kit::controls::RowNote::Subtitle(Some(help.into()))
                 }
@@ -1538,17 +1599,20 @@ impl Editor {
                 .shell
                 .preferences
                 .with(|p| p.badges.notification_preview),
-            _ => self
-                .shell
-                .preferences
-                .with(|prefs| setting.field(prefs).selected() == 1),
+            _ => self.shell.preferences.with(|prefs| {
+                let enabled = setting.field(prefs).selected() == 1;
+                if !self.shell.tv && setting.danmaku_visibility().is_some() {
+                    !enabled
+                } else {
+                    enabled
+                }
+            }),
         }
     }
 
     fn setting_target(self, setting: Setting) -> ElementRef {
-        let target = reveal_focused(self.shell.ui_ctx, move || {
-            self.focused(FocusArea::Item(setting))
-        });
+        let focused = move || self.focused(FocusArea::Item(setting));
+        let target = reveal_focused(self.shell.ui_ctx, focused);
         effect(move || {
             if self.highlight.get() == Some(setting) {
                 target.reveal(
@@ -1563,6 +1627,7 @@ impl Editor {
 
     fn focused(self, area: FocusArea) -> bool {
         self.shell.keys.get()
+            && !self.shell.terminal_tab.get()
             && !self.rail.focused()
             && self.focus.get() == area
             && self.overlay.get().is_none()
@@ -1697,6 +1762,16 @@ impl Editor {
             | Setting::CloudCopy
             | Setting::CloudRemove
             | Setting::CloudUpload => return self.open_cloud(setting),
+            Setting::SuperResolution if crate::terminal() => {
+                self.message
+                    .set("当前使用终端软件渲染，无法启用 GPU 超分辨率".into());
+                return;
+            }
+            Setting::Visual(Visual::Font) | Setting::FontSize if crate::terminal() => {
+                self.message
+                    .set("请在终端的外观设置中调整字体和字号".into());
+                return;
+            }
             Setting::Visual(item) if self.visual_action(item) => return,
             Setting::CopyInfo => return self.copy_info(),
             Setting::ErrorLog => return self.open_error_log(),
@@ -1749,7 +1824,11 @@ impl Editor {
                 return;
             }
             Setting::FavoriteFolder => return self.open_folders(),
-            Setting::More(Detail::Badges) if self.shell.policy_untracked().is_tablet() => return,
+            Setting::More(Detail::Badges)
+                if !crate::terminal() && self.shell.policy_untracked().is_tablet() =>
+            {
+                return;
+            }
             Setting::More(detail) => return self.open_detail(detail),
             Setting::Order(group) => return self.open_order(group),
             Setting::Width(side) => return self.open_width(side),
@@ -1806,6 +1885,10 @@ impl Editor {
             return;
         }
         if setting == Setting::Shortcuts {
+            if crate::terminal() {
+                host_post("giligili.terminalHelp", Value::Null);
+                return;
+            }
             self.open_overlay(Overlay::Shortcuts);
             return;
         }
@@ -1942,6 +2025,9 @@ impl Editor {
     }
 
     fn key(self, key: &str, close: impl Fn()) {
+        if crate::terminal() {
+            self.hovered.set(None);
+        }
         self.shell.note_key_event(key);
         match route_surface(self.overlay.get_untracked(), self.busy.get_untracked()) {
             SurfaceAction::Delegated | SurfaceAction::BlockedByBusy => {}
@@ -2123,6 +2209,26 @@ impl Editor {
                     personal::has_swatch(setting)
                         .then(|| self.swatch(setting, move || Some(at.index()))),
                 )
+                .when(crate::terminal(), |row| {
+                    row.bg(move || {
+                        if self.choice.get() == at.index() {
+                            tokens::FOCUS_SURFACE.rgba()
+                        } else {
+                            tokens::transparent()
+                        }
+                    })
+                    .accessibility_state(move || crate::style::selection(at.index() == selected))
+                    .child(
+                        text(move || {
+                            if at.index() != selected && self.choice.get() == at.index() {
+                                "‹"
+                            } else {
+                                " "
+                            }
+                        })
+                        .text_color(tokens::ACCENT),
+                    )
+                })
                 .bind_test_id(move || format!("setting-choice-{}", at.index()))
             },
         )
@@ -2162,6 +2268,25 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn temporary_pause_does_not_enable_terminal_startup_privacy() {
+        use HistoryMode::{Disabled, Paused, Remember};
+        for (mode, next) in [
+            (Remember, Disabled),
+            (Paused, Disabled),
+            (Disabled, Remember),
+        ] {
+            let prefs = Preferences {
+                history_mode: mode,
+                ..Preferences::default()
+            };
+            let remember = fields::remember_setting(mode, true);
+            let toggled = Setting::Remember.apply(&prefs, usize::from(!remember));
+            assert_eq!(toggled.history_mode, next);
+            assert_eq!(fields::remember_setting(mode, false), prefs.remember());
+        }
+    }
 
     #[test]
     fn descriptions_adapt_to_input_mode_without_cross_platform_leakage() {

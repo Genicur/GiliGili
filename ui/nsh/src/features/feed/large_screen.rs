@@ -194,6 +194,9 @@ impl Browser {
                 }
                 Browse::Mine => self.large_mine_toolbar().into_element(),
                 Browse::Social(_) => self.large_social_toolbar().into_element(),
+                Browse::Search(query) if crate::terminal() => {
+                    filters::terminal::query_field(self, query.term).into_element()
+                }
                 Browse::Search(query) => crate::kit::search::query_field(
                     ctx,
                     query.term,

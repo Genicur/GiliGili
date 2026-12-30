@@ -334,7 +334,11 @@ pub(super) fn guest(b: Browser) -> View {
                         ctx,
                         None,
                         "登录",
-                        ButtonVariant::Primary,
+                        if crate::terminal() {
+                            ButtonVariant::Outlined
+                        } else {
+                            ButtonVariant::Primary
+                        },
                         move || b.focused(Focus::Card(0)),
                         || false,
                         || true,
@@ -359,7 +363,11 @@ pub(super) fn guest(b: Browser) -> View {
                             b.search_topics("");
                         },
                     )
-                    .test_id("social-topics")
+                    .test_id(if crate::terminal() {
+                        "social-guest-topics"
+                    } else {
+                        "social-topics"
+                    })
                 })),
         )
 }

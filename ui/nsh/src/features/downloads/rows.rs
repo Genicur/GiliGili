@@ -39,7 +39,9 @@ impl Manager {
             })
         };
         let notice = move || {
-            if self.waiting_for_wifi.get() {
+            if self.waiting_for_wifi.get() && crate::terminal() {
+                Some("移动网络下已暂停，等待 Wi-Fi 或有线网络")
+            } else if self.waiting_for_wifi.get() {
                 Some("仅 Wi-Fi 下载已开启，等待 Wi-Fi 连接")
             } else if running() && self.shell.caps.background_download {
                 Some("支持后台继续下载")

@@ -128,6 +128,7 @@ impl Player {
             layers: layers::Layers::new(),
             reader: transcript::Reader::new(surface, sidebar_open),
             stall: Task::new(),
+            terminal_routes: crate::terminal().then(|| stored(Default::default())),
             request: Task::new(),
             source: signal(Value::Null),
             artwork: Task::new(),
@@ -190,7 +191,10 @@ impl Player {
             compose: stored(None),
             reactions: stored(None),
             theater_toggle: stored(None),
+            sidebar_toggle: stored(None),
+            episodes_toggle: stored(None),
             sidebar_open,
+            episodes_open: signal(false),
             open_subtitles: stored(None),
             danmaku: signal(options.map_or(prefs.danmaku, |s| s.danmaku.clone())),
             hint: signal(None),
@@ -518,6 +522,9 @@ impl Player {
     }
 
     pub(super) fn reset_media(self, part: NonZeroU32) {
+        if let Some(routes) = self.terminal_routes {
+            routes.replace(Default::default());
+        }
         self.cancel_hold();
         self.end_sample();
         self.levels.clear();
@@ -575,6 +582,10 @@ impl Player {
 
     pub(super) fn open_clip(self, clip: Clip, position: Duration, autoplay: bool) {
         self.reset_media(clip.number());
+        self.resolve_clip(clip, position, autoplay);
+    }
+
+    pub(super) fn resolve_clip(self, clip: Clip, position: Duration, autoplay: bool) {
         let video = self.detail.get();
         if let Some(local) = video.local() {
             let mut source = local.source.clone();
@@ -899,6 +910,7 @@ impl Player {
             log::warn!("invalid media status");
             return;
         };
+        let confirmed = raw.confirmed_position_ms.map(Duration::from_millis);
         let next = NativeStatus::from(raw);
         let Some((active_id, clip, catalog, old, pending_seek)) =
             self.session.with_untracked(|state| match state {
@@ -964,7 +976,8 @@ impl Player {
             self.reveal();
             return;
         }
-        if !self.downloading.get_untracked() && self.observe_recovery(was_playing, &next) {
+        if !self.downloading.get_untracked() && self.observe_recovery(was_playing, &next, confirmed)
+        {
             return;
         }
         if next.output_ready() && !had_output && !next.is_released() && !next.is_error() {
@@ -1035,9 +1048,15 @@ impl Player {
         let position = next.position_ms;
         let ready = next.output_ready();
         let released = next.is_released();
-        let next_pending_seek = if pending_seek
-            .is_some_and(|seek| released || ended || seek.projected(position, now()) == position)
-        {
+        let next_pending_seek = if pending_seek.is_some_and(|seek| {
+            released
+                || ended
+                || (crate::terminal()
+                    && next.state == NativeState::Paused
+                    && confirmed.is_some()
+                    && position != old.position_ms)
+                || seek.projected(position, now()) == position
+        }) {
             None
         } else {
             pending_seek
@@ -1424,7 +1443,13 @@ impl Player {
         }
         let target = self.position().saturating_add_signed(delta).min(duration);
         self.command("seek", json!(target));
-        self.show_sample(target, true);
+        if crate::terminal() {
+            let seconds = delta.unsigned_abs() / 1000;
+            let sign = if delta >= 0 { "+" } else { "-" };
+            self.message(format!("{sign}{seconds}s · {}", clock(target / 1000)));
+        } else {
+            self.show_sample(target, true);
+        }
     }
 
     fn can_auto_fullscreen(self) -> bool {
@@ -1600,7 +1625,7 @@ impl Player {
             PlayerSurface::Transcript { .. } => self.close_reader(),
             PlayerSurface::None => match self.presentation.get_untracked() {
                 Presentation::Fullscreen { .. } => self.set_full(false),
-                Presentation::Theater if self.theater_only => return false,
+                Presentation::Theater if self.theater_only || crate::terminal() => return false,
                 Presentation::Theater => {
                     self.set_theater(false);
                     self.reveal();
@@ -1726,7 +1751,7 @@ impl Player {
         } else {
             stage_w
         };
-        let compact = usable < COMPACT_WIDTH;
+        let compact = usable < compact_width();
         let buttons = if phone { 5. } else { 4. };
         let remaining = available - buttons * tokens::MIN_TOUCH_TARGET - 60.;
         let quality_in_more = !policy.is_tv() && !self.audio_only() && remaining < QUALITY_WIDTH;
@@ -2286,6 +2311,20 @@ impl Player {
                     .step(self.tool.get_untracked(), key == "right")
                 {
                     self.tool.set(Some(next));
+                }
+                self.reveal();
+            }
+            "volumeUp" | "volumeDown" if crate::terminal() => {
+                use media_core::playback::VOLUME_STEP;
+                if self.levels.adjust(
+                    if key == "volumeUp" {
+                        VOLUME_STEP
+                    } else {
+                        -VOLUME_STEP
+                    },
+                    self.video,
+                ) {
+                    self.mute_changed();
                 }
                 self.reveal();
             }

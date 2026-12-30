@@ -290,9 +290,9 @@ impl Form {
                             move || {
                                 let mut request = nsh_core::picker::PickRequest::default();
                                 request.max_dimension = Some(DevicePixels(1024));
-                                let answer = nsh_core::element::pick_images(request);
+                                let answer = crate::kit::files::pick_image("头像", request);
                                 spawn(async move {
-                                    if let Some(file) = answer.await.into_iter().next() {
+                                    if let Some(file) = answer.await {
                                         self.save(move |client| {
                                             client.upload_avatar_bytes(file.data.bytes())
                                         });

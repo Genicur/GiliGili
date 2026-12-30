@@ -27,8 +27,10 @@ serde_json.workspace = true
 ui-model.workspace = true
 ui-nsh-widgets = { path = "widgets" }
 
-[dev-dependencies]
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 image.workspace = true
+
+[dev-dependencies]
 mobile-client = { workspace = true, features = ["test-fixtures"] }
 nsh-testing.workspace = true
 nsh-engine = { path = "../../outputs/mobile/build/sources/nsh-runtime/crates/nsh-engine", default-features = false }

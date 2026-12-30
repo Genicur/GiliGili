@@ -128,7 +128,12 @@ impl Editor {
                 .hit_slop(EdgeInsets::all(px(8.)))
                 .hover(|v| v.bg(tokens::HOVER))
                 .active(|v| v.bg(tokens::PRESSED))
-                .focus_visible(|v| v.border_1().border_color(tokens::FOCUS_RING))
+                .when(!crate::terminal(), |v| {
+                    v.focus_visible(|v| v.border_1().border_color(tokens::FOCUS_RING))
+                })
+                .when(crate::terminal(), |v| {
+                    v.focus_visible(|v| v.bg(tokens::SELECTION))
+                })
                 .disabled(move || self.busy.get())
                 .on_press(move || {
                     if self.busy.get_untracked() {
@@ -228,7 +233,12 @@ impl Editor {
                 if style == settings::SliderStyle::Levels {
                     return input.w(px(44.));
                 }
-                let width = settings::slider_readout_min_width(compact);
+                let width = if crate::terminal() {
+                    (crate::terminal_cell().width.0 * 9.)
+                        .max(settings::slider_readout_min_width(compact))
+                } else {
+                    settings::slider_readout_min_width(compact)
+                };
                 let input = input.w(move || px(width * font_scale().max(1.)));
                 if setting == Setting::FontSize {
                     view()
@@ -256,7 +266,13 @@ impl Editor {
         };
         let readout = self
             .number_input(item, move || self.shell.preferences.with(|p| item.value(p)))
-            .w(move || px(84. * font_scale().max(1.)));
+            .w(move || {
+                if crate::terminal() {
+                    crate::terminal_cell().width * 13.
+                } else {
+                    px(84. * font_scale().max(1.))
+                }
+            });
         settings::stepper(
             self.shell.ui_ctx,
             item.id(),

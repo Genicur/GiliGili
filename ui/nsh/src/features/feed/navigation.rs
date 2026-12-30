@@ -109,6 +109,18 @@ impl PageRail {
         let Some(b) = self.rail_browser() else {
             return false;
         };
+        if crate::terminal()
+            && let Some(index) = nsh_client::preferences::keyboard::resolve_app(key)
+                .and_then(|action| action.primary_index())
+        {
+            if let Some(item) = b
+                .chrome
+                .with_untracked(|nav| nav.primary.get(index).copied())
+            {
+                self.select(item);
+            }
+            return true;
+        }
         let key = if key == "left" && at_back && !self.focused() {
             "rail"
         } else {
@@ -458,7 +470,13 @@ impl Browser {
         move |index| {
             self.shell.note_touch_input();
             if self.shell.policy_untracked().is_tablet() && selected() == index {
-                if double(index) {
+                if crate::terminal() {
+                    if self.away.get_untracked() {
+                        self.grid_top();
+                    } else if !self.load.with_untracked(FeedLoad::is_loading) {
+                        self.select_tool(REFRESH_TOOL);
+                    }
+                } else if double(index) {
                     self.grid_top();
                 }
             } else {
@@ -687,7 +705,9 @@ impl Browser {
 
     pub(super) fn browse_rail(self) -> impl IntoElement {
         self.workspace_rail(RailOwner::Browse, move || {
-            (self.shell.tv && self.search.get()) || self.page_open() || self.detail.is_open()
+            (self.shell.tv && self.search.get())
+                || self.page_open()
+                || (self.detail.is_open() && !self.shell.terminal_mini.get())
         })
     }
 
@@ -697,7 +717,7 @@ impl Browser {
         covered: impl Fn() -> bool + Copy + 'static,
     ) -> impl IntoElement {
         when(
-            move || !covered(),
+            move || !covered() && !self.shell.policy().terminal_rail_hidden(),
             move || dynamic(move || self.destination_rail(false, owner, None)),
         )
         .otherwise(move || {
@@ -919,7 +939,9 @@ impl Browser {
                     }
                     if !reselect || self.rail_action(item) == Reselect::Open {
                         self.select_rail(item);
-                    } else if double(item) && !self.load.with_untracked(FeedLoad::is_loading) {
+                    } else if (crate::terminal() && !self.away.get_untracked() || double(item))
+                        && !self.load.with_untracked(FeedLoad::is_loading)
+                    {
                         self.select_tool(REFRESH_TOOL);
                     } else if item == Primary::Mine {
                         self.mine_top();
@@ -972,7 +994,58 @@ impl Browser {
                 self.select_tool(tool(tab));
             }
         });
-        tabs_ctl.view(ctx, items, selected, focused, on_select)
+        if !crate::terminal() {
+            return tabs_ctl.view(ctx, items, selected, focused, on_select);
+        }
+        let compact = move || {
+            let columns = if ui_nsh_widgets::icons::terminal_graphics() {
+                59.
+            } else {
+                66.
+            };
+            ctx.get().content_width() < crate::terminal_cell().width.0 * columns
+        };
+        let current = move || focused().unwrap_or_else(selected);
+        tabs_ctl.view(
+            ctx,
+            move || {
+                let tabs: Vec<TabItem> = items();
+                if compact()
+                    && let Some(tab) = tabs.get(current())
+                {
+                    vec![
+                        TabItem::new("[").with_tooltip("上一标签"),
+                        tab.clone(),
+                        TabItem::new("]").with_tooltip("下一标签"),
+                    ]
+                } else {
+                    tabs
+                }
+            },
+            move || {
+                if compact() {
+                    (selected() == current()).then_some(1)
+                } else {
+                    Some(selected())
+                }
+            },
+            move || focused().map(|i| if compact() { 1 } else { i }),
+            move |i| {
+                if !compact() {
+                    on_select(i);
+                    return;
+                }
+                let count = self.chrome.with_untracked(|nav| nav.tabs.len());
+                let index = match i {
+                    0 => Swipe::Previous.adjacent(current(), count),
+                    1 => Some(current()),
+                    _ => Swipe::Next.adjacent(current(), count),
+                };
+                if let Some(index) = index {
+                    on_select(index);
+                }
+            },
+        )
     }
 }
 

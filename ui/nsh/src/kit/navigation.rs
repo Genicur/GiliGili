@@ -8,11 +8,14 @@ pub use nav_shell::{
 };
 use nsh_core::{element::ImageSrc, prelude::*};
 use ui_model::design;
-use ui_nsh_widgets::nav_shell::{self, RailLayout};
+use ui_nsh_widgets::{
+    icons,
+    nav_shell::{self, RailLayout},
+};
 
 fn navigation_surface(ctx: Memo<UiContext>, vertical: bool) -> View {
     let base = view().bg(tokens::CHROME);
-    if ctx.get_untracked().is_phone() {
+    if crate::terminal() || ctx.get_untracked().is_phone() {
         return base;
     }
     let colors = computed(|| {
@@ -87,6 +90,11 @@ pub fn destinations<T: Copy + 'static>(
 ) -> View {
     let input = input.into();
     let ctx = input.ui_ctx;
+    if crate::terminal()
+        && let RailPlacement::Sidebar { main } = placement
+    {
+        return terminal_rail(input, items, main, active, focused, press);
+    }
     let layout = computed(move || {
         let p = ctx.get();
         let padding = p.overscan_padding();
@@ -143,6 +151,136 @@ pub fn destinations<T: Copy + 'static>(
             press(value)
         },
     )
+}
+
+fn terminal_rail<T: Copy + 'static>(
+    input: InputContext,
+    items: Vec<RailItem<T>>,
+    main: usize,
+    active: impl Fn(T) -> bool + Copy + 'static,
+    focused: impl Fn(T) -> bool + Copy + 'static,
+    press: impl Fn(T) + Copy + 'static,
+) -> View {
+    let cell = crate::terminal_cell();
+    let count = items.len();
+    let compact =
+        move || icons::terminal_graphics() && input.ui_ctx.get().rail_width() < cell.width.0 * 7.;
+    let show_shortcuts = move || {
+        let policy = input.ui_ctx.get();
+        policy.sidebars.navigation.is_some() && policy.rail_width() >= cell.width.0 * 10.
+    };
+    let artwork = move || {
+        icons::terminal_graphics()
+            && (compact() || input.ui_ctx.get().rail_width() >= cell.width.0 * 11.)
+    };
+    let gap = move || {
+        if window().height.0 > cell.height.0 * (2 * count + 4) as f32 {
+            cell.height
+        } else {
+            px(0.)
+        }
+    };
+    let items = std::rc::Rc::new(items);
+    let visible = move || input.ui_ctx.get().rail_width() > 0.;
+    view()
+        .flex_none()
+        .flex_col()
+        .w(move || px(input.ui_ctx.get().rail_width().max(0.)))
+        .child(when(visible, move || {
+            let mut upper = view().flex_none().gap(gap);
+            let mut lower = view().flex_none().gap(gap);
+            for (i, item) in items.iter().copied().enumerate() {
+                let current = move || active(item.value) || focused(item.value);
+                let ink = move || {
+                    if current() {
+                        tokens::ACCENT.rgba()
+                    } else {
+                        tokens::INK.rgba()
+                    }
+                };
+                let title = match item.label {
+                    "稍后再看" => "稍后",
+                    "离线下载" => "下载",
+                    "账号管理" => "账号",
+                    "动态和话题" => "动态",
+                    other => other,
+                };
+                let row = view()
+                    .flex_row()
+                    .items_center()
+                    .h(cell.height)
+                    .w_full()
+                    .test_id(item.id)
+                    .label(item.label)
+                    .tooltip(ui_nsh_widgets::controls::icon_hint(item.label))
+                    .role(AccessibilityRole::Button)
+                    .accessibility_state(move || super::style::selection(current()))
+                    .bg(move || {
+                        if current() {
+                            tokens::SELECTION.rgba()
+                        } else {
+                            tokens::transparent()
+                        }
+                    })
+                    .hover(|v| v.bg(tokens::HOVER))
+                    .focus_visible(|v| v.bg(tokens::SELECTION))
+                    .on_press(move || {
+                        input.note_touch();
+                        press(item.value);
+                    })
+                    .child(
+                        text(move || if current() { "▎" } else { " " }).text_color(tokens::ACCENT),
+                    )
+                    .child(when(artwork, move || icons::terminal_icon(item.glyph, ink)))
+                    .child(when(
+                        move || !compact(),
+                        move || text(title).number_of_lines(1).text_color(ink),
+                    ))
+                    .child(view().flex_1())
+                    .child(
+                        text(move || {
+                            if let Some(n) = item.unread.map(|v| v.get()).filter(|n| *n > 0) {
+                                nav_shell::badge_text(n, true)
+                            } else if show_shortcuts() && i < 9 {
+                                (i + 1).to_string()
+                            } else {
+                                String::new()
+                            }
+                        })
+                        .number_of_lines(1)
+                        .text_color(move || {
+                            if current() || item.unread.is_some_and(|v| v.get() > 0) {
+                                tokens::ACCENT.rgba()
+                            } else {
+                                tokens::MUTED.rgba()
+                            }
+                        }),
+                    )
+                    .pr(move || {
+                        if input.ui_ctx.get().rail_width() < cell.width.0 * 8. {
+                            px(0.)
+                        } else {
+                            cell.width
+                        }
+                    });
+                if i < main {
+                    upper = upper.child(row)
+                } else {
+                    lower = lower.child(row)
+                }
+            }
+            view()
+                .test_id("side-rail")
+                .flex_1()
+                .flex_col()
+                .w_full()
+                .bg(tokens::CHROME)
+                .pt(gap)
+                .pb(gap)
+                .child(upper)
+                .child(view().flex_1())
+                .child(lower)
+        }))
 }
 
 pub fn toolbar(
@@ -213,6 +351,46 @@ pub fn toolbar_at(
             .child(
                 actions()
                     .on_layout(move |b: &Bounds<Points>| left.set(b.size.width.0))
+                    .when(crate::terminal(), |v| {
+                        let cell = crate::terminal_cell();
+                        let rail = use_context::<crate::sidebar::TerminalNavigation>();
+                        v.child(when(
+                            move || ctx.get().content_width() >= cell.width.0 * 108.,
+                            move || {
+                                dynamic(move || {
+                                    let toggleable = align_content();
+                                    view()
+                                        .flex_row()
+                                        .items_center()
+                                        .pr(cell.width * 2.)
+                                        .when_some(
+                                            toggleable.then_some(rail).flatten(),
+                                            |button, rail| {
+                                                button
+                                                    .role(AccessibilityRole::Button)
+                                                    .label("切换导航侧栏")
+                                                    .tooltip(ui_nsh_widgets::controls::icon_hint(
+                                                        "切换导航侧栏  Ctrl+B",
+                                                    ))
+                                                    .hover(|v| v.bg(tokens::HOVER))
+                                                    .focus_visible(|v| v.bg(tokens::SELECTION))
+                                                    .on_press(move || rail.toggle())
+                                            },
+                                        )
+                                        .when(icons::terminal_graphics(), |v| {
+                                            v.child(icons::terminal_icon(icons::BRAND_MARK, || {
+                                                tokens::ACCENT.rgba()
+                                            }))
+                                        })
+                                        .child(
+                                            text("GiliGili")
+                                                .font_weight(FontWeight(700))
+                                                .text_color(tokens::ACCENT),
+                                        )
+                                })
+                            },
+                        ))
+                    })
                     .child(leading),
             )
             .child(

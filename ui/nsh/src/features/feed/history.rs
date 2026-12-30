@@ -32,8 +32,43 @@ pub(super) fn toggle(b: Browser, index: usize, selected: Selection) {
     }
 }
 
+fn toggle_loaded(selected: &mut BTreeSet<HistoryKey>, loaded: Vec<HistoryKey>) {
+    if loaded.iter().all(|key| selected.contains(key)) {
+        selected.clear();
+    } else {
+        *selected = loaded.into_iter().collect();
+    }
+}
+
+#[test]
+fn selecting_loaded_history_replaces_stale_keys_and_toggles_off() {
+    let first = HistoryKey {
+        business: "local".into(),
+        kid: std::num::NonZeroU64::MIN,
+    };
+    let next = HistoryKey {
+        business: "archive".into(),
+        ..first.clone()
+    };
+    let mut selected = BTreeSet::from([first.clone()]);
+    toggle_loaded(&mut selected, vec![next.clone()]);
+    assert_eq!(selected, BTreeSet::from([next.clone()]));
+    toggle_loaded(&mut selected, vec![first.clone(), next.clone()]);
+    assert_eq!(selected.len(), 2);
+    toggle_loaded(&mut selected, vec![next, first]);
+    assert!(selected.is_empty());
+}
+
 pub(super) fn presets(b: Browser, prefix: &'static str, selected: Selection) -> View {
-    let active = signal(0usize);
+    preset_buttons(b, prefix, selected, signal(0usize))
+}
+
+fn preset_buttons(
+    b: Browser,
+    prefix: &'static str,
+    selected: Selection,
+    active: Signal<usize>,
+) -> View {
     let available = computed(move || {
         b.revision.get();
         b.rows.with(|rows| {
@@ -152,7 +187,8 @@ pub(super) struct Manager {
     pub(super) identity: Stored<Option<Identity>>,
     pub(super) editing: Signal<bool>,
     pub(super) list_mode: Signal<bool>,
-    selected: Signal<BTreeSet<HistoryKey>>,
+    selected: Selection,
+    preset: Signal<usize>,
     removal: Signal<Option<Removal>>,
     approve: Signal<bool>,
     saving: Signal<bool>,
@@ -169,6 +205,7 @@ impl Manager {
             editing: signal(false),
             list_mode: signal(false),
             selected: signal(BTreeSet::new()),
+            preset: signal(0),
             removal: signal(None),
             approve: signal(false),
             saving: signal(false),
@@ -183,6 +220,7 @@ impl Manager {
         self.cancel_update();
         self.identity.replace(None);
         self.editing.set(false);
+        self.preset.set(0);
         self.selected.set(BTreeSet::new());
         self.removal.set(None);
         if self.saving.get_untracked() {
@@ -385,6 +423,28 @@ impl Manager {
         })
     }
 
+    fn ask_selected(self, b: Browser) {
+        let Some(identity) = self.identity.get() else {
+            return;
+        };
+        let keys: Vec<_> = self
+            .selected
+            .with_untracked(|set| keys(b).into_iter().filter(|k| set.contains(k)).collect());
+        if keys.is_empty() {
+            if crate::terminal() {
+                b.notify("请先选择要移除的记录");
+            }
+            return;
+        }
+        let name = format!("已选 {} 条本机观看记录", keys.len());
+        self.failure.set(None);
+        self.approve.set(false);
+        self.removal.set(Some(Removal {
+            identity,
+            item: Some((keys, name)),
+        }));
+    }
+
     pub(super) fn batch(self, b: Browser) -> View {
         let has = move || {
             b.load.with(|state| matches!(state, FeedLoad::Idle))
@@ -399,7 +459,7 @@ impl Manager {
             .when(!b.shell.policy_untracked().is_phone(), |v| {
                 v.bg(tokens::CHROME)
             })
-            .child(presets(b, "history", self.selected))
+            .child(preset_buttons(b, "history", self.selected, self.preset))
             .child(
                 text(move || match self.selected.with(BTreeSet::len) {
                     0 => String::new(),
@@ -418,22 +478,7 @@ impl Manager {
                     || false,
                     move || {
                         b.shell.note_touch_input();
-                        let Some(identity) = self.identity.get() else {
-                            return;
-                        };
-                        let keys: Vec<_> = self.selected.with_untracked(|set| {
-                            keys(b).into_iter().filter(|k| set.contains(k)).collect()
-                        });
-                        if keys.is_empty() {
-                            return;
-                        }
-                        let name = format!("已选 {} 条本机观看记录", keys.len());
-                        self.failure.set(None);
-                        self.approve.set(false);
-                        self.removal.set(Some(Removal {
-                            identity,
-                            item: Some((keys, name)),
-                        }));
+                        self.ask_selected(b);
                     },
                 )
                 .disabled(move || !has())
@@ -450,6 +495,7 @@ impl Manager {
             true
         } else if self.editing.get_untracked() {
             self.editing.set(false);
+            self.preset.set(0);
             self.selected.set(BTreeSet::new());
             true
         } else {
@@ -459,7 +505,26 @@ impl Manager {
 
     pub(super) fn intercept(self, browser: Browser, key: &str) -> bool {
         if self.removal.with_untracked(Option::is_none) {
-            return false;
+            if !matches!(key, "all" | "menu")
+                || !crate::terminal()
+                || !self.editing.get_untracked()
+                || !browser
+                    .route
+                    .with_untracked(|route| matches!(route, Browse::History(_)))
+            {
+                return false;
+            }
+            if key == "all" {
+                self.preset.set(0);
+                self.selected
+                    .update(|set| toggle_loaded(set, keys(browser)));
+            } else if browser
+                .load
+                .with_untracked(|state| matches!(state, FeedLoad::Idle))
+            {
+                self.ask_selected(browser);
+            }
+            return true;
         }
         if !self.saving.get_untracked() {
             match key {

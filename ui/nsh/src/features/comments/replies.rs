@@ -990,6 +990,17 @@ impl Panel {
                     return;
                 }
             }
+            (Focus::Row(id) | Focus::Action(id, _), "menu") if crate::terminal() => {
+                if let Some(row) = self.menu_row(id) {
+                    self.discussion.comment_menu(
+                        &row,
+                        Some(self.root_id),
+                        move || self.activate(Focus::Row(id)),
+                        move || self.login(),
+                    );
+                }
+                return;
+            }
             (_, "menu") if !context => {
                 self.activate(if retry { Focus::Retry } else { Focus::Refresh });
                 return;

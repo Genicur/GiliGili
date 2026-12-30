@@ -35,7 +35,9 @@ impl Editor {
     ) -> Option<(&'static str, &'a [Setting])> {
         use Setting::*;
         let ctx = self.shell.ui_ctx.get();
-        if ctx.is_tv() {
+        if ctx.is_tv()
+            || (crate::terminal() && self.row_usable_width() < 58. * crate::terminal_cell().width.0)
+        {
             return None;
         }
         let (title, fields) = match items {
@@ -74,7 +76,9 @@ impl Editor {
         let ctx = self.shell.ui_ctx;
         let (unavailable, help) = self.setting_help(items[0], input);
         let width = self.row_usable_width();
-        let style = if matches!(items[0], Setting::Attachment(_)) {
+        let style = if crate::terminal() {
+            CheckStyle::Button
+        } else if matches!(items[0], Setting::Attachment(_)) {
             CheckStyle::Chip
         } else {
             CheckStyle::Segment
@@ -85,14 +89,6 @@ impl Editor {
                 items.iter().copied().map(Setting::short_label),
                 width * 0.62,
             );
-        let selected = move |item: Setting| {
-            let checked = self.checked(item);
-            if item.danmaku_visibility().is_some() {
-                !checked
-            } else {
-                checked
-            }
-        };
         let button = |item: Setting| {
             let focus = move || self.focused(FocusArea::Item(item));
             let target = self.setting_target(item);
@@ -101,7 +97,7 @@ impl Editor {
                     ctx,
                     item.short_label(),
                     focus,
-                    move || selected(item),
+                    move || self.checked(item),
                     move || !unavailable && !self.busy.get(),
                     move || {
                         self.shell.note_touch_input();
@@ -112,6 +108,7 @@ impl Editor {
                 .label(item.danmaku_visibility().unwrap_or_else(|| item.title()))
                 .test_id(item.id())
                 .element_ref(&target)
+                .when(crate::terminal(), |row| self.terminal_hover(row, item))
                 .border_color(move || {
                     if focus() || self.highlight.get() == Some(item) {
                         tokens::FOCUS_RING.rgba()
@@ -120,7 +117,7 @@ impl Editor {
                     }
                 })
         };
-        let row = if style == CheckStyle::Chip {
+        let row = if style != CheckStyle::Segment {
             view()
                 .flex_row()
                 .items_center()

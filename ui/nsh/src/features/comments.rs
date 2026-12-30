@@ -84,9 +84,13 @@ impl Links {
             }
         }
         let mut line = text("").text_size(px(font)).child(
-            text(author.to_owned())
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(tokens::MUTED),
+            text(if crate::terminal() {
+                format!("↳ {author}")
+            } else {
+                author.to_owned()
+            })
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(tokens::MUTED),
         );
         if owner {
             line = line.child(
@@ -610,10 +614,11 @@ impl Discussion {
                 String::new()
             }
         };
-        let mut card = card
-            .action(CardAction::Like, count(row.likes), row.vote == Vote::Like)
-            .action(CardAction::Dislike, "", row.vote == Vote::Dislike)
-            .action(CardAction::Reply, "", false);
+        let card = card.action(CardAction::Like, count(row.likes), row.vote == Vote::Like);
+        let dislike = row.vote == Vote::Dislike;
+        let mut card =
+            card.action(CardAction::Dislike, "", dislike)
+                .action(CardAction::Reply, "", false);
         if top_level && self.has_thread(row) {
             card = card.action(CardAction::Thread, count(row.reply_count), false);
         }
@@ -806,7 +811,7 @@ impl Discussion {
         .on_scroll_end(move |_: &Point<Points>| record())
     }
 
-    pub(super) fn wrap_pull_refresh(self, list: List) -> View {
+    pub(in crate::features) fn wrap_pull_refresh(self, list: List) -> View {
         self.wrap_pull(list, || None, || {})
     }
 

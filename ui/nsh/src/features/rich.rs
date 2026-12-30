@@ -322,8 +322,37 @@ pub(super) fn post_grid(
         2 | 4 => 2,
         _ => 3,
     };
-    let gap = px(4.);
-    let mut grid = view().w_full().max_w(px(432.)).flex_col().gap(gap);
+    let raw_ratio = sources
+        .first()
+        .filter(|_| columns == 1)
+        .and_then(|picture| picture.size)
+        .filter(|&(w, h)| w > 0 && h > 0)
+        .map_or(1., |(w, h)| w as f32 / h as f32);
+    let tall = raw_ratio < 0.5;
+    let ratio = if tall { 0.75 } else { raw_ratio };
+    let (gap, row_gap, max_width, height) = if crate::terminal() {
+        let cell = crate::terminal_cell();
+        let rows = match columns {
+            1 => (20. / ratio).round().clamp(3., 16.),
+            2 => 7.,
+            _ => 6.,
+        };
+        let width = (rows * 2. * ratio).round().clamp(1., 40.);
+        (
+            cell.width * 2.,
+            cell.height,
+            cell.width * ((width + 2.) * columns as f32 - 2.),
+            Some(cell.height * rows),
+        )
+    } else {
+        let width = if columns == 1 {
+            (ratio * 420.).min(480.)
+        } else {
+            432.
+        };
+        (px(4.), px(4.), px(width), None)
+    };
+    let mut grid = view().w_full().max_w(max_width).flex_col().gap(row_gap);
     for (row_index, chunk) in sources[..sources.len().min(limit)]
         .chunks(columns)
         .enumerate()
@@ -331,20 +360,6 @@ pub(super) fn post_grid(
         let mut row = view().w_full().flex_row().gap(gap);
         for (col, picture) in chunk.iter().enumerate() {
             let index = row_index * columns + col;
-
-            let raw_ratio = if columns == 1 {
-                picture
-                    .size
-                    .filter(|&(w, h)| w > 0 && h > 0)
-                    .map_or(1., |(w, h)| w as f32 / h as f32)
-            } else {
-                1.
-            };
-            let tall = columns == 1 && raw_ratio < 0.5;
-            let ratio = if tall { 0.75 } else { raw_ratio };
-            if columns == 1 {
-                grid = grid.max_w(px((ratio * 420.).min(480.)));
-            }
             let source = if columns > 1 {
                 nsh_client::rich::thumbnail(&picture.url, 320)
             } else {
@@ -359,7 +374,8 @@ pub(super) fn post_grid(
                     .test_id(&format!("social-picture-{id}-{index}"))
                     .flex_1()
                     .min_w_0()
-                    .aspect_ratio(ratio)
+                    .when_some(height, |v, h| v.h(h))
+                    .when(height.is_none(), |v| v.aspect_ratio(ratio))
                     .overflow_hidden()
                     .rounded(px(tokens::radius::SM))
                     .border_1()

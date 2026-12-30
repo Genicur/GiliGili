@@ -140,6 +140,9 @@ pub(super) struct TheaterSidebar {
     upper_episodes_scroll: ElementRef,
     lower_episodes_scroll: ElementRef,
     comments_panel: ElementRef,
+    upper_intro_offset: Stored<(f32, Option<f32>)>,
+    upper_episodes_offset: Stored<(f32, Option<f32>)>,
+    comments_offset: Stored<(f32, Option<f32>)>,
 }
 
 impl TheaterSidebar {
@@ -156,6 +159,9 @@ impl TheaterSidebar {
             upper_episodes_scroll: element_ref(),
             lower_episodes_scroll: element_ref(),
             comments_panel: element_ref(),
+            upper_intro_offset: stored((0., None)),
+            upper_episodes_offset: stored((0., None)),
+            comments_offset: stored((0., None)),
         }
     }
 
@@ -236,8 +242,12 @@ impl Details {
             true,
         );
         let bottom_inset = if !geometry.pushes_stage() {
-            let strip = self.player.controls_height();
-            if strip > 0. { strip } else { 88. }
+            if crate::terminal() {
+                self.player.terminal_inset()
+            } else {
+                let strip = self.player.controls_height();
+                if strip > 0. { strip } else { 88. }
+            }
         } else {
             0.
         };
@@ -429,6 +439,9 @@ impl Details {
                     if self.player.sidebar_open.get_untracked() {
                         self.player.sidebar_open.set(false);
                     }
+                    if self.player.episodes_open.get_untracked() {
+                        self.player.episodes_open.set(false);
+                    }
                     return;
                 }
 
@@ -459,6 +472,10 @@ impl Details {
                 }
                 if self.player.sidebar_open.get_untracked() != next.open {
                     self.player.sidebar_open.set(next.open);
+                }
+                let episodes_open = next.open && next.visible(Pane::Episodes);
+                if self.player.episodes_open.get_untracked() != episodes_open {
+                    self.player.episodes_open.set(episodes_open);
                 }
                 if !next.open {
                     return;
@@ -508,6 +525,7 @@ impl Details {
             s.close();
         });
         self.player.sidebar_open.set(false);
+        self.player.episodes_open.set(false);
         self.shell
             .sidebars
             .commit_theater_sidebar(self.shell, false);
@@ -517,6 +535,125 @@ impl Details {
     pub(super) fn toggle_theater_sidebar(self) {
         if !self.close_theater_sidebar() {
             self.open_theater_sidebar();
+        }
+    }
+
+    pub(super) fn toggle_theater_episodes(self) {
+        if !untracked(|| self.theater_active()) {
+            return;
+        }
+        if self
+            .theater
+            .state
+            .with_untracked(|s| s.open && s.visible(Pane::Episodes))
+        {
+            self.close_theater_sidebar();
+        } else {
+            self.open_theater_episodes();
+        }
+    }
+
+    pub(super) fn theater_sidebar_key(self, key: &str) -> bool {
+        if !crate::terminal()
+            || !untracked(|| self.theater_sidebar_visible())
+            || self.player.selecting()
+            || self.discussion.in_replies()
+        {
+            return false;
+        }
+        let step = step_key(key, false);
+        match step {
+            "left" | "right" => {
+                let state = self.theater.state.get_untracked();
+                let available = untracked(|| self.theater_sidebar_tabs());
+                let tabs = state.upper_tabs(&available);
+                if tabs.is_empty() {
+                    return false;
+                }
+                if state.top == Pane::Episodes {
+                    if step == "left" {
+                        self.open_theater_intro();
+                        return true;
+                    }
+                    let next = tabs
+                        .iter()
+                        .copied()
+                        .find(|pane| *pane != Pane::Tab(PlayerSidebarTab::Intro))
+                        .unwrap_or(Pane::Tab(PlayerSidebarTab::Intro));
+                    self.theater.state.update(|s| s.select(next));
+                    self.shell
+                        .sidebars
+                        .commit_theater_sidebar_tab(self.shell, next.tab());
+                    return true;
+                }
+                let index = tabs.iter().position(|pane| *pane == state.top).unwrap_or(0);
+                let next = if step == "right" {
+                    tabs[(index + 1) % tabs.len()]
+                } else {
+                    tabs[(index + tabs.len() - 1) % tabs.len()]
+                };
+                if next != state.top {
+                    self.theater.state.update(|s| s.select(next));
+                    self.shell
+                        .sidebars
+                        .commit_theater_sidebar_tab(self.shell, next.tab());
+                }
+                true
+            }
+            "up" | "down" | "pageUp" | "pageDown" | "first" | "last" => {
+                let row = crate::terminal_cell().height.0;
+                let page =
+                    (untracked(|| self.theater_layout().content_height()) - 2. * row).max(3. * row);
+                let delta = match step {
+                    "up" => Some(-3. * row),
+                    "down" => Some(3. * row),
+                    "pageUp" => Some(-page),
+                    "pageDown" => Some(page),
+                    "last" => Some(f32::INFINITY),
+                    _ => None,
+                };
+                let scroll_list = |list: ElementRef, stored_offset: Stored<(f32, Option<f32>)>| {
+                    let (current, max) = stored_offset.get();
+                    match delta {
+                        Some(amount) if amount.is_infinite() => {
+                            if let Some(limit) = max {
+                                stored_offset.replace((limit, Some(limit)));
+                                list.scroll_to_offset(px(limit), false);
+                            } else {
+                                list.scroll_to_offset(px(page * 100.), false);
+                            }
+                        }
+                        Some(amount) => {
+                            let next = (current + amount).max(0.);
+                            let next = max.map_or(next, |limit| next.min(limit));
+                            stored_offset.replace((next, max));
+                            list.scroll_to_offset(px(next), false);
+                        }
+                        None => {
+                            stored_offset.replace((0., max));
+                            list.scroll_to_offset(px(0.), false);
+                        }
+                    }
+                };
+                match self.theater.state.with_untracked(|s| s.top) {
+                    Pane::Tab(PlayerSidebarTab::Intro) => scroll_list(
+                        self.theater.upper_intro_scroll,
+                        self.theater.upper_intro_offset,
+                    ),
+                    Pane::Tab(PlayerSidebarTab::Comments) => {
+                        scroll_list(self.theater.comments_panel, self.theater.comments_offset)
+                    }
+                    Pane::Episodes => scroll_list(
+                        self.theater.upper_episodes_scroll,
+                        self.theater.upper_episodes_offset,
+                    ),
+                    Pane::Tab(PlayerSidebarTab::Subtitles) => {
+                        self.player.scroll_sidebar_reader(delta);
+                    }
+                }
+                true
+            }
+            _ => false,
         }
     }
 
@@ -542,6 +679,7 @@ impl Details {
     fn open_theater_episodes(self) {
         self.theater.state.update(|s| s.show_episodes());
         self.player.sidebar_open.set(true);
+        self.player.episodes_open.set(true);
         self.shell.sidebars.commit_theater_sidebar(self.shell, true);
         if self.theater.state.with_untracked(|s| s.top) == Pane::Episodes {
             self.shell
@@ -758,6 +896,53 @@ impl Details {
         active: bool,
         press: impl Fn() + 'static,
     ) -> View {
+        let tint = move || {
+            if active {
+                palette.accent()
+            } else {
+                palette.muted()
+            }
+        };
+        if crate::terminal() {
+            let button = view()
+                .test_id(id)
+                .flex_none()
+                .h(crate::terminal_cell().height)
+                .items_center()
+                .justify_center()
+                .bg(if active {
+                    palette.selection()
+                } else {
+                    transparent()
+                })
+                .hover(move |s| s.bg(palette.hover()))
+                .role(AccessibilityRole::Button)
+                .label(title)
+                .tooltip(kit::controls::icon_hint(title))
+                .on_press(move || {
+                    self.shell.note_touch_input();
+                    press();
+                });
+            return if ui_nsh_widgets::icons::terminal_graphics() {
+                button.child(ui_nsh_widgets::icons::terminal_icon(glyph, tint))
+            } else {
+                let symbol = match glyph {
+                    CLOSE => "×",
+                    MORE_HORIZ => "⋯",
+                    MAXIMIZE => "↗",
+                    BACK => "‹",
+                    CHEVRON_UP => "⌃",
+                    CHEVRON_DOWN => "⌄",
+                    VIEW_GRID => "⊞",
+                    MENU => "≡",
+                    LIST => "◎",
+                    _ => title,
+                };
+                button
+                    .px(px(4.))
+                    .child(text(symbol).text_color(tint).number_of_lines(1))
+            };
+        }
         view()
             .test_id(id)
             .flex_none()
@@ -779,13 +964,7 @@ impl Details {
                 self.shell.note_touch_input();
                 press();
             })
-            .child(icon(glyph, 16., move || {
-                if active {
-                    palette.accent()
-                } else {
-                    palette.muted()
-                }
-            }))
+            .child(icon(glyph, 16., tint))
     }
 
     fn tabs_row(self, lower: bool, selected: Pane, palette: Palette) -> impl IntoElement {
@@ -930,7 +1109,7 @@ impl Details {
             .flex_row()
             .items_center()
             .gap(px(6.))
-            .pl(px(8.))
+            .pl(px(if crate::terminal() { 0. } else { 8. }))
             .pr(px(2.))
             .py(px(2.))
             .pan_activation(
@@ -1022,7 +1201,7 @@ impl Details {
                 .w_full()
                 .flex_none()
                 .flex_col()
-                .p(px(4.))
+                .p(px(if crate::terminal() { 0. } else { 4. }))
                 .gap(px(2.))
                 .rounded(px(8.))
                 .bg(palette.card())
@@ -1105,7 +1284,15 @@ impl Details {
                 .row_gap(px(6.))
                 .content_padding(px(4.))
                 .estimated_item_size(px(42.))
-                .initial_scroll_index(start),
+                .initial_scroll_index(start)
+                .on_scroll(move |e: &ScrollEvent| {
+                    if !lower {
+                        let max = (e.content_size.height.0 - e.size.height.0).max(0.);
+                        self.theater
+                            .upper_episodes_offset
+                            .replace((e.offset.y.0, Some(max)));
+                    }
+                }),
             );
         }
         view().flex_1().min_h_0().child(
@@ -1185,7 +1372,15 @@ impl Details {
             .row_gap(px(2.))
             .content_padding(px(4.))
             .estimated_item_size(px(42.))
-            .initial_scroll_index(start),
+            .initial_scroll_index(start)
+            .on_scroll(move |e: &ScrollEvent| {
+                if !lower {
+                    let max = (e.content_size.height.0 - e.size.height.0).max(0.);
+                    self.theater
+                        .upper_episodes_offset
+                        .replace((e.offset.y.0, Some(max)));
+                }
+            }),
         )
     }
 
@@ -1224,31 +1419,45 @@ impl Details {
         let has_creator_row = data.series().is_none() && (has_owner || !v.owner.trim().is_empty());
         let stats_parts = if let Some(series) = data.series() {
             [
-                series
-                    .info
-                    .stats
-                    .views
-                    .map(|n| format!("{} 播放", number(n))),
-                series
-                    .info
-                    .stats
-                    .danmakus
-                    .map(|n| format!("{} 弹幕", number(n))),
+                series.info.stats.views.map(|n| {
+                    if crate::terminal() {
+                        format!("{}播放", number(n))
+                    } else {
+                        format!("{} 播放", number(n))
+                    }
+                }),
+                series.info.stats.danmakus.map(|n| {
+                    if crate::terminal() {
+                        format!("{}弹幕", number(n))
+                    } else {
+                        format!("{} 弹幕", number(n))
+                    }
+                }),
                 series.info.update.clone().filter(|s| !s.trim().is_empty()),
             ]
         } else {
             [
-                v.stats
-                    .as_ref()
-                    .and_then(|s| s.views)
-                    .map(|n| format!("{} 播放", number(n))),
-                v.stats
-                    .as_ref()
-                    .and_then(|s| s.danmaku)
-                    .map(|n| format!("{} 弹幕", number(n))),
-                v.published_at
-                    .map(nsh_client::rich::posted)
-                    .filter(|s| !s.is_empty()),
+                v.stats.as_ref().and_then(|s| s.views).map(|n| {
+                    if crate::terminal() {
+                        format!("{}播放", number(n))
+                    } else {
+                        format!("{} 播放", number(n))
+                    }
+                }),
+                v.stats.as_ref().and_then(|s| s.danmaku).map(|n| {
+                    if crate::terminal() {
+                        format!("{}弹幕", number(n))
+                    } else {
+                        format!("{} 弹幕", number(n))
+                    }
+                }),
+                if crate::terminal() {
+                    None
+                } else {
+                    v.published_at
+                        .map(nsh_client::rich::posted)
+                        .filter(|s| !s.is_empty())
+                },
             ]
         };
         let stats_base = stats_parts
@@ -1421,71 +1630,172 @@ impl Details {
 
         let actions_list = self.phone_actions();
 
-        let action_row = view()
-            .test_id("detail-action-bar")
-            .w_full()
-            .flex_row()
-            .items_center()
-            .gap(px(4.))
-            .children(actions_list.into_iter().map(move |button| {
-                let selected = move || panel.active(button);
-                let caption = move || {
-                    panel.adjusted_count(button, self.data.get().video.stats.as_ref(), true)
-                };
-                let tint = move || {
-                    if selected() {
-                        palette.accent()
-                    } else {
-                        palette.muted()
-                    }
-                };
-                let content = view()
-                    .child(match button {
-                        Button::Like | Button::Coin | Button::Favorite => panel
-                            .triple_motion
-                            .icon(
-                                button,
-                                19.,
-                                selected,
-                                move || palette.muted(),
-                                move || palette.accent(),
-                            )
-                            .into_element(),
-                        _ => dynamic(move || icon(button.glyph(selected()), 19., tint))
-                            .into_element(),
+        let action_row = if crate::terminal() {
+            let graphic = ui_nsh_widgets::icons::terminal_graphics();
+            view()
+                .test_id("detail-action-bar")
+                .w_full()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap(px(4.))
+                .children(actions_list.into_iter().map(move |button| {
+                    let (id, name, _) = button.info();
+                    let selected = move || panel.active(button);
+                    let tint = move || {
+                        if selected() {
+                            palette.accent()
+                        } else {
+                            palette.muted()
+                        }
+                    };
+                    let is_reaction =
+                        matches!(button, Button::Like | Button::Coin | Button::Favorite);
+                    let caption = move || {
+                        let raw = panel.adjusted_count(
+                            button,
+                            self.data.get().video.stats.as_ref(),
+                            true,
+                        );
+                        if graphic {
+                            if is_reaction && raw != name {
+                                raw
+                            } else {
+                                String::new()
+                            }
+                        } else {
+                            let short = match button {
+                                Button::Like => "赞",
+                                Button::Coin => "币",
+                                Button::Favorite => "藏",
+                                _ => return raw,
+                            };
+                            if raw == name {
+                                short.to_owned()
+                            } else {
+                                format!("{short} {raw}")
+                            }
+                        }
+                    };
+                    view()
+                        .test_id(id)
+                        .flex_none()
+                        .h(crate::terminal_cell().height)
+                        .flex_row()
+                        .items_center()
+                        .gap(px(0.))
+                        .hover(move |s| s.bg(palette.hover()))
+                        .role(AccessibilityRole::Button)
+                        .label(name)
+                        .tooltip(kit::controls::icon_hint(match button {
+                            Button::Like => "点赞 · 右键一键三连",
+                            Button::Favorite => "收藏 · 右键选择收藏夹",
+                            _ => name,
+                        }))
+                        .accessibility_state(move || selection(selected()))
+                        .when(button == Button::Coin, |v| {
+                            v.element_ref(&panel.theater_coin_anchor())
+                        })
+                        .on_press(move || {
+                            self.shell.note_touch_input();
+                            if button == Button::Share {
+                                panel.share(self);
+                            } else if button == Button::Coin {
+                                panel.tap_theater_coin(self);
+                            } else {
+                                panel.tap(self, button);
+                            }
+                        })
+                        .when(button == Button::Like, |v| {
+                            panel
+                                .hold_to_triple(self, v)
+                                .on_context_menu(move |_: &ContextMenuEvent| panel.triple(self))
+                        })
+                        .when(button == Button::Favorite, |v| {
+                            v.on_long_press(move || panel.manage_folders(self))
+                                .on_context_menu(move |_: &ContextMenuEvent| {
+                                    panel.manage_folders(self)
+                                })
+                        })
+                        .when(graphic, |v| {
+                            v.child(dynamic(move || {
+                                ui_nsh_widgets::icons::terminal_icon(button.glyph(selected()), tint)
+                            }))
+                        })
+                        .child(
+                            text(caption)
+                                .text_size(px(12.))
+                                .text_color(tint)
+                                .number_of_lines(1),
+                        )
+                }))
+        } else {
+            view()
+                .test_id("detail-action-bar")
+                .w_full()
+                .flex_row()
+                .items_center()
+                .gap(px(4.))
+                .children(actions_list.into_iter().map(move |button| {
+                    let selected = move || panel.active(button);
+                    let caption = move || {
+                        panel.adjusted_count(button, self.data.get().video.stats.as_ref(), true)
+                    };
+                    let tint = move || {
+                        if selected() {
+                            palette.accent()
+                        } else {
+                            palette.muted()
+                        }
+                    };
+                    let content = view()
+                        .child(match button {
+                            Button::Like | Button::Coin | Button::Favorite => panel
+                                .triple_motion
+                                .icon(
+                                    button,
+                                    19.,
+                                    selected,
+                                    move || palette.muted(),
+                                    move || palette.accent(),
+                                )
+                                .into_element(),
+                            _ => dynamic(move || icon(button.glyph(selected()), 19., tint))
+                                .into_element(),
+                        })
+                        .child(
+                            text(caption)
+                                .text_size(px(11.5))
+                                .text_color(tint)
+                                .number_of_lines(1),
+                        );
+                    widgets::reaction_target(
+                        self.shell.ui_ctx,
+                        button,
+                        || false,
+                        selected,
+                        true,
+                        content,
+                    )
+                    .when(button == Button::Coin, |v| {
+                        v.element_ref(&panel.theater_coin_anchor())
                     })
-                    .child(
-                        text(caption)
-                            .text_size(px(11.5))
-                            .text_color(tint)
-                            .number_of_lines(1),
-                    );
-                widgets::reaction_target(
-                    self.shell.ui_ctx,
-                    button,
-                    || false,
-                    selected,
-                    true,
-                    content,
-                )
-                .when(button == Button::Coin, |v| {
-                    v.element_ref(&panel.theater_coin_anchor())
-                })
-                .on_press(move || {
-                    self.shell.note_touch_input();
-                    if button == Button::Share {
-                        panel.share(self);
-                    } else if button == Button::Coin {
-                        panel.tap_theater_coin(self);
-                    } else {
-                        panel.tap(self, button);
-                    }
-                })
-                .when(button == Button::Like, |v| panel.hold_to_triple(self, v))
-                .when(button == Button::Favorite, |v| {
-                    v.on_long_press(move || panel.manage_folders(self))
-                })
-            }));
+                    .on_press(move || {
+                        self.shell.note_touch_input();
+                        if button == Button::Share {
+                            panel.share(self);
+                        } else if button == Button::Coin {
+                            panel.tap_theater_coin(self);
+                        } else {
+                            panel.tap(self, button);
+                        }
+                    })
+                    .when(button == Button::Like, |v| panel.hold_to_triple(self, v))
+                    .when(button == Button::Favorite, |v| {
+                        v.on_long_press(move || panel.manage_folders(self))
+                    })
+                }))
+        };
 
         let expanded_details = dynamic(move || {
             let current = self.data.get();
@@ -1500,6 +1810,20 @@ impl Details {
                 .bg(palette.card())
                 .border_1()
                 .border_color(palette.border())
+                .children(
+                    crate::terminal()
+                        .then(|| {
+                            v.published_at
+                                .map(nsh_client::rich::posted)
+                                .filter(|s| !s.is_empty())
+                        })
+                        .flatten()
+                        .map(|posted| {
+                            text(format!("发布于 {posted}"))
+                                .text_size(px(12.))
+                                .text_color(palette.muted())
+                        }),
+                )
                 .children(v.stats.as_ref().and_then(|s| s.shares).map(|n| {
                     text(format!("分享 {}", number(n)))
                         .text_size(px(12.))
@@ -1514,11 +1838,13 @@ impl Details {
         });
 
         let has_related = !data.is_course();
+        let episode_card = self.theater_episode_card(palette);
+        let has_episodes = episode_card.is_some();
         view()
             .w_full()
             .flex_col()
             .gap(px(8.))
-            .px(px(6.))
+            .px(px(if crate::terminal() { 0. } else { 6. }))
             .pt(px(2.))
             .children(creator_or_season)
             .child(
@@ -1528,17 +1854,21 @@ impl Details {
                             widgets::sidebar_metadata(
                                 Some(
                                     text(move || {
-                                        let online = self
-                                            .online_viewers
-                                            .get()
-                                            .map(|count| format!("{count} 人正在看"));
+                                        let online = self.online_viewers.get().map(|count| {
+                                            if crate::terminal() {
+                                                format!("{count}人在看")
+                                            } else {
+                                                format!("{count} 人正在看")
+                                            }
+                                        });
                                         match (stats_base.is_empty(), online) {
                                             (false, Some(o)) => format!("{stats_base} · {o}"),
                                             (true, Some(o)) => o,
                                             _ => stats_base.clone(),
                                         }
                                     })
-                                    .text_color(palette.muted()),
+                                    .text_color(palette.muted())
+                                    .when(crate::terminal(), |t| t.number_of_lines(1)),
                                 ),
                                 v.warning.clone(),
                             )
@@ -1554,14 +1884,25 @@ impl Details {
                     .content(expanded_details),
             )
             .child(action_row)
-            .children(self.theater_episode_card(palette))
+            .children(
+                (crate::terminal() && has_episodes)
+                    .then(|| view().h(crate::terminal_cell().height).flex_none()),
+            )
+            .children(episode_card)
             .children(has_related.then(|| {
                 view()
                     .w_full()
-                    .pt(px(8.))
-                    .pb(px(4.))
-                    .border_t_1()
-                    .border_color(palette.border())
+                    .flex_col()
+                    .children(
+                        crate::terminal()
+                            .then(|| view().h(crate::terminal_cell().height).flex_none()),
+                    )
+                    .when(!crate::terminal(), |v| {
+                        v.pt(px(8.))
+                            .pb(px(4.))
+                            .border_t_1()
+                            .border_color(palette.border())
+                    })
                     .child(
                         text("相关推荐")
                             .text_size(px(12.5))
@@ -1649,7 +1990,22 @@ impl Details {
         .test_id("detail-overview-feed")
         .element_ref(&scroll_ref)
         .flex_1()
-        .estimated_item_size(px(86.))
+        .estimated_item_size(px(if crate::terminal() {
+            3. * crate::terminal_cell().height.0
+        } else {
+            86.
+        }))
+        .when(crate::terminal(), |l| {
+            l.row_gap(crate::terminal_cell().height)
+        })
+        .on_scroll(move |e: &ScrollEvent| {
+            if !lower {
+                let max = (e.content_size.height.0 - e.size.height.0).max(0.);
+                self.theater
+                    .upper_intro_offset
+                    .replace((e.offset.y.0, Some(max)));
+            }
+        })
         .header(self.theater_intro_header(palette))
         .footer(when(
             move || has_related && self.related.with(Vec::is_empty),
@@ -1667,11 +2023,19 @@ impl Details {
     }
 
     fn theater_comments_pane(self) -> View {
-        self.discussion.phone_view(
+        let offset = self.theater.comments_offset;
+        self.discussion.phone_view_with(
             self.theater.comments_panel,
             |_| false,
             move |i| self.discussion.open(i),
             move || self.action_login(),
+            move |list| {
+                self.discussion
+                    .wrap_pull_refresh(list.on_scroll(move |e: &ScrollEvent| {
+                        let max = (e.content_size.height.0 - e.size.height.0).max(0.);
+                        offset.replace((e.offset.y.0, Some(max)));
+                    }))
+            },
         )
     }
 
@@ -1832,14 +2196,17 @@ impl Details {
                 move || {
                     dynamic(move || {
                         let overlay = theater_overlay.get();
-                        if overlay {
+                        let terminal_overlay = overlay && crate::terminal();
+                        if overlay && !crate::terminal() {
                             tokens::provide_palette(computed(|| tokens::UiPalette {
                                 background: rgba(FULLSCREEN_SURFACE),
                                 chrome: rgba(FULLSCREEN_SURFACE),
                                 ..tokens::UiPalette::default()
                             }));
                         }
-                        let palette = Palette { overlay };
+                        let palette = Palette {
+                            overlay: overlay && !crate::terminal(),
+                        };
                         crate::kit::back::layer(enter_motion(), crate::kit::back::Layer::Drawer)
                             .test_id("player-sidebar")
                             .absolute()
@@ -1850,8 +2217,23 @@ impl Details {
                                     - self.theater_layout().geometry.right_offset())
                             })
                             .w(move || px(self.theater_layout().geometry.width))
-                            .h(move || px(self.theater_layout().height()))
-                            .bg(palette.bg())
+                            .when(crate::terminal(), |v| {
+                                v.bottom(move || {
+                                    let layout = self.theater_layout();
+                                    px((self.shell.policy().viewport.height.0
+                                        - layout.y
+                                        - layout.height())
+                                    .max(0.))
+                                })
+                            })
+                            .when(!crate::terminal(), |v| {
+                                v.h(move || px(self.theater_layout().height()))
+                            })
+                            .bg(if terminal_overlay {
+                                tokens::CHROME.rgba()
+                            } else {
+                                palette.bg()
+                            })
                             .when(overlay, |v| {
                                 v.border_l_1()
                                     .border_color(palette.border())
@@ -1902,6 +2284,9 @@ impl Details {
                                     .gap(px(6.))
                                     .overflow_hidden()
                                     .child(tabs_bar)
+                                    .children(crate::terminal().then(|| {
+                                        view().h(crate::terminal_cell().height).flex_none()
+                                    }))
                                     .children(
                                         (selected == Pane::Episodes)
                                             .then(|| self.episode_navigation(columns, palette)),
@@ -1910,9 +2295,25 @@ impl Details {
 
                                 let upper = if split.is_some() && !collapsed {
                                     upper_core
-                                        .h(move || {
-                                            let content_h = self.theater_layout().content_height();
-                                            px(self.theater.state.with(|s| s.top_height(content_h)))
+                                        .when(crate::terminal(), |v| {
+                                            v.basis(move || {
+                                                let content_h =
+                                                    self.theater_layout().content_height();
+                                                px(self
+                                                    .theater
+                                                    .state
+                                                    .with(|s| s.top_height(content_h)))
+                                            })
+                                        })
+                                        .when(!crate::terminal(), |v| {
+                                            v.h(move || {
+                                                let content_h =
+                                                    self.theater_layout().content_height();
+                                                px(self
+                                                    .theater
+                                                    .state
+                                                    .with(|s| s.top_height(content_h)))
+                                            })
                                         })
                                         .flex_none()
                                 } else {
@@ -2242,21 +2643,35 @@ mod tests {
             .preferences
             .update(|prefs| prefs.apply_layout(Default::default()));
         let nav = Navigation::new();
+        nav.start(Target::Online(detail.requested.clone()));
         let grid_link: GridLink = stored(Rc::new(|_, _| {}));
-        Details::new(
-            shell,
-            detail,
-            nav,
-            grid_link,
-            None,
-            None,
-            LaunchMode::Fresh {
-                start_audio: false,
-                follow: None,
-                watch_later: false,
-            },
+        view().size_full().child(
+            when(
+                move || nav.is_open(),
+                move || {
+                    Details::new(
+                        shell,
+                        detail.clone(),
+                        nav,
+                        grid_link,
+                        None,
+                        None,
+                        LaunchMode::Fresh {
+                            start_audio: false,
+                            follow: None,
+                            watch_later: false,
+                        },
+                    )
+                    .render()
+                },
+            )
+            .otherwise(|| {
+                view()
+                    .size_full()
+                    .test_id("theater-fixture-closed")
+                    .child(label("已返回", 14., tokens::INK))
+            }),
         )
-        .render()
     }
 
     #[component]
@@ -2561,6 +2976,174 @@ mod tests {
         ui.wait_for("id:detail-sidebar-toggle")?;
         ui.back()?;
         assert!(ui.screen().id("id:detail-sidebar-toggle").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn terminal_theater_sidebar_renders_body_and_handles_keys() -> Result<(), String> {
+        let private = crate::fixture_root();
+        let root = windowed_root::<UploadTheaterFixture>()
+            .app_id("io.github.giligili.terminal.theater")
+            .capabilities_json(
+                r#"{"clipboard":true,"host":["giligili.environment","giligili.getEnvironment","giligili.key","giligili.keyUp","giligili.shortcut","giligili.codecs","giligili.fullscreen","giligili.canBack"]}"#,
+            );
+        let mut cfg = EngineConfig::new(root);
+        cfg.environment.os = Os::Linux;
+        cfg.environment.idiom = nsh_core::platform::Idiom::Terminal;
+        cfg.environment.cell = Some(Size::new(px(8.), px(16.)));
+        cfg.viewport = Size {
+            width: px(1280.),
+            height: px(640.),
+        };
+        cfg.support_dir = Some(private.runtime());
+        cfg.data_dir = Some(private.state());
+        cfg.host
+            .send(
+                "giligili.environment",
+                json!({
+                    "tv": false,
+                    "device_kind": "tablet",
+                    "terminal_cell": [8, 16],
+                    "smallest_width_dp": 600,
+                    "secure_storage": true,
+                    "offline": true,
+                    "clipboard": true,
+                    "shortcuts": true,
+                    "files": private.files(),
+                    "cache": private.cache()
+                }),
+            )
+            .map_err(|e| e.to_string())?;
+        cfg.host
+            .handle("giligili.codecs", |call| call.resolve(json!(["video/avc"])));
+        for name in ["giligili.fullscreen", "giligili.canBack"] {
+            cfg.host.handle(name, |call| call.resolve(Value::Null));
+        }
+        let mut ui = Headless::start(cfg).map_err(|e| e.to_string())?;
+        ui.first_render()?;
+
+        ui.send_host_event("giligili.shortcut", json!("t"))?;
+        ui.wait_for("id:detail-sidebar-toggle")?;
+        ui.wait_for("id:detail-theater")?;
+        ui.wait_for("id:player-danmaku-bar")?;
+        let theater_btn = bounds(&ui, "id:detail-theater")?;
+        let sidebar_btn = bounds(&ui, "id:detail-sidebar-toggle")?;
+        let danmaku_bar = bounds(&ui, "id:player-danmaku-bar")?;
+        assert!(
+            theater_btn.origin.y.0 >= 600. && sidebar_btn.origin.y.0 >= 600.,
+            "terminal theater and sidebar toggles should live on bottom player bar: theater={theater_btn:?}, sidebar={sidebar_btn:?}"
+        );
+        assert!(
+            danmaku_bar.origin.x.0 < theater_btn.origin.x.0
+                && theater_btn.origin.x.0 < sidebar_btn.origin.x.0,
+            "terminal player bar should order danmaku, theater, then sidebar: danmaku={danmaku_bar:?}, theater={theater_btn:?}, sidebar={sidebar_btn:?}"
+        );
+
+        ui.press("id:detail-sidebar-toggle")?;
+        ui.wait_for("id:player-sidebar")?;
+        ui.wait_for("id:theater-tab-intro")?;
+        ui.wait_for("id:detail-overview-feed")?;
+        ui.wait_for("id:theater-episode-card")?;
+
+        let sidebar = bounds(&ui, "id:player-sidebar")?;
+        let body = bounds(&ui, "id:detail-overview-feed")?;
+        let divider = bounds(&ui, "id:theater-sidebar-divider")?;
+        assert!(
+            sidebar.size.height.0 >= 480.,
+            "terminal theater sidebar should stretch to full height: {sidebar:?}"
+        );
+        assert!(
+            body.size.height.0 >= 400.,
+            "terminal theater sidebar body must not collapse to zero height: {body:?}"
+        );
+        assert!(
+            divider.size.height.0 >= 480.,
+            "terminal theater divider should span sidebar height: {divider:?}"
+        );
+
+        ui.send_host_event("giligili.key", json!("right"))?;
+        ui.wait_for("id:theater-tab-comments")?;
+        assert!(ui.screen().id("id:detail-overview-feed").is_err());
+
+        ui.send_host_event("giligili.key", json!("left"))?;
+        ui.wait_for("id:detail-overview-feed")?;
+
+        ui.set_viewport(Size {
+            width: px(720.),
+            height: px(480.),
+        })?;
+        ui.wait_for("id:player-sidebar")?;
+        let narrow_sidebar = bounds(&ui, "id:player-sidebar")?;
+        let narrow_body = bounds(&ui, "id:detail-overview-feed")?;
+        assert!(
+            narrow_sidebar.size.height.0 >= 400.
+                && narrow_sidebar.origin.y.0 + narrow_sidebar.size.height.0 >= 440.
+                && narrow_body.size.height.0 >= 300.,
+            "narrow terminal overlay sidebar must sit flush above player bar: sidebar={narrow_sidebar:?} body={narrow_body:?}"
+        );
+
+        ui.press("id:detail-back")?;
+        ui.wait_for("id:theater-fixture-closed")?;
+        Ok(())
+    }
+
+    #[test]
+    fn terminal_escape_from_theater_with_sidebar_leaves_in_one_press_and_preserves_sidebar_pref()
+    -> Result<(), String> {
+        let private = crate::fixture_root();
+        let root = windowed_root::<UploadTheaterFixture>()
+            .app_id("io.github.giligili.terminal.theater.back")
+            .capabilities_json(
+                r#"{"clipboard":true,"host":["giligili.environment","giligili.getEnvironment","giligili.key","giligili.keyUp","giligili.shortcut","giligili.codecs","giligili.fullscreen","giligili.canBack"]}"#,
+            );
+        let mut cfg = EngineConfig::new(root);
+        cfg.environment.os = Os::Linux;
+        cfg.environment.idiom = nsh_core::platform::Idiom::Terminal;
+        cfg.environment.cell = Some(Size::new(px(8.), px(16.)));
+        cfg.viewport = Size {
+            width: px(1280.),
+            height: px(640.),
+        };
+        cfg.support_dir = Some(private.runtime());
+        cfg.data_dir = Some(private.state());
+        cfg.host
+            .send(
+                "giligili.environment",
+                json!({
+                    "tv": false,
+                    "device_kind": "tablet",
+                    "terminal_cell": [8, 16],
+                    "smallest_width_dp": 600,
+                    "secure_storage": true,
+                    "offline": true,
+                    "clipboard": true,
+                    "shortcuts": true,
+                    "files": private.files(),
+                    "cache": private.cache()
+                }),
+            )
+            .map_err(|e| e.to_string())?;
+        cfg.host
+            .handle("giligili.codecs", |call| call.resolve(json!(["video/avc"])));
+        for name in ["giligili.fullscreen", "giligili.canBack"] {
+            cfg.host.handle(name, |call| call.resolve(Value::Null));
+        }
+        let mut ui = Headless::start(cfg).map_err(|e| e.to_string())?;
+        ui.first_render()?;
+
+        ui.send_host_event("giligili.shortcut", json!("t"))?;
+        ui.wait_for("id:detail-sidebar-toggle")?;
+        ui.press("id:detail-sidebar-toggle")?;
+        ui.wait_for("id:player-sidebar")?;
+
+        ui.press("id:detail-intro-toggle")?;
+        ui.wait_for("id:detail-inline-description")?;
+        ui.back()?;
+        assert!(ui.screen().id("id:detail-inline-description").is_err());
+        assert!(ui.screen().id("id:player-sidebar").is_ok());
+
+        ui.back()?;
+        ui.wait_for("id:theater-fixture-closed")?;
         Ok(())
     }
 }

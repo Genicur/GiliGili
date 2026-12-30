@@ -2325,6 +2325,7 @@ dependencies = [
  "app-core",
  "chrono",
  "futures-util",
+ "image",
  "log",
  "media-core",
  "nsh-base",

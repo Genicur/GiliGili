@@ -24,6 +24,7 @@ pub(super) use sequence::Playlist;
 mod session;
 mod speed;
 mod story;
+mod terminal;
 mod time;
 mod timeline;
 mod transcript;
@@ -65,6 +66,7 @@ struct RawStatus {
     requested: bool,
     video_failure: bool,
     error_category: String,
+    confirmed_position_ms: Option<u64>,
     system_light: Option<u8>,
     first_frame: bool,
     audio_ready: bool,
@@ -966,6 +968,14 @@ impl Tool {
 }
 
 const COMPACT_WIDTH: f32 = 540.;
+
+fn compact_width() -> f32 {
+    if crate::terminal() {
+        58. * crate::terminal_cell().width.0
+    } else {
+        COMPACT_WIDTH
+    }
+}
 const QUALITY_WIDTH: f32 = 72.;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -993,6 +1003,24 @@ struct Toolbar {
 }
 
 impl Toolbar {
+    fn drawer_items(
+        self,
+        queued: bool,
+    ) -> impl Iterator<Item = (Tool, &'static str, &'static str)> {
+        [
+            (
+                Tool::Episodes,
+                if queued { "队列" } else { "选集" },
+                "player-drawer-episodes",
+            ),
+            (Tool::Related, "推荐", "player-drawer-related"),
+            (Tool::Comments, "评论", "player-drawer-comments"),
+            (Tool::DanmakuList, "弹幕列表", "player-drawer-danmaku"),
+        ]
+        .into_iter()
+        .filter(move |(tool, _, _)| self.visible(*tool))
+    }
+
     fn visible(self, tool: Tool) -> bool {
         if self.portrait {
             return matches!(
@@ -1179,6 +1207,7 @@ pub(super) struct Player {
     layers: layers::Layers,
     reader: transcript::Reader,
     stall: Task,
+    terminal_routes: Option<Stored<media_core::playback::stream::RouteRecovery>>,
     request: Task,
     source: Signal<Value>,
     artwork: Task,
@@ -1230,7 +1259,10 @@ pub(super) struct Player {
     pub(in crate::features) compose: ExitCallback,
     pub(in crate::features) reactions: ExitCallback,
     pub(in crate::features) theater_toggle: ExitCallback,
+    pub(in crate::features) sidebar_toggle: ExitCallback,
+    pub(in crate::features) episodes_toggle: ExitCallback,
     pub(in crate::features) sidebar_open: Signal<bool>,
+    pub(in crate::features) episodes_open: Signal<bool>,
     pub(in crate::features) open_subtitles: Stored<Option<Rc<dyn Fn() -> bool>>>,
     danmaku: Signal<Comments>,
     hint: Signal<Option<String>>,
@@ -1493,30 +1525,16 @@ impl Player {
                     .flex_row()
                     .items_center()
                     .gap(px(tokens::space::XS))
-                    .children(
-                        [
-                            (
-                                Tool::Episodes,
-                                if queued { "队列" } else { "选集" },
-                                "player-drawer-episodes",
-                            ),
-                            (Tool::Related, "推荐", "player-drawer-related"),
-                            (Tool::Comments, "评论", "player-drawer-comments"),
-                            (Tool::DanmakuList, "弹幕列表", "player-drawer-danmaku"),
-                        ]
-                        .into_iter()
-                        .filter(move |(tool, _, _)| bar.visible(*tool))
-                        .map(move |(tool, title, id)| {
-                            kit::hud_chip(
-                                ctx,
-                                title,
-                                move || self.tool.get() == Some(tool),
-                                || false,
-                                move || activate(tool),
-                            )
-                            .test_id(id)
-                        }),
-                    )
+                    .children(bar.drawer_items(queued).map(move |(tool, title, id)| {
+                        kit::hud_chip(
+                            ctx,
+                            title,
+                            move || self.tool.get() == Some(tool),
+                            || false,
+                            move || activate(tool),
+                        )
+                        .test_id(id)
+                    }))
             },
         )
     }
@@ -1525,9 +1543,17 @@ impl Player {
         let width = self.width;
         let height = signal(1.0_f32);
         let ctx = self.shell.ui_ctx;
-        let video = self.video_insets(height);
-        view()
-            .size_full()
+        let video = if crate::terminal() {
+            computed(move || (0., self.terminal_inset()))
+        } else {
+            self.video_insets(height)
+        };
+        let stage = if crate::terminal() {
+            view().absolute().inset_0()
+        } else {
+            view().size_full()
+        };
+        stage
             .bg(rgb(tokens::player::CANVAS))
             .overflow_hidden()
             .test_id("player")
@@ -1578,7 +1604,7 @@ impl Player {
                     })
                     .subtitles(move || Value::Bool(self.captions.active.get().is_some()))
                     .caption_layout(move || {
-                        let shown = self.chrome.is_visible()
+                        let shown = !crate::terminal() && self.chrome.is_visible()
                             && !self.portrait_fullscreen()
                             && self.drawer_tab().is_none()
                             && !self.shell.in_pip.get()
@@ -1632,11 +1658,23 @@ impl Player {
                         move || self.lock.layer(self.shell, move || self.set_locked(false)),
                     )
                     .otherwise(move || match self.shell.family {
+                        _ if crate::terminal() => self.terminal_chrome(height),
                         UiFamily::Phone => self.phone(height, portrait_actions),
                         UiFamily::LargeScreen => self.large_screen(height),
                     })
                 },
             ))
+    }
+
+    pub(in crate::features) fn statistics_visible(self) -> bool {
+        self.surface.get() == PlayerSurface::Statistics && !self.shell.in_pip.get()
+    }
+
+    pub(in crate::features) fn statistics_docked_view(self) -> View {
+        self.statistics
+            .docked_view(self.shell.ui_ctx, self.audio_only(), move || {
+                self.hide_statistics()
+            })
     }
 
     pub(super) fn menu_open(self) -> bool {
@@ -1683,6 +1721,16 @@ impl Player {
                             self.reveal();
                         },
                     )))
+                }
+                PlayerSurface::Statistics
+                    if crate::terminal()
+                        && ctx.get().detail_two_pane()
+                        && !self.is_fullscreen()
+                        && !self.is_theater()
+                        && !self.shell.terminal_mini.get()
+                        && !self.showing_story() =>
+                {
+                    None
                 }
                 PlayerSurface::Statistics => Some(self.statistics.panel(
                     ctx,

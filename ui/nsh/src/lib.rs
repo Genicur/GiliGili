@@ -14,6 +14,7 @@ use features::{library, sleep_timer};
 use kit::{picker, status::Notice, style};
 pub use stage::{MediaStage, VIDEO_COMPONENT};
 pub use theme::tokens;
+pub use ui_nsh_widgets::icons::set_terminal_graphics;
 
 use std::{
     any::Any,
@@ -37,6 +38,14 @@ use serde_json::{Value, json};
 
 use policy::UiFamily;
 use style::*;
+
+fn terminal_cell() -> Size<Points> {
+    nsh_core::element::cell_size().unwrap_or_else(|| Size::new(px(8.), px(16.)))
+}
+
+fn terminal() -> bool {
+    try_os().is_some() && idiom() == nsh_core::platform::Idiom::Terminal
+}
 
 // The host lists playable formats in its preferred order. A missing or
 // unrecognised capability response retains the startup AVC fallback.
@@ -182,6 +191,7 @@ pub fn web_demo_platform(form_factor: WebFormFactor) -> Value {
 
 #[derive(Clone, Deserialize)]
 struct Platform {
+    terminal_cell: Option<[u32; 2]>,
     tv: bool,
     #[serde(default)]
     secure_storage: bool,
@@ -311,7 +321,9 @@ impl Platform {
             system_media: self.system_media,
             audio_disconnect: self.audio_disconnect,
             playback_tuning: self.playback_tuning,
-            super_resolution: self.super_resolution.unwrap_or(!tv && !is_web),
+            super_resolution: self
+                .super_resolution
+                .unwrap_or(!tv && !is_web && !terminal()),
             caption_drag: self.caption_drag,
             flv: self.flv,
             system_menu: self.system_menu,
@@ -397,8 +409,32 @@ impl OrientationMode {
     }
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct TerminalPlayerCaps {
+    pub drawer: bool,
+    pub can_theater: bool,
+    pub can_sidebar: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ModalSlot {
+    Detail,
+    Reading,
+    Live,
+}
+
 #[derive(Clone, Copy)]
 struct Shell {
+    terminal_cell: Option<[u32; 2]>,
+    terminal_mini: Signal<bool>,
+    terminal_focused: Signal<bool>,
+    terminal_scan: Signal<(u64, bool)>,
+    terminal_gallery: Signal<bool>,
+    terminal_modal_slots: [Signal<bool>; 3],
+    pub(crate) terminal_readonly_panel: Signal<bool>,
+    pub(crate) terminal_tab: Signal<bool>,
+    pub(crate) terminal_player_caps: Signal<TerminalPlayerCaps>,
+    download_link: Option<Signal<nsh_client::NetworkState>>,
     client: Stored<Client>,
     initial_page: Stored<Option<&'static str>>,
     initial_route: Stored<Option<String>>,
@@ -529,6 +565,39 @@ impl Shell {
 
     fn supports_playback_wheel(self) -> bool {
         self.family != UiFamily::Phone
+    }
+
+    pub(crate) fn terminal_modal(self) -> bool {
+        self.terminal_modal_slots
+            .into_iter()
+            .fold(false, |open, slot| open | slot.get())
+    }
+
+    pub(crate) fn terminal_modal_untracked(self) -> bool {
+        self.terminal_modal_slots
+            .iter()
+            .any(|slot| slot.get_untracked())
+    }
+
+    pub(crate) fn bind_terminal_modal_slot(
+        self,
+        slot: ModalSlot,
+        modal: impl Fn() -> bool + 'static,
+    ) {
+        if terminal() {
+            effect(move || {
+                self.terminal_modal_slots[slot as usize].set(modal());
+            });
+            cleanup(move || {
+                self.terminal_modal_slots[slot as usize].set(false);
+            });
+        }
+    }
+
+    pub(crate) fn clear_modal_slot(self, slot: ModalSlot) {
+        if terminal() {
+            self.terminal_modal_slots[slot as usize].set(false);
+        }
     }
 
     fn on_key(self, handler: impl Fn(&str) + 'static) {
@@ -1135,11 +1204,13 @@ fn with_shell(page: fn(Shell) -> View) -> impl IntoElement {
     };
     view()
         .size_full()
+        .when(terminal(), |v| v.flex_1())
         .bg(BG)
         .child(dynamic(move || match ready.get() {
             Some(Ok((client, platform))) => untracked(|| {
                 let device_kind = platform.device();
                 let caps = platform.capabilities(&client);
+                let terminal_cell = platform.terminal_cell;
                 let command_modifier_override = platform.command_modifier;
                 let smallest_width_dp = platform.smallest_width_dp;
                 let responsive_window = platform.responsive_window;
@@ -1155,7 +1226,7 @@ fn with_shell(page: fn(Shell) -> View) -> impl IntoElement {
                         .desktop_wide_sidebar
                         .unwrap_or(try_os() == Some(Os::Web));
                 let navigation_collapsed = signal(false);
-                let keys = signal(tv);
+                let keys = signal(tv || terminal());
                 let form_sw = signal(smallest_width_dp);
                 let form_responsive = signal(responsive_window);
                 if !tv {
@@ -1316,6 +1387,17 @@ fn with_shell(page: fn(Shell) -> View) -> impl IntoElement {
                         ctx
                     });
                     let shell = Shell {
+                        terminal_cell,
+                        terminal_mini: signal(false),
+                        terminal_focused: signal(true),
+                        terminal_scan: signal((0, false)),
+                        terminal_gallery: signal(false),
+                        terminal_modal_slots: std::array::from_fn(|_| signal(false)),
+                        terminal_readonly_panel: signal(false),
+                        terminal_tab: signal(false),
+                        terminal_player_caps: signal(TerminalPlayerCaps::default()),
+                        download_link: (cfg!(target_os = "linux") && terminal() && caps.offline)
+                            .then(|| signal(nsh_client::NetworkState::default())),
                         owner: Owner::current(),
                         initial_page: stored(report_home.then_some("load")),
                         initial_route,
@@ -1363,12 +1445,17 @@ fn with_shell(page: fn(Shell) -> View) -> impl IntoElement {
                             let _ = shell.web.key(key);
                         }
                     });
+                    if terminal() {
+                        ui_nsh_widgets::controls::provide_terminal_tooltip();
+                        provide_context(sidebar::TerminalNavigation(shell));
+                    }
                     let content = page(shell).into_element();
                     shell.observe_cloud();
                     shell.observe_updates();
+                    shell.observe_download_network();
                     content
                 };
-                if !tv {
+                if !tv && !terminal() {
                     view()
                         .size_full()
                         .child(dynamic(move || {

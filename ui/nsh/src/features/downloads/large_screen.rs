@@ -75,8 +75,8 @@ impl Manager {
             return false;
         };
         match (focus, key) {
-            (Focus::Section, "left") => self.switch(Section::Cached),
-            (Focus::Section, "right") => self.switch(Section::Queue),
+            (Focus::Section, "left") | (_, "previousTab") => self.switch(Section::Cached),
+            (Focus::Section, "right") | (_, "nextTab") => self.switch(Section::Queue),
             (Focus::Section, "up") => self.focus.set(Focus::Back),
             (Focus::Back | Focus::Search | Focus::Refresh | Focus::Actions, "down")
             | (Focus::Empty, "up") => self.focus.set(Focus::Section),

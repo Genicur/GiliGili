@@ -90,6 +90,7 @@ impl Browser {
 
     pub(in crate::features::feed) fn mine_primary(self, route: &Browse) -> Option<usize> {
         match route {
+            Browse::Mine if crate::terminal() => Some(0),
             Browse::Library(q, _) if q.favorites() => Some(1),
             Browse::Library(..) | Browse::History(_) => Some(0),
             Browse::Creator(q)
@@ -239,7 +240,8 @@ impl Browser {
         let user = self.mine_state.user;
         let ctx = self.shell.ui_ctx;
         let row =
-            ui_nsh_widgets::mine::account_strip(ctx, user, move || ctx.get().safe_width(), number);
+            ui_nsh_widgets::mine::account_strip(ctx, user, move || ctx.get().safe_width(), number)
+                .when(crate::terminal(), |v| v.pl(crate::terminal_cell().width));
         view()
             .w_full()
             .rounded(px(tokens::radius::SM))

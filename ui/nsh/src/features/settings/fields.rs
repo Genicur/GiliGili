@@ -402,6 +402,9 @@ impl Setting {
                 &HELP
             }
             Self::Blocked(kind) => kind.description(),
+            Self::Visual(Visual::Font) | Self::FontSize if crate::terminal() => {
+                "请在终端的外观设置中调整字体和字号。"
+            }
             Self::Visual(item) => item.description(),
             Self::QuickFavorite => {
                 "设置默认收藏夹后，点击收藏可直接加入或移出，长按可选择其他收藏夹。"
@@ -433,6 +436,7 @@ impl Setting {
             Self::HardwareDecode => {
                 "自动模式优先使用硬件解码，遇到画面异常可切换为兼容硬解或软件解码。"
             }
+            Self::SuperResolution if crate::terminal() => "终端使用软件渲染，GPU 超分辨率不可用。",
             Self::SuperResolution => {
                 "番剧与国创自动使用 Anime4K，其余视频使用通用增强。开启会增加 GPU 功耗。"
             }
@@ -448,15 +452,26 @@ impl Setting {
             Self::CacheUsage => "不含离线下载和系统图片缓存。",
             Self::ClearCache => "清理资源与页面缓存，保留个人数据。",
             Self::ClearOfflineFiles => "删除此前已下载到本机的残留离线缓存文件。",
+            Self::WifiOnlyDownload if crate::terminal() => {
+                if cfg!(target_os = "linux") {
+                    "网络未知时继续下载。仅在识别到移动网络时暂停。"
+                } else {
+                    "当前终端无法识别网络类型，开启后仍会继续下载。"
+                }
+            }
             Self::WifiOnlyDownload => "开启后仅在 Wi-Fi 或有线网络下下载，使用移动网络时自动暂停。",
             Self::CopyInfo => "仅复制上方环境信息，不含账号、播放记录或网络地址。",
             Self::ErrorLog => "仅记录本机运行警告、错误与异常位置，不含账号凭据或签名链接。",
             Self::ClearErrorLog => "清除本机保存的运行日志，不影响账号、观看记录或设置。",
             Self::UpdateChannel => "正式版更稳定；预览版可提前体验新功能，可能存在尚未解决的问题。",
             Self::AutoCheckUpdates => "启动后检查新版本，15 分钟内不重复检查。不会自动下载或安装。",
+            Self::Export if crate::terminal() => {
+                "明文 JSON 保存到下载目录的 GiliGili 文件夹，不含账号和历史。"
+            }
             Self::Export => {
                 "包含外观、导航、播放、空降助手、过滤和代理设置。文件为明文，不含账号和历史。"
             }
+            Self::Import if crate::terminal() => "支持终端版和移动端导出的 JSON 设置备份。",
             Self::Import => "仅支持移动端导出的 JSON 文件。",
             Self::Reset => "保留账号、记录与同步偏好、收藏夹关联和离线下载。",
             Self::ClearAllData => {
@@ -809,6 +824,9 @@ impl Setting {
                 p.appearance.accent = v;
                 p.appearance.source = Default::default();
             }),
+            Self::FontSize | Self::SuperResolution if crate::terminal() => {
+                Field::Link(String::new())
+            }
             Self::FontSize => choices(
                 p.appearance.font_scale,
                 std::iter::once((None, "跟随系统".to_owned()))
@@ -887,9 +905,10 @@ impl Setting {
                 |p, v| p.update_channel = v,
             ),
             Self::AutoCheckUpdates => toggle(p.auto_check_updates, |p, b| p.auto_check_updates = b),
-            Self::Remember => toggle(p.history_mode == HistoryMode::Remember, |p, remember| {
-                p.history_mode = HistoryMode::from(remember);
-            }),
+            Self::Remember => toggle(
+                remember_setting(p.history_mode, crate::terminal()),
+                |p, remember| p.history_mode = HistoryMode::from(remember),
+            ),
             Self::EndBehavior => choices(p.end_behavior, END_BEHAVIORS, |p, v| p.end_behavior = v),
             Self::WatchLaterAutoRemove => toggle(p.watch_later_auto_remove, |p, b| {
                 p.watch_later_auto_remove = b
@@ -1118,6 +1137,14 @@ impl Field {
             Self::Action(label, _) => label.into(),
             Self::Copy => String::new(),
         }
+    }
+}
+
+pub(super) fn remember_setting(mode: HistoryMode, terminal: bool) -> bool {
+    if terminal {
+        bool::from(mode)
+    } else {
+        mode == HistoryMode::Remember
     }
 }
 

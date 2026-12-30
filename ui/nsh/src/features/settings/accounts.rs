@@ -834,6 +834,17 @@ impl Editor {
             .child(self.tablet_accounts_section())
             .child(self.tablet_privacy_section())
             .child(self.tablet_cloud_section())
+            .when(crate::terminal() && self.rail.has_browser(), |page| {
+                let input = self.shell.ui_ctx.get().input;
+                page.child(
+                    self.terminal_section(
+                        Some("个人空间"),
+                        None,
+                        [SpaceSection::Profile, SpaceSection::Security]
+                            .map(|section| self.setting_row(Setting::Space(section), input, false)),
+                    ),
+                )
+            })
     }
 
     fn tablet_accounts_section(self) -> View {
@@ -857,6 +868,7 @@ impl Editor {
                         .role(AccessibilityRole::Button)
                         .label(ui_model::device_login::TITLE)
                         .w(px(tokens::MIN_TOUCH_TARGET))
+                        .when(crate::terminal(), |v| v.w(px(100.)))
                         .h(px(32.))
                         .hit_slop(EdgeInsets {
                             top: px(6.),
@@ -873,12 +885,20 @@ impl Editor {
                             self.shell.note_touch_input();
                             self.open_overlay(Overlay::Account(AccountEntry::Authorize));
                         })
-                        .child(icon(SCAN_LINE, 20., || tokens::INK.rgba()))
+                        .child(if crate::terminal() {
+                            text("授权设备").text_color(tokens::ACCENT).into_element()
+                        } else {
+                            icon(SCAN_LINE, 20., || tokens::INK.rgba()).into_element()
+                        })
                 },
             ))
             .child(
                 view()
-                    .test_id("settings-manage-accounts")
+                    .test_id(if crate::terminal() {
+                        "settings-add-account"
+                    } else {
+                        "settings-manage-accounts"
+                    })
                     .role(AccessibilityRole::Button)
                     .label("添加账号")
                     .h(px(30.))
@@ -1210,16 +1230,22 @@ impl Editor {
             }
         }));
 
+        if crate::terminal() {
+            let manage = Setting::ManageAccounts;
+            let body = body.child(self.setting_row(manage, ctx.get().input, false));
+            return self.terminal_section(Some("账号管理"), Some(aside), [body]);
+        }
         settings::section_with_aside(ctx, Some("账号管理"), Some(aside), [body], None, raised)
     }
 
     fn tablet_privacy_section(self) -> View {
         let ctx = self.shell.ui_ctx;
 
+        let terminal = crate::terminal();
         let incognito_checked = move || {
             self.shell
                 .preferences
-                .with(|p| p.history_mode != HistoryMode::Remember)
+                .with(|p| !fields::remember_setting(p.history_mode, terminal))
         };
         let incognito_row = settings::row(
             ctx,
@@ -1238,13 +1264,7 @@ impl Editor {
                 move || {
                     self.shell.note_touch_input();
                     self.focus_item(Setting::Remember);
-                    let mut prefs = self.shell.preferences.get_untracked();
-                    prefs.history_mode = if prefs.history_mode == HistoryMode::Remember {
-                        HistoryMode::Disabled
-                    } else {
-                        HistoryMode::Remember
-                    };
-                    self.persist(prefs);
+                    self.activate(Setting::Remember);
                 },
             ),
         );
@@ -1304,6 +1324,7 @@ impl Editor {
             }),
         );
 
+        let cloud_help = "关闭后，B 站将不再保存该账号在所有设备上的新观看记录。";
         let cloud_pause_row = settings::row(
             ctx,
             "settings-cloud-history-pause",
@@ -1314,10 +1335,11 @@ impl Editor {
                 ctx,
                 None,
                 "关闭 B 站历史记录",
-                RowNote::Help(
-                    "settings-cloud-history-pause",
-                    "关闭后，B 站将不再保存该账号在所有设备上的新观看记录。",
-                ),
+                if crate::terminal() {
+                    RowNote::Subtitle(None)
+                } else {
+                    RowNote::Help("settings-cloud-history-pause", cloud_help)
+                },
                 view().child(dynamic(move || {
                     let meta_size = TypeScale::for_distance(ctx.get().distance).meta;
                     let history_account = self.accounts.profile.with(|state| {
@@ -1400,6 +1422,19 @@ impl Editor {
             ),
         );
 
+        if crate::terminal() {
+            let badges = self.setting_row(Setting::More(Detail::Badges), ctx.get().input, false);
+            return self.terminal_section(
+                Some("隐私与消息入口"),
+                None,
+                [
+                    self.terminal_row(incognito_row, Setting::Remember),
+                    self.terminal_row(watch_sync_row, Setting::WatchSync),
+                    self.terminal_hover_help(cloud_pause_row, move || cloud_help),
+                    badges,
+                ],
+            );
+        }
         let stacked_badges = self.row_usable_width() < 560.;
         let badge_pills = view()
             .flex_row()
@@ -1490,7 +1525,11 @@ impl Editor {
                     None,
                     title,
                     None,
-                    value_indicator(ctx, move || value.with(|f| f()), false),
+                    if crate::terminal() {
+                        self.terminal_value(setting, move || value.with(|f| f()), false)
+                    } else {
+                        value_indicator(ctx, move || value.with(|f| f()), false)
+                    },
                     move || self.focused(FocusArea::Item(setting)),
                     false,
                 )
@@ -1506,6 +1545,7 @@ impl Editor {
                     self.activate(setting);
                 }),
             )
+            .when(crate::terminal(), |row| self.terminal_row(row, setting))
         };
 
         let privacy_row = cloud_row(
@@ -1556,6 +1596,13 @@ impl Editor {
             false,
         );
 
+        if crate::terminal() {
+            return self.terminal_section(
+                Some("B 站云端设置"),
+                Some(aside),
+                [privacy_row, inbox_row, keywords_row],
+            );
+        }
         settings::section_with_aside(
             ctx,
             Some("B 站云端设置"),

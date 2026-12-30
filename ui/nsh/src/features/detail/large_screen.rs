@@ -85,7 +85,7 @@ impl Details {
             .test_id("large-detail")
             .child(when(
                 move || {
-                    self.player.is_theater()
+                    (self.player.is_theater() || crate::terminal() && !frame.get().two_pane)
                         && !self.player.is_fullscreen()
                         && !self.shell.in_pip.get()
                         && !self.floating_player_only()
@@ -178,7 +178,7 @@ impl Details {
                         .left(move || px(frame.get().x))
                         .top(move || px(frame.get().y + frame.get().player_h))
                         .w(move || px(frame.get().player_w))
-                        .h(move || px(frame.get().summary_h))
+                        .map(terminal::panel_height(frame, true))
                         .pointer_events(PointerEvents::BoxNone)
                         .items_center()
                         .child(
@@ -198,16 +198,47 @@ impl Details {
 
     pub(super) fn sidebar_body(self) -> View {
         let collapsed = computed(move || self.sidebar_collapsed());
-        self.browser_body(std::convert::identity, move |tab| {
-            if collapsed.get() {
-                view().into_element()
-            } else {
-                self.section(tab)
-            }
-        })
-        .test_id("detail-sidebar-body")
-        .overflow_hidden()
-        .max_h(move || {
+        let body = self
+            .browser_body(std::convert::identity, move |tab| {
+                if collapsed.get() {
+                    view().into_element()
+                } else {
+                    self.section(tab)
+                }
+            })
+            .test_id("detail-sidebar-body")
+            .overflow_hidden();
+        if crate::terminal() {
+            return body
+                .style_when(move || collapsed.get(), |s| s.hidden())
+                .flex_grow(move || {
+                    if self.split_recommendations() {
+                        0_f32
+                    } else {
+                        1_f32
+                    }
+                })
+                .basis(move || {
+                    if collapsed.get() || !self.split_recommendations() {
+                        return px(0.);
+                    }
+                    let row = crate::terminal_cell().height.0;
+                    let available = (self.inline.get().h * 0.45 / row).floor();
+                    let desired = match self.tab.get() {
+                        Tab::Parts => self.count() as f32,
+                        Tab::Danmaku => self.player.danmaku_rows().len() as f32 * 2.,
+                        Tab::Queue => {
+                            self.player.order_changed.get();
+                            self.count() as f32 * 3.
+                        }
+                        Tab::Collection if self.nav.plain_collection.get() => self.count() as f32,
+                        Tab::Collection => self.count().saturating_sub(1) as f32 * 3. + 1.,
+                        _ => available,
+                    };
+                    px(desired.max(2.).min(available) * row)
+                });
+        }
+        body.max_h(move || {
             if collapsed.get() {
                 return px(0.);
             }
@@ -249,7 +280,7 @@ impl Details {
             .left(move || px(g.get().x))
             .top(move || px(g.get().y + g.get().player_h))
             .w(move || px(g.get().player_w))
-            .h(move || px(g.get().summary_h))
+            .map(terminal::panel_height(g, true))
             .overflow_hidden()
     }
 
@@ -360,7 +391,7 @@ impl Details {
             .pt(move || px(if compact() { 0. } else { tokens::space::SM }))
             .gap(px(tokens::space::XS))
             .child(when(
-                move || g.get().summary_h >= 70.,
+                move || !crate::terminal() && g.get().summary_h >= 70.,
                 move || {
                     text(move || self.player.display_title())
                         .font_weight(FontWeight::MEDIUM)
@@ -422,6 +453,7 @@ impl Details {
         let video = &data.video;
         let stats = video.stats.as_ref();
         let time = video.published_at.map(nsh_client::rich::posted);
+        let separator = if crate::terminal() { " · " } else { "  ·  " };
         let mut metadata = [
             time,
             stats
@@ -435,7 +467,7 @@ impl Details {
         .flatten()
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
-        .join("  ·  ");
+        .join(separator);
         if let Some(series) = data.series() {
             let info = &series.info;
             metadata = [
@@ -446,7 +478,7 @@ impl Details {
             .into_iter()
             .flatten()
             .collect::<Vec<_>>()
-            .join("  ·  ");
+            .join(separator);
         }
         let multi = video.parts.len() > 1;
         let warning = video.warning.clone();
@@ -486,7 +518,7 @@ impl Details {
                         if multi {
                             parts.push(format!("第 {} P", self.player.part.get()));
                         }
-                        parts.join("  ·  ")
+                        parts.join(separator)
                     },
                     warning,
                     scale.meta,
@@ -499,16 +531,20 @@ impl Details {
         let scale = TypeScale::for_distance(self.shell.policy_untracked().distance);
         self.summary_frame()
             .px(px(design::ITEM_GAP))
-            .pt(px(design::SMALL_GAP))
+            .pt(if crate::terminal() {
+                crate::terminal_cell().height
+            } else {
+                px(design::SMALL_GAP)
+            })
             .gap(px(4.))
-            .child(
+            .child((!crate::terminal()).then(|| {
                 label(
                     move || self.player.display_title(),
                     scale.section,
                     tokens::INK,
                 )
-                .font_weight(FontWeight::MEDIUM),
-            )
+                .font_weight(FontWeight::MEDIUM)
+            }))
             .child(self.byline())
     }
 
@@ -528,7 +564,11 @@ impl Details {
                         move || self.focus.get() == Focus::Back,
                         move || {
                             self.shell.note_touch_input();
-                            self.back();
+                            if crate::terminal() {
+                                self.navigate_back();
+                            } else {
+                                self.back();
+                            }
                         },
                     )
                     .test_id("detail-back"),
@@ -556,7 +596,7 @@ impl Details {
             ),
             chrome::actions()
                 .child(when(
-                    move || self.theater_active(),
+                    move || !crate::terminal() && self.theater_active(),
                     move || {
                         chrome::toolbar_button(
                             ctx,
@@ -657,6 +697,7 @@ impl Details {
         }
         let summary = self
             .summary_frame()
+            .when(crate::terminal(), |v| v.pt(crate::terminal_cell().height))
             .child(if !self.shell.tv && self.comments_enabled() {
                 if self.data.get().is_course() {
                     view().flex_1().items_center().child(
@@ -737,7 +778,9 @@ impl Details {
                 ActionLeading::Owner
             }),
         );
-        let compact = if self.shell.tv {
+        let compact = if crate::terminal() {
+            true
+        } else if self.shell.tv {
             width < 660.
         } else {
             layout.compact
@@ -762,7 +805,11 @@ impl Details {
             (leading > 0).then(|| widgets::creator_strip(items[..leading].iter().map(control), 4.)),
             tools[..reactions].iter().map(control),
             tools[reactions..].iter().map(control),
-            layout.inline,
+            if crate::terminal() {
+                leading > 0 && width >= 80. * crate::terminal_cell().width.0
+            } else {
+                layout.inline
+            },
         )
     }
 
@@ -780,7 +827,7 @@ impl Details {
         let size = if tv { 44. } else { 36. };
         if item == Focus::Author {
             let name = video.owner.clone();
-            let size_avatar = if tv { 32. } else { 28. };
+            let size_avatar = if tv || crate::terminal() { 32. } else { 28. };
             let row = widgets::creator(
                 name.clone(),
                 rich::avatar(video.owner_avatar.as_deref(), size_avatar),
@@ -818,8 +865,16 @@ impl Details {
             "追剧"
         };
         let is_follow = item == Focus::Action(Button::Follow) || subscribe;
-        let show_count = !compact || !tv && width >= 500.;
-        let show_name = if tv { width >= 840. } else { !compact };
+        let show_count = if crate::terminal() {
+            width >= 56. * crate::terminal_cell().width.0
+        } else {
+            !compact || !tv && width >= 500.
+        };
+        let show_name = if tv {
+            width >= 840.
+        } else {
+            crate::terminal() || !compact
+        };
         let caption = match item {
             Focus::Action(button @ (Button::Coin | Button::Like | Button::Favorite))
                 if show_count =>
@@ -840,6 +895,7 @@ impl Details {
                     count
                 })
             }
+            Focus::Action(Button::More) if crate::terminal() => Some("⋯".to_owned()),
             Focus::Action(Button::Reviews) => Some(
                 data.series()
                     .and_then(|s| s.info.rating)
@@ -875,20 +931,42 @@ impl Details {
                 let Some(panel) = panel else { return v };
                 if tv {
                     v.on_long_press(move || panel.triple(self))
+                } else if crate::terminal() {
+                    panel
+                        .hold_to_triple(self, v)
+                        .on_context_menu(move |_: &ContextMenuEvent| panel.triple(self))
                 } else {
                     panel.hold_to_triple(self, v)
                 }
             })
             .when(item == Focus::Action(Button::Favorite), |v| {
-                v.on_long_press(move || {
+                let v = v.on_long_press(move || {
                     if let Some(panel) = panel {
                         self.shell.note_touch_input();
                         panel.manage_folders(self);
                     }
-                })
+                });
+                if crate::terminal() {
+                    v.on_context_menu(move |_: &ContextMenuEvent| {
+                        if let Some(panel) = panel {
+                            self.shell.note_touch_input();
+                            panel.manage_folders(self);
+                        }
+                    })
+                } else {
+                    v
+                }
             })
             .accessibility_state(move || selection(active() || shows_focus(ctx.get(), focused())))
-            .tooltip(kit::controls::icon_hint(name))
+            .tooltip(kit::controls::icon_hint(if crate::terminal() {
+                match item {
+                    Focus::Action(Button::Like) => "点赞 · 右键一键三连",
+                    Focus::Action(Button::Favorite) => "收藏 · 右键选择收藏夹",
+                    _ => name,
+                }
+            } else {
+                name
+            }))
             .flex_none()
             .flex_row()
             .gap(px(4.))
@@ -987,11 +1065,15 @@ impl Details {
                     .font_weight(FontWeight::MEDIUM),
             )
             .child(dynamic(move || {
-                icon(
-                    if self.read_comments.get() { SMALL } else { BIG },
-                    14.,
-                    || tokens::META.rgba(),
-                )
+                let reading = self.read_comments.get();
+                if crate::terminal() {
+                    label(if reading { "收起" } else { "展开" }, size, tokens::MUTED).into_element()
+                } else {
+                    icon(if reading { SMALL } else { BIG }, 14., || {
+                        tokens::META.rgba()
+                    })
+                    .into_element()
+                }
             }));
         let heading = view()
             .w_full()

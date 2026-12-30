@@ -394,6 +394,13 @@ pub(in crate::features) fn export_long_image(
     crate::spawn_in(owner, async move {
         let result = client.export_dynamic_long_image(post).await;
         match result {
+            Ok(saved) if crate::terminal() => {
+                let message =
+                    crate::kit::files::save_media(&saved.path, &saved.filename, "image/png", false)
+                        .await
+                        .unwrap_or_else(|| "无法将长图保存至下载目录，请检查权限与可用空间".into());
+                on_status(message);
+            }
             Ok(saved) => {
                 let opened = open_path(saved.path.clone()).await.is_ok();
                 if opened {
@@ -1249,7 +1256,7 @@ fn compose_modal(
                     "图片",
                     ["png", "jpg", "jpeg", "gif", "webp"],
                 ));
-            let files = pick_files(request).await;
+            let files = crate::kit::files::pick(request).await;
             for file in files {
                 if pictures.with_untracked(Vec::len) >= PICTURE_LIMIT {
                     break;

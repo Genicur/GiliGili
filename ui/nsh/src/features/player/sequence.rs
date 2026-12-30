@@ -444,7 +444,7 @@ impl Player {
         self.message(format!("播放顺序 · {title}"));
     }
 
-    fn update_media_navigation(self) {
+    pub(in crate::features) fn update_media_navigation(self) {
         self.source.update(|source| {
             if source.is_object() {
                 self.media_navigation(source);

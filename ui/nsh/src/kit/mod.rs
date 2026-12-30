@@ -32,7 +32,7 @@ pub struct InputContext {
 
 impl InputContext {
     pub fn note_touch(self) {
-        if !self.ui_ctx.get_untracked().is_tv() {
+        if !self.ui_ctx.get_untracked().is_tv() && !crate::terminal() {
             self.keys.set(false);
         }
     }
@@ -59,6 +59,7 @@ impl InputContext {
 
 pub(crate) mod back;
 pub mod controls;
+pub mod files;
 pub mod focus;
 pub mod media;
 pub mod navigation;

@@ -1,4 +1,5 @@
 use super::*;
+use crate::kit::files::{self, Paste};
 use crate::kit::focus::{focus_chrome, reveal_focused};
 
 pub(super) const RECENT: usize = 5;
@@ -106,7 +107,9 @@ impl Search {
     pub(super) fn paste_query(self) {
         let previous = self.term.get_untracked();
         self.paste.start(async move {
-            let text = nsh_core::element::clipboard_text().await;
+            let Some(text) = files::paste(Paste::Search).await else {
+                return;
+            };
             if self.pending.get_untracked()
                 || self.term.get_untracked() != previous
                 || lifecycle() == Lifecycle::Background

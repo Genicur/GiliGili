@@ -43,6 +43,13 @@ impl Popover {
         let compact = row_height.is_some();
         let height = move || {
             let policy = ctx.get();
+            if crate::terminal() {
+                let row = policy.sheet_row_height();
+                let rows = self.rows + usize::from(!compact);
+                return px(
+                    (row * rows.max(1) as f32).min((policy.viewport.height.0 - 4. * row).max(row))
+                );
+            }
             let ideal = if let Some(h) = row_height {
                 18. + h * (self.rows.saturating_sub(1) + usize::from(self.back)) as f32
             } else {
@@ -98,7 +105,11 @@ impl Popover {
                         dismiss,
                     ))
             }))
-            .child(body);
+            .child(if crate::terminal() {
+                view().basis(height).child(body).into_element()
+            } else {
+                body.into_element()
+            });
         anchored_popover(
             self.anchor,
             panel,

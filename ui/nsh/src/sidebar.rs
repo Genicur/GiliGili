@@ -80,10 +80,15 @@ impl Sidebar {
             return None;
         }
         let width = if self == Self::Navigation {
-            if width < (ctx.metrics().rail_width + min * ctx.rail_scale()) / 2. {
+            let collapsed = if crate::terminal() {
+                ctx.terminal_collapsed_width()
+            } else {
+                ctx.metrics().rail_width
+            };
+            if width < (collapsed + min * ctx.navigation_scale()) / 2. {
                 return None;
             }
-            width / ctx.rail_scale()
+            width / ctx.navigation_scale()
         } else {
             width
         };
@@ -103,6 +108,11 @@ impl Sidebar {
             Self::Fullscreen => "fullscreen-divider",
         };
         const HANDLE_WIDTH: f32 = 16.;
+        let handle_width = if crate::terminal() && self == Self::Navigation {
+            crate::terminal_cell().width.0
+        } else {
+            HANDLE_WIDTH
+        };
         let handle = view()
             .absolute()
             .test_id(id)
@@ -115,7 +125,7 @@ impl Sidebar {
             .w(move || {
                 let (min, max) = self.limits(ctx.get());
                 px(if max > min || (self == Self::Navigation && max == min) {
-                    HANDLE_WIDTH
+                    handle_width
                 } else {
                     0.
                 })
@@ -141,7 +151,7 @@ impl Sidebar {
                     if end {
                         state.commit(shell, self, self.dragged(policy, width));
                     } else {
-                        let preview = if self == Self::Navigation {
+                        let preview = if self == Self::Navigation && !crate::terminal() {
                             Some(
                                 (width / policy.rail_scale())
                                     .round()
@@ -157,6 +167,7 @@ impl Sidebar {
             }
         });
         match self {
+            Self::Navigation if crate::terminal() => handle.right(px(0.)).top_0().bottom_0(),
             Self::Navigation => handle.right(px(-HANDLE_WIDTH * 0.5)).top_0().bottom_0(),
             Self::Detail => handle
                 .left(move || px((ctx.get().detail_gap() - HANDLE_WIDTH) * 0.5))
@@ -182,11 +193,21 @@ pub(crate) fn width_handle(
 }
 
 #[derive(Clone, Copy)]
+pub(crate) struct TerminalNavigation(pub Shell);
+
+impl TerminalNavigation {
+    pub(crate) fn toggle(self) {
+        self.0.sidebars.toggle_navigation(self.0);
+    }
+}
+
+#[derive(Clone, Copy)]
 pub(crate) struct Sidebars {
     owner: Owner,
     preview: Signal<Option<(Sidebar, Option<u16>)>>,
     pending: Signal<Option<LayoutPrefs>>,
     navigation_collapsed: Signal<bool>,
+    mini_preview: Signal<Option<u16>>,
 }
 
 impl Sidebars {
@@ -196,6 +217,7 @@ impl Sidebars {
             preview: signal(None),
             pending: signal(None),
             navigation_collapsed,
+            mini_preview: signal(None),
         }
     }
 
@@ -225,6 +247,21 @@ impl Sidebars {
         widths
     }
 
+    pub(crate) fn mini_columns(self, shell: Shell) -> Option<u16> {
+        self.mini_preview
+            .get()
+            .or_else(|| self.current(shell).terminal_mini_columns)
+    }
+
+    pub(crate) fn preview_mini(self, columns: Option<u16>) {
+        self.mini_preview.set(columns);
+    }
+
+    pub(crate) fn commit_mini(self, shell: Shell, columns: Option<u16>) {
+        self.mini_preview.set(None);
+        self.save(shell, |layout| layout.terminal_mini_columns = columns);
+    }
+
     fn commit(self, shell: Shell, kind: Sidebar, width: Option<u16>) {
         self.preview.set(None);
         if kind == Sidebar::Navigation {
@@ -235,7 +272,9 @@ impl Sidebars {
 
     pub(crate) fn toggle_navigation(self, shell: Shell) {
         let policy = shell.ui_ctx.get_untracked();
-        if !policy.is_tablet() || policy.rail_limit() < f32::from(SidebarWidths::RAIL_MIN) {
+        if !policy.is_tablet()
+            || (!crate::terminal() && policy.rail_limit() < f32::from(SidebarWidths::RAIL_MIN))
+        {
             return;
         }
         let collapse = policy.shows_rail_labels();
@@ -310,7 +349,13 @@ impl Sidebars {
             .absolute()
             .right(move || px(layout().right_edge - HANDLE_WIDTH * 0.5))
             .top(move || px(layout().top))
-            .h(move || px(layout().height))
+            .when(crate::terminal(), |v| {
+                v.bottom(move || {
+                    let current = layout();
+                    px((shell.policy().viewport.height.0 - current.top - current.height).max(0.))
+                })
+            })
+            .when(!crate::terminal(), |v| v.h(move || px(layout().height)))
             .test_id("theater-sidebar-divider")
             .label("调整侧栏宽度")
             .tooltip(kit::controls::icon_hint("拖动调整侧栏，双击恢复自动宽度"))

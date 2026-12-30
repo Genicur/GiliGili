@@ -61,6 +61,13 @@ impl Geometry {
         }
     }
 
+    pub(crate) fn terminal_minimum(_ctx: UiContext, preferred: f32) -> f32 {
+        let cell = crate::terminal_cell().width.0;
+        let floor = if preferred <= 175. { 16. } else { 22. };
+        let scaled = preferred * 0.83;
+        cell * (scaled / cell).round().max(floor)
+    }
+
     pub(crate) fn fit_width(&mut self, ctx: UiContext, width: f32, minimum: f32) {
         let gap = ctx.grid_spacing();
         self.columns = usize::from(ui_model::design::grid_columns(width, minimum, gap));
@@ -132,7 +139,13 @@ impl Geometry {
                 .min(standard.saturating_sub(1))
                 .max(1),
         };
-        let (margin, spacing) = if ctx.family() == UiFamily::LargeScreen {
+        let (margin, spacing) = if crate::terminal() {
+            let margin = ctx.terminal_grid_margin();
+            let usable = (ctx.content_width() - rail - inset - 2. * margin).max(1.);
+            let minimum = Self::terminal_minimum(ctx, kind.minimum_width(density.widths().0));
+            columns = usize::from(ui_model::design::grid_columns(usable, minimum, spacing));
+            (margin, spacing)
+        } else if ctx.family() == UiFamily::LargeScreen {
             let scale = if ctx.is_tv() { 1.2 } else { 1. };
             let minimum = kind.minimum_width(density.widths().0) * scale;
             let room = ctx.content_height() - ctx.top_bar_height();

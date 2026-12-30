@@ -1,5 +1,9 @@
 //! Native transport retries run first. One UI timer follows a single playing
 //! -> buffering transition and is invalidated by user actions and replacement.
+use media_core::playback::{
+    Status,
+    stream::{RecoveryStep, RouteRecovery},
+};
 use nsh_client::playback::{Choice, Recovery};
 
 use super::*;
@@ -27,6 +31,34 @@ impl NativeStatus {
         }
     }
 
+    fn routes_exhausted(&self) -> bool {
+        matches!(
+            self.state,
+            NativeState::Error {
+                category: NativeErrorCategory::Io,
+                ..
+            }
+        )
+    }
+
+    fn observe_routes(
+        &self,
+        routes: &mut RouteRecovery,
+        confirmed: Option<Duration>,
+        now: crate::MediaInstant,
+    ) {
+        if routes.deadline().is_some() {
+            routes.observe(
+                &Status {
+                    phase: self.playback_phase(),
+                    confirmed_position: confirmed,
+                    ..Default::default()
+                },
+                now,
+            );
+        }
+    }
+
     fn stalling(&self) -> bool {
         matches!(self.state, NativeState::Buffering) && self.first_frame && !self.playing
     }
@@ -36,16 +68,61 @@ impl Player {
     fn allowed(self, state: &NativeStatus) -> bool {
         !self.audio_only()
             && state.requested
-            && state.foreground
+            && self.scrub.get_untracked().is_none()
+            && self.can_recover(state)
+    }
+
+    fn can_recover(self, state: &NativeStatus) -> bool {
+        state.foreground
             && self.session_id() == Some(state.id)
             && !self.access.get_untracked().is_limited()
             && !self.shell.in_pip.get_untracked()
             && !self.surface.get_untracked().blocks_recovery()
-            && self.scrub.get_untracked().is_none()
             && untracked(lifecycle) != Lifecycle::Background
     }
 
-    pub(super) fn observe_recovery(self, previous_playing: bool, next: &NativeStatus) -> bool {
+    pub(super) fn observe_recovery(
+        self,
+        previous_playing: bool,
+        next: &NativeStatus,
+        confirmed: Option<Duration>,
+    ) -> bool {
+        if let Some(routes) = self.terminal_routes {
+            let now = crate::media_now();
+            routes.with(|state| next.observe_routes(state, confirmed, now));
+            if next.routes_exhausted() {
+                self.stall.cancel();
+                if self.offline.is_some()
+                    || !self.can_recover(next)
+                    || self.session.with_untracked(SessionState::catalog).is_none()
+                {
+                    return false;
+                }
+                let position = self
+                    .session
+                    .with_untracked(SessionState::pending_seek)
+                    .map_or(next.position_ms, |s| s.target);
+                return match routes.with(|state| state.advance(now)) {
+                    Some(RecoveryStep::Refresh) => {
+                        self.restore_choices.replace(self.choices());
+                        self.translation_task.cancel();
+                        self.resolve_clip(
+                            self.active_clip(),
+                            Duration::from_millis(position),
+                            next.requested,
+                        );
+                        self.message("正在刷新播放地址");
+                        true
+                    }
+                    Some(RecoveryStep::LowerQuality) => {
+                        next.video_error() == Some(Recovery::Routes)
+                            && self.allowed(next)
+                            && self.recover(Recovery::Routes, position)
+                    }
+                    None => false,
+                };
+            }
+        }
         let allowed = self.allowed(next);
         if !next.stalling() || !allowed {
             self.stall.cancel();
@@ -115,6 +192,9 @@ impl Player {
         let result = self.with_catalog_mut(|session| Some(session?.choose(choice, position)));
         match result {
             Some(Ok(Some(source))) => {
+                if let Some(routes) = self.terminal_routes {
+                    routes.replace(Default::default());
+                }
                 let play = self
                     .session
                     .with_untracked(|s| s.is_requested() || s.is_playing());
@@ -133,6 +213,36 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_route_refresh_is_shared_across_sources_until_confirmed_playback() {
+        let start = crate::media_now();
+        let mut routes = RouteRecovery::default();
+        let mut raw = RawStatus {
+            phase: "error".into(),
+            error_category: "io".into(),
+            ..Default::default()
+        };
+        let audio = NativeStatus::from(raw.clone());
+        assert!(audio.routes_exhausted());
+        assert!(audio.video_error().is_none());
+        raw.video_failure = true;
+        let video = NativeStatus::from(raw.clone());
+        assert!(video.routes_exhausted());
+        assert_eq!(routes.advance(start), Some(RecoveryStep::Refresh));
+        let at = |secs| start + Duration::from_secs(secs);
+        assert_eq!(routes.advance(at(1)), Some(RecoveryStep::LowerQuality));
+        assert_eq!(routes.advance(at(2)), None);
+        raw.phase = "ready".into();
+        raw.playing = true;
+        let playing = NativeStatus::from(raw);
+        assert!(!playing.routes_exhausted());
+        playing.observe_routes(&mut routes, None, at(4));
+        playing.observe_routes(&mut routes, Some(Duration::from_secs(10)), at(24));
+        assert_eq!(routes.advance(at(25)), None);
+        playing.observe_routes(&mut routes, Some(Duration::from_secs(26)), at(40));
+        assert_eq!(routes.advance(at(41)), Some(RecoveryStep::Refresh));
+    }
 
     #[test]
     fn distinguish_stalls_from_paused_output_errors_and_rejected_requests() {

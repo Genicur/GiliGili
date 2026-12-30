@@ -60,6 +60,7 @@ impl Browser {
                     .flex_row()
                     .h(px(36.))
                     .px(px(6.))
+                    .when(crate::terminal(), |v| v.pl(crate::terminal_cell().width))
                     .items_center()
                     .child((entry == PlayLater).then(|| icon(PLAY, 15., || ACCENT.rgba())))
                     .child(label(
@@ -96,6 +97,7 @@ impl Browser {
         };
         view()
             .w_full()
+            .when(crate::terminal(), |v| v.pb(crate::terminal_cell().height))
             .gap(px(4.))
             .child(
                 view()
@@ -163,6 +165,13 @@ impl Browser {
                     .child(when(
                         move || shelf.has_controls(rows.with(|v| v.len())),
                         move || {
+                            if crate::terminal() {
+                                return view()
+                                    .flex_row()
+                                    .items_center()
+                                    .pr(crate::terminal_cell().width)
+                                    .child(label("h / l 滚动", scale.meta, tokens::MUTED));
+                            }
                             view().flex_row().children(
                                 [(BACK, "上一组", false), (CHEVRON_RIGHT, "下一组", true)].map(
                                     move |(glyph, title, forward)| {
@@ -191,9 +200,14 @@ impl Browser {
                                 .items_center()
                                 .h(px(40.))
                                 .px(px(4.))
+                                .when(crate::terminal(), |v| v.pl(crate::terminal_cell().width))
                                 .gap(px(3.))
                                 .child(label(all_title, scale.label, tokens::MUTED))
-                                .child(icon(CHEVRON_RIGHT, 14., || tokens::MUTED.rgba())),
+                                .child(if crate::terminal() {
+                                    text("›").text_color(tokens::MUTED).into_element()
+                                } else {
+                                    icon(CHEVRON_RIGHT, 14., || tokens::MUTED.rgba()).into_element()
+                                }),
                             format!("{} {all_title}", rail.label()),
                             || false,
                         ),

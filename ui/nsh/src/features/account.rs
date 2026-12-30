@@ -379,11 +379,18 @@ fn open_page(
             page.message.set("无法保护登录画面，登录暂不可用。".into());
         }
     });
+    let visible = signal(true);
+    if crate::terminal() {
+        on_host_event("giligili.terminalFocus", move |event| {
+            visible.set(event == true)
+        });
+    }
     effect(move || {
-        if lifecycle() != Lifecycle::Active {
+        let hidden = lifecycle() != Lifecycle::Active || !visible.get();
+        if hidden {
             page.form.hide_sensitive();
         }
-        if lifecycle() != Lifecycle::Active && page.mode.with(AccountMode::is_qr_live) {
+        if hidden && page.mode.with(AccountMode::is_qr_live) {
             page.stop_qr();
             page.message
                 .set("登录已取消，请在前台重新生成二维码。".into());
@@ -501,6 +508,22 @@ fn page_content(page: AccountPage) -> View {
                     )
                     .test_id("account-back"),
                 )
+                .when(crate::terminal(), |row| {
+                    let cell = crate::terminal_cell().width;
+                    row.items_center().gap(cell).child(
+                        text(move || {
+                            let width = page.rail.content_width(ctx.get());
+                            if width < 40. * cell.0 {
+                                "账号存于本机，未加密"
+                            } else {
+                                "账号保存在本机终端专用目录，未加密"
+                            }
+                        })
+                        .min_w_0()
+                        .number_of_lines(1)
+                        .text_color(tokens::MUTED),
+                    )
+                })
         }))
         .child(when(
             move || !in_login(),
@@ -1069,13 +1092,18 @@ impl AccountPage {
         self.mode
             .set(AccountMode::Login(LoginState::Qr(QrStage::Preparing)));
         let request = self.login_request();
+        let terminal = crate::terminal();
         self.shell.load(
             self.polling,
             Priority::Interactive,
             move |app| {
                 let qr = flow.begin(app, request).map_err(account_error)?;
-                let image = Matrix::from_rgba(qr.width, qr.height, &qr.rgba)
-                    .ok_or_else(|| account_error(account::AccountError::Image))?;
+                let image = if terminal {
+                    Matrix::raster(qr.width, qr.height, qr.rgba)
+                } else {
+                    Matrix::from_rgba(qr.width, qr.height, &qr.rgba)
+                }
+                .ok_or_else(|| account_error(account::AccountError::Image))?;
                 Ok((image, qr.expires_at))
             },
             move |result| match result {

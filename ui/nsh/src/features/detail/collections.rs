@@ -427,9 +427,17 @@ impl Details {
                 .get_untracked()
                 .map_or(0, |index| index.saturating_sub(2)),
         )
-        .estimated_item_size(px(height))
+        .estimated_item_size(if crate::terminal() {
+            crate::terminal_cell().height * if plain { 1. } else { 2. }
+        } else {
+            px(height)
+        })
         .scrollable(move || !self.modal_open())
-        .row_gap(px(if compact { 0. } else { 4. }))
+        .row_gap(if crate::terminal() && !plain {
+            crate::terminal_cell().height
+        } else {
+            px(if compact { 0. } else { 4. })
+        })
         .content_padding(px(if compact { 6. } else { 8. }))
     }
 

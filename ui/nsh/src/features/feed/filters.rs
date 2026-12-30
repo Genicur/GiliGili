@@ -1,3 +1,5 @@
+pub(super) mod terminal;
+
 use super::*;
 use crate::tokens::TypeScale;
 use crate::{
@@ -61,6 +63,24 @@ pub(super) fn last(ctx: UiContext, query: &Query) -> usize {
         }
 }
 
+pub(super) fn with_tab(mut query: Query, target: ResultTab) -> Query {
+    if target == tab(&query) {
+        return query;
+    }
+    match target {
+        ResultTab::Video => {
+            query = query.category(Category::All);
+            query.filters.order = Some(ContentSort::Views);
+            query
+        }
+        ResultTab::Category(Category::All) if query.category == Category::All => {
+            query.reset_filters();
+            query
+        }
+        ResultTab::Category(category) => query.category(category),
+    }
+}
+
 pub(super) fn select(b: Browser, query: Query, index: usize) {
     let available = categories(b.shell.tv);
     if let Some(&target) = available.get(index) {
@@ -82,20 +102,7 @@ pub(super) fn select(b: Browser, query: Query, index: usize) {
         {
             return b.go(route);
         }
-        let category = match target {
-            ResultTab::Video => {
-                let mut videos = query.category(Category::All);
-                videos.filters.order = Some(ContentSort::Views);
-                return b.go(Browse::Search(videos));
-            }
-            ResultTab::Category(Category::All) if query.category == Category::All => {
-                let mut all = query;
-                all.reset_filters();
-                return b.go(Browse::Search(all));
-            }
-            ResultTab::Category(category) => category,
-        };
-        b.go(Browse::Search(query.category(category)));
+        b.go(Browse::Search(with_tab(query, target)));
     } else if configurable(query.category) {
         let ctx = b.shell.policy_untracked();
         let group = index - available.len();
@@ -232,8 +239,6 @@ pub(super) fn search_toolbar(b: Browser, tabs_ctl: ScrollableTabs) -> View {
 fn large_toolbar(b: Browser) -> View {
     use crate::kit::navigation::SectionBar;
     let ctx = b.shell.ui_ctx;
-    let bar = SectionBar::new(b.shell);
-    let compact = computed(move || ctx.get().content_width() < 1050.);
     let press_tab = b.grid_tab_press(
         move || {
             b.route.with_untracked(|r| match r {
@@ -247,6 +252,11 @@ fn large_toolbar(b: Browser) -> View {
             }
         },
     );
+    if crate::terminal() {
+        return terminal::toolbar(b, press_tab);
+    }
+    let bar = SectionBar::new(b.shell);
+    let compact = computed(move || ctx.get().content_width() < 1050.);
     view()
         .flex_none()
         .min_w_0()
@@ -282,43 +292,7 @@ fn large_toolbar(b: Browser) -> View {
             }
             for (i, group) in groups.iter().copied().enumerate() {
                 let selected = group.selected(&query);
-                let label = match (group, selected) {
-                    (Group::Duration, Value::Duration(None)) if compact => "时长",
-                    (Group::Published, Value::Days(None)) if compact => "日期",
-                    (Group::Region, Value::Region(None))
-                    | (Group::ArticleRegion, Value::Articles(None))
-                        if compact =>
-                    {
-                        "分区"
-                    }
-                    (Group::Duration, Value::Duration(Some(VideoDuration::UnderTenMinutes))) => {
-                        "10 分内"
-                    }
-                    (Group::Duration, Value::Duration(Some(VideoDuration::TenToThirtyMinutes))) => {
-                        "10–30 分"
-                    }
-                    (
-                        Group::Duration,
-                        Value::Duration(Some(VideoDuration::ThirtyToSixtyMinutes)),
-                    ) => "30–60 分",
-                    (Group::Duration, Value::Duration(Some(VideoDuration::OverSixtyMinutes))) => {
-                        "60 分以上"
-                    }
-                    (Group::Duration, Value::Duration(None)) => "全部时长",
-                    (Group::Published, Value::Days(None)) => "全部日期",
-                    (Group::Region, Value::Region(None))
-                    | (Group::ArticleRegion, Value::Articles(None)) => "全部分区",
-                    (Group::UserKind, Value::Kind(None)) => "全部类型",
-                    (
-                        Group::Order | Group::ArticleOrder | Group::UserOrder,
-                        Value::Order(None) | Value::Users(None),
-                    ) if tight => "排序",
-                    (
-                        Group::Order | Group::ArticleOrder | Group::UserOrder,
-                        Value::Order(None) | Value::Users(None),
-                    ) => "默认排序",
-                    _ => group.current_label(&query),
-                };
+                let label = group.button_label(&query, compact, tight);
                 let idx = categories(b.shell.tv).len() + i;
                 let focused = move || b.focused(Focus::Filter(idx));
                 let anchor = b.filter_anchors[i];
@@ -491,6 +465,43 @@ impl Group {
             Self::Published => Value::Days(query.recent_days),
             Self::UserOrder => Value::Users(filters.user_sort),
             Self::UserKind => Value::Kind(filters.user_kind),
+        }
+    }
+
+    fn button_label(self, query: &Query, compact: bool, tight: bool) -> &'static str {
+        match (self, self.selected(query)) {
+            (Group::Duration, Value::Duration(None)) if compact => "时长",
+            (Group::Published, Value::Days(None)) if compact => "日期",
+            (Group::Region, Value::Region(None))
+            | (Group::ArticleRegion, Value::Articles(None))
+                if compact =>
+            {
+                "分区"
+            }
+            (Group::Duration, Value::Duration(Some(VideoDuration::UnderTenMinutes))) => "10 分内",
+            (Group::Duration, Value::Duration(Some(VideoDuration::TenToThirtyMinutes))) => {
+                "10–30 分"
+            }
+            (Group::Duration, Value::Duration(Some(VideoDuration::ThirtyToSixtyMinutes))) => {
+                "30–60 分"
+            }
+            (Group::Duration, Value::Duration(Some(VideoDuration::OverSixtyMinutes))) => {
+                "60 分以上"
+            }
+            (Group::Duration, Value::Duration(None)) => "全部时长",
+            (Group::Published, Value::Days(None)) => "全部日期",
+            (Group::Region, Value::Region(None))
+            | (Group::ArticleRegion, Value::Articles(None)) => "全部分区",
+            (Group::UserKind, Value::Kind(None)) => "全部类型",
+            (
+                Group::Order | Group::ArticleOrder | Group::UserOrder,
+                Value::Order(None) | Value::Users(None),
+            ) if tight => "排序",
+            (
+                Group::Order | Group::ArticleOrder | Group::UserOrder,
+                Value::Order(None) | Value::Users(None),
+            ) => "默认排序",
+            _ => self.current_label(query),
         }
     }
 

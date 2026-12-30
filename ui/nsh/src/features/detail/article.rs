@@ -119,12 +119,15 @@ struct Reader {
     owner: Owner,
     shell: Shell,
     nav: Navigation,
+    host: Option<crate::features::feed::ReadingHost>,
     grid_link: GridLink,
     reload: Stored<Rc<dyn Fn()>>,
     document: Stored<Arc<Document>>,
     scale: Signal<usize>,
     list: ElementRef,
     scroll: Stored<ScrollEvent>,
+    body_offset: Stored<f32>,
+    comment_cursor: Stored<usize>,
     top: Stored<usize>,
     progress: Signal<u8>,
     visible_media: Signal<Option<Inline>>,
@@ -179,15 +182,19 @@ pub(super) fn page(
     } else {
         spawn(async move { load() });
     }
+    let host = use_context::<crate::features::feed::ReadingHost>();
     let active = move || state.with_untracked(|s| matches!(s, Some(Ok(_))));
     on_back_press(move || {
-        if active() {
+        if host.is_some_and(crate::features::feed::ReadingHost::covered) || active() {
             return false;
         }
         nav.pop();
         true
     });
     shell.on_key(move |key| {
+        if host.is_some_and(crate::features::feed::ReadingHost::covered) {
+            return;
+        }
         if !active() {
             match key {
                 "back" => nav.pop(),
@@ -257,12 +264,15 @@ impl Reader {
             owner: Owner::current(),
             shell,
             nav,
+            host: use_context::<crate::features::feed::ReadingHost>(),
             grid_link,
             reload: stored(reload),
             document,
             scale: signal(location.scale),
             list: element_ref(),
             scroll: stored(ScrollEvent::default()),
+            body_offset: stored(0.),
+            comment_cursor: stored(0),
             top: stored(location.top),
             progress: signal(0),
             visible_media: signal(None),
@@ -321,11 +331,45 @@ impl Reader {
             }
             nsh_client::rich::Action::Jump(_) => {}
         });
+        if crate::terminal() {
+            let ready = computed(move || !discussion.is_refreshing() && discussion.len() > 0);
+            effect(move || {
+                if let Focus::Discussion(index) = focus.get() {
+                    this.comment_cursor.replace(index);
+                    if !this.wide() {
+                        ready.get();
+                        spawn(async move {
+                            next_frame().await;
+                            if focus.get_untracked() == Focus::Discussion(index)
+                                && this.body_list() == this.panel
+                            {
+                                this.reveal_comment(index);
+                            }
+                        });
+                    }
+                }
+            });
+        }
+        shell.bind_terminal_modal_slot(crate::ModalSlot::Reading, move || {
+            this.obscured() || this.discussion.in_replies()
+        });
         on_back_press(move || {
+            if this
+                .host
+                .is_some_and(crate::features::feed::ReadingHost::covered)
+            {
+                return false;
+            }
             this.key("back");
             true
         });
         shell.on_key(move |key| {
+            if this
+                .host
+                .is_some_and(crate::features::feed::ReadingHost::covered)
+            {
+                return;
+            }
             this.shell.note_key_event(key);
             this.key(key);
         });
@@ -344,6 +388,13 @@ impl Reader {
         let here = self.location();
         if target == Target::Reading(here.document.source) {
             self.go_to(0);
+            return;
+        }
+        if let Some(host) = self.host
+            && !matches!(target, Target::Reading(_))
+            && target.grid().is_none()
+        {
+            host.open_media(target);
             return;
         }
         self.nav.follow_article(here, target, self.grid_link);
@@ -588,13 +639,73 @@ impl Reader {
         }
     }
 
+    fn toolbar_indices(self, doc: &Document) -> Vec<usize> {
+        let mut items = vec![0];
+        if !crate::terminal() {
+            items.push(1);
+        }
+        if !doc.body.headings.is_empty() {
+            items.push(2);
+        }
+        if self.shell.tv && doc.topic.is_some() {
+            items.push(2 + usize::from(!doc.body.headings.is_empty()));
+        }
+        items
+    }
+
     fn activate(self, tool: usize) {
         match tool {
             0 => self.nav.pop(),
-            1 => self.open_menu(Menu::Scale),
+            1 if !crate::terminal() => self.open_menu(Menu::Scale),
             2 if !self.document.get().body.headings.is_empty() => self.open_menu(Menu::Contents),
-            _ => self.toggle_comments(),
+            _ if !crate::terminal() => self.toggle_comments(),
+            _ => {}
         }
+    }
+
+    fn terminal_pane_key(self, current: Focus, key: &str) -> bool {
+        match key {
+            "left" => {
+                if current != Focus::Body {
+                    self.focus.set(Focus::Body);
+                    if self.body_list() == self.panel {
+                        self.panel
+                            .scroll_to_offset(px(self.body_offset.get()), false);
+                    }
+                }
+            }
+            "right" if self.document.get().topic.is_some() => {
+                if !matches!(current, Focus::Discussion(_)) {
+                    let index = self
+                        .comment_cursor
+                        .get()
+                        .min(self.discussion.len().saturating_sub(1));
+                    self.focus.set(Focus::Discussion(index));
+                }
+            }
+            "sort" if self.document.get().topic.is_some() => {
+                let before = self.discussion.sort.get_untracked();
+                self.discussion.toggle_sort(self.panel);
+                if self.discussion.sort.get_untracked() != before {
+                    self.focus.set(Focus::Discussion(0));
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn reveal_comment(self, index: usize) {
+        let combined = self.body_list() == self.panel;
+        let (row, align) = if crate::terminal() && combined && index == 0 {
+            (self.comment_start(), 0.)
+        } else if combined {
+            (self.comment_start() + 1 + index, 0.4)
+        } else {
+            (index, 0.4)
+        };
+        self.panel
+            .scroll_to_index(row as u32, Percentage(align), px(0.), false);
     }
 
     fn key(self, key: &str) {
@@ -622,10 +733,13 @@ impl Reader {
             return;
         }
         let doc = self.document.get();
-        let last = 1
-            + usize::from(!doc.body.headings.is_empty())
-            + usize::from(self.shell.tv && doc.topic.is_some());
+        let tools = self.toolbar_indices(&doc);
+        let last = *tools.last().unwrap_or(&0);
+        let first_tool = tools.get(1).copied().unwrap_or(0);
         let current = self.focus.get_untracked();
+        if crate::terminal() && self.terminal_pane_key(current, key) {
+            return;
+        }
         match (current, key) {
             (Focus::Body, "menu") | (Focus::Toolbar(_), "menu")
                 if !watching_comments || !self.shell.tv =>
@@ -633,10 +747,13 @@ impl Reader {
                 self.open_menu(Menu::Contents)
             }
             (Focus::Toolbar(i), "left" | "shiftTab") => {
-                self.focus.set(Focus::Toolbar(i.saturating_sub(1)))
+                let pos = tools.iter().position(|&t| t == i).unwrap_or(0);
+                self.focus.set(Focus::Toolbar(tools[pos.saturating_sub(1)]))
             }
             (Focus::Toolbar(i), "right" | "tab") => {
-                self.focus.set(Focus::Toolbar((i + 1).min(last)))
+                let pos = tools.iter().position(|&t| t == i).unwrap_or(0);
+                self.focus
+                    .set(Focus::Toolbar(tools[(pos + 1).min(tools.len() - 1)]))
             }
             (Focus::Toolbar(i), "ok") => self.activate(i),
             (Focus::Toolbar(_), "down") => self.focus.set(if watching_comments {
@@ -646,6 +763,13 @@ impl Reader {
             }),
             (Focus::Discussion(_), "left") if self.shell.tv => self.toggle_comments(),
             (Focus::Discussion(_), "left") => self.focus.set(Focus::Body),
+            (Focus::Discussion(i), "menu") if crate::terminal() => {
+                self.discussion.more_with_login(
+                    i,
+                    move || self.discussion.open(i),
+                    move || self.feedback.set("登录主账号后可评论".into()),
+                );
+            }
             (Focus::Discussion(_), "menu" | "right") => {
                 self.focus.set(Focus::Discussion(0));
                 self.discussion.toggle_sort(self.panel);
@@ -666,27 +790,23 @@ impl Reader {
                     (i + step).min(self.discussion.len().saturating_sub(1))
                 };
                 self.focus.set(Focus::Discussion(at));
-                let index = if self.body_list() == self.panel {
-                    at + self.comment_start() + 1
-                } else {
-                    at
-                };
-                self.panel
-                    .scroll_to_index(index as u32, Percentage(0.4), px(0.), false);
+                if !crate::terminal() || self.body_list() != self.panel {
+                    self.reveal_comment(at);
+                }
             }
             (Focus::Body, "ok") => match self.visible_media.get_untracked() {
                 Some(Inline::Link(i)) => self.link(i),
                 Some(Inline::Picture(i)) => self.show_picture(i),
-                None => self.focus.set(Focus::Toolbar(1)),
+                None => self.focus.set(Focus::Toolbar(first_tool)),
             },
-            (Focus::Body, "tab" | "shiftTab") => self.focus.set(Focus::Toolbar(1)),
+            (Focus::Body, "tab" | "shiftTab") => self.focus.set(Focus::Toolbar(first_tool)),
             (Focus::Body, "right") if doc.topic.is_some() => self.toggle_comments(),
             (Focus::Body, "left") => self.open_menu(Menu::Contents),
             (Focus::Body, "up" | "down" | "pageUp" | "pageDown") => {
                 let scroll = self.scroll.get();
                 let forward = matches!(key, "down" | "pageDown");
                 if !forward && scroll.offset.y.0 <= 1. {
-                    self.focus.set(Focus::Toolbar(1));
+                    self.focus.set(Focus::Toolbar(first_tool));
                     return;
                 }
                 let viewport = if scroll.size.height.0 > 0. {
@@ -705,10 +825,11 @@ impl Reader {
     }
 
     fn focused(self, index: usize) -> bool {
-        kit::focus::shows_focus(
-            self.shell.policy(),
-            self.focus.get() == Focus::Toolbar(index),
-        )
+        !self.shell.terminal_tab.get()
+            && kit::focus::shows_focus(
+                self.shell.policy(),
+                self.focus.get() == Focus::Toolbar(index),
+            )
     }
 
     fn header(self) -> View {
@@ -736,7 +857,7 @@ impl Reader {
                 .rounded(px(6.))
                 .hover(|s| s.bg(RAISED))
                 .on_press(move || {
-                    self.shell.keys.set(false);
+                    self.shell.note_touch_input();
                     self.activate(i)
                 })
                 .child(label(title, font, PRIMARY))
@@ -775,7 +896,7 @@ impl Reader {
                         )
                         .flex_1(),
                     )
-                    .child(tool(1, "字号", "article-scale"))
+                    .child((!crate::terminal()).then(|| tool(1, "字号", "article-scale")))
                     .child(
                         (!doc.body.headings.is_empty())
                             .then(|| tool(2, "目录", "article-contents")),
@@ -808,7 +929,7 @@ impl Reader {
                             },
                             move || self.comments.get(),
                             move || {
-                                self.shell.keys.set(false);
+                                self.shell.note_touch_input();
                                 self.toggle_comments()
                             },
                         )
@@ -826,17 +947,19 @@ impl Reader {
             )))
     }
 
+    fn obscured(self) -> bool {
+        self.links.visible()
+            || self.menu.get().is_some()
+            || self.modal.get().is_some()
+            || self.discussion.has_modal()
+            || self.share_dm.get()
+    }
+
     fn render(self) -> View {
         let ctx = self.shell.ui_ctx;
         let wide = move || self.wide();
         let body_fraction = if self.shell.tv { 0.62 } else { 0.69 };
-        let hidden = move || {
-            self.links.visible()
-                || self.menu.get().is_some()
-                || self.modal.get().is_some()
-                || self.discussion.has_modal()
-                || self.share_dm.get()
-        };
+        let hidden = move || self.obscured();
         view()
             .absolute()
             .inset_0()
@@ -844,6 +967,7 @@ impl Reader {
             .child(
                 view()
                     .size_full()
+                    .when(crate::terminal(), |v| v.flex_1())
                     .pt(move || px(ctx.get().overscan_padding().top))
                     .pb(move || px(ctx.get().overscan_padding().bottom))
                     .pl(move || px(ctx.get().overscan_padding().left))
@@ -934,7 +1058,12 @@ impl Reader {
 
     fn sort_bar(self, split_header: bool) -> View {
         let on_tool = move |tool| {
-            if self.discussion.activate(tool, self.panel) && !untracked(|| self.wide()) {
+            if !self.discussion.activate(tool, self.panel) {
+                return;
+            }
+            if crate::terminal() {
+                self.focus.set(Focus::Discussion(0));
+            } else if !untracked(|| self.wide()) {
                 self.panel.scroll_to_index(
                     self.comment_start() as u32,
                     Percentage(0.),
@@ -1135,10 +1264,13 @@ impl Reader {
                     visible_media(&doc.body.blocks, first, last)
                 }));
             })
-            .on_scroll_drag_start(move |_: &Point<Points>| self.shell.keys.set(false))
+            .on_scroll_drag_start(move |_: &Point<Points>| self.shell.note_touch_input())
             .event_throttle(65.)
             .on_scroll(move |e: &ScrollEvent| {
                 self.scroll.replace(*e);
+                if crate::terminal() && self.focus.get_untracked() == Focus::Body {
+                    self.body_offset.replace(e.offset.y.0);
+                }
                 let extent = (e.content_size.height.0 - e.size.height.0).max(1.);
                 self.progress
                     .set((100. * e.offset.y.0 / extent).clamp(0., 100.) as u8);
@@ -1716,11 +1848,12 @@ impl Reader {
                     picture.size,
                     move || {
                         self.shell.keys.get()
+                            && !self.shell.terminal_tab.get()
                             && self.focus.get() == Focus::Body
                             && self.visible_media.get() == Some(Inline::Picture(i))
                     },
                     move || {
-                        self.shell.keys.set(false);
+                        self.shell.note_touch_input();
                         self.show_picture(i);
                     },
                 )

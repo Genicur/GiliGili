@@ -492,7 +492,7 @@ impl Discussion {
                         "图片",
                         ["png", "jpg", "jpeg", "gif", "webp"],
                     ));
-                let files = pick_files(request).await;
+                let files = crate::kit::files::pick(request).await;
                 if !self.phone.owner.is_live()
                     || self.shell.identity_epoch.get_untracked() != epoch
                     || draft.version.get() != version

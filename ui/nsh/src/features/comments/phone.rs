@@ -30,6 +30,7 @@ impl Discussion {
         self.layer(list, true, login)
     }
 
+    #[cfg(test)]
     pub(in crate::features) fn phone_view(
         self,
         panel: ElementRef,
@@ -89,10 +90,13 @@ impl Discussion {
                 .min_h_0()
                 .overflow_hidden()
                 .flex_1()
-                .estimated_item_size(px(154.)),
+                .estimated_item_size(px(154.))
+                .when(crate::terminal(), |list| {
+                    list.footer(self.list_status(focused))
+                }),
             ))
             .child(self.continuation(focused))
-            .child(self.list_status(focused))
+            .when(!crate::terminal(), |v| v.child(self.list_status(focused)))
             .child(when(
                 move || self.inline(panel).is_none(),
                 move || self.composer(None, login),
@@ -102,13 +106,22 @@ impl Discussion {
     }
 
     pub(in crate::features) fn more_at(self, index: usize, press: impl Fn() + 'static) -> bool {
+        self.more_with_login(index, press, || {})
+    }
+
+    pub(in crate::features) fn more_with_login(
+        self,
+        index: usize,
+        press: impl Fn() + 'static,
+        login: impl Fn() + Copy + 'static,
+    ) -> bool {
         if self.sharing.is_none() && !self.topic.is_some_and(Topic::phone_interactions) {
             return false;
         }
         let Some(row) = self.rows.with_untracked(|rows| rows.get(index).cloned()) else {
             return false;
         };
-        self.comment_menu(&row, None, press, || {});
+        self.comment_menu(&row, None, press, login);
         true
     }
 

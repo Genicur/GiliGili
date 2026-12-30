@@ -3,7 +3,7 @@ mod editor;
 mod manage;
 mod reorder;
 use super::*;
-use crate::kit::paging::{LoadPhase, TailState};
+use crate::kit::paging::TailState;
 use app_core::{
     favorites::{FavoriteCategory as Category, Folder, NoteKind, SubscriptionId, default_folder},
     pgc::FollowStatus,
@@ -67,6 +67,7 @@ enum Row {
     Collection(SubscriptionId),
     Other(Category),
     Retry,
+    SignIn,
     More,
     Status,
 }
@@ -84,6 +85,14 @@ impl Entry {
             row,
             name: name.into(),
             count: None,
+        }
+    }
+
+    fn folder_error(error: &RequestError, terminal: bool) -> Self {
+        if terminal && error.needs_sign_in() {
+            Self::new(Row::SignIn, "登录主账号")
+        } else {
+            Self::new(Row::Retry, "加载失败，重试")
         }
     }
 
@@ -108,7 +117,7 @@ struct Data {
     default: Option<NonZeroU64>,
     folders: Vec<Folder>,
     subscriptions: Vec<Entry>,
-    folder_load: LoadPhase,
+    folder_error: Option<Entry>,
     subscriptions_tail: TailState<NonZeroU32>,
 }
 
@@ -145,8 +154,8 @@ impl Directory {
                         name: f.title.clone(),
                         count: Some(f.media_count),
                     }));
-                    if d.folder_load.is_failed() {
-                        rows.push(Entry::new(Row::Retry, "加载失败，重试"));
+                    if let Some(error) = &d.folder_error {
+                        rows.push(error.clone());
                     } else if d.folders.is_empty() {
                         rows.push(Entry::new(
                             Row::Status,
@@ -177,7 +186,16 @@ impl Directory {
                         }
                         TailState::Exhausted => {
                             if d.subscriptions.is_empty() {
-                                rows.push(Entry::new(Row::Status, "暂无订阅"));
+                                let label = if d
+                                    .folder_error
+                                    .as_ref()
+                                    .is_some_and(|e| e.row == Row::SignIn)
+                                {
+                                    "登录后查看订阅"
+                                } else {
+                                    "暂无订阅"
+                                };
+                                rows.push(Entry::new(Row::Status, label));
                             }
                         }
                     }
@@ -236,7 +254,7 @@ impl Directory {
                 refreshing: false,
             });
         }
-        self.data.with(|d| d.folder_load = LoadPhase::Loading);
+        self.data.with(|d| d.folder_error = None);
         let epoch = b.shell.identity_epoch.get_untracked();
         let mode = if refresh {
             app_core::snapshots::SnapshotLoad::Refresh
@@ -249,7 +267,7 @@ impl Directory {
             self.data.with(|d| {
                 d.account = Some(uid);
                 d.default = default.as_ref().map(|(id, _)| *id);
-                d.folder_load = LoadPhase::Idle;
+                d.folder_error = None;
                 d.folders = folders;
                 if refresh || d.subscriptions.is_empty() {
                     d.subscriptions_tail = TailState::Ready(NonZeroU32::MIN);
@@ -273,6 +291,7 @@ impl Directory {
                 }
             }
         };
+        let terminal = crate::terminal();
         self.folders.start(async move {
             let result = library::open_directory(&client, mode).await;
             if epoch != b.shell.identity_epoch.get_untracked() {
@@ -286,7 +305,9 @@ impl Directory {
                     if error.needs_sign_in() {
                         self.clear();
                     }
-                    self.data.with(|d| d.folder_load = LoadPhase::Failed);
+                    self.data.with(|d| {
+                        d.folder_error = Some(Entry::folder_error(&error, terminal));
+                    });
                     self.changed();
                     if opening {
                         b.load.set(FeedLoad::Failed {
@@ -380,6 +401,11 @@ impl Directory {
             Row::Group(i) => return self.open.update(|g| g[i] = !g[i]),
             Row::More => return self.more(b),
             Row::Retry => return self.load(b, true),
+            Row::SignIn => {
+                return b
+                    .sheet
+                    .set(Some(Sheet::AccountFor(app_core::accounts::Purpose::Main)));
+            }
             Row::Status => return,
             Row::Collection(id) => {
                 let Some(uid) = self.data.with(|d| d.account) else {
@@ -1577,6 +1603,15 @@ mod tests {
     use nsh_engine::EngineConfig;
     use nsh_testing::{Headless, windowed_root};
     use serde_json::json;
+
+    #[test]
+    fn terminal_directory_offers_login_only_for_sign_in_errors() {
+        let guest = RequestError::SignIn(String::new());
+        assert!(Entry::folder_error(&guest, true).row == Row::SignIn);
+        assert!(Entry::folder_error(&guest, false).row == Row::Retry);
+        let unavailable = RequestError::Retryable(String::new());
+        assert!(Entry::folder_error(&unavailable, true).row == Row::Retry);
+    }
 
     #[component]
     fn FavoritesPage() -> impl IntoElement {

@@ -9,6 +9,24 @@ use crate::{
 use nsh_client::backup::{self, Operation};
 use nsh_core::picker::{FilePickRequest, PickedStatus};
 
+fn export_notice(path: &str, columns: usize) -> String {
+    let path = std::path::Path::new(path);
+    if let Some(file) = path.file_name().and_then(|name| name.to_str()) {
+        if let Some(dir) = path
+            .parent()
+            .and_then(|dir| dir.file_name())
+            .and_then(|name| name.to_str())
+            && columns >= file.len() + dir.len() + 10
+        {
+            return format!("已导出 …/{dir}/{file}");
+        }
+        if columns >= file.len() + 7 {
+            return format!("已导出 {file}");
+        }
+    }
+    "已导出到下载目录".into()
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Confirm {
     Cache,
@@ -445,6 +463,11 @@ impl Editor {
                     Ok(text) => {
                         match host::call_unbounded(host::EXPORT_SETTINGS, Value::String(text)).await
                         {
+                            Ok(Value::String(path)) if crate::terminal() && !path.is_empty() => {
+                                let width = self.shell.policy_untracked().safe_width() * 0.35;
+                                let columns = (width / crate::terminal_cell().width.0) as usize;
+                                self.message.set(export_notice(&path, columns));
+                            }
                             Ok(Value::Bool(true)) => self.message.set("已导出".into()),
                             Ok(Value::Bool(false)) => {}
                             _ => self.message.set("无法写入备份文件，请重试".into()),
@@ -455,7 +478,7 @@ impl Editor {
                 let request = FilePickRequest::default()
                     .max_size(backup::MAX_BYTES as u64)
                     .filter(FileFilter::new("GiliGili 设置", ["json"]));
-                if let Some(file) = pick_files(request).await.pop() {
+                if let Some(file) = crate::kit::files::pick(request).await.pop() {
                     if file.status == PickedStatus::Read {
                         let current = expected.clone();
                         let result = client

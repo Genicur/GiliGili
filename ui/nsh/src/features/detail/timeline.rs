@@ -62,7 +62,13 @@ impl Details {
                         })
                         .flex_1()
                         .number_of_lines(2)
-                        .text_color(tokens::INK)
+                        .text_color(move || {
+                            if crate::terminal() && focused() {
+                                tokens::ACCENT.rgba()
+                            } else {
+                                tokens::INK.rgba()
+                            }
+                        })
                         .text_size(px(scale.body)),
                     );
                 let item = if let Some(panel) = self.workspace.actions().filter(|_| !self.shell.tv)
@@ -92,7 +98,11 @@ impl Details {
                 } else {
                     item
                 };
-                focus_ring_only(item, ctx, focused, tokens::radius::SM)
+                if crate::terminal() {
+                    item.accessibility_state(move || selection(focused()))
+                } else {
+                    focus_ring_only(item, ctx, focused, tokens::radius::SM)
+                }
             },
         )
         .flex_1()

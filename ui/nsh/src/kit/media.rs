@@ -209,14 +209,13 @@ impl VideoCover {
                 },
             )))
             .child(
-                more_button("记录选项", move || options())
+                more_button("记录选项", MORE_HORIZ, 18., move || options())
                     .bind_test_id(move || format!("history-more-{}", index()))
                     .right_0()
                     .size(px(32.))
                     .hit_slop(EdgeInsets::all(px(6.)))
                     .items_center()
-                    .justify_center()
-                    .child(icon(MORE_HORIZ, 18., || tokens::MUTED.rgba())),
+                    .justify_center(),
             )
             .pr(px(36.))
             .min_h(px(32.))
@@ -451,15 +450,19 @@ impl VideoCover {
                 .child(history_overlay)
                 .child(badge_overlay)
         };
+        let ratio = move || {
+            let portrait = matches!(format, Format::Grid(geo) if geo.get().portrait);
+            if compact && !portrait {
+                1.6
+            } else {
+                TileMetrics::aspect_ratio(portrait)
+            }
+        };
         VideoCard::cover(content, radius)
             .bg(tokens::RAISED)
-            .aspect_ratio(move || {
-                let portrait = matches!(format, Format::Grid(geo) if geo.get().portrait);
-                if compact && !portrait {
-                    1.6
-                } else {
-                    TileMetrics::aspect_ratio(portrait)
-                }
+            .aspect_ratio(ratio)
+            .when(crate::terminal(), |v| {
+                v.child(view().w_full().aspect_ratio(ratio))
             })
     }
 }
@@ -566,6 +569,13 @@ impl TileMetrics {
             .child(
                 VideoCard::cover(view(), Self::cover_radius(large))
                     .aspect_ratio(Self::aspect_ratio(self.portrait))
+                    .when(crate::terminal(), |v| {
+                        v.child(
+                            view()
+                                .w_full()
+                                .aspect_ratio(Self::aspect_ratio(self.portrait)),
+                        )
+                    })
                     .w_full()
                     .flex_none()
                     .bg(move || {
@@ -736,14 +746,13 @@ impl VideoRow {
             .child(when(
                 move || show_menu || (policy.is_tv() && focused()),
                 move || {
-                    more_button("更多操作", options)
+                    more_button("更多操作", MORE_HORIZ, 16., options)
                         .bind_test_id(move || format!("detail-related-menu-{}", index()))
                         .right_0()
                         .bottom_0()
                         .size(px(34.))
                         .items_center()
                         .justify_center()
-                        .child(icon(MORE_HORIZ, 16., || tokens::MUTED.rgba()))
                 },
             ))
     }
@@ -764,14 +773,13 @@ impl VideoRow {
                 .get_untracked()
                 .card_shows_overflow_button()
                 .then(|| {
-                    more_button("更多操作", options)
+                    more_button("更多操作", MORE_VERT, 17., options)
                         .bottom(px(2.))
                         .right(px(2.))
                         .size(px(38.))
                         .items_center()
                         .justify_center()
                         .bind_test_id(move || format!("related-more-{}", index()))
-                        .child(icon(MORE_VERT, 17., || tokens::MUTED.rgba()))
                 }),
         )
     }
@@ -1044,12 +1052,22 @@ struct RowCreator {
     open: Rc<dyn Fn()>,
 }
 
-fn more_button(name: &'static str, press: impl Fn() + 'static) -> View {
+fn more_button(
+    name: &'static str,
+    glyph: &'static str,
+    size: f32,
+    press: impl Fn() + 'static,
+) -> View {
     view()
         .absolute()
         .role(AccessibilityRole::Button)
         .label(name)
         .tooltip(super::controls::icon_hint(name))
+        .child(if crate::terminal() {
+            text("⋯").text_color(tokens::MUTED).into_element()
+        } else {
+            icon(glyph, size, || tokens::MUTED.rgba()).into_element()
+        })
         .rounded(px(tokens::radius::MD))
         .hover(|s| s.bg(tokens::HOVER))
         .active(|s| s.bg(tokens::PRESSED))

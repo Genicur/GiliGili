@@ -178,6 +178,11 @@ impl CoverReveal {
         identity: String,
         has_cover: bool,
     ) {
+        if crate::terminal() {
+            cover.reset();
+            text.set(1.);
+            return;
+        }
         let animate = !untracked(reduce_motion);
         let (generation, immediate, scrolled) = self.state.with(|state| {
             let scrolled = state.scheduler.is_scrolled();

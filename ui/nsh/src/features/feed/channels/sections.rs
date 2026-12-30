@@ -461,7 +461,21 @@ impl Sections {
             let filters = self.filters(&route);
             let count = self.issues.with(|v| v.len());
             let week = self.week(b);
-            let mut row = bar.line();
+            let wrap = crate::terminal()
+                && matches!(
+                    &route,
+                    Browse::Live(LiveSection::Area { .. }, _) | Browse::Channel(Channel::Index(..))
+                );
+            let mut row = if wrap {
+                view()
+                    .w_full()
+                    .flex_row()
+                    .items_center()
+                    .flex_wrap()
+                    .gap(px(4.))
+            } else {
+                bar.line()
+            };
             if !ctx.get().is_phone()
                 && let Browse::Channel(Channel::Following(query)) = route
             {
@@ -566,6 +580,16 @@ impl Sections {
                             press,
                         )
                     };
+                    let filter = |name: &str, selected, order| {
+                        let label = if wrap {
+                            format!("{name}▾")
+                        } else {
+                            name.to_owned()
+                        };
+                        browse::Filter::new(label, selected, order)
+                            .view(ctx, focused, press)
+                            .when(wrap, |v| v.px(px(0.)))
+                    };
                     let control = match entry {
                         Entry::Area(index) => chip(
                             self.areas.with(|areas| areas[index].name.clone()),
@@ -575,15 +599,12 @@ impl Sections {
                             let Browse::Live(LiveSection::Area { child, .. }, name) = &route else {
                                 return None;
                             };
-                            row = row.child(view().flex_1()).child(bar.divider());
+                            if !wrap {
+                                row = row.child(view().flex_1()).child(bar.divider());
+                            }
                             let chosen = child.is_some();
-                            browse::Filter::new(
-                                if chosen { name.as_str() } else { "子分区" },
-                                chosen,
-                                false,
-                            )
-                            .view(ctx, focused, press)
-                            .test_id("live-subarea")
+                            filter(if chosen { name.as_str() } else { "子分区" }, chosen, false)
+                                .test_id("live-subarea")
                         }
                         Entry::Rank(rank) => chip(rank.label().into(), format!("rank-{i}")),
                         Entry::Follow(query) => chip(
@@ -644,7 +665,8 @@ impl Sections {
                                 .test_id("weekly-issue")
                         }
                         Entry::Select(index) => {
-                            if i == FILMS.len()
+                            if !wrap
+                                && i == FILMS.len()
                                 && matches!(
                                     route,
                                     Browse::Channel(Channel::Index(IndexCategory::Film(_), _))
@@ -654,7 +676,7 @@ impl Sections {
                             }
                             let group = filters.as_ref()?.1.groups().get(index)?;
                             let order = *group.field() == IndexField::Order;
-                            if order {
+                            if order && !wrap {
                                 row = row.child(view().flex_1());
                             }
                             let selected = group.active_option().is_some();
@@ -672,9 +694,7 @@ impl Sections {
                             } else {
                                 group.name()
                             };
-                            browse::Filter::new(name, selected, order)
-                                .view(ctx, focused, press)
-                                .test_id(&id)
+                            filter(name, selected, order).test_id(&id)
                         }
                         Entry::Reset => pill_button(ctx, None, "重置", focused, || false, press)
                             .test_id("pgc-reset"),
@@ -696,6 +716,9 @@ impl Sections {
                     });
                     row = row.child(view().flex_none().element_ref(&target).child(control));
                 }
+            }
+            if wrap {
+                return Some(view().w_full().px(px(8.)).child(row).test_id("channel-bar"));
             }
             Some(
                 bar.view(

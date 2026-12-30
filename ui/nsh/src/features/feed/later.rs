@@ -148,6 +148,27 @@ impl Later {
         })
     }
 
+    pub(super) fn selection(self, b: Browser, video: &VideoId) -> Option<bool> {
+        let key = video.bvid()?;
+        let epoch = b.shell.identity_epoch.get();
+        self.membership.with(|state| match state {
+            Some((loaded, state)) if *loaded == epoch => match state {
+                Membership::Ready(_, ids) => Some(ids.contains(key.as_ref())),
+                Membership::Guest | Membership::Failed => Some(false),
+                Membership::Loading => None,
+            },
+            _ => None,
+        })
+    }
+
+    pub(super) fn toggle_selected(self, b: Browser, video: &VideoId, saved: bool) {
+        if self.selection(b, video) == Some(saved)
+            && let Some(key) = video.bvid()
+        {
+            self.toggle(b, video.clone(), key.into_owned());
+        }
+    }
+
     pub(super) fn button(
         self,
         b: Browser,

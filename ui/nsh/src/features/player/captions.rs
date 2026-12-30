@@ -444,7 +444,7 @@ impl Player {
                     "字幕文件",
                     ["vtt", "srt", "ass", "ssa", "json", "bcc", "subtitle"],
                 ));
-            let Some(file) = pick_files(request).await.into_iter().next() else {
+            let Some(file) = crate::kit::files::pick(request).await.into_iter().next() else {
                 return;
             };
             if file.status != PickedStatus::Read {

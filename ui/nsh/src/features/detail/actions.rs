@@ -79,6 +79,8 @@ enum Action {
     Edit(Status, Edit),
     Author(std::num::NonZeroU64),
     Play(Target),
+    Enqueue(Box<Card>),
+    Queue,
 }
 
 impl Action {
@@ -112,6 +114,8 @@ impl Action {
             Self::Edit(_, Edit::Folder { .. }) => FOLDER,
             Self::Author(_) => PROFILE,
             Self::Play(_) => PLAY,
+            Self::Enqueue(_) => PLAYLIST,
+            Self::Queue => LIST,
         }
     }
 }
@@ -1711,17 +1715,35 @@ impl Panel {
         });
     }
 
-    pub(super) fn more(self, card: &Card) {
+    pub(super) fn more(self, d: Details, card: Card) {
         let mut rows = vec![(
             Choice::new("播放", "", false),
             Action::Play(card.target.clone()),
         )];
-        if let Some(owner) = card.owner_id {
-            rows.push((
+        let owner = card.owner_id.map(|id| {
+            (
                 Choice::new("UP 主空间", card.owner.clone(), false),
-                Action::Author(owner),
-            ));
+                Action::Author(id),
+            )
+        });
+        if crate::terminal() {
+            if matches!(card.target, Target::Online(_))
+                && d.data
+                    .with(|detail| detail.is_upload() && !detail.video.interactive)
+            {
+                rows.push((
+                    Choice::new("加入播放列表", "", false),
+                    Action::Enqueue(Box::new(card)),
+                ));
+            }
+            if let Some((current, total)) = d.nav.playlist.queue_position() {
+                rows.push((
+                    Choice::new("查看播放列表", format!("{} / {total}", current + 1), false),
+                    Action::Queue,
+                ));
+            }
         }
+        rows.extend(owner);
         self.present("更多操作", rows);
     }
 
@@ -1821,6 +1843,8 @@ impl Panel {
             },
             Some(Action::Edit(status, edit)) => self.edit_video(d, status, edit),
             Some(Action::Play(target)) => d.text_action(nsh_client::rich::Action::Open(target)),
+            Some(Action::Enqueue(card)) => d.enqueue_related(&card),
+            Some(Action::Queue) => d.show_queue(),
             Some(Action::Author(id)) => {
                 d.text_action(nsh_client::rich::Action::Open(Target::Creator(id.into())))
             }

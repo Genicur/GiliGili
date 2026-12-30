@@ -253,7 +253,7 @@ impl Panel {
                         "图片",
                         ["png", "jpg", "jpeg", "gif", "webp"],
                     ));
-                let picked = pick_files(request).await.into_iter().next();
+                let picked = crate::kit::files::pick(request).await.into_iter().next();
                 if self.shell.identity_epoch.try_get() != Some(epoch)
                     || self.sending.try_get().is_none()
                 {

@@ -3,7 +3,7 @@ use actions::Button;
 
 impl Details {
     pub(super) fn tablet_upload(self) -> bool {
-        self.shell.policy().is_tablet() && self.data.get().is_upload()
+        !crate::terminal() && self.shell.policy().is_tablet() && self.data.get().is_upload()
     }
 
     pub(super) fn split_recommendations(self) -> bool {
@@ -205,7 +205,11 @@ impl Details {
                 return true;
             }
             (Focus::Back, "ok") => {
-                self.back();
+                if crate::terminal() {
+                    self.navigate_back();
+                } else {
+                    self.back();
+                }
                 return true;
             }
             (Focus::Forward, "ok") => return self.browser.is_some_and(|b| b.detail_forward()),
@@ -222,9 +226,15 @@ impl Details {
     }
 
     pub(super) fn stacked_actions(self) -> bool {
+        let frame = self.inline.get();
+        let available = if crate::terminal() {
+            !frame.two_pane && frame.w >= 56. * crate::terminal_cell().width.0
+        } else {
+            frame.stacked_actions()
+        };
         self.shell.policy().is_tablet()
             && !self.tablet_upload()
-            && self.inline.get().stacked_actions()
+            && available
             && self.data.get().local().is_none()
     }
 
@@ -540,7 +550,7 @@ impl Details {
         if let Some(panel) = self.workspace.actions()
             && let Some(card) = self.related.with_untracked(|v| v.get(i).cloned())
         {
-            panel.more(&card);
+            panel.more(self, card);
         }
     }
 }

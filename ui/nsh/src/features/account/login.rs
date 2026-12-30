@@ -564,7 +564,7 @@ impl AccountPage {
                                 .pt(move || px(top()))
                                 .pb(px(20.))
                                 .child(when(
-                                    move || keyboard_height().0 == 0.,
+                                    move || !crate::terminal() && keyboard_height().0 == 0.,
                                     move || self.login_header(brand),
                                 ))
                                 .child((!self.shell.tv).then(|| self.tabs()))

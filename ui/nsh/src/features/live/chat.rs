@@ -1045,7 +1045,40 @@ impl Chat {
             })
             .border_color(tokens::hairline_strong)
             .child(dynamic(move || {
-                (!compact()).then(|| widgets::anchor_bar(style, self.header(r), send))
+                (!compact()).then(|| {
+                    let mut header = self.header(r);
+                    if !crate::terminal() {
+                        return widgets::anchor_bar(style, header, send);
+                    }
+                    if !drawer {
+                        header.title = format!("直播间 {}", r.room.get());
+                    }
+                    if ui_nsh_widgets::icons::terminal_graphics() {
+                        return widgets::anchor_bar(style, header, send);
+                    }
+                    let audio = header.audio_only.take();
+                    header.share = false;
+                    widgets::anchor_bar(style, header, send).child(
+                        view()
+                            .w_full()
+                            .flex_row()
+                            .justify_between()
+                            .child(audio.map(|only| {
+                                terminal::action(
+                                    if only { "恢复画面" } else { "仅听直播" },
+                                    move || send(Action::AudioOnly),
+                                )
+                                .test_id("live-listen")
+                            }))
+                            .child(terminal::action("复制链接", move || {
+                                send(Action::CopyLink)
+                            }))
+                            .child(
+                                terminal::action("分享", move || send(Action::Share))
+                                    .test_id("live-share"),
+                            ),
+                    )
+                })
             }))
             .child(when(
                 move || {

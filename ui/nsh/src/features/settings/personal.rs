@@ -302,7 +302,7 @@ impl Editor {
             let request = FilePickRequest::default()
                 .max_size(FONT_LIMIT as u64)
                 .filter(FileFilter::new("界面字体", ["ttf", "otf"]));
-            let Some(file) = pick_files(request).await.into_iter().next() else {
+            let Some(file) = crate::kit::files::pick(request).await.into_iter().next() else {
                 return Ok(None);
             };
             if file.status != PickedStatus::Read {
@@ -326,7 +326,7 @@ impl Editor {
         }
         let mut request = PickRequest::default();
         request.max_dimension = Some(DevicePixels(EDGE as i32));
-        let Some(file) = pick_images(request).await.into_iter().next() else {
+        let Some(file) = crate::kit::files::pick_image("壁纸", request).await else {
             return Ok(None);
         };
         let (import, picture) = client
