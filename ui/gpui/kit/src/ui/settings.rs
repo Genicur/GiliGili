@@ -134,10 +134,10 @@ pub fn settings_switch(
     checked: bool,
     cx: &App,
 ) -> Switch {
-    let theme = cx.theme();
-    super::switch(id, label, checked).when(!Palette::generated_in_scope(theme.mode, cx), |toggle| {
-        toggle.color(theme.background.blend(theme.ring.alpha(0.62)))
-    })
+    super::switch(id, label, checked)
+        .when_some(cx.try_global::<super::theme::SwitchOnFill>(), |toggle, fill| {
+            toggle.color(fill.0)
+        })
 }
 
 pub enum Entry {

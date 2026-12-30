@@ -292,6 +292,7 @@ pub enum Accent {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct AccentColors {
     pub fill: u32,
+    pub switch_on: Option<u32>,
     pub hover: u32,
     pub active: u32,
     pub selection: u32,
@@ -302,30 +303,35 @@ impl Accent {
         match (self, dark) {
             (Self::Custom(fill), _) => AccentColors {
                 fill,
+                switch_on: None,
                 hover: shade(fill, 0xffffff, 10),
                 active: shade(fill, 0, 10),
                 selection: shade(Base::DARK.background, fill, 15),
             },
             (Self::Blue, false) => AccentColors {
                 fill: 0x165d95,
+                switch_on: Some(0x10a6ed),
                 hover: 0x226da5,
                 active: 0x124f80,
                 selection: 0xdeeefc,
             },
             (Self::Blue, true) => AccentColors {
                 fill: design::ACCENT,
+                switch_on: Some(0x51aff7),
                 hover: design::ACCENT_HOVER,
                 active: design::ACCENT_ACTIVE,
                 selection: design::SELECTION,
             },
             (Self::Jade, false) => AccentColors {
                 fill: 0x11695c,
+                switch_on: None,
                 hover: 0x19796a,
                 active: 0x0c594e,
                 selection: 0xd9efe9,
             },
             (Self::Jade, true) => AccentColors {
                 fill: 0x75cebb,
+                switch_on: None,
                 hover: 0x8bd9c8,
                 active: 0x61b5a4,
                 selection: 0x263f39,
@@ -448,6 +454,7 @@ impl AccentChoice {
         };
         AccentColors {
             fill,
+            switch_on: None,
             hover: shade(fill, base.ink, 12),
             active: shade(fill, base.ink, 20),
             selection: shade(base.background, fill, 13),

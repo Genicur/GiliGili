@@ -381,22 +381,21 @@ fn switches_follow_desktop_contrast_and_custom_theme() {
     use crate::controls::switch_colors;
     let light = light_glacier_palette();
     let dark = UiPalette::default();
-    for (p, off, thumb) in [
+    for (p, on, off, thumb) in [
         (
             light,
+            rgb(0x10a6ed),
             light.pressed.blend(light.ink.opacity(0.08)),
             light.popover,
         ),
         (
             dark,
+            rgb(0x51aff7),
             dark.background.blend(dark.ink.opacity(0.24)),
             dark.ink,
         ),
     ] {
-        assert_eq!(
-            switch_colors(&p, true),
-            (p.background.blend(p.accent.opacity(0.62)), thumb)
-        );
+        assert_eq!(switch_colors(&p, true), (on, thumb));
         assert_eq!(switch_colors(&p, false), (off, thumb));
         let custom = UiPalette {
             accent_fill: Some(p.success),
@@ -620,6 +619,7 @@ fn light_glacier_palette() -> UiPalette {
         pressed: rgb(0xd4e2ef),
         accent: rgb(0x165d95),
         accent_fill: None,
+        switch_on: Some(rgb(0x10a6ed)),
         player_accent: rgb(0x5ab8ff),
         accent_hover: rgb(0x226da5),
         accent_active: rgb(0x124f80),

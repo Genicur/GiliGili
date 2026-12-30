@@ -82,6 +82,7 @@ impl Palette {
             },
             accent: AccentColors {
                 fill,
+                switch_on: None,
                 hover: color(chroma, 42., 80.),
                 active: color(chroma, 38., 70.),
                 selection: color(chroma * 0.32, 91., 22.),

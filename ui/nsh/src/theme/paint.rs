@@ -119,6 +119,7 @@ pub(crate) fn widget_palette(p: Palette, generated: bool) -> UiPalette {
         pressed: rgb(p.base.pressed),
         accent: rgb(p.accent_ink),
         accent_fill: generated.then(|| rgb(p.accent.fill)),
+        switch_on: p.accent.switch_on.map(rgb),
         player_accent: rgb(p.player_accent),
         accent_hover: rgb(p.accent.hover),
         accent_active: rgb(p.accent.active),

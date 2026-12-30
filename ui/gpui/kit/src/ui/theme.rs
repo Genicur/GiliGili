@@ -19,6 +19,10 @@ use super::motion;
 
 pub const SCROLLBAR_TRACK_WIDTH: f32 = 12.;
 
+pub(super) struct SwitchOnFill(pub Rgba);
+
+impl Global for SwitchOnFill {}
+
 pub fn segment_color(category: Category) -> Rgba {
     rgb(ui_core::design::theme::segment_color(category))
 }
@@ -43,6 +47,7 @@ pub fn apply(theme: &ThemeSettings, window: &Window, family: &str, cx: &mut App)
         apply_colors(theme, palette);
         theme.tokens = theme.colors.into();
     });
+    cx.set_global(SwitchOnFill(palette.switch_on_fill()));
     let player_palette = palette.player();
     cx.set_global(PlayerTheme {
         standard: palette_scope(player_palette, false, cx).with_global(player_palette),
@@ -196,7 +201,10 @@ fn palette_scope(palette: Palette, compact_scrollbars: bool, cx: &App) -> Render
             .thumb_active(active_thumb);
         base.scrollbar = base.scrollbar.with_styles(styles);
     }
-    RenderScope::default().with_global(base).with_global(theme)
+    RenderScope::default()
+        .with_global(base)
+        .with_global(theme)
+        .with_global(SwitchOnFill(palette.switch_on_fill()))
 }
 
 impl Palette {

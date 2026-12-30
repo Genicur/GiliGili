@@ -295,16 +295,6 @@ impl Palette {
         f32::from(self.panel.map_or(100, |panel| panel.opacity)) / 100.
     }
 
-    pub(in crate::ui) fn generated_in_scope(mode: ThemeMode, cx: &App) -> bool {
-        if let Some(palette) = cx.try_global::<Self>() {
-            return palette.has_generated_colors();
-        }
-        cx.try_global::<CurrentSettings>().is_some_and(|settings| {
-            let theme = &settings.0.theme;
-            theme.seed().is_some() && theme.preset(mode) == ThemePreset::generated(mode)
-        })
-    }
-
     pub fn wallpaper(cx: &App) -> Option<Self> {
         cx.try_global::<Self>().copied().filter(|p| p.has_wallpaper())
     }
@@ -356,6 +346,14 @@ impl Palette {
             rgb(self.panel_ink()).opacity(0.18)
         } else {
             rgb(light_slider_rail(self.hover, self.pressed))
+        }
+    }
+
+    pub(in crate::ui) fn switch_on_fill(self) -> Rgba {
+        if let Some(fill) = self.primary.or(self.family.colors(self.is_dark()).switch_on) {
+            rgb(fill)
+        } else {
+            rgb(self.background).blend(rgb(self.accent).opacity(0.62))
         }
     }
 
@@ -825,6 +823,21 @@ mod tests {
     }
 
     #[test]
+    fn switch_track_respects_custom_accents_over_the_blue_preset() {
+        for (base, expected) in [(Palette::LIGHT, 0x10a6ed), (Palette::DARK, 0x51aff7)] {
+            assert_eq!(base.switch_on_fill(), rgb(expected));
+            let custom = base.customized(ThemeColors {
+                accent: Some([224, 91, 135, 255]),
+                ..Default::default()
+            });
+            assert_eq!(
+                custom.switch_on_fill(),
+                rgb(custom.background).blend(rgb(custom.accent).opacity(0.62))
+            );
+        }
+    }
+
+    #[test]
     fn wallpaper_scheme_preserves_button_pairs_and_adapts_to_each_surface() {
         for seed in [0x7da5c2_u32, 0x32bc77, 0x9933ff, 0xff8822, 0xe21a37] {
             let [_, r, g, b] = seed.to_be_bytes();
@@ -840,6 +853,7 @@ mod tests {
                         ..Default::default()
                     };
                     let p = base.with_wallpaper_scheme(scheme).with_wallpaper(prefs, rgb(backdrop));
+                    assert_eq!(p.switch_on_fill(), rgb(scheme.accent.fill));
                     for fill in [p.primary_fill(), p.primary_hover, p.primary_active] {
                         check_text(p.on_accent(), fill);
                     }
@@ -1035,6 +1049,7 @@ mod tests {
                 let shared = design::theme::Palette::generated(seed, base.is_dark());
                 assert_eq!(base.accent, shared.accent_ink);
                 assert_eq!(base.primary_fill(), shared.accent.fill);
+                assert_eq!(base.switch_on_fill(), rgb(shared.accent.fill));
                 assert_eq!(base.on_accent(), shared.on_accent);
                 assert_eq!(base.selection, shared.accent.selection);
                 assert_eq!(base.segment_fill(), Some(rgb(shared.accent.selection)));

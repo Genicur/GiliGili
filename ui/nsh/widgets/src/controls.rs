@@ -363,7 +363,9 @@ pub(crate) fn switch_colors(palette: &tokens::UiPalette, checked: bool) -> (Rgba
         );
     }
     let track = if checked {
-        palette.background.blend(palette.accent.opacity(0.62))
+        palette
+            .switch_on
+            .unwrap_or_else(|| palette.background.blend(palette.accent.opacity(0.62)))
     } else if palette.is_dark {
         palette.background.blend(palette.ink.opacity(0.24))
     } else {
