@@ -1232,6 +1232,71 @@ impl TraceSession for UnsupportedTrace {
     }
 }
 
+struct LiveSendRequest {
+    path: &'static str,
+    referer: String,
+    body: String,
+    wbi: bool,
+}
+
+fn build_live_danmaku_send_request(
+    room: NonZeroU64,
+    outgoing: OutgoingDanmaku<'_>,
+    csrf: &str,
+    rnd: u64,
+) -> LiveSendRequest {
+    let rnd_str = rnd.to_string();
+    let room_str = room.to_string();
+    let mut fields: Vec<(&str, String)> = vec![
+        ("csrf", csrf.to_owned()),
+        ("csrf_token", csrf.to_owned()),
+        ("bubble", "0".to_owned()),
+        ("color", "16777215".to_owned()),
+        ("mode", "1".to_owned()),
+        ("fontsize", "25".to_owned()),
+        ("rnd", rnd_str),
+        ("roomid", room_str),
+    ];
+    match outgoing {
+        OutgoingDanmaku::Text { message, reply } => {
+            fields.extend([
+                ("msg", message.to_owned()),
+                ("room_type", "0".to_owned()),
+                ("jumpfrom", "0".to_owned()),
+                (
+                    "reply_mid",
+                    reply.map_or_else(|| "0".to_owned(), |reply| reply.uid.to_string()),
+                ),
+                ("reply_attr", "0".to_owned()),
+                (
+                    "replay_dmid",
+                    reply
+                        .and_then(|reply| reply.id.as_deref())
+                        .unwrap_or_default()
+                        .to_owned(),
+                ),
+                ("statistics", r#"{"appId":100,"platform":5}"#.to_owned()),
+                ("reply_type", "0".to_owned()),
+                ("reply_uname", String::new()),
+            ]);
+        }
+        OutgoingDanmaku::Emote(unique) => {
+            fields.extend([
+                ("msg", unique.to_owned()),
+                ("dm_type", "1".to_owned()),
+                ("emoticonOptions", "[object Object]".to_owned()),
+            ]);
+        }
+    }
+    let body = encode_form_pairs(fields.iter().map(|(k, v)| (*k, v.as_str())));
+    LiveSendRequest {
+        path: "/msg/send?web_location=444.8",
+        referer: format!("https://live.bilibili.com/{room}"),
+        body,
+        wbi: true,
+    }
+}
+
 impl LiveInteraction for LiveInteractionSession {
     fn uid(&self) -> Option<NonZeroU64> {
         self.session.as_ref().map(|s| s.account().mid)
@@ -1246,35 +1311,18 @@ impl LiveInteraction for LiveInteractionSession {
 
     fn send(&self, room: NonZeroU64, outgoing: OutgoingDanmaku<'_>) -> Result<(), RequestError> {
         let (cookie, csrf) = require_cookie_and_csrf(self.session.as_ref(), self.buvid.as_ref())?;
-        let text = match outgoing {
-            OutgoingDanmaku::Text { message, .. } => message,
-            OutgoingDanmaku::Emote(unique) => unique,
-        };
-        let rnd = ((media_core::time::unix_ms() / 1000.0) as u64).to_string();
-        let room_str = room.to_string();
-        let body = encode_form_pairs([
-            ("bubble", "0"),
-            ("msg", text),
-            ("color", "16777215"),
-            ("mode", "1"),
-            ("room_type", "0"),
-            ("jumpfrom", "0"),
-            ("fontsize", "25"),
-            ("rnd", rnd.as_str()),
-            ("roomid", room_str.as_str()),
-            ("csrf", csrf.as_str()),
-            ("csrf_token", csrf.as_str()),
-        ]);
+        let rnd = (media_core::time::unix_ms() / 1000.0) as u64;
+        let request = build_live_danmaku_send_request(room, outgoing, &csrf, rnd);
         call_bili_json_opts(
             &self.api_base,
             "live",
             "POST",
-            "/msg/send",
+            request.path,
             Some(&cookie),
-            Some(&body),
+            Some(&request.body),
+            request.wbi,
             false,
-            false,
-            Some("https://live.bilibili.com/"),
+            Some(&request.referer),
         )
         .map(|_| ())
     }
@@ -2332,5 +2380,105 @@ mod tests {
             Some("/bili-media/i0.hdslb.com/bfs/face/official.png")
         );
         assert_eq!(second.preview, "登录操作通知");
+    }
+
+    #[test]
+    fn build_live_danmaku_send_request_covers_text_reply_emote_and_wbi() {
+        let room = NonZeroU64::new(21452505).unwrap();
+        let parse_form = |body: &str| -> std::collections::BTreeMap<String, String> {
+            url::form_urlencoded::parse(body.as_bytes()).into_owned().collect()
+        };
+
+        let plain = build_live_danmaku_send_request(
+            room,
+            OutgoingDanmaku::Text { message: "你好直播间", reply: None },
+            "csrf_abc",
+            1700000000,
+        );
+        assert_eq!(plain.path, "/msg/send?web_location=444.8");
+        assert_eq!(plain.referer, "https://live.bilibili.com/21452505");
+        assert!(plain.wbi);
+        let plain_fields = parse_form(&plain.body);
+        assert_eq!(plain_fields.get("csrf").map(String::as_str), Some("csrf_abc"));
+        assert_eq!(plain_fields.get("csrf_token").map(String::as_str), Some("csrf_abc"));
+        assert_eq!(plain_fields.get("bubble").map(String::as_str), Some("0"));
+        assert_eq!(plain_fields.get("color").map(String::as_str), Some("16777215"));
+        assert_eq!(plain_fields.get("mode").map(String::as_str), Some("1"));
+        assert_eq!(plain_fields.get("fontsize").map(String::as_str), Some("25"));
+        assert_eq!(plain_fields.get("roomid").map(String::as_str), Some("21452505"));
+        assert_eq!(plain_fields.get("rnd").map(String::as_str), Some("1700000000"));
+        assert_eq!(plain_fields.get("msg").map(String::as_str), Some("你好直播间"));
+        assert_eq!(plain_fields.get("room_type").map(String::as_str), Some("0"));
+        assert_eq!(plain_fields.get("jumpfrom").map(String::as_str), Some("0"));
+        assert_eq!(plain_fields.get("reply_mid").map(String::as_str), Some("0"));
+        assert_eq!(plain_fields.get("reply_attr").map(String::as_str), Some("0"));
+        assert_eq!(plain_fields.get("replay_dmid").map(String::as_str), Some(""));
+        assert_eq!(
+            plain_fields.get("statistics").map(String::as_str),
+            Some(r#"{"appId":100,"platform":5}"#)
+        );
+        assert_eq!(plain_fields.get("reply_type").map(String::as_str), Some("0"));
+        assert_eq!(plain_fields.get("reply_uname").map(String::as_str), Some(""));
+        assert!(!plain_fields.contains_key("dm_type"));
+
+        let reply_target = app_core::live_interaction::ReplyTo {
+            uid: NonZeroU64::new(987654).unwrap(),
+            id: Some(String::from("dm-id-42")),
+        };
+        let reply = build_live_danmaku_send_request(
+            room,
+            OutgoingDanmaku::Text {
+                message: "回复一下", reply: Some(&reply_target)
+            },
+            "csrf_abc",
+            1700000001,
+        );
+        assert_eq!(reply.path, "/msg/send?web_location=444.8");
+        assert_eq!(reply.referer, "https://live.bilibili.com/21452505");
+        assert!(reply.wbi);
+        let reply_fields = parse_form(&reply.body);
+        assert_eq!(reply_fields.get("msg").map(String::as_str), Some("回复一下"));
+        assert_eq!(reply_fields.get("reply_mid").map(String::as_str), Some("987654"));
+        assert_eq!(reply_fields.get("reply_attr").map(String::as_str), Some("0"));
+        assert_eq!(reply_fields.get("replay_dmid").map(String::as_str), Some("dm-id-42"));
+
+        let reply_no_id =
+            app_core::live_interaction::ReplyTo { uid: NonZeroU64::new(123456).unwrap(), id: None };
+        let reply_without_dmid = build_live_danmaku_send_request(
+            room,
+            OutgoingDanmaku::Text {
+                message: "无dmid回复", reply: Some(&reply_no_id)
+            },
+            "csrf_abc",
+            1700000003,
+        );
+        assert_eq!(reply_without_dmid.path, "/msg/send?web_location=444.8");
+        assert!(reply_without_dmid.wbi);
+        let reply_without_dmid_fields = parse_form(&reply_without_dmid.body);
+        assert_eq!(reply_without_dmid_fields.get("reply_mid").map(String::as_str), Some("123456"));
+        assert_eq!(reply_without_dmid_fields.get("replay_dmid").map(String::as_str), Some(""));
+
+        let emote = build_live_danmaku_send_request(
+            room,
+            OutgoingDanmaku::Emote("room_21452505_123"),
+            "csrf_abc",
+            1700000002,
+        );
+        assert_eq!(emote.path, "/msg/send?web_location=444.8");
+        assert_eq!(emote.referer, "https://live.bilibili.com/21452505");
+        assert!(emote.wbi);
+        let emote_fields = parse_form(&emote.body);
+        assert_eq!(emote_fields.get("bubble").map(String::as_str), Some("0"));
+        assert_eq!(emote_fields.get("color").map(String::as_str), Some("16777215"));
+        assert_eq!(emote_fields.get("mode").map(String::as_str), Some("1"));
+        assert_eq!(emote_fields.get("fontsize").map(String::as_str), Some("25"));
+        assert_eq!(emote_fields.get("msg").map(String::as_str), Some("room_21452505_123"));
+        assert_eq!(emote_fields.get("dm_type").map(String::as_str), Some("1"));
+        assert_eq!(
+            emote_fields.get("emoticonOptions").map(String::as_str),
+            Some("[object Object]")
+        );
+        assert!(!emote_fields.contains_key("reply_mid"));
+        assert!(!emote_fields.contains_key("room_type"));
     }
 }
