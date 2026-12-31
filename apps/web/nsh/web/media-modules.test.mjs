@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import {
   allocateTrack,
   captionPlacement,
+  createDanmakuLayer,
   evalAdvancedSample,
   layoutDanmakuItems,
   normalizeDanmakuStyle,
@@ -480,6 +481,44 @@ describe("subtitle placement", () => {
 });
 
 describe("danmaku-layer collision-free track allocator", () => {
+  it("does not replay expired or crowded-out live comments from overlapping snapshots", (t) => {
+    let now = 0;
+    t.mock.method(performance, "now", () => now);
+    const drawn = [];
+    const paint = {
+      measureText: () => ({ width: 80 }),
+      fillText: (text) => drawn.push(text),
+      save() {}, restore() {}, setTransform() {}, clearRect() {}, strokeText() {},
+    };
+    globalThis.document = {
+      createElement: () => ({
+        style: {}, dataset: {}, appendChild() {}, remove() {}, getContext: () => paint,
+      }),
+    };
+    globalThis.window = { devicePixelRatio: 1 };
+    globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+    t.after(() => {
+      delete globalThis.document;
+      delete globalThis.window;
+      delete globalThis.ResizeObserver;
+    });
+    const root = { append() {}, getBoundingClientRect: () => ({ width: 320, height: 120 }) };
+    const layer = createDanmakuLayer(root, new EventTarget(), () => {});
+    t.after(() => layer.destroy());
+    const frame = (id, ...seqs) => {
+      drawn.length = 0;
+      layer.setTimeline({ id, live: true, danmaku: seqs.map((seq) => ({ seq, text: String(seq) })) });
+      layer.render(0);
+      return drawn;
+    };
+    assert.deepEqual(frame(1, 1, 2, 3), ["1", "2"]);
+    now = 10000;
+    assert.deepEqual(frame(1, 1, 2, 3, 4), ["4"]);
+    now += 100;
+    assert.deepEqual(frame(1, 1, 2, 3, 4, 5), ["4", "5"]);
+    assert.deepEqual(frame(2, 1), ["1"]);
+  });
+
   it("prevents overlap at entry and prevents fast comments from overtaking slow ones", () => {
     const tracks = new Array(4).fill(null);
     const cfg = { viewportWidth: 800, gapPx: 24, massive: false };

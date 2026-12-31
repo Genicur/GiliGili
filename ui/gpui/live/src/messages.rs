@@ -88,7 +88,7 @@ impl LiveView {
     }
 
     pub(super) fn clear_chat(&mut self, cx: &gpui_kit::App) {
-        self.messages.clear_overlay(cx);
+        self.messages.reset_overlay(Vec::new(), cx);
         self.messages.rows.clear();
         self.messages.cleared_at = Some(Instant::now());
     }
@@ -228,7 +228,7 @@ impl LiveView {
         let super_chat = prefs.super_chat;
         edit(prefs);
         if !prefs.danmaku {
-            self.messages.clear_overlay(cx);
+            self.messages.reset_overlay(Vec::new(), cx);
             for row in &mut self.messages.rows {
                 row.position = None;
             }
@@ -393,7 +393,7 @@ impl SuperChatTime {
 }
 
 impl LiveView {
-    pub(super) fn refresh_live_cues(&mut self) {
+    pub(super) fn refresh_live_cues(&mut self, cx: &gpui_kit::App) {
         let minimum = self.messages.origin.elapsed().as_secs_f64() - 30.;
         let shields = self.chat.shields();
         let cues = self
@@ -405,14 +405,16 @@ impl LiveView {
                 let position = row.position.filter(|position| *position >= minimum)?;
                 Some(cue(&row.message, position))
             })
-            .collect();
-        self.messages.cues = Arc::new(cues);
+            .collect::<Vec<_>>();
+        if *self.messages.cues != cues {
+            self.messages.reset_overlay(cues, cx);
+        }
     }
 }
 
 impl Messages {
-    fn clear_overlay(&mut self, cx: &gpui_kit::App) {
-        self.cues = Arc::default();
+    fn reset_overlay(&mut self, cues: Vec<Cue>, cx: &gpui_kit::App) {
+        self.cues = Arc::new(cues);
         if let Some(overlay) = &self.overlay {
             overlay.read(cx).clear();
         }
@@ -759,7 +761,7 @@ mod tests {
                 assert!(view.messages.cues.is_empty());
                 view.messages
                     .push_chat(danmaku("overlay".into()), cutoff, true, None, true);
-                view.refresh_live_cues();
+                view.refresh_live_cues(cx);
                 assert_eq!(view.messages.cues.len(), 1);
                 assert_eq!(view.messages.rows.len(), 2);
 
@@ -773,7 +775,7 @@ mod tests {
                 assert_eq!(view.messages.rows.len(), 3);
                 assert_eq!(view.messages.rows[2].message.text, "history");
                 assert_eq!(view.messages.rows[2].position, None);
-                view.refresh_live_cues();
+                view.refresh_live_cues(cx);
                 assert_eq!(view.messages.cues.len(), 1);
             });
         });

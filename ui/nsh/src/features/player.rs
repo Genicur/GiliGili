@@ -9,6 +9,7 @@ mod controls;
 mod credits;
 mod hold;
 mod inline;
+pub(super) use inline::danmaku_appearance;
 mod keyboard;
 mod large_screen;
 mod layers;

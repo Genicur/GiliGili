@@ -280,6 +280,7 @@ pub struct Preferences {
     pub background_playback: bool,
     pub system_media: app_core::system_media::SystemMedia,
     pub danmaku: crate::comments::Comments,
+    pub live_danmaku: Option<crate::comments::LiveDanmaku>,
     pub subtitle_policy: SubtitlePolicy,
     pub subtitle_languages: Option<media_core::subtitles::Languages>,
     pub caption_position: CaptionPosition,
@@ -374,6 +375,7 @@ impl Default for Preferences {
             system_media: Default::default(),
             clipboard_links: false,
             danmaku: crate::comments::Comments::default(),
+            live_danmaku: None,
             subtitle_policy: SubtitlePolicy::default(),
             subtitle_languages: None,
             caption_position: CaptionPosition::default(),
@@ -438,6 +440,14 @@ fn field<T: DeserializeOwned>(map: &Map<String, Value>, key: &str, default: T) -
 }
 
 impl Preferences {
+    pub fn live_comments(&self) -> crate::comments::Comments {
+        let mut settings = self.danmaku.clone();
+        if let Some(live) = self.live_danmaku {
+            live.apply(&mut settings);
+        }
+        settings
+    }
+
     pub fn segments(&self) -> segments::Preferences {
         segments::Preferences {
             opening: self.opening,
@@ -753,6 +763,7 @@ impl Preferences {
             system_media: field(&map, "system_media", default.system_media),
             clipboard_links: field(&map, "clipboard_links", default.clipboard_links),
             danmaku: field(&map, "danmaku", default.danmaku),
+            live_danmaku: field(&map, "live_danmaku", None),
             subtitle_policy: field(&map, "subtitle_policy", default.subtitle_policy),
             subtitle_languages: field(&map, "subtitle_languages", None),
             caption_position: field(&map, "caption_position", default.caption_position),
@@ -903,6 +914,25 @@ mod tests {
                 .is_empty()
         );
         Ok(())
+    }
+
+    #[test]
+    fn live_danmaku_inherits_custom_defaults_until_edited() {
+        use crate::comments::{Control, LiveDanmaku};
+
+        let mut prefs = Preferences::default();
+        Control::FullscreenSize.set_slider(&mut prefs.danmaku, 125);
+        Control::Area.apply(&mut prefs.danmaku, 2);
+        let mut live = prefs.live_comments();
+        assert_eq!(live, prefs.danmaku);
+        Control::Area.apply(&mut live, 0);
+        prefs.live_danmaku = Some(LiveDanmaku::from(&live));
+        Control::FullscreenSize.set_slider(&mut prefs.danmaku, 90);
+        let saved = prefs.encode(json!({})).unwrap();
+        let restored = Preferences::decode(saved).unwrap();
+        assert_eq!(restored.live_comments(), live);
+        assert_eq!(Control::Area.slider_value(&restored.danmaku), 75);
+        assert_eq!(Control::FullscreenSize.slider_value(&restored.danmaku), 90);
     }
 
     #[test]

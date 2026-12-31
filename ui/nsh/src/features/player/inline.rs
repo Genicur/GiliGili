@@ -47,6 +47,133 @@ fn button(label: &'static str, action: impl Fn() + 'static) -> View {
         .child(text(label).text_size(px(13.)).text_color(tokens::INK))
 }
 
+pub(in crate::features) fn danmaku_appearance(
+    shell: Shell,
+    read: impl Fn() -> Comments + Copy + 'static,
+    size: Control,
+    live: bool,
+    change: impl Fn(Comments) + Copy + 'static,
+) -> View {
+    let height = if live { tokens::MIN_TOUCH_TARGET } else { 36. };
+    let commit = move |next| {
+        shell.note_touch_input();
+        change(next);
+    };
+    let adjust = move |c: Control, name: &'static str| {
+        let (lo, hi) = c.slider_range();
+        let step = c.slider_step();
+        let speed = c == Control::Duration;
+        let id = match (live, c) {
+            (true, Opacity) => "live-danmaku-opacity",
+            (true, Control::Duration) => "live-danmaku-speed",
+            (true, _) => "live-danmaku-size",
+            (false, Opacity) => "player-danmaku-opacity",
+            (false, Control::Duration) => "player-danmaku-speed",
+            _ => "player-danmaku-size",
+        };
+        let index = move |v: u16| {
+            let raw = v.clamp(lo, hi);
+            let offset = if speed { hi - raw } else { raw - lo };
+            (offset + step / 2) / step
+        };
+        let current = move || c.slider_value(&read());
+        let apply = move |v| {
+            let mut next = untracked(read);
+            c.set_slider(&mut next, v);
+            commit(next);
+        };
+        named(name).h(px(height)).child(
+            step_slider(
+                shell.ui_ctx,
+                id,
+                name,
+                (hi - lo) / step,
+                move || index(current()),
+                move || c.slider_label(current()),
+                || false,
+                move |v| index(c.slider_from_display(v)),
+                move |i| apply(if speed { hi - i * step } else { lo + i * step }),
+            )
+            .flex_1()
+            .px(px(0.))
+            .h(px(height)),
+        )
+    };
+    let terminal = crate::terminal();
+    let areas = ["1/4", "半屏", "3/4", "全屏"]
+        .into_iter()
+        .enumerate()
+        .map(move |(i, label)| {
+            let active = move || Area.selected(&read()) == i;
+            let select = move || {
+                let mut next = untracked(read);
+                Area.apply(&mut next, i);
+                commit(next);
+            };
+            if terminal {
+                return view()
+                    .role(AccessibilityRole::Button)
+                    .label(label)
+                    .accessibility_state(move || AccessibilityState {
+                        selected: active(),
+                        ..Default::default()
+                    })
+                    .on_press(select)
+                    .flex_1()
+                    .h(px(28.))
+                    .min_w(px(32.))
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(6.))
+                    .bg(move || {
+                        if active() {
+                            tokens::ACCENT.rgba().opacity(0.26)
+                        } else {
+                            tokens::INK.rgba().opacity(0.05)
+                        }
+                    })
+                    .hover(|v| v.bg(tokens::HOVER))
+                    .child(
+                        text(move || {
+                            if active() {
+                                format!("✓{label}")
+                            } else {
+                                label.to_owned()
+                            }
+                        })
+                        .number_of_lines(1)
+                        .text_size(px(13.))
+                        .text_color(move || {
+                            if active() {
+                                tokens::ACCENT
+                            } else {
+                                tokens::MUTED
+                            }
+                            .rgba()
+                        }),
+                    );
+            }
+            button(label, select)
+                .accessibility_state(move || selection(active()))
+                .flex_1()
+                .h(px(if live { 36. } else { 28. }))
+                .bg(move || {
+                    if active() {
+                        tokens::ACCENT.rgba().opacity(0.19)
+                    } else {
+                        tokens::INK.rgba().opacity(0.05)
+                    }
+                })
+                .opacity(move || if active() { 1. } else { 0.48_f32 })
+        });
+    view()
+        .flex_none()
+        .child(adjust(Opacity, "不透明度"))
+        .child(adjust(size, "弹幕字号"))
+        .child(adjust(Control::Duration, "滚动速度"))
+        .child(named("显示区域").h(px(height)).children(areas))
+}
+
 impl Player {
     pub(super) fn edit_comment(self, change: impl FnOnce(&mut Comments)) {
         let mut next = self.danmaku.get_untracked();
@@ -65,43 +192,6 @@ impl Player {
             }
             self.draw_layers(self.position());
         }
-    }
-
-    fn adjust(self, c: Control, name: &'static str) -> View {
-        let (lo, hi) = c.slider_range();
-        let step = c.slider_step();
-        let speed = c == Control::Duration;
-        let id = match c {
-            Opacity => "player-danmaku-opacity",
-            Control::Duration => "player-danmaku-speed",
-            _ => "player-danmaku-size",
-        };
-        let index = move |v: u16| {
-            let raw = v.clamp(lo, hi);
-            let offset = if speed { hi - raw } else { raw - lo };
-            (offset + step / 2) / step
-        };
-        let current = move || self.danmaku.with(|p| c.slider_value(p));
-        let apply = move |v| {
-            self.shell.note_touch_input();
-            self.edit_comment(|p| c.set_slider(p, v))
-        };
-        named(name).child(
-            step_slider(
-                self.shell.ui_ctx,
-                id,
-                name,
-                (hi - lo) / step,
-                move || index(current()),
-                move || c.slider_label(current()),
-                || false,
-                move |v| index(c.slider_from_display(v)),
-                move |i| apply(if speed { hi - i * step } else { lo + i * step }),
-            )
-            .flex_1()
-            .px(px(0.))
-            .h(px(36.)),
-        )
     }
 
     fn toggle_comment(self, c: Control, name: &'static str) -> View {
@@ -240,86 +330,17 @@ impl Player {
             body = body.child(self.toggle_comment(Enabled, "显示弹幕"));
         }
         body = body
-            .child(self.adjust(Opacity, "不透明度"))
-            .child(self.adjust(
+            .child(danmaku_appearance(
+                self.shell,
+                move || self.danmaku.get(),
                 if self.is_fullscreen_untracked() {
                     FullscreenSize
                 } else {
                     WindowSize
                 },
-                "弹幕字号",
+                false,
+                move |next| self.edit_comment(|p| *p = next),
             ))
-            .child(self.adjust(Control::Duration, "滚动速度"));
-        let terminal = crate::terminal();
-        let areas =
-            ["1/4", "半屏", "3/4", "全屏"]
-                .into_iter()
-                .enumerate()
-                .map(move |(i, label)| {
-                    let active = move || self.danmaku.with(|p| Area.selected(p) == i);
-                    if terminal {
-                        return view()
-                            .role(AccessibilityRole::Button)
-                            .label(label)
-                            .accessibility_state(move || AccessibilityState {
-                                selected: active(),
-                                ..Default::default()
-                            })
-                            .on_press(move || {
-                                self.shell.note_touch_input();
-                                self.edit_comment(|p| Area.apply(p, i))
-                            })
-                            .flex_1()
-                            .h(px(28.))
-                            .min_w(px(32.))
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(6.))
-                            .bg(move || {
-                                if active() {
-                                    tokens::ACCENT.rgba().opacity(0.26)
-                                } else {
-                                    tokens::INK.rgba().opacity(0.05)
-                                }
-                            })
-                            .hover(|v| v.bg(tokens::HOVER))
-                            .child(
-                                text(move || {
-                                    if active() {
-                                        format!("✓{label}")
-                                    } else {
-                                        label.to_owned()
-                                    }
-                                })
-                                .number_of_lines(1)
-                                .text_size(px(13.))
-                                .text_color(move || {
-                                    if active() {
-                                        tokens::ACCENT
-                                    } else {
-                                        tokens::MUTED
-                                    }
-                                    .rgba()
-                                }),
-                            );
-                    }
-                    button(label, move || {
-                        self.shell.note_touch_input();
-                        self.edit_comment(|p| Area.apply(p, i))
-                    })
-                    .flex_1()
-                    .h(px(28.))
-                    .bg(move || {
-                        if active() {
-                            tokens::ACCENT.rgba().opacity(0.19)
-                        } else {
-                            tokens::INK.rgba().opacity(0.05)
-                        }
-                    })
-                    .opacity(move || if active() { 1. } else { 0.48_f32 })
-                });
-        body = body
-            .child(named("显示区域").children(areas))
             .child(line())
             .child(self.comment_types())
             .child(line());

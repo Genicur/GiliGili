@@ -20,6 +20,7 @@ const PORTABLE: &[&str] = &[
     "comments",
     "dynamics",
     "danmaku",
+    "live_danmaku",
     "network",
     "sponsor",
     "autoplay",

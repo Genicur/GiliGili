@@ -178,6 +178,23 @@ impl Client {
         .await
     }
 
+    pub fn save_live_danmaku(
+        &self,
+        settings: Option<comments::LiveDanmaku>,
+    ) -> Result<(), RequestError> {
+        let state = self.preferences.clone();
+        let store = self.store.clone();
+        self.save(move |_| {
+            let mut next = state.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            if next.live_danmaku != settings {
+                next.live_danmaku = settings;
+                next.save_to(store.as_ref())?;
+                *state.lock().unwrap_or_else(|e| e.into_inner()) = next;
+            }
+            Ok(())
+        })
+    }
+
     pub fn save_volume_level(&self, level: u16) -> Result<(), RequestError> {
         let state = self.preferences.clone();
         let store = self.store.clone();
