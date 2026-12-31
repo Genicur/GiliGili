@@ -1,0 +1,75 @@
+---
+import { macMemoryShare, type benchmarks } from '../benchmarks';
+
+interface Props {
+  benchmark: typeof benchmarks[number];
+  hidden: boolean;
+}
+
+const { benchmark, hidden } = Astro.props;
+const { id, device, codec, memory, report, clients, charts } = benchmark;
+---
+<div data-benchmark={id} hidden={hidden}>
+  <div class="bench-context">
+    <p>{device} · GiliGili {clients[0].version}<br />{codec} 在线播放，关闭弹幕。内存统计采用{memory}。</p>
+    <a class="text-link" href={report}>完整测试方法 ↗</a>
+  </div>
+  <div class="bench-bars">
+    {charts.map(({ key, label, digits, unit }) => {
+      const sorted = clients.toSorted((a, b) => a[key] - b[key]);
+      const timed = key === 'startup';
+      const largest = sorted[sorted.length - 1][key];
+      const max = timed ? Math.ceil(largest) : largest;
+      const cycle = Math.max(4, largest + 1);
+      return (
+        <div class="bar-group" data-chart={key} style={timed ? `--cycle: ${cycle}s` : undefined}>
+          <h3>{label}{id === 'macos' && key === 'playback' && ` · 约为官方的 ${macMemoryShare}%`}</h3>
+          <ul class="bar-list">
+            {sorted.map(client => (
+              <li class:list={['bar-row', client.primary && 'is-gili']} style={timed ? `--stop: ${client.startup / cycle * 100}%` : undefined}>
+                <span class="bar-label">{client.name}</span>
+                <span class="bar-track" aria-hidden="true" style={`--share: ${client[key] / max * 100}%`}>
+                  <span class="bar-fill"></span>
+                  {timed && client.primary && (
+                    <span class="launch-marker">
+                      {id === 'android' ? (
+                        <svg viewBox="0 0 26 54">
+                          <rect x=".5" y=".5" width="25" height="53" rx="5" fill="var(--raised)" stroke="currentColor" />
+                          <circle cx="13" cy="4" r="1.3" fill="var(--canvas)" />
+                          <path d="M9 50.5h8" stroke="var(--muted)" />
+                        </svg>
+                      ) : (
+                        <svg viewBox="0 0 84 54">
+                          <rect x=".5" y=".5" width="83" height="53" rx="5" fill="var(--bg)" stroke="currentColor" />
+                          <path d="M12.5 12.5H83V49a4 4 0 0 1-4 4H12.5Z" fill="var(--raised)" />
+                          <path d="M1 12.5h82M12.5 12.5V53" stroke="var(--line-strong)" />
+                          <circle cx="7" cy="6.5" r="1.8" fill="#ff6058" />
+                          <circle cx="13" cy="6.5" r="1.8" fill="#ffbd44" />
+                          <circle cx="19" cy="6.5" r="1.8" fill="#28c840" />
+                        </svg>
+                      )}
+                    </span>
+                  )}
+                </span>
+                <span class="bar-val">{client[key].toFixed(timed ? 3 : digits)} {unit}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      );
+    })}
+  </div>
+</div>
+
+<script>
+  const observer = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) entry.target.classList.remove('is-revealed');
+      else if (entry.intersectionRatio >= 0.65) entry.target.classList.add('is-revealed');
+    }
+  }, { threshold: [0, 0.65] });
+
+  for (const chart of document.querySelectorAll<HTMLElement>('[data-chart]')) {
+    observer.observe(chart);
+  }
+</script>

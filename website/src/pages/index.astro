@@ -1,8 +1,8 @@
 ---
 import BenchmarkSwitch from '../components/BenchmarkSwitch.astro';
-import { benchmarks, macMemoryShare } from '../benchmarks';
-import phone from '../assets/android-phone.webp';
-import tablet from '../assets/android-tablet.webp';
+import BenchmarkCharts from '../components/BenchmarkCharts.astro';
+import { benchmarks } from '../benchmarks';
+import Features from '../components/Features.astro';
 import Icons from '../components/Icons.astro';
 import Playground from '../components/Playground.astro';
 import Download from '../components/Download.astro';
@@ -13,51 +13,6 @@ const siteUrl = 'https://giligili.wenmou.top/';
 const tagline = '轻量、开源的全平台 B 站客户端';
 const title = `GiliGili — ${tagline}`;
 const description = `GiliGili 是一款${tagline}，支持 macOS、Windows、Linux、Android、iOS、Android TV 和 tvOS，可在网页直接体验桌面、平板和手机界面。`;
-
-const featureItems = [
-  {
-    id: 'shot-player',
-    title: '硬解原画，弹幕不糊脸',
-    desc: '硬件解码流畅播 4K，滚动、顶底与高级弹幕自动防重叠，支持正则屏蔽',
-    image: '/assets/video-player.webp',
-    alt: 'GiliGili 视频播放与实时弹幕界面',
-  },
-  {
-    id: 'shot-theater',
-    title: '边看边聊不挡画面',
-    desc: '影院模式与平板横屏自动分栏，视频、选集与评论同屏并排',
-    image: '/assets/theater-mode.webp',
-    alt: 'GiliGili 影院模式分栏评论界面',
-  },
-  {
-    id: 'shot-android',
-    title: 'Android 手机与平板',
-    desc: '手机竖屏浏览，平板横屏看视频时可以同时翻看评论。',
-  },
-  {
-    id: 'shot-settings',
-    title: '顺手，也耐看',
-    desc: '深浅主题、背景壁纸与强调色随心换，键鼠、触控与遥控器各自顺手',
-    image: '/assets/settings.webp',
-    alt: 'GiliGili 主题与壁纸外观设置界面',
-  },
-  {
-    id: 'shot-home',
-    title: '打开就是内容',
-    desc: '推荐、热门、番剧、动态与搜索一栏直达，长列表流畅滑动',
-    image: '/assets/home.webp',
-    alt: 'GiliGili 桌面端首页推荐流界面',
-  },
-  {
-    id: 'shot-overview',
-    title: '一套 Rust 核心，全端共用',
-    desc: '桌面采用 GPUI 与 libmpv，移动与电视采用 NSH，无 Electron 与套壳网页',
-    image: '/assets/overview.webp',
-    alt: 'GiliGili 多界面总览',
-    link: `${repository}#readme`,
-    linkLabel: '了解技术架构 ↗',
-  },
-];
 
 const jsonLd = JSON.stringify({
   '@context': 'https://schema.org',
@@ -173,35 +128,8 @@ const jsonLd = JSON.stringify({
           <h2 id="benchmark-title">性能对比</h2>
           <BenchmarkSwitch />
         </div>
-        {benchmarks.map(({ id, device, codec, memory, report, clients, charts }, i) => (
-          <div data-benchmark={id} hidden={i !== 0}>
-            <div class="bench-context">
-              <p>{device} · GiliGili {clients[0].version}<br />{codec} 在线播放，关闭弹幕。内存统计采用{memory}。</p>
-              <a class="text-link" href={report}>完整测试方法 ↗</a>
-            </div>
-            <div class="bench-bars">
-              {charts.map(({ key, label, digits, unit }) => {
-                const sorted = clients.toSorted((a, b) => a[key] - b[key]);
-                const max = sorted[sorted.length - 1][key];
-                return (
-                  <div class="bar-group">
-                    <h3>{label}{id === 'macos' && key === 'playback' && ` · 约为官方的 ${macMemoryShare}%`}</h3>
-                    <ul class="bar-list">
-                      {sorted.map(client => (
-                        <li class:list={['bar-row', client.primary && 'is-gili']}>
-                          <span class="bar-label">{client.name}</span>
-                          <span class="bar-track" aria-hidden="true">
-                            <span class="bar-fill" style={`width: ${client[key] / max * 100}%`}></span>
-                          </span>
-                          <span class="bar-val">{client[key].toFixed(digits)} {unit}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+        {benchmarks.map((benchmark, i) => (
+          <BenchmarkCharts benchmark={benchmark} hidden={i !== 0} />
         ))}
 
         <details class="bench-details">
@@ -236,55 +164,7 @@ const jsonLd = JSON.stringify({
       </div>
     </section>
 
-    <section id="features" class="section features" aria-labelledby="features-title">
-      <div class="section-head">
-        <h2 id="features-title">只留看片真正需要的</h2>
-        <p class="section-desc">去掉多余干扰，从刷推荐、看 4K 弹幕到多端切换都顺手</p>
-      </div>
-
-      <div class="accordion-showcase">
-        <div class="accordion-list" role="tablist" aria-label="核心特性">
-          {featureItems.map((item, idx) => (
-            <div class:list={['acc-item', idx === 0 && 'is-active']} data-acc-item={item.id}>
-              <button
-                type="button"
-                role="tab"
-                class="acc-trigger"
-                data-shot-tab={item.id}
-                aria-selected={idx === 0 ? 'true' : 'false'}
-                aria-controls={item.id}
-              >
-                <span class="acc-title">{item.title}</span>
-                <svg class="acc-icon" aria-hidden="true"><use href="#i-plus" /></svg>
-              </button>
-              <div class="acc-body" hidden={idx !== 0}>
-                <p>{item.desc}</p>
-                {item.link && <a class="text-link acc-link" href={item.link}>{item.linkLabel}</a>}
-              </div>
-            </div>
-          ))}
-        </div>
-
-        <div class="accordion-media">
-          {featureItems.map((item, idx) => (
-            <figure id={item.id} class="feature-panel" role="tabpanel" hidden={idx !== 0}>
-              {item.image ? (
-                <img src={item.image} alt={item.alt} loading={idx === 0 ? 'eager' : 'lazy'} decoding="async" width="1790" height="1153" />
-              ) : (
-                <div class="mobile-shots">
-                  <a href={tablet.src} target="_blank" rel="noopener">
-                    <img src={tablet.src} width={tablet.width} height={tablet.height} alt="查看 Android 平板横屏截图" loading="lazy" />
-                  </a>
-                  <a href={phone.src} target="_blank" rel="noopener">
-                    <img src={phone.src} width={phone.width} height={phone.height} alt="查看 Android 手机竖屏截图" loading="lazy" />
-                  </a>
-                </div>
-              )}
-            </figure>
-          ))}
-        </div>
-      </div>
-    </section>
+    <Features />
 
     <Download />
 
@@ -306,24 +186,21 @@ const jsonLd = JSON.stringify({
       window.dispatchEvent(new CustomEvent('giligili:launch-demo'));
     });
 
-    const accItems = Array.from(document.querySelectorAll<HTMLElement>('[data-acc-item]'));
-    const shotPanels = Array.from(document.querySelectorAll<HTMLElement>('.feature-panel'));
-    for (const item of accItems) {
-      const btn = item.querySelector<HTMLButtonElement>('[data-shot-tab]')!;
-      btn.addEventListener('click', () => {
-        const targetId = btn.dataset.shotTab;
-        for (const other of accItems) {
-          const active = other === item;
-          other.classList.toggle('is-active', active);
-          other.querySelector<HTMLButtonElement>('[data-shot-tab]')?.setAttribute('aria-selected', String(active));
-          const body = other.querySelector<HTMLElement>('.acc-body');
-          if (body) body.hidden = !active;
-        }
-        for (const panel of shotPanels) {
-          panel.hidden = panel.id !== targetId;
-        }
+    const links = Array.from(document.querySelectorAll<HTMLAnchorElement>('.nav-inner a[href^="#"]:not(.brand)'));
+    const sections = links.map(link => document.getElementById(link.hash.slice(1))!);
+    const visible = new Set<Element>();
+    const navigation = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        if (entry.isIntersecting) visible.add(entry.target);
+        else visible.delete(entry.target);
+      }
+      const active = sections.findLastIndex(section => visible.has(section));
+      links.forEach((link, i) => {
+        if (i === active) link.setAttribute('aria-current', 'location');
+        else link.removeAttribute('aria-current');
       });
-    }
+    }, { rootMargin: '-56px 0px -65% 0px' });
+    sections.forEach(section => navigation.observe(section));
   </script>
 </body>
 </html>
