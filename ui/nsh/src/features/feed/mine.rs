@@ -38,6 +38,21 @@ impl Browser {
         })
     }
 
+    pub(super) fn mine_upload_cover(
+        self,
+        rail: Rail,
+        index: usize,
+        link: &app_core::links::VideoLink,
+    ) -> Option<String> {
+        self.mine_state.rows[rail as usize].with_untracked(|rows| {
+            let card = rows.get(index)?;
+            if !matches!(&card.target, Target::Online(target) if target == link) {
+                return None;
+            }
+            catalog::thumbnail(card.cover.as_deref(), SHELF_COVER_WIDTH)
+        })
+    }
+
     pub(super) fn open_mine(self, entry: Entry) {
         self.focus.set(Focus::Mine(entry));
         let state = self.mine_state;
