@@ -1,3 +1,4 @@
+pub mod adaptive;
 mod enhancement;
 pub mod interpolation;
 mod picture;
@@ -255,6 +256,7 @@ pub struct Status {
     pub seekable: bool,
     pub seek_revision: u64,
     pub confirmed_position: Option<Duration>,
+    pub demux_start: Option<f64>,
     pub danmaku_clock: crate::danmaku::Clock,
     pub display_size: Option<[u32; 2]>,
     pub info: Option<Arc<PlaybackInfo>>,
