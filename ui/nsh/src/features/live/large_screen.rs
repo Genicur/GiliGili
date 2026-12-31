@@ -38,7 +38,7 @@ impl Room {
                 LiveMenuKind::Volume | LiveMenuKind::AudioDelay => {
                     self.shell.ui_ctx.get_untracked().sheet_row_height()
                 }
-                LiveMenuKind::Quality => 36.,
+                LiveMenuKind::Danmaku | LiveMenuKind::Quality => 36.,
             }),
             body,
             |_| {},

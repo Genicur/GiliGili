@@ -366,6 +366,7 @@ impl LiveStreamState {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum LiveMenuKind {
+    Danmaku,
     Quality,
     Volume,
     AudioDelay,
@@ -562,6 +563,7 @@ pub(super) enum Tool {
     Sound,
     Quality,
     Chat,
+    DanmakuSettings,
     More,
     Refresh,
     Statistics,
@@ -756,6 +758,7 @@ struct Room {
     gesture: Stored<LiveTouchGesture>,
     pinch_by_touch: Stored<bool>,
     chat: chat::Chat,
+    danmaku: Memo<nsh_client::comments::Comments>,
     danmaku_overlay: Signal<Value>,
     danmaku_floor: Stored<u64>,
     danmaku_session: Stored<Option<i64>>,
@@ -832,6 +835,7 @@ pub(super) fn page(
         }),
         pinch_by_touch: stored(false),
         chat: chat::Chat::new(shell, overlay),
+        danmaku: computed(move || shell.preferences.with(|p| p.live_comments())),
         danmaku_overlay: signal(Value::Null),
         danmaku_floor: stored(0),
         danmaku_session: stored(None),
@@ -856,7 +860,14 @@ pub(super) fn page(
             if shell.family != UiFamily::Phone || phone::inline_refresh(policy) {
                 list.push(Tool::Refresh);
             }
-            list.extend([Tool::Chat, Tool::Quality, Tool::Sound, Tool::More]);
+            list.push(Tool::Chat);
+            if shell.family == UiFamily::Phone {
+                list.push(Tool::DanmakuSettings);
+            }
+            if shell.family != UiFamily::Phone || phone::inline_quality(policy) {
+                list.push(Tool::Quality);
+            }
+            list.extend([Tool::Sound, Tool::More]);
             if !policy.is_tv() {
                 if shell.caps.pip {
                     list.push(Tool::Picture);
@@ -1067,6 +1078,10 @@ impl Room {
             LiveOverlay::Locked => self.lock.set(false),
             LiveOverlay::SleepTimer => self.sleep_menu.dismiss(),
             LiveOverlay::Statistics => self.statistics.close(),
+            LiveOverlay::Menu {
+                kind: LiveMenuKind::Danmaku,
+                ..
+            } => self.save_danmaku(),
             LiveOverlay::Menu {
                 kind: LiveMenuKind::Volume,
                 ..
@@ -1972,6 +1987,12 @@ impl Room {
         );
 
         if shell.family == UiFamily::Phone {
+            if !phone::inline_quality(shell.policy_untracked()) {
+                push(
+                    ToolEntry::submenu("live-more-quality", HD_DISPLAY, "画质与线路", None),
+                    Some(MoreAction::Navigate(Tool::Quality)),
+                );
+            }
             if !phone::inline_refresh(shell.policy_untracked()) {
                 push(
                     ToolEntry::action("live-more-refresh", REFRESH, "重新连接"),
@@ -2217,6 +2238,10 @@ impl Room {
                 }
                 self.levels.flash_volume();
             }
+            Tool::DanmakuSettings => self.set_overlay(LiveOverlay::Menu {
+                kind: LiveMenuKind::Danmaku,
+                parent: None,
+            }),
             Tool::Quality => self.show_picker(None),
             Tool::More => self.open_more_tools(None),
             Tool::Timer => self.set_overlay(LiveOverlay::SleepTimer),
@@ -2314,6 +2339,12 @@ impl Room {
                 );
             }
             LiveOverlay::Menu { kind, .. } => {
+                if kind == LiveMenuKind::Danmaku {
+                    if matches!(key, "back" | "menu") {
+                        self.back();
+                    }
+                    return;
+                }
                 if kind == LiveMenuKind::AudioDelay {
                     crate::kit::sheet::audio_delay_key(
                         key,
@@ -2480,6 +2511,24 @@ impl Room {
             )
             .test_id("live-chat-toggle")
             .into_element(),
+            Tool::DanmakuSettings => hud_icon_button(
+                ctx,
+                DANMAKU_SETTINGS,
+                "弹幕设置",
+                focused,
+                move || {
+                    matches!(
+                        self.overlay.get(),
+                        LiveOverlay::Menu {
+                            kind: LiveMenuKind::Danmaku,
+                            ..
+                        }
+                    )
+                },
+                press,
+            )
+            .test_id("live-danmaku-settings")
+            .into_element(),
             Tool::Timer | Tool::Statistics => view().into_element(),
             Tool::Picture => hud_icon_button(ctx, PICTURE, "画中画", focused, || false, press)
                 .test_id("live-pip")
@@ -2559,6 +2608,9 @@ impl Room {
     }
 
     fn menu_sheet(self, kind: LiveMenuKind, parent: Option<MoreAction>) -> View {
+        if kind == LiveMenuKind::Danmaku {
+            return self.danmaku_sheet();
+        }
         let ctx = self.shell.ui_ctx;
         let title = self.menu_title.get_untracked();
         let rows = self.menu_rows;
@@ -2799,7 +2851,7 @@ impl Room {
         let session = self.stream.with(LiveStreamState::session_id);
         let playing = self.stream.with(LiveStreamState::is_playing);
         let actor = self.chat.actor.get();
-        let prefs = self.shell.preferences.with(|p| p.danmaku.clone());
+        let prefs = self.danmaku.get();
         let latest = self.chat.latest_danmaku_seq();
 
         let Some(id) = session.filter(|_| active) else {
@@ -4222,6 +4274,7 @@ mod tests {
                 }),
                 pinch_by_touch: stored(false),
                 chat: chat::Chat::new(shell, overlay),
+                danmaku: computed(move || shell.preferences.with(|p| p.live_comments())),
                 danmaku_overlay: signal(Value::Null),
                 danmaku_floor: stored(0),
                 danmaku_session: stored(None),
@@ -4623,7 +4676,13 @@ mod tests {
                     .layout("id:live-fullscreen")?
                     .ok_or("fullscreen")?;
                 assert!(full.bounds.right().0 <= f32::from(width) - 12.);
+                let settings = ui
+                    .screen()
+                    .layout("id:live-danmaku-settings")?
+                    .ok_or("settings")?;
+                assert!(!settings.hidden && !settings.clipped);
                 ui.press("id:live-more")?;
+                ui.wait_for("id:live-more-quality")?;
                 ui.wait_for("id:live-more-refresh")?;
                 ui.back()?;
                 ui.wait_for_gone("id:live-more-refresh", Duration::from_secs(2))?;
@@ -4749,6 +4808,7 @@ mod tests {
                 }),
                 pinch_by_touch: stored(false),
                 chat: chat::Chat::new(shell, overlay),
+                danmaku: computed(move || shell.preferences.with(|p| p.live_comments())),
                 danmaku_overlay: signal(Value::Null),
                 danmaku_floor: stored(0),
                 danmaku_session: stored(None),
@@ -4961,6 +5021,7 @@ mod tests {
                 }),
                 pinch_by_touch: stored(false),
                 chat,
+                danmaku: computed(move || shell.preferences.with(|p| p.live_comments())),
                 danmaku_overlay: signal(Value::Null),
                 danmaku_floor: stored(0),
                 danmaku_session: stored(None),
@@ -5023,19 +5084,18 @@ mod tests {
         })
     }
 
-    #[test]
-    fn phone_fullscreen_live_plays_new_chat_as_danmaku_without_bottom_left_popup()
-    -> Result<(), String> {
-        use nsh_core::platform::Os;
+    fn open_danmaku_fixture(
+        private: &mobile_client::IsolatedProcessGuard,
+        os: Os,
+    ) -> Result<nsh_testing::Headless, String> {
         use nsh_engine::EngineConfig;
         use nsh_testing::{Headless, windowed_root};
 
-        let private = crate::fixture_root();
         let root = windowed_root::<LiveDanmakuFixture>()
             .app_id("io.github.giligili.live-danmaku")
             .capabilities_json(r#"{"host":["giligili.environment","giligili.getEnvironment","giligili.key","giligili.shortcut","giligili.codecs","giligili.fullscreen","giligili.testChat"]}"#);
         let mut cfg = EngineConfig::new(root);
-        cfg.environment.os = Os::Android;
+        cfg.environment.os = os;
         cfg.viewport = Size {
             width: px(390.),
             height: px(844.),
@@ -5062,6 +5122,98 @@ mod tests {
         ui.first_render()?;
         ui.wait_for("id:live-fullscreen")?;
 
+        Ok(ui)
+    }
+
+    #[test]
+    fn phone_live_danmaku_settings_update_the_overlay_and_survive_reopen() -> Result<(), String> {
+        let private = crate::fixture_root();
+        let mut ui = open_danmaku_fixture(&private, Os::Android)?;
+        let vod = mobile_client::load_preferences()
+            .map_err(|e| e.to_string())?
+            .danmaku;
+        let bounds = |id: &str| {
+            ui.screen()
+                .layout(id)?
+                .map(|layout| layout.bounds)
+                .ok_or_else(|| id.to_owned())
+        };
+        let toggle = bounds("id:live-chat-toggle")?;
+        let settings = bounds("id:live-danmaku-settings")?;
+        let quality = bounds("id:live-quality")?;
+        assert!(toggle.right() <= settings.origin.x && settings.right() <= quality.origin.x);
+        ui.press("id:live-danmaku-settings")?;
+        ui.press("label:1/4")?;
+        ui.set_viewport(Size::new(px(844.), px(390.)))?;
+        for (name, value) in [("size", "135"), ("opacity", "65"), ("speed", "2")] {
+            let id = format!("id:live-danmaku-{name}");
+            let input = format!("{id}-input");
+            ui.press(&format!("{id}-value"))?;
+            ui.clear(&input)?;
+            ui.type_text(&input, value)?;
+            ui.submit(&input)?;
+        }
+        let style = |ui: &nsh_testing::Headless| -> Result<Value, String> {
+            let player = ui
+                .screen()
+                .native_component("id:live-player")?
+                .ok_or("missing player")?;
+            let raw = player.props["overlay"]
+                .as_str()
+                .ok_or("missing live overlay")?;
+            Ok(serde_json::from_str::<Value>(raw).map_err(|e| e.to_string())?["style"].clone())
+        };
+        let changed = style(&ui)?;
+        assert_eq!(changed["area"], 25);
+        assert_eq!(changed["scale"], 135);
+        assert_eq!(changed["opacity"], 65);
+        assert_eq!(changed["scrollMs"], 4000);
+        ui.back()?;
+        ui.wait_for_gone("id:live-danmaku-size", Duration::from_secs(2))?;
+        ui.wait_until("live danmaku saved", Duration::from_secs(2), |_| {
+            mobile_client::load_preferences().is_ok_and(|p| {
+                let live = p.live_comments();
+                nsh_client::comments::Control::FullscreenSize.slider_value(&live) == 135
+                    && nsh_client::comments::Control::Duration.slider_value(&live) == 40
+            })
+        })?;
+        drop(ui);
+        let mut ui = open_danmaku_fixture(&private, Os::Ios)?;
+        ui.press("id:live-fullscreen")?;
+        assert_eq!(style(&ui)?, changed);
+        assert_eq!(
+            mobile_client::load_preferences()
+                .map_err(|e| e.to_string())?
+                .danmaku,
+            vod
+        );
+        ui.press("id:live-danmaku-settings")?;
+        ui.drag(
+            "label:弹幕字号",
+            point(px(-48.), px(0.)),
+            nsh_testing::DragOptions::default(),
+        )?;
+        assert!(style(&ui)?["scale"].as_u64().ok_or("scale")? < 135);
+        ui.press("id:live-danmaku-reset")?;
+        assert_eq!(
+            style(&ui)?,
+            serde_json::to_value(nsh_client::overlay::Style::new(&vod, true))
+                .map_err(|e| e.to_string())?
+        );
+        ui.back()?;
+        ui.wait_until("live danmaku reset", Duration::from_secs(2), |_| {
+            mobile_client::load_preferences().is_ok_and(|p| p.live_danmaku.is_none())
+        })?;
+        Ok(())
+    }
+
+    #[test]
+    fn phone_fullscreen_live_plays_new_chat_as_danmaku_without_bottom_left_popup()
+    -> Result<(), String> {
+        use nsh_testing::Headless;
+
+        let private = crate::fixture_root();
+        let mut ui = open_danmaku_fixture(&private, Os::Android)?;
         let read_player = |ui: &Headless| -> Result<(bool, Option<serde_json::Value>), String> {
             let player = ui
                 .screen()

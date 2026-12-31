@@ -27,6 +27,34 @@ pub fn recall_danmaku(
     )
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LiveDanmaku {
+    scale: u16,
+    area: u16,
+    opacity: u16,
+    scroll_duration: u16,
+}
+
+impl From<&Comments> for LiveDanmaku {
+    fn from(settings: &Comments) -> Self {
+        Self {
+            scale: Control::FullscreenSize.slider_value(settings),
+            area: Control::Area.slider_value(settings),
+            opacity: Control::Opacity.slider_value(settings),
+            scroll_duration: Control::Duration.slider_value(settings),
+        }
+    }
+}
+
+impl LiveDanmaku {
+    pub(crate) fn apply(self, settings: &mut Comments) {
+        Control::FullscreenSize.set_slider(settings, self.scale);
+        Control::Area.set_slider(settings, self.area);
+        Control::Opacity.set_slider(settings, self.opacity);
+        Control::Duration.set_slider(settings, self.scroll_duration);
+    }
+}
+
 #[derive(Clone)]
 pub struct Comments {
     prefs: Arc<Prefs>,
