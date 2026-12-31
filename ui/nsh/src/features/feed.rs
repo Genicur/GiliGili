@@ -625,7 +625,7 @@ pub(in crate::features) struct Browser {
     restore: Task,
     history: history::Manager,
     history_sections: Memo<Option<Rc<history::Sections>>>,
-    watch_later_removing: Signal<HashSet<String>>,
+    watch_later_removing: Signal<HashSet<(u64, String)>>,
     watch_later_pref: Task,
     watch_later_batch: library::WatchLaterBatch,
     cloud_history: library::CloudHistory,
@@ -669,6 +669,21 @@ pub(in crate::features) struct Browser {
     banner: Signal<Option<String>>,
     banner_timeout: Task,
     anchor: Stored<usize>,
+}
+
+#[cfg(test)]
+pub(in crate::features) fn test_watch_later_browser(shell: Shell, items: Vec<Card>) -> Browser {
+    let b = browser(shell);
+    b.route.set(library::section(1));
+    b.test_set_watch_later_cards(items);
+    b
+}
+
+#[cfg(test)]
+impl Browser {
+    pub(in crate::features) fn test_set_watch_later_cards(self, items: Vec<Card>) {
+        self.display(catalog::Page { items, next: None }.into(), Load::Open);
+    }
 }
 
 fn browser(shell: Shell) -> Browser {

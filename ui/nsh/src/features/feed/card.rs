@@ -521,12 +521,8 @@ impl Browser {
                         && read().is_some_and(|c| matches!(c.target, Target::Online(_)))
                 },
                 move || {
-                    let pending = move || {
-                        read().is_some_and(|c| {
-                            let key = c.target.key();
-                            self.watch_later_removing.with(|keys| keys.contains(&key))
-                        })
-                    };
+                    let pending =
+                        move || read().is_some_and(|c| self.is_watch_later_removing(&c.target));
                     cover_close(
                         terminal,
                         "移出稍后再看",

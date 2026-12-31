@@ -207,14 +207,26 @@ impl Browser {
         self.invalidate_creators(watch_later);
     }
 
+    #[cfg(test)]
     pub(super) fn watch_later_removed(self, key: &str) {
-        self.remove_watch_later_where(|card| card.target.key() == key);
+        self.remove_watch_later_where(None, |card| card.target.key() == key);
     }
 
     pub(in crate::features) fn watch_later_removed_video(self, bvid: &app_core::links::Bvid) {
-        self.remove_watch_later_where(|card| {
+        self.remove_watch_later_where(Some(bvid), |card| {
             matches!(&card.target, Target::Online(link) if link.id.bvid().as_deref() == Some(bvid))
         });
+    }
+
+    pub(in crate::features) fn watch_later_removed_video_id(self, id: &app_core::links::VideoId) {
+        if let Some(bvid) = id.bvid() {
+            self.watch_later_removed_video(&bvid);
+        } else {
+            self.remove_watch_later_where(
+                None,
+                |card| matches!(&card.target, Target::Online(link) if link.id == *id),
+            );
+        }
     }
 
     pub(in crate::features) fn has_watch_later_video(self, bvid: &app_core::links::Bvid) -> bool {
@@ -229,8 +241,17 @@ impl Browser {
         self.mine_state.has_later(matches_bvid)
     }
 
-    fn remove_watch_later_where(self, remove: impl Fn(&Card) -> bool) {
-        self.later.invalidate();
+    fn remove_watch_later_where(
+        self,
+        bvid: Option<&app_core::links::Bvid>,
+        remove: impl Fn(&Card) -> bool,
+    ) {
+        match bvid {
+            Some(bvid) => self
+                .later
+                .removed(self.shell.identity_epoch.get_untracked(), bvid),
+            None => self.later.invalidate(),
+        }
         self.invalidate_creators(watch_later);
         self.mine_state.remove_later(&remove);
         if !self.route.with_untracked(watch_later) {
@@ -270,6 +291,48 @@ impl Browser {
         });
     }
 
+    pub(super) fn is_watch_later_removing(self, target: &Target) -> bool {
+        let epoch = self.shell.identity_epoch.get();
+        self.watch_later_removing
+            .with(|keys| is_target_removing(keys, epoch, target))
+    }
+
+    pub(super) fn is_watch_later_removing_untracked(self, target: &Target) -> bool {
+        let epoch = self.shell.identity_epoch.get_untracked();
+        self.watch_later_removing
+            .with_untracked(|keys| is_target_removing(keys, epoch, target))
+    }
+
+    pub(in crate::features) fn is_watch_later_removing_video(
+        self,
+        id: &app_core::links::VideoId,
+    ) -> bool {
+        let epoch = self.shell.identity_epoch.get_untracked();
+        let key = watch_later_video_key(id);
+        self.watch_later_removing
+            .with_untracked(|keys| keys.contains(&(epoch, key)))
+    }
+
+    pub(in crate::features) fn is_watch_later_removing_bvid(
+        self,
+        bvid: &app_core::links::Bvid,
+    ) -> bool {
+        let epoch = self.shell.identity_epoch.get_untracked();
+        let key = watch_later_bvid_key(bvid);
+        self.watch_later_removing
+            .with_untracked(|keys| keys.contains(&(epoch, key)))
+    }
+
+    pub(super) fn is_watch_later_removing_bvid_tracked(
+        self,
+        epoch: u64,
+        bvid: &app_core::links::Bvid,
+    ) -> bool {
+        let key = watch_later_bvid_key(bvid);
+        self.watch_later_removing
+            .with(|keys| keys.contains(&(epoch, key)))
+    }
+
     pub(in crate::features) fn auto_remove_watch_later(
         self,
         id: app_core::links::VideoId,
@@ -279,42 +342,18 @@ impl Browser {
         if !self.shell.tv || !self.shell.caps.secure_storage {
             return;
         }
-        let key = bvid.as_str().to_owned();
-        let mut inserted = false;
-        self.watch_later_removing.update(|keys| {
-            inserted = keys.insert(key.clone());
-        });
-        if !inserted {
-            return;
-        }
-        let epoch = self.shell.identity_epoch.get_untracked();
-        let client = self.shell.client.get();
-        let removing = self.watch_later_removing;
-        self.shell.owner.run(|| {
-            spawn(async move {
-                let result = client
-                    .write(move |app| {
-                        let uid = nsh_client::catalog::engagement::interaction_account(app)?;
-                        nsh_client::catalog::engagement::remove_watch_later(app, &id, uid)
-                    })
-                    .await;
-                removing.update(|keys| {
-                    keys.remove(&key);
-                });
-                if self.shell.identity_epoch.get_untracked() != epoch {
-                    return;
+        let extra_bvid = id.bvid().as_deref() != Some(&bvid);
+        self.spawn_watch_later_remove(id, None, move |result| match result {
+            Ok(()) => {
+                if extra_bvid {
+                    self.watch_later_removed_video(&bvid);
                 }
-                match result {
-                    Ok(()) => {
-                        self.watch_later_removed_video(&bvid);
-                        on_removed();
-                    }
-                    Err(RequestError::SignIn(_)) => {}
-                    Err(error) => {
-                        log::warn!("watch later auto-remove: {}", error.diagnostic());
-                    }
-                }
-            });
+                on_removed();
+            }
+            Err(RequestError::SignIn(_)) => {}
+            Err(error) => {
+                log::warn!("watch later auto-remove: {}", error.diagnostic());
+            }
         });
     }
 
@@ -328,41 +367,56 @@ impl Browser {
         let Target::Online(link) = card.target.clone() else {
             return;
         };
-        let key = card.target.key();
-        let mut inserted = false;
-        self.watch_later_removing.update(|keys| {
-            inserted = keys.insert(key.clone());
+        self.spawn_watch_later_remove(link.id, None, move |result| match result {
+            Ok(()) => self.notify("已移出稍后再看"),
+            Err(RequestError::SignIn(_)) => self.sheet.set(Some(Sheet::Account)),
+            Err(error) => self.notify(describe(&error)),
         });
-        if !inserted {
-            return;
-        }
+    }
+
+    pub(in crate::features) fn spawn_watch_later_remove(
+        self,
+        id: app_core::links::VideoId,
+        expected_uid: Option<std::num::NonZeroU64>,
+        on_finish: impl FnOnce(Result<(), RequestError>) + 'static,
+    ) -> bool {
         let epoch = self.shell.identity_epoch.get_untracked();
+        let entry = (epoch, watch_later_video_key(&id));
+        if self
+            .watch_later_removing
+            .with_untracked(|keys| keys.contains(&entry))
+        {
+            return false;
+        }
+        self.watch_later_removing.update(|keys| {
+            keys.insert(entry.clone());
+        });
         let client = self.shell.client.get();
         let removing = self.watch_later_removing;
+        let cleanup_id = id.clone();
+        let done = client.enqueue_write(move |app| {
+            let uid = match expected_uid {
+                Some(uid) => uid,
+                None => nsh_client::catalog::engagement::interaction_account(app)?,
+            };
+            nsh_client::catalog::engagement::remove_watch_later(app, &id, uid)
+        });
         self.shell.owner.run(|| {
             spawn(async move {
-                let result = client
-                    .write(move |app| {
-                        let uid = nsh_client::catalog::engagement::interaction_account(app)?;
-                        nsh_client::catalog::engagement::remove_watch_later(app, &link.id, uid)
-                    })
-                    .await;
+                let result = done.await;
                 removing.update(|keys| {
-                    keys.remove(&key);
+                    keys.remove(&entry);
                 });
                 if self.shell.identity_epoch.get_untracked() != epoch {
                     return;
                 }
-                match result {
-                    Ok(()) => {
-                        self.watch_later_removed(&key);
-                        self.notify("已移出稍后再看");
-                    }
-                    Err(RequestError::SignIn(_)) => self.sheet.set(Some(Sheet::Account)),
-                    Err(error) => self.notify(describe(&error)),
+                if result.is_ok() {
+                    self.watch_later_removed_video_id(&cleanup_id);
                 }
+                on_finish(result);
             });
         });
+        true
     }
 
     pub(super) fn remove_cards(self, remove: impl Fn(&Card) -> bool) {
@@ -1425,6 +1479,30 @@ impl SheetState {
     }
 }
 
+fn watch_later_bvid_key(bvid: &app_core::links::Bvid) -> String {
+    bvid.as_str().to_owned()
+}
+
+fn watch_later_video_key(id: &app_core::links::VideoId) -> String {
+    match id {
+        app_core::links::VideoId::Bv(bvid) => watch_later_bvid_key(bvid),
+        app_core::links::VideoId::Av(aid) => app_core::links::Bvid::from_aid(*aid)
+            .map(|bvid| watch_later_bvid_key(&bvid))
+            .unwrap_or_else(|| format!("av{aid}")),
+    }
+}
+
+fn watch_later_remove_key(target: &Target) -> Option<String> {
+    let Target::Online(link) = target else {
+        return None;
+    };
+    Some(watch_later_video_key(&link.id))
+}
+
+fn is_target_removing(removing: &HashSet<(u64, String)>, epoch: u64, target: &Target) -> bool {
+    watch_later_remove_key(target).is_some_and(|key| removing.contains(&(epoch, key)))
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -2039,6 +2117,24 @@ mod tests {
                     b.route.set(section(1));
                 }
             });
+            on_host_event("giligili.testRemoving", move |value| {
+                let epoch = shell.identity_epoch.get_untracked();
+                match value.as_str() {
+                    Some("__switch_account__") => {
+                        shell
+                            .identity_epoch
+                            .update(|current| *current = current.wrapping_add(1));
+                    }
+                    Some(key) if !key.is_empty() => {
+                        b.watch_later_removing.update(|keys| {
+                            keys.insert((epoch, key.to_owned()));
+                        });
+                    }
+                    _ => {
+                        b.watch_later_removing.update(HashSet::clear);
+                    }
+                }
+            });
             view()
                 .size_full()
                 .child(if shell.family == UiFamily::LargeScreen {
@@ -2072,7 +2168,7 @@ mod tests {
         let root = windowed_root::<LibraryParityPage>()
             .app_id("io.github.giligili.library.parity")
             .capabilities_json(
-                r#"{"host":["giligili.environment","giligili.getEnvironment","giligili.key","giligili.codecs","giligili.testRoute"]}"#,
+                r#"{"host":["giligili.environment","giligili.getEnvironment","giligili.key","giligili.codecs","giligili.testRoute","giligili.testRemoving"]}"#,
             );
         let mut cfg = EngineConfig::new(root);
         cfg.environment.os = Os::Android;
@@ -2222,6 +2318,110 @@ mod tests {
             ui.press("id:history-done")?;
             assert!(ui.screen().id("id:history-select >> nth=1").is_err());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn watch_later_remove_keys_unify_auto_manual_and_render_pending_checks() {
+        let aid = NonZeroU64::new(101).unwrap();
+        let bvid = app_core::links::Bvid::from_aid(aid).unwrap();
+        let other_bvid = app_core::links::Bvid::from_aid(NonZeroU64::new(102).unwrap()).unwrap();
+
+        let target_bv_default = Target::Online(app_core::links::VideoLink {
+            id: app_core::links::VideoId::Bv(bvid.clone()),
+            part: None,
+            start: None,
+        });
+        let target_bv_part2 = Target::Online(app_core::links::VideoLink {
+            id: app_core::links::VideoId::Bv(bvid.clone()),
+            part: std::num::NonZeroU32::new(2),
+            start: None,
+        });
+        let target_av = Target::Online(app_core::links::VideoLink {
+            id: app_core::links::VideoId::Av(aid),
+            part: None,
+            start: None,
+        });
+        let other_target = Target::Online(app_core::links::VideoLink {
+            id: app_core::links::VideoId::Bv(other_bvid),
+            part: None,
+            start: None,
+        });
+        let unconvertible_av = Target::Online(app_core::links::VideoLink {
+            id: app_core::links::VideoId::Av(NonZeroU64::MAX),
+            part: std::num::NonZeroU32::new(3),
+            start: None,
+        });
+        let non_online = Target::Live(NonZeroU64::new(7).unwrap());
+
+        let auto_key = watch_later_bvid_key(&bvid);
+        assert_ne!(auto_key, target_bv_default.key());
+        assert_eq!(
+            watch_later_remove_key(&target_bv_default).as_deref(),
+            Some(auto_key.as_str())
+        );
+        assert_eq!(
+            watch_later_remove_key(&target_bv_part2).as_deref(),
+            Some(auto_key.as_str())
+        );
+        assert_eq!(
+            watch_later_remove_key(&target_av).as_deref(),
+            Some(auto_key.as_str())
+        );
+        assert_eq!(
+            watch_later_remove_key(&unconvertible_av).as_deref(),
+            Some(format!("av{}", NonZeroU64::MAX).as_str())
+        );
+        assert_eq!(watch_later_remove_key(&non_online), None);
+
+        let mut removing = HashSet::new();
+        assert!(removing.insert((0, auto_key.clone())));
+        assert!(!removing.insert((0, watch_later_remove_key(&target_bv_default).unwrap())));
+        assert!(!removing.insert((0, watch_later_remove_key(&target_bv_part2).unwrap())));
+        assert!(!removing.insert((0, watch_later_remove_key(&target_av).unwrap())));
+        assert!(is_target_removing(&removing, 0, &target_bv_default));
+        assert!(is_target_removing(&removing, 0, &target_bv_part2));
+        assert!(is_target_removing(&removing, 0, &target_av));
+        assert!(!is_target_removing(&removing, 1, &target_bv_default));
+        assert!(removing.insert((1, watch_later_remove_key(&target_bv_default).unwrap())));
+        assert!(is_target_removing(&removing, 1, &target_bv_default));
+        assert!(!is_target_removing(&removing, 0, &other_target));
+        assert!(!is_target_removing(&removing, 0, &non_online));
+
+        removing.remove(&(0, auto_key.clone()));
+        assert!(!is_target_removing(&removing, 0, &target_bv_default));
+        assert!(is_target_removing(&removing, 1, &target_bv_default));
+
+        let manual_key = watch_later_remove_key(&target_bv_default).unwrap();
+        assert!(removing.insert((0, manual_key)));
+        assert!(!removing.insert((0, auto_key)));
+        assert!(is_target_removing(&removing, 0, &target_av));
+    }
+
+    #[test]
+    fn watch_later_card_button_reflects_auto_remove_pending_state() -> Result<(), String> {
+        let (_private, mut ui) = library_ui(390, false)?;
+        let first_button = "id:watch-later-remove >> nth=0";
+        let second_button = "id:watch-later-remove >> nth=1";
+        ui.wait_for(first_button)?;
+        assert!(!ui.screen().accessibility_state(first_button)?.disabled);
+        assert!(!ui.screen().accessibility_state(second_button)?.disabled);
+
+        let auto_key = watch_later_bvid_key(
+            &app_core::links::Bvid::from_aid(NonZeroU64::new(101).unwrap()).unwrap(),
+        );
+        ui.send_host_event("giligili.testRemoving", json!(auto_key))?;
+        assert!(ui.screen().accessibility_state(first_button)?.disabled);
+        assert!(!ui.screen().accessibility_state(second_button)?.disabled);
+
+        ui.send_host_event("giligili.testRemoving", json!("__switch_account__"))?;
+        assert!(!ui.screen().accessibility_state(first_button)?.disabled);
+
+        ui.send_host_event("giligili.testRemoving", json!(auto_key))?;
+        assert!(ui.screen().accessibility_state(first_button)?.disabled);
+
+        ui.send_host_event("giligili.testRemoving", json!(""))?;
+        assert!(!ui.screen().accessibility_state(first_button)?.disabled);
         Ok(())
     }
 }

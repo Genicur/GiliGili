@@ -1149,15 +1149,70 @@ impl Panel {
         }
     }
 
-    fn toggle_watch_later(self, d: Details, force_toggle: bool) {
-        let Some(actor) = self.actor(d) else { return };
+    pub(super) fn set_watch_later(self, value: Option<bool>) {
+        self.watch_later.set(value);
+    }
+
+    #[cfg(test)]
+    pub(super) fn watch_later_state(self) -> Option<bool> {
+        self.watch_later.get_untracked()
+    }
+
+    pub(super) fn toggle_watch_later(self, d: Details, force_toggle: bool) {
         let data = d.data.get();
         let bvid = data.video.bvid.clone();
+        let id = data
+            .video
+            .aid
+            .map(app_core::links::VideoId::Av)
+            .unwrap_or_else(|| data.requested.id.clone());
+        if d.browser.is_some_and(|browser| {
+            browser.is_watch_later_removing_bvid(&bvid)
+                || browser.is_watch_later_removing_video(&id)
+        }) {
+            d.player.message("正在移出稍后再看");
+            return;
+        }
+        let Some(actor) = self.actor(d) else { return };
         let known = if force_toggle {
             None
         } else {
             self.watch_later.get_untracked()
         };
+        if known == Some(true)
+            && let Some(browser) = d.browser
+        {
+            if self.busy.get_untracked() {
+                return;
+            }
+            let owner = self.write.owner;
+            let expected_bvid = bvid.clone();
+            self.busy.set(true);
+            let started = browser.spawn_watch_later_remove(id, Some(actor), move |result| {
+                if !owner.is_live() {
+                    return;
+                }
+                self.busy.set(false);
+                match result {
+                    Ok(()) => {
+                        if d.data.get().video.bvid == expected_bvid {
+                            self.watch_later.set(Some(false));
+                            d.player.message("已移出稍后再看");
+                        }
+                    }
+                    Err(RequestError::SignIn(_)) => self.account_needed(d),
+                    Err(error) => {
+                        self.read_status(d);
+                        d.player.message(describe(&error));
+                    }
+                }
+            });
+            if !started {
+                self.busy.set(false);
+                d.player.message("正在移出稍后再看");
+            }
+            return;
+        }
         let finish = move |added: bool| {
             self.watch_later.set(Some(added));
             if let Some(browser) = d.browser {
