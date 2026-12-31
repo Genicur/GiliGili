@@ -50,6 +50,22 @@ impl Wake {
         }
     }
 
+    #[cfg(all(test, unix))]
+    pub fn wait_for_notification(&self, timeout: Duration) -> io::Result<()> {
+        use rustix::event::{PollFd, PollFlags, Timespec, poll};
+        let pipe = self
+            .inner
+            .as_ref()
+            .ok_or_else(|| io::Error::other("missing wake pipe"))?;
+        let mut fds = [PollFd::new(&pipe.read, PollFlags::IN)];
+        let timeout = Timespec::try_from(timeout).map_err(io::Error::other)?;
+        poll(&mut fds, Some(&timeout))?;
+        if !fds[0].revents().contains(PollFlags::IN) {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        Ok(())
+    }
+
     pub fn callback(&self) -> Arc<dyn Fn() + Send + Sync> {
         let wake = self.clone();
         Arc::new(move || wake.notify())
@@ -181,9 +197,6 @@ impl Waiter {
                 self.check_input.set(false);
             }
             let out_fd = output.pending_fd();
-            if timeout == Some(Duration::ZERO) && out_fd.is_none() {
-                return Ok(Wait::Wake);
-            }
             use rustix::event::{PollFd, PollFlags, Timespec, poll};
             let stdin = io::stdin();
             let stdin_fd = stdin.as_fd();
@@ -241,7 +254,11 @@ impl Waiter {
         let _ = output;
         let wait = timeout.unwrap_or(Duration::from_millis(20));
         if wait.is_zero() {
-            return Ok(Wait::Wake);
+            return Ok(if event::poll(wait)? {
+                Wait::Input
+            } else {
+                Wait::Wake
+            });
         }
         let milliseconds = wait.as_millis().max(1) as u64;
         let rounding_slack = Duration::from_micros(20);

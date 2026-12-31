@@ -498,7 +498,11 @@ fn run(
                     Ok(())
                 })?;
             }
+            let was_ready = ready;
             ready = output.drain(Duration::from_millis(5))?;
+            if ready && !was_ready {
+                continue;
+            }
             if let Some(root) = first.take() {
                 view.load(root)?;
             }

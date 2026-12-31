@@ -829,7 +829,11 @@ pub fn play(
             dirty = false;
             present_frame = false;
         }
+        let was_ready = ready;
         ready = output.drain(Duration::from_millis(5))?;
+        if ready && !was_ready {
+            continue;
+        }
         let deadline = [
             controls.next_deadline(),
             fps.then(|| rate.next_deadline()).flatten(),

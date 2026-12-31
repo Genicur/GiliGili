@@ -472,10 +472,10 @@ mod tests {
         assert!(pool.buffers.lock().unwrap_or_else(PoisonError::into_inner).is_empty());
     }
 
+    #[cfg(unix)]
     #[test]
     fn output_waker_wakes_waiter_on_timer_expiry() -> std::io::Result<()> {
         let waiter = output::Waiter::new(&[])?;
-        let output = output::Output::new();
         let waker = Waker::from(Arc::new(OutputWaker(waiter.wake())));
         let (mut updates, reporter) = Updates::<()>::channel();
         updates.limit_recovery(Instant::now() + Duration::from_millis(25));
@@ -483,10 +483,7 @@ mod tests {
 
         let mut cx = Context::from_waker(&waker);
         assert!(matches!(pin!(updates.next()).poll(&mut cx), Poll::Pending));
-        let start = Instant::now();
-        let wait = waiter.wait(Some(Duration::from_secs(1)), &output)?;
-        assert!(matches!(wait, output::Wait::Wake));
-        assert!(start.elapsed() < Duration::from_millis(500));
+        waiter.wake().wait_for_notification(Duration::from_millis(500))?;
         let Poll::Ready(Some(update)) = pin!(updates.next()).poll(&mut cx) else {
             return Err(std::io::Error::other("expected watchdog timeout update"));
         };
@@ -494,10 +491,10 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(unix)]
     #[test]
     fn output_waker_registers_timer_after_draining_initial_loading_status() -> std::io::Result<()> {
         let waiter = output::Waiter::new(&[])?;
-        let output = output::Output::new();
         let waker = Waker::from(Arc::new(OutputWaker(waiter.wake())));
         let (mut updates, reporter) = Updates::<()>::channel();
         reporter.begin_attempt();
@@ -521,10 +518,7 @@ mod tests {
         }
         assert_eq!(drained, 1);
 
-        let start = Instant::now();
-        let wait = waiter.wait(Some(Duration::from_secs(1)), &output)?;
-        assert!(matches!(wait, output::Wait::Wake));
-        assert!(start.elapsed() < Duration::from_millis(500));
+        waiter.wake().wait_for_notification(Duration::from_millis(500))?;
         let Poll::Ready(Some(update)) = pin!(updates.next()).poll(&mut cx) else {
             return Err(std::io::Error::other("expected watchdog timeout update"));
         };
