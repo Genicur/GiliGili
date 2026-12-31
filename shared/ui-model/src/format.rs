@@ -29,6 +29,18 @@ pub fn search_matches(word: &str, query: &str) -> Vec<std::ops::Range<usize>> {
         .collect()
 }
 
+pub fn retain_search_suggestions(words: &mut Vec<String>, query: &str) {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        words.clear();
+        return;
+    }
+    words.retain(|word| {
+        let word = word.trim().to_lowercase();
+        word != query && word.contains(&query)
+    });
+}
+
 pub fn episode_unit(kind: BrowseKind) -> &'static str {
     match kind {
         BrowseKind::Anime => "话",
@@ -384,6 +396,19 @@ pub fn grouped_count(count: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pending_search_keeps_only_matching_suggestions_in_order() {
+        let mut words = ["摄影", "摄影技巧", "旅行摄影Live", "live", "Live 入门"]
+            .map(String::from)
+            .to_vec();
+        retain_search_suggestions(&mut words, " Live ");
+        assert_eq!(words, ["旅行摄影Live", "Live 入门"]);
+        retain_search_suggestions(&mut words, "摄影live");
+        assert_eq!(words, ["旅行摄影Live"]);
+        retain_search_suggestions(&mut words, " ");
+        assert!(words.is_empty());
+    }
 
     #[test]
     fn search_highlights_repeated_matches_at_utf8_boundaries() {

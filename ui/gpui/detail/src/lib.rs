@@ -1390,6 +1390,7 @@ impl DetailView {
             });
             let prepared = match prepared {
                 Some(task) => task
+                    .resolve(Priority::Playback)
                     .await
                     .filter(|(reader, detail)| reader == &account && detail.matches_id(&id)),
                 None => None,

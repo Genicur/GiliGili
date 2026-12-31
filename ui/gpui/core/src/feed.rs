@@ -11,6 +11,7 @@ use app_core::{
     Application, RequestError, VideoCard, VideoDetail,
     accounts::{PlaybackAccount, Purpose},
     links::VideoId,
+    network::ReadScope,
 };
 use futures_util::{FutureExt, future::Shared};
 use gpui_kit::{App, Global, Pixels, Point, Task, Window, WindowId};
@@ -140,7 +141,25 @@ fn watch_later_shares_successful_changes_and_isolates_accounts() {
     });
 }
 
-pub type PreparedDetail = Shared<ReadTask<Option<(PlaybackAccount, VideoDetail)>>>;
+type DetailResult = Option<(PlaybackAccount, VideoDetail)>;
+
+#[derive(Clone)]
+pub struct PreparedDetail {
+    task: Shared<Task<DetailResult>>,
+    scope: Arc<ReadScope>,
+}
+
+impl PreparedDetail {
+    fn new(read: ReadTask<DetailResult>) -> Self {
+        let (task, scope) = read.into_parts();
+        Self { task: task.shared(), scope: Arc::new(scope) }
+    }
+
+    pub async fn resolve(self, priority: Priority) -> DetailResult {
+        self.scope.promote(priority);
+        self.task.await
+    }
+}
 
 #[derive(Default)]
 pub struct VideoIntent {
@@ -253,7 +272,7 @@ impl VideoIntent {
                 .ok()?;
             Some((account, detail))
         });
-        cx.global_mut::<Self>().request = Some(task.shared());
+        cx.global_mut::<Self>().request = Some(PreparedDetail::new(task));
     }
 
     pub fn cancel_pending(cx: &mut App) {
@@ -523,6 +542,29 @@ pub fn platform_blocks(api: &Application) -> Result<HashSet<NonZeroU64>, Request
 mod tests {
     use app_core::accounts::{Account, Buvid, Cookies, LoginMethod, Session};
     use super::*;
+
+    #[test]
+    fn playback_promotes_the_same_preview_read_until_the_last_consumer_leaves() {
+        use app_core::network::ReadContext;
+        use gpui_kit::{TestAppContext, TestDispatcher};
+
+        let app = TestAppContext::build(TestDispatcher::new(0), None);
+        let (tx, rx) = async_channel::bounded(1);
+        let read = app.executor().spawn_read(Priority::Background, async move {
+            tx.send(ReadContext::current()).await.unwrap();
+            std::future::pending().await
+        });
+        let detail = PreparedDetail::new(read);
+        app.run_until_parked();
+        let context = rx.try_recv().unwrap();
+        assert_eq!(context.effective_priority(), Priority::Background);
+        assert!(detail.clone().resolve(Priority::Playback).now_or_never().is_none());
+        assert_eq!(context.effective_priority(), Priority::Playback);
+        assert!(!context.cancelled());
+        assert!(detail.resolve(Priority::Background).now_or_never().is_none());
+        assert_eq!(context.effective_priority(), Priority::Playback);
+        assert!(context.cancelled());
+    }
 
     #[test]
     fn incognito_never_opens_the_account_store() {

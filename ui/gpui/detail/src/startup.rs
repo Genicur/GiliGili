@@ -1,4 +1,4 @@
-use std::{num::NonZeroU64, time::Duration};
+use std::num::NonZeroU64;
 
 use ui_core::time::Instant;
 
@@ -11,9 +11,10 @@ use app_core::{
 };
 use gpui_kit::BackgroundExecutor;
 use ui_core::network::{Priority, ReadExecutor, ReadTask};
-use media_core::playback::{StartupStage, StartupTrace};
-
-const NEXT_EPISODE_TTL: Duration = Duration::from_secs(60);
+use media_core::{
+    playback::{StartupStage, StartupTrace},
+    playlist::NEXT_ITEM_TTL,
+};
 
 pub(super) struct EpisodeMedia {
     pub bvid: Bvid,
@@ -35,7 +36,7 @@ pub(super) struct NextEpisode {
 
 impl NextEpisode {
     pub fn matches(&self, link: &VideoLink) -> bool {
-        self.link.id == link.id && self.link.part == link.part && self.since.elapsed() < NEXT_EPISODE_TTL
+        self.link.id == link.id && self.link.part == link.part && self.since.elapsed() < NEXT_ITEM_TTL
     }
 
     pub fn spawn(
@@ -88,6 +89,7 @@ impl NextEpisode {
     }
 
     pub async fn validated(self) -> Option<Self> {
+        self.task.promote(Priority::Playback);
         let prepared = self.task.await?;
         prepared.detail.as_ref()?;
         Some(Self {
@@ -98,8 +100,9 @@ impl NextEpisode {
     }
 
     pub async fn resolve(self) -> Option<PreparedEpisode> {
+        self.task.promote(Priority::Playback);
         let prepared = self.task.await?;
-        (self.since.elapsed() < NEXT_EPISODE_TTL).then_some(prepared)
+        (self.since.elapsed() < NEXT_ITEM_TTL).then_some(prepared)
     }
 }
 
@@ -131,6 +134,7 @@ pub(super) async fn resolve_catalog(
     let Some(prefetched) = prefetched.filter(|early| early.request == *request) else {
         return fetch();
     };
+    prefetched.task.promote(Priority::Playback);
     let result = prefetched.task.await;
     if matches!(
         result,
@@ -183,6 +187,7 @@ mod tests {
         num::NonZeroU64,
         pin::pin,
         task::{Context, Poll, Waker},
+        time::Duration,
     };
 
     use app_core::{accounts::PlaybackAccount, links::Bvid, pgc::PlaybackEpisode};
@@ -242,7 +247,7 @@ mod tests {
             id: app_core::links::VideoId::Av(NonZeroU64::MIN),
             ..link.clone()
         }));
-        next.since -= NEXT_EPISODE_TTL;
+        next.since -= NEXT_ITEM_TTL;
         assert!(!next.matches(&link));
     }
 

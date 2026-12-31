@@ -1,7 +1,10 @@
 //! Use a real guest queue. Native end events are injected, media source
 //! properties and player commands are produced by the normal UI.
 use crate::common::*;
-use nsh_core::Command;
+use nsh_core::{
+    Command,
+    platform::{Network, NetworkKind},
+};
 use nsh_testing::Headless;
 use serde_json::json;
 
@@ -11,7 +14,7 @@ fn report(ui: &mut Headless, id: i64, phase: &str) -> Result<(), &'static str> {
         "status",
         json!({
             "id":id,"phase":phase,"foreground":true,"playing":phase=="ready",
-            "firstFrame":true,"durationMs":20000,"positionMs":if phase=="ended" {20000} else {6500}
+            "firstFrame":true,"bufferedMs":20000,"durationMs":20000,"positionMs":if phase=="ended" {20000} else {6500}
         }),
     )
     .map_err(|_| "player status")
@@ -43,16 +46,41 @@ fn repeat(ui: &mut Headless) -> Result<(), &'static str> {
         .map_err(|_| "repeat")
 }
 
+fn start_queue(ui: &mut Headless) -> Result<i64, &'static str> {
+    expect(ui, "id:card-more >> nth=0")?;
+    ui.press("id:card-more >> nth=0").map_err(|_| "more")?;
+    ui.press("text:播放列表").map_err(|_| "queue")?;
+    ui.press("text:从这里连播").map_err(|_| "start")?;
+    wait_media(ui, 0)
+}
+
+#[test]
+#[ignore = "loads guest recommendations and stream catalogs"]
+fn buffered_queue_advances_only_once_after_the_current_video_ends() -> Result<(), &'static str> {
+    let (_dir, mut ui) = guest_live()?;
+    let first = start_queue(&mut ui)?;
+    ui.set_environment("wifi", |e| e.network = Network::new(NetworkKind::Wifi))
+        .map_err(|_| "wifi")?;
+    ui.clear_commands();
+    report(&mut ui, first, "ready")?;
+    ui.wait(std::time::Duration::from_secs(1))
+        .map_err(|_| "playback")?;
+    report(&mut ui, first, "ready")?;
+    assert_eq!(media_id(ui.screen()), Some(first));
+    assert_eq!(plays(&ui), 0);
+    report(&mut ui, first, "ended")?;
+    let next = wait_media(&mut ui, first)?;
+    report(&mut ui, first, "ended")?;
+    assert_eq!(media_id(ui.screen()), Some(next));
+    Ok(())
+}
+
 #[test]
 #[ignore = "loads guest recommendations and stream catalogs"]
 fn repeat_temporarily_overrides_stop_and_reversing_keeps_the_current_session()
 -> Result<(), &'static str> {
     let (_dir, mut ui) = guest_live()?;
-    expect(&mut ui, "id:card-more >> nth=0")?;
-    ui.press("id:card-more >> nth=0").map_err(|_| "more")?;
-    ui.press("text:播放列表").map_err(|_| "queue")?;
-    ui.press("text:从这里连播").map_err(|_| "start")?;
-    let first = wait_media(&mut ui, 0)?;
+    let first = start_queue(&mut ui)?;
     report(&mut ui, first, "ready")?;
     assert_eq!(controls(&ui), Some((false, true)));
 

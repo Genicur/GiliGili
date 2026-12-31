@@ -78,7 +78,7 @@ impl MainView {
             };
             let mut card = card;
             if let Some(prepared) = prepared
-                && let Some((_, detail)) = prepared.await
+                && let Some((_, detail)) = prepared.resolve(Priority::Background).await
             {
                 card.cid = detail.parts.first().map(|part| part.cid);
             }

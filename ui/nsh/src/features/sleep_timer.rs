@@ -33,6 +33,10 @@ impl Clock {
         self.receiver.replace(Some(stored(Box::new(expire))));
     }
 
+    pub(super) fn active(self) -> bool {
+        !matches!(self.state.get(), State::Idle)
+    }
+
     pub fn deadline(self) -> Option<Instant> {
         match self.state.get_untracked() {
             State::Counting { deadline, .. } => Some(deadline),

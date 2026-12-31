@@ -268,12 +268,24 @@ pub(super) fn page(
     };
     let cover = opening_video.and_then(|video| browser?.upload_cover(video));
     let phone_video = opening_video.is_some() && shell.policy_untracked().is_phone();
-    let prepared = browser.and_then(|b| b.take_upload(&link));
+    let next = match &launch {
+        LaunchMode::Transfer(slot) => slot.borrow_mut().as_mut().and_then(|t| t.prepared.take()),
+        _ => None,
+    };
+    let (prepared, streams) = match (&link, next) {
+        (Target::Online(video), Some(catalog::PreparedNext::Upload(upload)))
+            if upload.matches(video) =>
+        {
+            (Some(upload), None)
+        }
+        (Target::Series(_), Some(catalog::PreparedNext::Streams(streams))) => (None, Some(streams)),
+        _ => (browser.and_then(|b| b.take_upload(&link)), None),
+    };
     let opening_aspect = opening_video
         .filter(|_| phone_video)
         .and_then(|video| prepared.as_ref()?.opening_aspect(video))
         .unwrap_or(media_core::playback::ASPECT_RATIO);
-    let prepared = stored(prepared);
+    let prepared = stored((prepared, streams));
     let target = stored(link);
     let follow = match &launch {
         LaunchMode::Fresh { follow, .. } => *follow,
@@ -284,7 +296,7 @@ pub(super) fn page(
     let load = move || {
         loading.set(None);
         let link = target.get();
-        let prepared = prepared.replace(None);
+        let (prepared, streams) = prepared.replace((None, None));
         let client = shell.client.get();
         let sync = shell.preferences.with_untracked(|p| p.watch_sync);
         let remember = shell.preferences.with_untracked(|p| p.remember());
@@ -307,6 +319,9 @@ pub(super) fn page(
                             .is_none_or(|series| !series.info.can_advance())
                     {
                         return Err(RequestError::Unavailable("下一季暂无可连播正片。".into()));
+                    }
+                    if let Some(streams) = streams {
+                        detail.install_streams(streams);
                     }
                     Ok(detail)
                 }
@@ -948,6 +963,7 @@ impl Details {
             },
             related,
         );
+        player.bind_next_item(move |target| browser?.take_upload(target));
         let workspace = match shell.family {
             UiFamily::Phone => Workspace::Phone(
                 (data.get().is_upload() && data.get().video.aid.is_some())

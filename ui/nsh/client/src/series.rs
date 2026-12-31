@@ -522,7 +522,7 @@ pub fn episode_detail(season: &Season, id: NonZeroU64) -> Result<VideoDetail, Re
         .ok_or_else(|| RequestError::Unavailable("哔哩哔哩未提供此分集的视频标识。".into()))
 }
 
-fn request(
+pub(crate) fn request(
     season: &Season,
     id: NonZeroU64,
     account: PlaybackAccount,

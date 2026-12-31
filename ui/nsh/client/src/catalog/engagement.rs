@@ -18,6 +18,16 @@ pub struct Status {
     pub favorited: bool,
 }
 
+impl Status {
+    pub fn toggled_like(self) -> Self {
+        Self {
+            liked: !self.liked,
+            disliked: false,
+            ..self
+        }
+    }
+}
+
 pub fn relation(
     app: &Application,
     target: &VideoTarget,
@@ -377,8 +387,7 @@ pub fn change(
                 VoteAction::Like
             };
             api.set_video_vote(target, &account, action)?;
-            current.liked = !current.liked;
-            current.disliked = false;
+            current = current.toggled_like();
         }
         Edit::Dislike => {
             let action = if current.disliked {

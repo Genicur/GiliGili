@@ -125,6 +125,17 @@ fn render_fixture(shell: Shell, detail: Arc<Detail>) -> View {
         };
         match val.as_str() {
             Some("guest") => panel.set_guest_for_test(),
+            Some("like_twice") => {
+                let selected = panel.active(widgets::Action::Like);
+                panel.tap(d, widgets::Action::Like);
+                panel.tap(d, widgets::Action::Like);
+                assert!(panel.test_busy());
+                assert_ne!(panel.active(widgets::Action::Like), selected);
+                assert_eq!(
+                    panel.counts.get_untracked(),
+                    [if selected { -1 } else { 1 }, 0, 0]
+                );
+            }
             Some("comment-total") => d.discussion.test_set_total(Some(504)),
             Some("many-comments") => d.discussion.test_set_total(Some(12_345_678)),
             Some("unknown-comments") => d.discussion.test_set_total(None),
@@ -377,6 +388,27 @@ fn send_key(ui: &mut Headless, name: &str) -> Result<(), String> {
     }
     ui.send_host_event("giligili.key", json!(name))
         .map_err(|e| e.to_string())
+}
+
+#[test]
+fn rejected_like_and_unlike_revert_the_preview_without_losing_other_reactions() -> Result<(), String>
+{
+    let (_dir, mut ui) = start_fixture::<PhoneWithOwner>(390., 844., 390)?;
+    ui.wait_for("id:detail-like")?;
+    for status in ["ready_disliked", "liked_and_coined"] {
+        ui.send_host_event("test.status", json!(status))?;
+        ui.send_host_event("test.status", json!("like_twice"))?;
+        ui.wait_for("id:account-back")?;
+        send_key(&mut ui, "back")?;
+        ui.wait_for_gone("id:account-back", Duration::from_secs(2))?;
+        assert!(ui.screen().matches("id:detail-like >> text:320")?);
+        assert!(ui.screen().matches("id:detail-coin >> text:18")?);
+        assert_eq!(
+            ui.screen().accessibility_state("id:detail-like")?.selected,
+            status == "liked_and_coined"
+        );
+    }
+    Ok(())
 }
 
 #[test]

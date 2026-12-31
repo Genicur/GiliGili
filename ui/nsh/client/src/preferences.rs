@@ -528,10 +528,7 @@ impl Preferences {
         network: crate::NetworkState,
     ) -> Option<crate::playback::StreamOptions> {
         let options = self.streams_for(supported, network);
-        (matches!(
-            network.kind,
-            crate::NetworkKind::Wifi | crate::NetworkKind::Wired
-        ) && !network.metered
+        (network.allows_preload()
             && self.autoplay
             && self.audio_delay_ms == 0
             && self.hardware_decode == HardwareDecode::Auto

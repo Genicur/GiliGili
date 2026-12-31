@@ -1113,6 +1113,7 @@ enum Intent {
 
 #[derive(Clone)]
 pub(super) struct Transfer {
+    pub(super) prepared: Option<nsh_client::catalog::PreparedNext>,
     state: Checkpoint,
     pub full: bool,
     locked: bool,
@@ -1130,6 +1131,7 @@ impl Transfer {
         Self {
             state,
             full,
+            prepared: None,
             locked: false,
             intent: Intent::Play,
             pause_by: clock.deadline(),
@@ -1231,6 +1233,7 @@ pub(super) struct Player {
     behavior: Signal<Option<EndBehavior>>,
     before_repeat: Stored<Option<EndBehavior>>,
     trail: Stored<Trail>,
+    next: sequence::NextItem,
     related: Signal<Vec<Card>>,
     pub(super) order_changed: Signal<Option<Order>>,
     locator_open: Memo<bool>,

@@ -33,6 +33,10 @@ impl NetworkState {
         Self { kind, metered }
     }
 
+    pub const fn allows_preload(self) -> bool {
+        !self.metered && matches!(self.kind, NetworkKind::Wifi | NetworkKind::Wired)
+    }
+
     pub const fn allows_wifi_only(self) -> bool {
         !self.metered && !matches!(self.kind, NetworkKind::Cellular | NetworkKind::Offline)
     }

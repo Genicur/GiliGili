@@ -644,19 +644,50 @@ impl Trail {
         related: &[Card],
         collection_order: Order,
     ) -> Finish {
-        use EndBehavior::*;
+        let next = self.preview(
+            preference,
+            detail,
+            part,
+            queue.as_deref(),
+            related,
+            collection_order,
+        );
         let behavior = EndBehavior::resolve(
             preference,
             queue.as_deref().is_some_and(Queue::advance_by_default),
         );
+        if behavior == EndBehavior::Related
+            && detail.is_upload()
+            && !detail.video.interactive
+            && self.0.len() < LIMIT
+        {
+            self.0.insert(detail.video.bvid.clone());
+        }
+        if matches!(next, Finish::Queue(_))
+            && let Some(queue) = queue
+        {
+            queue.finished(behavior);
+        }
+        next
+    }
+
+    pub fn preview(
+        &self,
+        preference: Option<EndBehavior>,
+        detail: &Detail,
+        part: NonZeroU32,
+        queue: Option<&Queue>,
+        related: &[Card],
+        collection_order: Order,
+    ) -> Finish {
+        use EndBehavior::*;
+        let behavior =
+            EndBehavior::resolve(preference, queue.is_some_and(Queue::advance_by_default));
         if detail.video.interactive || behavior == Stop {
             return Finish::Stop;
         }
         if behavior == RepeatCurrent {
             return Finish::Replay;
-        }
-        if behavior == Related && detail.is_upload() && self.0.len() < LIMIT {
-            self.0.insert(detail.video.bvid.clone());
         }
         if let Some(queue) = queue {
             if detail.is_upload()
@@ -669,8 +700,11 @@ impl Trail {
             if behavior == RepeatList && queue.list.entries().len() == 1 {
                 return Finish::Replay;
             }
-            if let Some(target) = queue.finished(behavior) {
-                return Finish::Queue(target);
+            if let Some(index) = queue.list.finished_index(behavior) {
+                return Finish::Queue(match &queue.list.entries()[index] {
+                    Clip::Online(episode) => Target::Online(episode.playback_link(true)),
+                    Clip::Offline { key, .. } => Target::Offline(key.clone()),
+                });
             }
         } else if detail.local().is_some() {
             if behavior == RepeatList {
@@ -696,22 +730,23 @@ impl Trail {
             return Finish::Queue(Target::Series(app_core::pgc::SeasonLink::Season(next.id)));
         }
         if behavior == Related && detail.is_upload() {
-            self.recommendation(related)
+            self.recommendation(related, &detail.video.bvid)
                 .map_or(Finish::NoRecommendation, Finish::Related)
         } else {
             Finish::Stop
         }
     }
 
-    fn recommendation(&self, cards: &[Card]) -> Option<Target> {
-        if self.0.len() >= LIMIT {
+    fn recommendation(&self, cards: &[Card], current: &Bvid) -> Option<Target> {
+        if self.0.len() + usize::from(!self.0.contains(current)) >= LIMIT {
             return None;
         }
         cards.iter().find_map(|card| {
             let Target::Online(link) = &card.target else {
                 return None;
             };
-            if self.0.contains(link.id.bvid()?.as_ref()) {
+            let id = link.id.bvid()?;
+            if id.as_ref() == current || self.0.contains(id.as_ref()) {
                 return None;
             }
             let mut link = link.clone();
@@ -1104,16 +1139,15 @@ mod tests {
         cards[1].target = Target::Live(NonZeroU64::MIN);
         let mut trail = Trail::default();
         let id = |n| Bvid::from_aid(NonZeroU64::new(n).unwrap()).unwrap();
-        trail.0.insert(id(1));
-        let Target::Online(link) = trail.recommendation(&cards).unwrap() else {
+        let Target::Online(link) = trail.recommendation(&cards, &id(1)).unwrap() else {
             panic!()
         };
         assert_eq!(link.id.bvid().unwrap().as_ref(), &id(3));
         assert_eq!(link.start, Some(Duration::ZERO));
         trail.0.insert(id(3));
-        assert!(trail.recommendation(&cards).is_none());
+        assert!(trail.recommendation(&cards, &id(1)).is_none());
         trail.0.extend((1..=LIMIT as u64).map(id));
-        assert!(trail.recommendation(&[video(1000)]).is_none());
+        assert!(trail.recommendation(&[video(1000)], &id(1)).is_none());
     }
 
     #[test]

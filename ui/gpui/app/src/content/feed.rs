@@ -7,7 +7,7 @@ mod render;
 mod weekly;
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet, VecDeque},
     num::NonZeroU64,
     ops::Range,
@@ -53,7 +53,6 @@ trait DesktopFeed {
     fn snapshot(self) -> Option<Snapshot<CardPage>>;
     fn rolling_head(self) -> Option<Snapshot<CardPage>>;
     fn head(self) -> Option<Snapshot<CardPage>>;
-    fn opens_from_cache(self) -> bool;
     fn start(self, operation: LoadKind, priority: Priority, cx: &gpui_kit::App) -> FeedRequest;
     fn response(
         self,
@@ -84,10 +83,6 @@ impl DesktopFeed for Feed {
 
     fn head(self) -> Option<Snapshot<CardPage>> {
         self.snapshot().or_else(|| self.rolling_head())
-    }
-
-    fn opens_from_cache(self) -> bool {
-        !matches!(self, Self::Recommended(_))
     }
 
     fn start(self, operation: LoadKind, priority: Priority, cx: &gpui_kit::App) -> FeedRequest {
@@ -179,20 +174,15 @@ impl FeedResponse {
         let Some(snapshot) = feed.head().map(|head| head.for_reader(uid)) else {
             return fetch();
         };
-        if !feed.opens_from_cache() {
-            return fetch().or_else(|error| {
-                if !error.can_retry() {
-                    return Err(error);
-                }
+        let (cached, revalidate) = if matches!(feed, Feed::Recommended(_)) {
+            LoadMode::Revalidate.plan(|| {
                 snapshot
                     .read(store)
-                    .into_value()
-                    .filter(|page| !page.cards.is_empty())
-                    .map(|page| Self { page, revalidate: false })
-                    .ok_or(error)
-            });
-        }
-        let (cached, revalidate) = LoadMode::Open.plan(|| snapshot.read(store));
+                    .and_then(|page| (!page.cards.is_empty()).then_some(page))
+            })
+        } else {
+            LoadMode::Open.plan(|| snapshot.read(store))
+        };
         match cached {
             Some(page) => Ok(Self { page, revalidate }),
             None => fetch(),
@@ -229,6 +219,7 @@ struct FeedState {
     titles: RefCell<Option<super::TitleLayout>>,
     status: Status,
     revalidation: Option<Task<()>>,
+    engaged: Cell<bool>,
     request_started: Instant,
     last_used: Instant,
     last_prefetch_card_count: Option<usize>,
@@ -249,6 +240,7 @@ impl FeedState {
             titles: RefCell::default(),
             status: Status::Ready,
             revalidation: None,
+            engaged: Default::default(),
             request_started: now,
             last_used: now,
             last_prefetch_card_count: None,
@@ -304,11 +296,26 @@ impl FeedState {
         }
     }
 
-    fn should_revalidate(&self, feed: Feed) -> bool {
-        feed.opens_from_cache()
+    fn should_revalidate(&self, feed: Feed, mode: LoadMode) -> bool {
+        (!matches!(feed, Feed::Recommended(_)) || mode == LoadMode::Refresh)
             && !self.mixed_identity
             && matches!(self.status, Status::Ready)
             && self.revalidation.is_none()
+    }
+
+    fn apply_revalidated(&mut self, feed: Feed, page: CardPage, current: bool, at_top: bool) -> bool {
+        if !at_top || !self.loaded_cursors.is_empty() {
+            return false;
+        }
+        if matches!(feed, Feed::Recommended(_))
+            && (!current
+                || self.engaged.get()
+                || self.keyboard.borrow().pointed_or_active().is_some()
+                || page.cards.is_empty())
+        {
+            return false;
+        }
+        self.replace_snapshot(page)
     }
 
     fn can_prefetch(&self, visible_cards: usize) -> bool {
@@ -565,7 +572,7 @@ impl HomeFeed {
         uid: Option<NonZeroU64>,
     ) -> Option<CardPage> {
         let feed = Self::new(source).current(tab)?;
-        if !feed.opens_from_cache() {
+        if matches!(feed, Feed::Recommended(_)) {
             return None;
         }
         feed.head()?.for_reader(uid).read(store).into_value()
@@ -904,7 +911,7 @@ impl MainView {
         let Some(state) = home.lists.get_mut(&feed) else {
             return;
         };
-        if !state.should_revalidate(feed) {
+        if !state.should_revalidate(feed, mode) {
             return;
         }
         let api = crate::application(cx);
@@ -935,7 +942,14 @@ impl MainView {
                     return;
                 };
                 state.revalidation = None;
+                let recommended = matches!(feed, Feed::Recommended(_));
+                if recommended && current {
+                    cx.notify();
+                }
                 if let Err(error) = result {
+                    if recommended && error.can_retry() {
+                        return;
+                    }
                     if matches!(state.status, Status::Ready) {
                         if let Some(message) = state.fail(LoadKind::Refresh(1), error)
                             && current
@@ -945,18 +959,22 @@ impl MainView {
                         cx.notify();
                     }
                 } else if let Ok(Some(response)) = result
-                    && target.scroll.offset().y == gpui_kit::Pixels::ZERO
-                    && state.loaded_cursors.is_empty()
-                    && state.replace_snapshot(response.page)
+                    && state.apply_revalidated(
+                        feed,
+                        response.page,
+                        current,
+                        target.scroll.offset().y == gpui_kit::Pixels::ZERO,
+                    )
                 {
                     state.status = Status::Ready;
                     home.prune_focus();
-                    if view.feed_page().is_some_and(|page| Rc::ptr_eq(page, &target)) {
+                    if !recommended && view.feed_page().is_some_and(|page| Rc::ptr_eq(page, &target)) {
                         cx.notify();
                     }
                 }
             });
         });
+        state.engaged.set(false);
         state.revalidation = Some(task);
     }
 
@@ -1386,6 +1404,7 @@ impl MainView {
         let Some(state) = feed_state.lists.get(&feed) else {
             return;
         };
+        state.engaged.set(true);
         let cards: Vec<_> = self.playable_feed_cards(feed, state).collect();
         let Some(index) = cards.iter().position(|(_, card_id)| *card_id == id) else {
             return;
@@ -1661,33 +1680,50 @@ mod tests {
     }
 
     #[test]
-    fn recommendations_fetch_first_and_only_fall_back_to_the_same_readers_cache() {
+    fn recommendations_show_the_readers_snapshot_then_request_a_new_head() {
         use ui_core::snapshot::fixtures::Snapshots;
 
         let feed = Feed::Recommended(Source::Web);
         let uid = Some(NonZeroU64::MIN);
         let cached = CardPage { cards: vec![card(1)], next: Some(2) };
-        let fresh = CardPage { cards: vec![card(2)], next: Some(3) };
         let offline = || Err(RequestError::Retryable("连接失败".into()));
         for store in [Snapshots::default(), Snapshots::stale()] {
-            feed.head().unwrap().for_reader(uid).write(&store, &cached);
-            let response = FeedResponse::open(feed, &store, uid, || {
-                Ok(FeedResponse { page: fresh.clone(), revalidate: false })
-            })
-            .unwrap();
-            assert_eq!(response.page, fresh);
-            assert!(!response.revalidate);
-            let fallback = FeedResponse::open(feed, &store, uid, offline).unwrap();
-            assert_eq!(fallback.page, cached);
-            assert!(!fallback.revalidate);
+            let snapshot = feed.head().unwrap().for_reader(uid);
+            snapshot.write(&store, &cached);
+            let response = FeedResponse::open(feed, &store, uid, offline).unwrap();
+            assert_eq!(response.page, cached);
+            assert!(response.revalidate);
+            assert!(ready_feed().should_revalidate(feed, LoadMode::Refresh));
             assert!(FeedResponse::open(feed, &store, None, offline).is_err());
             let other = Feed::Recommended(Source::App);
             assert!(FeedResponse::open(other, &store, uid, offline).is_err());
-            assert!(matches!(
-                FeedResponse::open(feed, &store, uid, || Err(RequestError::PermissionDenied)),
-                Err(RequestError::PermissionDenied)
-            ));
+            snapshot.write(&store, &CardPage { cards: vec![], next: None });
+            assert!(FeedResponse::open(feed, &store, uid, offline).is_err());
         }
+    }
+
+    #[test]
+    fn revalidated_recommendations_keep_the_viewers_cards_and_cursor_after_interaction() {
+        let feed = Feed::Recommended(Source::App);
+        let mut state = ready_feed();
+        let cached = CardPage { cards: vec![card(1)], next: Some(2) };
+        let fresh = CardPage { cards: vec![card(2)], next: Some(3) };
+        state.replace_snapshot(cached.clone());
+        assert!(!state.apply_revalidated(feed, fresh.clone(), false, true));
+        assert!(!state.apply_revalidated(feed, fresh.clone(), true, false));
+        let target = cached.cards[0].target.clone();
+        state.keyboard.get_mut().layout([target.clone()]);
+        state.keyboard.get_mut().select(&target);
+        assert!(!state.apply_revalidated(feed, fresh.clone(), true, true));
+        state.keyboard.get_mut().clear();
+        state.engaged.set(true);
+        assert!(!state.apply_revalidated(feed, fresh.clone(), true, true));
+        assert_eq!(state.cards, cached.cards);
+        assert_eq!(state.ready_cursor(), Some(Continuation::Cursor(2)));
+        state.engaged.set(false);
+        assert!(state.apply_revalidated(feed, fresh.clone(), true, true));
+        assert_eq!(state.cards, fresh.cards);
+        assert_eq!(state.ready_cursor(), Some(Continuation::Cursor(3)));
     }
 
     #[test]
@@ -1833,7 +1869,7 @@ mod tests {
         let feed = Feed::Recommended(Source::Web);
         let cards = CardPage { cards: vec![card(1), card(2)], next: Some(42) };
         let home = HomeFeed::resume(tab, Source::Web, RankCategory::All, cards.clone());
-        assert!(!home.lists[&feed].should_revalidate(feed));
+        assert!(!home.lists[&feed].should_revalidate(feed, LoadMode::Open));
         let mut history = History::new(PageState::list(
             Page::Home(tab),
             ScrollHandle::new(),
@@ -1853,7 +1889,7 @@ mod tests {
                 unreachable!();
             };
             let home = page.feed().borrow();
-            assert!(!home.lists[&feed].should_revalidate(feed));
+            assert!(!home.lists[&feed].should_revalidate(feed, LoadMode::Open));
             assert_eq!(home.save(tab).unwrap().2, cards);
             assert_eq!(page.scroll.offset().y, px(offset));
         }
@@ -1903,7 +1939,7 @@ mod tests {
             assert!(home.unloaded_feed(tab).is_none());
             let feed = home.current(tab).unwrap();
             let list = &home.lists[&feed];
-            assert_eq!(list.should_revalidate(feed), tab != HomeTab::Recommend);
+            assert_eq!(list.should_revalidate(feed, LoadMode::Open), tab != HomeTab::Recommend);
             assert_eq!(list.cards[0].target, card(index + 1).target);
             assert_eq!(list.next, u32::try_from(index + 2).ok().map(Continuation::Cursor));
         }

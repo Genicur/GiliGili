@@ -882,42 +882,13 @@ impl Menu {
             )));
             return;
         }
-        let (Target::Online(link), key) = self
-            .source
-            .with(|card| (card.target.clone(), card.target.key()))
-        else {
+        let Target::Online(link) = self.source.with(|card| card.target.clone()) else {
             return;
         };
-        self.busy.replace(true);
-        let client = shell.client.get();
-        self.request.start(async move {
-            let result = client
-                .write(move |app| {
-                    if remove {
-                        engagement::remove_watch_later(app, &link.id, uid)
-                    } else {
-                        engagement::add_watch_later(app, &link.id, uid)
-                    }
-                })
-                .await;
-            if shell.identity_epoch.get_untracked() != self.epoch {
-                return;
-            }
-            if result.is_ok() {
-                if remove {
-                    self.browser.watch_later_removed(&key);
-                } else {
-                    self.browser.watch_later_changed();
-                }
-            }
-            self.finish(result.map(|()| {
-                if remove {
-                    "已移出稍后再看"
-                } else {
-                    "已加入稍后再看"
-                }
-            }));
-        });
+        self.browser.sheet.set(None);
+        self.browser
+            .later
+            .set(self.browser, link.id, uid, remove, true);
     }
     fn choose_not_interested(self, menu_index: usize) {
         let meta = feed_api::card_feedback(&self.source.get());

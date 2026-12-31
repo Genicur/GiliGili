@@ -241,6 +241,20 @@ impl MainView {
             .keyboard
             .borrow_mut()
             .layout(indices.iter().map(|&index| state.cards[index].target.clone()));
+        let updating_recommendations =
+            matches!(feed, Feed::Recommended(_)) && state.revalidation.is_some();
+        if updating_recommendations
+            && !state.engaged.get()
+            && (page.scroll.offset().y != px(0.)
+                || state.keyboard.borrow().pointed_or_active().is_some()
+                || home
+                    .focus
+                    .borrow()
+                    .values()
+                    .any(|focus| focus.play.is_focused(window) || focus.later.is_focused(window)))
+        {
+            state.engaged.set(true);
+        }
         let visible_cards = indices.len();
         let any = visible_cards > 0;
         if any {
@@ -414,13 +428,18 @@ impl MainView {
                         .child(ui::button("retry-feed", "重试", true).on_click(retry(kind))),
                 );
             }
+            Status::Ready if updating_recommendations && !any => {
+                body = body.child(self.feed_skeleton(grid, palette, window, cx))
+            }
             Status::Ready if !any => body = body.child(ui::notice(palette, "暂无符合条件的内容", None)),
             Status::Ready if matches!(feed, Feed::Recommended(_)) && state.next.is_none() => {
                 body = body.child(ui::browse::pagination_footer(palette).child("— 已显示全部结果 —"));
             }
             Status::Ready => {}
         }
-        if let Some(cursor) = state.ready_cursor() {
+        if (!updating_recommendations || state.engaged.get())
+            && let Some(cursor) = state.ready_cursor()
+        {
             if !matches!(feed, Feed::Recommended(_)) || state.can_prefetch(visible_cards) {
                 body = self.on_list_near_bottom(
                     body,

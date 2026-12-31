@@ -141,6 +141,12 @@ struct CoinSheet {
 }
 
 #[derive(Clone, Copy)]
+enum Preview {
+    Like(Status),
+    WatchLater(bool),
+}
+
+#[derive(Clone, Copy)]
 pub(in crate::features::detail) struct Panel {
     status: Signal<State<Status>>,
     pub(super) triple_motion: widgets::TripleMotion,
@@ -1169,8 +1175,9 @@ impl Panel {
         };
         if let Some(in_list) = known {
             let id = data.requested.id.clone();
-            self.commit(
+            self.commit_preview(
                 d,
+                Some(Preview::WatchLater(in_list)),
                 move |app| {
                     if in_list {
                         engagement::remove_watch_later(app, &id, actor)
@@ -1181,8 +1188,9 @@ impl Panel {
                 move |()| finish(!in_list),
             );
         } else if let Some(target) = data.video.target() {
-            self.commit(
+            self.commit_preview(
                 d,
+                self.watch_later.get_untracked().map(Preview::WatchLater),
                 move |app| engagement::toggle_watch_later(app, &target, actor),
                 finish,
             );
@@ -1637,8 +1645,9 @@ impl Panel {
             return;
         };
         let episode = d.data.get().series().map(|s| s.selected);
-        self.commit(
+        self.commit_preview(
             d,
+            matches!(edit, Edit::Like).then_some(Preview::Like(status)),
             move |app| engagement::change(app, &target, status, episode, edit),
             move |updated| {
                 self.record(updated);
@@ -1689,27 +1698,63 @@ impl Panel {
         job: impl FnOnce(&app_core::Application) -> Result<T, RequestError> + Send + 'static,
         done: impl FnOnce(T) + 'static,
     ) {
+        self.commit_preview(d, None, job, done);
+    }
+
+    fn commit_preview<T: Send + 'static>(
+        self,
+        d: Details,
+        preview: Option<Preview>,
+        job: impl FnOnce(&app_core::Application) -> Result<T, RequestError> + Send + 'static,
+        done: impl FnOnce(T) + 'static,
+    ) {
         if self.busy.get_untracked() {
             return;
         }
         let epoch = d.shell.identity_epoch.get_untracked();
+        let video = d.data.get();
         let client = d.shell.client.get();
+        match preview {
+            Some(Preview::Like(before)) => {
+                if self.status.get_untracked() != State::Ready(before) {
+                    return;
+                }
+                self.record(before.toggled_like());
+            }
+            Some(Preview::WatchLater(saved)) => {
+                self.watch_later.set(Some(!saved));
+                d.player.message(if saved {
+                    "正在移出稍后再看"
+                } else {
+                    "正在加入稍后再看"
+                });
+            }
+            None => {}
+        }
         self.busy.set(true);
         self.write.start(async move {
             let result = client.write(job).await;
-            if epoch != d.shell.identity_epoch.get_untracked() {
+            if epoch != d.shell.identity_epoch.get_untracked()
+                || !Arc::ptr_eq(&video, &d.data.get())
+            {
                 return;
             }
             self.busy.set(false);
-            if result.is_err() {
-                self.triple_motion.reset();
-            }
             match result {
                 Ok(value) => done(value),
-                Err(RequestError::SignIn(_)) => self.account_needed(d),
                 Err(error) => {
-                    self.read_status(d);
-                    d.player.message(describe(&error));
+                    self.triple_motion.reset();
+                    match preview {
+                        Some(Preview::Like(before)) => self.record(before),
+                        Some(Preview::WatchLater(saved)) => self.watch_later.set(Some(saved)),
+                        None if !error.needs_sign_in() => self.read_status(d),
+                        None => {}
+                    }
+                    if error.needs_sign_in() {
+                        self.account_needed(d);
+                    } else {
+                        d.player.message(describe(&error));
+                    }
                 }
             }
         });

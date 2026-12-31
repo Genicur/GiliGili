@@ -780,7 +780,13 @@ pub struct PreparedUpload {
     streams: Arc<PreparedStreams>,
 }
 
-struct PreparedStreams {
+#[derive(Clone)]
+pub enum PreparedNext {
+    Upload(PreparedUpload),
+    Streams(Arc<PreparedStreams>),
+}
+
+pub struct PreparedStreams {
     request: CatalogRequest,
     catalog: Mutex<Option<StreamCatalog>>,
     started: media_core::time::Instant,
@@ -789,6 +795,23 @@ struct PreparedStreams {
 }
 
 impl PreparedStreams {
+    fn fetch(&self, app: &Application) -> Result<bool, RequestError> {
+        let context = app_core::network::ReadContext::current();
+        if context.cancelled() || !self.current() {
+            return Ok(false);
+        }
+        let catalog = self.request.fetch(app.streams())?;
+        if !self.current()
+            || catalog.access.is_limited()
+            || catalog.video.is_empty()
+            || context.cancelled()
+        {
+            return Ok(false);
+        }
+        *self.catalog.lock().unwrap_or_else(|e| e.into_inner()) = Some(catalog);
+        Ok(true)
+    }
+
     fn aspect(&self, cid: NonZeroU64) -> Option<f32> {
         if self.request.cid != cid || !self.current() {
             return None;
@@ -809,7 +832,7 @@ impl PreparedStreams {
 }
 
 impl PreparedUpload {
-    pub const TTL: Duration = Duration::from_secs(60);
+    pub const TTL: Duration = media_core::playlist::NEXT_ITEM_TTL;
 
     pub fn fetch(app: &Application, link: &VideoLink) -> Result<Option<Self>, RequestError> {
         let Some(recording) = records::recording(true) else {
@@ -875,16 +898,8 @@ impl PreparedUpload {
         if !streams.current() || streams.request.account != app.playback_account()? {
             return Ok(None);
         }
-        if !self.streams_ready() {
-            let catalog = streams.request.fetch(app.streams())?;
-            if !streams.current()
-                || catalog.access.is_limited()
-                || catalog.video.is_empty()
-                || app_core::network::ReadContext::current().cancelled()
-            {
-                return Ok(None);
-            }
-            *streams.catalog.lock().unwrap_or_else(|e| e.into_inner()) = Some(catalog);
+        if !self.streams_ready() && !streams.fetch(app)? {
+            return Ok(None);
         }
         let Some(options) = media else {
             return Ok(None);
@@ -910,12 +925,13 @@ impl PreparedUpload {
 }
 
 enum Content {
-    Upload(Mutex<Option<Arc<PreparedStreams>>>),
+    Upload,
     Series(Box<Series>),
     Offline(Box<Local>),
 }
 
 pub struct Detail {
+    prepared: Mutex<Option<Arc<PreparedStreams>>>,
     content: Content,
     pub video: VideoDetail,
     pub description: crate::rich::Prose,
@@ -946,7 +962,7 @@ impl Detail {
     }
 
     pub fn is_upload(&self) -> bool {
-        matches!(self.content, Content::Upload(_))
+        matches!(self.content, Content::Upload)
     }
 
     pub fn local(&self) -> Option<&Local> {
@@ -967,7 +983,7 @@ impl Detail {
 
     pub fn season_kind(&self) -> Option<SeasonKind> {
         match &self.content {
-            Content::Upload(_) => None,
+            Content::Upload => None,
             Content::Series(series) => Some(series.info.kind),
             Content::Offline(local) => local.season_kind,
         }
@@ -998,53 +1014,120 @@ impl Detail {
         translation: Option<app_core::streams::AudioTranslation>,
     ) -> Result<StreamCatalog, RequestError> {
         let cid = clip.cid(self)?;
-        match &self.content {
-            Content::Upload(prepared) => {
+        let mut request = match &self.content {
+            Content::Upload => {
                 if self.video.redirected_episode.is_some() {
                     return Err(RequestError::Unavailable("此投稿需要番剧播放入口。".into()));
                 }
-                let request = CatalogRequest {
-                    bvid: self.video.bvid.clone(),
-                    cid,
-                    episode: None,
-                    episode_restriction: None,
-                    account: app.playback_account()?,
-                    translation,
-                };
-                if let Some(catalog) = prepared
-                    .lock()
-                    .ok()
-                    .and_then(|mut slot| slot.take())
-                    .and_then(|p| p.take(&request))
-                {
-                    return Ok(catalog);
-                }
-                request.fetch(app.streams())
+                self.upload_request(app, cid)?
             }
             Content::Series(data) => {
-                if translation.is_none() {
-                    return series::streams(app, &data.info, data.selected);
-                }
-                let episode = series::episode(&data.info, data.selected)?;
-                let playback_episode = episode.playback(data.info.kind);
-                CatalogRequest {
-                    bvid: self.video.bvid.clone(),
-                    cid,
-                    episode: playback_episode,
-                    episode_restriction: episode.restriction,
-                    account: app.playback_account()?,
-                    translation,
-                }
-                .fetch(app.streams())
+                series::request(&data.info, data.selected, app.playback_account()?)?
             }
-            Content::Offline(_) => Err(RequestError::Unavailable(
-                "离线分集不请求网络播放地址。".into(),
-            )),
+            Content::Offline(_) => {
+                return Err(RequestError::Unavailable(
+                    "离线分集不请求网络播放地址。".into(),
+                ));
+            }
+        };
+        request.translation = translation;
+        if let Some(catalog) = self
+            .prepared
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take())
+            .and_then(|p| p.take(&request))
+        {
+            return Ok(catalog);
+        }
+        request.fetch(app.streams())
+    }
+
+    fn upload_request(
+        &self,
+        app: &Application,
+        cid: NonZeroU64,
+    ) -> Result<CatalogRequest, RequestError> {
+        Ok(CatalogRequest {
+            bvid: self.video.bvid.clone(),
+            cid,
+            episode: None,
+            episode_restriction: None,
+            account: app.playback_account()?,
+            translation: None,
+        })
+    }
+
+    pub fn prepare_next(
+        &self,
+        app: &Application,
+        next: crate::playlist::Finish,
+        cached: Option<PreparedUpload>,
+    ) -> Result<Option<PreparedNext>, RequestError> {
+        use crate::playlist::Finish;
+        let Some(recording) = self.recording.filter(|r| r.is_current()) else {
+            return Ok(None);
+        };
+        if self.video.interactive || self.local().is_some() || self.is_course() {
+            return Ok(None);
+        }
+        let started = media_core::time::Instant::now();
+        let epoch = crate::snapshots::epoch();
+        let request = match next {
+            Finish::Local(Destination::Part(number)) => {
+                let part = self
+                    .video
+                    .part(Some(number))
+                    .map_err(RequestError::Unavailable)?;
+                self.upload_request(app, part.cid)?
+            }
+            Finish::Local(Destination::Episode(id)) => {
+                let Some(data) = self.series() else {
+                    return Ok(None);
+                };
+                series::request(&data.info, id, app.playback_account()?)?
+            }
+            Finish::Queue(Target::Online(link)) | Finish::Related(Target::Online(link)) => {
+                let upload = match cached.filter(|item| item.matches(&link)) {
+                    Some(upload) => upload,
+                    None => {
+                        let Some(upload) = PreparedUpload::fetch(app, &link)? else {
+                            return Ok(None);
+                        };
+                        upload
+                    }
+                };
+                upload.prepare(app, None)?;
+                return Ok(upload
+                    .streams_ready()
+                    .then_some(PreparedNext::Upload(upload)));
+            }
+            _ => return Ok(None),
+        };
+        let streams = Arc::new(PreparedStreams {
+            request,
+            catalog: Mutex::new(None),
+            started,
+            recording,
+            epoch,
+        });
+        Ok(streams
+            .fetch(app)?
+            .then_some(PreparedNext::Streams(streams)))
+    }
+
+    pub fn install_streams(&self, streams: Arc<PreparedStreams>) {
+        if streams.current()
+            && self.records_progress()
+            && let Ok(mut slot) = self.prepared.try_lock()
+        {
+            *slot = Some(streams);
         }
     }
 
     fn online(
         app: &Application,
+        prepared: Option<Arc<PreparedStreams>>,
         content: Content,
         video: VideoDetail,
         requested: VideoLink,
@@ -1074,8 +1157,9 @@ impl Detail {
         Ok(Self {
             description: crate::rich::Prose::description(
                 &video,
-                matches!(content, Content::Upload(_)),
+                matches!(content, Content::Upload),
             ),
+            prepared: Mutex::new(prepared),
             content,
             video,
             requested,
@@ -1096,7 +1180,8 @@ impl Detail {
         };
         Self {
             description: crate::rich::Prose::description(&video, true),
-            content: Content::Upload(Default::default()),
+            prepared: Default::default(),
+            content: Content::Upload,
             video,
             requested,
             resume: None,
@@ -1122,6 +1207,7 @@ impl Detail {
             .collect();
         let description = crate::rich::Prose::description(&video, false);
         Self {
+            prepared: Default::default(),
             content: Content::Series(Box::new(Series {
                 info,
                 selected,
@@ -1167,7 +1253,8 @@ pub fn open_upload(
     {
         return Detail::online(
             app,
-            Content::Upload(Mutex::new(Some(early.streams))),
+            Some(early.streams),
+            Content::Upload,
             Arc::unwrap_or_clone(early.video),
             link,
             remember,
@@ -1188,13 +1275,7 @@ pub fn open_upload(
             None,
         );
     }
-    Detail::online(
-        app,
-        Content::Upload(Default::default()),
-        video,
-        link,
-        remember,
-    )
+    Detail::online(app, None, Content::Upload, video, link, remember)
 }
 
 pub fn season(
@@ -1256,7 +1337,7 @@ fn season_detail(
         selected,
         order,
     }));
-    Detail::online(app, content, video, requested, remember)
+    Detail::online(app, None, content, video, requested, remember)
 }
 
 pub fn online_total(
@@ -1522,6 +1603,7 @@ impl Detail {
             part_history: Default::default(),
             history: None,
             recording,
+            prepared: Default::default(),
             content: Content::Offline(Box::new(Local {
                 cover: offline.cover,
                 season_kind: offline.season_kind,
@@ -1555,7 +1637,7 @@ impl Detail {
     }
 
     pub fn part_aspect(&self, number: NonZeroU32) -> Option<f32> {
-        let Content::Upload(prepared) = &self.content else {
+        if !self.is_upload() {
             return None;
         };
         if self.video.interactive {
@@ -1563,7 +1645,7 @@ impl Detail {
         }
         let part = self.video.part(Some(number)).ok()?;
         part.display_aspect
-            .or_else(|| prepared.try_lock().ok()?.as_ref()?.aspect(part.cid))
+            .or_else(|| self.prepared.try_lock().ok()?.as_ref()?.aspect(part.cid))
     }
 
     pub fn start(&self) -> Result<(NonZeroU32, Duration), RequestError> {
@@ -1718,7 +1800,8 @@ mod tests {
                 start: None,
             },
             video,
-            content: Content::Upload(Default::default()),
+            prepared: Default::default(),
+            content: Content::Upload,
             collection_history: Default::default(),
             part_history: Default::default(),
             history: None,
@@ -1819,7 +1902,14 @@ mod tests {
                 Finish::Local(Destination::Part(n)) if n == second
             ));
             assert_eq!(queue.list().current_index(), 0);
+            let preview = trail.preview(None, &detail, second, Some(&queue), &[], Order::Forward);
+            assert_eq!(queue.list().current_index(), 0);
             let next = trail.finish(None, &detail, second, Some(&mut queue), &[], Order::Forward);
+            assert_eq!(preview, next);
+            assert_eq!(
+                queue.list().current_index(),
+                usize::from(order != Order::Reverse)
+            );
             if order == Order::Reverse {
                 assert!(matches!(next, Finish::Stop));
             } else {
@@ -2047,6 +2137,18 @@ mod tests {
         other = request.clone();
         other.account.uid = Some(NonZeroU64::MIN);
         assert!(prepare().take(&other).is_none());
+        detail.recording = records::recording(true);
+        detail.install_streams(Arc::new(prepare()));
+        assert!(
+            detail
+                .prepared
+                .lock()
+                .unwrap()
+                .take()
+                .unwrap()
+                .take(&request)
+                .is_some()
+        );
         let mut expired = prepare();
         expired.started -= PreparedUpload::TTL;
         assert!(expired.take(&request).is_none());

@@ -127,14 +127,15 @@ impl Search {
         }
         words.tab.set(Tab::Suggestions);
         let rows = words.suggestions;
-        rows.set(vec![]);
         let term = self.term.get_untracked();
         if !hints::suggestible(&term) {
+            rows.set(vec![]);
             words
                 .prompt
                 .set("输入 2 至 64 个字获取联想。关键词会发给哔哩哔哩，链接和编号除外。".into());
             return;
         }
+        rows.update(|items| ui_model::format::retain_search_suggestions(items, &term));
         let shell = self.shell;
         let client = shell.client.get();
         let epoch = shell.identity_epoch.get_untracked();
@@ -161,18 +162,30 @@ impl Search {
             if !valid() {
                 return;
             }
-            match result {
-                Ok(mut items) if !shell.tv => {
-                    self.term.with_untracked(|term| {
-                        items.retain(|item| !item.eq_ignore_ascii_case(term.trim()));
-                    });
-                    rows.set(items);
+            let items = match result {
+                Ok(mut items) => {
+                    if shell.tv && items.is_empty() {
+                        words
+                            .prompt
+                            .set(format!("暂时没有{}词，选择栏目可重试。", tab.title()));
+                    }
+                    if !shell.tv {
+                        self.term.with_untracked(|term| {
+                            items.retain(|item| !item.eq_ignore_ascii_case(term.trim()));
+                        });
+                    }
+                    items
                 }
-                Ok(items) if !items.is_empty() => rows.set(items),
-                Ok(_) => words
-                    .prompt
-                    .set(format!("暂时没有{}词，选择栏目可重试。", tab.title())),
-                Err(error) => words.prompt.set(describe(&error)),
+                Err(error) => {
+                    words.prompt.set(describe(&error));
+                    Vec::new()
+                }
+            };
+            let focus = self.focused.get_untracked();
+            let next = rows.with_untracked(|old| suggestion_focus(focus, old, &items));
+            rows.set(items);
+            if next != focus {
+                self.focused.set(next);
             }
         });
     }
@@ -217,4 +230,33 @@ impl Search {
                 .text_color(tokens::MUTED),
             )
     }
+}
+
+fn suggestion_focus(focus: Item, old: &[String], new: &[String]) -> Item {
+    let (Item::Row(index) | Item::Complete(index)) = focus else {
+        return focus;
+    };
+    let Some(index) = old
+        .get(index)
+        .and_then(|word| new.iter().position(|item| item == word))
+    else {
+        return Item::Field;
+    };
+    match focus {
+        Item::Complete(_) => Item::Complete(index),
+        _ => Item::Row(index),
+    }
+}
+
+#[test]
+fn refreshing_suggestions_keeps_the_word_and_action_under_focus() {
+    let old = ["摄影入门", "摄影技巧"].map(String::from);
+    let new = ["摄影技巧", "摄影构图"].map(String::from);
+    assert_eq!(suggestion_focus(Item::Row(1), &old, &new), Item::Row(0));
+    assert_eq!(
+        suggestion_focus(Item::Complete(1), &old, &new),
+        Item::Complete(0)
+    );
+    assert_eq!(suggestion_focus(Item::Row(0), &old, &new), Item::Field);
+    assert_eq!(suggestion_focus(Item::Submit, &old, &new), Item::Submit);
 }

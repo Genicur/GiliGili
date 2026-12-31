@@ -16,7 +16,7 @@ pub(super) struct Later {
     request: Task,
     refresh: Stored<bool>,
     membership: Signal<Option<(u64, Membership)>>,
-    pending: Signal<HashSet<(u64, Bvid)>>,
+    pending: Signal<HashMap<(u64, Bvid), bool>>,
 }
 
 impl Later {
@@ -25,7 +25,7 @@ impl Later {
             request: Task::new(),
             refresh: stored(false),
             membership: signal_with(None, SignalEquals::Never),
-            pending: signal(HashSet::new()),
+            pending: signal(HashMap::new()),
         }
     }
 
@@ -89,15 +89,24 @@ impl Later {
             }
             Membership::Ready(uid, saved) => (uid, saved.contains(&key)),
         };
+        self.set(b, id, uid, remove, false);
+    }
+
+    pub(super) fn set(self, b: Browser, id: VideoId, uid: NonZeroU64, remove: bool, notify: bool) {
+        let shell = b.shell;
+        let epoch = shell.identity_epoch.get_untracked();
+        let Some(key) = id.bvid().map(|key| key.into_owned()) else {
+            return b.notify("无法识别视频");
+        };
         let operation = (epoch, key.clone());
         if self
             .pending
-            .with_untracked(|keys| keys.contains(&operation))
+            .with_untracked(|keys| keys.contains_key(&operation))
         {
             return;
         }
         self.pending.update(|keys| {
-            keys.insert(operation.clone());
+            keys.insert(operation.clone(), !remove);
         });
         let client = shell.client.get();
         shell.owner.run(|| {
@@ -125,7 +134,10 @@ impl Later {
                         } else {
                             b.watch_later_changed();
                         }
-                        if let Some((_, Membership::Ready(_, mut ids))) = current {
+                        if let Some((loaded, Membership::Ready(actor, mut ids))) = current
+                            && loaded == epoch
+                            && actor == uid
+                        {
                             if remove {
                                 Rc::make_mut(&mut ids).remove(&key);
                             } else {
@@ -133,6 +145,13 @@ impl Later {
                             }
                             self.membership
                                 .set(Some((epoch, Membership::Ready(uid, ids))));
+                        }
+                        if notify {
+                            b.notify(if remove {
+                                "已移出稍后再看"
+                            } else {
+                                "已加入稍后再看"
+                            });
                         }
                     }
                     Err(error) if error.needs_sign_in() => b.sheet.set(Some(Sheet::Account)),
@@ -143,14 +162,22 @@ impl Later {
     }
 
     pub(super) fn saved(self, epoch: u64, key: &Bvid) -> bool {
-        self.membership.with(|state| {
-            matches!(state, Some((loaded, Membership::Ready(_, ids))) if *loaded == epoch && ids.contains(key))
+        self.pending.with(|items| items.get(&(epoch, key.clone())).copied()).unwrap_or_else(|| {
+            self.membership.with(|state| {
+                matches!(state, Some((loaded, Membership::Ready(_, ids))) if *loaded == epoch && ids.contains(key))
+            })
         })
     }
 
     pub(super) fn selection(self, b: Browser, video: &VideoId) -> Option<bool> {
         let key = video.bvid()?;
         let epoch = b.shell.identity_epoch.get();
+        if let Some(saved) = self
+            .pending
+            .with(|items| items.get(&(epoch, key.as_ref().clone())).copied())
+        {
+            return Some(saved);
+        }
         self.membership.with(|state| match state {
             Some((loaded, state)) if *loaded == epoch => match state {
                 Membership::Ready(_, ids) => Some(ids.contains(key.as_ref())),
@@ -185,7 +212,7 @@ impl Later {
                 .with(|state| matches!(state, None | Some((_, Membership::Loading))))
                 || self
                     .pending
-                    .with(|keys| keys.contains(&(b.shell.identity_epoch.get(), key.get())))
+                    .with(|keys| keys.contains_key(&(b.shell.identity_epoch.get(), key.get())))
         };
         let Some(index) = active_index else {
             return Some(ui_nsh_widgets::VideoCard::watch_later_button(

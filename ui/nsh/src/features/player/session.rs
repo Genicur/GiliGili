@@ -136,6 +136,7 @@ impl Player {
             related,
             behavior: signal(options.map_or(prefs.end_behavior, |s| s.behavior)),
             before_repeat: stored(None),
+            next: sequence::NextItem::new(),
             trail: stored(options.map_or_else(Trail::default, |s| s.trail.clone())),
             order_changed: signal_with(None, SignalEquals::Never),
             locator_open,
@@ -530,6 +531,9 @@ impl Player {
     }
 
     pub(super) fn open(self, part: NonZeroU32, position: Duration, autoplay: bool) {
+        if let Some(nsh_client::catalog::PreparedNext::Streams(streams)) = self.next.take() {
+            self.detail.get().install_streams(streams);
+        }
         self.story.restart();
         self.open_clip(Clip::from(part), position, autoplay);
     }
@@ -1724,6 +1728,7 @@ impl Player {
     }
 
     pub fn leave(self) {
+        self.next.cancel();
         self.levels.flush_volume();
         self.flush_audio_delay();
         self.request.cancel();

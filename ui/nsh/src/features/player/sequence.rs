@@ -2,7 +2,7 @@
 //! session guards. Permission and track resolution still run for each item.
 use app_core::{pgc::SeasonLink, system_media::EpisodeNeighbors};
 use nsh_client::{
-    catalog::{Destination, Target},
+    catalog::{Destination, PreparedNext, PreparedUpload, Target},
     playlist::{Finish, Queue},
 };
 use ui_model::playlist::{END_BEHAVIORS, ORDERS, playback_position};
@@ -71,7 +71,137 @@ impl Intent {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct NextItem {
+    task: Task,
+    attempted: Stored<Option<i64>>,
+    ready: Stored<Option<PreparedNext>>,
+}
+
+impl NextItem {
+    pub(super) fn new() -> Self {
+        Self {
+            task: Task::new(),
+            attempted: stored(None),
+            ready: stored(None),
+        }
+    }
+
+    pub(super) fn cancel(self) {
+        self.take();
+    }
+
+    pub(super) fn take(self) -> Option<PreparedNext> {
+        self.task.cancel();
+        self.ready.replace(None)
+    }
+}
+
+fn in_preload_window(native: &NativeStatus) -> bool {
+    let remaining = native.duration_ms.saturating_sub(native.position_ms);
+    native.playing_in_foreground()
+        && native.duration_ms > 0
+        && native.position_ms >= 5_000
+        && remaining <= media_core::playlist::NEXT_ITEM_WINDOW.as_millis() as u64
+        && native.buffered_ms.saturating_sub(native.position_ms) >= remaining.min(5_000)
+}
+
 impl Player {
+    pub(in crate::features) fn bind_next_item(
+        self,
+        cached: impl Fn(&Target) -> Option<PreparedUpload> + 'static,
+    ) {
+        if crate::terminal()
+            || !matches!(try_os(), Some(Os::Ios | Os::Android))
+            || self.offline.is_some()
+        {
+            return;
+        }
+        let eligible = computed(move || {
+            self.session.with(|session| match session {
+                SessionState::Active {
+                    session_id,
+                    native,
+                    pending_seek: None,
+                    ..
+                } if in_preload_window(native) => Some(*session_id),
+                _ => None,
+            })
+        });
+        let remember = computed(move || self.shell.preferences.with(|p| p.remember()));
+        let route = computed(|| (lifecycle(), crate::map_network(network())));
+        effect(move || {
+            let id = eligible.get();
+            let owner = self.shell.identity_epoch.get();
+            let behavior = self.behavior.get();
+            self.order_changed.get();
+            self.next.cancel();
+            let Some(id) = id else { return };
+            let (phase, network) = route.get();
+            if !remember.get()
+                || phase != Lifecycle::Active
+                || self.shell.in_pip.get()
+                || self.shell.sleep.active()
+                || self.downloading.get()
+                || self.access.get().is_limited()
+                || !network.allows_preload()
+                || self.next.attempted.get() == Some(id)
+                || self.session.with_untracked(|session| {
+                    session
+                        .native()
+                        .is_none_or(|n| n.duration_ms.saturating_sub(n.position_ms) < 2_000)
+                })
+            {
+                return;
+            }
+            let detail = self.detail.get();
+            if !detail.records_progress() || detail.video.interactive || detail.is_course() {
+                return;
+            }
+            let order = self.collection_order();
+            let next = self.trail.with(|trail| {
+                self.playlist.queue.with(|queue| {
+                    self.related.with_untracked(|cards| {
+                        trail.preview(
+                            behavior,
+                            &detail,
+                            self.part.get_untracked(),
+                            queue.as_ref(),
+                            cards,
+                            order,
+                        )
+                    })
+                })
+            });
+            let upload = match &next {
+                Finish::Local(_) => None,
+                Finish::Queue(target @ Target::Online(_))
+                | Finish::Related(target @ Target::Online(_)) => cached(target),
+                _ => return,
+            };
+            self.next.attempted.replace(Some(id));
+            let client = self.shell.client.get();
+            self.shell.load(
+                self.next.task,
+                Priority::Background,
+                move |app| {
+                    if !client.network().allows_preload() {
+                        return Ok(None);
+                    }
+                    detail.prepare_next(app, next, upload)
+                },
+                move |result| {
+                    if owner == self.shell.identity_epoch.get_untracked()
+                        && eligible.get_untracked() == Some(id)
+                        && let Ok(Some(prepared)) = result
+                    {
+                        self.next.ready.replace(Some(prepared));
+                    }
+                },
+            );
+        });
+    }
+
     pub(in crate::features) fn prefetch_queue(self) {
         let Some(cursor) = self
             .playlist
@@ -460,6 +590,7 @@ impl Player {
         self.levels.flush_volume();
         self.persist();
         let transfer = Transfer {
+            prepared: self.next.take(),
             state: self.checkpoint(),
             full: self.is_fullscreen_untracked(),
             locked: self.is_locked_untracked(),
@@ -497,6 +628,36 @@ fn should_auto_remove_watch_later(
 mod tests {
     use super::*;
     use std::num::NonZeroU64;
+
+    #[test]
+    fn preload_requires_unmetered_wifi_or_wired_and_buffered_foreground_playback() {
+        use nsh_client::{NetworkKind::*, NetworkState};
+        for kind in [Wifi, Wired, Cellular, Offline, Other, Unknown] {
+            assert_eq!(
+                NetworkState::new(kind, false).allows_preload(),
+                matches!(kind, Wifi | Wired)
+            );
+            assert!(!NetworkState::new(kind, true).allows_preload());
+        }
+        let mut native = NativeStatus::initial(1, 45_000, true);
+        native.duration_ms = 60_000;
+        native.state = NativeState::Playing;
+        native.first_frame = true;
+        native.foreground = true;
+        native.buffered_ms = 49_999;
+        assert!(!in_preload_window(&native));
+        native.buffered_ms = 60_000;
+        assert!(in_preload_window(&native));
+        native.position_ms = 44_999;
+        assert!(!in_preload_window(&native));
+        native.position_ms = 59_800;
+        assert!(in_preload_window(&native));
+        native.foreground = false;
+        assert!(!in_preload_window(&native));
+        native.foreground = true;
+        native.state = NativeState::Buffering;
+        assert!(!in_preload_window(&native));
+    }
 
     #[test]
     fn watch_later_auto_remove_respects_platform_setting_parts_and_finish_mode() {

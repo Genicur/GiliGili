@@ -1,3 +1,6 @@
+pub const NEXT_ITEM_WINDOW: std::time::Duration = std::time::Duration::from_secs(15);
+pub const NEXT_ITEM_TTL: std::time::Duration = std::time::Duration::from_secs(60);
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

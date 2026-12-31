@@ -1381,7 +1381,7 @@ impl DetailView {
             return;
         }
         let remaining = status.duration - status.position;
-        if !(0. ..=15.).contains(&remaining)
+        if !(0. ..=media_core::playlist::NEXT_ITEM_WINDOW.as_secs_f64()).contains(&remaining)
             || status.duration <= 0.
             || self.watch.is_private()
             || cx.global::<Incognito>().is_enabled()

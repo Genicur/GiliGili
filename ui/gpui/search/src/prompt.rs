@@ -346,6 +346,7 @@ impl SearchPrompt {
     }
 
     fn changed(&mut self, cx: &mut Context<Self>) {
+        let mut previous = std::mem::take(&mut self.suggestions);
         self.reset();
         cx.notify();
         let input = self.input.read(cx);
@@ -360,6 +361,8 @@ impl SearchPrompt {
             return;
         }
         let keyword = term.to_owned();
+        ui_core::format::retain_search_suggestions(&mut previous, term);
+        self.suggestions = previous;
         let account = self.account;
         let api = application(cx);
         self.request = Some(cx.spawn(async move |view, cx| {
@@ -373,7 +376,14 @@ impl SearchPrompt {
                 .await;
             let _ = view.update(cx, |view, cx| {
                 view.request.take();
+                let selected = view.active.and_then(|i| view.choices.get(i));
                 view.suggestions = response.unwrap_or_default();
+                if let Some(Pick::Search(word)) = selected {
+                    let value = view.input.read(cx).value();
+                    let term = value.trim();
+                    view.active =
+                        Some(suggestion_index(term, word, &view.recent.terms, &view.suggestions));
+                }
                 cx.notify();
             });
         }));
@@ -408,6 +418,16 @@ impl SearchPrompt {
             BrowseHints::entity(cx).clone().update(cx, BrowseHints::reload_default);
         }
     }
+}
+
+fn suggestion_index(term: &str, selected: &str, recent: &[String], remote: &[String]) -> usize {
+    if selected == term {
+        return 0;
+    }
+    suggestions(term, recent, remote)
+        .iter()
+        .position(|(word, _)| *word == selected)
+        .map_or(0, |index| 1 + usize::from(uid(term).is_some()) + index)
 }
 
 fn suggestions<'a>(term: &str, recent: &'a [String], remote: &'a [String]) -> Vec<(&'a str, bool)> {
@@ -946,6 +966,15 @@ impl Render for SearchPrompt {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refreshed_suggestions_track_the_selected_word_or_fall_back_to_the_query() {
+        let recent = ["摄影技巧".to_owned()];
+        let remote = ["摄影技巧", "摄影入门"].map(String::from);
+        assert_eq!(suggestion_index("摄影", "摄影入门", &recent, &remote), 2);
+        assert_eq!(suggestion_index("摄影", "摄影入门", &recent, &[]), 0);
+        assert_eq!(suggestion_index("123", "123教程", &[], &["123教程".into()]), 2);
+    }
 
     #[test]
     fn recent_matches_precede_remote_words_without_repeating_the_query() {
