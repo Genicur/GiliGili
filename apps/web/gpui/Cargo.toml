@@ -5,7 +5,7 @@ resolver = "3"
 
 [package]
 name = "giligili-gpui-web"
-version = "0.1.25"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.100.0"
 publish = false

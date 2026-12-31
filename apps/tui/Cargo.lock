@@ -1423,7 +1423,7 @@ dependencies = [
 
 [[package]]
 name = "giligili-tui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "adapter",
  "app-core",
@@ -2574,7 +2574,7 @@ dependencies = [
 
 [[package]]
 name = "mobile-client"
-version = "0.2.0-dev"
+version = "0.2.0"
 dependencies = [
  "adapter",
  "app-core",
@@ -2713,7 +2713,7 @@ dependencies = [
 
 [[package]]
 name = "nsh-client"
-version = "0.2.0-dev"
+version = "0.2.0"
 dependencies = [
  "app-core",
  "async-channel",
@@ -4921,7 +4921,7 @@ dependencies = [
 
 [[package]]
 name = "ui-nsh"
-version = "0.2.0-dev"
+version = "0.2.0"
 dependencies = [
  "app-core",
  "chrono",

@@ -215,7 +215,7 @@ dependencies = [
 
 [[package]]
 name = "app-ui"
-version = "0.1.25"
+version = "0.2.0"
 dependencies = [
  "app-core",
  "async-channel",
@@ -1983,7 +1983,7 @@ dependencies = [
 
 [[package]]
 name = "giligili-gpui-web"
-version = "0.1.25"
+version = "0.2.0"
 dependencies = [
  "app-core",
  "app-ui",
@@ -7557,7 +7557,7 @@ dependencies = [
 
 [[package]]
 name = "ui-settings"
-version = "0.1.25"
+version = "0.2.0"
 dependencies = [
  "app-core",
  "async-channel",
