@@ -88,6 +88,20 @@ pub(crate) fn overlay() -> View {
     view().bind_motion(&motion().entering(horizontal(10., 0.45, 145.)))
 }
 
+pub(crate) fn video_cover() -> Option<AnimatedValue> {
+    if untracked(reduce_motion) || super::back::returning() {
+        return None;
+    }
+    let progress = animated_value(0.);
+    let _ = progress.timing(1., 165., Easing::Bezier(0.2, 0., 0., 1.));
+    cleanup(move || progress.stop());
+    Some(progress)
+}
+
+pub(crate) fn video_details(view: View) -> View {
+    view.bind_motion(&motion().entering(spec(MotionChannel::TranslateY, 12., 0.55, 155.)))
+}
+
 pub(crate) fn page(ctx: Memo<UiContext>) -> View {
     navigate(ctx, false)
 }

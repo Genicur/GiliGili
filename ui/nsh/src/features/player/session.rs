@@ -20,6 +20,7 @@ impl Player {
     ) -> Self {
         let Launch {
             playlist,
+            cover,
             start_audio,
             transfer,
             opened_from_drawer,
@@ -31,8 +32,15 @@ impl Player {
         let options = returning
             .as_ref()
             .or_else(|| transfer.as_ref().map(|t| &t.state));
-        let starts_full = opened_from_drawer || shell.policy_untracked().player_starts_fullscreen();
-        let full = transfer.as_ref().map_or_else(
+        let policy = shell.policy_untracked();
+        let aspect = if policy.is_phone() && options.is_none() && !listen {
+            detail.get().opening_aspect()
+        } else {
+            None
+        }
+        .unwrap_or(media_core::playback::ASPECT_RATIO);
+        let starts_full = opened_from_drawer || policy.player_starts_fullscreen();
+        let requested_full = transfer.as_ref().map_or_else(
             || {
                 drawer.is_some()
                     || (returning.is_none() && (starts_full || detail.get().local().is_some()))
@@ -50,15 +58,22 @@ impl Player {
             |t| t.intent != Intent::Pause && t.pause_by.is_none_or(|end| end > crate::media_now()),
         );
         let offline = detail.get().local().map(|local| local.key.kind);
-        let locked =
-            full && transfer.as_ref().is_some_and(|t| t.locked) && offline != Some(Kind::Audio);
+        let locked = requested_full
+            && transfer.as_ref().is_some_and(|t| t.locked)
+            && offline != Some(Kind::Audio);
         let on_start = media_core::playback::AutoFullscreen::new(
-            (shell.policy_untracked().is_phone()
-                || (prefs.enter_fullscreen && shell.policy_untracked().is_tablet()))
+            (policy.is_phone() || (prefs.enter_fullscreen && policy.is_tablet()))
                 && options.is_none()
                 && !listen
-                && !full,
+                && !requested_full,
         );
+        let full = requested_full
+            || (policy.auto_fullscreen_on_portrait(aspect)
+                && !shell.in_pip.get_untracked()
+                && untracked(|| {
+                    lifecycle() != Lifecycle::Background
+                        && keyboard_height().0 <= policy.safe_area.bottom
+                }));
         let theater_only = shell.policy_untracked().is_tablet()
             && offline != Some(Kind::Audio)
             && matches!(
@@ -96,6 +111,16 @@ impl Player {
                     .map_or(Mode::Video, |l| l.source.mode()),
             ),
             session: signal(SessionState::Idle),
+            stopped_at_end: signal(false),
+            startup_cover: signal(
+                if !crate::terminal() && !listen && detail.get().is_upload() {
+                    cover.or_else(|| {
+                        nsh_client::catalog::thumbnail(detail.get().video.cover.as_deref(), 640)
+                    })
+                } else {
+                    None
+                },
+            ),
             presentation,
             surface,
             chrome: ChromeVisibility::new(!locked),
@@ -149,7 +174,7 @@ impl Player {
             speed: signal(options.map_or(f64::from(prefs.rate_percent) / 100., |s| s.speed)),
             picture: signal(options.map_or_else(Picture::default, |s| s.picture)),
             sr_override: signal(None),
-            source_aspect: signal(media_core::playback::ASPECT_RATIO),
+            source_aspect: signal(aspect),
             portrait: phone::Portrait::new(),
             video: element_ref(),
             part: signal(
@@ -210,11 +235,19 @@ impl Player {
         };
         shell.sleep.bind(move |wait| p.on_alarm(wait));
         p.listen_for_release();
+        let background = computed(move || {
+            shell.family == UiFamily::Phone
+                && shell.preferences.with(|prefs| prefs.background_playback)
+        });
+        if shell.caps.background_audio {
+            p.bind_background_playback(background);
+        }
         if shell.family == UiFamily::Phone {
             effect(move || {
                 p.width.get();
                 p.shell.ui_ctx.get();
                 p.quality.get();
+                background.get();
                 if p.more_open_untracked() {
                     let at = p.more_focus.get_untracked();
                     let action = p
@@ -225,12 +258,7 @@ impl Player {
             });
         }
         effect(move || {
-            if !shell.can_rotate.get()
-                && matches!(
-                    p.tool.get_untracked(),
-                    Some(Tool::Rotate | Tool::OrientationLock)
-                )
-            {
+            if !shell.can_rotate.get() && p.tool.get_untracked() == Some(Tool::Rotate) {
                 p.tool.set(None);
             }
         });
@@ -545,6 +573,11 @@ impl Player {
         if changed {
             self.end_cast();
             self.watched.reset();
+            if self.shell.policy_untracked().is_phone() && self.detail.get().is_upload() {
+                let aspect = self.detail.get().part_aspect(part);
+                self.source_aspect
+                    .set(aspect.unwrap_or(media_core::playback::ASPECT_RATIO));
+            }
         }
         if changed && self.session_id().is_some() {
             self.on_start.with(|start| start.cancel());
@@ -775,6 +808,9 @@ impl Player {
             "limitMs": source.access.preview_limit().map_or(0, |d| d.as_millis() as u64)
         });
         if !audio_only {
+            if let Some(startup) = &source.startup {
+                props["startup"] = json!(startup);
+            }
             if let Some(height) = source.source_height {
                 props["sourceHeight"] = json!(height);
             }
@@ -982,6 +1018,7 @@ impl Player {
             return;
         }
         if next.output_ready() && !had_output && !next.is_released() && !next.is_error() {
+            self.startup_cover.set(None);
             self.with_catalog_mut(|session| {
                 if let Some(playback) = session {
                     playback.confirm(next.candidate as usize);
@@ -1045,6 +1082,9 @@ impl Player {
         }
         let play = next.playing;
         let ended = next.is_ended();
+        if old_ended != ended {
+            self.stopped_at_end.set(false);
+        }
         let visible = next.foreground;
         let position = next.position_ms;
         let ready = next.output_ready();
@@ -1118,12 +1158,6 @@ impl Player {
             && self
                 .on_start
                 .with(|start| start.take_on_start(&next.playback_phase()));
-        let start_background = self.shell.caps.background_audio
-            && next.playing_audio_in_foreground()
-            && !next.background_audio
-            && !old.playing_audio_in_foreground()
-            && self.mode.get_untracked().audio_only()
-            && untracked(lifecycle) != Lifecycle::Background;
         let duration_ms = next.duration_ms;
         self.session.set(SessionState::Active {
             session_id: active_id,
@@ -1132,19 +1166,20 @@ impl Player {
             native: next,
             pending_seek: next_pending_seek,
         });
-        if start_background {
-            self.video.command("backgroundAudio", json!(active_id));
-        }
         if !released && duration_ms > 0 {
             self.sync_heat(duration_ms);
         }
-        if fullscreen
-            && self.can_auto_fullscreen()
-            && (policy.is_tablet()
-                || (policy.auto_fullscreen_on_portrait(untracked(|| self.inline_aspect()))
-                    && untracked(|| keyboard_height().0 <= policy.safe_area.bottom)))
-        {
-            self.set_full(true);
+        if fullscreen && self.can_auto_fullscreen() {
+            let portrait = policy.auto_fullscreen_on_portrait(untracked(|| self.inline_aspect()));
+            if self.is_fullscreen_untracked() {
+                if policy.is_phone() && !policy.is_landscape() && !portrait {
+                    self.set_full(false);
+                }
+            } else if policy.is_tablet()
+                || (portrait && untracked(|| keyboard_height().0 <= policy.safe_area.bottom))
+            {
+                self.set_full(true);
+            }
         }
         if old_ended && !ended {
             self.credits.seek_started();
@@ -1463,6 +1498,7 @@ impl Player {
     }
 
     pub(super) fn stop_at_end(self) {
+        self.stopped_at_end.set(true);
         if self.is_fullscreen_untracked()
             && self.shell.policy_untracked().is_tablet()
             && self.shell.preferences.with_untracked(|p| p.exit_fullscreen)
@@ -1566,6 +1602,10 @@ impl Player {
 
     pub(in crate::features) fn ended(self) -> bool {
         !self.access.get().is_limited() && self.video_ended()
+    }
+
+    pub(in crate::features) fn can_replay(self) -> bool {
+        self.stopped_at_end.get() && self.ended()
     }
 
     pub(super) fn video_ended(self) -> bool {
@@ -1853,16 +1893,16 @@ impl Player {
                         ToolEntry::action("more-rotate", ROTATE, "切换横竖屏"),
                         Some(MoreToolAction::Rotate),
                     );
-                    push(
-                        ToolEntry::toggle(
-                            "more-orientation",
-                            tokens::icons::LOCK,
-                            "锁定屏幕方向",
-                            self.shell.orientation_locked_untracked(),
-                        ),
-                        Some(MoreToolAction::OrientationLock),
-                    );
                 }
+            }
+            if bar.full && bar.rotate && !bar.tv {
+                push(
+                    crate::kit::player_chrome::orientation_lock_entry(
+                        "more-orientation",
+                        self.shell.orientation_locked_untracked(),
+                    ),
+                    Some(MoreToolAction::OrientationLock),
+                );
             }
             if !bar.visible(Tool::DanmakuSettings) && !self.centered_danmaku_compose_for(bar) {
                 push(
@@ -1936,6 +1976,19 @@ impl Player {
             ToolEntry::submenu("more-end", tokens::icons::REPEAT, "播完后", None),
             Some(MoreToolAction::EndBehavior),
         );
+        if policy.is_phone() && self.shell.caps.background_audio {
+            push(
+                ToolEntry::toggle(
+                    "more-background-playback",
+                    tokens::icons::BACKGROUND_PLAYBACK,
+                    "后台播放",
+                    self.shell
+                        .preferences
+                        .with_untracked(|p| p.background_playback),
+                ),
+                Some(MoreToolAction::BackgroundPlayback),
+            );
+        }
         push(
             ToolEntry::submenu("more-timer", TIMER, "定时暂停", self.shell.sleep.summary()),
             Some(MoreToolAction::Timer),
@@ -2063,6 +2116,33 @@ impl Player {
         self.more_quick_actions.set(quick_tiles);
     }
 
+    pub(super) fn save_playback_preference(
+        self,
+        edit: impl FnOnce(&mut nsh_client::preferences::Preferences),
+    ) {
+        let t = self.triggers;
+        if t.saving.get_untracked() {
+            return;
+        }
+        self.levels.flush_volume();
+        let expected = self.shell.preferences.get_untracked();
+        let mut next = expected.clone();
+        edit(&mut next);
+        if next == expected {
+            return;
+        }
+        let client = self.shell.client.get();
+        t.saving.set(true);
+        t.save.start(async move {
+            let saved = client.update_preferences(expected, next).await;
+            self.shell.preferences.set(client.preferences());
+            t.saving.set(false);
+            if let Err(error) = saved {
+                self.message(describe(&error));
+            }
+        });
+    }
+
     pub(super) fn close_more_tools(self) {
         self.set_surface(PlayerSurface::None);
         self.reveal();
@@ -2080,7 +2160,9 @@ impl Player {
         let Some(Some(action)) = self.more_actions.with(|a| a.get(index).copied()) else {
             return;
         };
-        self.set_surface(PlayerSurface::None);
+        if action != MoreToolAction::BackgroundPlayback {
+            self.set_surface(PlayerSurface::None);
+        }
         self.run_more_action(action);
     }
 
@@ -2088,12 +2170,23 @@ impl Player {
         match action {
             MoreToolAction::Lock => self.activate(Tool::Lock),
             MoreToolAction::Rotate => self.activate(Tool::Rotate),
-            MoreToolAction::OrientationLock => self.activate(Tool::OrientationLock),
+            MoreToolAction::OrientationLock => {
+                if self.is_fullscreen_untracked() && !self.audio_only() {
+                    self.reveal();
+                    self.shell.toggle_orientation_lock(
+                        |_| {},
+                        move || self.message("当前窗口无法锁定方向"),
+                    );
+                }
+            }
             MoreToolAction::Picture => self.activate(Tool::Picture),
             MoreToolAction::Theater => self.activate(Tool::Theater),
             MoreToolAction::Episodes => self.activate(Tool::Episodes),
             MoreToolAction::Video => self.show_menu_from(Menu::Video, None, Some(action)),
             MoreToolAction::AudioOnly => self.toggle_audio(),
+            MoreToolAction::BackgroundPlayback => self.save_playback_preference(|p| {
+                p.background_playback = !p.background_playback;
+            }),
             MoreToolAction::AutoQuality => {
                 self.change_stream(nsh_client::playback::Choice::Automatic)
             }
@@ -2417,12 +2510,6 @@ impl Player {
                     .rotate_screen(move || self.message("当前窗口无法旋转"));
             }
             Tool::Rotate => {}
-            Tool::OrientationLock if self.is_fullscreen_untracked() && !self.audio_only() => {
-                self.reveal();
-                self.shell
-                    .toggle_orientation_lock(|_| {}, move || self.message("当前窗口无法锁定方向"));
-            }
-            Tool::OrientationLock => {}
             Tool::Lock => self.set_locked(!self.is_locked_untracked()),
             Tool::Timer => self.set_surface(PlayerSurface::SleepTimer),
             Tool::Statistics => {

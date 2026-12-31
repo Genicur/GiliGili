@@ -1,7 +1,6 @@
 use super::*;
 use crate::kit::player_chrome::{
-    floating_pill_button, hud_bar_container, hud_icon_button, orientation_lock_button,
-    status_overlay, top_scrim,
+    floating_pill_button, hud_bar_container, hud_icon_button, status_overlay, top_scrim,
 };
 use crate::tokens::TypeScale;
 
@@ -198,7 +197,6 @@ impl Player {
                 move || {
                     stage_side(false)
                         .map(crate::kit::transition::fade(150.))
-                        .gap(px(tokens::space::SM))
                         .child(
                             floating_pill_button(
                                 ctx,
@@ -209,12 +207,6 @@ impl Player {
                             )
                             .test_id("rotate-screen"),
                         )
-                        .child(orientation_lock_button(
-                            ctx,
-                            move || focused(Tool::OrientationLock),
-                            move || self.shell.orientation_locked(),
-                            move || touch(Tool::OrientationLock),
-                        ))
                 },
             ))
             .child(self.resume_button())

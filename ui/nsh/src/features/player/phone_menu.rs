@@ -26,7 +26,8 @@ impl MoreToolAction {
             Danmaku => 9,
             DanmakuList => 10,
             EndBehavior => 11,
-            _ => 12,
+            BackgroundPlayback => 12,
+            _ => usize::MAX,
         }
     }
 }
@@ -77,7 +78,7 @@ impl Player {
         self.more_actions.with(|items| {
             items
                 .iter()
-                .take_while(|a| a.is_some_and(|action| action.phone_rank() < 12))
+                .take_while(|a| a.is_some_and(|action| action.phone_rank() != usize::MAX))
                 .count()
         })
     }
@@ -139,7 +140,9 @@ impl Player {
                                     .into_element()
                             })
                             .child(label(entry.label.clone(), 12., color));
-                        focus_chrome(tile, ctx, focused, || false, tokens::radius::SM)
+                        let highlight =
+                            active && action == Some(MoreToolAction::BackgroundPlayback);
+                        focus_chrome(tile, ctx, focused, move || highlight, tokens::radius::SM)
                     })
                     .collect::<Vec<_>>(),
             )
@@ -451,12 +454,26 @@ impl Player {
                 dismiss,
             )
         } else {
-            let mut config = SheetConfig::new("player-options", menu.title())
-                .translucent()
-                .without_header();
-            config.dim = false;
-            config.content_height = Some(bottom_sheet_chrome(true) + height + 12.);
-            adaptive_sheet(ctx, config, dismiss, body.px(px(12.)).pb(px(8.)))
+            self.phone_options_sheet(menu, height, body.px(px(12.)))
         }
+    }
+
+    pub(super) fn phone_options_sheet(
+        self,
+        menu: Menu,
+        height: f32,
+        body: impl IntoElement + Styled + 'static,
+    ) -> View {
+        let mut config = SheetConfig::new("player-options", menu.title())
+            .translucent()
+            .without_header();
+        config.dim = false;
+        config.content_height = Some(bottom_sheet_chrome(true) + height + 12.);
+        adaptive_sheet(
+            self.shell.ui_ctx,
+            config,
+            move || self.menu_back(menu),
+            body.pb(px(8.)),
+        )
     }
 }

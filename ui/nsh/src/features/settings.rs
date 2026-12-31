@@ -145,7 +145,18 @@ impl Category {
         match self {
             Self::Detail(page) => page.groups(),
             Self::Playback if experience == Experience::Phone => &[
-                ("播放", &[Autoplay, Muted, EndBehavior, Rate, Hold, Skip]),
+                (
+                    "播放",
+                    &[
+                        Autoplay,
+                        Muted,
+                        BackgroundPlayback,
+                        EndBehavior,
+                        Rate,
+                        Hold,
+                        Skip,
+                    ],
+                ),
                 ("画质与音质", &[SuperResolution, AudioQualityChoice]),
                 (
                     "弹幕与字幕",
@@ -1024,6 +1035,7 @@ impl Editor {
             Setting::ResetBuffers => self.shell.can_tune_buffers() && self.custom_buffers.get(),
             Setting::PauseDisconnect => self.shell.caps.audio_disconnect,
             Setting::SystemControls => self.shell.caps.system_media,
+            Setting::BackgroundPlayback => self.shell.caps.background_audio,
             Setting::ClipboardLinks => self.shell.supports_clipboard_links(),
             Setting::PrivateTitle | Setting::TrackButtons => {
                 self.shell.caps.system_media && self.system_controls.get()

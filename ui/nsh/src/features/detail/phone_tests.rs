@@ -98,10 +98,9 @@ pub(in crate::features) fn render_upload(
     details.render()
 }
 
-fn render_fixture(shell: Shell, with_owner: bool) -> View {
+fn render_fixture(shell: Shell, detail: Arc<Detail>) -> View {
     reset_layout(shell);
     let nav = Navigation::new();
-    let detail = sample_upload(with_owner);
     nav.start(Target::Online(detail.requested.clone()));
     let grid_link: GridLink = stored(Rc::new(|_, _| {}));
     let d = Details::new(
@@ -296,12 +295,12 @@ fn render_fixture(shell: Shell, with_owner: bool) -> View {
 
 #[component]
 fn PhoneWithOwner() -> impl IntoElement {
-    crate::with_shell(|shell| render_fixture(shell, true))
+    crate::with_shell(|shell| render_fixture(shell, sample_upload(true)))
 }
 
 #[component]
 fn PhoneMissingOwner() -> impl IntoElement {
-    crate::with_shell(|shell| render_fixture(shell, false))
+    crate::with_shell(|shell| render_fixture(shell, sample_upload(false)))
 }
 
 fn start_fixture<F: Component + 'static>(
@@ -348,6 +347,7 @@ where
                 "smallest_width_dp": smallest_width_dp,
                 "can_rotate": false,
                 "online_audio": true,
+                "background_audio": true,
                 "offline": true,
                 "pip": false,
                 "secure_storage": true,
@@ -1227,7 +1227,7 @@ fn tablet_upload_non_regression_menus_and_action_bar() -> Result<(), String> {
         "id:more-sound",
         "id:more-decode",
         "id:more-rotate",
-        "id:more-orientation-lock",
+        "id:more-orientation",
         "id:more-lock",
     ] {
         assert!(ui.screen().id(removed).is_err(), "unexpected {removed}");
@@ -1463,7 +1463,14 @@ fn player_speed_panel_tracks_video_and_snaps_typed_rates() -> Result<(), String>
         assert!(panel.bounds.origin.y >= px(-1.));
         assert!(panel.bounds.right() <= px(width + 1.));
         assert!(panel.bounds.bottom() <= px(height + 1.));
-        if rate_trigger {
+        if width < height {
+            let value = ui
+                .screen()
+                .layout("id:player-speed-value")?
+                .ok_or("speed")?;
+            assert!(value.bounds.origin.y > stage.bounds.bottom());
+            ui.screen().id("id:player-options >> id:sheet-handle")?;
+        } else if rate_trigger {
             let trigger = ui.screen().layout("id:player-rate")?.ok_or("rate")?;
             assert!(panel.bounds.bottom() <= trigger.bounds.origin.y + px(1.));
         }
@@ -1487,6 +1494,95 @@ fn player_speed_panel_tracks_video_and_snaps_typed_rates() -> Result<(), String>
         ui.wait_for("id:player-speed-default")?;
         send_key(&mut ui, "back")?;
         ui.wait_for_gone("id:player-options", Duration::from_secs(2))?;
+        if !rate_trigger {
+            ui.wait_for("id:more-speed")?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn phone_speed_sheet_preserves_selection_across_rotation() -> Result<(), String> {
+    let (_dir, mut ui) = start_fixture::<PhoneWithOwner>(390., 844., 390)?;
+    ui.wait_for("id:player-more")?;
+    ui.send_host_event("test.active", json!(true))?;
+    ui.press("id:player-more")?;
+    ui.press("id:more-speed")?;
+    let handle = "id:player-options >> id:sheet-handle";
+    ui.wait_for(handle)?;
+    ui.press("id:player-choice-0")?;
+    let selected = "id:player-speed-value >> text:0.5×";
+    ui.wait_for(selected)?;
+    ui.set_viewport(Size {
+        width: px(844.),
+        height: px(390.),
+    })?;
+    ui.wait_for_gone(handle, Duration::from_secs(2))?;
+    ui.wait_for(selected)?;
+    ui.set_viewport(Size {
+        width: px(390.),
+        height: px(844.),
+    })?;
+    ui.wait_for(handle)?;
+    ui.wait_for(selected)?;
+    ui.press("id:player-options-back")?;
+    ui.wait_for("id:more-speed >> text:0.5×")?;
+    Ok(())
+}
+
+#[test]
+fn phone_background_playback_toggles_in_place_and_keeps_video() -> Result<(), String> {
+    let (_dir, mut ui) = start_fixture::<PhoneWithOwner>(390., 844., 390)?;
+    ui.wait_for("id:player-more")?;
+    ui.send_host_event("test.active", json!(true))?;
+    ui.press("id:player-more")?;
+    let id = "id:more-background-playback";
+    ui.wait_for(id)?;
+    assert!(ui.shows("后台播放"));
+    let selected = |screen: &nsh_testing::Screen, enabled| {
+        screen
+            .accessibility_state(id)
+            .is_ok_and(|s| s.selected == enabled)
+            && screen
+                .view_style(id)
+                .is_ok_and(|style| style.is_some_and(|s| s.background_color.is_some() == enabled))
+    };
+    assert!(selected(ui.screen(), false));
+    for (enabled, command) in [(true, "backgroundAudio"), (false, "stopBackgroundAudio")] {
+        ui.clear_commands();
+        ui.press(id)?;
+        ui.wait_until(command, Duration::from_secs(2), |screen| {
+            selected(screen, enabled)
+                && screen.commands().iter().any(|(_, cmd)| {
+                    matches!(cmd, Command::Native { name, args }
+                    if name.as_ref() == command && args.as_i64() == Some(1))
+                })
+        })?;
+        assert_eq!(
+            mobile_client::load_preferences()
+                .map_err(|e| e.to_string())?
+                .background_playback,
+            enabled
+        );
+        ui.clear_commands();
+        for (session, playing) in [(1, false), (2, true), (1, true), (1, true)] {
+            ui.native_event(
+                "id:native-player",
+                "status",
+                json!({"id":session, "phase":"ready", "foreground":true, "playing":playing,
+                    "firstFrame":true, "positionMs":3000, "durationMs":300000}),
+            )?;
+            ui.settle();
+        }
+        let starts = ui.screen().commands().iter().filter(|(_, cmd)| {
+            matches!(cmd, Command::Native { name, .. } if name.as_ref() == "backgroundAudio")
+        }).count();
+        assert_eq!(starts, usize::from(enabled));
+        assert!(ui.screen().id("id:audio-strip-toggle").is_err());
+        ui.back()?;
+        ui.press("id:player-more")?;
+        ui.wait_for(id)?;
+        assert_eq!(ui.screen().accessibility_state(id)?.selected, enabled);
     }
     Ok(())
 }
@@ -1509,6 +1605,7 @@ fn phone_player_tools_and_quality_use_compact_controls() -> Result<(), String> {
     send_key(&mut ui, "back")?;
     ui.press("id:player-tracks")?;
     ui.wait_for("id:player-options")?;
+    ui.screen().id("id:player-options >> id:sheet-handle")?;
     let mut top = None;
     for i in 0..3 {
         let option = ui
@@ -1522,6 +1619,31 @@ fn phone_player_tools_and_quality_use_compact_controls() -> Result<(), String> {
         );
     }
     assert!(!ui.shows("听视频"));
+    Ok(())
+}
+
+#[test]
+fn phone_caption_shortcut_switches_to_bottom_sheet_in_portrait() -> Result<(), String> {
+    let (_dir, mut ui) = start_fixture::<PhoneWithOwner>(560., 920., 560)?;
+    ui.wait_for("id:player-captions")?;
+    ui.press("id:player-captions")?;
+    ui.wait_for("id:caption-import")?;
+    let handle = "id:player-options >> id:sheet-handle";
+    ui.screen().id(handle)?;
+    ui.set_viewport(Size {
+        width: px(915.),
+        height: px(412.),
+    })?;
+    ui.wait_for_gone(handle, Duration::from_secs(2))?;
+    ui.wait_for("id:caption-import")?;
+    ui.set_viewport(Size {
+        width: px(560.),
+        height: px(920.),
+    })?;
+    ui.wait_for(handle)?;
+    ui.wait_for("id:caption-import")?;
+    ui.back()?;
+    ui.wait_for_gone("id:player-options", Duration::from_secs(2))?;
     Ok(())
 }
 
@@ -1579,6 +1701,7 @@ fn phone_caption_actions_survive_import_settings_and_back() -> Result<(), String
     }
     ui.press("id:caption-settings")?;
     ui.wait_for("text:清除本地字幕")?;
+    ui.screen().id("id:player-options >> id:sheet-handle")?;
     ui.back()?;
     ui.wait_for("id:caption-reader")?;
     ui.back()?;
@@ -1610,7 +1733,7 @@ fn phone_landscape_fullscreen_more_omits_hud_and_submenu_duplicates() -> Result<
         "id:more-super-resolution",
         "id:more-decode",
         "id:more-rotate",
-        "id:more-orientation-lock",
+        "id:more-orientation",
         "id:more-lock",
     ] {
         assert!(ui.screen().id(removed).is_err(), "unexpected {removed}");
@@ -1722,6 +1845,45 @@ fn render_parts_fixture(shell: Shell, video: VideoDetail) -> View {
 }
 
 #[component]
+fn PhonePortraitUpload() -> impl IntoElement {
+    crate::with_shell(|shell| {
+        let mut video = sample_upload(true).video.clone();
+        video.parts[0].display_aspect = Some(9. / 16.);
+        render_fixture(shell, Arc::new(Detail::upload_fixture(video)))
+    })
+}
+
+#[test]
+fn portrait_upload_uses_the_full_phone_before_native_video_output() -> Result<(), String> {
+    let (_dir, mut ui, log) = start_rotatable_fixture::<PhonePortraitUpload>(390., 844., 390)?;
+    ui.wait_for("id:detail-player-surface")?;
+    let surface = ui
+        .screen()
+        .layout("id:detail-player-surface")?
+        .ok_or("detail-player-surface")?
+        .bounds;
+    assert_eq!(surface.size, Size::new(px(390.), px(844.)));
+    assert!(ui.screen().id("id:phone-detail").is_err());
+    {
+        let calls = log.lock().unwrap();
+        assert!(calls.contains(&("fullscreen".into(), json!(true))));
+        assert!(!calls.contains(&("rotate".into(), json!("landscape"))));
+    }
+    ui.send_host_event("test.active", json!(true))?;
+    ui.native_event(
+        "id:native-player",
+        "status",
+        json!({
+            "id": 1, "phase": "ready", "foreground": true, "firstFrame": true,
+            "durationMs": 120000, "positionMs": 0, "width": 1920, "height": 1080
+        }),
+    )?;
+    ui.wait_for("id:phone-detail")?;
+    assert!(ui.screen().id("id:player-exit-fullscreen").is_err());
+    Ok(())
+}
+
+#[component]
 fn PhoneWithSectionsAndWarning() -> impl IntoElement {
     crate::with_shell(|shell| {
         reset_layout(shell);
@@ -1788,12 +1950,14 @@ fn PhoneWithSectionsAndWarning() -> impl IntoElement {
             redirected_episode: None,
             parts: vec![
                 VideoPart {
+                    display_aspect: None,
                     number: NonZeroU32::MIN,
                     cid: NonZeroU64::new(7001).unwrap_or(NonZeroU64::MIN),
                     title: "第一话".into(),
                     duration: Some(Duration::from_secs(300)),
                 },
                 VideoPart {
+                    display_aspect: None,
                     number: NonZeroU32::new(2).unwrap_or(NonZeroU32::MIN),
                     cid: NonZeroU64::new(7002).unwrap_or(NonZeroU64::MIN),
                     title: "第二话".into(),
@@ -1934,6 +2098,7 @@ fn AudioBrowser() -> impl IntoElement {
             unreachable!()
         };
         upload.video.parts.push(VideoPart {
+            display_aspect: None,
             number: NonZeroU32::new(2).unwrap_or(NonZeroU32::MIN),
             cid: NonZeroU64::new(7002).unwrap_or(NonZeroU64::MIN),
             title: "第二话".into(),
@@ -1950,14 +2115,12 @@ fn AudioBrowser() -> impl IntoElement {
             .size_full()
             .child(
                 list(100, move |at| {
-                    display_aspect: None,
                     view()
                         .h(px(64.))
                         .label(move || format!("推荐 {}", at.index()))
                         .child(text(move || format!("推荐 {}", at.index())))
                 })
                 .test_id("browse-rows")
-                    display_aspect: None,
                 .estimated_item_size(px(64.))
                 .flex_1(),
             )
@@ -2098,7 +2261,6 @@ fn PendingAudioStrip() -> impl IntoElement {
 #[test]
 fn listen_starts_in_audio_strip_with_loading_preview_and_failure_fallback() -> Result<(), String> {
     let (_dir, mut ui) = start_fixture::<PendingAudioStrip>(390., 844., 390)?;
-            display_aspect: None,
     ui.wait_for("id:start-audio")?;
     assert!(ui.screen().id("id:audio-strip").is_err());
     assert!(ui.screen().id("id:expanded-detail").is_err());
@@ -2188,6 +2350,7 @@ fn TabletLongParts() -> impl IntoElement {
         let mut video = sample_upload(true).video.clone();
         video.parts = (1..=30)
             .map(|i| VideoPart {
+                display_aspect: None,
                 number: NonZeroU32::new(i).unwrap_or(NonZeroU32::MIN),
                 cid: NonZeroU64::new(7000 + u64::from(i)).unwrap_or(NonZeroU64::MIN),
                 title: format!("第 {i} 集 {}", "很长的标题".repeat(10)),
@@ -2350,7 +2513,6 @@ fn hold_to_triple_waits_for_confirmation_and_only_submits_once() -> Result<(), S
 fn bottom_fullscreen_button_fits_and_restores_inline_playback() -> Result<(), String> {
     for (w, h, device) in [
         (320., 690., 320),
-                display_aspect: None,
         (390., 844., 390),
         (540., 300., 320),
         (1280., 800., 800),
@@ -3077,7 +3239,7 @@ fn phone_opening_in_landscape_starts_fullscreen() -> Result<(), String> {
 #[test]
 fn phone_landscape_auto_fullscreen_respects_modals_locks_manual_rotate_and_aspect()
 -> Result<(), String> {
-    let (_dir, mut ui, _log) = start_rotatable_fixture::<PhoneWithOwner>(390., 844., 390)?;
+    let (_dir, mut ui, log) = start_rotatable_fixture::<PhoneWithOwner>(390., 844., 390)?;
     ui.wait_for("id:detail-more")?;
     ui.send_host_event("test.active", json!(true))?;
     ui.press("id:detail-more")?;
@@ -3094,20 +3256,29 @@ fn phone_landscape_auto_fullscreen_respects_modals_locks_manual_rotate_and_aspec
     ui.set_viewport(Size::new(px(844.), px(390.)))?;
     ui.wait_for("id:player-exit-fullscreen")?;
 
-    ui.press("id:lock-orientation")?;
-    ui.wait_until("orientation locked", Duration::from_secs(2), |s| {
-        s.accessibility_state("id:lock-orientation")
-            .is_ok_and(|state| state.selected)
-    })?;
-    ui.set_viewport(Size::new(px(390.), px(844.)))?;
-    assert!(ui.screen().id("id:player-exit-fullscreen").is_ok());
-
-    ui.set_viewport(Size::new(px(844.), px(390.)))?;
-    ui.press("id:lock-orientation")?;
-    ui.wait_until("orientation unlocked", Duration::from_secs(2), |s| {
-        s.accessibility_state("id:lock-orientation")
-            .is_ok_and(|state| !state.selected)
-    })?;
+    assert!(ui.screen().id("id:lock-orientation").is_err());
+    for (locked, command) in [(false, "lock"), (true, "unlock")] {
+        ui.press("id:player-more")?;
+        ui.wait_for("id:more-orientation")?;
+        assert_eq!(
+            ui.screen()
+                .accessibility_state("id:more-orientation")?
+                .selected,
+            locked
+        );
+        ui.press("id:more-orientation")?;
+        ui.wait_until(command, Duration::from_secs(2), |_| {
+            log.lock()
+                .unwrap()
+                .contains(&("rotate".into(), json!(command)))
+        })?;
+        ui.wait_for_gone("id:player-more-tools", Duration::from_secs(2))?;
+        if !locked {
+            ui.set_viewport(Size::new(px(390.), px(844.)))?;
+            assert!(ui.screen().id("id:player-exit-fullscreen").is_ok());
+            ui.set_viewport(Size::new(px(844.), px(390.)))?;
+        }
+    }
 
     ui.press("id:rotate-screen")?;
     ui.set_viewport(Size::new(px(390.), px(844.)))?;

@@ -9,42 +9,10 @@ pub use ui_nsh_widgets::player::*;
 
 pub(crate) const AUTO_HIDE_DELAY: Duration = Duration::from_secs(2);
 
-pub fn orientation_lock_button(
-    ctx: Memo<UiContext>,
-    focused: impl Fn() -> bool + Copy + 'static,
-    locked: impl Fn() -> bool + Copy + 'static,
-    on_press: impl Fn() + Copy + 'static,
-) -> impl IntoElement {
-    dynamic(move || {
-        let is_locked = locked();
-        let glyph = if is_locked {
-            tokens::icons::LOCK
-        } else {
-            tokens::icons::UNLOCK
-        };
-        let name = if is_locked {
-            "解锁屏幕方向"
-        } else {
-            "锁定屏幕方向"
-        };
-        let button = floating_icon_button(ctx, glyph, name, focused, move || is_locked, on_press)
-            .accessibility_state(move || crate::kit::style::selection(is_locked))
-            .test_id("lock-orientation");
-        if is_locked {
-            button
-                .bg(tokens::PLAYER_ACCENT.rgba().opacity(0.28))
-                .border_color(move || {
-                    if crate::kit::focus::shows_focus(ctx.get(), focused()) {
-                        tokens::FOCUS_RING.rgba()
-                    } else {
-                        tokens::PLAYER_ACCENT.rgba()
-                    }
-                })
-        } else {
-            button
-        }
-    })
+pub fn orientation_lock_entry(id: &'static str, locked: bool) -> ToolEntry {
+    ToolEntry::toggle(id, tokens::icons::LOCK, "锁定屏幕方向", locked)
 }
+
 pub fn hud_bar_container(ctx: Memo<UiContext>, fullscreen: bool) -> View {
     view()
         .w_full()

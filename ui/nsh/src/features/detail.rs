@@ -257,6 +257,23 @@ pub(super) fn page(
     }
     let request = Task::new();
     let loading = signal_with(None, SignalEquals::Never);
+    let opening_video = match (&link, &launch) {
+        (
+            Target::Online(video),
+            LaunchMode::Fresh {
+                start_audio: false, ..
+            },
+        ) if !crate::terminal() => Some(video),
+        _ => None,
+    };
+    let cover = opening_video.and_then(|video| browser?.upload_cover(video));
+    let phone_video = opening_video.is_some() && shell.policy_untracked().is_phone();
+    let prepared = browser.and_then(|b| b.take_upload(&link));
+    let opening_aspect = opening_video
+        .filter(|_| phone_video)
+        .and_then(|video| prepared.as_ref()?.opening_aspect(video))
+        .unwrap_or(media_core::playback::ASPECT_RATIO);
+    let prepared = stored(prepared);
     let target = stored(link);
     let follow = match &launch {
         LaunchMode::Fresh { follow, .. } => *follow,
@@ -267,6 +284,7 @@ pub(super) fn page(
     let load = move || {
         loading.set(None);
         let link = target.get();
+        let prepared = prepared.replace(None);
         let client = shell.client.get();
         let sync = shell.preferences.with_untracked(|p| p.watch_sync);
         let remember = shell.preferences.with_untracked(|p| p.remember());
@@ -275,7 +293,7 @@ pub(super) fn page(
             Priority::Playback,
             move |app| match link {
                 Target::Online(link) | Target::Comment(link, _) => {
-                    catalog::detail_with_sync(app, link, remember, sync)
+                    catalog::open_upload(app, link, remember, sync, prepared)
                 }
                 Target::TimedSeries(link, start) => {
                     catalog::open_season(app, link, Some(start), remember, sync, None)
@@ -363,7 +381,41 @@ pub(super) fn page(
     let ctx = shell.ui_ctx;
     #[cfg(feature = "screenshots")]
     let captured = stored(None);
-    let page = crate::kit::transition::page(shell.ui_ctx)
+    let animation = phone_video.then(kit::transition::video_cover).flatten();
+    let pending_cover = (cover.is_some()
+        && ctx
+            .get_untracked()
+            .auto_fullscreen_on_portrait(opening_aspect))
+    .then(|| signal(true));
+    let entrance = player::Entrance {
+        animation,
+        pending_cover,
+    };
+    let portrait_cover = pending_cover.zip(cover.clone()).map(|(pending, url)| {
+        when(
+            move || pending.get() && !loading.with(|result| matches!(result, Some(Err(_)))),
+            move || {
+                let insets = computed(move || player::opening_insets(ctx.get(), opening_aspect));
+                player::startup_cover(
+                    url.clone(),
+                    player::Entrance {
+                        animation,
+                        pending_cover: None,
+                    },
+                )
+                .left_0()
+                .right_0()
+                .top(move || px(insets.get().0))
+                .bottom(move || px(insets.get().1))
+            },
+        )
+    });
+    let page = if phone_video {
+        view()
+    } else {
+        kit::transition::page(ctx)
+    };
+    let page = page
         .absolute()
         .inset_0()
         .bg(tokens::BG)
@@ -390,7 +442,7 @@ pub(super) fn page(
                     }
                     captured.replace(Some(details));
                 }
-                details.render().into_element()
+                details.render_entering(entrance).into_element()
             }),
             state => view()
                 .size_full()
@@ -398,17 +450,53 @@ pub(super) fn page(
                 .pb(move || px(ctx.get().overscan_padding().bottom))
                 .pl(move || px(ctx.get().overscan_padding().left))
                 .pr(move || px(ctx.get().overscan_padding().right))
+                .child(
+                    cover
+                        .as_ref()
+                        .filter(|_| state.is_none() && pending_cover.is_none())
+                        .map(|url| {
+                            let layout = computed(move || {
+                                let policy = ctx.get();
+                                let frame = Layout::read(
+                                    policy,
+                                    policy.player_starts_fullscreen()
+                                        || policy.auto_fullscreen_on_portrait(opening_aspect)
+                                        || policy.auto_fullscreen_on_landscape(
+                                            shell.can_rotate.get(),
+                                            opening_aspect,
+                                        ),
+                                    opening_aspect,
+                                );
+                                if policy.is_tablet() {
+                                    frame.tablet_upload()
+                                } else {
+                                    frame
+                                }
+                            });
+                            player::startup_cover(url.clone(), entrance)
+                                .left(move || px(layout.get().x))
+                                .top(move || px(layout.get().y))
+                                .w(move || px(layout.get().player_w))
+                                .h(move || px(layout.get().player_h))
+                        }),
+                )
                 .child(icon_button(ctx, BACK, "返回", || false, || false, back))
                 .child(match state {
-                    Some(Err(message)) => Notice::Error
-                        .action(ctx, message, "重试", || false, load)
-                        .into_element(),
-                    _ => Notice::Loading
-                        .panel(ctx, "正在加载详情…", None)
-                        .into_element(),
+                    Some(Err(message)) => Some(
+                        Notice::Error
+                            .action(ctx, message, "重试", || false, load)
+                            .into_element(),
+                    ),
+                    _ if cover.is_none() => Some(
+                        Notice::Loading
+                            .panel(ctx, "正在加载详情…", None)
+                            .into_element(),
+                    ),
+                    _ => None,
                 })
                 .into_element(),
-        }));
+        }))
+        .child(portrait_cover);
     #[cfg(feature = "screenshots")]
     if let Some(route) = shell.screenshot_route.get() {
         return feed::screenshots::report(page, move || {
@@ -765,6 +853,7 @@ impl Details {
             data,
             player::Launch {
                 playlist: nav.playlist,
+                cover: browser.and_then(|b| b.upload_cover(&data.get().requested)),
                 start_audio,
                 transfer,
                 opened_from_drawer: nav.opened_from_drawer(),
@@ -857,11 +946,8 @@ impl Details {
             if crate::terminal() {
                 layout = terminal::inline(layout, reading_lower);
             }
-            if !ime
-                && let Some((expanded, compact)) = bounds
-                && let Some(height) = phone_stage.preview_height()
-            {
-                layout.player_h = height.clamp(compact, expanded);
+            if policy.is_phone() && policy.window != crate::policy::WindowClass::ShortWide {
+                layout.player_h = phone_stage.height(layout.player_h, bounds, ime);
             }
             if tablet_upload {
                 layout = layout.tablet_upload();
@@ -1247,6 +1333,11 @@ impl Details {
             }
         }
         if shell.family == UiFamily::Phone {
+            effect(move || {
+                if !this.phone_replay_available() {
+                    this.phone_stage.reset_replay();
+                }
+            });
             effect(move || {
                 if this.discussion.in_replies() {
                     this.phone_stage.clear_pin();
@@ -2432,6 +2523,10 @@ impl Details {
     }
 
     fn render(self) -> View {
+        self.render_entering(player::Entrance::default())
+    }
+
+    fn render_entering(self, entrance: player::Entrance) -> View {
         let g = self.layout;
         let ctx = self.shell.ui_ctx;
         let tv_inline_card = move || {
@@ -2498,21 +2593,34 @@ impl Details {
                             .overflow_hidden()
                             .items_center()
                             .bg(rgb(tokens::player::CANVAS))
-                            .child(self.player.stage(move || self.portrait_actions()).max_w(
-                                move || {
-                                    let frame = g.get();
-                                    px(
-                                        if frame.two_pane
-                                            && !crate::terminal()
-                                            && !self.player.showing_story()
-                                            && !self.tablet_upload()
-                                        {
-                                            frame.player_h * 16. / 9.
-                                        } else {
-                                            frame.player_w
-                                        },
+                            .child(
+                                self.player
+                                    .stage(entrance, move || self.portrait_actions())
+                                    .accessibility_elements_hidden(move || {
+                                        self.phone_stage.folded()
+                                    })
+                                    .style_when(
+                                        move || self.phone_stage.folded(),
+                                        |s| s.pointer_events(PointerEvents::None),
                                     )
-                                },
+                                    .max_w(move || {
+                                        let frame = g.get();
+                                        px(
+                                            if frame.two_pane
+                                                && !crate::terminal()
+                                                && !self.player.showing_story()
+                                                && !self.tablet_upload()
+                                            {
+                                                frame.player_h * 16. / 9.
+                                            } else {
+                                                frame.player_w
+                                            },
+                                        )
+                                    }),
+                            )
+                            .child(when(
+                                move || self.phone_replay_available(),
+                                move || self.phone_replay(),
                             ))
                             .child(when(
                                 move || {
@@ -2525,7 +2633,10 @@ impl Details {
                     )
                     .child(
                         match self.workspace {
-                            Workspace::Phone(_, panel) => self.phone_workspace(panel),
+                            Workspace::Phone(_, panel) => self.phone_workspace(panel).when(
+                                entrance.animation.is_some() && !ctx.get_untracked().is_landscape(),
+                                kit::transition::video_details,
+                            ),
                             Workspace::LargeScreen(..) => self.large_workspace(),
                         }
                         .when(crate::terminal(), |v| {

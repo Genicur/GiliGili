@@ -544,6 +544,7 @@ enum Setting {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum MoreAction {
     Navigate(Tool),
+    OrientationLock,
     AudioOnly,
     Medals,
     Shields,
@@ -567,16 +568,12 @@ pub(super) enum Tool {
     Timer,
     Picture,
     Rotate,
-    OrientationLock,
     Lock,
 }
 
 impl Tool {
     fn in_bar(self) -> bool {
-        !matches!(
-            self,
-            Self::Picture | Self::Rotate | Self::OrientationLock | Self::Lock
-        )
+        !matches!(self, Self::Picture | Self::Rotate | Self::Lock)
     }
 }
 
@@ -866,7 +863,6 @@ pub(super) fn page(
                 }
                 if shell.can_rotate.get() {
                     list.push(Tool::Rotate);
-                    list.push(Tool::OrientationLock);
                 }
                 list.push(Tool::Lock);
             }
@@ -903,12 +899,7 @@ pub(super) fn page(
         cleanup(move || shell.terminal_readonly_panel.set(false));
     }
     effect(move || {
-        if !shell.can_rotate.get()
-            && matches!(
-                r.focus.get_untracked(),
-                Tool::Rotate | Tool::OrientationLock
-            )
-        {
+        if !shell.can_rotate.get() && r.focus.get_untracked() == Tool::Rotate {
             r.focus.set(Tool::Play);
         }
     });
@@ -1926,6 +1917,18 @@ impl Room {
                 ),
                 Some(MoreAction::AudioOnly),
             );
+            if shell.can_rotate.get_untracked()
+                && self.expanded()
+                && !self.audio_only.get_untracked()
+            {
+                push(
+                    crate::kit::player_chrome::orientation_lock_entry(
+                        "live-more-orientation",
+                        shell.orientation_locked_untracked(),
+                    ),
+                    Some(MoreAction::OrientationLock),
+                );
+            }
             let medal_summary = self.chat.interactions.medals.with_untracked(|m| {
                 m.wearing()
                     .map(|item| format!("{} Lv.{}", item.name, item.level))
@@ -2009,6 +2012,13 @@ impl Room {
         let parent = (self.shell.family == UiFamily::LargeScreen).then_some(action);
         match action {
             MoreAction::Navigate(t) => self.activate(t),
+            MoreAction::OrientationLock => {
+                self.reveal();
+                self.shell.toggle_orientation_lock(
+                    |_| {},
+                    move || self.notify("当前窗口无法锁定方向".into()),
+                );
+            }
             MoreAction::AudioOnly => self.set_audio_only(!self.audio_only.get_untracked()),
             MoreAction::Medals => self.chat.interactions.open_medals(self),
             MoreAction::Shields => {
@@ -2187,10 +2197,6 @@ impl Room {
             Tool::Rotate => self
                 .shell
                 .rotate_screen(move || self.notify("当前窗口无法旋转".into())),
-            Tool::OrientationLock => self.shell.toggle_orientation_lock(
-                |_| {},
-                move || self.notify("当前窗口无法锁定方向".into()),
-            ),
             Tool::Lock if self.audio_only.get_untracked() => {
                 self.notify("仅听直播模式无需锁定控件".into())
             }
@@ -2447,13 +2453,6 @@ impl Room {
             Tool::Rotate => floating_pill_button(ctx, ROTATE, "切换横竖屏", focused, press)
                 .test_id("rotate-screen")
                 .into_element(),
-            Tool::OrientationLock => crate::kit::player_chrome::orientation_lock_button(
-                ctx,
-                focused,
-                move || self.shell.orientation_locked(),
-                press,
-            )
-            .into_element(),
             Tool::Previous => {
                 hud_icon_button(ctx, PREV, "上一个直播间", focused, || false, press).into_element()
             }
@@ -3876,12 +3875,7 @@ impl Room {
             ))
             .child(when(
                 move || self.expanded() && self.visible.get() && self.shell.can_rotate.get(),
-                move || {
-                    stage_side(false)
-                        .gap(px(tokens::space::SM))
-                        .child(self.control(Tool::Rotate))
-                        .child(self.control(Tool::OrientationLock))
-                },
+                move || stage_side(false).child(self.control(Tool::Rotate)),
             ))
             .child(dynamic(move || self.levels.indicator()))
     }
@@ -4299,7 +4293,7 @@ mod tests {
         let private = tempfile::tempdir().map_err(|e| e.to_string())?;
         let root = windowed_root::<LiveWheelFixture>()
             .app_id("io.github.giligili.live-wheel")
-            .capabilities_json(r#"{"host":["giligili.environment","giligili.getEnvironment","giligili.key","giligili.shortcut","giligili.codecs","giligili.fullscreen","giligili.testLock","giligili.testResetVolume"]}"#);
+            .capabilities_json(r#"{"host":["giligili.environment","giligili.getEnvironment","giligili.key","giligili.shortcut","giligili.codecs","giligili.fullscreen","giligili.canRotate","giligili.rotate","giligili.testLock","giligili.testResetVolume"]}"#);
         let mut cfg = EngineConfig::new(root);
         cfg.environment.os = Os::Android;
         cfg.viewport = Size {
@@ -4314,6 +4308,7 @@ mod tests {
                 "tv": false,
                 "device_kind": "handheld",
                 "smallest_width_dp": width,
+                "can_rotate": false,
                 "secure_storage": false,
                 "offline_replay": true,
                 "files": storage.files(),
@@ -4324,6 +4319,8 @@ mod tests {
             .handle("giligili.codecs", |call| call.resolve(json!(["video/avc"])));
         cfg.host
             .handle("giligili.fullscreen", |call| call.resolve(Value::Null));
+        cfg.host
+            .handle("giligili.rotate", |call| call.resolve(json!(true)));
         let mut ui = Headless::start(cfg).map_err(|e| e.to_string())?;
         ui.first_render()?;
         ui.wait_for("id:live-stage")?;
@@ -4586,6 +4583,29 @@ mod tests {
         ui.wait_for("id:locked-stage")?;
         assert_eq!(prop_f64(&ui, "pictureFit")?, auto_fit);
         reset_live_volume(&mut ui)?;
+        Ok(())
+    }
+
+    #[test]
+    fn live_fullscreen_orientation_lock_is_in_more() -> Result<(), String> {
+        let storage = crate::fixture_root();
+        let (_dir, mut ui) = open_live_fixture(&storage, 412)?;
+        ui.send_host_event("giligili.canRotate", json!(true))?;
+        ui.set_viewport(Size::new(px(844.), px(390.)))?;
+        ui.wait_for("id:rotate-screen")?;
+        ui.screen().id("id:lock-controls")?;
+        assert!(ui.screen().id("id:lock-orientation").is_err());
+        let toggle = "id:live-more-orientation";
+        for state in [nsh_core::Checked::False, nsh_core::Checked::True] {
+            ui.press("id:live-more")?;
+            ui.wait_for(toggle)?;
+            assert_eq!(
+                ui.screen().accessibility_state(toggle)?.checked,
+                Some(state)
+            );
+            ui.press(toggle)?;
+            ui.wait_for_gone(toggle, Duration::from_secs(2))?;
+        }
         Ok(())
     }
 
