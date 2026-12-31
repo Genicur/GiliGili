@@ -21,6 +21,8 @@ import {
   buildFmp4InitSegment,
   buildFmp4MediaSegment,
   classifyLiveStream,
+  createTsSegmentAppender,
+  createTsTimeline,
   demuxMpegTsPackets,
   parseAudioSpecificConfig,
   parseAvcDecoderConfig,
@@ -1440,5 +1442,624 @@ describe("createVodMsePlayer external AbortSignal cancellation", () => {
         globalThis.window = origWindow;
       }
     });
+  });
+});
+
+describe("live-player TS timeline alignment and 33-bit wrap", () => {
+  const sampleVideo = (dts, duration = 3000) => ({ dts, duration });
+  const sampleAudio = (dts90k, sampleRate = 48000, duration = 1024) => ({
+    dts: Math.round((dts90k / 90000) * sampleRate),
+    dts90k,
+    duration,
+  });
+
+  it("aligns audio lagging behind video to a common 90kHz anchor", () => {
+    const timeline = createTsTimeline();
+    const res = timeline.resolveSegment({
+      videoSamples: [sampleVideo(900000, 3000), sampleVideo(903000, 3000)],
+      audioSamples: [sampleAudio(945000, 48000), sampleAudio(946920, 48000)],
+      sampleRate: 48000,
+    });
+    assert.equal(res.anchor90k, 900000);
+    assert.equal(res.videoBaseDecodeTime, 0);
+    assert.equal(res.audioBaseDecodeTime, 24000);
+  });
+
+  it("aligns audio leading video to a common anchor without negative tfdt", () => {
+    const timeline = createTsTimeline();
+    const res = timeline.resolveSegment({
+      videoSamples: [sampleVideo(945000, 3000)],
+      audioSamples: [sampleAudio(900000, 48000)],
+      sampleRate: 48000,
+    });
+    assert.equal(res.anchor90k, 900000);
+    assert.equal(res.audioBaseDecodeTime, 0);
+    assert.equal(res.videoBaseDecodeTime, 45000);
+  });
+
+  it("handles audio-only or video-only first segments before the other track arrives", () => {
+    const audioFirst = createTsTimeline();
+    const a1 = audioFirst.resolveSegment({
+      audioSamples: [sampleAudio(180000, 44100), sampleAudio(182090, 44100)],
+      sampleRate: 44100,
+    });
+    assert.equal(a1.audioBaseDecodeTime, 0);
+    assert.equal(a1.videoBaseDecodeTime, null);
+    const a2 = audioFirst.resolveSegment({
+      videoSamples: [sampleVideo(225000, 3000)],
+      audioSamples: [sampleAudio(225000, 44100)],
+      sampleRate: 44100,
+    });
+    assert.equal(a2.videoBaseDecodeTime, 45000);
+    assert.equal(a2.audioBaseDecodeTime, 22050);
+
+    const videoFirst = createTsTimeline();
+    const v1 = videoFirst.resolveSegment({
+      videoSamples: [sampleVideo(360000, 3000)],
+      sampleRate: 48000,
+    });
+    assert.equal(v1.videoBaseDecodeTime, 0);
+    assert.equal(v1.audioBaseDecodeTime, null);
+    const v2 = videoFirst.resolveSegment({
+      videoSamples: [sampleVideo(450000, 3000)],
+      audioSamples: [sampleAudio(405000, 48000)],
+      sampleRate: 48000,
+    });
+    assert.equal(v2.videoBaseDecodeTime, 90000);
+    assert.equal(v2.audioBaseDecodeTime, 24000);
+  });
+
+  it("unwraps 33-bit MPEG-TS DTS rollover monotonically and clears state on reset", () => {
+    const MOD33 = 8589934592;
+    const timeline = createTsTimeline();
+    const beforeWrap = MOD33 - 90000;
+    const afterWrap = 90000;
+
+    const seg1 = timeline.resolveSegment({
+      videoSamples: [sampleVideo(beforeWrap, 90000)],
+      audioSamples: [sampleAudio(beforeWrap + 45000, 48000, 1024)],
+      sampleRate: 48000,
+    });
+    assert.equal(seg1.videoBaseDecodeTime, 0);
+    assert.equal(seg1.audioBaseDecodeTime, 24000);
+
+    const seg2 = timeline.resolveSegment({
+      videoSamples: [sampleVideo(afterWrap, 90000)],
+      audioSamples: [sampleAudio(afterWrap + 45000, 48000, 1024)],
+      sampleRate: 48000,
+    });
+    assert.equal(seg2.videoBaseDecodeTime, 180000);
+    assert.equal(seg2.audioBaseDecodeTime, 120000);
+
+    const segBackward = timeline.resolveSegment({
+      videoSamples: [sampleVideo(afterWrap + 30000, 3000)],
+      audioSamples: [sampleAudio(afterWrap + 30000, 48000, 1024)],
+      sampleRate: 48000,
+    });
+    assert.equal(segBackward.videoBaseDecodeTime, 270000);
+    assert.equal(segBackward.audioBaseDecodeTime, 121024);
+
+    timeline.reset();
+    const fresh = timeline.resolveSegment({
+      videoSamples: [sampleVideo(500000, 3000)],
+      audioSamples: [sampleAudio(500000, 48000, 1024)],
+      sampleRate: 48000,
+    });
+    assert.equal(fresh.anchor90k, 500000);
+    assert.equal(fresh.videoBaseDecodeTime, 0);
+    assert.equal(fresh.audioBaseDecodeTime, 0);
+  });
+
+  it("handles A/V straddling the 33-bit boundary on the first segment and trims pre-anchor audio frames", () => {
+    const MOD33 = 8589934592;
+
+    const vBeforeA = createTsTimeline();
+    const s1 = vBeforeA.resolveSegment({
+      videoSamples: [sampleVideo(MOD33 - 45000, 3000)],
+      audioSamples: [sampleAudio(45000, 48000, 1024)],
+      sampleRate: 48000,
+    });
+    assert.equal(s1.videoBaseDecodeTime, 0);
+    assert.equal(s1.audioBaseDecodeTime, 48000);
+    assert.equal(s1.audioDropCount, 0);
+
+    const aBeforeV = createTsTimeline();
+    const s2 = aBeforeV.resolveSegment({
+      videoSamples: [sampleVideo(45000, 3000)],
+      audioSamples: [sampleAudio(MOD33 - 45000, 48000, 1024)],
+      sampleRate: 48000,
+    });
+    assert.equal(s2.audioBaseDecodeTime, 0);
+    assert.equal(s2.videoBaseDecodeTime, 90000);
+    assert.equal(s2.audioDropCount, 0);
+
+    const preAnchorAllDrop = createTsTimeline();
+    preAnchorAllDrop.resolveSegment({
+      videoSamples: [sampleVideo(945000, 3000)],
+      sampleRate: 48000,
+    });
+    const allDropped = preAnchorAllDrop.resolveSegment({
+      audioSamples: [sampleAudio(900000, 48000, 1024)],
+      sampleRate: 48000,
+    });
+    assert.equal(allDropped.audioDropCount, 1);
+    assert.equal(allDropped.audioBaseDecodeTime, null);
+
+    const preAnchorPartial = createTsTimeline();
+    preAnchorPartial.resolveSegment({
+      videoSamples: [sampleVideo(945000, 3000)],
+      sampleRate: 48000,
+    });
+    const partial = preAnchorPartial.resolveSegment({
+      audioSamples: [
+        sampleAudio(941160, 48000, 1024),
+        sampleAudio(943080, 48000, 1024),
+        sampleAudio(945000, 48000, 1024),
+        sampleAudio(946920, 48000, 1024),
+      ],
+      sampleRate: 48000,
+    });
+    assert.equal(partial.audioDropCount, 2);
+    assert.equal(partial.audioBaseDecodeTime, 0);
+
+    const longAudioThenVideo = createTsTimeline();
+    const half33 = 4294967296;
+    longAudioThenVideo.resolveSegment({
+      audioSamples: [sampleAudio(90000, 48000, 1024)],
+      sampleRate: 48000,
+    });
+    longAudioThenVideo.resolveSegment({
+      audioSamples: [sampleAudio(90000 + half33 - 90000, 48000, 1024)],
+      sampleRate: 48000,
+    });
+    const lateVideo = longAudioThenVideo.resolveSegment({
+      videoSamples: [sampleVideo((90000 + half33 + 180000) % MOD33, 3000)],
+      audioSamples: [sampleAudio((90000 + half33 + 180000) % MOD33, 48000, 1024)],
+      sampleRate: 48000,
+    });
+    assert.equal(lateVideo.videoBaseDecodeTime, half33 + 180000);
+
+    const postStartBackJump = createTsTimeline();
+    const initDual = postStartBackJump.resolveSegment({
+      videoSamples: [sampleVideo(900000, 3000)],
+      audioSamples: [sampleAudio(900000, 48000, 1024), sampleAudio(901920, 48000, 1024)],
+      sampleRate: 48000,
+    });
+    assert.equal(initDual.audioBaseDecodeTime, 0);
+    assert.equal(initDual.audioDropCount, 0);
+    const jumpedBack = postStartBackJump.resolveSegment({
+      videoSamples: [sampleVideo(450000, 3000)],
+      audioSamples: [sampleAudio(450000, 48000, 1024), sampleAudio(451920, 48000, 1024)],
+      sampleRate: 48000,
+    });
+    assert.equal(jumpedBack.audioDropCount, 0);
+    assert.equal(jumpedBack.audioBaseDecodeTime, 2048);
+
+    const longVideoThenAudioOnly = createTsTimeline();
+    longVideoThenAudioOnly.resolveSegment({
+      videoSamples: [sampleVideo(90000, 3000)],
+      sampleRate: 48000,
+    });
+    longVideoThenAudioOnly.resolveSegment({
+      videoSamples: [sampleVideo(90000 + half33 - 90000, 3000)],
+      sampleRate: 48000,
+    });
+    const lateAudioOnly = longVideoThenAudioOnly.resolveSegment({
+      audioSamples: [sampleAudio((90000 + half33 + 180000) % MOD33, 48000, 1024)],
+      sampleRate: 48000,
+    });
+    assert.equal(lateAudioOnly.audioDropCount, 0);
+    assert.equal(
+      lateAudioOnly.audioBaseDecodeTime,
+      Math.round(((half33 + 180000) / 90000) * 48000),
+    );
+  });
+
+  it("maintains zero cumulative A/V drift across 10 consecutive 60fps segments", () => {
+    const timeline = createTsTimeline();
+    const frameDur90k = 1500;
+    const framesPerSeg = 60;
+    const audioFramesPerSeg = 47;
+    const sampleRate = 48000;
+    const base90k = 900000;
+
+    let maxDriftSec = 0;
+    for (let seg = 0; seg < 10; seg += 1) {
+      const segStart90k = base90k + seg * framesPerSeg * frameDur90k;
+      const videoSamples = [];
+      for (let f = 0; f < framesPerSeg; f += 1) {
+        videoSamples.push(
+          sampleVideo(
+            segStart90k + f * frameDur90k,
+            f === framesPerSeg - 1 ? 3000 : frameDur90k,
+          ),
+        );
+      }
+      const audioSamples = [];
+      for (let a = 0; a < audioFramesPerSeg; a += 1) {
+        const globalAudioIdx = seg * audioFramesPerSeg + a;
+        const dts90k = base90k + Math.round((globalAudioIdx * 1024 * 90000) / sampleRate);
+        audioSamples.push(sampleAudio(dts90k, sampleRate, 1024));
+      }
+      const res = timeline.resolveSegment({ videoSamples, audioSamples, sampleRate });
+      const expectedVideoTfdt = seg * framesPerSeg * frameDur90k;
+      assert.equal(res.videoBaseDecodeTime, expectedVideoTfdt);
+      const videoSec = res.videoBaseDecodeTime / 90000;
+      const audioSec = res.audioBaseDecodeTime / sampleRate;
+      const driftSec = Math.abs(videoSec - audioSec);
+      if (driftSec > maxDriftSec) maxDriftSec = driftSec;
+    }
+    assert.ok(maxDriftSec < 0.05, `expected drift < 0.05s, got ${maxDriftSec}`);
+  });
+
+  it("synchronously creates all SourceBuffers before first appendBuffer and buffers single-track initial segments", async () => {
+    const avcC = new Uint8Array([
+      1, 0x64, 0x00, 0x28, 0xff, 0xe1, 0x00, 0x04, 0x67, 0x64, 0x00, 0x28, 0x01, 0x00, 0x02,
+      0x68, 0xee,
+    ]);
+    const asc = new Uint8Array([0x11, 0x90]);
+
+    function createStrictMediaSource() {
+      const events = [];
+      let haveMetadata = false;
+      const sourceBuffers = [];
+      const ms = {
+        readyState: "open",
+        sourceBuffers,
+        events,
+        addSourceBuffer(mime) {
+          events.push({ op: "addSourceBuffer", mime });
+          if (haveMetadata) {
+            throw Object.assign(new Error("QuotaExceededError"), {
+              name: "QuotaExceededError",
+            });
+          }
+          const listeners = new Map();
+          const sb = {
+            mime,
+            updating: false,
+            appended: [],
+            addEventListener(type, fn) {
+              if (!listeners.has(type)) listeners.set(type, new Set());
+              listeners.get(type).add(fn);
+            },
+            removeEventListener(type, fn) {
+              listeners.get(type)?.delete(fn);
+            },
+            appendBuffer(bytes) {
+              events.push({ op: "appendBuffer", mime, len: bytes.byteLength });
+              haveMetadata = true;
+              this.updating = true;
+              this.appended.push(bytes);
+              queueMicrotask(() => {
+                this.updating = false;
+                for (const fn of [...(listeners.get("updateend") || [])]) fn();
+              });
+            },
+            abort() {
+              this.updating = false;
+            },
+          };
+          sourceBuffers.push(sb);
+          return sb;
+        },
+      };
+      return ms;
+    }
+
+    const FakeCtor = { isTypeSupported: () => true };
+
+    const msDual = createStrictMediaSource();
+    const appenderDual = createTsSegmentAppender({
+      mediaSource: msDual,
+      Ctor: FakeCtor,
+    });
+    await appenderDual.appendSegment({
+      avcC,
+      asc,
+      sampleRate: 48000,
+      channels: 2,
+      videoSamples: [
+        { dts: 900000, pts: 900000, cts: 0, duration: 1500, isKeyframe: true, data: new Uint8Array([0, 0, 0, 2, 0x65, 0x88]) },
+      ],
+      audioSamples: [
+        { dts: 480000, dts90k: 900000, duration: 1024, data: new Uint8Array([0x21, 0x10]) },
+      ],
+    });
+    assert.equal(msDual.sourceBuffers.length, 2);
+    assert.equal(msDual.events[0].op, "addSourceBuffer");
+    assert.equal(msDual.events[1].op, "addSourceBuffer");
+    assert.equal(msDual.events[2].op, "appendBuffer");
+
+    const msBuffered = createStrictMediaSource();
+    const timelineBuffered = createTsTimeline();
+    const appenderBuffered = createTsSegmentAppender({
+      mediaSource: msBuffered,
+      Ctor: FakeCtor,
+      tsTimeline: timelineBuffered,
+    });
+    await appenderBuffered.appendSegment({
+      avcC,
+      asc: null,
+      sampleRate: 48000,
+      channels: 2,
+      videoSamples: [
+        { dts: 945000, pts: 945000, cts: 0, duration: 3000, isKeyframe: true, data: new Uint8Array([0, 0, 0, 2, 0x65, 0x88]) },
+      ],
+      audioSamples: [],
+    });
+    assert.equal(msBuffered.sourceBuffers.length, 0);
+
+    await appenderBuffered.appendSegment({
+      avcC,
+      asc,
+      sampleRate: 48000,
+      channels: 2,
+      videoSamples: [
+        { dts: 948000, pts: 948000, cts: 0, duration: 3000, isKeyframe: false, data: new Uint8Array([0, 0, 0, 2, 0x41, 0x99]) },
+      ],
+      audioSamples: [
+        { dts: 480000, dts90k: 900000, duration: 1024, data: new Uint8Array([0x21, 0x10]) },
+      ],
+    });
+    assert.equal(msBuffered.sourceBuffers.length, 2);
+    assert.equal(msBuffered.events[0].op, "addSourceBuffer");
+    assert.equal(msBuffered.events[1].op, "addSourceBuffer");
+    assert.equal(msBuffered.events[2].op, "appendBuffer");
+    assert.equal(msBuffered.sourceBuffers[0].appended.length, 3);
+    assert.equal(msBuffered.sourceBuffers[1].appended.length, 2);
+
+    const msDegrade = createStrictMediaSource();
+    const appenderDegrade = createTsSegmentAppender({
+      mediaSource: msDegrade,
+      Ctor: FakeCtor,
+      maxPendingSegments: 2,
+    });
+    for (let i = 0; i < 2; i += 1) {
+      await appenderDegrade.appendSegment({
+        avcC,
+        asc: null,
+        sampleRate: 48000,
+        channels: 2,
+        videoSamples: [
+          { dts: 900000 + i * 3000, pts: 900000 + i * 3000, cts: 0, duration: 3000, isKeyframe: i === 0, data: new Uint8Array([0, 0, 0, 2, 0x65, 0x88]) },
+        ],
+        audioSamples: [],
+      });
+    }
+    assert.equal(msDegrade.sourceBuffers.length, 1);
+    await appenderDegrade.appendSegment({
+      avcC,
+      asc,
+      sampleRate: 48000,
+      channels: 2,
+      videoSamples: [
+        { dts: 906000, pts: 906000, cts: 0, duration: 3000, isKeyframe: false, data: new Uint8Array([0, 0, 0, 2, 0x41, 0x99]) },
+      ],
+      audioSamples: [
+        { dts: 483200, dts90k: 906000, duration: 1024, data: new Uint8Array([0x21, 0x10]) },
+      ],
+    });
+    assert.equal(msDegrade.sourceBuffers.length, 1);
+    assert.equal(msDegrade.sourceBuffers[0].appended.length, 4);
+  });
+
+  it("drops pre-anchor audio frames in appendSegment before building fMP4 media segment", async () => {
+    const avcC = new Uint8Array([
+      1, 0x64, 0x00, 0x28, 0xff, 0xe1, 0x00, 0x04, 0x67, 0x64, 0x00, 0x28, 0x01, 0x00, 0x02,
+      0x68, 0xee,
+    ]);
+    const asc = new Uint8Array([0x11, 0x90]);
+    const sourceBuffers = [];
+    const ms = {
+      readyState: "open",
+      addSourceBuffer(mime) {
+        const listeners = new Map();
+        const sb = {
+          mime,
+          updating: false,
+          appended: [],
+          addEventListener(type, fn) {
+            if (!listeners.has(type)) listeners.set(type, new Set());
+            listeners.get(type).add(fn);
+          },
+          removeEventListener(type, fn) {
+            listeners.get(type)?.delete(fn);
+          },
+          appendBuffer(bytes) {
+            this.updating = true;
+            this.appended.push(bytes);
+            queueMicrotask(() => {
+              this.updating = false;
+              for (const fn of [...(listeners.get("updateend") || [])]) fn();
+            });
+          },
+          abort() {
+            this.updating = false;
+          },
+        };
+        sourceBuffers.push(sb);
+        return sb;
+      },
+    };
+    const timeline = createTsTimeline();
+    timeline.establishAnchor({
+      videoSamples: [{ dts: 945000, duration: 3000 }],
+      sampleRate: 48000,
+    });
+    const appender = createTsSegmentAppender({
+      mediaSource: ms,
+      Ctor: { isTypeSupported: () => true },
+      tsTimeline: timeline,
+    });
+    await appender.appendSegment({
+      avcC,
+      asc,
+      sampleRate: 48000,
+      channels: 2,
+      videoSamples: [
+        { dts: 945000, pts: 945000, cts: 0, duration: 3000, isKeyframe: true, data: new Uint8Array([0, 0, 0, 2, 0x65, 0x88]) },
+      ],
+      audioSamples: [
+        { dts: 499952, dts90k: 941160, duration: 1024, data: new Uint8Array([0xaa, 0xaa]) },
+        { dts: 500976, dts90k: 943080, duration: 1024, data: new Uint8Array([0xbb, 0xbb]) },
+        { dts: 502000, dts90k: 945000, duration: 1024, data: new Uint8Array([0xcc, 0xcc, 0xcc]) },
+      ],
+    });
+    assert.equal(sourceBuffers.length, 2);
+    const audioFrag = sourceBuffers[1].appended[1];
+    const boxes = parseTopLevelBoxes(audioFrag);
+    const mdat = boxes.find((b) => b.type === "mdat");
+    assert.ok(mdat);
+    const payload = audioFrag.subarray(mdat.offset + 8, mdat.offset + mdat.size);
+    assert.deepEqual([...payload], [0xcc, 0xcc, 0xcc]);
+  });
+
+  it("flushes short single-track pending segments on flush() and validates both codecs before addSourceBuffer", async () => {
+    const avcC = new Uint8Array([
+      1, 0x64, 0x00, 0x28, 0xff, 0xe1, 0x00, 0x04, 0x67, 0x64, 0x00, 0x28, 0x01, 0x00, 0x02,
+      0x68, 0xee,
+    ]);
+    const asc = new Uint8Array([0x11, 0x90]);
+    const makeMs = () => {
+      const sourceBuffers = [];
+      return {
+        readyState: "open",
+        sourceBuffers,
+        addSourceBuffer(mime) {
+          const listeners = new Map();
+          const sb = {
+            mime,
+            updating: false,
+            appended: [],
+            addEventListener(type, fn) {
+              if (!listeners.has(type)) listeners.set(type, new Set());
+              listeners.get(type).add(fn);
+            },
+            removeEventListener(type, fn) {
+              listeners.get(type)?.delete(fn);
+            },
+            appendBuffer(bytes) {
+              this.updating = true;
+              this.appended.push(bytes);
+              queueMicrotask(() => {
+                this.updating = false;
+                for (const fn of [...(listeners.get("updateend") || [])]) fn();
+              });
+            },
+            abort() {
+              this.updating = false;
+            },
+          };
+          sourceBuffers.push(sb);
+          return sb;
+        },
+      };
+    };
+
+    const msFlush = makeMs();
+    const appenderFlush = createTsSegmentAppender({
+      mediaSource: msFlush,
+      Ctor: { isTypeSupported: () => true },
+      maxPendingSegments: 3,
+    });
+    await appenderFlush.appendSegment({
+      avcC,
+      asc: null,
+      sampleRate: 48000,
+      channels: 2,
+      videoSamples: [
+        { dts: 900000, pts: 900000, cts: 0, duration: 3000, isKeyframe: true, data: new Uint8Array([0, 0, 0, 2, 0x65, 0x88]) },
+      ],
+      audioSamples: [],
+    });
+    assert.equal(msFlush.sourceBuffers.length, 0);
+    await appenderFlush.flush();
+    assert.equal(msFlush.sourceBuffers.length, 1);
+    assert.equal(msFlush.sourceBuffers[0].appended.length, 2);
+
+    const msUnsupported = makeMs();
+    const appenderUnsupported = createTsSegmentAppender({
+      mediaSource: msUnsupported,
+      Ctor: { isTypeSupported: (mime) => mime.startsWith("video/") },
+    });
+    await assert.rejects(
+      () =>
+        appenderUnsupported.appendSegment({
+          avcC,
+          asc,
+          sampleRate: 48000,
+          channels: 2,
+          videoSamples: [
+            { dts: 900000, pts: 900000, cts: 0, duration: 3000, isKeyframe: true, data: new Uint8Array([0, 0, 0, 2, 0x65, 0x88]) },
+          ],
+          audioSamples: [
+            { dts: 480000, dts90k: 900000, duration: 1024, data: new Uint8Array([0x21, 0x10]) },
+          ],
+        }),
+      /Unsupported TS audio/,
+    );
+    assert.equal(msUnsupported.sourceBuffers.length, 0);
+  });
+
+  it("demuxMpegTsPackets inherits previous frame duration for the final 60fps video PES", () => {
+    const makeTsPacket = (pid, pusi, payload) => {
+      const pkt = new Uint8Array(188);
+      pkt.fill(0xff);
+      pkt[0] = 0x47;
+      pkt[1] = (pusi ? 0x40 : 0) | ((pid >> 8) & 0x1f);
+      pkt[2] = pid & 0xff;
+      pkt[3] = 0x10;
+      pkt.set(payload.subarray(0, Math.min(184, payload.byteLength)), 4);
+      return pkt;
+    };
+    const patSection = new Uint8Array([
+      0x00,
+      0x00, 0xb0, 0x11, 0x00, 0x01, 0xc1, 0x00, 0x00,
+      0x00, 0x00, 0xe0, 0x10,
+      0x00, 0x01, 0xe1, 0x00,
+      0, 0, 0, 0,
+    ]);
+    const pmtSection = new Uint8Array([
+      0x00,
+      0x02, 0xb0, 0x12, 0x00, 0x01, 0xc1, 0x00, 0x00, 0xe1, 0x01, 0xf0, 0x00,
+      0x1b, 0xe1, 0x01, 0xf0, 0x00,
+      0, 0, 0, 0,
+    ]);
+    const encodePts = (pts) =>
+      new Uint8Array([
+        0x21 | ((Math.floor(pts / 1073741824) & 0x07) << 1),
+        (pts >>> 22) & 0xff,
+        0x01 | (((pts >>> 15) & 0x7f) << 1),
+        (pts >>> 7) & 0xff,
+        0x01 | ((pts & 0x7f) << 1),
+      ]);
+    const keyframeNalu = new Uint8Array([
+      0, 0, 0, 1, 0x67, 0x64, 0x00, 0x28,
+      0, 0, 0, 1, 0x68, 0xee, 0x3c, 0x80,
+      0, 0, 0, 1, 0x65, 0x88, 0x84, 0x01,
+    ]);
+    const interNalu = new Uint8Array([0, 0, 0, 1, 0x41, 0x9a, 0x24, 0x01]);
+    const makeVideoPes = (pts, nalu) =>
+      concatBytes([
+        new Uint8Array([0, 0, 1, 0xe0, 0, 0, 0x80, 0x80, 5]),
+        encodePts(pts),
+        nalu,
+      ]);
+
+    const tsBytes = concatBytes([
+      makeTsPacket(0x0000, true, patSection),
+      makeTsPacket(0x0100, true, pmtSection),
+      makeTsPacket(0x0101, true, makeVideoPes(90000, keyframeNalu)),
+      makeTsPacket(0x0101, true, makeVideoPes(91500, interNalu)),
+      makeTsPacket(0x0101, true, makeVideoPes(93000, interNalu)),
+    ]);
+
+    const demuxed = demuxMpegTsPackets(tsBytes);
+    assert.equal(demuxed.videoSamples.length, 3);
+    assert.deepEqual(
+      demuxed.videoSamples.map((s) => s.duration),
+      [1500, 1500, 1500],
+    );
   });
 });
