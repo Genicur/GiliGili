@@ -1,10 +1,12 @@
 use std::{
+    io::Cursor,
     ops::RangeInclusive,
     path::{Path, PathBuf},
     time::Duration,
 };
 
 use chrono::{NaiveDate, NaiveDateTime};
+use image::{DynamicImage, ImageError, ImageFormat, ImageReader, ImageResult, Limits};
 use serde::{Deserialize, Serialize};
 
 const MAX_TITLE_CHARS: usize = 24;
@@ -12,6 +14,8 @@ const MAX_ID_CHARS: usize = 20;
 const MAX_AUTHOR_CHARS: usize = 12;
 const MAX_LABEL_CHARS: usize = 24;
 const MAX_STEM_CHARS: usize = 64;
+const MAX_DECODE_DIMENSION: u32 = 8192;
+const MAX_DECODE_ALLOC: u64 = 64 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -461,6 +465,42 @@ pub fn unique_path_candidate(directory: &Path, stem: &str, extension: &str, inde
     }
 }
 
+pub fn is_web_image_format(format: ImageFormat) -> bool {
+    matches!(
+        format,
+        ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP | ImageFormat::Gif
+    )
+}
+
+pub fn is_local_image_format(format: ImageFormat) -> bool {
+    is_web_image_format(format) || matches!(format, ImageFormat::Bmp | ImageFormat::Tiff)
+}
+
+pub fn decode_bounded_image(bytes: &[u8]) -> Result<DynamicImage, String> {
+    decode_bounded(bytes, is_web_image_format).map_err(|error| error.to_string())
+}
+
+pub fn decode_bounded_local_image(bytes: &[u8]) -> Result<DynamicImage, String> {
+    decode_bounded(bytes, is_local_image_format).map_err(|error| error.to_string())
+}
+
+fn decode_bounded(bytes: &[u8], allow: fn(ImageFormat) -> bool) -> ImageResult<DynamicImage> {
+    let format = image::guess_format(bytes)?;
+    if !allow(format) {
+        return Err(ImageError::Unsupported(image::error::UnsupportedError::from_format_and_kind(
+            format.into(),
+            image::error::UnsupportedErrorKind::Format(format.into()),
+        )));
+    }
+    let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_DECODE_DIMENSION);
+    limits.max_image_height = Some(MAX_DECODE_DIMENSION);
+    limits.max_alloc = Some(MAX_DECODE_ALLOC);
+    reader.limits(limits);
+    reader.decode()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -575,5 +615,192 @@ mod tests {
         assert_eq!(prefs.directory, None);
         assert_eq!(prefs.quality, 60);
         assert_eq!(prefs.template, ScreenshotPrefs::DEFAULT_TEMPLATE);
+    }
+
+    fn png_chunk(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+        let mut chunk = Vec::with_capacity(12 + payload.len());
+        chunk.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+        chunk.extend_from_slice(kind);
+        chunk.extend_from_slice(payload);
+        let mut crc = 0xffff_ffff_u32;
+        for &byte in kind.iter().chain(payload.iter()) {
+            crc ^= u32::from(byte);
+            for _ in 0..8 {
+                let mask = (crc & 1).wrapping_neg();
+                crc = (crc >> 1) ^ (0xedb8_8320 & mask);
+            }
+        }
+        chunk.extend_from_slice(&(!crc).to_be_bytes());
+        chunk
+    }
+
+    fn png_header_only(width: u32, height: u32) -> Vec<u8> {
+        let mut ihdr = Vec::with_capacity(13);
+        ihdr.extend_from_slice(&width.to_be_bytes());
+        ihdr.extend_from_slice(&height.to_be_bytes());
+        ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+        let mut bytes = vec![137, 80, 78, 71, 13, 10, 26, 10];
+        bytes.extend_from_slice(&png_chunk(b"IHDR", &ihdr));
+        bytes.extend_from_slice(&png_chunk(b"IDAT", &[0]));
+        bytes.extend_from_slice(&png_chunk(b"IEND", &[]));
+        bytes
+    }
+
+    fn gif_header_only(width: u16, height: u16) -> Vec<u8> {
+        gif_with_subframe(width, height, 1, 1)
+    }
+
+    fn gif_with_subframe(
+        canvas_width: u16,
+        canvas_height: u16,
+        frame_width: u16,
+        frame_height: u16,
+    ) -> Vec<u8> {
+        let mut bytes = b"GIF89a".to_vec();
+        bytes.extend_from_slice(&canvas_width.to_le_bytes());
+        bytes.extend_from_slice(&canvas_height.to_le_bytes());
+        bytes.extend_from_slice(&[0x80, 0x00, 0x00, 0, 0, 0, 255, 255, 255]);
+        bytes.push(0x2c);
+        bytes.extend_from_slice(&0u16.to_le_bytes());
+        bytes.extend_from_slice(&0u16.to_le_bytes());
+        bytes.extend_from_slice(&frame_width.to_le_bytes());
+        bytes.extend_from_slice(&frame_height.to_le_bytes());
+        bytes.extend_from_slice(&[0x00, 0x02, 0x02, 0x4c, 0x01, 0x00, 0x3b]);
+        bytes
+    }
+
+    fn jpeg_header_only(width: u16, height: u16) -> Vec<u8> {
+        let mut encoded = Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(1, 1, image::Rgb([10, 20, 30]))
+            .write_to(&mut encoded, ImageFormat::Jpeg)
+            .unwrap();
+        let mut bytes = encoded.into_inner();
+        let mut index = 2;
+        while index + 9 <= bytes.len() {
+            if bytes[index] != 0xff {
+                index += 1;
+                continue;
+            }
+            let marker = bytes[index + 1];
+            if marker == 0xc0 || marker == 0xc2 {
+                bytes[index + 5..index + 7].copy_from_slice(&height.to_be_bytes());
+                bytes[index + 7..index + 9].copy_from_slice(&width.to_be_bytes());
+                return bytes;
+            }
+            let len = u16::from_be_bytes([bytes[index + 2], bytes[index + 3]]) as usize;
+            index += 2 + len;
+        }
+        panic!("missing SOF marker in encoded JPEG");
+    }
+
+    #[test]
+    fn decode_bounded_image_decodes_valid_image_and_rejects_empty_bytes() {
+        let source = image::RgbaImage::from_pixel(4, 3, image::Rgba([12, 34, 56, 255]));
+        let mut encoded = Cursor::new(Vec::new());
+        source.write_to(&mut encoded, ImageFormat::Png).unwrap();
+
+        let decoded = decode_bounded_image(encoded.get_ref()).unwrap().into_rgba8();
+        assert_eq!(decoded.dimensions(), (4, 3));
+        assert_eq!(*decoded.get_pixel(2, 1), image::Rgba([12, 34, 56, 255]));
+        assert!(decode_bounded_image(&[]).is_err());
+        assert!(decode_bounded_local_image(&[]).is_err());
+    }
+
+    #[test]
+    fn decode_bounded_image_rejects_oversized_dimensions_across_formats() {
+        let wide_png = {
+            let source =
+                image::RgbaImage::from_pixel(MAX_DECODE_DIMENSION + 1, 1, image::Rgba([1, 2, 3, 255]));
+            let mut bytes = Cursor::new(Vec::new());
+            source.write_to(&mut bytes, ImageFormat::Png).unwrap();
+            bytes.into_inner()
+        };
+        assert!(image::load_from_memory(&wide_png).is_ok());
+
+        for payload in [
+            wide_png,
+            png_header_only(MAX_DECODE_DIMENSION + 1, 1),
+            png_header_only(1, MAX_DECODE_DIMENSION + 1),
+            gif_header_only((MAX_DECODE_DIMENSION + 1) as u16, 1),
+            gif_header_only(1, (MAX_DECODE_DIMENSION + 1) as u16),
+            jpeg_header_only((MAX_DECODE_DIMENSION + 1) as u16, 1),
+            jpeg_header_only(1, (MAX_DECODE_DIMENSION + 1) as u16),
+        ] {
+            let err = decode_bounded(&payload, is_web_image_format).unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    ImageError::Limits(ref limit)
+                        if limit.kind() == image::error::LimitErrorKind::DimensionError
+                ),
+                "unexpected error: {err:?}"
+            );
+            assert!(decode_bounded_image(&payload).is_err());
+        }
+    }
+
+    #[test]
+    fn decode_bounded_image_rejects_allocation_over_limit_across_formats() {
+        for payload in [
+            png_header_only(MAX_DECODE_DIMENSION, MAX_DECODE_DIMENSION),
+            png_header_only(4097, 4097),
+            gif_header_only(MAX_DECODE_DIMENSION as u16, MAX_DECODE_DIMENSION as u16),
+            gif_header_only(4097, 4097),
+            jpeg_header_only(MAX_DECODE_DIMENSION as u16, MAX_DECODE_DIMENSION as u16),
+            jpeg_header_only(4730, 4730),
+            gif_with_subframe(16, 16, u16::MAX, u16::MAX),
+        ] {
+            let err = decode_bounded(&payload, is_web_image_format).unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    ImageError::Limits(ref limit)
+                        if limit.kind() == image::error::LimitErrorKind::InsufficientMemory
+                ),
+                "unexpected error: {err:?}"
+            );
+            assert!(decode_bounded_image(&payload).is_err());
+        }
+    }
+
+    #[test]
+    fn decode_bounded_enforces_format_allowlists() {
+        let ico_header = [0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x10, 0x10];
+        let exr_header = [0x76, 0x2f, 0x31, 0x01, 0x02, 0x00, 0x00, 0x00];
+        let bmp_header = [b'B', b'M', 0x36, 0x00, 0x00, 0x00, 0x00, 0x00];
+        let tiff_header = [b'I', b'I', 0x2a, 0x00, 0x08, 0x00, 0x00, 0x00];
+
+        assert_eq!(image::guess_format(&ico_header).unwrap(), ImageFormat::Ico);
+        assert_eq!(image::guess_format(&exr_header).unwrap(), ImageFormat::OpenExr);
+        assert_eq!(image::guess_format(&bmp_header).unwrap(), ImageFormat::Bmp);
+        assert_eq!(image::guess_format(&tiff_header).unwrap(), ImageFormat::Tiff);
+
+        for forbidden in [&ico_header[..], &exr_header[..]] {
+            assert!(matches!(
+                decode_bounded(forbidden, is_web_image_format),
+                Err(ImageError::Unsupported(_))
+            ));
+            assert!(matches!(
+                decode_bounded(forbidden, is_local_image_format),
+                Err(ImageError::Unsupported(_))
+            ));
+            assert!(decode_bounded_image(forbidden).is_err());
+            assert!(decode_bounded_local_image(forbidden).is_err());
+        }
+
+        for local_only in [&bmp_header[..], &tiff_header[..]] {
+            assert!(matches!(
+                decode_bounded(local_only, is_web_image_format),
+                Err(ImageError::Unsupported(_))
+            ));
+            assert!(decode_bounded_image(local_only).is_err());
+        }
+
+        assert!(is_local_image_format(ImageFormat::Bmp));
+        assert!(is_local_image_format(ImageFormat::Tiff));
+        assert!(!is_local_image_format(ImageFormat::Ico));
+        assert!(!is_local_image_format(ImageFormat::OpenExr));
+        assert!(!is_web_image_format(ImageFormat::Bmp));
+        assert!(!is_web_image_format(ImageFormat::Tiff));
     }
 }

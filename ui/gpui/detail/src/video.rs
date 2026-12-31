@@ -1036,7 +1036,7 @@ impl DetailView {
                         .catalog()
                         .original_cover(&cover)
                         .map_err(|error| error.to_string())?;
-                    let image = image::load_from_memory(&bytes).map_err(|error| error.to_string())?;
+                    let image = ui_core::export::decode_bounded_image(&bytes)?;
                     image
                         .write_to(file, image::ImageFormat::Png)
                         .map_err(|error| error.to_string())

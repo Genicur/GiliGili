@@ -192,6 +192,16 @@ pub struct Lightbox {
     animation: Option<bool>,
 }
 
+fn lightbox_format(bytes: &[u8]) -> Result<ImageFormat, &'static str> {
+    match image::guess_format(bytes).map_err(|_| "图片格式不受支持。")? {
+        image::ImageFormat::Png => Ok(ImageFormat::Png),
+        image::ImageFormat::Jpeg => Ok(ImageFormat::Jpeg),
+        image::ImageFormat::WebP => Ok(ImageFormat::Webp),
+        image::ImageFormat::Gif => Ok(ImageFormat::Gif),
+        _ => Err("图片格式不受支持。"),
+    }
+}
+
 impl Load {
     pub(super) fn start<T: 'static>(
         url: String,
@@ -202,10 +212,7 @@ impl Load {
         let svg = cx.svg_renderer();
         let fetch = cx.background_executor().spawn_read(Priority::Interactive, async move {
             let bytes = app.catalog().original_cover(&url).map_err(|error| error.to_string())?;
-            let format = image::guess_format(&bytes)
-                .ok()
-                .and_then(|format| ImageFormat::from_mime_type(format.to_mime_type()))
-                .ok_or("图片格式不受支持。")?;
+            let format = lightbox_format(&bytes)?;
             let original = Arc::new(Image::from_bytes(format, bytes.to_vec()));
             let pixels = original.to_image_data(svg).map_err(|error| error.to_string())?;
             Ok::<_, String>(Photo { original, pixels })
@@ -1665,5 +1672,44 @@ mod tests {
         draw(cx);
         assert!(!has_frame(cx, 2));
         view.update(cx, |view, _| assert_eq!(view.snapshot().unwrap().animation, Some(false)));
+    }
+
+    #[test]
+    fn lightbox_format_only_allows_web_raster_formats() {
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(2, 2)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let mut jpeg = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(2, 2)
+            .write_to(&mut jpeg, image::ImageFormat::Jpeg)
+            .unwrap();
+        let mut webp = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(2, 2)
+            .write_to(&mut webp, image::ImageFormat::WebP)
+            .unwrap();
+        let mut gif = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(2, 2)
+            .write_to(&mut gif, image::ImageFormat::Gif)
+            .unwrap();
+
+        assert_eq!(lightbox_format(png.get_ref()), Ok(ImageFormat::Png));
+        assert_eq!(lightbox_format(jpeg.get_ref()), Ok(ImageFormat::Jpeg));
+        assert_eq!(lightbox_format(webp.get_ref()), Ok(ImageFormat::Webp));
+        assert_eq!(lightbox_format(gif.get_ref()), Ok(ImageFormat::Gif));
+
+        let ico_header = [0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x10, 0x10];
+        let exr_header = [0x76, 0x2f, 0x31, 0x01, 0x02, 0x00, 0x00, 0x00];
+        let bmp_header = [b'B', b'M', 0x36, 0x00, 0x00, 0x00, 0x00, 0x00];
+        let tiff_header = [b'I', b'I', 0x2a, 0x00, 0x08, 0x00, 0x00, 0x00];
+        for rejected in [
+            &ico_header[..],
+            &exr_header[..],
+            &bmp_header[..],
+            &tiff_header[..],
+            &[][..],
+        ] {
+            assert!(lightbox_format(rejected).is_err());
+        }
     }
 }

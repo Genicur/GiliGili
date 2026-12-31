@@ -766,7 +766,7 @@ fn export_row(post: &Post, depth: usize, api: &Application) -> Result<ExportRow,
                 .catalog()
                 .original_cover(&picture.url)
                 .map_err(|error| error.to_string())?;
-            let picture = image::load_from_memory(&bytes).map_err(|error| error.to_string())?;
+            let picture = ui_core::export::decode_bounded_image(&bytes)?;
             Ok(picture.thumbnail(800, 500).into_rgba8())
         })
         .collect::<Result<_, String>>()?;

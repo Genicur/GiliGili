@@ -14,7 +14,7 @@ use gpui_kit::{
     Task, Window, WindowId, img, prelude::*, px, relative,
 };
 use image::{
-    DynamicImage, ImageFormat, ImageReader,
+    DynamicImage, ImageDecoder, ImageFormat, ImageReader,
     codecs::{gif::GifDecoder, webp::WebPDecoder},
 };
 
@@ -116,19 +116,40 @@ pub fn inline_image(id: impl Into<ElementId>, source: ImageSource) -> impl IntoE
 
 pub(super) fn decode(bytes: &[u8]) -> Option<Arc<RenderImage>> {
     let format = image::guess_format(bytes).ok()?;
-    let reader = || ImageReader::with_format(Cursor::new(bytes), format);
-    let (width, height) = reader().into_dimensions().ok()?;
+    if !ui_core::export::is_web_image_format(format) {
+        return None;
+    }
+    let mut header_limits = image::Limits::default();
+    header_limits.max_image_width = Some(MAX_SOURCE_EDGE);
+    header_limits.max_image_height = Some(MAX_SOURCE_EDGE);
+    header_limits.max_alloc = Some(u64::from(MAX_SOURCE_EDGE) * u64::from(MAX_SOURCE_EDGE) * 12);
+    let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
+    reader.limits(header_limits);
+    let (width, height) = reader.into_dimensions().ok()?;
     if width.max(height) > MAX_SOURCE_EDGE || width.min(height) == 0 {
         return None;
     }
     let size = app_core::CoverSize { width: MAX_EDGE, height: MAX_EDGE };
     match format {
-        ImageFormat::Gif => LIMITS.decode(GifDecoder::new(Cursor::new(bytes)).ok()?, size, Fit::Inside),
+        ImageFormat::Gif => {
+            let mut decoder = GifDecoder::new(Cursor::new(bytes)).ok()?;
+            let mut limits = image::Limits::default();
+            limits.max_image_width = Some(width);
+            limits.max_image_height = Some(height);
+            limits.max_alloc = Some(u64::from(width) * u64::from(height) * 12);
+            decoder.set_limits(limits).ok()?;
+            LIMITS.decode(decoder, size, Fit::Inside)
+        }
         ImageFormat::WebP => {
             if let Some(pixels) = raster::webp_bgra_fit(bytes, (width, height), size, Fit::Inside) {
                 return Some(raster::render_bgra(pixels));
             }
-            let decoder = WebPDecoder::new(Cursor::new(bytes)).ok()?;
+            let mut decoder = WebPDecoder::new(Cursor::new(bytes)).ok()?;
+            let mut limits = image::Limits::default();
+            limits.max_image_width = Some(width);
+            limits.max_image_height = Some(height);
+            limits.max_alloc = Some(u64::from(width) * u64::from(height) * 8);
+            decoder.set_limits(limits).ok()?;
             if decoder.has_animation() {
                 LIMITS.decode(decoder, size, Fit::Inside)
             } else {
@@ -1381,6 +1402,27 @@ mod tests {
         assert_eq!(iter.next(), Some(0..3));
         assert_eq!(iter.next(), None);
         assert_eq!(iter.next(), None);
+    }
+
+    #[test]
+    fn emote_decode_rejects_oversized_gif_subframe_and_disallowed_formats() {
+        let mut gif_subframe = b"GIF89a".to_vec();
+        gif_subframe.extend_from_slice(&16u16.to_le_bytes());
+        gif_subframe.extend_from_slice(&16u16.to_le_bytes());
+        gif_subframe.extend_from_slice(&[0x80, 0x00, 0x00, 0, 0, 0, 255, 255, 255]);
+        gif_subframe.push(0x2c);
+        gif_subframe.extend_from_slice(&0u16.to_le_bytes());
+        gif_subframe.extend_from_slice(&0u16.to_le_bytes());
+        gif_subframe.extend_from_slice(&u16::MAX.to_le_bytes());
+        gif_subframe.extend_from_slice(&u16::MAX.to_le_bytes());
+        gif_subframe.extend_from_slice(&[0x00, 0x02, 0x02, 0x4c, 0x01, 0x00, 0x3b]);
+
+        let ico_header = [0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x10, 0x10];
+        let exr_header = [0x76, 0x2f, 0x31, 0x01, 0x02, 0x00, 0x00, 0x00];
+
+        assert!(decode(&gif_subframe).is_none());
+        assert!(decode(&ico_header).is_none());
+        assert!(decode(&exr_header).is_none());
     }
 
     #[cfg(feature = "memory-soak")]
