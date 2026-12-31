@@ -10,7 +10,7 @@ TARGET_WASM="$SCRIPT_DIR/target/wasm32-unknown-unknown/release/giligili_gpui_web
 
 prepare_patched_gpui() {
   local stamp="$PATCHED_GPUI/.stamp"
-  if [[ -f "$stamp" ]] && [[ "$(cat "$stamp")" == "$GPUI_REV-v5" ]]; then
+  if [[ -f "$stamp" ]] && [[ "$(cat "$stamp")" == "$GPUI_REV-v6" ]]; then
     return 0
   fi
 
@@ -68,6 +68,10 @@ wrenderer.write_text(
     encoding="utf-8",
 )
 
+window = root / "crates/gpui_platform_web/src/window.rs"
+text = window.read_text(encoding="utf-8")
+window.write_text(text.replace("size: Size::default(),", "size: viewport.visible_bounds.size,", 1), encoding="utf-8")
+
 for manifest in (root / "crates").rglob("Cargo.toml"):
     rel_root = Path(*([".."] * (len(manifest.parent.relative_to(root).parts)))).as_posix()
     mtext = manifest.read_text(encoding="utf-8")
@@ -76,7 +80,7 @@ for manifest in (root / "crates").rglob("Cargo.toml"):
         manifest.write_text(mtext, encoding="utf-8")
 PY
 
-  printf '%s' "$GPUI_REV-v5" > "$stamp"
+  printf '%s' "$GPUI_REV-v6" > "$stamp"
 }
 
 cd "$SCRIPT_DIR"

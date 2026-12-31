@@ -233,6 +233,7 @@ mod tests {
             .detail_for_playback(&VideoId::Bv(first_bvid.clone()), None, true)
             .unwrap();
         assert_eq!(detail.parts.len(), 3);
+        assert!(detail.parts.iter().all(|part| part.display_aspect == Some(16. / 9.)));
         assert!(detail.collection.is_some());
 
         let cid = detail.parts[0].cid;

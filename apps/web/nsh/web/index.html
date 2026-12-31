@@ -35,12 +35,14 @@
 <body>
   <div id="app"></div>
   <script type="module">
-    import { mountNshApp } from "/giligili-nsh-host.js";
+    const demoPath = window.location.pathname.indexOf("/demo/nsh/");
+    const siteDemo = demoPath >= 0;
+    const { mountNshApp } = await import(siteDemo ? "./giligili-nsh-host.js" : "/giligili-nsh-host.js");
 
     const DEVICE_MODE_KEY = "giligili:web:deviceMode";
     const params = new URLSearchParams(window.location.search);
     const rawMode = (params.get("mode") || "").trim().toLowerCase();
-    const mode = rawMode === "demo" ? "demo" : "live";
+    const mode = siteDemo || rawMode === "demo" ? "demo" : "live";
 
     const tvParam = (params.get("tv") || "").trim().toLowerCase();
     const explicitDevice =
@@ -57,10 +59,11 @@
 
     const deviceKind = explicitDevice || persistedDevice || "auto";
     const theme = params.get("theme") || undefined;
-    const mediaBaseUrl = params.get("mediaBaseUrl") || undefined;
+    const mediaBaseUrl = params.get("mediaBaseUrl") ||
+      (siteDemo ? `${window.location.pathname.slice(0, demoPath)}/demo-media` : undefined);
     const apiBaseUrl = params.get("apiBaseUrl") || undefined;
     const storageScope = params.get("scope") || undefined;
-    const embedded = window.top !== window;
+    const embedded = siteDemo || window.top !== window;
 
     const container = document.getElementById("app");
     mountNshApp(container, {
