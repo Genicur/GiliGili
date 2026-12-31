@@ -12,6 +12,7 @@ import {
 import {
   applySecureSurface,
   buildEnvironmentPayload,
+  createVideoStage,
   mapKeyboardEvent,
   normalizeDeviceKind,
   resolveInitialDark,
@@ -31,6 +32,7 @@ import {
 import {
   concatBytes,
   createBufferQueue,
+  createVodMsePlayer,
   detectCodecFromMoov,
   findSegmentForTime,
   parseSidx,
@@ -886,5 +888,557 @@ describe("giligili-nsh-host environment and keyboard helpers", () => {
     assert.equal(resolveInitialDark("system"), undefined);
     assert.equal(resolveInitialDark("light"), false);
     assert.equal(resolveInitialDark("dark"), true);
+  });
+});
+
+describe("createVodMsePlayer external AbortSignal cancellation", () => {
+  function withMockMseEnv(fn) {
+    const origWindow = globalThis.window;
+    const origMediaSource = globalThis.MediaSource;
+    const origManaged = globalThis.ManagedMediaSource;
+    const origFetch = globalThis.fetch;
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+
+    const createdMediaSources = [];
+    const createdUrls = [];
+    const revokedUrls = [];
+
+    class FakeMediaSource {
+      static isTypeSupported() {
+        return true;
+      }
+      constructor() {
+        this.readyState = "closed";
+        this.listeners = new Map();
+        this.endOfStreamCalls = 0;
+        this.sourceBuffers = [];
+        createdMediaSources.push(this);
+      }
+      addEventListener(type, listener) {
+        if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+        this.listeners.get(type).add(listener);
+      }
+      removeEventListener(type, listener) {
+        this.listeners.get(type)?.delete(listener);
+      }
+      dispatch(type) {
+        for (const fn of [...(this.listeners.get(type) || [])]) {
+          fn();
+        }
+      }
+      addSourceBuffer(mime) {
+        const sb = {
+          mime,
+          updating: false,
+          abortCalls: 0,
+          appended: [],
+          listeners: new Map(),
+          addEventListener(t, fn) {
+            if (!this.listeners.has(t)) this.listeners.set(t, new Set());
+            this.listeners.get(t).add(fn);
+          },
+          removeEventListener(t, fn) {
+            this.listeners.get(t)?.delete(fn);
+          },
+          appendBuffer(buf) {
+            this.updating = true;
+            this.appended.push(buf);
+          },
+          abort() {
+            this.abortCalls += 1;
+            this.updating = false;
+          },
+        };
+        this.sourceBuffers.push(sb);
+        return sb;
+      }
+      endOfStream() {
+        this.endOfStreamCalls += 1;
+        this.readyState = "ended";
+      }
+    }
+
+    globalThis.MediaSource = FakeMediaSource;
+    globalThis.ManagedMediaSource = undefined;
+    globalThis.window = { MediaSource: FakeMediaSource };
+    URL.createObjectURL = () => {
+      const url = `blob:mock-${createdUrls.length + 1}`;
+      createdUrls.push(url);
+      return url;
+    };
+    URL.revokeObjectURL = (url) => {
+      revokedUrls.push(url);
+    };
+
+    const restore = () => {
+      if (origWindow === undefined) delete globalThis.window;
+      else globalThis.window = origWindow;
+      globalThis.MediaSource = origMediaSource;
+      globalThis.ManagedMediaSource = origManaged;
+      globalThis.fetch = origFetch;
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+    };
+
+    return Promise.resolve()
+      .then(() => fn({ createdMediaSources, createdUrls, revokedUrls }))
+      .finally(restore);
+  }
+
+  function makeMockVideo() {
+    return {
+      src: "",
+      pauseCalls: 0,
+      loadCalls: 0,
+      removedAttrs: [],
+      pause() {
+        this.pauseCalls += 1;
+      },
+      removeAttribute(name) {
+        this.removedAttrs.push(name);
+        if (name === "src") this.src = "";
+      },
+      load() {
+        this.loadCalls += 1;
+      },
+    };
+  }
+
+  function makeMinimalDashHeaderBytes() {
+    const avcC = new Uint8Array([
+      1, 0x64, 0x00, 0x28, 0xff, 0xe1, 0x00, 0x04, 0x67, 0x64, 0x00, 0x28, 0x01, 0x00, 0x02,
+      0x68, 0xee,
+    ]);
+    const init = buildFmp4InitSegment({
+      video: { trackId: 1, width: 1280, height: 720, avcC },
+    });
+    const sidx = makeSidxBox({
+      version: 0,
+      timescale: 1000,
+      ept: 0,
+      firstOffset: 0,
+      refs: [{ size: 4096, duration: 2000 }],
+    });
+    return concatBytes([init, sidx]);
+  }
+
+  it("returns immediately when passed an already-aborted signal", async () => {
+    await withMockMseEnv(async ({ createdMediaSources, createdUrls }) => {
+      let fetchCalls = 0;
+      globalThis.fetch = async () => {
+        fetchCalls += 1;
+        throw new Error("should not fetch");
+      };
+      const controller = new AbortController();
+      controller.abort();
+      const video = makeMockVideo();
+      const res = await createVodMsePlayer({
+        video,
+        videoCandidates: ["https://cdn.example/v.m4s"],
+        signal: controller.signal,
+      });
+      assert.deepEqual(res, { ok: false, reason: "Aborted" });
+      assert.equal(fetchCalls, 0);
+      assert.equal(createdMediaSources.length, 0);
+      assert.equal(createdUrls.length, 0);
+    });
+  });
+
+  it("cancels in-flight fetchDashHeader immediately when signal aborts", async () => {
+    await withMockMseEnv(async ({ createdMediaSources, createdUrls }) => {
+      let capturedSignal = null;
+      globalThis.fetch = (_url, opts) => {
+        capturedSignal = opts.signal;
+        return new Promise((_resolve, reject) => {
+          opts.signal.addEventListener("abort", () => {
+            reject(Object.assign(new Error("Aborted"), { name: "AbortError" }));
+          });
+        });
+      };
+      const controller = new AbortController();
+      const video = makeMockVideo();
+      const pending = createVodMsePlayer({
+        video,
+        videoCandidates: ["https://cdn.example/v.m4s"],
+        signal: controller.signal,
+      });
+      await Promise.resolve();
+      assert.ok(capturedSignal);
+      assert.equal(capturedSignal.aborted, false);
+      controller.abort();
+      assert.equal(capturedSignal.aborted, true);
+      const res = await pending;
+      assert.deepEqual(res, { ok: false, reason: "Aborted" });
+      assert.equal(createdMediaSources.length, 0);
+      assert.equal(createdUrls.length, 0);
+    });
+  });
+
+  it("cleans up MediaSource listeners, video src, and objectURL when aborted during sourceopen", async () => {
+    await withMockMseEnv(async ({ createdMediaSources, createdUrls, revokedUrls }) => {
+      const headerBytes = makeMinimalDashHeaderBytes();
+      globalThis.fetch = async () => ({
+        ok: true,
+        status: 206,
+        arrayBuffer: async () =>
+          headerBytes.buffer.slice(
+            headerBytes.byteOffset,
+            headerBytes.byteOffset + headerBytes.byteLength,
+          ),
+      });
+      const controller = new AbortController();
+      const video = makeMockVideo();
+      const pending = createVodMsePlayer({
+        video,
+        videoCandidates: ["https://cdn.example/v.m4s"],
+        signal: controller.signal,
+      });
+
+      for (let i = 0; i < 20 && createdMediaSources.length === 0; i += 1) {
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      assert.equal(createdMediaSources.length, 1);
+      assert.equal(createdUrls.length, 1);
+      assert.equal(video.src, createdUrls[0]);
+      const ms = createdMediaSources[0];
+      assert.equal(ms.listeners.get("sourceopen")?.size, 1);
+      assert.equal(ms.listeners.get("error")?.size, 1);
+
+      controller.abort();
+      const res = await pending;
+      assert.deepEqual(res, { ok: false, reason: "Aborted" });
+      assert.equal(ms.listeners.get("sourceopen")?.size, 0);
+      assert.equal(ms.listeners.get("error")?.size, 0);
+      assert.deepEqual(revokedUrls, [createdUrls[0]]);
+      assert.equal(video.src, "");
+      assert.equal(video.loadCalls, 1);
+    });
+  });
+
+  it("aborts immediately during init segment appendBuffer and aborts SourceBuffer cleanly", async () => {
+    await withMockMseEnv(async ({ createdMediaSources, createdUrls, revokedUrls }) => {
+      const headerBytes = makeMinimalDashHeaderBytes();
+      globalThis.fetch = async () => ({
+        ok: true,
+        status: 206,
+        arrayBuffer: async () =>
+          headerBytes.buffer.slice(
+            headerBytes.byteOffset,
+            headerBytes.byteOffset + headerBytes.byteLength,
+          ),
+      });
+      const controller = new AbortController();
+      const video = makeMockVideo();
+      const pending = createVodMsePlayer({
+        video,
+        videoCandidates: ["https://cdn.example/v.m4s"],
+        signal: controller.signal,
+      });
+
+      for (let i = 0; i < 20 && createdMediaSources.length === 0; i += 1) {
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      const ms = createdMediaSources[0];
+      ms.readyState = "open";
+      ms.dispatch("sourceopen");
+
+      for (let i = 0; i < 20 && ms.sourceBuffers.length === 0; i += 1) {
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      assert.equal(ms.sourceBuffers.length, 1);
+      const sb = ms.sourceBuffers[0];
+      assert.equal(sb.updating, true);
+
+      controller.abort();
+      const res = await pending;
+      assert.deepEqual(res, { ok: false, reason: "Aborted" });
+      assert.equal(sb.abortCalls, 1);
+      assert.deepEqual(revokedUrls, [createdUrls[0]]);
+      assert.equal(video.src, "");
+      assert.equal(video.loadCalls, 1);
+    });
+  });
+
+  it("aborts sibling fetchDashHeader when one track header fetch fails", async () => {
+    await withMockMseEnv(async () => {
+      let audioSignal = null;
+      globalThis.fetch = (url, opts) => {
+        if (url.includes("audio")) {
+          audioSignal = opts.signal;
+          return new Promise((_resolve, reject) => {
+            opts.signal.addEventListener("abort", () => {
+              reject(Object.assign(new Error("Aborted"), { name: "AbortError" }));
+            });
+          });
+        }
+        return Promise.resolve({ ok: false, status: 403 });
+      };
+      const video = makeMockVideo();
+      const res = await createVodMsePlayer({
+        video,
+        videoCandidates: ["https://cdn.example/video.m4s"],
+        audioCandidates: ["https://cdn.example/audio.m4s"],
+      });
+      assert.equal(res.ok, false);
+      assert.ok(audioSignal);
+      assert.equal(audioSignal.aborted, true);
+    });
+  });
+
+  it("does not clear video.src when replaced by a newer source before cleanupInitResources runs", async () => {
+    await withMockMseEnv(async ({ createdMediaSources, createdUrls, revokedUrls }) => {
+      const headerBytes = makeMinimalDashHeaderBytes();
+      globalThis.fetch = async () => ({
+        ok: true,
+        status: 206,
+        arrayBuffer: async () =>
+          headerBytes.buffer.slice(
+            headerBytes.byteOffset,
+            headerBytes.byteOffset + headerBytes.byteLength,
+          ),
+      });
+      const controller = new AbortController();
+      const video = makeMockVideo();
+      const pending = createVodMsePlayer({
+        video,
+        videoCandidates: ["https://cdn.example/v.m4s"],
+        signal: controller.signal,
+      });
+
+      for (let i = 0; i < 20 && createdMediaSources.length === 0; i += 1) {
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      assert.equal(video.src, createdUrls[0]);
+      video.src = "blob:newer-session";
+
+      controller.abort();
+      const res = await pending;
+      assert.deepEqual(res, { ok: false, reason: "Aborted" });
+      assert.equal(video.src, "blob:newer-session");
+      assert.equal(video.loadCalls, 0);
+      assert.deepEqual(revokedUrls, [createdUrls[0]]);
+    });
+  });
+
+  it("detaches external signal listeners after init succeeds and preserves replaced video.src on destroy", async () => {
+    await withMockMseEnv(async ({ createdMediaSources, createdUrls, revokedUrls }) => {
+      const headerBytes = makeMinimalDashHeaderBytes();
+      globalThis.fetch = async () => ({
+        ok: true,
+        status: 206,
+        arrayBuffer: async () =>
+          headerBytes.buffer.slice(
+            headerBytes.byteOffset,
+            headerBytes.byteOffset + headerBytes.byteLength,
+          ),
+      });
+      const baseController = new AbortController();
+      let activeAbortListeners = 0;
+      const wrappedSignal = {
+        get aborted() {
+          return baseController.signal.aborted;
+        },
+        addEventListener(type, fn, opts) {
+          if (type === "abort") activeAbortListeners += 1;
+          baseController.signal.addEventListener(type, fn, opts);
+        },
+        removeEventListener(type, fn, opts) {
+          if (type === "abort") activeAbortListeners -= 1;
+          baseController.signal.removeEventListener(type, fn, opts);
+        },
+      };
+
+      const video = {
+        ...makeMockVideo(),
+        currentTime: 0,
+        buffered: { length: 0 },
+        addEventListener() {},
+        removeEventListener() {},
+      };
+
+      const pending = createVodMsePlayer({
+        video,
+        videoCandidates: ["https://cdn.example/v.m4s"],
+        signal: wrappedSignal,
+      });
+
+      for (let i = 0; i < 20 && createdMediaSources.length === 0; i += 1) {
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      const ms = createdMediaSources[0];
+      ms.readyState = "open";
+      ms.dispatch("sourceopen");
+
+      for (let i = 0; i < 20 && ms.sourceBuffers.length === 0; i += 1) {
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      const sb = ms.sourceBuffers[0];
+      sb.updating = false;
+      for (const fn of [...(sb.listeners.get("updateend") || [])]) {
+        fn();
+      }
+
+      const player = await pending;
+      assert.equal(player.ok, true);
+      assert.equal(activeAbortListeners, 0);
+
+      let externalAbortTriggered = 0;
+      baseController.signal.addEventListener("abort", () => {
+        externalAbortTriggered += 1;
+      });
+
+      video.src = "blob:replaced-after-init";
+      player.destroy();
+      assert.equal(externalAbortTriggered, 0);
+      assert.equal(video.src, "blob:replaced-after-init");
+      assert.equal(video.loadCalls, 0);
+      assert.deepEqual(revokedUrls, [createdUrls[0]]);
+    });
+  });
+
+  it("does not fall back to direct playback when host receives stop or video error during VOD MSE init", async () => {
+    await withMockMseEnv(async () => {
+      const origDocument = globalThis.document;
+      const origWindow = globalThis.window;
+
+      const makeEl = (tag) => {
+        const listeners = new Map();
+        const el = {
+          tagName: tag.toUpperCase(),
+          style: {},
+          dataset: {},
+          children: [],
+          src: "",
+          paused: true,
+          ended: false,
+          currentTime: 0,
+          duration: NaN,
+          volume: 1,
+          muted: false,
+          playbackRate: 1,
+          readyState: 0,
+          buffered: { length: 0 },
+          error: null,
+          loadCalls: 0,
+          srcHistory: [],
+          append(...nodes) {
+            this.children.push(...nodes);
+          },
+          appendChild(node) {
+            this.children.push(node);
+            return node;
+          },
+          setAttribute() {},
+          removeAttribute(name) {
+            if (name === "src") this.src = "";
+          },
+          addEventListener(type, fn) {
+            if (!listeners.has(type)) listeners.set(type, new Set());
+            listeners.get(type).add(fn);
+          },
+          removeEventListener(type, fn) {
+            listeners.get(type)?.delete(fn);
+          },
+          dispatch(type) {
+            for (const fn of [...(listeners.get(type) || [])]) {
+              fn();
+            }
+          },
+          pause() {
+            this.paused = true;
+          },
+          play() {
+            this.paused = false;
+            return Promise.resolve();
+          },
+          load() {
+            this.loadCalls += 1;
+            this.srcHistory.push(this.src);
+          },
+          getContext() {
+            return null;
+          },
+          getBoundingClientRect() {
+            return { width: 0, height: 0 };
+          },
+        };
+        return el;
+      };
+
+      const createdVideos = [];
+      globalThis.document = {
+        createElement(tag) {
+          const el = makeEl(tag);
+          if (tag === "video") createdVideos.push(el);
+          return el;
+        },
+      };
+      globalThis.window = {
+        ...origWindow,
+        setInterval: () => 1,
+        clearInterval() {},
+        requestAnimationFrame: () => 1,
+        cancelAnimationFrame() {},
+      };
+
+      let fetchSignal = null;
+      globalThis.fetch = (_url, opts) => {
+        fetchSignal = opts.signal;
+        return new Promise((_resolve, reject) => {
+          opts.signal.addEventListener("abort", () => {
+            reject(Object.assign(new Error("Aborted"), { name: "AbortError" }));
+          });
+        });
+      };
+
+      const stage = createVideoStage(
+        { emit() {} },
+        (u) => u,
+        {
+          mediaSessionEnabled: false,
+          setActiveVideo() {},
+          clearActiveVideo() {},
+          setMediaSessionOwner() {},
+          isMediaSessionOwner: () => false,
+          clearMediaSessionOwner() {},
+        },
+      );
+
+      try {
+        const video = createdVideos[0];
+        stage.setProp("source", {
+          id: 1,
+          video: ["https://cdn.example/video.m4s"],
+          audio: ["https://cdn.example/audio.m4s"],
+          live: false,
+          playing: true,
+        });
+
+        await Promise.resolve();
+        assert.ok(fetchSignal);
+        assert.equal(fetchSignal.aborted, false);
+
+        video.error = { code: 4 };
+        video.dispatch("error");
+        assert.equal(video.loadCalls, 0);
+
+        stage.command("stop");
+        assert.equal(fetchSignal.aborted, true);
+
+        for (let i = 0; i < 10; i += 1) {
+          await new Promise((r) => setTimeout(r, 0));
+        }
+
+        assert.equal(video.loadCalls, 0);
+        assert.deepEqual(video.srcHistory, []);
+        assert.equal(video.src, "");
+      } finally {
+        stage.destroy();
+        if (origDocument === undefined) delete globalThis.document;
+        else globalThis.document = origDocument;
+        globalThis.window = origWindow;
+      }
+    });
   });
 });
