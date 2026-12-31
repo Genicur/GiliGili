@@ -37,7 +37,9 @@ const SCROLL_PAUSE_SECS: f64 = 0.85;
 
 #[derive(Subcommand)]
 pub enum Scenario {
-    #[command(about = "运行 GiliGili、哔哩哔哩官方与 PiliPlus 完整对比测试并导出 Markdown 报告与 PNG 图表")]
+    #[command(
+        about = "运行 GiliGili、哔哩哔哩官方与 PiliPlus 完整对比测试并导出 Markdown 报告与 PNG 图表"
+    )]
     Run(RunOptions),
     #[command(about = "冷启动耗时对比（am start -W TotalTime）")]
     ColdStart(AppArgs),
@@ -902,7 +904,12 @@ mod tests {
             playback_duration_s: 20,
             input_frames: 600,
         };
-        let prev = CodecMetric { seq: 2500, timestamp: "12-31 02:30:00.000".into(), codec_id: Some(1), ..avc_1080.clone() };
+        let prev = CodecMetric {
+            seq: 2500,
+            timestamp: "12-31 02:30:00.000".into(),
+            codec_id: Some(1),
+            ..avc_1080.clone()
+        };
         let seen: HashSet<_> = [prev.identity()].into_iter().collect();
         assert_eq!(pick_primary_codec(&[prev, avc_1080.clone()], &seen), Some(avc_1080.clone()));
         assert_eq!(

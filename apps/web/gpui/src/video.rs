@@ -63,7 +63,11 @@ fn parse_vtt_timestamp(raw: &str) -> Option<f64> {
             if parts.next().is_some() {
                 return None;
             }
-            (first.parse::<f64>().ok()?, second.parse::<f64>().ok()?, third.parse::<f64>().ok()?)
+            (
+                first.parse::<f64>().ok()?,
+                second.parse::<f64>().ok()?,
+                third.parse::<f64>().ok()?,
+            )
         }
         None => (0.0, first.parse::<f64>().ok()?, second.parse::<f64>().ok()?),
     };
