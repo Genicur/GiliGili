@@ -1,0 +1,30 @@
+body {background:white;max-width:1160px;margin:auto;padding-top:31px}
+header, .legend, .legend span, h3 {display:flex;align-items:center}
+header, h3 {justify-content:space-between}
+h1 {margin:0}
+.legend {gap:27px;font-weight:550;font-size:17px;color:#192b45}
+.legend span {gap:10px}
+.legend i {width:31px;height:11px}
+.old {--color:#FB5D8D}
+.new {--color:#5AB8FF}
+main {grid-template-columns:1fr;gap:33px;margin:38px -18px 0}
+main > section.special {position:relative;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));column-gap:48px;padding:27px 17px 17px;border:1px dashed #abb4c0;border-radius:10px}
+h2 {position:absolute;left:50%;top:-1px;transform:translate(-50%,-50%);margin:0;background:white;padding:0 16px;font-size:20px;font-weight:650;color:#172944}
+h3 {margin:0 0 10px;color:#172944;font-size:17px;font-weight:600}
+em {font-style:normal;color:#677488;font-size:17px;font-weight:550}
+em.improved {color:#258454;font-weight:650}
+.row {display:grid;grid-template-columns:1fr 76px;gap:10px;align-items:center;height:30px}
+strong {font-size:16px}
+.track,i {border-radius:6px}
+aside {margin-top:25px;padding-top:17px}
+@media(max-width:920px) {
+body{padding:24px 32px}
+header{flex-direction:column;align-items:start;gap:14px}
+main > section.special{grid-template-columns:1fr;row-gap:18px}
+main{margin:37px -12px 0}
+.legend {gap:20px;font-size:15px}
+h1{font-size:28px}
+h2{white-space:nowrap;font-size:clamp(14px,4.4vw,19px)}
+aside p{gap:10px}
+}
+@media(max-width:400px){body{padding:22px 20px}.legend{font-size:14px;gap:14px}.legend i{width:24px}.row{grid-template-columns:1fr 70px}h3,em{font-size:15px}}

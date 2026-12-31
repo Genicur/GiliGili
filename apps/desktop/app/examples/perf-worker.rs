@@ -105,10 +105,17 @@ fn main() {
             scenario,
             backup::LocalFiles,
             media_mpv_desktop::MpvBackend::default(),
-            |prefs| {
+            move |prefs| {
+                use app_ui::soak::ProbeScenario;
+                let fixture = match scenario {
+                    ProbeScenario::MixedDanmaku => adapter::BenchFixture::MixedDanmaku,
+                    ProbeScenario::Comments => adapter::BenchFixture::Comments,
+                    ProbeScenario::HomeScroll => adapter::BenchFixture::Home,
+                    _ => adapter::BenchFixture::Memory,
+                };
                 let cache = Cache::open_or_memory(prefs.cache_max_bytes);
                 Ok(app_core::Application::new(
-                    adapter::memory_soak(prefs, cache),
+                    adapter::benchmark(prefs, cache, fixture),
                     storage::Repositories,
                     backup::WebDav,
                     offline::LocalFiles,

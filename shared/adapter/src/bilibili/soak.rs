@@ -8,8 +8,16 @@ use url::Url;
 use super::{Api, network::HttpError};
 
 #[derive(Clone, Copy)]
-pub(super) enum Replay {
+pub enum BenchFixture {
     Memory,
+    Home,
+    Comments,
+    MixedDanmaku,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Replay {
+    Memory(BenchFixture),
     Screenshots,
     Offline,
 }
@@ -31,8 +39,16 @@ pub fn offline(
 }
 
 pub fn connect(prefs: &NetworkPrefs, cache: Arc<dyn ResponseCache>) -> impl Remote + use<> {
+    benchmark(prefs, cache, BenchFixture::Memory)
+}
+
+pub fn benchmark(
+    prefs: &NetworkPrefs,
+    cache: Arc<dyn ResponseCache>,
+    fixture: BenchFixture,
+) -> impl Remote + use<> {
     let mut api = Api::with_network(prefs, cache, crate::MediaBudget::Standard, "0.0.0");
-    api.transport.replay = Some(Replay::Memory);
+    api.transport.replay = Some(Replay::Memory(fixture));
     api
 }
 
@@ -67,6 +83,8 @@ fn offline_video_cards(start: u64, count: u64) -> Vec<serde_json::Value> {
 fn payload(url: &Url, replay: Replay) -> Option<Vec<u8>> {
     let fixed = matches!(replay, Replay::Screenshots | Replay::Offline);
     let offline = matches!(replay, Replay::Offline);
+    let mixed = matches!(replay, Replay::Memory(BenchFixture::MixedDanmaku));
+    let duration = if mixed { 200 } else { 3 };
     let number = |key: &str| url.query_pairs().find(|(k, _)| k == key)?.1.parse::<u64>().ok();
     if offline
         && let Some(rest) = url
@@ -178,8 +196,14 @@ fn payload(url: &Url, replay: Replay) -> Option<Vec<u8>> {
             "result": {"tag": [{"value": "海岸观测"}]}
         }),
         "/x/web-interface/wbi/index/top/feed/rcmd" => {
-            let start = 1 + number("fresh_idx").unwrap_or(0) * 40;
-            let cards = (start..start + 40)
+            let count = if matches!(replay, Replay::Memory(BenchFixture::Home | BenchFixture::Comments))
+            {
+                500
+            } else {
+                40
+            };
+            let start = 1 + number("fresh_idx").unwrap_or(0) * count;
+            let cards = (start..start + count)
                 .map(|id| {
                     json!({
                         "aid": id, "cid": id, "title": format!("封面 {id}"),
@@ -394,15 +418,18 @@ fn payload(url: &Url, replay: Replay) -> Option<Vec<u8>> {
                 json!({
                     "aid": id, "bvid": Bvid::from_aid(id)?.as_str(), "cid": id,
                     "title": format!("视频 {id}"), "owner": {"name": "测试", "mid": 1},
-                    "pages": [{"cid": id, "page": 1, "duration": 3}]
+                    "pages": [{"cid": id, "page": 1, "duration": duration}]
                 })
             }
         }
         "/x/player/wbi/playurl" | "/x/player/playurl" => json!({
-            "quality": 64, "format": "mp4", "timelength": 3000,
-            "durl": [{"url": format!("https://media.invalid/{}.mp4", number("cid").unwrap_or(1)), "length": 3000}]
+            "quality": 64, "format": "mp4", "timelength": duration * 1000,
+            "durl": [{"url": format!("https://media.invalid/{}.mp4", number("cid").unwrap_or(1)), "length": duration * 1000}]
         }),
         "/x/v2/dm/web/view" => return Some(super::danmaku::sample_index()),
+        "/x/v2/dm/web/seg.so" if mixed => {
+            return std::fs::read(std::env::var_os("GILIGILI_PERF_SEGMENT")?).ok();
+        }
         "/x/v2/dm/web/seg.so" => {
             return Some(super::danmaku::sample_segment(number("oid").unwrap_or(1)));
         }
@@ -413,9 +440,17 @@ fn payload(url: &Url, replay: Replay) -> Option<Vec<u8>> {
         "/x/article/viewinfo" => json!({"title": "评论列表", "mid": 1}),
         "/x/v2/reply/wbi/main" => {
             let oid = number("oid").unwrap_or(1);
-            let replies = (1..=128)
+            let large = matches!(replay, Replay::Memory(BenchFixture::Comments));
+            let replies = (1..=if large { 10_000 } else { 128 })
                 .map(|i| {
-                    if fixed {
+                    if large {
+                        let text = "第一次看到这么漂亮的风景，想知道这是在哪里拍摄的。".repeat(if i % 5 == 0 { 6 } else { 1 });
+                        json!({
+                            "rpid":i, "mid":i, "ctime":1700000000,
+                            "member":{"mid":i.to_string(),"uname":format!("观众 {i}"),"avatar":format!("https://i0.hdslb.com/bfs/archive/{}.jpg", 10000 + i % 100)},
+                            "content":{"message":format!("评论 {oid} / {i} {text}")}
+                        })
+                    } else if fixed {
                         json!({
                             "rpid":i,"mid":i,"ctime":1640995200,
                             "member":{"mid":i.to_string(),"uname":format!("观测员 {i:02}"),"avatar":format!("https://i0.hdslb.com/bfs/archive/{i}.jpg")},

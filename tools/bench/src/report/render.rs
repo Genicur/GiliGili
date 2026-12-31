@@ -14,7 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn escape(s: &str) -> String {
+pub(super) fn escape(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")

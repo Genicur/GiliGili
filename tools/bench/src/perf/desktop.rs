@@ -32,8 +32,13 @@ const PROBE_RESULT_LAUNCH_TIMEOUT_SECS: u64 = 45;
 const PROBE_RESULT_AFTER_SAMPLE_TIMEOUT_SECS: u64 = 20;
 
 fn build(args: &[&str], name: &str) -> Result<(PathBuf, PathBuf)> {
+    build_target(&["build", "-p", "giligili"], args, name)
+}
+
+pub(super) fn build_target(command: &[&str], args: &[&str], name: &str) -> Result<(PathBuf, PathBuf)> {
     let mut cmd = Command::new(env!("CARGO"));
-    cmd.args(["build", "-p", "giligili", "--message-format=json-render-diagnostics"])
+    cmd.args(command)
+        .arg("--message-format=json-render-diagnostics")
         .args(args);
     let output = cmd.stderr(std::process::Stdio::inherit()).output()?;
     ensure!(output.status.success(), "构建 {name} 失败");
@@ -73,7 +78,7 @@ pub fn check_background(pid: i32) -> Result<()> {
 }
 
 #[cfg(target_os = "macos")]
-fn check_desktop() -> Result<()> {
+pub(super) fn check_desktop() -> Result<()> {
     let session = read_command(Command::new("/usr/sbin/ioreg").args(["-n", "Root", "-d1"]))?;
     ensure!(
         !session.contains(r#""CGSSessionScreenIsLocked"=Yes"#),
@@ -960,7 +965,7 @@ fn parse_probe_line(line: &str) -> Result<Option<BTreeMap<String, f64>>> {
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux", windows, test))]
-fn find_probe_metrics(events: &str) -> Result<Option<BTreeMap<String, f64>>> {
+pub(super) fn find_probe_metrics(events: &str) -> Result<Option<BTreeMap<String, f64>>> {
     for line in events.lines() {
         if let Some(metrics) = parse_probe_line(line)? {
             return Ok(Some(metrics));

@@ -146,7 +146,7 @@ fn cpu_time(process: &ProcessSample) -> Option<u64> {
     process.user_cpu_ns?.checked_add(process.system_cpu_ns?)
 }
 
-fn cpu_percent(previous: &Sample, elapsed_ms: f64, current: &[ProcessSample]) -> Option<f64> {
+pub fn cpu_percent(previous: &Sample, elapsed_ms: f64, current: &[ProcessSample]) -> Option<f64> {
     let wall_ms = elapsed_ms - previous.elapsed_ms;
     if wall_ms <= 0.0 || current.is_empty() || previous.processes.is_empty() {
         return None;

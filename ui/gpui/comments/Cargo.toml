@@ -10,6 +10,7 @@ workspace = true
 
 [features]
 screenshots = []
+memory-soak = []
 
 [dependencies]
 app-core.workspace = true

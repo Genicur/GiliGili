@@ -2,6 +2,8 @@ mod advanced;
 mod color;
 mod counter;
 mod hover;
+#[cfg(feature = "memory-soak")]
+pub mod probe;
 #[cfg(target_os = "macos")]
 mod raster;
 
@@ -383,6 +385,8 @@ impl Overlay {
                     }
 
                     if animate {
+                        #[cfg(feature = "memory-soak")]
+                        probe::frame(position, &layout.cues);
                         paints.record(window_frame_time);
                     }
                     *next_paint = match timeline {
@@ -1010,6 +1014,8 @@ impl DrawCue<'_> {
                 }
             }
         }
+        #[cfg(feature = "memory-soak")]
+        probe::paint(self.id);
         let mut paint = |window: &mut Window| match self.text {
             DrawText::Regular { text, stable_glyphs } => {
                 text.paint(origin, opacity, stable_glyphs, window)
