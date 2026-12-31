@@ -18,6 +18,45 @@ pub(super) struct Runtime {
     pub hardware: DecodeMode,
 }
 
+impl Runtime {
+    fn from_request(request: &Request, has_surface: bool) -> Self {
+        let audio_only = request.audio_only || !has_surface;
+        let prefers_gpu = !audio_only
+            && MobileEnhancementProfile::prefers_gpu_output(
+                request.super_resolution.into(),
+                request.source_height,
+                request.source_fps,
+                request.hdr_content,
+            );
+        let gpu_vo = !audio_only
+            && (matches!(
+                request.hardware,
+                DecodeMode::Software | DecodeMode::Compatible
+            ) || prefers_gpu);
+        Self {
+            audio_only,
+            gpu_vo,
+            hardware: request.hardware,
+        }
+    }
+
+    fn video_options(self) -> Option<(&'static str, &'static str)> {
+        if self.audio_only {
+            return None;
+        }
+        Some(if self.gpu_vo {
+            let hwdec = if self.hardware == DecodeMode::Software {
+                "no"
+            } else {
+                "mediacodec-copy"
+            };
+            ("gpu-next,gpu", hwdec)
+        } else {
+            ("mediacodec_embed", "mediacodec")
+        })
+    }
+}
+
 fn validate_state(
     runtime: &Runtime,
     current_vo: Option<&str>,
@@ -61,12 +100,11 @@ pub(super) fn gpu_enabled(runtime: &Runtime) -> bool {
 }
 
 pub(super) fn default_decode(runtime: &Runtime) -> MobileDecodePath {
-    if runtime.hardware == DecodeMode::Software {
-        MobileDecodePath::Software
-    } else if runtime.gpu_vo {
-        MobileDecodePath::CopyBack
-    } else {
-        MobileDecodePath::ZeroCopy
+    match runtime.hardware {
+        DecodeMode::Software => MobileDecodePath::Software,
+        DecodeMode::Compatible => MobileDecodePath::CopyBack,
+        DecodeMode::Auto if runtime.gpu_vo => MobileDecodePath::CopyBack,
+        DecodeMode::Auto => MobileDecodePath::ZeroCopy,
     }
 }
 
@@ -159,20 +197,7 @@ impl Target {
     }
 
     pub(super) fn runtime(&self, request: &Request) -> Runtime {
-        let audio_only = request.audio_only || self.surface.is_none();
-        let prefers_gpu = !audio_only
-            && MobileEnhancementProfile::prefers_gpu_output(
-                request.super_resolution.into(),
-                request.source_height,
-                request.source_fps,
-                request.hdr_content,
-            );
-        let gpu_vo = !audio_only && (request.hardware == DecodeMode::Software || prefers_gpu);
-        Runtime {
-            audio_only,
-            gpu_vo,
-            hardware: request.hardware,
-        }
+        Runtime::from_request(request, self.surface.is_some())
     }
 
     pub(super) fn initialize(&self) -> Result<(), String> {
@@ -214,10 +239,10 @@ impl Target {
             init.set_option("tls-ca-file", ca.as_str())?;
         }
         let runtime = self.runtime(request);
-        if let Some(surface) = &self.surface {
+        if let (Some((vo, hwdec)), Some(surface)) = (runtime.video_options(), &self.surface) {
             init.set_option("wid", surface.as_obj().as_raw() as i64)?;
+            init.set_option("vo", vo)?;
             if runtime.gpu_vo {
-                init.set_option("vo", "gpu-next,gpu")?;
                 init.set_option("gpu-context", "android")?;
                 for (name, value) in [
                     ("scale", "spline36"),
@@ -239,18 +264,15 @@ impl Target {
                     let size = format!("{w}x{h}");
                     set_optional(init, "android-surface-size", size.as_str())?;
                 }
-                if request.hardware == DecodeMode::Software {
-                    init.set_option("hwdec", "no")?;
-                } else {
-                    init.set_option("hwdec", "mediacodec-copy")?;
+                init.set_option("hwdec", hwdec)?;
+                if hwdec != "no" {
                     init.set_option("hwdec-codecs", "all")?;
                 }
                 if request.hdr.enabled() {
                     set_optional(init, "target-colorspace-hint", "yes")?;
                 }
             } else {
-                init.set_option("vo", "mediacodec_embed")?;
-                init.set_option("hwdec", "mediacodec")?;
+                init.set_option("hwdec", hwdec)?;
                 init.set_option("hwdec-codecs", "all")?;
             }
         } else {
@@ -566,5 +588,120 @@ mod tests {
             Some(60.),
             false
         ));
+    }
+
+    fn request(
+        hardware: &str,
+        super_resolution: &str,
+        audio_only: bool,
+    ) -> Result<Request, serde_json::Error> {
+        serde_json::from_value(serde_json::json!({
+            "primary": "https://example.invalid/video",
+            "audioOnly": audio_only,
+            "live": false,
+            "agent": "GiliGili",
+            "referer": "",
+            "position": 0,
+            "paused": true,
+            "rate": 100,
+            "volume": 60,
+            "hardware": hardware,
+            "superResolution": super_resolution,
+        }))
+    }
+
+    #[test]
+    fn compatible_decode_uses_gpu_copyback_for_video_and_skips_gpu_for_audio_only()
+    -> Result<(), serde_json::Error> {
+        let plain = Runtime::from_request(&request("compatible", "off", false)?, true);
+        assert!(!plain.audio_only);
+        assert!(plain.gpu_vo);
+        assert!(gpu_enabled(&plain));
+        assert_eq!(plain.hardware, DecodeMode::Compatible);
+        assert_eq!(
+            plain.video_options(),
+            Some(("gpu-next,gpu", "mediacodec-copy"))
+        );
+        assert_eq!(default_decode(&plain), MobileDecodePath::CopyBack);
+        assert!(validate_state(&plain, Some("gpu-next"), Some("mediacodec-copy")).is_ok());
+        assert!(validate_state(&plain, Some("gpu"), Some("no")).is_ok());
+        assert!(validate_state(&plain, Some("gpu-next"), Some("vaapi")).is_err());
+        assert!(validate_state(&plain, Some("mediacodec_embed"), Some("mediacodec")).is_err());
+
+        let auto_copy = Runtime::from_request(&request("auto_copy", "off", false)?, true);
+        assert_eq!(auto_copy, plain);
+
+        let mut sr_4k_req = request("compatible", "art_cnn_c4f16", false)?;
+        sr_4k_req.source_height = Some(2160);
+        let sr_4k = Runtime::from_request(&sr_4k_req, true);
+        assert!(sr_4k.gpu_vo);
+        assert_eq!(
+            sr_4k.video_options(),
+            Some(("gpu-next,gpu", "mediacodec-copy"))
+        );
+        assert_eq!(default_decode(&sr_4k), MobileDecodePath::CopyBack);
+
+        let mut sr_1080_req = request("compatible", "art_cnn_c4f16", false)?;
+        sr_1080_req.source_height = Some(1080);
+        sr_1080_req.source_fps = Some(30.);
+        let sr_1080 = Runtime::from_request(&sr_1080_req, true);
+        assert!(sr_1080.gpu_vo);
+        assert_eq!(
+            sr_1080.video_options(),
+            Some(("gpu-next,gpu", "mediacodec-copy"))
+        );
+        assert_eq!(default_decode(&sr_1080), MobileDecodePath::CopyBack);
+
+        let mut sr_hdr_req = request("compatible", "art_cnn_c4f16", false)?;
+        sr_hdr_req.source_height = Some(1080);
+        sr_hdr_req.hdr_content = true;
+        let sr_hdr = Runtime::from_request(&sr_hdr_req, true);
+        assert!(sr_hdr.gpu_vo);
+        assert_eq!(
+            sr_hdr.video_options(),
+            Some(("gpu-next,gpu", "mediacodec-copy"))
+        );
+        assert_eq!(default_decode(&sr_hdr), MobileDecodePath::CopyBack);
+
+        let audio = Runtime::from_request(&request("compatible", "art_cnn_c4f16", true)?, false);
+        assert!(audio.audio_only);
+        assert!(!audio.gpu_vo);
+        assert!(!gpu_enabled(&audio));
+        assert_eq!(audio.video_options(), None);
+        assert_eq!(default_decode(&audio), MobileDecodePath::CopyBack);
+        assert!(validate_state(&audio, None, None).is_ok());
+
+        let audio_with_surface = Runtime::from_request(&request("compatible", "off", true)?, true);
+        assert!(audio_with_surface.audio_only);
+        assert!(!audio_with_surface.gpu_vo);
+        assert!(!gpu_enabled(&audio_with_surface));
+        assert_eq!(audio_with_surface.video_options(), None);
+
+        let no_surface = Runtime::from_request(&request("compatible", "off", false)?, false);
+        assert!(no_surface.audio_only);
+        assert!(!no_surface.gpu_vo);
+        assert_eq!(no_surface.video_options(), None);
+
+        let auto_plain = Runtime::from_request(&request("auto", "off", false)?, true);
+        assert!(!auto_plain.gpu_vo);
+        assert_eq!(
+            auto_plain.video_options(),
+            Some(("mediacodec_embed", "mediacodec"))
+        );
+        assert_eq!(default_decode(&auto_plain), MobileDecodePath::ZeroCopy);
+
+        let auto_sr = Runtime::from_request(&request("auto", "anime4k_s", false)?, true);
+        assert!(auto_sr.gpu_vo);
+        assert_eq!(
+            auto_sr.video_options(),
+            Some(("gpu-next,gpu", "mediacodec-copy"))
+        );
+        assert_eq!(default_decode(&auto_sr), MobileDecodePath::CopyBack);
+
+        let software = Runtime::from_request(&request("software", "off", false)?, true);
+        assert!(software.gpu_vo);
+        assert_eq!(software.video_options(), Some(("gpu-next,gpu", "no")));
+        assert_eq!(default_decode(&software), MobileDecodePath::Software);
+        Ok(())
     }
 }
