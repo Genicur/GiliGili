@@ -87,6 +87,10 @@ impl GridResize {
         }
     }
 
+    pub(super) fn is_dragging(self) -> bool {
+        self.preview.get().is_some()
+    }
+
     pub(super) fn manual(self, shell: Shell) -> Option<(f32, f32)> {
         let p = self.pane.get()?;
         let ResizeTarget::Grid(kind) = p.target else {
@@ -144,7 +148,11 @@ impl GridResize {
             HIT_WIDTH
         };
         let dynamics = pane.target == ResizeTarget::Dynamics;
-        let inset = if dynamics { 0. } else { TileMetrics::INSET };
+        let inset = if dynamics || crate::terminal() {
+            0.
+        } else {
+            TileMetrics::INSET
+        };
         let gutter = move || geometry.get().margin + inset;
         let width = move || pane.viewport - 2. * gutter();
         let pending = stored(None);
@@ -193,12 +201,25 @@ impl GridResize {
                     Resize::Reset => commit(None),
                     Resize::Drag { start, delta, end } => {
                         let target = start + if left { -2. * delta } else { 2. * delta };
+                        let target = if crate::terminal() {
+                            let step = 2. * crate::terminal_cell().width.0.max(1.);
+                            let snapped = pane.maximum
+                                - (((pane.maximum - target) / step).round().max(0.) * step);
+                            snapped.clamp(pane.minimum, pane.maximum)
+                        } else {
+                            target
+                        };
                         let value = design::resized_width(target, pane.minimum, pane.maximum);
                         if end {
+                            pending.replace(None);
                             commit(Some(value));
+                        } else if self.preview.get_untracked() == Some(value) {
+                            pending.replace(None);
                         } else if pending.replace(Some(value)).is_none() {
                             drop(request_animation_frame(move |_| {
-                                if let Some(latest) = pending.replace(None) {
+                                if let Some(latest) = pending.replace(None)
+                                    && self.preview.get_untracked() != Some(latest)
+                                {
                                     self.preview.set(Some(latest));
                                 }
                             }));
@@ -219,11 +240,24 @@ impl GridResize {
             .child(when(
                 move || self.preview.get().is_some(),
                 move || {
-                    ui_nsh_widgets::status::toast(shell.ui_ctx, move || {
-                        format!("{} 列 · {:.0} dp", geometry.get().columns, width())
+                    let terminal = crate::terminal();
+                    let toast = ui_nsh_widgets::status::toast(shell.ui_ctx, move || {
+                        let cols = geometry.get().columns;
+                        if terminal {
+                            let cells =
+                                (width() / crate::terminal_cell().width.0.max(1.)).round() as usize;
+                            format!("{cols:>2} 列 · {cells:>3} 格")
+                        } else {
+                            format!("{cols} 列 · {:.0} dp", width())
+                        }
                     })
                     .test_id("grid-width-preview")
-                    .mt(px(tokens::space::LG))
+                    .mt(px(tokens::space::LG));
+                    if terminal {
+                        toast.w(crate::terminal_cell().width * 20.).items_center()
+                    } else {
+                        toast
+                    }
                 },
             ))
     }

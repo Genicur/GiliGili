@@ -383,7 +383,8 @@ impl Details {
                                 .w(px(96.))
                                 .aspect_ratio(16. / 9.)
                                 .bg(RAISED)
-                                .rounded(px(4.)),
+                                .rounded(px(4.))
+                                .when(crate::terminal(), |v| v.fade_duration(0_f32)),
                             )
                             .child(
                                 view()

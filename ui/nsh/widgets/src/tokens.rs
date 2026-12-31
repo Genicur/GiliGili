@@ -52,7 +52,8 @@ pub mod motion {
     }
 
     pub fn follow_selection() -> Option<nsh_core::LayoutTransition> {
-        (!super::reduce_motion()).then(|| nsh_core::LayoutTransition::spring(selection()))
+        (!super::reduce_motion() && !crate::is_terminal())
+            .then(|| nsh_core::LayoutTransition::spring(selection()))
     }
 
     pub const FEEDBACK_MS: f32 = 90.;

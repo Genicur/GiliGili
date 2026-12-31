@@ -302,6 +302,7 @@ pub(super) fn preview_image(url: String, single: bool) -> impl IntoElement {
                 } else {
                     ResizeMode::Cover
                 })
+                .when(crate::terminal(), |v| v.fade_duration(0_f32))
                 .on_error(move |_: &str| failed.set(true)),
         )
         .child(when(failed, || {
@@ -330,19 +331,25 @@ pub(super) fn post_grid(
         .map_or(1., |(w, h)| w as f32 / h as f32);
     let tall = raw_ratio < 0.5;
     let ratio = if tall { 0.75 } else { raw_ratio };
-    let (gap, row_gap, max_width, height) = if crate::terminal() {
+    let (gap, row_gap, max_width, height, thumb_side) = if crate::terminal() {
         let cell = crate::terminal_cell();
+        let aspect = crate::terminal_cell_aspect().max(0.1);
         let rows = match columns {
-            1 => (20. / ratio).round().clamp(3., 16.),
-            2 => 7.,
-            _ => 6.,
+            1 => (40. * aspect / ratio).round().clamp(3., 16.),
+            2 => (14. * aspect).round().clamp(4., 8.),
+            _ => (12. * aspect).round().clamp(4., 7.),
         };
-        let width = (rows * 2. * ratio).round().clamp(1., 40.);
+        let width = (rows * ratio / aspect).round().clamp(1., 40.);
+        let thumb_side = crate::kit::media::scaled_cover_width(
+            (width * cell.width.0).ceil().clamp(320., 640.) as u16,
+        )
+        .max(320);
         (
             cell.width * 2.,
             cell.height,
             cell.width * ((width + 2.) * columns as f32 - 2.),
             Some(cell.height * rows),
+            thumb_side,
         )
     } else {
         let width = if columns == 1 {
@@ -350,7 +357,7 @@ pub(super) fn post_grid(
         } else {
             432.
         };
-        (px(4.), px(4.), px(width), None)
+        (px(4.), px(4.), px(width), None, 320)
     };
     let mut grid = view().w_full().max_w(max_width).flex_col().gap(row_gap);
     for (row_index, chunk) in sources[..sources.len().min(limit)]
@@ -361,7 +368,7 @@ pub(super) fn post_grid(
         for (col, picture) in chunk.iter().enumerate() {
             let index = row_index * columns + col;
             let source = if columns > 1 {
-                nsh_client::rich::thumbnail(&picture.url, 320)
+                nsh_client::rich::thumbnail(&picture.url, thumb_side)
             } else {
                 rich::thumbnail_size(
                     &picture.url,

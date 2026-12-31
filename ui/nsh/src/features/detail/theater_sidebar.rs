@@ -2161,7 +2161,7 @@ impl Details {
 
     pub(super) fn render_theater_sidebar(self) -> View {
         let enter_motion = || {
-            if untracked(reduce_motion) {
+            if crate::terminal() || untracked(reduce_motion) {
                 return view();
             }
             let spec = MotionSpec::new(KeyframeTiming::new(180.).easing(Easing::EaseOut))

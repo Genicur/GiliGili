@@ -385,7 +385,8 @@ fn photos<A: Clone + 'static>(
                             ResizeMode::Cover
                         } else {
                             ResizeMode::Contain
-                        }),
+                        })
+                        .when(crate::is_terminal(), |v| v.fade_duration(0_f32)),
                 )
                 .child(badge.map(|label| {
                     view()
@@ -486,7 +487,8 @@ impl<A: Clone + 'static> Media<A> {
                     .absolute()
                     .inset_0()
                     .size_full()
-                    .object_fit(ResizeMode::Cover),
+                    .object_fit(ResizeMode::Cover)
+                    .when(crate::is_terminal(), |v| v.fade_duration(0_f32)),
                 radius::SM,
             )
             .when(terminal, |v| {

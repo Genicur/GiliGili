@@ -75,7 +75,7 @@ impl Gallery {
                     cleanup(move || shell.terminal_gallery.set(false));
                 }
             });
-            lightbox = lightbox.terminal(shell.terminal_cell, rotate_bitmap);
+            lightbox = lightbox.terminal(shell.terminal_cell.get_untracked(), rotate_bitmap);
         }
         if shell.caps.media_export {
             let save_box = lightbox;
@@ -190,13 +190,21 @@ impl Gallery {
         if self.tv {
             return;
         }
+        let terminal_width = crate::terminal().then(|| {
+            (window().width.0.max(320.) * pixel_ratio().max(crate::terminal_pixel_scale()))
+                .round()
+                .clamp(320., 1600.) as u16
+        });
         self.lightbox.show(
             pictures
                 .into_iter()
                 .map(|p| {
                     let motion = p.motion();
+                    let display =
+                        terminal_width.and_then(|w| nsh_client::rich::width_thumbnail(&p.url, w));
                     gallery::Picture {
                         thumbnail: thumbnail(&p.url, 96),
+                        display,
                         url: p.url,
                         size: p.size,
                         motion,

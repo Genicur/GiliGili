@@ -82,6 +82,8 @@ impl Player {
             PlayerSurface::None
         });
         let sidebar_open = signal(false);
+        let session = signal(SessionState::Idle);
+        let has_session = computed(move || session.with(|state| state.session_id().is_some()));
         let p = Self {
             shell,
             theater_only,
@@ -95,7 +97,8 @@ impl Player {
                     .local()
                     .map_or(Mode::Video, |l| l.source.mode()),
             ),
-            session: signal(SessionState::Idle),
+            session,
+            has_session,
             presentation,
             surface,
             chrome: ChromeVisibility::new(!locked),

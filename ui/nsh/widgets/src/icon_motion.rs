@@ -97,7 +97,7 @@ impl IconMotion {
     ) -> AnyElement {
         dynamic(move || {
             let trigger = self.0.get();
-            if trigger == Trigger::Idle || reduce_motion() {
+            if trigger == Trigger::Idle || reduce_motion() || crate::is_terminal() {
                 if trigger != Trigger::Idle {
                     self.0.set(Trigger::Idle);
                 }

@@ -16,9 +16,16 @@ use camera::{Camera, decode_size};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Picture {
     pub url: String,
+    pub display: Option<String>,
     pub size: Option<(u32, u32)>,
     pub thumbnail: Option<String>,
     pub motion: Option<String>,
+}
+
+impl Picture {
+    fn display_url(&self) -> &str {
+        self.display.as_deref().unwrap_or(&self.url)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -280,7 +287,7 @@ impl Lightbox {
     fn rotate(self, terminal: Terminal, index: usize) {
         let Some(url) = self
             .pictures
-            .with(|all| all.get(index).map(|p| p.url.clone()))
+            .with(|all| all.get(index).map(|p| p.display_url().to_owned()))
         else {
             return;
         };
@@ -525,10 +532,11 @@ impl Lightbox {
         );
         let layout = signal(initial);
         let terminal = self.terminal;
-        let original = ImageSrc::from(picture.url);
+        let original = ImageSrc::from(picture.display_url().to_owned());
         let photo = match terminal {
             Some(t) => image(move || t.source.get().unwrap_or_else(|| original.clone()))
-                .object_fit(ResizeMode::Stretch),
+                .object_fit(ResizeMode::Stretch)
+                .fade_duration(0_f32),
             None => image(original)
                 .w(move || px(layout.get()[0]))
                 .h(move || px(layout.get()[1]))
@@ -536,7 +544,8 @@ impl Lightbox {
                     ResizeMode::Cover
                 } else {
                     ResizeMode::Contain
-                }),
+                })
+                .when(crate::is_terminal(), |v| v.fade_duration(0_f32)),
         }
         .test_id("gallery-photo")
         .flex_none()
@@ -884,6 +893,7 @@ impl Lightbox {
                                         .w(cell.width * 6.)
                                         .h(cell.height * 3.)
                                         .object_fit(ResizeMode::Cover)
+                                        .when(crate::is_terminal(), |v| v.fade_duration(0_f32))
                                 }))
                         }))
                 },
@@ -940,7 +950,10 @@ impl Lightbox {
                                     })
                                     .on_press(move || self.dispatch(Action::Select(i)))
                                     .child(source.map(|src| {
-                                        image(src).size_full().object_fit(ResizeMode::Cover)
+                                        image(src)
+                                            .size_full()
+                                            .object_fit(ResizeMode::Cover)
+                                            .when(crate::is_terminal(), |v| v.fade_duration(0_f32))
                                     }))
                             })
                         });
@@ -1232,6 +1245,7 @@ mod tests {
         let viewer = Lightbox::new(false, signal(false), view);
         let photo = Picture {
             url: "https://example.org/post.png".into(),
+            display: None,
             size: None,
             thumbnail: None,
             motion: Some("https://example.org/post.mp4".into()),

@@ -295,9 +295,11 @@ pub fn field_surface(
         })
         .bg(tokens::BG)
         .focus(|s| s.border_color(tokens::FOCUS_RING).bg(tokens::SURFACE))
-        .transition_colors()
-        .duration(tokens::motion::FEEDBACK_MS)
-        .ease_out()
+        .when(!crate::is_terminal(), |v| {
+            v.transition_colors()
+                .duration(tokens::motion::FEEDBACK_MS)
+                .ease_out()
+        })
 }
 
 pub fn selector(
@@ -380,6 +382,14 @@ pub(crate) fn switch_colors(palette: &tokens::UiPalette, checked: bool) -> (Rgba
 }
 
 pub fn loading_spinner(size: f32, color: impl Fn() -> Rgba + Copy + 'static) -> View {
+    if nsh_core::element::cell_size().is_some() {
+        return view()
+            .test_id("loading-spinner")
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .child(text("…").text_color(color));
+    }
     let turn = animated_value(0.0);
     let spin = Animation::timing(&turn, 360.0, Timing::new(SPINNER_PERIOD_MS, Easing::Linear))
         .looped(None);
@@ -515,17 +525,19 @@ fn switch_indicator_inner(state: &Control) -> View {
         .h(state.bind(move |s| px(height(s))))
         .rounded(px(tokens::radius::PILL))
         .bg(state.bind(move |s| colors(s).0))
-        .transition_colors()
-        .duration(140.)
-        .ease_out()
+        .when(!crate::is_terminal(), |v| {
+            v.transition_colors().duration(140.).ease_out()
+        })
         .p(px(2.))
         .child(
             view()
                 .flex_none()
                 .size(state.bind(move |s| px(height(s) - 4.)))
                 .translate_x(state.bind(move |s| px(if s.active() { travel(s) } else { 0. })))
-                .transition_transform()
-                .ease_spring(tokens::motion::selection())
+                .when(!crate::is_terminal(), |v| {
+                    v.transition_transform()
+                        .ease_spring(tokens::motion::selection())
+                })
                 .rounded(px(tokens::radius::PILL))
                 .bg(state.bind(move |s| colors(s).1)),
         )

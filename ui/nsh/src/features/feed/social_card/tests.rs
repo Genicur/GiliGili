@@ -806,7 +806,29 @@ fn single_photo_url_preserves_landscape_aspect_ratio_without_square_crop() {
         url: "https://i0.hdslb.com/bfs/new_dyn/tall.jpg".into(),
         size: Some((400, 2000)),
     };
-    assert_eq!(photo_url(&tall, true), tall.url);
+    assert_eq!(
+        photo_url(&tall, true),
+        "https://i0.hdslb.com/bfs/new_dyn/tall.jpg@960w.webp"
+    );
+    let unknown = Picture {
+        url: "https://i0.hdslb.com/bfs/new_dyn/raw.jpg".into(),
+        size: None,
+    };
+    assert_eq!(
+        photo_url(&unknown, true),
+        "https://i0.hdslb.com/bfs/new_dyn/raw.jpg@960w.webp"
+    );
+    crate::with_terminal_for_test(|| {
+        assert!(photo_url(&landscape, true).contains("@512w_288h_1c.webp"));
+        assert_eq!(
+            photo_url(&tall, true),
+            "https://i0.hdslb.com/bfs/new_dyn/tall.jpg@480w.webp"
+        );
+        assert_eq!(
+            photo_url(&unknown, true),
+            "https://i0.hdslb.com/bfs/new_dyn/raw.jpg@480w.webp"
+        );
+    });
 }
 
 #[test]

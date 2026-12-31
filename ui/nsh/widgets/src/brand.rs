@@ -28,7 +28,7 @@ impl Brand {
 
     fn animate(duration: f32, easing: Easing) -> Self {
         let phase = animated_value(0.);
-        if untracked(reduce_motion) {
+        if untracked(reduce_motion) || crate::is_terminal() {
             phase.set(1.);
         } else {
             let _ = phase.timing(1., duration, easing);

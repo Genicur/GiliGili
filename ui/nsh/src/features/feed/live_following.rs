@@ -221,7 +221,10 @@ impl Following {
                     Video {
                         title: card.title,
                         owner: card.streamer.unwrap_or_default(),
-                        cover: catalog::thumbnail(cover.as_deref(), 352),
+                        cover: catalog::thumbnail(
+                            cover.as_deref(),
+                            crate::kit::media::scaled_cover_width(352),
+                        ),
                         badge: card.area,
                         fallback: Some((LIVE, "直播中".into())),
                         ..Default::default()

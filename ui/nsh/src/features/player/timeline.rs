@@ -214,7 +214,14 @@ impl Guide {
     }
 
     pub(super) fn has_tile(self) -> bool {
-        self.cell.with(Option::is_some)
+        self.cell.with(Option::is_some) && self.sheet_cache.with(SheetCache::is_ready)
+    }
+
+    pub(super) fn terminal_tile_ratio(self) -> Option<f32> {
+        let grid = self
+            .board
+            .with(|board| board.as_ref().map(Storyboard::grid))?;
+        (grid.width > 0 && grid.height > 0).then(|| grid.width as f32 / grid.height as f32)
     }
 
     pub(super) fn terminal_tile(self) -> Option<(ImageSrc, f32)> {

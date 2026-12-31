@@ -135,6 +135,7 @@ fn backdrop(url: Option<String>, deep_scrim: bool) -> View {
                 .inset_0()
                 .size_full()
                 .object_fit(ResizeMode::Cover)
+                .when(crate::is_terminal(), |v| v.fade_duration(0_f32))
         }))
         .child(
             view()
@@ -174,6 +175,7 @@ pub fn reactive_banner(
                 image(move || ImageSrc::from(url.get().unwrap_or_default()))
                     .size_full()
                     .object_fit(ResizeMode::Cover)
+                    .when(crate::is_terminal(), |v| v.fade_duration(0_f32))
             },
         )))
         .child(

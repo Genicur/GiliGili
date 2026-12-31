@@ -1189,6 +1189,7 @@ pub(super) struct Player {
     offline: Option<Kind>,
     mode: Signal<Mode>,
     session: Signal<SessionState>,
+    has_session: Memo<bool>,
     presentation: Signal<Presentation>,
     pub(in crate::features) theater_only: bool,
     surface: Signal<PlayerSurface>,

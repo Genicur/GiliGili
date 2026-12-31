@@ -1693,10 +1693,15 @@ impl Reader {
                 }
                 reader::Header {
                     title: doc.title.clone(),
-                    author: doc
-                        .author
-                        .as_ref()
-                        .map(|a| (a.name.clone(), a.avatar.clone())),
+                    author: doc.author.as_ref().map(|a| {
+                        (
+                            a.name.clone(),
+                            a.avatar.as_deref().map(|url| {
+                                nsh_client::rich::thumbnail(url, 96)
+                                    .unwrap_or_else(|| url.to_owned())
+                            }),
+                        )
+                    }),
                     meta: info.join(" · "),
                     badges,
                     dynamic: is_dynamic,
@@ -1741,10 +1746,15 @@ impl Reader {
                 let source = meta.source;
                 let author_uid = meta.author.as_ref().map(|a| a.id);
                 let header = reader::RepostHeader {
-                    author: meta
-                        .author
-                        .as_ref()
-                        .map(|a| (a.name.clone(), a.avatar.clone())),
+                    author: meta.author.as_ref().map(|a| {
+                        (
+                            a.name.clone(),
+                            a.avatar.as_deref().map(|url| {
+                                nsh_client::rich::thumbnail(url, 96)
+                                    .unwrap_or_else(|| url.to_owned())
+                            }),
+                        )
+                    }),
                     published: meta.published.clone(),
                     title: meta.title.clone(),
                 };
@@ -1840,7 +1850,12 @@ impl Reader {
             }
             Some(&Block::Image(i)) => {
                 let picture = &doc.body.images[i];
-                let display = nsh_client::rich::width_thumbnail(&picture.url, 960)
+                let max_width = if crate::terminal() {
+                    crate::kit::media::scaled_cover_width(480).min(640)
+                } else {
+                    960
+                };
+                let display = nsh_client::rich::width_thumbnail(&picture.url, max_width)
                     .unwrap_or_else(|| picture.url.clone());
                 reader::picture(
                     i,

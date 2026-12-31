@@ -115,6 +115,7 @@ pub fn emote(source: String, label: String, size: f32) -> impl IntoElement {
                 .size_full()
                 .label(label.clone())
                 .object_fit(ResizeMode::Contain)
+                .when(crate::is_terminal(), |v| v.fade_duration(0_f32))
                 .on_error(move |_: &str| failed.set(true)),
         )
         .child(when(failed, move || {

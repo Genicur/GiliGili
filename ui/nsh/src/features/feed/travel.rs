@@ -1,12 +1,12 @@
 use super::*;
 
-fn push(stack: &mut VecDeque<Origin>, entry: Origin) {
+pub(super) fn push(stack: &mut VecDeque<Origin>, entry: Origin) {
     stack.push_front(entry);
     stack.truncate(24);
     let mut remaining = MAX_CARDS;
     for (i, page) in stack.iter_mut().enumerate() {
         let count = page.grid.rows.items.len();
-        if i >= 3 || count > remaining {
+        if i >= 6 || count > remaining {
             page.grid.rows = Rows::default();
             page.video = None;
         } else {

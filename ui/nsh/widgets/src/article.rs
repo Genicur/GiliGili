@@ -644,7 +644,8 @@ pub fn media(
                     .absolute()
                     .inset_0()
                     .size_full()
-                    .object_fit(ResizeMode::Cover),
+                    .object_fit(ResizeMode::Cover)
+                    .when(crate::is_terminal(), |v| v.fade_duration(0_f32)),
                 5.,
             )
             .w(move || {
@@ -762,6 +763,7 @@ pub fn picture(
                         } else {
                             ResizeMode::Contain
                         })
+                        .when(crate::is_terminal(), |v| v.fade_duration(0_f32))
                         .on_load(move |size: &Size<DevicePixels>| {
                             pixels.set(Some((
                                 size.width.0.max(1) as u32,

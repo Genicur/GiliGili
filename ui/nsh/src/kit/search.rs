@@ -232,11 +232,13 @@ pub fn query_button(
 
 pub fn query_field(
     ctx: Memo<UiContext>,
-    term: String,
+    term: impl IntoReactive<SharedString>,
     id: &'static str,
     focused: impl Fn() -> bool + Copy + 'static,
     press: impl Fn() + 'static,
 ) -> View {
+    let term = term.into_reactive();
+    let label_term = term.clone();
     view().w_full().items_center().child(
         view()
             .w_full()
@@ -271,7 +273,7 @@ pub fn query_field(
             })
             .hover(|v| v.bg(tokens::HOVER))
             .role(AccessibilityRole::Button)
-            .label(format!("编辑搜索关键词 {term}"))
+            .label(move || format!("编辑搜索关键词 {}", label_term.get()))
             .accessibility_state(move || selection(shows_focus(ctx.get(), focused())))
             .on_press(press)
             .child(icon(SEARCH, 16., || tokens::MUTED.rgba()))

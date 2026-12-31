@@ -36,6 +36,7 @@ impl MiniSize {
         let room = policy.viewport;
         let ratio = shell
             .terminal_cell
+            .get()
             .filter(|[w, h]| *w > 0 && *h > 0)
             .map_or(0.5, |[w, h]| w as f32 / h as f32);
         Self::fit(

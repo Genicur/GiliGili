@@ -222,6 +222,7 @@ pub(in crate::features::feed) fn profile_banner(
                 image(move || ImageSrc::from(banner.get().unwrap_or_default()))
                     .size_full()
                     .object_fit(ResizeMode::Cover)
+                    .when(crate::terminal(), |v| v.fade_duration(0_f32))
             },
         )))
         .child(

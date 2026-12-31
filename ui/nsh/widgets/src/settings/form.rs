@@ -339,13 +339,15 @@ pub fn slider_track<S: Styled>(style: S) -> S {
 }
 
 pub fn slider_thumb<S: Styled>(style: S) -> S {
-    style
-        .size(px(THUMB_SIZE))
-        .rounded_full()
-        .bg(tokens::ACCENT)
-        .transition_transform()
-        .duration(tokens::motion::FEEDBACK_MS)
-        .ease_out()
+    let style = style.size(px(THUMB_SIZE)).rounded_full().bg(tokens::ACCENT);
+    if crate::is_terminal() {
+        style
+    } else {
+        style
+            .transition_transform()
+            .duration(tokens::motion::FEEDBACK_MS)
+            .ease_out()
+    }
 }
 
 pub(super) fn slider_index(fraction: f32, count: usize) -> usize {

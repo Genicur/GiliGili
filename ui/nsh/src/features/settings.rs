@@ -477,6 +477,8 @@ struct Editor {
     hovered: Signal<Option<&'static str>>,
     choice: Signal<usize>,
     busy: Signal<bool>,
+    saving: Stored<bool>,
+    save_busy: Task,
     message: Signal<String>,
     copied: Signal<Option<(Setting, CopyStatus)>>,
     copy_task: Task,
@@ -525,6 +527,8 @@ fn editor(shell: Shell, browser: Option<Browser>) -> Editor {
         hovered: signal(None),
         choice: signal(0),
         busy,
+        saving: stored(false),
+        save_busy: Task::new(),
         message: signal(String::new()),
         copied: signal(None),
         copy_task: Task::new(),
@@ -541,25 +545,38 @@ fn format_settings_error(error: RequestError) -> String {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn save_preferences(
     shell: Shell,
     save: Task,
+    busy_delay: Task,
+    saving: Stored<bool>,
     busy: Signal<bool>,
     message: Signal<String>,
     prefs: Preferences,
     on_saved: impl FnOnce() + 'static,
     on_error: impl FnOnce() + 'static,
 ) {
-    if busy.get_untracked() {
+    if busy.get_untracked() || saving.get() {
         return;
     }
-    busy.set(true);
-    message.set(String::new());
+    saving.replace(true);
+    busy_delay.start(async move {
+        timer(std::time::Duration::from_millis(150)).await;
+        if saving.get() {
+            busy.set(true);
+            message.set(String::new());
+        }
+    });
     let client = shell.client.get();
     let expected = shell.preferences.get_untracked();
     save.start(async move {
         let result = client.update_preferences(expected, prefs.clone()).await;
-        busy.set(false);
+        busy_delay.cancel();
+        saving.replace(false);
+        if busy.get_untracked() {
+            busy.set(false);
+        }
         match result {
             Ok(()) => {
                 shell.preferences.set(prefs.normalized());
@@ -578,8 +595,10 @@ fn save_preferences(
 pub(super) fn recording(shell: Shell, close: impl Fn() + Copy + 'static) -> View {
     use crate::picker::{Choice, Picker};
     let busy = signal(false);
+    let saving = stored(false);
     let message = signal(String::new());
     let save = Task::new();
+    let save_busy = Task::new();
     let picker = Picker::for_shell(shell);
     let current = shell.preferences.with_untracked(|p| p.history_mode);
     picker.set(
@@ -601,7 +620,7 @@ pub(super) fn recording(shell: Shell, close: impl Fn() + Copy + 'static) -> View
         None,
     );
     let back = move || {
-        if !busy.get_untracked() {
+        if !busy.get_untracked() && !saving.get() {
             close()
         }
     };
@@ -610,7 +629,17 @@ pub(super) fn recording(shell: Shell, close: impl Fn() + Copy + 'static) -> View
         if let Some(&mode) = HistoryMode::ALL.get(i) {
             prefs.history_mode = mode;
         }
-        save_preferences(shell, save, busy, message, prefs, close, || {});
+        save_preferences(
+            shell,
+            save,
+            save_busy,
+            saving,
+            busy,
+            message,
+            prefs,
+            close,
+            || {},
+        );
     };
     shell.on_key(move |key| picker.key(key, back, choose));
     on_back_press(move || {
@@ -757,13 +786,27 @@ pub(super) fn page_for(
                         .child(editor.categories(false)),
                     crate::kit::navigation::actions()
                         .child((shell.family == UiFamily::LargeScreen).then(|| {
-                            text(move || editor.status())
+                            let status = text(move || editor.status())
                                 .max_w(move || px(ctx.get().safe_width() * 0.35))
                                 .text_size(move || {
                                     px(TypeScale::for_distance(ctx.get().distance).meta)
                                 })
                                 .text_color(tokens::MUTED)
-                                .number_of_lines(1)
+                                .number_of_lines(1);
+                            if crate::terminal() {
+                                let cell = crate::terminal_cell();
+                                view()
+                                    .flex_none()
+                                    .items_end()
+                                    .justify_center()
+                                    .w(move || {
+                                        px((ctx.get().safe_width() * 0.2).min(cell.width.0 * 16.))
+                                    })
+                                    .child(status)
+                                    .into_element()
+                            } else {
+                                status.into_element()
+                            }
                         }))
                         .child(editor.search_button()),
                 ))
@@ -1714,6 +1757,8 @@ impl Editor {
         save_preferences(
             self.shell,
             self.save,
+            self.save_busy,
+            self.saving,
             self.busy,
             self.message,
             prefs,

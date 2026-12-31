@@ -28,6 +28,17 @@ pub(crate) enum Sidebar {
     Fullscreen,
 }
 
+fn snap_width(width: f32, min: f32, max: f32) -> u16 {
+    let max = max.max(min);
+    let snapped = if crate::terminal() {
+        let step = crate::terminal_cell().width.0.max(1.);
+        ((width / step).round() * step).clamp(min, max).round()
+    } else {
+        width.round().clamp(min, max)
+    };
+    snapped as u16
+}
+
 impl Sidebar {
     pub(crate) fn title(self) -> &'static str {
         match self {
@@ -92,7 +103,7 @@ impl Sidebar {
         } else {
             width
         };
-        Some(width.round().clamp(min, max) as u16)
+        Some(snap_width(width, min, max))
     }
 
     pub(crate) fn divider(self, shell: Shell) -> View {
@@ -161,7 +172,10 @@ impl Sidebar {
                         } else {
                             self.dragged(policy, width)
                         };
-                        state.preview.set(Some((self, preview)));
+                        let next = Some((self, preview));
+                        if !crate::terminal() || state.preview.get_untracked() != next {
+                            state.preview.set(next);
+                        }
                     }
                 }
             }
@@ -383,12 +397,15 @@ impl Sidebars {
                         self.commit(shell, Sidebar::Fullscreen, None);
                     }
                     Resize::Drag { start, delta, end } => {
-                        let target = (start - delta).round().clamp(min, max.max(min)) as u16;
+                        let target = snap_width(start - delta, min, max);
                         if end {
                             self.preview.set(None);
                             self.commit(shell, Sidebar::Fullscreen, Some(target));
                         } else {
-                            self.preview.set(Some((Sidebar::Fullscreen, Some(target))));
+                            let next = Some((Sidebar::Fullscreen, Some(target)));
+                            if !crate::terminal() || self.preview.get_untracked() != next {
+                                self.preview.set(next);
+                            }
                         }
                     }
                 }
@@ -441,6 +458,52 @@ impl Sidebars {
                     }
                 }
             })
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::policy::{DeviceKind, InputMode, Inset};
+
+    #[test]
+    fn terminal_sidebar_drag_snaps_to_cell_width_while_tablet_keeps_pixels() {
+        let tablet = UiContext::from_metrics(
+            DeviceKind::Handheld,
+            InputMode::PointerKeyboard,
+            Size::new(px(1600.), px(900.)),
+            Inset::default(),
+            Some(900.),
+        );
+        assert_eq!(
+            Sidebar::Navigation.dragged(tablet, 123. * tablet.navigation_scale()),
+            Some(123)
+        );
+        assert_eq!(Sidebar::Detail.dragged(tablet, 341.), Some(341));
+        assert_eq!(Sidebar::Fullscreen.dragged(tablet, 333.), Some(333));
+
+        crate::with_terminal_for_test(|| {
+            let term = UiContext::from_metrics(
+                DeviceKind::Handheld,
+                InputMode::PointerKeyboard,
+                Size::new(px(1600.), px(900.)),
+                Inset::default(),
+                Some(900.),
+            );
+            assert_eq!(
+                Sidebar::Navigation.dragged(term, 123. * term.navigation_scale()),
+                Some(120)
+            );
+            assert_eq!(
+                Sidebar::Navigation.dragged(term, 125. * term.navigation_scale()),
+                Some(128)
+            );
+            assert_eq!(Sidebar::Detail.dragged(term, 341.), Some(344));
+            assert_eq!(Sidebar::Detail.dragged(term, 339.), Some(336));
+            assert_eq!(Sidebar::Fullscreen.dragged(term, 333.), Some(336));
+            assert_eq!(snap_width(333., 240., 480.), 336);
+            assert_eq!(snap_width(331., 240., 480.), 328);
         });
     }
 }
