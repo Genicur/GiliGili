@@ -1,13 +1,19 @@
 use super::*;
 
-pub(in crate::features::feed) fn query_field(b: Browser, term: String) -> View {
+pub(in crate::features::feed) fn query_field(b: Browser) -> View {
     let cell = crate::terminal_cell();
     let focused = move || b.focused(Focus::Tool(SEARCH_TOOL));
+    let term = computed(move || {
+        b.route.with(|r| match r {
+            Browse::Search(query) => SharedString::from(query.term.clone()),
+            _ => SharedString::default(),
+        })
+    });
     view().w_full().items_center().child(
         view()
             .test_id("search-open")
             .role(AccessibilityRole::Button)
-            .label(format!("编辑搜索关键词 {term}"))
+            .label(move || format!("编辑搜索关键词 {}", term.get()))
             .accessibility_state(move || selection(focused()))
             .w_full()
             .max_w(px(560.))
@@ -36,7 +42,7 @@ pub(in crate::features::feed) fn query_field(b: Browser, term: String) -> View {
                 tokens::ACCENT,
             ))
             .child(
-                label(term, 14., tokens::INK)
+                label(move || term.get(), 14., tokens::INK)
                     .test_id("search-heading")
                     .flex_1()
                     .min_w_0(),

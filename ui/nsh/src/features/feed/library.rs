@@ -84,7 +84,7 @@ impl Browser {
         );
     }
 
-    fn invalidate_creators(self, affected: impl Fn(&Browse) -> bool) {
+    pub(in crate::features::feed) fn invalidate_creators(self, affected: impl Fn(&Browse) -> bool) {
         self.tabs.with(|tabs| tabs.retain(|r| !affected(r)));
         for pages in [self.previous, self.forward] {
             pages.with(|origins| {
@@ -1598,6 +1598,123 @@ mod tests {
         ui.first_render()?;
         ui.send_host_event("test.invalidate", json!(null))?;
         ui.wait_for("id:follows-invalidated")?;
+        Ok(())
+    }
+
+    #[component]
+    fn LargeScreenSnapshotFixture() -> impl IntoElement {
+        crate::with_shell(|shell| {
+            let b = browser(shell);
+            let search = Browse::Search(nsh_client::search::Query {
+                term: "rust".into(),
+                ..Default::default()
+            });
+            let history_route = Browse::History(String::new());
+            let watch_later_route = Browse::Library(
+                nsh_client::library::Query::WatchLater {
+                    unfinished: false,
+                    oldest: false,
+                    keyword: String::new(),
+                },
+                "稍后再看".into(),
+            );
+            let geo = b.geometry.get_untracked();
+            let make_saved = |route: Browse, title: &str| {
+                let mut rows = Rows::default();
+                rows.items.push(std::rc::Rc::new(Card {
+                    target: Target::Series(app_core::pgc::SeasonLink::Season(
+                        std::num::NonZeroU64::MIN,
+                    )),
+                    title: title.to_owned(),
+                    owner: String::new(),
+                    owner_id: None,
+                    cover: None,
+                    danmaku: None,
+                    views: None,
+                    badge: None,
+                    document: None,
+                    post: None,
+                    published: None,
+                    viewed_at: None,
+                    history_key: None,
+                    duration: None,
+                    progress: None,
+                }));
+                SavedTab {
+                    identity: None,
+                    route,
+                    rows,
+                    geometry: geo,
+                    first: 0,
+                    offset: 0.,
+                    anchor: 0,
+                }
+            };
+            b.previous.with(|prev| {
+                prev.push_back(Origin {
+                    grid: make_saved(search.clone(), "search-hit"),
+                    video: None,
+                });
+                prev.push_back(Origin {
+                    grid: make_saved(history_route.clone(), "history-hit"),
+                    video: None,
+                });
+                prev.push_back(Origin {
+                    grid: make_saved(watch_later_route.clone(), "later-hit"),
+                    video: None,
+                });
+            });
+            let recalled = b.section_snapshot(&search).is_some()
+                && b.section_snapshot(&history_route).is_some()
+                && b.section_snapshot(&watch_later_route).is_some();
+            b.invalidate_history_views();
+            let history_cleared = b.section_snapshot(&history_route).is_none()
+                && b.section_snapshot(&search).is_some()
+                && b.section_snapshot(&watch_later_route).is_some();
+            b.watch_later_changed();
+            let later_cleared = b.section_snapshot(&watch_later_route).is_none()
+                && b.section_snapshot(&search).is_some();
+            view().size_full().child(
+                (recalled && history_cleared && later_cleared)
+                    .then(|| text("ok").test_id("snapshot-verified")),
+            )
+        })
+    }
+
+    #[test]
+    fn large_screen_caches_and_invalidates_search_and_library_snapshots() -> Result<(), String> {
+        let private = crate::fixture_root();
+        let root = windowed_root::<LargeScreenSnapshotFixture>()
+            .app_id("io.github.giligili.snapshots")
+            .capabilities_json(
+                r#"{"host":["giligili.environment","giligili.getEnvironment","giligili.codecs"]}"#,
+            );
+        let mut cfg = EngineConfig::new(root);
+        cfg.environment.os = Os::Android;
+        cfg.viewport = Size {
+            width: px(1280.),
+            height: px(800.),
+        };
+        cfg.support_dir = Some(private.runtime());
+        cfg.data_dir = Some(private.state());
+        cfg.host
+            .send(
+                "giligili.environment",
+                json!({
+                    "tv": false,
+                    "smallest_width_dp": 800,
+                    "secure_storage": true,
+                    "offline_replay": true,
+                    "files": private.files(),
+                    "cache": private.cache()
+                }),
+            )
+            .map_err(|e| e.to_string())?;
+        cfg.host
+            .handle("giligili.codecs", |call| call.resolve(json!(["video/avc"])));
+        let mut ui = Headless::start(cfg).map_err(|e| e.to_string())?;
+        ui.first_render()?;
+        ui.wait_for("id:snapshot-verified")?;
         Ok(())
     }
 

@@ -299,6 +299,7 @@ impl Player {
             })
         });
         let scan = self.shell.terminal_scan;
+        let can_adjust = computed(move || self.terminal_can_adjust());
         effect(move || {
             let active = self.scan_position().is_some();
             if active
@@ -309,7 +310,7 @@ impl Player {
                     || self.shell.in_pip.get()
                     || lifecycle() != Lifecycle::Active
                     || self.downloading.get()
-                    || !self.terminal_can_adjust())
+                    || !can_adjust.get())
             {
                 untracked(|| self.terminal_point(None));
                 scan.set((scan.get_untracked().0, false));
@@ -471,11 +472,7 @@ impl Player {
 
     fn terminal_preview(self, height: Signal<f32>) -> impl IntoElement {
         let cell = crate::terminal_cell();
-        let aspect = self
-            .shell
-            .terminal_cell
-            .filter(|[w, h]| *w > 0 && *h > 0)
-            .map_or(0.5, |[w, h]| w as f32 / h as f32);
+        let aspect = move || crate::terminal_cell_aspect();
         let sample = computed(move || self.terminal_sample());
         let duration = computed(move || self.duration_ms());
         let chapter = computed(move || self.guide.current_chapter(sample.get()? as f64 / 1000.));
@@ -525,7 +522,7 @@ impl Player {
                         } else {
                             preview_clearance(
                                 height.get() / cell.height.0 - 2.,
-                                self.terminal_columns() as f32 * aspect / self.inline_aspect(),
+                                self.terminal_columns() as f32 * aspect() / self.inline_aspect(),
                             )
                         };
                         cell.height * (2. + clearance)
@@ -543,26 +540,47 @@ impl Player {
                             .items_center()
                             .overflow_hidden()
                             .bg(tokens::CHROME)
-                            .child(dynamic(move || {
-                                if !picture.get() {
-                                    return None;
-                                }
-                                let (src, ratio) = self.guide.terminal_tile()?;
-                                let limit = if scan.get() && height.get() >= cell.height.0 * 19. {
-                                    8.
-                                } else {
-                                    7.
-                                };
-                                let w = columns.get().min(limit * ratio / aspect).round().max(1.);
-                                let rows = (w * aspect / ratio).round().clamp(1., limit);
-                                Some(
-                                    image(src)
-                                        .w(cell.width * w)
-                                        .h(cell.height * rows)
-                                        .object_fit(nsh_core::ResizeMode::Stretch)
-                                        .fade_duration(0_f32),
+                            .child({
+                                let size = computed(move || {
+                                    if !picture.get() {
+                                        return None;
+                                    }
+                                    let ratio = self.guide.terminal_tile_ratio()?;
+                                    let limit = if scan.get() && height.get() >= cell.height.0 * 19.
+                                    {
+                                        8.
+                                    } else {
+                                        7.
+                                    };
+                                    let cell_aspect = aspect().max(0.1);
+                                    let w = columns
+                                        .get()
+                                        .min(limit * ratio / cell_aspect)
+                                        .round()
+                                        .max(1.);
+                                    let rows = (w * cell_aspect / ratio).round().clamp(1., limit);
+                                    Some((w, rows))
+                                });
+                                when(
+                                    move || size.with(Option::is_some),
+                                    move || {
+                                        image(move || {
+                                            self.guide
+                                                .terminal_tile()
+                                                .map(|(src, _)| src)
+                                                .unwrap_or_else(|| {
+                                                    nsh_core::element::ImageSrc::from("")
+                                                })
+                                        })
+                                        .w(move || cell.width * size.get().map_or(1., |(w, _)| w))
+                                        .h(move || {
+                                            cell.height * size.get().map_or(1., |(_, rows)| rows)
+                                        })
+                                        .object_fit(nsh_core::ResizeMode::Contain)
+                                        .fade_duration(0_f32)
+                                    },
                                 )
-                            }))
+                            })
                             .child(
                                 view()
                                     .flex_row()
@@ -697,6 +715,7 @@ impl Player {
                     || bar.get().visible(Tool::DanmakuSettings)
                     || self.terminal_budget(72, 100) && self.compose.get().is_some())
         };
+        let playing = computed(move || self.session.with(SessionState::is_requested));
         let left = view()
             .style_when(move || !mini.get(), |v| v.flex_none())
             .style_when(move || mini.get(), |v| v.flex_shrink(1.).min_w_0())
@@ -705,11 +724,7 @@ impl Player {
             .h(cell.height)
             .gap(cell.width)
             .child(self.terminal_button(Tool::Play, "播放或暂停", move || {
-                if self.session.with(SessionState::is_requested) {
-                    " Ⅱ "
-                } else {
-                    " ▶ "
-                }
+                if playing.get() { " Ⅱ " } else { " ▶ " }
             }))
             .child(when(
                 move || !mini.get() && bar.get().visible(Tool::Next),

@@ -206,6 +206,7 @@ pub(super) fn tile(
                     )
                 })
                 .object_fit(ResizeMode::Cover)
+                .when(crate::terminal(), |v| v.fade_duration(0_f32))
                 .size(move || px(if ctx.get().is_tv() { 54. } else { 44. }))
                 .rounded_full()
                 .overflow_hidden()

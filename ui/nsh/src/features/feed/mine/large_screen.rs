@@ -61,7 +61,7 @@ impl Browser {
     pub(in crate::features::feed) fn mine_top(self) {
         self.mine_state
             .scroll
-            .scroll_to_offset(px(0.), !reduce_motion());
+            .scroll_to_offset(px(0.), !reduce_motion() && !crate::terminal());
     }
 
     pub(in crate::features::feed) fn enter_mine(self) {

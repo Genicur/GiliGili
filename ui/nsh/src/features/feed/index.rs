@@ -10,7 +10,7 @@ pub(super) enum Page {
 }
 
 pub(super) fn surface(opaque: Signal<bool>) -> View {
-    if reduce_motion() {
+    if reduce_motion() || crate::terminal() {
         opaque.set(true);
         return view();
     }

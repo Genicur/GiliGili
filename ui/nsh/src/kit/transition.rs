@@ -13,7 +13,7 @@ fn horizontal(x: f32, opacity: f32, ms: f32) -> MotionSpec {
 
 pub(crate) fn fade(ms: f32) -> impl FnOnce(View) -> View {
     move |v| {
-        if untracked(reduce_motion) {
+        if crate::terminal() || untracked(reduce_motion) {
             return v;
         }
         let enter = MotionSpec::new(KeyframeTiming::new(ms).easing(Easing::EaseOut))
@@ -24,7 +24,7 @@ pub(crate) fn fade(ms: f32) -> impl FnOnce(View) -> View {
 
 pub(crate) fn skeleton_pulse(ctx: Memo<UiContext>) -> impl FnOnce(View) -> View {
     move |v| {
-        if ctx.get_untracked().is_tv() || untracked(reduce_motion) {
+        if ctx.get_untracked().is_tv() || crate::terminal() || untracked(reduce_motion) {
             return v;
         }
         let opacity = animated_value(1.0);
@@ -48,7 +48,7 @@ pub(crate) fn sheet(ctx: Memo<UiContext>, presentation: SheetPresentation) -> Vi
 }
 
 pub(crate) fn enter_sheet(ctx: Memo<UiContext>, presentation: SheetPresentation) -> View {
-    if ctx.get_untracked().is_tv() || untracked(reduce_motion) {
+    if ctx.get_untracked().is_tv() || crate::terminal() || untracked(reduce_motion) {
         return view();
     }
     if presentation == SheetPresentation::BottomSheet {
@@ -61,7 +61,7 @@ pub(crate) fn enter_sheet(ctx: Memo<UiContext>, presentation: SheetPresentation)
 
 pub(crate) fn dialog(ctx: Memo<UiContext>) -> impl FnOnce(View) -> View {
     move |v| {
-        if ctx.get_untracked().is_tv() || untracked(reduce_motion) {
+        if ctx.get_untracked().is_tv() || crate::terminal() || untracked(reduce_motion) {
             return v;
         }
         super::back::layer(
@@ -72,7 +72,7 @@ pub(crate) fn dialog(ctx: Memo<UiContext>) -> impl FnOnce(View) -> View {
 }
 
 pub(crate) fn overlay() -> View {
-    if untracked(reduce_motion) {
+    if crate::terminal() || untracked(reduce_motion) {
         return view();
     }
     if try_os() != Some(nsh_core::platform::Os::Android) {
@@ -108,7 +108,7 @@ pub(crate) fn page(ctx: Memo<UiContext>) -> View {
 
 pub(crate) fn navigate(ctx: Memo<UiContext>, back: bool) -> View {
     let policy = ctx.get_untracked();
-    if policy.is_tv() || untracked(reduce_motion) || super::back::returning() {
+    if policy.is_tv() || crate::terminal() || untracked(reduce_motion) || super::back::returning() {
         return view();
     }
     let enter = if back {
@@ -165,7 +165,7 @@ fn on_change<V: Element, T: PartialEq + 'static>(
     direction: impl Fn(&T, &T) -> Option<f32> + 'static,
 ) -> impl FnOnce(V) -> V {
     move |v| {
-        if ctx.get_untracked().is_tv() {
+        if ctx.get_untracked().is_tv() || crate::terminal() {
             return v;
         }
         let transition = motion();
@@ -177,7 +177,7 @@ fn on_change<V: Element, T: PartialEq + 'static>(
                 if current != &old
                     && let Some(x) = untracked(|| direction(&old, current))
                 {
-                    if super::back::returning() {
+                    if reduce_motion() || super::back::returning() {
                         transition.reset();
                         return;
                     }

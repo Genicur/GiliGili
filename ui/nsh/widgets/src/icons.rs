@@ -170,7 +170,7 @@ pub fn rotating_chevron(
             return;
         }
         let target = if now { 180. } else { 0. };
-        if reduce_motion() {
+        if reduce_motion() || crate::is_terminal() {
             angle.set(target);
         } else {
             let _ = Animation::timing(
@@ -215,7 +215,7 @@ pub(crate) fn pop_icon<E: IntoElement>(
     effect(move || {
         let now = active();
         let was = previous.replace(now);
-        if reduce_motion() {
+        if reduce_motion() || crate::is_terminal() {
             pop.stop();
             scale.set(1.);
         } else if now && !was {
@@ -277,7 +277,7 @@ pub(crate) fn toggle(
     effect(move || {
         let now = glyph();
         let was = previous.replace(now);
-        if reduce_motion() {
+        if reduce_motion() || crate::is_terminal() {
             pulse.stop();
             shake.stop();
             scale.set(1.);

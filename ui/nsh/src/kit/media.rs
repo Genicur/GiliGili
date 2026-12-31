@@ -29,8 +29,48 @@ use std::{rc::Rc, time::Duration};
 use ui_model::design;
 use ui_nsh_widgets::{PosterCard, VideoCard};
 
+pub(crate) fn terminal_thumbnail_side(points: f32, base: u16) -> u16 {
+    if !crate::terminal() {
+        return base;
+    }
+    let display = points * pixel_ratio().max(crate::terminal_pixel_scale());
+    let needed = if display <= 96. {
+        96
+    } else if display <= 160. {
+        160
+    } else if display <= 240. {
+        240
+    } else {
+        320
+    };
+    needed.max(base)
+}
+
+pub(crate) fn scaled_cover_width(base: u16) -> u16 {
+    if !crate::terminal() {
+        return base;
+    }
+    let ratio = if nsh_core::element::try_os().is_some() {
+        pixel_ratio()
+    } else {
+        1.
+    };
+    let display = f32::from(base) * ratio.max(crate::terminal_pixel_scale());
+    let tier = if display <= 352. {
+        352
+    } else if display <= 480. {
+        480
+    } else if display <= 640. {
+        640
+    } else {
+        800
+    };
+    tier.max(base)
+}
+
 pub(crate) fn avatar(raw: Option<&str>, size: f32) -> impl IntoElement {
-    let source = raw.and_then(|s| nsh_client::rich::thumbnail(s, 96));
+    let side = terminal_thumbnail_side(size, 96);
+    let source = raw.and_then(|s| nsh_client::rich::thumbnail(s, side));
     ui_nsh_widgets::UserCard::avatar(source, size)
 }
 
@@ -453,7 +493,7 @@ impl VideoCover {
         let ratio = move || {
             let portrait = matches!(format, Format::Grid(geo) if geo.get().portrait);
             if compact && !portrait {
-                1.6
+                crate::terminal_logical_aspect(1.6)
             } else {
                 TileMetrics::aspect_ratio(portrait)
             }
@@ -530,11 +570,19 @@ impl TileMetrics {
     pub const INSET: f32 = 5.;
 
     pub(crate) fn cover_size(self) -> (u16, bool) {
-        let display = self.width * pixel_ratio();
+        let terminal = crate::terminal();
+        let scale = if terminal {
+            pixel_ratio().max(crate::terminal_pixel_scale())
+        } else {
+            pixel_ratio()
+        };
+        let display = self.width * scale;
         let width = if display <= 352. {
             352
         } else if display <= 480. {
             480
+        } else if terminal && display > 640. {
+            800
         } else {
             640
         };
@@ -542,7 +590,7 @@ impl TileMetrics {
     }
 
     fn aspect_ratio(portrait: bool) -> f32 {
-        if portrait { 0.75 } else { 16. / 9. }
+        crate::terminal_logical_aspect(if portrait { 0.75 } else { 16. / 9. })
     }
 
     fn cover_radius(large: bool) -> f32 {
@@ -568,12 +616,12 @@ impl TileMetrics {
             .h(px(self.estimated))
             .child(
                 VideoCard::cover(view(), Self::cover_radius(large))
-                    .aspect_ratio(Self::aspect_ratio(self.portrait))
+                    .aspect_ratio(move || Self::aspect_ratio(self.portrait))
                     .when(crate::terminal(), |v| {
                         v.child(
                             view()
                                 .w_full()
-                                .aspect_ratio(Self::aspect_ratio(self.portrait)),
+                                .aspect_ratio(move || Self::aspect_ratio(self.portrait)),
                         )
                     })
                     .w_full()

@@ -112,3 +112,134 @@ fn mobile_notice_reacts_to_available_height_and_title_without_replacing_the_acti
     }
     Ok(())
 }
+
+#[component]
+fn TerminalSpinnerFixture() -> impl IntoElement {
+    view()
+        .size_full()
+        .child(crate::controls::loading_spinner(13., || {
+            crate::tokens::MUTED.rgba()
+        }))
+}
+
+#[test]
+fn terminal_loading_spinner_is_static_without_canvas_or_animation() -> Result<(), &'static str> {
+    use nsh_core::{MountItem, ViewKind, element::Environment};
+
+    let mut core = Core::new(
+        ApproxTextEngine,
+        Size {
+            width: px(320.),
+            height: px(160.),
+        },
+    );
+    let mut env = Environment::default();
+    env.cell = Some(Size::new(px(8.), px(16.)));
+    core.set_environment(env);
+    core.mount_root(&Root::of::<TerminalSpinnerFixture>());
+    let batch = core.commit().ok_or("missing terminal spinner batch")?;
+    assert!(batch.items.iter().any(|item| matches!(
+        item,
+        MountItem::ViewProps { props, .. } if props.test_id.as_deref() == Some("loading-spinner")
+    )));
+    assert!(
+        batch
+            .items
+            .iter()
+            .any(|item| matches!(item, MountItem::Text { text, .. } if text.text == "…"))
+    );
+    assert!(!batch.items.iter().any(|item| matches!(
+        item,
+        MountItem::Create {
+            kind: ViewKind::Canvas,
+            ..
+        }
+    )));
+    assert!(core.commit().is_none());
+    Ok(())
+}
+
+#[component]
+fn TerminalPullRefreshFixture() -> impl IntoElement {
+    let pull = animated_value(44.);
+    view()
+        .size_full()
+        .child(crate::status::pull_refresh_indicator(pull, true))
+}
+
+#[test]
+fn terminal_pull_refresh_indicator_is_empty_without_animation() -> Result<(), &'static str> {
+    use nsh_core::{MountItem, ViewKind, element::Environment};
+
+    let mut core = Core::new(
+        ApproxTextEngine,
+        Size {
+            width: px(320.),
+            height: px(160.),
+        },
+    );
+    let mut env = Environment::default();
+    env.idiom = nsh_core::platform::Idiom::Terminal;
+    env.cell = Some(Size::new(px(8.), px(16.)));
+    core.set_environment(env);
+    core.mount_root(&Root::of::<TerminalPullRefreshFixture>());
+    let batch = core.commit().ok_or("missing terminal pull-refresh batch")?;
+    assert!(!batch.items.iter().any(|item| matches!(
+        item,
+        MountItem::ViewProps { props, .. }
+            if props.test_id.as_deref() == Some("pull-refresh-indicator")
+    )));
+    assert!(!batch.items.iter().any(|item| matches!(
+        item,
+        MountItem::Create {
+            kind: ViewKind::Image,
+            ..
+        } | MountItem::Animation(
+            nsh_core::animation::AnimationOp::Start { .. }
+                | nsh_core::animation::AnimationOp::StartComposite { .. }
+        )
+    )));
+    assert!(core.commit().is_none());
+    Ok(())
+}
+
+#[component]
+fn TerminalFocusFeedbackFixture() -> impl IntoElement {
+    assert!(crate::tokens::motion::follow_selection().is_none());
+    view()
+        .size_full()
+        .child(crate::focus::feedback(view().test_id("term-feedback")))
+        .child(crate::focus::card_feedback(view().test_id("term-card")))
+}
+
+#[test]
+fn terminal_focus_feedback_and_follow_selection_omit_motion() -> Result<(), &'static str> {
+    use nsh_core::{MountItem, element::Environment};
+
+    let mut core = Core::new(
+        ApproxTextEngine,
+        Size {
+            width: px(320.),
+            height: px(160.),
+        },
+    );
+    let mut env = Environment::default();
+    env.idiom = nsh_core::platform::Idiom::Terminal;
+    env.cell = Some(Size::new(px(8.), px(16.)));
+    core.set_environment(env);
+    core.mount_root(&Root::of::<TerminalFocusFeedbackFixture>());
+    let batch = core.commit().ok_or("missing terminal focus batch")?;
+    assert!(batch.items.iter().any(|item| matches!(
+        item,
+        MountItem::ViewProps { props, .. } if props.test_id.as_deref() == Some("term-feedback")
+    )));
+    assert!(batch.items.iter().any(|item| matches!(
+        item,
+        MountItem::ViewProps { props, .. } if props.test_id.as_deref() == Some("term-card")
+    )));
+    assert!(!batch.items.iter().any(|item| matches!(
+        item,
+        MountItem::ViewStyle { style, .. } if style.transition.is_some()
+    )));
+    Ok(())
+}

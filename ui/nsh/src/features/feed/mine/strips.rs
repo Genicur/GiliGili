@@ -303,7 +303,10 @@ impl Browser {
                 let cover = if matches!(card.target, Target::Offline(_)) {
                     card.cover.clone()
                 } else {
-                    catalog::thumbnail(card.cover.as_deref(), SHELF_COVER_WIDTH)
+                    catalog::thumbnail(
+                        card.cover.as_deref(),
+                        crate::kit::media::scaled_cover_width(SHELF_COVER_WIDTH),
+                    )
                 };
                 if self.shell.family == UiFamily::Phone
                     && nearby.contains(&i)

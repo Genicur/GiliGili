@@ -436,6 +436,7 @@ impl Card {
                     .inset_0()
                     .size_full()
                     .object_fit(ResizeMode::Cover)
+                    .when(crate::is_terminal(), |v| v.fade_duration(0_f32))
             }));
         if desktop || phone {
             let replying = move || self.replying.is_some_and(|r| r.get());
@@ -915,6 +916,7 @@ pub fn pictures(
                                 .inset_0()
                                 .size_full()
                                 .object_fit(ResizeMode::Cover)
+                                .when(crate::is_terminal(), |v| v.fade_duration(0_f32))
                                 .on_error(move |_: &str| failed.set(true)),
                         )
                         .child(badge.map(|tag| {

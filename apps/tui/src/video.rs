@@ -4,10 +4,11 @@ mod source;
 use std::{
     cell::RefCell,
     convert::Infallible,
+    ops::{Deref, DerefMut},
     path::PathBuf,
     pin::pin,
-    sync::{Arc, Mutex, OnceLock, PoisonError, mpsc},
-    task::{Context, Poll, Waker},
+    sync::{Arc, Mutex, OnceLock, PoisonError, Weak, mpsc},
+    task::{Context, Poll, Wake as TaskWake, Waker},
     thread,
 };
 
@@ -26,6 +27,9 @@ use crate::{output, overlay::CaptionLayout};
 use render::Renderer;
 use source::Request;
 
+const POOL_CAPACITY: usize = 3;
+const POOL_SHRINK_MIN: usize = 256 * 1024;
+
 thread_local! {
     static WORKERS: RefCell<Vec<thread::JoinHandle<()>>> = const { RefCell::new(Vec::new()) };
 }
@@ -38,9 +42,97 @@ pub fn join_workers() {
     }
 }
 
+pub(super) fn trim_heap() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        unsafe extern "C" {
+            fn malloc_trim(pad: usize) -> std::ffi::c_int;
+        }
+        let _ = unsafe { malloc_trim(0) };
+    }
+}
+
 impl Drop for JoinOnExit {
     fn drop(&mut self) {
         join_workers();
+    }
+}
+
+pub(crate) struct PixelPool {
+    buffers: Mutex<Vec<Vec<u8>>>,
+}
+
+impl PixelPool {
+    pub(crate) fn new() -> Arc<Self> {
+        Arc::new(Self {
+            buffers: Mutex::new(Vec::with_capacity(POOL_CAPACITY)),
+        })
+    }
+
+    pub(crate) fn acquire(self: &Arc<Self>, len: usize) -> FramePixels {
+        let mut data = self
+            .buffers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop()
+            .unwrap_or_default();
+        if data.len() != len {
+            data.resize(len, 0);
+        }
+        if data.capacity() > len.saturating_mul(2).max(POOL_SHRINK_MIN) {
+            data.shrink_to(len);
+        }
+        FramePixels { data, pool: Arc::downgrade(self) }
+    }
+
+    pub(crate) fn clear(&self) {
+        self.buffers.lock().unwrap_or_else(PoisonError::into_inner).clear();
+    }
+}
+
+pub struct FramePixels {
+    data: Vec<u8>,
+    pool: Weak<PixelPool>,
+}
+
+impl Deref for FramePixels {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        &self.data
+    }
+}
+
+impl DerefMut for FramePixels {
+    fn deref_mut(&mut self) -> &mut [u8] {
+        &mut self.data
+    }
+}
+
+impl Drop for FramePixels {
+    fn drop(&mut self) {
+        let data = std::mem::take(&mut self.data);
+        if data.capacity() == 0 {
+            return;
+        }
+        if let Some(pool) = self.pool.upgrade() {
+            let mut buffers = pool.buffers.lock().unwrap_or_else(PoisonError::into_inner);
+            if buffers.len() < POOL_CAPACITY {
+                buffers.push(data);
+            }
+        }
+    }
+}
+
+struct OutputWaker(output::Wake);
+
+impl TaskWake for OutputWaker {
+    fn wake(self: Arc<Self>) {
+        self.0.notify();
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        self.0.notify();
     }
 }
 
@@ -48,7 +140,7 @@ pub struct Frame {
     pub width: u32,
     pub height: u32,
     pub content: crate::overlay::VideoRect,
-    pub rgba: Vec<u8>,
+    pub rgb: FramePixels,
     pub caption: Option<crate::overlay::CaptionBounds>,
     pub blocks: Option<crate::overlay::blocks::Blocks>,
 }
@@ -86,6 +178,7 @@ impl Surface {
 pub struct Player {
     commands: mpsc::Sender<Command>,
     updates: Updates<Frame>,
+    waker: Waker,
     worker: thread::Thread,
     gate: OutputGate,
     surface: Arc<Surface>,
@@ -116,6 +209,7 @@ impl Player {
     fn open(request: Request, size: [u32; 2], kitty: bool, wake: output::Wake) -> Result<Self, String> {
         let (commands, receiver) = mpsc::channel();
         let (mut updates, reporter) = Updates::channel();
+        let waker = Waker::from(Arc::new(OutputWaker(wake.clone())));
         let reporter = reporter.with_wake(wake.callback());
         let gate = OutputGate::default();
         gate.set_muted(request.muted);
@@ -135,6 +229,8 @@ impl Player {
                     );
                     reporter.close();
                 }
+                drop(reporter);
+                trim_heap();
             })
             .map_err(|_| "无法创建播放线程")?;
         let worker = handle.thread().clone();
@@ -147,6 +243,7 @@ impl Player {
         Ok(Self {
             commands,
             updates,
+            waker,
             worker,
             gate,
             surface,
@@ -224,7 +321,7 @@ impl Player {
     }
 
     pub fn poll(&mut self) -> Option<Update<Frame>> {
-        let mut cx = Context::from_waker(Waker::noop());
+        let mut cx = Context::from_waker(&self.waker);
         let Poll::Ready(update) = pin!(self.updates.next()).poll(&mut cx) else {
             return None;
         };
@@ -279,7 +376,16 @@ fn run(
     if reporter.is_closed() {
         return Ok(());
     }
-    let Request { media, options, title, agent, gain, limit, .. } = request;
+    let Request {
+        media,
+        options,
+        title,
+        agent,
+        gain,
+        silent_preview,
+        limit,
+        ..
+    } = request;
     let online = matches!(media, Source::Online(_));
     let live = matches!(options.mode, Mode::Live { .. });
     let mut configured = Ok(());
@@ -303,6 +409,11 @@ fn run(
             )?;
             if options.mode.audio_only() {
                 init.set_option("vid", "no")?;
+            }
+            if silent_preview {
+                init.set_option("aid", "no")?;
+                init.set_option("ao", "null")?;
+                init.set_option("demuxer-max-back-bytes", "0")?;
             }
             if let Some(limit) = limit {
                 init.set_option("end", limit.as_secs_f64().to_string().as_str())?;
@@ -340,6 +451,80 @@ fn run(
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn pixel_pool_reuses_and_shrinks_oversized_buffers() {
+        let pool = PixelPool::new();
+        let first = pool.acquire(1024 * 1024);
+        let ptr = first.as_ptr();
+        drop(first);
+
+        let second = pool.acquire(1024 * 1024);
+        assert_eq!(second.as_ptr(), ptr);
+        drop(second);
+
+        let shrunk = pool.acquire(4096);
+        assert_eq!(shrunk.len(), 4096);
+        assert!(shrunk.data.capacity() <= POOL_SHRINK_MIN);
+        drop(shrunk);
+
+        pool.clear();
+        assert!(pool.buffers.lock().unwrap_or_else(PoisonError::into_inner).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn output_waker_wakes_waiter_on_timer_expiry() -> std::io::Result<()> {
+        let waiter = output::Waiter::new(&[])?;
+        let waker = Waker::from(Arc::new(OutputWaker(waiter.wake())));
+        let (mut updates, reporter) = Updates::<()>::channel();
+        updates.limit_recovery(Instant::now() + Duration::from_millis(25));
+        reporter.begin_attempt();
+
+        let mut cx = Context::from_waker(&waker);
+        assert!(matches!(pin!(updates.next()).poll(&mut cx), Poll::Pending));
+        waiter.wake().wait_for_notification(Duration::from_millis(500))?;
+        let Poll::Ready(Some(update)) = pin!(updates.next()).poll(&mut cx) else {
+            return Err(std::io::Error::other("expected watchdog timeout update"));
+        };
+        assert!(matches!(update.status.map(|s| s.phase), Some(Phase::Failed(_))));
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn output_waker_registers_timer_after_draining_initial_loading_status() -> std::io::Result<()> {
+        let waiter = output::Waiter::new(&[])?;
+        let waker = Waker::from(Arc::new(OutputWaker(waiter.wake())));
+        let (mut updates, reporter) = Updates::<()>::channel();
+        reporter.begin_attempt();
+        reporter.publish(Some(Status { phase: Phase::Loading, ..Status::default() }), None);
+
+        let mut cx = Context::from_waker(&waker);
+        let first = pin!(updates.next()).poll(&mut cx);
+        assert!(matches!(
+            first,
+            Poll::Ready(Some(update))
+                if matches!(update.status.as_ref().map(|s| &s.phase), Some(Phase::Loading))
+        ));
+
+        updates.limit_recovery(Instant::now() + Duration::from_millis(25));
+        reporter.begin_attempt();
+        reporter.publish(Some(Status { phase: Phase::Loading, ..Status::default() }), None);
+        let mut drained = 0usize;
+        while let Poll::Ready(Some(update)) = pin!(updates.next()).poll(&mut cx) {
+            assert!(matches!(update.status.map(|s| s.phase), Some(Phase::Loading)));
+            drained += 1;
+        }
+        assert_eq!(drained, 1);
+
+        waiter.wake().wait_for_notification(Duration::from_millis(500))?;
+        let Poll::Ready(Some(update)) = pin!(updates.next()).poll(&mut cx) else {
+            return Err(std::io::Error::other("expected watchdog timeout update"));
+        };
+        assert!(matches!(update.status.map(|s| s.phase), Some(Phase::Failed(_))));
+        Ok(())
+    }
 
     fn fixture() -> Request {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -461,8 +646,7 @@ mod tests {
                 status = next;
             }
             if let Some(frame) = update.frame {
-                assert_eq!(frame.rgba.len(), (frame.width * frame.height * 4) as usize);
-                assert!(frame.rgba.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 255));
+                assert_eq!(frame.rgb.len(), (frame.width * frame.height * 3) as usize);
                 if !resized {
                     assert!(status.phase == Phase::Paused);
                     assert!(status.info.as_ref().is_some_and(|info| info.audio.is_some()));

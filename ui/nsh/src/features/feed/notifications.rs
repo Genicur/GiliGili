@@ -1606,7 +1606,11 @@ fn notification_card(
     };
     let card = workspace::Notice {
         heading,
-        avatar: n.actors.first().and_then(|a| a.avatar.clone()),
+        avatar: n
+            .actors
+            .first()
+            .and_then(|a| a.avatar.as_deref())
+            .map(|url| nsh_client::rich::thumbnail(url, 96).unwrap_or_else(|| url.to_owned())),
         timestamp: n.timestamp,
         system,
         body,

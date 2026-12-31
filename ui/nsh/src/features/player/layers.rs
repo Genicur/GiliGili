@@ -114,7 +114,7 @@ impl Player {
             && self.danmaku_enabled()
             && !self.audio_only()
             && !self.danmaku_loading()
-            && self.session.with(|session| session.session_id().is_some())
+            && self.has_session.get()
             && self.layers.loader.with(|loader| loader.is_some())
     }
 

@@ -1218,6 +1218,7 @@ pub(super) struct Player {
     offline: Option<Kind>,
     mode: Signal<Mode>,
     session: Signal<SessionState>,
+    has_session: Memo<bool>,
     stopped_at_end: Signal<bool>,
     startup_cover: Signal<Option<String>>,
     presentation: Signal<Presentation>,

@@ -68,11 +68,46 @@ impl Geometry {
         cell * (scaled / cell).round().max(floor)
     }
 
-    pub(crate) fn fit_width(&mut self, ctx: UiContext, width: f32, minimum: f32) {
+    pub(crate) fn fit_width(
+        &mut self,
+        ctx: UiContext,
+        width: f32,
+        minimum: f32,
+        density: CardDensity,
+        previous: Option<u16>,
+    ) {
         let gap = ctx.grid_spacing();
-        self.columns = usize::from(ui_model::design::grid_columns(width, minimum, gap));
-        self.margin = (ctx.content_width() - ctx.rail_width() - width) * 0.5 - TileMetrics::INSET;
-        self.width = (width + gap) / self.columns as f32 - self.spacing;
+        if crate::terminal() {
+            let room = (ctx.content_height() - ctx.top_bar_height()).max(1.);
+            let ratio = f32::from(CardDensity::Standard.widths().0) / f32::from(density.widths().0);
+            let tile =
+                ui_model::design::browse_tile_width(room, minimum, ratio, self.portrait, |w| {
+                    let m = TileMetrics::new(ctx, w, self.portrait);
+                    m.estimated + m.row_gap()
+                });
+            let (_, preferred) = ui_model::design::browse_grid_fit(
+                width,
+                tile,
+                minimum,
+                ratio,
+                gap,
+                self.portrait,
+                false,
+            );
+            let cell_w = crate::terminal_cell().width.0.max(1.);
+            let raw_margin = ((ctx.content_width() - ctx.rail_width() - width) * 0.5).max(0.);
+            self.margin = (raw_margin / cell_w).floor() * cell_w;
+            let usable = (ctx.content_width() - ctx.rail_width() - 2. * self.margin).max(1.);
+            self.columns = usize::from(ui_model::design::browse_columns(
+                usable, preferred, gap, previous, 1.,
+            ));
+            self.width = (usable + self.spacing) / self.columns as f32 - self.spacing;
+        } else {
+            self.columns = usize::from(ui_model::design::grid_columns(width, minimum, gap));
+            self.margin =
+                (ctx.content_width() - ctx.rail_width() - width) * 0.5 - TileMetrics::INSET;
+            self.width = (width + gap) / self.columns as f32 - self.spacing;
+        }
         self.metrics = TileMetrics::new(ctx, self.width, self.portrait);
         self.estimated = self.metrics.estimated;
     }
@@ -140,10 +175,30 @@ impl Geometry {
                 .max(1),
         };
         let (margin, spacing) = if crate::terminal() {
-            let margin = ctx.terminal_grid_margin();
-            let usable = (ctx.content_width() - rail - inset - 2. * margin).max(1.);
+            let base_margin = ctx.terminal_grid_margin();
+            let usable = (ctx.content_width() - rail - inset - 2. * base_margin).max(1.);
             let minimum = Self::terminal_minimum(ctx, kind.minimum_width(density.widths().0));
-            columns = usize::from(ui_model::design::grid_columns(usable, minimum, spacing));
+            let room = (ctx.content_height() - ctx.top_bar_height()).max(1.);
+            let ratio = f32::from(CardDensity::Standard.widths().0) / f32::from(density.widths().0);
+            let tile =
+                ui_model::design::browse_tile_width(room, minimum, ratio, portrait, |width| {
+                    let m = TileMetrics::new(ctx, width, portrait);
+                    m.estimated + m.row_gap()
+                });
+            let (stage, preferred) = ui_model::design::browse_grid_fit(
+                usable, tile, minimum, ratio, spacing, portrait, true,
+            );
+            let cell_w = crate::terminal_cell().width.0.max(1.);
+            let margin = (((base_margin + (usable - stage) * 0.5) / cell_w).floor() * cell_w)
+                .max(base_margin);
+            let snapped_stage = (ctx.content_width() - rail - inset - 2. * margin).max(1.);
+            columns = usize::from(ui_model::design::browse_columns(
+                snapped_stage,
+                preferred,
+                spacing,
+                previous,
+                1.,
+            ));
             (margin, spacing)
         } else if ctx.family() == UiFamily::LargeScreen {
             let scale = if ctx.is_tv() { 1.2 } else { 1. };
@@ -263,5 +318,104 @@ mod tests {
         assert_eq!(grid.width, 242.);
         assert_eq!(grid.metrics.row_gap(), 14.);
         assert!((grid.estimated - 218.5).abs() < 0.01);
+    }
+
+    fn terminal_ctx(cols: u16, rows: u16) -> UiContext {
+        let cell = crate::terminal_cell();
+        let width = f32::from(cols) * cell.width.0;
+        let height = f32::from(rows.saturating_sub(1)) * cell.height.0;
+        UiContext::from_metrics(
+            DeviceKind::Handheld,
+            InputMode::PointerKeyboard,
+            Size {
+                width: px(width),
+                height: px(height),
+            },
+            Inset::ZERO,
+            Some(width.min(height).max(600.)),
+        )
+    }
+
+    #[test]
+    fn terminal_grid_adapts_columns_and_centering_across_viewport_sizes() {
+        crate::with_terminal_for_test(|| {
+            let cell_w = crate::terminal_cell().width.0;
+            let layout = |cols, rows| {
+                let ctx = terminal_ctx(cols, rows);
+                (
+                    ctx,
+                    Geometry::for_pane(0., ctx, GridKind::Home, 7, CardDensity::Standard, None),
+                )
+            };
+
+            let (c80, g80) = layout(80, 24);
+            let (c120, g120) = layout(120, 36);
+            let (_, g120_tall) = layout(120, 70);
+            let (c160, g160) = layout(160, 45);
+            let (c240, g240) = layout(240, 45);
+            let (_, g160_tall) = layout(160, 70);
+
+            assert_eq!(g80.columns, 2);
+            assert_eq!(g120.columns, 4);
+            assert!(g120_tall.columns < g120.columns);
+            assert_eq!(g160.columns, 4);
+            assert_eq!(g240.columns, 4);
+            assert!(g160_tall.width > g160.width);
+            assert!(g160_tall.margin < g160.margin);
+
+            assert!(g240.margin > c240.terminal_grid_margin());
+            assert!((g240.width - g160.width).abs() <= cell_w);
+
+            for (ctx, g) in [(c80, g80), (c120, g120), (c160, g160), (c240, g240)] {
+                assert_eq!(g.margin % cell_w, 0.);
+                assert!(g.margin >= ctx.terminal_grid_margin());
+                assert_eq!(g.spacing, ctx.grid_spacing());
+            }
+        });
+    }
+
+    #[test]
+    fn terminal_grid_hysteresis_holds_columns_near_breakpoint() {
+        crate::with_terminal_for_test(|| {
+            let ctx = terminal_ctx(112, 36);
+            let growing =
+                Geometry::for_pane(0., ctx, GridKind::Home, 7, CardDensity::Standard, Some(3));
+            let shrinking =
+                Geometry::for_pane(0., ctx, GridKind::Home, 7, CardDensity::Standard, Some(4));
+            assert_eq!(growing.columns, 3);
+            assert_eq!(shrinking.columns, 4);
+        });
+    }
+
+    #[test]
+    fn terminal_fit_width_continues_from_for_pane_without_jump() {
+        crate::with_terminal_for_test(|| {
+            for (cols, rows) in [(80, 24), (120, 36), (160, 45), (240, 45), (160, 70)] {
+                let ctx = terminal_ctx(cols, rows);
+                let density = CardDensity::Standard;
+                let adaptive = Geometry::for_pane(0., ctx, GridKind::Home, 7, density, None);
+                let stage_width = ctx.content_width() - ctx.rail_width() - 2. * adaptive.margin;
+                let minimum = Geometry::terminal_minimum(
+                    ctx,
+                    GridKind::Home.minimum_width(density.widths().0),
+                );
+
+                let mut dragged = adaptive;
+                dragged.fit_width(
+                    ctx,
+                    stage_width,
+                    minimum,
+                    density,
+                    Some(adaptive.columns as u16),
+                );
+
+                assert_eq!(dragged.columns, adaptive.columns, "{cols}x{rows}");
+                assert_eq!(dragged.margin, adaptive.margin, "{cols}x{rows}");
+                assert!(
+                    (dragged.width - adaptive.width).abs() < 0.01,
+                    "{cols}x{rows}"
+                );
+            }
+        });
     }
 }

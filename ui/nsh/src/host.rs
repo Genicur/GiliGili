@@ -41,6 +41,7 @@ pub const SCREENSHOT_READY: &str = "giligili.screenshotReady";
 pub const ROUTE: &str = "giligili.route";
 pub const NAVIGATE: &str = "giligili.navigate";
 pub const SET_WEB_DEVICE_MODE: &str = "giligili.setWebDeviceMode";
+pub const TERMINAL_CELL: &str = "giligili.terminalCell";
 
 pub const WEB_HOST_CHANNELS: &[&str] = &[
     ENVIRONMENT,

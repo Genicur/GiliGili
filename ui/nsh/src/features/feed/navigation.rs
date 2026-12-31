@@ -457,7 +457,8 @@ impl Browser {
         if self.away.get_untracked() || self.shell.tv {
             self.focus.set(self.top_focus());
             self.anchor.replace(0);
-            self.list.scroll_to_offset(px(0.), !reduce_motion());
+            self.list
+                .scroll_to_offset(px(0.), !reduce_motion() && !crate::terminal());
         }
     }
 

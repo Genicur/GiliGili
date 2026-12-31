@@ -1,11 +1,12 @@
 mod playback;
 
 use std::{
-    cell::RefCell,
-    io::{self, Write},
+    cell::{Cell, RefCell},
+    hash::{DefaultHasher, Hash, Hasher},
+    io,
     rc::Rc,
-    sync::Arc,
-    time::{Duration, Instant},
+    sync::{Arc, Once},
+    time::Instant,
 };
 
 use media_core::playback::{Command, FITS, Phase, Picture, Volume};
@@ -15,8 +16,8 @@ use serde_json::{Value, json};
 
 use crate::{
     graphics::{Graphics, cell_pixels},
-    output::Wake,
-    overlay::CaptionLayout,
+    output::{Batch, Wake},
+    overlay::{CaptionLayout, blocks::BlocksCache},
 };
 use playback::Playback;
 
@@ -70,6 +71,7 @@ struct Surface {
     graphics: Graphics,
     kitty: bool,
     wake: Wake,
+    cell_pixels: Rc<Cell<Option<(u32, u32)>>>,
     settings: Settings,
     playing: Option<Playback>,
     preview: bool,
@@ -77,9 +79,19 @@ struct Surface {
     area: Rect,
     size: [u32; 2],
     serial: u64,
+    overlay_sig: Option<(i64, usize, u64)>,
+    blocks_cache: BlocksCache,
 }
 
 struct Mounted(Rc<RefCell<Surface>>);
+
+impl Drop for Mounted {
+    fn drop(&mut self) {
+        if let Ok(mut surface) = self.0.try_borrow_mut() {
+            surface.playing = None;
+        }
+    }
+}
 
 impl NativeComponent for Mounted {
     fn render(&mut self, area: Rect, buffer: &mut Buffer) {
@@ -88,7 +100,7 @@ impl NativeComponent for Mounted {
         }
         let mut surface = self.0.borrow_mut();
         surface.area = area;
-        let (w, h) = cell_pixels();
+        let (w, h) = surface.cell_pixels();
         let size = [w * u32::from(area.width), h * u32::from(area.height)];
         if surface.size != size {
             surface.size = size;
@@ -96,13 +108,12 @@ impl NativeComponent for Mounted {
                 playback.player.resize(size);
             }
         }
-        if let Some(frame) = surface.playing.as_ref().and_then(|p| p.frame.as_ref()) {
-            surface
-                .graphics
-                .draw(area, buffer, frame.width, frame.height, &frame.rgba);
+        let Surface { graphics, playing, serial, blocks_cache, .. } = &mut *surface;
+        if let Some(frame) = playing.as_ref().and_then(|p| p.frame.as_ref()) {
+            graphics.draw_cached(area, buffer, *serial, frame.width, frame.height, &frame.rgb);
             if let Some(text) = &frame.blocks {
                 let content = frame.content.cell_rect(area, [frame.width, frame.height]);
-                text.draw(buffer, content);
+                text.draw_cached(buffer, content, blocks_cache);
             }
         }
     }
@@ -120,6 +131,15 @@ impl NativeComponent for Mounted {
 }
 
 impl Surface {
+    fn cell_pixels(&self) -> (u32, u32) {
+        if let Some(size) = self.cell_pixels.get() {
+            return size;
+        }
+        let size = cell_pixels();
+        self.cell_pixels.set(Some(size));
+        size
+    }
+
     fn properties(&mut self, props: &[(Arc<str>, Option<Value>)]) {
         let mut source = None;
         let mut overlay = None;
@@ -168,14 +188,23 @@ impl Surface {
             let id = source.get("id").and_then(Value::as_i64);
             if source.is_null() {
                 self.playing = None;
+                self.overlay_sig = None;
             } else if self.playing.as_ref().is_none_or(|p| Some(p.id) != id) {
                 self.playing = None;
+                self.overlay_sig = None;
                 let mut value = source.clone();
                 if let Some(map) = value.as_object_mut() {
                     map.insert("volume".into(), json!(settings.volume.fraction()));
                     map.insert("audioDelayMs".into(), json!(settings.delay));
+                    if self.preview {
+                        map.insert("auxiliary".into(), json!(true));
+                    }
                 }
                 let id = id.unwrap_or_default();
+                if self.kitty && !self.preview && value["audioOnly"] != true {
+                    static WARMED: Once = Once::new();
+                    WARMED.call_once(crate::overlay::warm_up);
+                }
                 match Playback::open(id, &value, self.size, self.kitty, self.wake.clone()) {
                     Ok(p) => self.playing = Some(p),
                     Err(error) => {
@@ -211,13 +240,20 @@ impl Surface {
             p.player.set_layout(settings.caption, settings.subjects);
         }
         if let Some(text) = overlay {
-            p.player.set_overlay(p.id, text.to_owned());
+            let mut hasher = DefaultHasher::new();
+            text.hash(&mut hasher);
+            let sig = (p.id, text.len(), hasher.finish());
+            if opened || self.overlay_sig != Some(sig) {
+                self.overlay_sig = Some(sig);
+                p.player.set_overlay(p.id, text.to_owned());
+            }
         }
     }
 
     fn command(&mut self, name: &str, args: &Value) -> bool {
         if name == "stop" {
             self.playing = None;
+            self.overlay_sig = None;
             return true;
         }
         self.playing
@@ -225,7 +261,7 @@ impl Surface {
             .is_some_and(|p| p.command(&self.events, name, args))
     }
 
-    fn present(&mut self, writer: &mut impl Write) -> io::Result<()> {
+    fn present(&mut self, writer: &mut Batch) -> io::Result<()> {
         if let Some(p) = &self.playing {
             p.player.set_visible(!self.area.is_empty());
             if let Some(frame) = &p.frame {
@@ -235,7 +271,7 @@ impl Surface {
                     self.serial,
                     frame.width,
                     frame.height,
-                    &frame.rgba,
+                    &frame.rgb,
                 );
             }
         }
@@ -246,6 +282,7 @@ impl Surface {
 #[derive(Default)]
 pub struct Surfaces {
     entries: Rc<RefCell<Vec<Rc<RefCell<Surface>>>>>,
+    cell_pixels: Rc<Cell<Option<(u32, u32)>>>,
     kitty: bool,
 }
 
@@ -254,6 +291,7 @@ impl Surfaces {
         let host = view.host();
         let surfaces = Self { kitty, ..Self::default() };
         let entries = surfaces.entries.clone();
+        let pixels = surfaces.cell_pixels.clone();
         view.register_component(
             "giligili.video",
             Box::new(move || {
@@ -262,6 +300,7 @@ impl Surfaces {
                     graphics: Graphics::new(kitty),
                     kitty,
                     wake: wake.clone(),
+                    cell_pixels: pixels.clone(),
                     settings: Settings::default(),
                     playing: None,
                     preview: false,
@@ -269,6 +308,8 @@ impl Surfaces {
                     area: Rect::default(),
                     size: [640, 360],
                     serial: 0,
+                    overlay_sig: None,
+                    blocks_cache: BlocksCache::default(),
                 }));
                 entries.borrow_mut().push(surface.clone());
                 Box::new(Mounted(surface))
@@ -276,6 +317,16 @@ impl Surfaces {
         )
         .map_err(io::Error::other)?;
         Ok(surfaces)
+    }
+
+    pub fn invalidate_cell_pixels(&self) {
+        self.cell_pixels.set(None);
+    }
+
+    pub fn invalidate_placement(&self) {
+        for entry in self.entries.borrow().iter() {
+            entry.borrow_mut().graphics.invalidate_placement();
+        }
     }
 
     fn current(&self) -> Option<Rc<RefCell<Surface>>> {
@@ -290,16 +341,14 @@ impl Surfaces {
             .cloned()
     }
 
-    pub fn video_areas(&self) -> Vec<Rect> {
-        self.entries
-            .borrow()
-            .iter()
-            .filter_map(|entry| {
-                let surface = entry.borrow();
-                (!surface.area.is_empty() && surface.playing.as_ref()?.frame.is_some())
-                    .then_some(surface.area)
-            })
-            .collect()
+    pub fn fill_video_areas(&self, out: &mut Vec<Rect>) {
+        out.clear();
+        for entry in self.entries.borrow().iter() {
+            let surface = entry.borrow();
+            if !surface.area.is_empty() && surface.playing.as_ref().is_some_and(|p| p.frame.is_some()) {
+                out.push(surface.area);
+            }
+        }
     }
 
     pub fn state(&self) -> (Phase, bool) {
@@ -334,14 +383,6 @@ impl Surfaces {
         let mut due: Option<Instant> = None;
         for entry in self.entries.borrow().iter() {
             let surface = entry.borrow();
-            if surface
-                .playing
-                .as_ref()
-                .is_some_and(|p| matches!(p.state().0, Phase::Loading | Phase::Buffering))
-            {
-                let next = Instant::now() + Duration::from_millis(500);
-                due = Some(due.map_or(next, |d| d.min(next)));
-            }
             if let Some(retry) = surface.graphics.retry_deadline() {
                 due = Some(due.map_or(retry, |d| d.min(retry)));
             }
@@ -374,7 +415,7 @@ impl Surfaces {
         }
     }
 
-    pub fn present(&self, writer: &mut impl Write) -> io::Result<()> {
+    pub fn present(&self, writer: &mut Batch) -> io::Result<()> {
         let mut entries = self.entries.borrow_mut();
         for entry in entries.iter() {
             if Rc::strong_count(entry) == 1 {
@@ -388,7 +429,7 @@ impl Surfaces {
     }
 
     #[cfg(unix)]
-    pub fn suspend(&self, writer: &mut impl Write) -> io::Result<()> {
+    pub fn suspend(&self, writer: &mut Batch) -> io::Result<()> {
         let mut entries = self.entries.borrow_mut();
         for entry in entries.iter() {
             let mut surface = entry.borrow_mut();
@@ -422,7 +463,7 @@ impl Surfaces {
         }
     }
 
-    pub fn clear(&self, writer: &mut impl Write) -> io::Result<()> {
+    pub fn clear(&self, writer: &mut Batch) -> io::Result<()> {
         let mut entries = self.entries.borrow_mut();
         for entry in entries.iter() {
             let mut surface = entry.borrow_mut();

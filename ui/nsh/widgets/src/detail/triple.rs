@@ -50,7 +50,7 @@ impl TripleMotion {
 
     pub fn finish(self, liked: bool, coins: u8, favorited: bool) {
         let added = [u8::from(liked), coins, u8::from(favorited)];
-        if reduce_motion() || added == [0; 3] {
+        if reduce_motion() || crate::is_terminal() || added == [0; 3] {
             self.reset();
             return;
         }
@@ -101,7 +101,7 @@ impl TripleMotion {
             if !stop() {
                 return;
             }
-            if reduce_motion() {
+            if reduce_motion() || crate::is_terminal() {
                 self.reset();
                 return;
             }
@@ -231,7 +231,7 @@ impl TripleMotion {
     ) -> View {
         let p = self.progress;
         let mut mark = view().size_full().relative();
-        if button == Action::Like && !reduce_motion() {
+        if button == Action::Like && !reduce_motion() && !crate::is_terminal() {
             let times = std::array::from_fn::<_, 49, _>(|i| i as f32 / 48.);
             mark = mark
                 .bind_rotate(&p.interpolate(&times, &times.map(timing::thumb_degrees)))

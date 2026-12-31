@@ -584,6 +584,7 @@ impl Featured {
                                         image(ImageSrc::from(url))
                                             .size_full()
                                             .object_fit(ResizeMode::Cover)
+                                            .when(crate::terminal(), |v| v.fade_duration(0_f32))
                                     }))
                                     .child(has_update.then(|| {
                                         view()
@@ -659,6 +660,7 @@ impl Featured {
                                         image(ImageSrc::from(url))
                                             .size_full()
                                             .object_fit(ResizeMode::Cover)
+                                            .when(crate::terminal(), |v| v.fade_duration(0_f32))
                                     }))
                                     .child(has_update.then(|| {
                                         view()
@@ -1176,6 +1178,7 @@ impl Featured {
                                         image(ImageSrc::from(url))
                                             .size_full()
                                             .object_fit(ResizeMode::Cover)
+                                            .when(crate::terminal(), |v| v.fade_duration(0_f32))
                                     }))
                                     .child(has_update.then(|| {
                                         view()

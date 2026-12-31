@@ -40,10 +40,102 @@ use policy::UiFamily;
 use style::*;
 
 fn terminal_cell() -> Size<Points> {
+    #[cfg(test)]
+    if TEST_TERMINAL.with(std::cell::Cell::get).is_some() {
+        return Size::new(px(8.), px(16.));
+    }
     nsh_core::element::cell_size().unwrap_or_else(|| Size::new(px(8.), px(16.)))
 }
 
+fn parse_terminal_cell(value: &Value) -> Option<[u32; 2]> {
+    let items = value.as_array()?;
+    if items.len() != 2 {
+        return None;
+    }
+    let w = u32::try_from(items[0].as_u64()?).ok()?;
+    let h = u32::try_from(items[1].as_u64()?).ok()?;
+    (w > 0 && h > 0).then_some([w, h])
+}
+
+fn terminal_pixel_scale_for(pixels: Option<[u32; 2]>, logical_width: f32) -> f32 {
+    pixels
+        .filter(|&[w, h]| w > 0 && h > 0)
+        .map_or(1., |[w, _]| (w as f32 / logical_width.max(1.)).max(1.))
+}
+
+fn terminal_logical_aspect_for(
+    physical_aspect: f32,
+    pixels: Option<[u32; 2]>,
+    logical_cell: Size<Points>,
+) -> f32 {
+    let Some([w, h]) = pixels.filter(|&[w, h]| w > 0 && h > 0) else {
+        return physical_aspect;
+    };
+    let logical = logical_cell.width.0.max(1.) / logical_cell.height.0.max(1.);
+    let physical = (w as f32 / h as f32).max(0.1);
+    physical_aspect * (logical / physical)
+}
+
+pub(crate) fn terminal_cell_pixels() -> Option<[u32; 2]> {
+    if !terminal() {
+        return None;
+    }
+    #[cfg(test)]
+    if let Some(pixels) = TEST_TERMINAL.with(std::cell::Cell::get) {
+        return pixels;
+    }
+    use_context::<sidebar::TerminalNavigation>()
+        .and_then(|nav| nav.0.terminal_cell.get())
+        .filter(|&[w, h]| w > 0 && h > 0)
+}
+
+pub(crate) fn terminal_pixel_scale() -> f32 {
+    if !terminal() {
+        return 1.;
+    }
+    terminal_pixel_scale_for(terminal_cell_pixels(), terminal_cell().width.0)
+}
+
+pub(crate) fn terminal_cell_aspect() -> f32 {
+    terminal_cell_pixels().map_or_else(
+        || {
+            let cell = terminal_cell();
+            cell.width.0.max(1.) / cell.height.0.max(1.)
+        },
+        |[w, h]| w as f32 / h as f32,
+    )
+}
+
+pub(crate) fn terminal_logical_aspect(physical_aspect: f32) -> f32 {
+    if !terminal() {
+        return physical_aspect;
+    }
+    terminal_logical_aspect_for(physical_aspect, terminal_cell_pixels(), terminal_cell())
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_TERMINAL: std::cell::Cell<Option<Option<[u32; 2]>>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn with_terminal_for_test<R>(f: impl FnOnce() -> R) -> R {
+    struct Reset(Option<Option<[u32; 2]>>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            TEST_TERMINAL.with(|flag| flag.set(self.0));
+        }
+    }
+    let previous = TEST_TERMINAL.with(|flag| flag.replace(Some(None)));
+    let _reset = Reset(previous);
+    f()
+}
+
 fn terminal() -> bool {
+    #[cfg(test)]
+    if TEST_TERMINAL.with(std::cell::Cell::get).is_some() {
+        return true;
+    }
     try_os().is_some() && idiom() == nsh_core::platform::Idiom::Terminal
 }
 
@@ -429,7 +521,7 @@ pub(crate) enum ModalSlot {
 
 #[derive(Clone, Copy)]
 struct Shell {
-    terminal_cell: Option<[u32; 2]>,
+    terminal_cell: Signal<Option<[u32; 2]>>,
     terminal_mini: Signal<bool>,
     terminal_focused: Signal<bool>,
     terminal_scan: Signal<(u64, bool)>,
@@ -1251,7 +1343,14 @@ fn with_shell(page: fn(Shell) -> View) -> impl IntoElement {
             Some(Ok((client, platform))) => untracked(|| {
                 let device_kind = platform.device();
                 let caps = platform.capabilities(&client);
-                let terminal_cell = platform.terminal_cell;
+                let terminal_cell = signal(platform.terminal_cell.filter(|&[w, h]| w > 0 && h > 0));
+                if terminal() {
+                    host::on_event(host::TERMINAL_CELL, move |value| {
+                        if let Some(cell) = parse_terminal_cell(value) {
+                            terminal_cell.set(Some(cell));
+                        }
+                    });
+                }
                 let command_modifier_override = platform.command_modifier;
                 let smallest_width_dp = platform.smallest_width_dp;
                 let responsive_window = platform.responsive_window;
@@ -1537,6 +1636,38 @@ mod tests {
         assert_eq!(codec_order(&values), [Codec::Hevc, Codec::Avc]);
         assert_eq!(codec_order(&[Value::Null]), [Codec::Avc]);
         assert_eq!(codec_order(&["video/av01".into()]), [Codec::Av1]);
+    }
+
+    #[test]
+    fn terminal_cell_scale_and_aspect_match_physical_pixels() {
+        assert_eq!(parse_terminal_cell(&json!([11, 28])), Some([11, 28]));
+        assert_eq!(parse_terminal_cell(&json!([0, 28])), None);
+        assert_eq!(parse_terminal_cell(&json!([11])), None);
+        assert_eq!(parse_terminal_cell(&Value::Null), None);
+
+        assert!((terminal_pixel_scale_for(None, 8.) - 1.).abs() < 1e-6);
+        assert!((terminal_pixel_scale_for(Some([8, 16]), 8.) - 1.).abs() < 1e-6);
+        assert!((terminal_pixel_scale_for(Some([6, 12]), 8.) - 1.).abs() < 1e-6);
+        assert!((terminal_pixel_scale_for(Some([11, 28]), 8.) - 1.375).abs() < 1e-6);
+        assert!((terminal_pixel_scale_for(Some([22, 56]), 8.) - 2.75).abs() < 1e-6);
+
+        let logical = Size::new(px(8.), px(16.));
+        assert!((terminal_logical_aspect_for(16. / 9., None, logical) - 16. / 9.).abs() < 1e-5);
+        assert!(
+            (terminal_logical_aspect_for(16. / 9., Some([8, 16]), logical) - 16. / 9.).abs() < 1e-5
+        );
+
+        let kitty_landscape = terminal_logical_aspect_for(16. / 9., Some([11, 28]), logical);
+        let cols = 40.0_f32;
+        let rows = (cols * 8. / kitty_landscape) / 16.;
+        let physical_ratio = (cols * 11.) / (rows * 28.);
+        assert!((physical_ratio - 16. / 9.).abs() < 1e-4);
+
+        let ghostty_portrait = terminal_logical_aspect_for(0.75, Some([10, 21]), logical);
+        let p_cols = 24.0_f32;
+        let p_rows = (p_cols * 8. / ghostty_portrait) / 16.;
+        let p_physical = (p_cols * 10.) / (p_rows * 21.);
+        assert!((p_physical - 0.75).abs() < 1e-4);
     }
 
     #[test]

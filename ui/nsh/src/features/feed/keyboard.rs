@@ -147,6 +147,7 @@ impl Browser {
                 .preferences
                 .with(|p| (p.appearance, p.appearance.active_seed(p.visuals)))
         });
+        let last_terminal_state: Stored<Option<Value>> = stored(None);
         effect(move || {
             let (theme, seed) = appearance.get();
             let detail = self.detail.is_open();
@@ -209,67 +210,75 @@ impl Browser {
                             Category::All | Category::User | Category::Article
                         )
                 );
-            host_post(
-                "giligili.terminalState",
-                serde_json::json!({
-                    "back": can_back.get(),
-                    "card": self.terminal_card().map(|card| {
-                        let online = match &card.target {
-                            Target::Online(link) => Some(link),
-                            _ => None,
-                        };
-                        serde_json::json!({
-                            "id": card.target.key(),
-                            "creator": card.owner_id.is_some(),
-                            "preview": online.is_some() && self.can_preview(),
-                            "copy": self.shell.caps.clipboard && online.is_some(),
-                            "later": online.and_then(|link| self.later.selection(self, &link.id))
-                        })
-                    }),
-                    "detail": detail,
-                    "reading": reading,
-                    "live": live,
-                    "mini": mini.get(),
-                    "scan": scan && !panel && detail && !live && !mini.get(),
-                    "scan_id": scan_id,
-                    "panel": panel,
-                    "readonly_panel": readonly_panel,
-                    "drawer": caps.drawer,
-                    "can_theater": caps.can_theater,
-                    "can_sidebar": caps.can_sidebar,
-                    "tooltip": ui_nsh_widgets::controls::terminal_tooltip(),
-                    "preview_playing": self.preview_playing.get(),
-                    "search_filters": search_filters,
-                    "history_batch": browsing && self.history.editing.get(),
-                    "preview": matches!(self.sheet.get(), Some(Sheet::Preview(_))),
-                    "blocking": self.terminal_blocking(),
-                    "notice": self.banner.get().or_else(|| {
-                        previous_find.with(|item| item.as_ref()?.notice(index, count))
-                    }),
-                    "gallery": self.shell.terminal_gallery.get(),
-                    "find": find,
-                    "jump": self.jump.get().map(|j|j.prefix()),
-                    "finding": find && previous_find.with(Option::is_some),
-                    "rail": self.chrome.with(|nav| nav.primary.iter().copied().map(Primary::label).collect::<Vec<_>>()),
-                    "label": label,
-                    "query": match &route {
-                        Browse::Search(q) if browsing => q.term.as_str(),
-                        _ => "",
-                    },
-                    "search_tabs": filters::CATEGORIES.map(|item| item.label(Category::label)),
-                    "search_tab": match &route {
-                        Browse::Search(q) if browsing => filters::index(q),
-                        _ => self.shell.preferences.with(|p| filters::index(&Query {
-                            category: p.navigation.search_start,
-                            ..Default::default()
-                        })),
-                    },
-                    "theme": theme,
-                    "seed": seed,
-                    "count": count,
-                    "index": index
+            let payload = serde_json::json!({
+                "back": can_back.get(),
+                "card": self.terminal_card().map(|card| {
+                    let online = match &card.target {
+                        Target::Online(link) => Some(link),
+                        _ => None,
+                    };
+                    serde_json::json!({
+                        "id": card.target.key(),
+                        "creator": card.owner_id.is_some(),
+                        "preview": online.is_some() && self.can_preview(),
+                        "copy": self.shell.caps.clipboard && online.is_some(),
+                        "later": online.and_then(|link| self.later.selection(self, &link.id))
+                    })
                 }),
-            );
+                "detail": detail,
+                "reading": reading,
+                "live": live,
+                "mini": mini.get(),
+                "scan": scan && !panel && detail && !live && !mini.get(),
+                "scan_id": scan_id,
+                "panel": panel,
+                "readonly_panel": readonly_panel,
+                "drawer": caps.drawer,
+                "can_theater": caps.can_theater,
+                "can_sidebar": caps.can_sidebar,
+                "tooltip": ui_nsh_widgets::controls::terminal_tooltip(),
+                "preview_playing": self.preview_playing.get(),
+                "search_filters": search_filters,
+                "history_batch": browsing && self.history.editing.get(),
+                "preview": matches!(self.sheet.get(), Some(Sheet::Preview(_))),
+                "blocking": self.terminal_blocking(),
+                "notice": self.banner.get().or_else(|| {
+                    previous_find.with(|item| item.as_ref()?.notice(index, count))
+                }),
+                "gallery": self.shell.terminal_gallery.get(),
+                "find": find,
+                "jump": self.jump.get().map(|j|j.prefix()),
+                "finding": find && previous_find.with(Option::is_some),
+                "rail": self.chrome.with(|nav| nav.primary.iter().copied().map(Primary::label).collect::<Vec<_>>()),
+                "label": label,
+                "query": match &route {
+                    Browse::Search(q) if browsing => q.term.as_str(),
+                    _ => "",
+                },
+                "search_tabs": filters::CATEGORIES.map(|item| item.label(Category::label)),
+                "search_tab": match &route {
+                    Browse::Search(q) if browsing => filters::index(q),
+                    _ => self.shell.preferences.with(|p| filters::index(&Query {
+                        category: p.navigation.search_start,
+                        ..Default::default()
+                    })),
+                },
+                "theme": theme,
+                "seed": seed,
+                "count": count,
+                "index": index
+            });
+            let changed = last_terminal_state.with(|last| {
+                if last.as_ref() == Some(&payload) {
+                    false
+                } else {
+                    *last = Some(payload.clone());
+                    true
+                }
+            });
+            if changed {
+                host_post("giligili.terminalState", payload);
+            }
         });
         on_host_event("giligili.terminal", move |request| {
             search_request.cancel();

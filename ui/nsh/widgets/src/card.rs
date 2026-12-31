@@ -202,7 +202,7 @@ impl VideoCard {
                         .size_full()
                         .object_fit(ResizeMode::Cover)
                         .fade_duration(move || {
-                            if observed || reduce_motion() {
+                            if observed || crate::is_terminal() || reduce_motion() {
                                 0_f32
                             } else {
                                 140.

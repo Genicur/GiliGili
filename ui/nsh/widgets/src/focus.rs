@@ -78,6 +78,9 @@ pub(crate) fn chrome(
 }
 
 pub(crate) fn feedback(view: View) -> View {
+    if crate::is_terminal() {
+        return view;
+    }
     view.transition_colors()
         .duration(tokens::motion::FEEDBACK_MS)
         .ease_out()
@@ -163,8 +166,11 @@ fn focus_card_chrome_inner(target: View, background: Reactive<AdaptiveColor>) ->
 }
 
 pub(crate) fn card_feedback(target: View) -> View {
+    let target = target.active(|s| s.opacity(0.9));
+    if crate::is_terminal() {
+        return target;
+    }
     target
-        .active(|s| s.opacity(0.9))
         .transition_opacity()
         .duration(tokens::motion::FEEDBACK_MS)
         .ease_out()

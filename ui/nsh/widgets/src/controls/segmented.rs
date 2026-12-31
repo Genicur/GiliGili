@@ -308,7 +308,7 @@ pub(crate) fn hold_feedback(option: View, state: &Control, action: Rc<dyn Fn()>)
     let hold = animated_value(0.);
     let nudge = animated_value(0.);
     let release = move || {
-        if reduce_motion() {
+        if reduce_motion() || crate::is_terminal() {
             hold.set(0.);
         } else {
             let _ = hold.timing(0., 110., Easing::EaseOut);
@@ -330,14 +330,14 @@ pub(crate) fn hold_feedback(option: View, state: &Control, action: Rc<dyn Fn()>)
                 .bind_scale(&hold),
         )
         .on_press_down(state.press(move || {
-            if !reduce_motion() {
+            if !reduce_motion() && !crate::is_terminal() {
                 let _ = hold.timing(1., 330., Easing::Linear);
             }
         }))
         .on_press_up(release)
         .on_long_press(state.press(move || {
             release();
-            if !reduce_motion() {
+            if !reduce_motion() && !crate::is_terminal() {
                 let _ = nudge.keyframes(
                     [0., -1.5, 1., -0.5, 0.].map(Keyframe::new),
                     KeyframeTiming::new(145.).easing(Easing::EaseInOut),

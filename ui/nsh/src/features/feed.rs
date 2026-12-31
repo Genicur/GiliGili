@@ -47,13 +47,17 @@ mod social_card;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     rc::Rc,
+    time::Duration,
 };
 
 use app_core::{feed::preferences::FeedPrefs, snapshots::SnapshotLoad};
 use nsh_client::catalog::{self, Browse, Card, Channel, Cursor, Home, Target};
 use nsh_client::preferences::CardDensity;
 use nsh_client::snapshots;
-use nsh_core::element::ImageSrc;
+use nsh_core::{
+    element::ImageSrc,
+    time::{Instant, now},
+};
 
 use super::*;
 use crate::{
@@ -66,6 +70,7 @@ use crate::{
 };
 
 const MAX_CARDS: usize = 4096;
+const LIVE_REVALIDATE_AFTER: Duration = Duration::from_secs(60);
 const SHELF_COVER_WIDTH: u16 = 480;
 const LIVE_TOOL: usize = Home::ALL.len();
 const SEARCH_TOOL: usize = LIVE_TOOL + 1;
@@ -149,6 +154,7 @@ enum Focus {
 
 #[derive(Clone, Default)]
 struct Rows {
+    live_loaded_at: Option<Instant>,
     discovery: Option<discovery::Snapshot>,
     pgc_discovery: Option<pgc_home::Snapshot>,
     history: Option<std::sync::Arc<nsh_client::library::HistoryPage>>,
@@ -382,16 +388,20 @@ struct Tabs {
     last_favorites: Option<Browse>,
     last_history: Option<Browse>,
     saved: VecDeque<SavedTab>,
-    workspaces: [Option<SavedTab>; 3],
+    workspaces: [Option<SavedTab>; 5],
 }
 
 impl Tabs {
     fn workspace(route: &Browse) -> Option<usize> {
-        Some(match route.tab()? {
-            Home::Anime => 1,
-            Home::Film => 2,
-            _ => 0,
-        })
+        match route {
+            Browse::Social(_) => Some(3),
+            Browse::Live(..) => Some(4),
+            _ => Some(match route.tab()? {
+                Home::Anime => 1,
+                Home::Film => 2,
+                _ => 0,
+            }),
+        }
     }
 
     fn retain(&mut self, keep: impl Fn(&Browse) -> bool) {
@@ -753,7 +763,8 @@ fn browser(shell: Shell) -> Browser {
                 - pane;
             geometry.margin = ((space - 880.) * 0.5).max(ctx.grid_margin()) - TileMetrics::INSET;
         } else if let Some((width, minimum)) = grid_width.manual(shell) {
-            geometry.fit_width(ctx, width, minimum);
+            geometry.fit_width(ctx, width, minimum, density, previous);
+            previous_grid.replace(Some((kind, density, geometry.columns as u16)));
         } else if !crate::terminal()
             && shell.family == UiFamily::LargeScreen
             && route.with(|r| {
@@ -2581,6 +2592,9 @@ impl Browser {
             }
             if !append {
                 *rows = Rows::default();
+                if self.route.with_untracked(|r| matches!(r, Browse::Live(..))) {
+                    rows.live_loaded_at = Some(now());
+                }
                 rows.issue = loaded.issue;
                 rows.follow_total = loaded.follow_total;
             }
@@ -2736,22 +2750,25 @@ impl Browser {
         self.scrolled(saved.offset);
         self.count.set(count);
         self.revision.update(|n| *n += 1);
-        if untracked(|| self.geometry.get()) == saved.geometry {
+        let same_geometry = untracked(|| self.geometry.get()) == saved.geometry;
+        if same_geometry {
             self.list.scroll_to_offset(px(saved.offset), false);
         }
-        self.restore.start(async move {
-            next_frame().await;
-            if untracked(|| self.geometry.get()) == saved.geometry {
-                self.list.scroll_to_offset(px(saved.offset), false);
-            } else {
-                let index = if self.shell.keys.get_untracked() {
-                    anchor
+        if !same_geometry || saved.offset > 0. {
+            self.restore.start(async move {
+                next_frame().await;
+                if untracked(|| self.geometry.get()) == saved.geometry {
+                    self.list.scroll_to_offset(px(saved.offset), false);
                 } else {
-                    saved.first
-                };
-                self.scroll_to_card(index, 0.25, 0.);
-            }
-        });
+                    let index = if self.shell.keys.get_untracked() {
+                        anchor
+                    } else {
+                        saved.first
+                    };
+                    self.scroll_to_card(index, 0.25, 0.);
+                }
+            });
+        }
         log::info!("grid restored items={count} anchor={anchor}");
     }
 
@@ -2909,7 +2926,7 @@ impl Browser {
             self.focus.set(self.top_focus());
             self.anchor.replace(0);
             if self.away.get_untracked() {
-                self.list.scroll_to_offset(px(0.), true);
+                self.list.scroll_to_offset(px(0.), !crate::terminal());
             } else {
                 self.fetch(Load::Refresh);
             }
@@ -2947,13 +2964,10 @@ impl Browser {
             let saved = self.capture(old);
             self.tabs.with(|tabs| tabs.stash(saved));
         }
-        let saved = (self.shell.family == UiFamily::Phone || !matches!(route, Browse::Live(..)))
-            .then(|| {
-                self.tabs
-                    .with(|tabs| tabs.enter(&route, self.shell.family))
-                    .or_else(|| self.section_snapshot(&route))
-            })
-            .flatten();
+        let saved = self
+            .tabs
+            .with(|tabs| tabs.enter(&route, self.shell.family))
+            .or_else(|| self.section_snapshot(&route));
         let same_creator = self.route.with_untracked(|previous| {
             matches!(
                 (previous, &route),
@@ -2995,13 +3009,53 @@ impl Browser {
             });
         }
         if let Some(saved) = saved {
+            let revalidate_live = self.shell.family == UiFamily::LargeScreen
+                && matches!(route, Browse::Live(..))
+                && saved.rows.live_loaded_at.is_none_or(|loaded| {
+                    now().saturating_duration_since(loaded) >= LIVE_REVALIDATE_AFTER
+                });
             self.load_header(&route, false);
             self.recall(saved);
+            if revalidate_live {
+                self.revalidate_live(route);
+            }
         } else if let Some(page) = prepared {
             self.display(page.into(), Load::Open);
         } else {
             self.fetch(Load::Open);
         }
+    }
+
+    fn revalidate_live(self, route: Browse) {
+        let client = self.shell.client.get();
+        let prefs = self
+            .shell
+            .preferences
+            .with_untracked(|prefs| prefs.feed.clone());
+        self.request.start(async move {
+            match catalog::load_with_priority(
+                &client,
+                route.clone(),
+                None,
+                prefs,
+                true,
+                Priority::Background,
+            )
+            .await
+            {
+                Ok(fresh) => {
+                    let engaged = self.detail.is_open_untracked()
+                        || self.away.get_untracked()
+                        || !matches!(self.focus.get_untracked(), Focus::Card(0));
+                    if !engaged && self.route.with_untracked(|current| *current == route) {
+                        self.display(fresh, Load::Refresh);
+                    }
+                }
+                Err(error) => {
+                    log::warn!("live revalidate: {}", error.diagnostic());
+                }
+            }
+        });
     }
 
     fn section_snapshot(self, route: &Browse) -> Option<SavedTab> {
@@ -3010,8 +3064,12 @@ impl Browser {
                 route,
                 Browse::Channel(_)
                     | Browse::Creator(_)
+                    | Browse::Live(..)
                     | Browse::Social(_)
-                    | Browse::Home(Home::Anime | Home::Film | Home::Weekly | Home::Ranking)
+                    | Browse::Home(_)
+                    | Browse::Search(_)
+                    | Browse::History(_)
+                    | Browse::Library(..)
             ))
         {
             return None;
@@ -5871,5 +5929,79 @@ mod tests {
             subpage_slide(&history(HistoryFilter::Video), &history(HistoryFilter::All)),
             Some(-12.)
         );
+    }
+
+    #[test]
+    fn large_screen_all_five_sidebar_tabs_recall_including_live_without_eviction() {
+        let mut tabs = Tabs::default();
+        let routes = [
+            Browse::Home(Home::Recommended),
+            social::start(true, nsh_client::social::Filter::All),
+            Browse::Live(nsh_client::live::Browse::Hot, "热门".into()),
+            Browse::Home(Home::Anime),
+            Browse::Home(Home::Film),
+        ];
+        let geo =
+            Geometry::from_policy(test_ctx(1280., 800., false), false, 9, CardDensity::ALL[1]);
+        let mut stack = VecDeque::new();
+        for (i, route) in routes.iter().enumerate() {
+            let mut rows = Rows::default();
+            rows.append(sample_page(i as u64 + 10));
+            let saved = SavedTab {
+                identity: None,
+                route: route.clone(),
+                rows,
+                geometry: geo,
+                anchor: 0,
+                first: 0,
+                offset: 50. * (i + 1) as f32,
+            };
+            let slot = Tabs::workspace(route);
+            assert!(slot.is_some());
+            if let Some(slot) = slot {
+                tabs.workspaces[slot] = Some(saved.clone());
+            }
+            travel::push(
+                &mut stack,
+                Origin {
+                    grid: saved,
+                    video: None,
+                },
+            );
+        }
+        assert_eq!(
+            stack
+                .iter()
+                .filter(|origin| !origin.grid.rows.items.is_empty())
+                .count(),
+            5
+        );
+        for (i, route) in routes.iter().enumerate() {
+            let recalled = tabs.enter(route, UiFamily::LargeScreen);
+            assert!(recalled.is_some());
+            if let Some(page) = recalled {
+                assert!(page.route == *route);
+                assert_eq!(page.offset, 50. * (i + 1) as f32);
+                assert_eq!(page.rows.items.len(), 1);
+            }
+        }
+        let live_route = &routes[2];
+        assert!(tabs.enter(live_route, UiFamily::Phone).is_none());
+        let mut phone_rows = Rows::default();
+        phone_rows.append(sample_page(99));
+        tabs.stash(SavedTab {
+            identity: None,
+            route: live_route.clone(),
+            rows: phone_rows,
+            geometry: geo,
+            anchor: 0,
+            first: 0,
+            offset: 120.,
+        });
+        let phone_recalled = tabs.enter(live_route, UiFamily::Phone);
+        assert!(phone_recalled.is_some());
+        if let Some(page) = phone_recalled {
+            assert_eq!(page.offset, 120.);
+        }
     }
 }

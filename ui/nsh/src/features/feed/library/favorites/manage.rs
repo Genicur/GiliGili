@@ -59,6 +59,18 @@ impl Directory {
                 }
                 match result {
                     Ok(()) => {
+                        b.invalidate_creators(|route| match route {
+                            Browse::Library(Query::Collection(c), _) => {
+                                c.id == SubscriptionId::Folder(folder) || c.search_all.is_some()
+                            }
+                            Browse::Library(
+                                Query::Favorites {
+                                    folder: Some(key), ..
+                                },
+                                _,
+                            ) => key.id == folder,
+                            _ => false,
+                        });
                         self.load(b, true);
                         b.reset_grid();
                         b.fetch(Load::Refresh);
@@ -450,6 +462,18 @@ impl Directory {
                     }
                     match result {
                         Ok(()) => {
+                            b.invalidate_creators(|route| match route {
+                                Browse::Library(Query::Collection(c), _) => {
+                                    c.id == SubscriptionId::Folder(folder) || c.search_all.is_some()
+                                }
+                                Browse::Library(
+                                    Query::Favorites {
+                                        folder: Some(key), ..
+                                    },
+                                    _,
+                                ) => key.id == folder,
+                                _ => false,
+                            });
                             let fallback = self.data.with(|d| {
                                 d.folders.retain(|f| f.id != folder);
                                 d.default = default_folder(&d.folders).map(|f| f.id);

@@ -115,7 +115,17 @@ impl Browser {
         }
         let geo = self.geometry;
         let metrics = computed(move || geo.get().card_metrics(ctx.get(), index()));
-        let cover_size = computed(move || metrics.get().cover_size());
+        let frozen_cover = stored(None::<(u16, bool)>);
+        let cover_size = computed(move || {
+            if self.grid_width.is_dragging()
+                && let Some(locked) = frozen_cover.get()
+            {
+                return locked;
+            }
+            let size = metrics.get().cover_size();
+            frozen_cover.replace(Some(size));
+            size
+        });
         let cover = VideoCover::new(ctx, move || {
             let Some(card) = read() else {
                 return Default::default();

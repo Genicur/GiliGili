@@ -40,7 +40,9 @@ impl Following {
             .map(|a| FollowedAuthor {
                 id: a.id,
                 name: a.name,
-                avatar: a.avatar,
+                avatar: a
+                    .avatar
+                    .map(|url| nsh_client::rich::thumbnail(&url, 96).unwrap_or(url)),
                 room: a.room,
                 has_update: a.has_update,
             })

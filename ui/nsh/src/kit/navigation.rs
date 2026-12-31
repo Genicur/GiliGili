@@ -357,37 +357,63 @@ pub fn toolbar_at(
                         v.child(when(
                             move || ctx.get().content_width() >= cell.width.0 * 108.,
                             move || {
-                                dynamic(move || {
-                                    let toggleable = align_content();
-                                    view()
-                                        .flex_row()
-                                        .items_center()
-                                        .pr(cell.width * 2.)
-                                        .when_some(
-                                            toggleable.then_some(rail).flatten(),
-                                            |button, rail| {
-                                                button
-                                                    .role(AccessibilityRole::Button)
-                                                    .label("切换导航侧栏")
-                                                    .tooltip(ui_nsh_widgets::controls::icon_hint(
-                                                        "切换导航侧栏  Ctrl+B",
-                                                    ))
-                                                    .hover(|v| v.bg(tokens::HOVER))
-                                                    .focus_visible(|v| v.bg(tokens::SELECTION))
-                                                    .on_press(move || rail.toggle())
-                                            },
-                                        )
-                                        .when(icons::terminal_graphics(), |v| {
-                                            v.child(icons::terminal_icon(icons::BRAND_MARK, || {
-                                                tokens::ACCENT.rgba()
-                                            }))
-                                        })
-                                        .child(
-                                            text("GiliGili")
-                                                .font_weight(FontWeight(700))
-                                                .text_color(tokens::ACCENT),
-                                        )
-                                })
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .pr(cell.width * 2.)
+                                    .when_some(rail, |button, rail| {
+                                        button
+                                            .role(AccessibilityRole::Button)
+                                            .label(move || {
+                                                if align_content() {
+                                                    "切换导航侧栏"
+                                                } else {
+                                                    "GiliGili"
+                                                }
+                                            })
+                                            .tooltip(ui_nsh_widgets::controls::icon_hint(
+                                                move || {
+                                                    if align_content() {
+                                                        "切换导航侧栏  Ctrl+B"
+                                                    } else {
+                                                        ""
+                                                    }
+                                                },
+                                            ))
+                                            .hover(move |v| {
+                                                v.bg(move || {
+                                                    if align_content() {
+                                                        tokens::HOVER.rgba()
+                                                    } else {
+                                                        tokens::transparent()
+                                                    }
+                                                })
+                                            })
+                                            .focus_visible(move |v| {
+                                                v.bg(move || {
+                                                    if align_content() {
+                                                        tokens::SELECTION.rgba()
+                                                    } else {
+                                                        tokens::transparent()
+                                                    }
+                                                })
+                                            })
+                                            .on_press(move || {
+                                                if align_content() {
+                                                    rail.toggle();
+                                                }
+                                            })
+                                    })
+                                    .when(icons::terminal_graphics(), |v| {
+                                        v.child(icons::terminal_icon(icons::BRAND_MARK, || {
+                                            tokens::ACCENT.rgba()
+                                        }))
+                                    })
+                                    .child(
+                                        text("GiliGili")
+                                            .font_weight(FontWeight(700))
+                                            .text_color(tokens::ACCENT),
+                                    )
                             },
                         ))
                     })

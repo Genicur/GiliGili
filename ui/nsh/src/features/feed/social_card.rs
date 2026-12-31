@@ -415,7 +415,9 @@ fn model(
             } else {
                 p.name.clone()
             },
-            p.avatar.clone(),
+            p.avatar
+                .as_deref()
+                .map(|url| nsh_client::rich::thumbnail(url, 96).unwrap_or_else(|| url.to_owned())),
             Action::Open(Target::Creator(p.id.into())),
         )
     });
@@ -608,12 +610,17 @@ fn photo_url(picture: &Picture, single: bool) -> String {
         return nsh_client::rich::thumbnail(&picture.url, 320)
             .unwrap_or_else(|| picture.url.clone());
     }
+    let max_width = if crate::terminal() {
+        crate::kit::media::scaled_cover_width(480).min(640)
+    } else {
+        960
+    };
     if let Some((w, h)) = picture.size
         && w > 0
         && h > 0
         && w.saturating_mul(2) >= h
     {
-        let max_side = 960_u64;
+        let max_side = u64::from(max_width);
         let (tw, th) = if w >= h {
             (max_side, (max_side * u64::from(h) / u64::from(w)).max(1))
         } else {
@@ -625,7 +632,8 @@ fn photo_url(picture: &Picture, single: bool) -> String {
             return url;
         }
     }
-    picture.url.clone()
+    nsh_client::rich::width_thumbnail(&picture.url, max_width)
+        .unwrap_or_else(|| picture.url.clone())
 }
 
 fn strip_metric_unit(raw: &str, unit: &str) -> Option<String> {

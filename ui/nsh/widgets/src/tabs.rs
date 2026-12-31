@@ -616,6 +616,7 @@ impl TopTabs {
                     let Some(current) = current else { return };
                     let target = current as f32;
                     if !reduce_motion()
+                        && !crate::is_terminal()
                         && last.is_some_and(|i| i != current)
                         && stride.get_untracked() > 0.
                     {

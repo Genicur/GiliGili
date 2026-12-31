@@ -796,16 +796,32 @@ pub struct Palette {
     playing: Playback,
 }
 
+pub struct CommandContext<'a> {
+    pub playing: Playback,
+    pub help: bool,
+    pub rail: &'a [String],
+    pub reading: bool,
+    pub storyboard: bool,
+    pub card: Option<&'a Card>,
+    pub find: bool,
+    pub finding: bool,
+}
+
 impl Palette {
+    #[cfg(test)]
     pub fn new(playing: Playback, search: bool) -> Self {
         Self::open(playing, if search { Mode::Search } else { Mode::Commands }, &[])
     }
 
     pub fn search(playing: Playback, query: &str) -> Self {
-        let mut panel = Self::new(playing, true);
+        let mut panel = Self::open_unfiltered(playing, Mode::Search, &[]);
         panel.paste(query);
         panel.select_all = !panel.line.text.is_empty();
         panel
+    }
+
+    pub fn needs_layout(&self) -> bool {
+        self.bounds.is_empty()
     }
 
     pub fn footer(&self) -> (&'static str, &'static [&'static str]) {
@@ -880,7 +896,21 @@ impl Palette {
         Self::open(playing, if help { Mode::Help } else { Mode::Commands }, rail)
     }
 
-    pub fn with_reading(mut self, reading: bool) -> Self {
+    pub fn commands_for(ctx: CommandContext<'_>) -> Self {
+        let mut panel = Self::open_unfiltered(
+            ctx.playing,
+            if ctx.help { Mode::Help } else { Mode::Commands },
+            ctx.rail,
+        );
+        panel.apply_reading(ctx.reading);
+        panel.apply_storyboard(ctx.storyboard);
+        panel.apply_card(ctx.card);
+        panel.apply_find(ctx.find, ctx.finding);
+        panel.filter();
+        panel
+    }
+
+    fn apply_reading(&mut self, reading: bool) -> bool {
         if reading && matches!(self.playing, Playback::Mini | Playback::MiniLive) {
             let index = self
                 .commands
@@ -889,20 +919,20 @@ impl Palette {
                 .unwrap_or(self.commands.len());
             self.commands
                 .insert(index, cmd("评论排序", "sort comments", "评论 排序", "o", Action::Key("sort")));
-            self.filter();
+            return true;
         }
-        self
+        false
     }
 
-    pub fn with_storyboard(mut self, enabled: bool) -> Self {
+    fn apply_storyboard(&mut self, enabled: bool) -> bool {
         if !enabled && self.playing == Playback::Video {
             self.commands.retain(|row| row.3 != STORYBOARD);
-            self.filter();
+            return true;
         }
-        self
+        false
     }
 
-    pub fn with_card(mut self, card: Option<&Card>) -> Self {
+    fn apply_card(&mut self, card: Option<&Card>) -> bool {
         if let Some(card) = card {
             let index = self
                 .commands
@@ -910,18 +940,42 @@ impl Palette {
                 .position(|item| item.3 == Action::Key("menu"))
                 .map_or(self.commands.len(), |i| i + 1);
             self.commands.splice(index..index, card.entries());
+            return true;
+        }
+        false
+    }
+
+    #[cfg(test)]
+    pub fn with_reading(mut self, reading: bool) -> Self {
+        if self.apply_reading(reading) {
             self.filter();
         }
         self
     }
 
-    fn open(playing: Playback, mode: Mode, rail: &[String]) -> Self {
+    #[cfg(test)]
+    pub fn with_storyboard(mut self, enabled: bool) -> Self {
+        if self.apply_storyboard(enabled) {
+            self.filter();
+        }
+        self
+    }
+
+    #[cfg(test)]
+    pub fn with_card(mut self, card: Option<&Card>) -> Self {
+        if self.apply_card(card) {
+            self.filter();
+        }
+        self
+    }
+
+    fn open_unfiltered(playing: Playback, mode: Mode, rail: &[String]) -> Self {
         let commands = if matches!(mode, Mode::Search | Mode::Find) {
             Vec::new()
         } else {
             commands(playing, rail)
         };
-        let mut panel = Self {
+        Self {
             results: Vec::new(),
             error: None,
             commands,
@@ -937,7 +991,11 @@ impl Palette {
             find: Find::default(),
             categories: search::Categories::default(),
             playing,
-        };
+        }
+    }
+
+    fn open(playing: Playback, mode: Mode, rail: &[String]) -> Self {
+        let mut panel = Self::open_unfiltered(playing, mode, rail);
         panel.filter();
         panel
     }
@@ -1209,6 +1267,19 @@ impl Palette {
             self.selected = self.selected.saturating_sub(delta.unsigned_abs());
         } else {
             self.selected = (self.selected + delta as usize).min(last);
+        }
+    }
+
+    pub fn handle_wheel(&mut self, column: u16, row: u16, delta: i16) {
+        if self.too_small || delta == 0 {
+            return;
+        }
+        let area = self.bounds;
+        if self.categories.wheel(area, column, row, delta) {
+            return;
+        }
+        if area.contains((column, row).into()) {
+            self.step(isize::from(delta));
         }
     }
 
@@ -1691,16 +1762,51 @@ fn draw_command(
     }
 }
 
+fn find_ignore_ascii_case(haystack: &str, needle: &str) -> Option<usize> {
+    let h = haystack.as_bytes();
+    let n = needle.as_bytes();
+    if n.is_empty() || n.len() > h.len() {
+        return None;
+    }
+    let first = n[0].to_ascii_lowercase();
+    let mut i = 0;
+    let limit = h.len() - n.len();
+    while i <= limit {
+        if h[i].to_ascii_lowercase() == first
+            && h[i..i + n.len()].eq_ignore_ascii_case(n)
+            && haystack.is_char_boundary(i)
+            && haystack.is_char_boundary(i + n.len())
+        {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
 fn highlight(buf: &mut Buffer, row: Rect, x: u16, text: &str, query: &str, ink: Style) {
-    if query.is_empty() {
+    if query.is_empty() || text.is_empty() {
         return;
     }
-    let folded = text.to_ascii_lowercase();
-    for word in query.to_ascii_lowercase().split_whitespace() {
-        for (byte, part) in folded.match_indices(word) {
-            let col = x + find::display_width(&folded[..byte]) as u16;
-            let span = Rect::new(col, row.y, find::display_width(part) as u16, 1);
-            buf.set_style(span.intersection(row), ink.add_modifier(Modifier::BOLD));
+    let style = ink.add_modifier(Modifier::BOLD);
+    for word in query.split_whitespace() {
+        if word.len() > text.len() {
+            continue;
+        }
+        let mut offset = 0;
+        let mut col = x;
+        let mut word_width = None;
+        while let Some(rel) = find_ignore_ascii_case(&text[offset..], word) {
+            let start = offset + rel;
+            let end = start + word.len();
+            col = col.saturating_add(find::display_width(&text[offset..start]) as u16);
+            let w = *word_width.get_or_insert_with(|| find::display_width(&text[start..end]) as u16);
+            let span = Rect::new(col, row.y, w, 1).intersection(row);
+            if !span.is_empty() {
+                buf.set_style(span, style);
+            }
+            col = col.saturating_add(w);
+            offset = end;
         }
     }
 }
@@ -1735,6 +1841,22 @@ mod tests {
 
     fn ctrl(ch: char) -> Event {
         Event::Key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL))
+    }
+
+    #[test]
+    fn highlight_matches_ascii_case_insensitively_across_cjk_without_rescanning() {
+        let row = Rect::new(0, 0, 24, 1);
+        let text = "中文 Abc 与 ABC 测试";
+        let mut buf = Buffer::empty(row);
+        buf.set_stringn(0, 0, text, 24, Style::new());
+        let accent = Style::new().fg(Color::Cyan);
+        highlight(&mut buf, row, 0, text, "abc 测试", accent);
+        for col in [5, 6, 7, 12, 13, 14, 16, 17, 18, 19] {
+            assert_eq!(buf[(col, 0)].fg, Color::Cyan, "col {col}");
+            assert!(buf[(col, 0)].modifier.contains(Modifier::BOLD), "col {col}");
+        }
+        assert_eq!(buf[(0, 0)].fg, Color::Reset);
+        assert_eq!(buf[(8, 0)].fg, Color::Reset);
     }
 
     #[test]

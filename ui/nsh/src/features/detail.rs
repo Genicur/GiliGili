@@ -444,6 +444,87 @@ pub(super) fn page(
                 }
                 details.render_entering(entrance).into_element()
             }),
+            state if crate::terminal() => {
+                let body = match state {
+                    Some(Err(message)) => Notice::Error
+                        .action(ctx, message, "重试", || false, load)
+                        .into_element(),
+                    _ => Notice::Loading
+                        .panel(ctx, "正在加载详情…", None)
+                        .into_element(),
+                };
+                use crate::kit::navigation as chrome;
+                view()
+                    .size_full()
+                    .child(chrome::toolbar_at(
+                        ctx,
+                        || true,
+                        chrome::actions()
+                            .child(
+                                chrome::history_button(
+                                    ctx,
+                                    false,
+                                    || true,
+                                    || false,
+                                    move || {
+                                        shell.note_touch_input();
+                                        back();
+                                    },
+                                )
+                                .test_id("detail-back"),
+                            )
+                            .child(browser.map(|b| {
+                                chrome::history_button(
+                                    ctx,
+                                    true,
+                                    move || b.detail_can_forward(),
+                                    || false,
+                                    move || {
+                                        shell.note_touch_input();
+                                        b.detail_forward();
+                                    },
+                                )
+                                .test_id("detail-forward")
+                            })),
+                        view(),
+                        chrome::actions()
+                            .child(browser.map(|b| {
+                                chrome::toolbar_button(
+                                    ctx,
+                                    SEARCH,
+                                    "搜索",
+                                    || false,
+                                    || false,
+                                    move || {
+                                        shell.note_touch_input();
+                                        b.detail_search();
+                                    },
+                                )
+                                .test_id("detail-search")
+                            }))
+                            .child(
+                                chrome::toolbar_button(
+                                    ctx,
+                                    REFRESH,
+                                    "刷新",
+                                    || false,
+                                    || false,
+                                    load,
+                                )
+                                .test_id("detail-refresh"),
+                            ),
+                    ))
+                    .child(
+                        view()
+                            .flex_1()
+                            .min_h_0()
+                            .pb(move || px(ctx.get().overscan_padding().bottom))
+                            .pl(move || px(ctx.get().overscan_padding().left))
+                            .pr(move || px(ctx.get().overscan_padding().right))
+                            .child(body),
+                    )
+                    .into_element()
+            }
             state => view()
                 .size_full()
                 .pt(move || px(ctx.get().overscan_padding().top))
@@ -637,7 +718,7 @@ impl Details {
             )
             .child(
                 view()
-                    .when(!untracked(reduce_motion), |v| {
+                    .when(!untracked(reduce_motion) && !crate::terminal(), |v| {
                         v.transition_transform().duration(180.)
                     })
                     .rotate(move || deg(if self.about_expanded.get() { 180. } else { 0. }))
@@ -3719,6 +3800,7 @@ impl Details {
 
     fn related_cover(self, index: impl Fn() -> usize + Copy + 'static, width: u16) -> VideoCover {
         VideoCover::new(self.shell.ui_ctx, move || {
+            let width = crate::kit::media::scaled_cover_width(width);
             self.related.with(|rows| {
                 rows.get(index())
                     .map(|card| video_item(card, catalog::thumbnail(card.cover.as_deref(), width)))

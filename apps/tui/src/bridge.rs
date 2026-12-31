@@ -4,7 +4,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
-        Mutex, OnceLock,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -21,6 +21,27 @@ use ui_model::export;
 static SENSITIVE: AtomicBool = AtomicBool::new(false);
 static MEDIA: OnceLock<PathBuf> = OnceLock::new();
 static WORKERS: Mutex<Vec<thread::JoinHandle<()>>> = Mutex::new(Vec::new());
+
+pub(crate) fn track_exit_worker(handle: thread::JoinHandle<()>) {
+    let mut workers = WORKERS.lock().unwrap_or_else(|e| e.into_inner());
+    workers.retain(|worker| !worker.is_finished());
+    workers.push(handle);
+}
+
+pub fn shutdown(host: &HostChannel) {
+    for name in [
+        "giligili.getEnvironment",
+        "giligili.codecs",
+        "giligili.secure",
+        "giligili.clearAppData",
+        "giligili.downloadNetwork",
+        "giligili.exportSettings",
+        "giligili.saveMedia",
+    ] {
+        host.remove_handler(name);
+    }
+    host.remove_open_url_handler();
+}
 
 pub fn join_workers() {
     let workers = std::mem::take(&mut *WORKERS.lock().unwrap_or_else(|e| e.into_inner()));
@@ -42,7 +63,8 @@ pub fn capabilities() -> String {
             "giligili.clearAppData", "giligili.saveMedia", "giligili.videoEvent",
             "giligili.downloadNetwork", "giligili.terminal", "giligili.terminalState",
             "giligili.terminalHelp", "giligili.terminalHints", crate::palette::find::CHANNEL,
-            "giligili.terminalFocus", "giligili.terminalClosed", "giligili.pickFiles", "giligili.pasteText"
+            "giligili.terminalFocus", "giligili.terminalClosed", "giligili.terminalCell",
+            "giligili.pickFiles", "giligili.pasteText"
         ],
         "clipboard": true,
         "openUrl": {"schemes": ["https"]},
@@ -102,7 +124,11 @@ pub fn install(
     });
     host.send("giligili.environment", environment.clone())
         .map_err(io::Error::other)?;
-    host.handle("giligili.getEnvironment", move |call| call.resolve(environment.clone()));
+    host.handle("giligili.getEnvironment", move |call| {
+        let mut current = environment.clone();
+        current["terminal_cell"] = json!(crate::graphics::cell_pixels());
+        call.resolve(current);
+    });
     host.handle("giligili.codecs", |call| {
         call.resolve(json!(["video/avc", "video/hevc", "video/av01"]));
     });
@@ -116,17 +142,23 @@ pub fn install(
     });
     host.handle("giligili.clearAppData", |call| call.resolve(Value::Bool(true)));
 
-    let jobs = worker("tui-export", 8, true)?;
-    let network = jobs.clone();
+    let network = LazyWorker::new("tui-network", 1, false);
     host.handle("giligili.downloadNetwork", move |call| {
-        let _ = network.try_send(Box::new(move || call.resolve(json!(download_network()))));
+        let _ = network.try_send(Box::new(move |run| {
+            let kind = if run { download_network() } else { "unknown" };
+            call.resolve(json!(kind));
+        }));
     });
+    let jobs = LazyWorker::new("tui-export", 8, true);
     let settings = jobs.clone();
     host.handle("giligili.exportSettings", move |mut call| {
         let Value::String(text) = call.take_data() else {
             return call.reject("无效的设置备份");
         };
-        let _ = settings.try_send(Box::new(move || {
+        let _ = settings.try_send(Box::new(move |run| {
+            if !run {
+                return call.reject("导出任务繁忙，请稍后重试");
+            }
             let name = format!("GiliGili-{}", export::format_timestamp(export::now()));
             match downloads().and_then(|dir| save(&dir, &name, "json", text.as_bytes())) {
                 Ok(path) => call.resolve(Value::String(path.display().to_string())),
@@ -137,7 +169,10 @@ pub fn install(
     let staging = data_dir.join("giligili/data/exports");
     host.handle("giligili.saveMedia", move |call| {
         let staging = staging.clone();
-        let _ = jobs.try_send(Box::new(move || {
+        let _ = jobs.try_send(Box::new(move |run| {
+            if !run {
+                return call.reject("导出任务繁忙，请稍后重试");
+            }
             match downloads().and_then(|dir| save_media(call.data(), &staging, &dir)) {
                 Ok(path) => {
                     call.resolve(json!({"ok": true, "message": format!("已保存至 {}", path.display())}))
@@ -146,12 +181,15 @@ pub fn install(
             }
         }));
     });
-    let browser = worker("tui-browser", 1, false)?;
+    let browser = LazyWorker::new("tui-browser", 1, false);
     host.handle_open_url(move |request| {
         let Some(url) = app_core::https_url(request.url()) else {
             return request.decline();
         };
-        let _ = browser.try_send(Box::new(move || {
+        let _ = browser.try_send(Box::new(move |run| {
+            if !run {
+                return request.decline();
+            }
             let browser = if cfg!(target_os = "macos") {
                 "open"
             } else {
@@ -170,17 +208,59 @@ pub fn install(
     Ok(())
 }
 
-type Job = Box<dyn FnOnce() + Send>;
+type Job = Box<dyn FnOnce(bool) + Send>;
+
+#[derive(Clone)]
+struct LazyWorker {
+    name: &'static str,
+    capacity: usize,
+    join_on_exit: bool,
+    sender: Arc<Mutex<Option<mpsc::SyncSender<Job>>>>,
+}
+
+impl LazyWorker {
+    fn new(name: &'static str, capacity: usize, join_on_exit: bool) -> Self {
+        Self {
+            name,
+            capacity,
+            join_on_exit,
+            sender: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    fn try_send(&self, job: Job) -> bool {
+        let mut guard = self.sender.lock().unwrap_or_else(|e| e.into_inner());
+        let sender = match guard.as_ref() {
+            Some(sender) => sender,
+            None => {
+                let Ok(sender) = worker(self.name, self.capacity, self.join_on_exit) else {
+                    drop(guard);
+                    job(false);
+                    return false;
+                };
+                guard.insert(sender)
+            }
+        };
+        match sender.try_send(job) {
+            Ok(()) => true,
+            Err(mpsc::TrySendError::Full(job) | mpsc::TrySendError::Disconnected(job)) => {
+                drop(guard);
+                job(false);
+                false
+            }
+        }
+    }
+}
 
 fn worker(name: &str, capacity: usize, join_on_exit: bool) -> io::Result<mpsc::SyncSender<Job>> {
     let (jobs, work) = mpsc::sync_channel::<Job>(capacity);
     let handle = thread::Builder::new().name(name.into()).spawn(move || {
         for job in work {
-            job();
+            job(true);
         }
     })?;
     if join_on_exit {
-        WORKERS.lock().unwrap_or_else(|e| e.into_inner()).push(handle);
+        track_exit_worker(handle);
     }
     Ok(jobs)
 }
@@ -268,24 +348,19 @@ fn save_media(data: &Value, staging: &Path, dir: &Path) -> io::Result<PathBuf> {
 
 #[derive(Default)]
 pub struct Clipboard {
-    state: Mutex<ClipboardState>,
+    state: Mutex<Option<String>>,
+    changed: AtomicBool,
     wake: Option<crate::output::Wake>,
-}
-
-#[derive(Default)]
-struct ClipboardState {
-    copied: Option<String>,
-    changed: bool,
 }
 
 impl ClipboardBackend for Clipboard {
     fn text(&self) -> Option<String> {
-        self.state.lock().unwrap_or_else(|e| e.into_inner()).copied.clone()
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     fn set_text(&self, text: Option<String>) {
-        *self.state.lock().unwrap_or_else(|e| e.into_inner()) =
-            ClipboardState { copied: text, changed: true };
+        *self.state.lock().unwrap_or_else(|e| e.into_inner()) = text;
+        self.changed.store(true, Ordering::Release);
         if let Some(wake) = &self.wake {
             wake.notify();
         }
@@ -294,19 +369,26 @@ impl ClipboardBackend for Clipboard {
 
 impl Clipboard {
     pub fn new(wake: crate::output::Wake) -> Self {
-        Self { state: Mutex::default(), wake: Some(wake) }
+        Self {
+            state: Mutex::default(),
+            changed: AtomicBool::new(false),
+            wake: Some(wake),
+        }
     }
 
     pub fn pending(&self) -> bool {
-        self.state.lock().unwrap_or_else(|e| e.into_inner()).changed
+        self.changed.load(Ordering::Acquire)
     }
 
     pub fn flush(&self, writer: &mut impl Write) -> io::Result<()> {
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if !std::mem::take(&mut state.changed) {
+        if !self.changed.load(Ordering::Acquire) {
             return Ok(());
         }
-        let text = state.copied.clone().unwrap_or_default();
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if !self.changed.swap(false, Ordering::AcqRel) {
+            return Ok(());
+        }
+        let text = state.clone().unwrap_or_default();
         drop(state);
         write!(writer, "\x1b]52;c;{}\x07", STANDARD.encode(text))?;
         writer.flush()
@@ -363,5 +445,82 @@ mod tests {
         assert_eq!(fs::read(first)?, b"before");
         assert!(!image.exists());
         Ok(())
+    }
+
+    #[test]
+    fn shutdown_releases_host_handlers_and_joins_inflight_workers_without_deadlock() -> io::Result<()> {
+        use nsh_platform_tui::{AppOptions, AppView};
+        use std::time::Duration;
+
+        let tmp = tempfile::tempdir()?;
+        let mut options = AppOptions::default();
+        options.data_dir = Some(tmp.path().join("nsh"));
+        let mut view = AppView::new(options);
+        let host = view.host();
+
+        let idle = LazyWorker::new("tui-idle-test", 1, true);
+        let lazy = LazyWorker::new("tui-export-test", 2, true);
+        assert!(idle.sender.lock().unwrap_or_else(|e| e.into_inner()).is_none());
+        assert!(lazy.sender.lock().unwrap_or_else(|e| e.into_inner()).is_none());
+        let completed = Arc::new(AtomicBool::new(false));
+        let done = completed.clone();
+        assert!(lazy.try_send(Box::new(move |run| {
+            assert!(run);
+            thread::sleep(Duration::from_millis(20));
+            done.store(true, Ordering::Release);
+        })));
+        let media_worker = lazy.clone();
+        host.handle("giligili.exportSettings", move |call| {
+            let _keep = &lazy;
+            call.resolve(Value::Null);
+        });
+        host.handle("giligili.saveMedia", move |call| {
+            let _keep = &media_worker;
+            call.resolve(Value::Null);
+        });
+        host.handle_open_url(move |req| {
+            let _keep = &idle;
+            req.decline();
+        });
+
+        view.stop();
+        shutdown(&host);
+
+        let (tx, rx) = mpsc::sync_channel(1);
+        thread::spawn(move || {
+            join_workers();
+            let _ = tx.send(());
+        });
+        assert!(
+            rx.recv_timeout(Duration::from_secs(2)).is_ok(),
+            "bridge::join_workers hung after bridge::shutdown"
+        );
+        assert!(completed.load(Ordering::Acquire));
+        Ok(())
+    }
+
+    #[test]
+    fn full_lazy_worker_rejects_inline_instead_of_dropping() {
+        let worker = LazyWorker::new("tui-full-test", 1, false);
+        let (started_tx, started_rx) = mpsc::sync_channel(1);
+        let (release_tx, release_rx) = mpsc::sync_channel(1);
+        assert!(worker.try_send(Box::new(move |run| {
+            assert!(run);
+            let _ = started_tx.send(());
+            let _ = release_rx.recv();
+        })));
+        let _ = started_rx.recv();
+        assert!(worker.try_send(Box::new(|run| {
+            assert!(run);
+        })));
+        let rejected = Arc::new(AtomicBool::new(false));
+        let flag = rejected.clone();
+        assert!(!worker.try_send(Box::new(move |run| {
+            if !run {
+                flag.store(true, Ordering::Release);
+            }
+        })));
+        assert!(rejected.load(Ordering::Acquire));
+        let _ = release_tx.send(());
     }
 }

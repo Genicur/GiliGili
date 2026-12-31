@@ -1,6 +1,30 @@
 use super::*;
 use crate::kit::navigation as chrome;
 
+#[derive(Clone, PartialEq, Eq)]
+enum ToolbarKind {
+    Title,
+    Channels,
+    Home,
+    Mine,
+    Library,
+    SocialTabs,
+    SocialTopic,
+    SocialTopics(String),
+    SearchTerminal,
+    Search,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ContextualTool {
+    History,
+    RankQueue,
+    Social { feed: bool },
+    SocialNone,
+    LiveOpen,
+    SectionFind,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LargeContentKind {
     SpaceAccount(std::num::NonZeroU64, nsh_client::creator::Section),
@@ -179,86 +203,121 @@ impl Browser {
         let ctx = self.shell.ui_ctx;
         let route = self.route;
         let contextual = move || route.with(|r| self.local_tool(r).is_some());
-        let tabs = dynamic(move || {
+        let toolbar_kind = computed(move || {
             let page = route.get();
             let library = self.mine_primary(&page).is_some() && !self.history.editing.get();
-            untracked(|| match page {
+            match page {
                 Browse::Live(nsh_client::live::Browse::Following, _)
-                | Browse::Channel(Channel::Following(_)) => self.page_title().into_element(),
-                Browse::Live(..) => channels::large_toolbar(self).into_element(),
-                _ if page.tab().and_then(Primary::channel).is_some() => {
-                    channels::large_toolbar(self).into_element()
+                | Browse::Channel(Channel::Following(_)) => ToolbarKind::Title,
+                Browse::Live(..) => ToolbarKind::Channels,
+                _ if page.tab().and_then(Primary::channel).is_some() => ToolbarKind::Channels,
+                Browse::Home(_) | Browse::Channel(_) => ToolbarKind::Home,
+                Browse::Mine => ToolbarKind::Mine,
+                Browse::Social(ref query) => {
+                    if self.shell.tv {
+                        ToolbarKind::SocialTabs
+                    } else if let nsh_client::social::Stream::Topics(ref term) = query.stream {
+                        ToolbarKind::SocialTopics(term.clone())
+                    } else if social::topic(&page) {
+                        ToolbarKind::SocialTopic
+                    } else {
+                        ToolbarKind::SocialTabs
+                    }
                 }
-                Browse::Home(_) | Browse::Channel(_) => {
-                    self.tab_strip(self.home_tabs).into_element()
-                }
-                Browse::Mine => self.large_mine_toolbar().into_element(),
-                Browse::Social(_) => self.large_social_toolbar().into_element(),
-                Browse::Search(query) if crate::terminal() => {
-                    filters::terminal::query_field(self, query.term).into_element()
-                }
-                Browse::Search(query) => crate::kit::search::query_field(
-                    ctx,
-                    query.term,
-                    "search-open",
-                    move || self.focused(Focus::Tool(SEARCH_TOOL)),
-                    move || {
-                        self.shell.note_touch_input();
-                        self.search.set(true)
-                    },
-                )
-                .into_element(),
-                _ if library => self
+                Browse::Search(_) if crate::terminal() => ToolbarKind::SearchTerminal,
+                Browse::Search(_) => ToolbarKind::Search,
+                _ if library => ToolbarKind::Library,
+                _ => ToolbarKind::Title,
+            }
+        });
+        let tabs = dynamic(move || {
+            let kind = toolbar_kind.get();
+            untracked(|| match kind {
+                ToolbarKind::Title => self.page_title().into_element(),
+                ToolbarKind::Channels => channels::large_toolbar(self).into_element(),
+                ToolbarKind::Home => self.tab_strip(self.home_tabs).into_element(),
+                ToolbarKind::Mine => self.large_mine_toolbar().into_element(),
+                ToolbarKind::Library => self
                     .large_mine_toolbar()
                     .test_id("history-heading")
                     .into_element(),
-                _ => self.page_title().into_element(),
+                ToolbarKind::SocialTabs
+                | ToolbarKind::SocialTopic
+                | ToolbarKind::SocialTopics(_) => self.large_social_toolbar().into_element(),
+                ToolbarKind::SearchTerminal => filters::terminal::query_field(self).into_element(),
+                ToolbarKind::Search => {
+                    let term = computed(move || {
+                        route.with(|r| match r {
+                            Browse::Search(query) => SharedString::from(query.term.clone()),
+                            _ => SharedString::default(),
+                        })
+                    });
+                    crate::kit::search::query_field(
+                        ctx,
+                        move || term.get(),
+                        "search-open",
+                        move || self.focused(Focus::Tool(SEARCH_TOOL)),
+                        move || {
+                            self.shell.note_touch_input();
+                            self.search.set(true)
+                        },
+                    )
+                    .into_element()
+                }
             })
+        });
+        let contextual_tool = computed(move || match route.get() {
+            Browse::History(_) => ContextualTool::History,
+            route if channels::rank_queue(&route) => ContextualTool::RankQueue,
+            Browse::Social(ref query) if !self.shell.tv => ContextualTool::Social {
+                feed: matches!(
+                    query.stream,
+                    nsh_client::social::Stream::Timeline(_)
+                        | nsh_client::social::Stream::Following(_)
+                ),
+            },
+            Browse::Social(_) => ContextualTool::SocialNone,
+            Browse::Live(..) if ctx.get().is_tablet() => ContextualTool::LiveOpen,
+            _ => ContextualTool::SectionFind,
+        });
+        let recording_state = computed(move || {
+            let mode = self.shell.preferences.with(|prefs| prefs.history_mode);
+            let pill = mode != nsh_client::preferences::HistoryMode::Remember
+                && ctx.get().content_width() >= 840.;
+            (mode, pill)
         });
         let actions = chrome::actions()
             .child(when(
                 move || contextual() && !route.with(social::topics),
                 move || {
-                    dynamic(move || match route.get() {
-                        Browse::History(_) => self.history_tools(),
-                        route if channels::rank_queue(&route) => {
+                    dynamic(move || match contextual_tool.get() {
+                        ContextualTool::History => self.history_tools(),
+                        ContextualTool::RankQueue => {
                             self.tool_icon(SEARCH_TOOL, PLAY, "播放全部", "play-list")
                         }
-                        Browse::Social(ref query) if !self.shell.tv => {
-                            let is_feed = matches!(
-                                query.stream,
-                                nsh_client::social::Stream::Timeline(_)
-                                    | nsh_client::social::Stream::Following(_)
-                            );
-                            chrome::actions()
-                                .child(self.tool_icon(
-                                    SEARCH_TOOL,
-                                    SOCIAL,
-                                    "话题广场",
-                                    "social-topics",
-                                ))
-                                .child((is_feed && self.shell.caps.secure_storage).then(
+                        ContextualTool::Social { feed } => chrome::actions()
+                            .child(self.tool_icon(SEARCH_TOOL, SOCIAL, "话题广场", "social-topics"))
+                            .child((feed && self.shell.caps.secure_storage).then(move || {
+                                chrome::toolbar_button(
+                                    ctx,
+                                    COMPOSE,
+                                    "发布动态",
+                                    || false,
+                                    || false,
                                     move || {
-                                        chrome::toolbar_button(
-                                            ctx,
-                                            COMPOSE,
-                                            "发布动态",
-                                            || false,
-                                            || false,
-                                            move || {
-                                                self.shell.note_touch_input();
-                                                self.social.open_compose(self, None);
-                                            },
-                                        )
-                                        .test_id("social-compose")
+                                        self.shell.note_touch_input();
+                                        self.social.open_compose(self, None);
                                     },
-                                ))
-                        }
-                        Browse::Social(_) => view(),
-                        Browse::Live(..) if ctx.get().is_tablet() => {
+                                )
+                                .test_id("social-compose")
+                            })),
+                        ContextualTool::SocialNone => view(),
+                        ContextualTool::LiveOpen => {
                             self.tool_icon(SEARCH_TOOL, LOG_IN, "打开直播间", "live-open")
                         }
-                        _ => self.tool_icon(SEARCH_TOOL, FILTER, "在当前栏目搜索", "section-find"),
+                        ContextualTool::SectionFind => {
+                            self.tool_icon(SEARCH_TOOL, FILTER, "在当前栏目搜索", "section-find")
+                        }
                     })
                 },
             ))
@@ -289,7 +348,7 @@ impl Browser {
                 move || route.with(|r| self.shows_recording(ctx.get(), r)),
                 move || {
                     dynamic(move || {
-                        let mode = self.shell.preferences.with(|prefs| prefs.history_mode);
+                        let (mode, pill) = recording_state.get();
                         let focused = move || self.focused(Focus::Tool(RECORD_TOOL));
                         let press = move || {
                             self.shell.note_touch_input();
@@ -304,7 +363,7 @@ impl Browser {
                                 || false,
                                 press,
                             )
-                        } else if ctx.get().content_width() >= 840. {
+                        } else if pill {
                             crate::kit::pill_button(
                                 ctx,
                                 Some(HIDDEN),

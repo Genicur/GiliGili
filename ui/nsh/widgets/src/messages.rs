@@ -165,6 +165,7 @@ impl<A: Clone + 'static> Bubble<A> {
                     .aspect_ratio(16. / 9.)
                     .rounded(px(6.))
                     .object_fit(ResizeMode::Cover)
+                    .when(crate::is_terminal(), |v| v.fade_duration(0_f32))
             }))
             .child(self.image.clone().map(|url| {
                 image(ImageSrc::from(url))
@@ -173,6 +174,7 @@ impl<A: Clone + 'static> Bubble<A> {
                     .h(px(148.))
                     .rounded(px(6.))
                     .object_fit(ResizeMode::Contain)
+                    .when(crate::is_terminal(), |v| v.fade_duration(0_f32))
             }))
             .child(
                 (!self.body.is_empty())
@@ -271,6 +273,7 @@ impl<A: Clone + 'static> Notice<A> {
                     .h(px(44.))
                     .rounded(px(6.))
                     .object_fit(ResizeMode::Cover)
+                    .when(crate::is_terminal(), |v| v.fade_duration(0_f32))
             }))
     }
 }

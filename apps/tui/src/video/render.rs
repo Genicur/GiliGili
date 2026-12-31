@@ -2,20 +2,22 @@ use std::{
     convert::Infallible,
     ffi::c_void,
     ptr::{self, NonNull},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 
-use image::{RgbaImage, imageops};
 use libmpv2::Mpv;
 use libmpv2_sys as sys;
 use media_core::playback::{DisplayTiming, FramePacer, Phase, Picture, Status, VideoCommand, fit_video};
 use media_mpv::{Changes, Render, VideoOutput, diagnostics::Measurements, wake::Wake};
 
-use super::{Frame, Surface};
+use super::{Frame, FramePixels, PixelPool, Surface};
 use crate::overlay::Overlay;
 
-const ALIGN: usize = 64;
+static ACTIVE_RENDERERS: AtomicUsize = AtomicUsize::new(0);
 
 #[derive(Default)]
 struct Cadence {
@@ -42,6 +44,7 @@ pub(super) struct Renderer<'a> {
     context: NonNull<sys::mpv_render_context>,
     surface: Arc<Surface>,
     overlay: Overlay,
+    pool: Arc<PixelPool>,
     viewport: [u32; 2],
     limit: [u32; 2],
     picture: Picture,
@@ -88,6 +91,114 @@ fn viewport(size: [u32; 2], limit: [u32; 2]) -> [u32; 2] {
     }
 }
 
+fn direct_rgb24(
+    dst: &mut [u8],
+    width: usize,
+    height: usize,
+    cols: usize,
+    rows: usize,
+) -> Option<&mut [u8]> {
+    if width != cols || height > rows {
+        return None;
+    }
+    let start = (rows - height) / 2 * cols * 3;
+    let end = start + height * cols * 3;
+    dst[..start].fill(0);
+    dst[end..].fill(0);
+    Some(&mut dst[start..end])
+}
+
+fn copy_fitted_rgb24(src: &[u8], width: usize, height: usize, dst: &mut [u8], cols: usize, rows: usize) {
+    let src_stride = width * 3;
+    let dst_stride = cols * 3;
+    let src_y0 = height.saturating_sub(rows) / 2;
+    let src_x0 = width.saturating_sub(cols) / 2;
+    let dst_y0 = rows.saturating_sub(height) / 2;
+    let dst_x0 = cols.saturating_sub(width) / 2;
+    let copy_rows = height.min(rows);
+    let copy_cols = width.min(cols);
+    let copy_bytes = copy_cols * 3;
+    let left_bytes = dst_x0 * 3;
+    let right_start = left_bytes + copy_bytes;
+
+    if dst_y0 > 0 {
+        dst[..dst_y0 * dst_stride].fill(0);
+    }
+    if dst_y0 + copy_rows < rows {
+        dst[(dst_y0 + copy_rows) * dst_stride..].fill(0);
+    }
+    for row in 0..copy_rows {
+        let from = (src_y0 + row) * src_stride + src_x0 * 3;
+        let row_start = (dst_y0 + row) * dst_stride;
+        if left_bytes > 0 {
+            dst[row_start..row_start + left_bytes].fill(0);
+        }
+        dst[row_start + left_bytes..row_start + right_start]
+            .copy_from_slice(&src[from..from + copy_bytes]);
+        if right_start < dst_stride {
+            dst[row_start + right_start..row_start + dst_stride].fill(0);
+        }
+    }
+}
+
+fn rotate_rgb24(
+    mut rgb: FramePixels,
+    w: usize,
+    h: usize,
+    angle: i64,
+    pool: &Arc<PixelPool>,
+) -> (FramePixels, u32, u32) {
+    match angle {
+        90 => {
+            let mut out = pool.acquire(w * h * 3);
+            let out_w = h;
+            let src = &rgb[..];
+            let dst = &mut out[..];
+            for y in 0..h {
+                let dst_x = h - 1 - y;
+                let s_row = &src[y * w * 3..(y + 1) * w * 3];
+                for x in 0..w {
+                    let s = x * 3;
+                    let d = (x * out_w + dst_x) * 3;
+                    dst[d] = s_row[s];
+                    dst[d + 1] = s_row[s + 1];
+                    dst[d + 2] = s_row[s + 2];
+                }
+            }
+            (out, h as u32, w as u32)
+        }
+        180 => {
+            rgb.as_chunks_mut::<3>().0.reverse();
+            (rgb, w as u32, h as u32)
+        }
+        270 => {
+            let mut out = pool.acquire(w * h * 3);
+            let out_w = h;
+            let src = &rgb[..];
+            let dst = &mut out[..];
+            for y in 0..h {
+                let dst_x = y;
+                let s_row = &src[y * w * 3..(y + 1) * w * 3];
+                for x in 0..w {
+                    let s = x * 3;
+                    let d = ((w - 1 - x) * out_w + dst_x) * 3;
+                    dst[d] = s_row[s];
+                    dst[d + 1] = s_row[s + 1];
+                    dst[d + 2] = s_row[s + 2];
+                }
+            }
+            (out, h as u32, w as u32)
+        }
+        _ => (rgb, w as u32, h as u32),
+    }
+}
+
+fn mirror_rgb24(rgb: &mut [u8], w: usize) {
+    for row in rgb.chunks_exact_mut(w * 3) {
+        row.as_chunks_mut::<3>().0.reverse();
+    }
+}
+
 impl<'a> Renderer<'a> {
     pub(super) fn new(
         mpv: &'a Mpv,
@@ -112,11 +223,13 @@ impl<'a> Renderer<'a> {
             sys::mpv_render_context_set_update_callback(context.as_ptr(), Some(notify), wake.context());
         }
         let (limit, fps) = crate::graphics::video_limits(surface.kitty);
+        ACTIVE_RENDERERS.fetch_add(1, Ordering::AcqRel);
         Ok(Self {
             mpv,
             context,
             surface,
             overlay: Overlay::default(),
+            pool: PixelPool::new(),
             viewport: limit,
             limit,
             picture: Picture::default(),
@@ -128,7 +241,7 @@ impl<'a> Renderer<'a> {
         })
     }
 
-    fn update(&mut self) {
+    fn update(&mut self, playing: bool) {
         let pending = self.surface.take();
         if let Some(size) = pending.size {
             let new = viewport(size, self.limit);
@@ -140,21 +253,23 @@ impl<'a> Renderer<'a> {
             self.picture = picture;
         }
         if let Some((id, timeline)) = pending.timeline {
-            if self.overlay.set_timeline_for(id, &timeline).is_err() {
-                let _ = self.overlay.set_timeline_for(id, "");
+            let prev_style = self.overlay.timeline_style();
+            let changed = match self.overlay.set_timeline_for(id, &timeline) {
+                Ok(changed) => changed,
+                Err(_) => self.overlay.set_timeline_for(id, "").unwrap_or(false),
+            };
+            if changed && (!playing || self.overlay.timeline_style() != prev_style) {
+                self.redraw = true;
             }
-            self.redraw = true;
         }
         if let Some((danmaku, subtitles)) = pending.layers {
-            self.overlay.set_enabled(danmaku, subtitles);
-            self.redraw = true;
+            self.redraw |= self.overlay.set_enabled(danmaku, subtitles);
         }
         if let Some(bottom) = pending.caption_bottom {
             self.redraw |= self.mpv.set_property("sub-pos", bottom).is_ok();
         }
         if let Some((layout, subjects)) = pending.layout {
-            self.overlay.set_layout(layout, subjects);
-            self.redraw = true;
+            self.redraw |= self.overlay.set_layout(layout, subjects);
         }
     }
 
@@ -180,6 +295,44 @@ impl<'a> Renderer<'a> {
         check(unsafe { sys::mpv_render_context_render(self.context.as_ptr(), params.as_mut_ptr()) })
     }
 
+    fn render_sw_rgb24(
+        context: NonNull<sys::mpv_render_context>,
+        size: [u32; 2],
+        target: &mut [u8],
+    ) -> Result<(), String> {
+        let [w, h] = [size[0] as usize, size[1] as usize];
+        let mut stride = w * 3;
+        if stride.checked_mul(h) != Some(target.len()) {
+            return Err("无法绘制视频（无效的缓冲区步长）".into());
+        }
+        let mut dimensions = size.map(|v| v as i32);
+        let mut block = 0_i32;
+        let mut params = [
+            param(
+                sys::mpv_render_param_type_MPV_RENDER_PARAM_SW_SIZE,
+                dimensions.as_mut_ptr().cast(),
+            ),
+            param(
+                sys::mpv_render_param_type_MPV_RENDER_PARAM_SW_FORMAT,
+                c"rgb24".as_ptr().cast_mut().cast(),
+            ),
+            param(
+                sys::mpv_render_param_type_MPV_RENDER_PARAM_SW_STRIDE,
+                ptr::from_mut(&mut stride).cast(),
+            ),
+            param(
+                sys::mpv_render_param_type_MPV_RENDER_PARAM_SW_POINTER,
+                target.as_mut_ptr().cast(),
+            ),
+            param(
+                sys::mpv_render_param_type_MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME,
+                ptr::from_mut(&mut block).cast(),
+            ),
+            end(),
+        ];
+        check(unsafe { sys::mpv_render_context_render(context.as_ptr(), params.as_mut_ptr()) })
+    }
+
     fn frame(&mut self, display: Option<[u32; 2]>, rotation: i64) -> Result<Frame, String> {
         let angle = (rotation + i64::from(self.picture.rotation())).rem_euclid(360);
         let stage = self.viewport.map(|v| v as f32);
@@ -192,69 +345,42 @@ impl<'a> Renderer<'a> {
         let content = crate::overlay::VideoRect::fitted(self.viewport, oriented);
         self.overlay.set_picture(oriented, angle, self.picture.mirrored());
         let [width, height] = size.map(|v| v as usize);
-        let mut stride = (width * 4).next_multiple_of(ALIGN);
-        self.buffer.resize(stride * height + ALIGN - 1, 0);
-        let offset = self.buffer.as_ptr().align_offset(ALIGN);
-        let source = &mut self.buffer[offset..];
-        let mut dimensions = size.map(|v| v as i32);
-        let mut block = 0_i32;
-        let mut params = [
-            param(
-                sys::mpv_render_param_type_MPV_RENDER_PARAM_SW_SIZE,
-                dimensions.as_mut_ptr().cast(),
-            ),
-            param(
-                sys::mpv_render_param_type_MPV_RENDER_PARAM_SW_FORMAT,
-                c"rgb0".as_ptr().cast_mut().cast(),
-            ),
-            param(
-                sys::mpv_render_param_type_MPV_RENDER_PARAM_SW_STRIDE,
-                ptr::from_mut(&mut stride).cast(),
-            ),
-            param(
-                sys::mpv_render_param_type_MPV_RENDER_PARAM_SW_POINTER,
-                source.as_mut_ptr().cast(),
-            ),
-            param(
-                sys::mpv_render_param_type_MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME,
-                ptr::from_mut(&mut block).cast(),
-            ),
-            end(),
-        ];
-        check(unsafe { sys::mpv_render_context_render(self.context.as_ptr(), params.as_mut_ptr()) })?;
-
         let [sw, sh] = orient(self.viewport, angle);
         let [cols, rows] = [sw as usize, sh as usize];
-        let mut bytes = vec![0; cols * rows * 4];
-        let src = (height.saturating_sub(rows) / 2) * stride + (width.saturating_sub(cols) / 2) * 4;
-        let dst = ((rows.saturating_sub(height) / 2) * cols + cols.saturating_sub(width) / 2) * 4;
-        let len = cols.min(width) * 4;
-        for row in 0..height.min(rows) {
-            let from = src + row * stride;
-            let to = dst + row * cols * 4;
-            bytes[to..to + len].copy_from_slice(&source[from..from + len]);
+
+        let mut rgb = self.pool.acquire(cols * rows * 3);
+        if let Some(target) = direct_rgb24(&mut rgb, width, height, cols, rows) {
+            self.buffer = Vec::new();
+            Self::render_sw_rgb24(self.context, size, target)?;
+        } else {
+            self.buffer.resize(width * height * 3, 0);
+            Self::render_sw_rgb24(self.context, size, &mut self.buffer)?;
+            copy_fitted_rgb24(&self.buffer, width, height, &mut rgb, cols, rows);
         }
-        for alpha in bytes.iter_mut().skip(3).step_by(4) {
-            *alpha = 255;
-        }
-        let image = RgbaImage::from_raw(sw, sh, bytes).ok_or("画面尺寸无效")?;
-        let mut image = match angle {
-            90 => imageops::rotate90(&image),
-            180 => imageops::rotate180(&image),
-            270 => imageops::rotate270(&image),
-            _ => image,
+
+        let (mut rgb, out_w, out_h) = if angle == 0 {
+            (rgb, sw, sh)
+        } else {
+            rotate_rgb24(rgb, cols, rows, angle, &self.pool)
         };
         if self.picture.mirrored() {
-            imageops::flip_horizontal_in_place(&mut image);
+            mirror_rgb24(&mut rgb, out_w as usize);
         }
         Ok(Frame {
-            width: image.width(),
-            height: image.height(),
+            width: out_w,
+            height: out_h,
             content,
-            rgba: image.into_raw(),
+            rgb,
             caption: None,
             blocks: None,
         })
+    }
+
+    fn release_buffers(&mut self) {
+        self.buffer = Vec::new();
+        self.pool.clear();
+        self.overlay.release_stage();
+        super::trim_heap();
     }
 }
 
@@ -277,13 +403,20 @@ impl VideoOutput for Renderer<'_> {
 
     fn reset(&mut self) {
         self.cadence = Cadence::default();
+        self.overlay.reset_live_clock();
+    }
+
+    fn set_video_decoded(&mut self, decoded: bool, _: &Status) {
+        if !decoded {
+            self.release_buffers();
+        }
     }
 
     fn set_audio_only(&mut self, audio: bool, _: &Status) {
         self.audio_only = audio;
         self.redraw = !audio;
         if audio {
-            self.buffer = Vec::new();
+            self.release_buffers();
         }
     }
 
@@ -303,7 +436,7 @@ impl VideoOutput for Renderer<'_> {
         if self.audio_only {
             return Ok(None);
         }
-        self.update();
+        self.update(pass.ready && !pass.paused);
         if !pass.visible || !pass.can_render || (!pass.due && !self.redraw) {
             return Ok(None);
         }
@@ -330,7 +463,7 @@ impl VideoOutput for Renderer<'_> {
         .unwrap_or(pass.status.position);
         let now = (seconds * 1000.) as u64;
         if self.surface.kitty {
-            frame.caption = self.overlay.draw(&mut frame.rgba, frame.width, frame.height, now);
+            frame.caption = self.overlay.draw(&mut frame.rgb, frame.width, frame.height, now);
         } else {
             frame.blocks = self.overlay.blocks(now);
         }
@@ -352,12 +485,16 @@ impl Drop for Renderer<'_> {
             sys::mpv_render_context_set_update_callback(self.context.as_ptr(), None, ptr::null_mut());
             sys::mpv_render_context_free(self.context.as_ptr());
         }
+        if ACTIVE_RENDERERS.fetch_sub(1, Ordering::AcqRel) == 1 {
+            crate::overlay::clear_font_caches();
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use image::{RgbImage, imageops};
 
     #[test]
     fn slight_clock_drift_never_halves_the_video_rate() {
@@ -379,6 +516,68 @@ mod tests {
                     "{rate} fps produced {count} frames in two seconds"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn rgb24_rotate_mirror_and_letterbox_match_imageops() {
+        let pool = PixelPool::new();
+        let (w, h) = (5usize, 3usize);
+        let mut raw = Vec::with_capacity(w * h * 3);
+        for i in 0..(w * h) {
+            raw.extend_from_slice(&[(i * 11) as u8, (i * 23 + 5) as u8, (i * 37 + 9) as u8]);
+        }
+        let Some(ref_img) = RgbImage::from_raw(w as u32, h as u32, raw.clone()) else {
+            return;
+        };
+        for angle in [0_i64, 90, 180, 270] {
+            let mut buf = pool.acquire(raw.len());
+            buf.copy_from_slice(&raw);
+            let (mut rotated, ow, oh) = rotate_rgb24(buf, w, h, angle, &pool);
+            let mut expected = match angle {
+                90 => imageops::rotate90(&ref_img),
+                180 => imageops::rotate180(&ref_img),
+                270 => imageops::rotate270(&ref_img),
+                _ => ref_img.clone(),
+            };
+            assert_eq!((ow, oh), (expected.width(), expected.height()));
+            assert_eq!(&rotated[..], expected.as_raw().as_slice());
+
+            mirror_rgb24(&mut rotated, ow as usize);
+            imageops::flip_horizontal_in_place(&mut expected);
+            assert_eq!(&rotated[..], expected.as_raw().as_slice());
+        }
+
+        let mut dst = vec![0xAA_u8; 7 * 5 * 3];
+        copy_fitted_rgb24(&raw, w, h, &mut dst, 7, 5);
+        for y in 0..5usize {
+            for x in 0..7usize {
+                let off = (y * 7 + x) * 3;
+                if (1..6).contains(&x) && (1..4).contains(&y) {
+                    let s = ((y - 1) * w + (x - 1)) * 3;
+                    assert_eq!(&dst[off..off + 3], &raw[s..s + 3]);
+                } else {
+                    assert_eq!(&dst[off..off + 3], &[0, 0, 0]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn direct_rgb24_only_exposes_complete_packed_rows() {
+        for (w, h, cols, rows) in [(5, 3, 5, 3), (5, 3, 9, 3), (5, 3, 5, 8), (5, 3, 8, 6), (5, 3, 5, 2)]
+        {
+            let mut dst = vec![0xAA; cols * rows * 3];
+            let target = direct_rgb24(&mut dst, w, h, cols, rows);
+            if w != cols || h > rows {
+                assert!(target.is_none());
+                continue;
+            }
+            let src = vec![0x77; w * h * 3];
+            target.unwrap_or_default().copy_from_slice(&src);
+            let mut expected = vec![0xCC; dst.len()];
+            copy_fitted_rgb24(&src, w, h, &mut expected, cols, rows);
+            assert_eq!(dst, expected);
         }
     }
 }

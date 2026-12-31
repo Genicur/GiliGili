@@ -44,9 +44,10 @@ impl Player {
 
     pub(super) fn partial_ending(self) -> impl IntoElement {
         let ctx = self.shell.ui_ctx;
+        let ended = computed(move || self.video_ended());
         dynamic(move || {
             let source = PartialSource::from_access(self.access.get())?;
-            if self.surface.get() != PlayerSurface::None || !self.video_ended() {
+            if self.surface.get() != PlayerSurface::None || !ended.get() {
                 return None;
             }
             let message = format!("{} · {}", source.ending(), source.duration());

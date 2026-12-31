@@ -1198,7 +1198,7 @@ impl Directory {
                             line.child(view().w(px((available * 0.20).clamp(132., 240.))).child(
                                 crate::kit::search::query_field(
                                     ctx,
-                                    caption.into(),
+                                    caption.to_owned(),
                                     "favorites-search",
                                     focused,
                                     press,

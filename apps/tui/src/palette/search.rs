@@ -69,6 +69,15 @@ impl Categories {
         }
     }
 
+    pub(super) fn wheel(&mut self, area: Rect, column: u16, row: u16, delta: i16) -> bool {
+        if self.targets.is_empty() || row != area.y + 2 || !area.contains((column, row).into()) {
+            self.hover = None;
+            return false;
+        }
+        self.step(isize::from(delta));
+        true
+    }
+
     pub(super) fn pointer(&mut self, area: Rect, mouse: MouseEvent) -> bool {
         if self.targets.is_empty()
             || mouse.row != area.y + 2

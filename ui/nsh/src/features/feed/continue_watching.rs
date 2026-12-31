@@ -283,7 +283,10 @@ impl ContinueWatching {
                     Video {
                         title: item.title.clone(),
                         owner: item.subtitle.clone(),
-                        cover: catalog::thumbnail(item.cover.as_deref(), SHELF_COVER_WIDTH),
+                        cover: catalog::thumbnail(
+                            item.cover.as_deref(),
+                            crate::kit::media::scaled_cover_width(SHELF_COVER_WIDTH),
+                        ),
                         duration: item.duration,
                         progress: item.progress,
                         history: true,

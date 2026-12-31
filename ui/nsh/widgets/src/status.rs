@@ -272,6 +272,9 @@ const PULL_REFRESH_WIDTH: f32 = 144.;
 const PULL_REFRESH_CURVE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 44" preserveAspectRatio="none" fill="none"><path d="M3 0C21 0 24 43 48 43H96C120 43 123 0 141 0" stroke="currentColor" stroke-width="1" stroke-linecap="round"/></svg>"#;
 
 pub fn pull_refresh_indicator(pull: AnimatedValue, refreshing: impl IntoReactive<bool>) -> View {
+    if crate::is_terminal() {
+        return view();
+    }
     let refreshing = refreshing.into_reactive();
     let is_refreshing = computed(move || refreshing.get());
     let turn = animated_value(0.0);

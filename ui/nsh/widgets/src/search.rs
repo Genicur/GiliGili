@@ -51,9 +51,11 @@ pub fn input(
         .border(tokens::hairline_width)
         .border_color(tokens::hairline)
         .focus(|s| s.border_color(tokens::FOCUS_RING).bg(tokens::SURFACE))
-        .transition_colors()
-        .duration(tokens::motion::FEEDBACK_MS)
-        .ease_out()
+        .when(!crate::is_terminal(), |v| {
+            v.transition_colors()
+                .duration(tokens::motion::FEEDBACK_MS)
+                .ease_out()
+        })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

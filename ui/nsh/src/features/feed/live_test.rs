@@ -169,6 +169,7 @@ fn LiveHarness() -> impl IntoElement {
     crate::with_shell(|shell| {
         let stale_gate = stored(None::<ReleaseGate>);
         let stale_released = signal(false);
+        let warm_recall = signal(None::<&'static str>);
         let mut b = browser(shell);
         b.live_preview.resolve = |_, room, _, _| {
             let transport = nsh_client::live::Transport::Hls;
@@ -225,6 +226,29 @@ fn LiveHarness() -> impl IntoElement {
                     },
                 );
                 b.focus.set(Focus::Author(0));
+            }
+            Some("warm_switch_live") => {
+                let loaded = b.rows.with(|rows| rows.live_loaded_at);
+                b.go(Browse::Home(Home::Anime));
+                b.request.cancel();
+                b.display(live_page(601..=604, None).into(), Load::Open);
+                b.load.set(FeedLoad::Idle);
+                b.go(Browse::Home(Home::Film));
+                b.request.cancel();
+                b.display(live_page(701..=704, None).into(), Load::Open);
+                b.load.set(FeedLoad::Idle);
+                let has_snapshot = b.section_snapshot(&initial).is_some();
+                b.go(initial.clone());
+                let recalled = has_snapshot
+                    && loaded.is_some()
+                    && b.rows.with(|rows| rows.live_loaded_at) == loaded
+                    && b.count.get_untracked() == 12
+                    && matches!(b.load.get_untracked(), FeedLoad::Idle);
+                warm_recall.set(Some(if recalled {
+                    "live-recalled"
+                } else {
+                    "live-missed"
+                }));
             }
             Some("recommendations") => {
                 let page = catalog::Page {
@@ -402,6 +426,17 @@ fn LiveHarness() -> impl IntoElement {
                 stale_released
                     .get()
                     .then(|| view().size(px(1.)).test_id("stale-released"))
+            }))
+            .child(dynamic(move || {
+                warm_recall.get().map(|status| {
+                    view()
+                        .absolute()
+                        .top(px(0.))
+                        .left(px(0.))
+                        .pointer_events(PointerEvents::None)
+                        .test_id("warm-recall")
+                        .child(text(status))
+                })
             }))
             .child(dynamic(move || {
                 b.revision.get();
@@ -1543,5 +1578,15 @@ fn phone_live_reload_at_top_demands_all_visible_blocks_without_scrolling() -> Re
                 .is_some_and(|w| matches!(w.as_str(), "window:0..3" | "window:0..4"))
         },
     )?;
+    Ok(())
+}
+
+#[test]
+fn large_screen_warm_switch_recalls_live_snapshot_without_wipe() -> Result<(), String> {
+    let (_private, mut ui) = start_harness(false, 1280., 800., 800)?;
+    ui.wait_for("text:关注直播间 101")?;
+    ui.send_host_event("test.live", json!("warm_switch_live"))?;
+    ui.wait_for("text:live-recalled")?;
+    ui.wait_for("text:关注直播间 101")?;
     Ok(())
 }
