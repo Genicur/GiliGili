@@ -288,31 +288,16 @@ svg {
   color: var(--accent);
 }
 
-.hero-shot {
-  width: 100%;
-  height: auto;
-  border-radius: var(--radius-md);
-  box-shadow: 0 0 0 1px var(--line-strong), 0 20px 56px rgb(0 0 0 / 28%);
-}
-
 .mobile-shots {
   aspect-ratio: 1790 / 1153;
   display: flex;
-  align-items: flex-start;
-  padding-top: 2%;
+  align-items: center;
   justify-content: space-between;
 }
 
 .mobile-shots a {
   width: 75%;
   cursor: zoom-in;
-}
-
-.mobile-shots img {
-  width: 100%;
-  height: auto;
-  border-radius: clamp(8px, 1.6vw, 20px);
-  box-shadow: 0 0 0 1px var(--line-strong), 0 16px 48px rgb(0 0 0 / 32%);
 }
 
 .mobile-shots a:last-child {
@@ -325,6 +310,10 @@ svg {
   justify-content: center;
   flex-wrap: wrap;
   gap: 10px;
+}
+
+#other-platforms {
+  padding: 10px 4px;
 }
 
 .btn {
@@ -1728,6 +1717,13 @@ svg {
   .hero-cta .btn {
     padding: 0 12px;
     height: 44px;
+  }
+}
+
+@media (max-width: 420px) {
+  #other-platforms {
+    flex-basis: 100%;
+    padding: 2px 0;
   }
 }
 

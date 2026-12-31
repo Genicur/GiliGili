@@ -4,6 +4,7 @@ import { benchmarks, charts, metrics, rows } from '../benchmarks';
 import phone from '../assets/android-phone.webp';
 import tablet from '../assets/android-tablet.webp';
 import Icons from '../components/Icons.astro';
+import Playground from '../components/Playground.astro';
 import Download from '../components/Download.astro';
 import { notes, repository, version } from '../release';
 import '../styles/site.css';
@@ -11,7 +12,7 @@ import '../styles/site.css';
 const siteUrl = 'https://giligili.wenmou.top/';
 const tagline = '轻量、开源的全平台 B 站客户端';
 const title = `GiliGili — ${tagline}`;
-const description = `GiliGili 是一款${tagline}，支持 macOS、Windows、Linux、Android、iOS、Android TV 和 tvOS。`;
+const description = `GiliGili 是一款${tagline}，支持 macOS、Windows、Linux、Android、iOS、Android TV 和 tvOS，可在网页直接体验桌面、平板和手机界面。`;
 
 const featureItems = [
   {
@@ -27,6 +28,11 @@ const featureItems = [
     desc: '影院模式与平板横屏自动分栏，视频、选集与评论同屏并排',
     image: '/assets/theater-mode.webp',
     alt: 'GiliGili 影院模式分栏评论界面',
+  },
+  {
+    id: 'shot-android',
+    title: 'Android 手机与平板',
+    desc: '手机竖屏浏览，平板横屏看视频时可以同时翻看评论。',
   },
   {
     id: 'shot-settings',
@@ -102,6 +108,7 @@ const jsonLd = JSON.stringify({
         <span>GiliGili</span>
       </a>
       <div class="nav-links">
+        <a href="#playground">体验</a>
         <a href="#benchmark">性能</a>
         <a href="#features">特性</a>
         <a href={notes}>更新日志</a>
@@ -141,7 +148,11 @@ const jsonLd = JSON.stringify({
             <svg aria-hidden="true"><use href="#i-arrow" /></svg>
             <span>下载 GiliGili</span>
           </a>
-          <a class="btn btn-ghost" href="#download" id="other-platforms" hidden>其他平台</a>
+          <button type="button" id="hero-try-demo" class="btn btn-ghost">
+            <svg aria-hidden="true"><use href="#i-play" /></svg>
+            <span>在线试玩</span>
+          </button>
+          <a class="text-link" href="#download" id="other-platforms" hidden>其他平台</a>
         </div>
 
         {benchmarks.map(({ id, device, clients, report }, i) => (
@@ -153,15 +164,7 @@ const jsonLd = JSON.stringify({
         ))}
       </div>
 
-      <img class="hero-shot" data-benchmark="macos" src="/assets/home.webp" alt="GiliGili 桌面端首页" width="1790" height="1153" fetchpriority="high" />
-      <div class="mobile-shots" data-benchmark="android" hidden>
-        <a href={tablet.src} target="_blank" rel="noopener">
-          <img src={tablet.src} width={tablet.width} height={tablet.height} alt="查看 Android 平板横屏截图" loading="lazy" />
-        </a>
-        <a href={phone.src} target="_blank" rel="noopener">
-          <img src={phone.src} width={phone.width} height={phone.height} alt="查看 Android 手机竖屏截图" loading="lazy" />
-        </a>
-      </div>
+      <Playground />
     </section>
 
     <section id="benchmark" class="section benchmark" aria-labelledby="benchmark-title">
@@ -265,7 +268,18 @@ const jsonLd = JSON.stringify({
         <div class="accordion-media">
           {featureItems.map((item, idx) => (
             <figure id={item.id} class="feature-panel" role="tabpanel" hidden={idx !== 0}>
-              <img src={item.image} alt={item.alt} loading={idx === 0 ? 'eager' : 'lazy'} decoding="async" width="1790" height="1153" />
+              {item.image ? (
+                <img src={item.image} alt={item.alt} loading={idx === 0 ? 'eager' : 'lazy'} decoding="async" width="1790" height="1153" />
+              ) : (
+                <div class="mobile-shots">
+                  <a href={tablet.src} target="_blank" rel="noopener">
+                    <img src={tablet.src} width={tablet.width} height={tablet.height} alt="查看 Android 平板横屏截图" loading="lazy" />
+                  </a>
+                  <a href={phone.src} target="_blank" rel="noopener">
+                    <img src={phone.src} width={phone.width} height={phone.height} alt="查看 Android 手机竖屏截图" loading="lazy" />
+                  </a>
+                </div>
+              )}
             </figure>
           ))}
         </div>
@@ -283,11 +297,15 @@ const jsonLd = JSON.stringify({
           <a href={`${repository}/issues`}>问题反馈</a>
         </nav>
       </div>
-      <p class="disclaimer">开源第三方客户端，与 B 站官方无隶属关系。</p>
+      <p class="disclaimer">开源第三方客户端，与 B 站官方无隶属关系。在线演示使用 CC0 与 NASA 公共领域素材。</p>
     </footer>
   </main>
 
   <script>
+    document.querySelector('#hero-try-demo')?.addEventListener('click', () => {
+      window.dispatchEvent(new CustomEvent('giligili:launch-demo'));
+    });
+
     const accItems = Array.from(document.querySelectorAll<HTMLElement>('[data-acc-item]'));
     const shotPanels = Array.from(document.querySelectorAll<HTMLElement>('.feature-panel'));
     for (const item of accItems) {
