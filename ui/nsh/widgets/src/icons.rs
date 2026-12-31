@@ -17,6 +17,8 @@ pub const SOCIAL: &str = include_str!("../../../../assets/icons/custom/social.sv
 pub const ASPECT: &str = include_str!("../../../../assets/icons/custom/aspect.svg");
 pub const RESTART: &str = include_str!("../../../../assets/icons/custom/restart.svg");
 pub const ROTATE: &str = include_str!("../../../../assets/icons/custom/rotate-screen.svg");
+pub const BACKGROUND_PLAYBACK: &str =
+    include_str!("../../../../assets/icons/custom/background-playback.svg");
 pub const PICTURE: &str = include_str!("../../../../assets/icons/custom/picture-in-picture.svg");
 pub const COINS: &str = include_str!("../../../../assets/icons/custom/coin-single.svg");
 pub const COINS_SOLID: &str = include_str!("../../../../assets/icons/custom/coin-single-solid.svg");

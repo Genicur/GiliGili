@@ -684,7 +684,12 @@ impl Details {
     pub(super) fn text_action(self, action: nsh_client::rich::Action) {
         match action {
             nsh_client::rich::Action::Jump(seconds) => {
+                let replay = untracked(|| self.phone_replay_available());
+                self.expand_replay();
                 self.player.seek_to(seconds as f64);
+                if replay {
+                    self.player.key("play");
+                }
             }
             nsh_client::rich::Action::Open(target) => {
                 let Some(previous) = self.bookmark(self.focus.get_untracked()) else {

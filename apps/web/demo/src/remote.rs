@@ -1395,6 +1395,7 @@ impl StreamsPort for DemoRemote {
                 Some(Codec::Avc),
                 VideoSource {
                     manifest: VideoManifest {
+                        dash: None,
                         frame_rate: Some(fps),
                         bitrate_bps: Some(nz64(bitrate)),
                     },

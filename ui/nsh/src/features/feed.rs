@@ -71,6 +71,7 @@ use crate::{
 
 const MAX_CARDS: usize = 4096;
 const LIVE_REVALIDATE_AFTER: Duration = Duration::from_secs(60);
+const SHELF_COVER_WIDTH: u16 = 480;
 const LIVE_TOOL: usize = Home::ALL.len();
 const SEARCH_TOOL: usize = LIVE_TOOL + 1;
 const REFRESH_TOOL: usize = SEARCH_TOOL + 1;
@@ -598,6 +599,8 @@ pub(in crate::features) struct Browser {
     route: Signal<Browse>,
     rows: Stored<Rows>,
     tabs: Stored<Tabs>,
+    prepared_uploads: Stored<Vec<catalog::PreparedUpload>>,
+    prepare_uploads: Task,
     prepared_home: Stored<Option<Recent<(FeedPrefs, snapshots::Opening)>>>,
     home_tabs: ScrollableTabs,
     sections: channels::Sections,
@@ -632,7 +635,7 @@ pub(in crate::features) struct Browser {
     count: Signal<usize>,
     revision: Signal<u64>,
     list: ElementRef,
-    visible: Stored<Option<(usize, usize)>>,
+    visible: Signal<Option<(usize, usize)>>,
     jump: Signal<Option<keyboard::Jump>>,
     viewable_lines: Stored<Option<(usize, usize)>>,
     grid_reveal: crate::kit::reveal::CoverReveal,
@@ -847,6 +850,8 @@ fn browser(shell: Shell) -> Browser {
         shell,
         route,
         rows,
+        prepared_uploads: stored(Vec::new()),
+        prepare_uploads: Task::new(),
         prepared_home: stored(None),
         tabs: stored(Tabs {
             active: Tab::Feed(home),
@@ -888,7 +893,7 @@ fn browser(shell: Shell) -> Browser {
         count,
         revision,
         list: element_ref(),
-        visible: stored(None),
+        visible: signal(None),
         jump: signal(None),
         viewable_lines: stored(None),
         grid_reveal: crate::kit::reveal::CoverReveal::new(6),
@@ -958,6 +963,57 @@ pub(crate) fn page(shell: Shell) -> View {
     let initial_raw_route = b.open_initial_route();
     b.bind_web_routing(initial_raw_route);
     b.mine_state.observe_account(shell);
+    if matches!(try_os(), Some(Os::Android | Os::Ios)) {
+        let initial = stored(true);
+        effect(move || {
+            b.revision.get();
+            shell.identity_epoch.get();
+            let net = crate::map_network(network());
+            let active = lifecycle() == Lifecycle::Active
+                && matches!(
+                    net.kind,
+                    nsh_client::NetworkKind::Wifi
+                        | nsh_client::NetworkKind::Wired
+                        | nsh_client::NetworkKind::Cellular
+                )
+                && shell.preferences.with(|p| p.remember())
+                && b.route.with(|r| {
+                    matches!(
+                        r,
+                        Browse::Home(_)
+                            | Browse::Search(_)
+                            | Browse::Channel(_)
+                            | Browse::Creator(_)
+                            | Browse::History(_)
+                            | Browse::Library(..)
+                    )
+                });
+            b.prepare_uploads.cancel();
+            if !active {
+                initial.replace(true);
+                b.clear_uploads();
+                return;
+            }
+            b.preload_media(json!({"clear": !net.allows_wifi_only()}));
+            if b.covered() || b.detail.is_open() || shell.web.visible() {
+                return;
+            }
+            let Some((first, last)) = b.visible.get() else {
+                initial.replace(true);
+                b.prepared_uploads.with(Vec::clear);
+                return;
+            };
+            let focus = if shell.tv {
+                let Focus::Card(index) = b.focus.get() else {
+                    return;
+                };
+                Some(index)
+            } else {
+                None
+            };
+            b.schedule_uploads(first, last, focus, net, initial.replace(false));
+        });
+    }
     if !shell.tv {
         b.follows.observe(b);
     }
@@ -1112,6 +1168,7 @@ pub(crate) fn page(shell: Shell) -> View {
     effect(move || {
         if shell.identity_epoch.get() > 0 {
             untracked(|| {
+                b.clear_uploads();
                 b.detail.close_audio();
                 b.departed.replace(None);
                 b.sections.clear();
@@ -1837,6 +1894,143 @@ impl Browser {
         }
     }
 
+    pub(super) fn upload_cover(self, link: &app_core::links::VideoLink) -> Option<String> {
+        let index = match self.focus.get_untracked() {
+            Focus::Card(index) => index,
+            Focus::Continue(index) => return self.continue_watching.upload_cover(index, link),
+            Focus::Mine(mine::Entry::Video(rail, index)) => {
+                return self.mine_upload_cover(rail, index, link);
+            }
+            _ => return None,
+        };
+        self.rows.with(|rows| {
+            let card = rows.items.get(index)?;
+            if !matches!(&card.target, Target::Online(target) if target == link) {
+                return None;
+            }
+            let (width, portrait) = self
+                .geometry
+                .get_untracked()
+                .card_metrics(self.shell.policy_untracked(), index)
+                .cover_size();
+            catalog::cover_url(card.cover.as_deref(), width, portrait)
+        })
+    }
+
+    pub(super) fn take_upload(self, target: &Target) -> Option<catalog::PreparedUpload> {
+        let Target::Online(link) = target else {
+            return None;
+        };
+        self.prepared_uploads.with(|items| {
+            let index = items.iter().position(|item| item.matches(link))?;
+            Some(items.swap_remove(index))
+        })
+    }
+
+    fn clear_uploads(self) {
+        self.prepared_uploads.with(Vec::clear);
+        self.preload_media(json!({"clear": true}));
+    }
+
+    fn preload_media(self, value: Value) {
+        if try_os() == Some(Os::Android) {
+            crate::host::post(crate::host::PRELOAD_MEDIA, value);
+        }
+    }
+
+    fn schedule_uploads(
+        self,
+        first: usize,
+        last: usize,
+        focus: Option<usize>,
+        net: nsh_client::NetworkState,
+        initial: bool,
+    ) {
+        use futures_util::{StreamExt, stream};
+        self.prepare_uploads.start(async move {
+            let unmetered = net.allows_wifi_only();
+            if !initial || !unmetered {
+                timer(std::time::Duration::from_millis(150)).await;
+            }
+            let links = self
+                .rows
+                .with(|rows| visible_uploads(&rows.items, first, last, focus, unmetered));
+            self.prepared_uploads.with(|items| {
+                items.retain(|item| links.iter().any(|link| item.matches(link)));
+            });
+            if links.is_empty() {
+                return;
+            }
+            let passes = if unmetered { 2 } else { 1 };
+            for pass in 0..passes {
+                let mut work = stream::iter(links.iter().cloned().enumerate())
+                    .map(|(index, link)| {
+                        let media = if index < 2 && unmetered && try_os() == Some(Os::Android) {
+                            self.shell.preferences.with_untracked(|p| {
+                                p.preload_options(&self.shell.codecs.get(), net)
+                            })
+                        } else {
+                            None
+                        };
+                        self.prepare_upload(link, unmetered, media)
+                    })
+                    .buffer_unordered(2);
+                while let Some(result) = work.next().await {
+                    match result {
+                        Ok(Some(plan)) => self.preload_media(json!({
+                            "media": plan, "userAgent": self.shell.client.get().user_agent(),
+                        })),
+                        Err(RequestError::Cooldown { .. } | RequestError::RiskControl) => return,
+                        _ => {}
+                    }
+                }
+                let ttl = self.prepared_uploads.with(|items| {
+                    let remaining = items.iter().map(catalog::PreparedUpload::remaining);
+                    if pass + 1 == passes {
+                        remaining.max()
+                    } else {
+                        remaining.min()
+                    }
+                });
+                let Some(ttl) = ttl else { return };
+                timer(ttl).await;
+                self.prepared_uploads.with(Vec::clear);
+            }
+        });
+    }
+
+    async fn prepare_upload(
+        self,
+        link: app_core::links::VideoLink,
+        unmetered: bool,
+        media: Option<nsh_client::playback::StreamOptions>,
+    ) -> Result<Option<nsh_client::playback::Preload>, RequestError> {
+        let client = self.shell.client.get();
+        let cached = self
+            .prepared_uploads
+            .with(|items| items.iter().find(|item| item.matches(&link)).cloned());
+        let item = if let Some(item) = cached {
+            item
+        } else {
+            let Some(item) = client
+                .read(Priority::Background, move |app| {
+                    catalog::PreparedUpload::fetch(app, &link)
+                })
+                .await?
+            else {
+                return Ok(None);
+            };
+            self.prepared_uploads.with(|items| items.push(item.clone()));
+            item
+        };
+        if !unmetered || (media.is_none() && item.streams_ready()) {
+            return Ok(None);
+        }
+        client
+            .read(Priority::Background, move |app| item.prepare(app, media))
+            .await
+    }
+
     fn prefetch_grid_range(self, start: usize, end: usize) {
         if start >= end {
             return;
@@ -1887,7 +2081,7 @@ impl Browser {
         self.cancel_grid_work();
         self.rows.replace(Rows::default());
         self.count.set(0);
-        self.visible.replace(None);
+        self.visible.set(None);
         self.pending_reveal.replace(None);
         self.suppress_auto_more.replace(false);
         modular::reset_viewable_to_top(self.viewable_lines);
@@ -2479,7 +2673,10 @@ impl Browser {
             | Focus::Continue(_)) => Some(focus),
             _ => None,
         };
-        let (first, last) = self.visible.get().unwrap_or((0, rows.items.len()));
+        let (first, last) = self
+            .visible
+            .get_untracked()
+            .unwrap_or((0, rows.items.len()));
         let anchor = match self.focus.get_untracked() {
             Focus::Card(index) => index,
             _ => self.anchor.get(),
@@ -2783,7 +2980,7 @@ impl Browser {
             }
             self.social.reset();
             self.cancel_grid_work();
-            self.visible.replace(None);
+            self.visible.set(None);
             self.load.set(FeedLoad::Idle);
         } else if self.shell.policy_untracked().is_tablet() && same_creator {
             self.reset_grid();
@@ -3400,7 +3597,7 @@ impl Browser {
                         key,
                         "up" | "down" | "left" | "right" | "pageUp" | "pageDown"
                     )
-                    && let Some((first, last)) = self.visible.get() =>
+                    && let Some((first, last)) = self.visible.get_untracked() =>
             {
                 let last = last.min(n - 1);
                 if first <= last && !(first..=last).contains(&i) {
@@ -3590,7 +3787,7 @@ impl Browser {
         };
         let restore = || {
             let index = self.anchor.get().min(n.saturating_sub(1));
-            let (start, end) = self.visible.get().unwrap_or((0, n));
+            let (start, end) = self.visible.get_untracked().unwrap_or((0, n));
             Focus::Card(if index < start || index > end {
                 start.min(n.saturating_sub(1))
             } else {
@@ -3978,7 +4175,7 @@ impl Browser {
 
     fn reveal_card(self, index: usize, geo: Geometry, ctx: UiContext, route: &Browse) {
         let columns = geo.columns;
-        let (first, last) = self.visible.get().unwrap_or((0, 0));
+        let (first, last) = self.visible.get_untracked().unwrap_or((0, 0));
         let leading =
             (first > 0 || (crate::terminal() && self.offset.get() > 0.)) && index < first + columns;
         if leading || index + columns > last || (geo.featured && index == 0) {
@@ -4653,7 +4850,8 @@ impl Browser {
                     .or_else(|| {
                         (layout.featured && self.count.get_untracked() > 0).then_some((0, 0))
                     });
-                let previous = self.visible.replace(visible);
+                let previous = self.visible.get_untracked();
+                self.visible.set(visible);
                 if crate::terminal()
                     && let Some((first, last)) = visible
                 {
@@ -5181,6 +5379,32 @@ fn recommendation_tail(previous: f32, offset: f32, viewport: f32, content: f32) 
         && content - offset - viewport <= viewport * PAGE_LOOKAHEAD
 }
 
+fn visible_uploads(
+    cards: &[Rc<Card>],
+    first: usize,
+    last: usize,
+    focus: Option<usize>,
+    unmetered: bool,
+) -> Vec<app_core::links::VideoLink> {
+    let mut seen = HashSet::new();
+    let end = last.saturating_add(1).min(cards.len());
+    (first..end)
+        .filter(|&index| focus.is_none_or(|selected| selected == index))
+        .filter_map(|index| match &cards[index].target {
+            Target::Online(link)
+                if seen.insert((
+                    link.id.clone(),
+                    link.part.unwrap_or(std::num::NonZeroU32::MIN),
+                )) =>
+            {
+                Some(link.clone())
+            }
+            _ => None,
+        })
+        .take(if unmetered { 24 } else { 2 })
+        .collect()
+}
+
 fn next_covers(
     previous: Option<(usize, usize)>,
     visible: Option<(usize, usize)>,
@@ -5203,6 +5427,20 @@ fn next_covers(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn visible_uploads_bound_work_to_the_viewport_network_and_focus() {
+        let mut cards: Vec<_> = (1..=32).map(|id| sample_page(id).items.remove(0)).collect();
+        cards[2] = cards[1].clone();
+        cards[3].target = Target::Creator(std::num::NonZeroU64::MIN.into());
+        let cards: Vec<_> = cards.into_iter().map(Rc::new).collect();
+        let links = visible_uploads(&cards, 1, 7, None, true);
+        assert_eq!(links.len(), 5);
+        assert_eq!(visible_uploads(&cards, 1, 7, None, false), links[..2]);
+        assert_eq!(visible_uploads(&cards, 1, 7, Some(7), true), links[4..]);
+        assert!(visible_uploads(&cards, 1, 7, Some(8), true).is_empty());
+        assert_eq!(visible_uploads(&cards, 0, usize::MAX, None, true).len(), 24);
+    }
+
     #[test]
     fn recommendation_tail_anticipates_only_forward_scroll_near_the_end() {
         assert!(!recommendation_tail(0., 0., 700., 1100.));

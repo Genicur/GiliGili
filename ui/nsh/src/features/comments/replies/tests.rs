@@ -18,6 +18,7 @@ fn Conversation() -> impl IntoElement {
         let mut upload = video();
         upload.parts = (1..=2)
             .map(|n| app_core::VideoPart {
+                display_aspect: None,
                 number: NonZeroU32::new(n).unwrap(),
                 cid: NonZeroU64::MIN,
                 title: String::new(),

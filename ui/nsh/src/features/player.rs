@@ -15,6 +15,7 @@ mod layers;
 mod levels;
 mod options;
 mod phone;
+pub(super) use phone::opening_insets;
 mod phone_menu;
 mod picture;
 mod popover;
@@ -51,7 +52,7 @@ use nsh_client::{
     playlist::{Move, Trail},
     preferences::{CaptionPosition, subtitles::Scales as CaptionScales},
 };
-use nsh_core::{TouchEvent, TouchPhase};
+use nsh_core::{TouchEvent, TouchPhase, element::ImageSrc};
 use serde_json::json;
 
 use super::*;
@@ -223,8 +224,8 @@ impl NativeStatus {
         }
     }
 
-    fn playing_audio_in_foreground(&self) -> bool {
-        self.foreground && self.audio_ready && self.state == NativeState::Playing
+    fn playing_in_foreground(&self) -> bool {
+        self.foreground && self.output_ready() && self.state == NativeState::Playing
     }
 
     fn output_ready(&self) -> bool {
@@ -891,6 +892,7 @@ pub(in crate::features) enum MoreToolAction {
     Episodes,
     Video,
     AudioOnly,
+    BackgroundPlayback,
     AutoQuality,
     AudioTracks,
     VideoRoutes,
@@ -935,12 +937,11 @@ enum Tool {
     Statistics,
     Timer,
     Rotate,
-    OrientationLock,
     Lock,
 }
 
 impl Tool {
-    const ALL: [Tool; 23] = [
+    const ALL: [Tool; 22] = [
         Self::Play,
         Self::Next,
         Self::Rewind,
@@ -962,7 +963,6 @@ impl Tool {
         Self::Statistics,
         Self::Timer,
         Self::Rotate,
-        Self::OrientationLock,
         Self::Lock,
     ];
 }
@@ -1070,9 +1070,7 @@ impl Toolbar {
                     && !self.audio_only
                     && self.theater
             }
-            Tool::Rotate | Tool::OrientationLock => {
-                !self.tv && self.rotate && self.full && !self.audio_only
-            }
+            Tool::Rotate => !self.tv && self.rotate && self.full && !self.audio_only,
             Tool::Lock => !self.tv && self.full && !self.audio_only,
             _ => false,
         }
@@ -1166,8 +1164,39 @@ pub(super) struct DrawerBookmark {
     trigger: Option<Tool>,
 }
 
+#[derive(Clone, Copy, Default)]
+pub(super) struct Entrance {
+    pub animation: Option<AnimatedValue>,
+    pub pending_cover: Option<Signal<bool>>,
+}
+
+pub(super) fn startup_cover(url: String, entrance: Entrance) -> View {
+    view()
+        .absolute()
+        .pointer_events(PointerEvents::None)
+        .bg(rgb(tokens::player::CANVAS))
+        .overflow_hidden()
+        .child({
+            let art = image(ImageSrc::from(url))
+                .size_full()
+                .object_fit(ResizeMode::Cover)
+                .fade_duration(0.);
+            let art = if let Some(pending) = entrance.pending_cover {
+                art.on_load_end(move |_: &()| pending.set(false))
+            } else {
+                art
+            };
+            if let Some(progress) = entrance.animation {
+                art.bind_scale(&progress.interpolate(&[0., 1.], &[1.065, 1.]))
+            } else {
+                art
+            }
+        })
+}
+
 pub(super) struct Launch {
     pub playlist: Playlist,
+    pub cover: Option<String>,
     pub start_audio: bool,
     pub transfer: Option<Transfer>,
     pub opened_from_drawer: bool,
@@ -1190,6 +1219,8 @@ pub(super) struct Player {
     mode: Signal<Mode>,
     session: Signal<SessionState>,
     has_session: Memo<bool>,
+    stopped_at_end: Signal<bool>,
+    startup_cover: Signal<Option<String>>,
     presentation: Signal<Presentation>,
     pub(in crate::features) theater_only: bool,
     surface: Signal<PlayerSurface>,
@@ -1542,7 +1573,22 @@ impl Player {
         )
     }
 
-    pub fn stage(self, portrait_actions: impl Fn() -> (View, AnyElement) + Copy + 'static) -> View {
+    pub fn stage(
+        self,
+        entrance: Entrance,
+        portrait_actions: impl Fn() -> (View, AnyElement) + Copy + 'static,
+    ) -> View {
+        if let Some(pending) = entrance.pending_cover {
+            effect(move || {
+                if pending.get()
+                    && (self.startup_cover.with(Option::is_none)
+                        || !self.portrait_fullscreen()
+                        || self.has_error())
+                {
+                    pending.set(false);
+                }
+            });
+        }
         let width = self.width;
         let height = signal(1.0_f32);
         let ctx = self.shell.ui_ctx;
@@ -1597,6 +1643,13 @@ impl Player {
                     .picture_transform(move || json!(self.active_picture().matrix()))
                     .overlay(self.layers.data)
                     .subjects(self.layers.subjects.key)
+                    .danmaku_base_size(move || {
+                        if self.portrait_fullscreen() && height.get() > width.get() {
+                            json!((width.get() / 22.).clamp(16., 20.))
+                        } else {
+                            Value::Null
+                        }
+                    })
                     .danmaku(move || {
                         Value::Bool(
                             !self.audio_only()
@@ -1608,23 +1661,19 @@ impl Player {
                     .subtitles(move || Value::Bool(self.captions.active.get().is_some()))
                     .caption_layout(move || {
                         let shown = !crate::terminal() && self.chrome.is_visible()
-                            && !self.portrait_fullscreen()
                             && self.drawer_tab().is_none()
                             && !self.shell.in_pip.get()
                             && !self.showing_story();
-                        let top = if !shown {
-                            self.hold.reserved()
-                        } else if self.is_fullscreen() {
-                            64.
-                        } else {
-                            51.
-                        };
-                        let bottom = if shown {
-                            (self.controls_height.get() - 26.).max(0.)
-                        } else {
-                            0.
-                        };
                         let (above, below) = video.get();
+                        let (top, bottom) = if !shown || self.detail_fraction() > 0. {
+                            (self.hold.reserved(), 0.)
+                        } else if self.portrait_fullscreen() {
+                            let (top, bottom) = phone::bar_insets(ctx.get());
+                            ((top - above).max(0.), (bottom - below).max(0.))
+                        } else {
+                            let top = if self.is_fullscreen() { 64. } else { 51. };
+                            (top, (self.controls_height.get() - 26.).max(0.))
+                        };
                         let h = (height.get() - above - below).max(1.);
                         let position = self.captions.position.get();
                         let custom = self
@@ -1649,6 +1698,19 @@ impl Player {
                     .top(move || px(video.get().0))
                     .bottom(move || px(video.get().1)),
             )
+            .child(dynamic(move || {
+                self.startup_cover.get().map(|url| {
+                    startup_cover(url, entrance)
+                        .left_0()
+                        .right_0()
+                        .top(move || px(video.get().0))
+                        .bottom(move || px(video.get().1))
+                        .style_when(
+                            move || self.audio_only() || self.has_error() || self.showing_story(),
+                            |s| s.hidden(),
+                        )
+                })
+            }))
             .child(when(
                 move || self.audio_only(),
                 move || self.audio_artwork(height),
@@ -1755,9 +1817,6 @@ impl Player {
                     move |index| self.choose_more_quick(index),
                     move |index| self.choose_more_tool(index),
                 )),
-                PlayerSurface::Menu {
-                    kind: Menu::Speed, ..
-                } if !self.shell.tv => Some(untracked(|| self.speed_panel())),
                 PlayerSurface::Menu { kind: menu, .. } => {
                     if menu == Menu::Time
                         && let Some(layer) = self.time_overlay()
@@ -2014,36 +2073,36 @@ mod tests {
         };
         assert_eq!(tablet_full.step(Some(More), true), Some(Fullscreen));
         assert_eq!(tablet_full.step(Some(Fullscreen), true), Some(Rotate));
-        assert_eq!(tablet_full.step(Some(Rotate), true), Some(OrientationLock));
-        assert_eq!(tablet_full.step(Some(OrientationLock), true), Some(Lock));
+        assert_eq!(tablet_full.step(Some(Rotate), true), Some(Lock));
+        assert_eq!(tablet_full.step(Some(Lock), false), Some(Rotate));
         assert_eq!(tablet_full.step(None, false), Some(Lock));
         assert!(
             !Toolbar {
                 rotate: false,
                 ..tablet_full
             }
-            .visible(OrientationLock)
+            .visible(Rotate)
         );
         assert!(
             !Toolbar {
                 full: false,
                 ..tablet_full
             }
-            .visible(OrientationLock)
+            .visible(Rotate)
         );
         assert!(
             !Toolbar {
                 tv: true,
                 ..tablet_full
             }
-            .visible(OrientationLock)
+            .visible(Rotate)
         );
         assert!(
             !Toolbar {
                 audio_only: true,
                 ..tablet_full
             }
-            .visible(OrientationLock)
+            .visible(Rotate)
         );
 
         let audio = Toolbar {

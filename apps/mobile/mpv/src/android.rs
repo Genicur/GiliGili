@@ -98,7 +98,66 @@ pub(super) fn resize(mpv: &Mpv, runtime: &Runtime, width: u32, height: u32) {
     }
 }
 
+#[cfg(any(target_os = "android", test))]
+#[derive(PartialEq, Eq)]
+pub(super) struct ReuseKey {
+    buffer: Buffer,
+    agent: String,
+    ca: Option<String>,
+    resume: bool,
+}
+
+#[cfg(any(target_os = "android", test))]
+impl ReuseKey {
+    pub(super) fn new(request: &Request) -> Option<Self> {
+        if request.live
+            || request.root.is_some()
+            || request.audio_only
+            || request.hardware != DecodeMode::Auto
+            || request.super_resolution != ShaderPreset::Off
+            || request.audio.is_none()
+        {
+            return None;
+        }
+        Some(Self {
+            buffer: request.output().0.buffer,
+            agent: request.agent.clone(),
+            ca: request.ca.clone(),
+            resume: request.position > 0,
+        })
+    }
+}
+
+#[cfg(target_os = "android")]
+pub(super) fn detach(mpv: &Mpv) -> bool {
+    if !media_mpv::read_flag(mpv, "vo-configured").unwrap_or(false)
+        || mpv.command("stop", &[]).is_err()
+    {
+        return false;
+    }
+    let deadline = Instant::now() + Duration::from_millis(300);
+    while Instant::now() < deadline {
+        if let Some(Ok(Event::VideoReconfig | Event::EndFile(_))) = mpv.wait_event(0.02)
+            && media_mpv::read_flag(mpv, "idle-active").is_ok_and(|idle| idle)
+            && media_mpv::read_flag(mpv, "vo-configured").is_ok_and(|active| !active)
+        {
+            return mpv.set_property("options/wid", -1i64).is_ok()
+                && mpv.set_property("options/referrer", "").is_ok();
+        }
+    }
+    false
+}
+
 impl Target {
+    #[cfg(target_os = "android")]
+    pub(super) fn attach(&self, mpv: &Mpv) -> bool {
+        while mpv.wait_event(0.).is_some() {}
+        self.surface.as_ref().is_some_and(|surface| {
+            mpv.set_property("options/wid", surface.as_obj().as_raw() as i64)
+                .is_ok()
+        })
+    }
+
     pub(super) fn runtime(&self, request: &Request) -> Runtime {
         let audio_only = request.audio_only || self.surface.is_none();
         let prefers_gpu = !audio_only
@@ -116,9 +175,10 @@ impl Target {
         }
     }
 
-    pub(super) fn initialize(&self) -> Result<jni::AttachGuard<'_>, String> {
+    pub(super) fn initialize(&self) -> Result<(), String> {
         let vm = &self.vm;
-        let attached = vm.attach_current_thread().map_err(|e| e.to_string())?;
+        vm.attach_current_thread_permanently()
+            .map_err(|e| e.to_string())?;
         unsafe {
             libmpv2_sys::load_checked(Path::new("libmpv.so"), |lib| {
                 let set_vm = lib
@@ -133,7 +193,7 @@ impl Target {
             })
         }
         .map_err(|e| e.to_string())?;
-        Ok(attached)
+        Ok(())
     }
 
     pub(super) fn configure(
@@ -142,6 +202,14 @@ impl Target {
         request: &Request,
     ) -> libmpv2::Result<()> {
         init.set_option("ao", "audiotrack")?;
+        if !request.live && request.root.is_none() && request.audio.is_some() {
+            let options = if request.position > 0 {
+                "http_proxy=,multiple_requests=1,initial_request_size=131072,short_seek_size=131072"
+            } else {
+                "http_proxy=,multiple_requests=1,short_seek_size=131072"
+            };
+            init.set_option("stream-lavf-o", options)?;
+        }
         if let Some(ca) = &request.ca {
             init.set_option("tls-ca-file", ca.as_str())?;
         }

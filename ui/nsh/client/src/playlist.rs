@@ -980,6 +980,7 @@ mod tests {
         collection.change(Move::Next).unwrap();
         assert_eq!(collection.list.current().title(), "2");
         detail.video.parts.push(app_core::VideoPart {
+            display_aspect: None,
             number: two,
             cid: NonZeroU64::new(7).unwrap(),
             title: "Second".into(),

@@ -383,7 +383,7 @@ pub fn waiting_spinner(tv: bool, label: impl IntoReactive<SharedString>) -> View
 
 pub fn buffering_message(
     buffering: Memo<bool>,
-    _audio: impl Fn() -> bool + 'static,
+    audio: impl Fn() -> bool + 'static,
     tv: bool,
 ) -> View {
     view()
@@ -392,7 +392,18 @@ pub fn buffering_message(
         .items_center()
         .justify_center()
         .pointer_events(PointerEvents::None)
-        .child(waiting_spinner(tv, move || {
-            buffering_label(buffering.get())
-        }))
+        .child(
+            when(
+                move || !tv && !audio(),
+                move || {
+                    view()
+                        .test_id("player-wait-pill")
+                        .label(move || buffering_label(buffering.get()))
+                        .child(crate::controls::loading_spinner(14., || {
+                            rgb(INK).opacity(0.55)
+                        }))
+                },
+            )
+            .otherwise(move || waiting_spinner(tv, move || buffering_label(buffering.get()))),
+        )
 }

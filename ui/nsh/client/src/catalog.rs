@@ -13,7 +13,7 @@ pub use sequence::Destination;
 
 use std::{
     num::{NonZeroU32, NonZeroU64},
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -774,8 +774,143 @@ impl Series {
     }
 }
 
+#[derive(Clone)]
+pub struct PreparedUpload {
+    video: Arc<VideoDetail>,
+    streams: Arc<PreparedStreams>,
+}
+
+struct PreparedStreams {
+    request: CatalogRequest,
+    catalog: Mutex<Option<StreamCatalog>>,
+    started: media_core::time::Instant,
+    recording: records::Recording,
+    epoch: u64,
+}
+
+impl PreparedStreams {
+    fn aspect(&self, cid: NonZeroU64) -> Option<f32> {
+        if self.request.cid != cid || !self.current() {
+            return None;
+        }
+        self.catalog.try_lock().ok()?.as_ref()?.display_aspect()
+    }
+
+    fn take(&self, request: &CatalogRequest) -> Option<StreamCatalog> {
+        let catalog = self.catalog.lock().ok()?.take()?;
+        (self.request == *request && self.current()).then_some(catalog)
+    }
+
+    fn current(&self) -> bool {
+        self.started.elapsed() < PreparedUpload::TTL
+            && self.recording.is_current()
+            && self.epoch == crate::snapshots::epoch()
+    }
+}
+
+impl PreparedUpload {
+    pub const TTL: Duration = Duration::from_secs(60);
+
+    pub fn fetch(app: &Application, link: &VideoLink) -> Result<Option<Self>, RequestError> {
+        let Some(recording) = records::recording(true) else {
+            return Ok(None);
+        };
+        let started = media_core::time::Instant::now();
+        let epoch = crate::snapshots::epoch();
+        let account = app.playback_account()?;
+        let video = app.catalog().detail_for_playback(
+            &link.id,
+            account.cookie.as_ref(),
+            account.authenticated,
+        )?;
+        let Ok(part) = preview::part(&video, link) else {
+            return Ok(None);
+        };
+        if !recording.is_current() || epoch != crate::snapshots::epoch() {
+            return Ok(None);
+        }
+        let request = CatalogRequest {
+            bvid: video.bvid.clone(),
+            cid: part.cid,
+            episode: None,
+            episode_restriction: None,
+            account,
+            translation: None,
+        };
+        Ok(Some(Self {
+            video: Arc::new(video),
+            streams: Arc::new(PreparedStreams {
+                request,
+                catalog: Mutex::new(None),
+                started,
+                recording,
+                epoch,
+            }),
+        }))
+    }
+
+    pub fn opening_aspect(&self, link: &VideoLink) -> Option<f32> {
+        if !self.matches(link) || (link.part.is_none() && self.video.parts.len() > 1) {
+            return None;
+        }
+        let part = self.video.part(link.part).ok()?;
+        part.display_aspect
+            .or_else(|| self.streams.aspect(part.cid))
+    }
+
+    pub fn remaining(&self) -> Duration {
+        Self::TTL.saturating_sub(self.streams.started.elapsed())
+    }
+
+    pub fn streams_ready(&self) -> bool {
+        self.streams.catalog.lock().is_ok_and(|slot| slot.is_some())
+    }
+
+    pub fn prepare(
+        &self,
+        app: &Application,
+        media: Option<crate::playback::StreamOptions>,
+    ) -> Result<Option<crate::playback::Preload>, RequestError> {
+        let streams = &self.streams;
+        if !streams.current() || streams.request.account != app.playback_account()? {
+            return Ok(None);
+        }
+        if !self.streams_ready() {
+            let catalog = streams.request.fetch(app.streams())?;
+            if !streams.current()
+                || catalog.access.is_limited()
+                || catalog.video.is_empty()
+                || app_core::network::ReadContext::current().cancelled()
+            {
+                return Ok(None);
+            }
+            *streams.catalog.lock().unwrap_or_else(|e| e.into_inner()) = Some(catalog);
+        }
+        let Some(options) = media else {
+            return Ok(None);
+        };
+        let resume = records::prepare(app, &self.video, true)?
+            .1
+            .filter(|point| point.cid == streams.request.cid)
+            .map(|point| point.position);
+        let slot = streams.catalog.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(slot
+            .as_ref()
+            .and_then(|catalog| crate::playback::Preload::select(app, catalog, options, resume)))
+    }
+
+    pub fn matches(&self, link: &VideoLink) -> bool {
+        self.streams.current()
+            && self.video.matches_id(&link.id)
+            && self
+                .video
+                .part(link.part)
+                .is_ok_and(|p| p.cid == self.streams.request.cid)
+    }
+}
+
 enum Content {
-    Upload,
+    Upload(Mutex<Option<Arc<PreparedStreams>>>),
     Series(Box<Series>),
     Offline(Box<Local>),
 }
@@ -811,7 +946,7 @@ impl Detail {
     }
 
     pub fn is_upload(&self) -> bool {
-        matches!(self.content, Content::Upload)
+        matches!(self.content, Content::Upload(_))
     }
 
     pub fn local(&self) -> Option<&Local> {
@@ -832,7 +967,7 @@ impl Detail {
 
     pub fn season_kind(&self) -> Option<SeasonKind> {
         match &self.content {
-            Content::Upload => None,
+            Content::Upload(_) => None,
             Content::Series(series) => Some(series.info.kind),
             Content::Offline(local) => local.season_kind,
         }
@@ -864,19 +999,27 @@ impl Detail {
     ) -> Result<StreamCatalog, RequestError> {
         let cid = clip.cid(self)?;
         match &self.content {
-            Content::Upload => {
+            Content::Upload(prepared) => {
                 if self.video.redirected_episode.is_some() {
                     return Err(RequestError::Unavailable("此投稿需要番剧播放入口。".into()));
                 }
-                CatalogRequest {
+                let request = CatalogRequest {
                     bvid: self.video.bvid.clone(),
                     cid,
                     episode: None,
                     episode_restriction: None,
                     account: app.playback_account()?,
                     translation,
+                };
+                if let Some(catalog) = prepared
+                    .lock()
+                    .ok()
+                    .and_then(|mut slot| slot.take())
+                    .and_then(|p| p.take(&request))
+                {
+                    return Ok(catalog);
                 }
-                .fetch(app.streams())
+                request.fetch(app.streams())
             }
             Content::Series(data) => {
                 if translation.is_none() {
@@ -931,7 +1074,7 @@ impl Detail {
         Ok(Self {
             description: crate::rich::Prose::description(
                 &video,
-                matches!(content, Content::Upload),
+                matches!(content, Content::Upload(_)),
             ),
             content,
             video,
@@ -953,7 +1096,7 @@ impl Detail {
         };
         Self {
             description: crate::rich::Prose::description(&video, true),
-            content: Content::Upload,
+            content: Content::Upload(Default::default()),
             video,
             requested,
             resume: None,
@@ -1006,7 +1149,30 @@ pub fn detail_with_sync(
     remember: bool,
     sync: bool,
 ) -> Result<Detail, RequestError> {
+    open_upload(app, link, remember, sync, None)
+}
+
+pub fn open_upload(
+    app: &Application,
+    link: VideoLink,
+    remember: bool,
+    sync: bool,
+    prepared: Option<PreparedUpload>,
+) -> Result<Detail, RequestError> {
     let account = app.playback_account()?;
+    if let Some(early) = prepared
+        && remember
+        && early.matches(&link)
+        && early.streams.request.account == account
+    {
+        return Detail::online(
+            app,
+            Content::Upload(Mutex::new(Some(early.streams))),
+            Arc::unwrap_or_clone(early.video),
+            link,
+            remember,
+        );
+    }
     let video = app.catalog().detail_for_playback(
         &link.id,
         account.cookie.as_ref(),
@@ -1022,7 +1188,13 @@ pub fn detail_with_sync(
             None,
         );
     }
-    Detail::online(app, Content::Upload, video, link, remember)
+    Detail::online(
+        app,
+        Content::Upload(Default::default()),
+        video,
+        link,
+        remember,
+    )
 }
 
 pub fn season(
@@ -1378,6 +1550,22 @@ impl Detail {
         Some(self.video.share_link(selected, at).to_url().into())
     }
 
+    pub fn opening_aspect(&self) -> Option<f32> {
+        self.part_aspect(self.start().ok()?.0)
+    }
+
+    pub fn part_aspect(&self, number: NonZeroU32) -> Option<f32> {
+        let Content::Upload(prepared) = &self.content else {
+            return None;
+        };
+        if self.video.interactive {
+            return None;
+        }
+        let part = self.video.part(Some(number)).ok()?;
+        part.display_aspect
+            .or_else(|| prepared.try_lock().ok()?.as_ref()?.aspect(part.cid))
+    }
+
     pub fn start(&self) -> Result<(NonZeroU32, Duration), RequestError> {
         if !self.video.interactive
             && self.requested.start.is_none()
@@ -1516,6 +1704,7 @@ mod tests {
         };
         let mut video = episode.local_detail();
         video.parts.push(app_core::VideoPart {
+            display_aspect: None,
             number: NonZeroU32::new(2).unwrap(),
             cid: NonZeroU64::new(2).unwrap(),
             title: "Second".into(),
@@ -1529,7 +1718,7 @@ mod tests {
                 start: None,
             },
             video,
-            content: Content::Upload,
+            content: Content::Upload(Default::default()),
             collection_history: Default::default(),
             part_history: Default::default(),
             history: None,
@@ -1540,6 +1729,23 @@ mod tests {
                 position: Duration::from_secs(30),
             }),
         }
+    }
+
+    #[test]
+    fn opening_aspect_follows_resume_and_explicit_part_selection() {
+        let mut detail = fixture_detail();
+        detail.video.parts[0].display_aspect = Some(16. / 9.);
+        detail.video.parts[1].display_aspect = Some(9. / 16.);
+        detail.resume = Some(ResumePoint {
+            part: detail.video.parts[1].number,
+            cid: detail.video.parts[1].cid,
+            position: Duration::from_secs(30),
+        });
+        assert_eq!(detail.opening_aspect(), Some(9. / 16.));
+        detail.requested.part = Some(NonZeroU32::MIN);
+        assert_eq!(detail.opening_aspect(), Some(16. / 9.));
+        detail.video.interactive = true;
+        assert_eq!(detail.opening_aspect(), None);
     }
 
     #[test]
@@ -1781,10 +1987,9 @@ mod tests {
         assert_eq!(detail.start().unwrap(), (NonZeroU32::MIN, Duration::ZERO));
     }
 
-    #[test]
-    fn track_changes_reject_stale_indices_before_accessing_media() {
-        use app_core::streams::{AudioTrack, AudioTranslation, PlaybackAccess, VideoSource};
-        let mut catalog = StreamCatalog {
+    fn empty_catalog() -> StreamCatalog {
+        use app_core::streams::{AudioTranslation, PlaybackAccess};
+        StreamCatalog {
             volume: None,
             video: Vec::new(),
             audio: Vec::new(),
@@ -1796,7 +2001,64 @@ mod tests {
             pgc_segments: Vec::new(),
             resume_position: None,
             referer: String::new(),
+        }
+    }
+
+    #[test]
+    fn prepared_streams_are_single_use_and_bound_to_the_request_and_recording() {
+        let _guard = crate::lock_transient_state_for_test();
+        crate::reset_transient_state_for_test();
+        let mut detail = fixture_detail();
+        detail.video.parts[0].display_aspect = Some(9. / 16.);
+        let request = CatalogRequest {
+            bvid: detail.video.bvid.clone(),
+            cid: NonZeroU64::MIN,
+            episode: None,
+            episode_restriction: None,
+            account: app_core::accounts::PlaybackAccount::from_session(None, None),
+            translation: None,
         };
+        let prepare = || PreparedStreams {
+            request: request.clone(),
+            catalog: Mutex::new(Some(empty_catalog())),
+            started: media_core::time::now(),
+            recording: records::recording(true).unwrap(),
+            epoch: crate::snapshots::epoch(),
+        };
+        let partial = PreparedUpload {
+            video: Arc::new(detail.video.clone()),
+            streams: Arc::new(prepare()),
+        };
+        *partial.streams.catalog.lock().unwrap() = None;
+        assert!(partial.matches(&detail.requested));
+        assert!(!partial.streams_ready());
+        assert_eq!(partial.opening_aspect(&detail.requested), None);
+        let mut other_part = detail.requested.clone();
+        other_part.part = Some(NonZeroU32::MIN);
+        assert_eq!(partial.opening_aspect(&other_part), Some(9. / 16.));
+        other_part.part = NonZeroU32::new(2);
+        assert!(!partial.matches(&other_part));
+        let slot = prepare();
+        assert!(slot.take(&request).is_some());
+        assert!(slot.take(&request).is_none());
+        let mut other = request.clone();
+        other.cid = NonZeroU64::new(2).unwrap();
+        assert!(prepare().take(&other).is_none());
+        other = request.clone();
+        other.account.uid = Some(NonZeroU64::MIN);
+        assert!(prepare().take(&other).is_none());
+        let mut expired = prepare();
+        expired.started -= PreparedUpload::TTL;
+        assert!(expired.take(&request).is_none());
+        let slot = prepare();
+        records::invalidate();
+        assert!(slot.take(&request).is_none());
+    }
+
+    #[test]
+    fn track_changes_reject_stale_indices_before_accessing_media() {
+        use app_core::streams::{AudioTrack, VideoSource};
+        let mut catalog = empty_catalog();
         assert!(
             selection(
                 &catalog,

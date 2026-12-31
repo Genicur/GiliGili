@@ -665,6 +665,7 @@ fn metadata_restore_enriches_only_existing_guest_activity() -> HistoryResult<()>
         interactive: false,
         redirected_episode: None,
         parts: vec![app_core::VideoPart {
+            display_aspect: None,
             number: point.part,
             cid: point.cid,
             title: "P2".into(),
@@ -689,6 +690,7 @@ fn metadata_restore_enriches_only_existing_guest_activity() -> HistoryResult<()>
     detail.parts.insert(
         0,
         app_core::VideoPart {
+            display_aspect: None,
             number: first.part,
             cid: first.cid,
             duration: None,
@@ -1102,6 +1104,7 @@ fn delete_local_history_scopes_metadata_gc_and_save_progress_is_atomic() -> Hist
         interactive: false,
         redirected_episode: None,
         parts: vec![app_core::VideoPart {
+            display_aspect: None,
             number: NonZeroU32::MIN,
             cid,
             title: "P1".into(),

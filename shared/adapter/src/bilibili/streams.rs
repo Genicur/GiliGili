@@ -583,6 +583,7 @@ fn add_playback(
                     codec,
                     VideoSource {
                         manifest: VideoManifest {
+                            dash: representation.dash_index(playback.timelength),
                             frame_rate: representation.frame_rate(),
                             bitrate_bps: representation.bitrate_bps(),
                         },
@@ -1159,12 +1160,15 @@ mod tests {
     #[test]
     fn video_declarations_follow_actual_urls_even_at_the_same_quality() {
         let mut catalog = empty_catalog();
-        let rows = serde_json::json!({"dash": {"video":[
+        let rows = serde_json::json!({"timelength":12400, "dash": {"video":[
             {"id":80, "codecid":7, "frameRate":"24000/1001", "bandwidth": 4000000,
+             "width":1920, "height":1080, "SegmentBase":{"indexRange":"901-1000"},
              "baseUrl":"https://primary.example/a", "backupUrl":["https://mirror.example/a"]},
             {"id":80, "codecid":7, "frame_rate":0, "frameRate":30, "bandwidth": 2500000,
+             "width":1920, "height":1080, "segment_base":{"index_range":"820-1020"},
              "baseUrl":"https://primary.example/b"},
             {"id":80, "codecid":7, "frame_rate":"24/0", "frameRate":{"unknown":1},
+             "width":1920, "height":1080, "segment_base":{"index_range":"999-10"},
              "baseUrl":"https://primary.example/c"},
             {"id":80, "codecid":7, "frame_rate":"NaN", "bandwidth":0,
              "baseUrl":"https://primary.example/d"}
@@ -1173,9 +1177,11 @@ mod tests {
         assert_eq!(catalog.video.len(), 1);
         let track = &catalog.video[0];
         let a = track.manifest_for("https://mirror.example/a");
+        assert_eq!(a.dash.map(|d| (d.start, d.length, d.duration_ms)), Some((901, 100, 12400)));
         assert_eq!(a.frame_rate, Some(24_000. / 1001.));
         assert_eq!(a.bitrate_bps, NonZeroU64::new(4_000_000));
         let b = track.manifest_for("https://primary.example/b");
+        assert_eq!(b.dash.map(|d| (d.start, d.length)), Some((820, 201)));
         assert_eq!(b.frame_rate, Some(30.));
         assert_eq!(b.bitrate_bps, NonZeroU64::new(2_500_000));
         for suffix in ["c", "d", "other"] {

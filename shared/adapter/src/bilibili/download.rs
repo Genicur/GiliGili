@@ -875,7 +875,7 @@ pub(super) struct Playback {
     message: Option<String>,
     quality: Option<u32>,
     format: Option<String>,
-    timelength: Option<u64>,
+    pub(super) timelength: Option<u64>,
     last_play_cid: Option<u64>,
     last_play_time: Option<i64>,
     watch_progress: Option<WireWatchProgress>,
@@ -1219,6 +1219,11 @@ pub(super) struct Representation {
     pub codecs: Option<String>,
     pub codecid: Option<u32>,
     bandwidth: Option<u64>,
+    width: Option<serde_json::Value>,
+    height: Option<serde_json::Value>,
+    segment_base: Option<serde_json::Value>,
+    #[serde(rename = "SegmentBase")]
+    camel_segment_base: Option<serde_json::Value>,
     // Both spellings can appear in a single response. Invalid optional
     // metadata must never make a playable track fail to deserialize.
     #[serde(default, deserialize_with = "frame_rate")]
@@ -1250,6 +1255,31 @@ fn frame_rate<'de, D: serde::Deserializer<'de>>(source: D) -> Result<Option<f64>
 }
 
 impl Representation {
+    pub(super) fn dash_index(&self, duration_ms: Option<u64>) -> Option<app_core::streams::DashIndex> {
+        let size = |v: &Option<serde_json::Value>| {
+            u32::try_from(v.as_ref()?.as_u64()?)
+                .ok()
+                .filter(|v| (1..=16384).contains(v))
+        };
+        let (start, length) = [self.segment_base.as_ref(), self.camel_segment_base.as_ref()]
+            .into_iter()
+            .flatten()
+            .find_map(|base| {
+                let range = base.get("index_range").or_else(|| base.get("indexRange"))?.as_str()?;
+                let (start, end) = range.split_once('-')?;
+                let start = start.parse::<u32>().ok()?;
+                let end = end.parse::<u32>().ok()?;
+                (start > 0 && end >= start && end < 1024 * 1024).then(|| (start, end - start + 1))
+            })?;
+        Some(app_core::streams::DashIndex {
+            width: size(&self.width)?,
+            height: size(&self.height)?,
+            start,
+            length,
+            duration_ms: duration_ms.filter(|ms| (1..=u64::MAX / 2000).contains(ms))?,
+        })
+    }
+
     pub(super) fn frame_rate(&self) -> Option<f64> {
         self.frame_rate.or(self.camel_frame_rate)
     }

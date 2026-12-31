@@ -414,7 +414,7 @@ impl Home {
                 .set_grid_layout(b.geometry.get_untracked().columns.max(1), 5);
             b.list.scroll_to_offset(px(0.), false);
             b.scrolled(0.);
-            b.visible.replace(None);
+            b.visible.set(None);
             modular::reset_viewable_to_top(b.viewable_lines);
             if !reused {
                 b.load.set(FeedLoad::Loading {

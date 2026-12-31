@@ -13,6 +13,7 @@ pub const THEME: &str = "giligili.theme";
 pub const HOME_VISIBLE: &str = "giligili.homeVisible";
 pub const CLIPBOARD_SUGGESTION: &str = "giligili.clipboardSuggestion";
 pub const CLIPBOARD_LINKS: &str = "giligili.clipboardLinks";
+pub const PRELOAD_MEDIA: &str = "giligili.preloadMedia";
 pub const CODECS: &str = "giligili.codecs";
 pub const KEY: &str = "giligili.key";
 pub const KEY_UP: &str = "giligili.keyUp";

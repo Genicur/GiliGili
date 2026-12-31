@@ -290,6 +290,8 @@ impl Player {
 
     pub(super) fn buffering_message(self) -> impl IntoElement {
         const WAIT_DELAY: Duration = Duration::from_millis(200);
+        const VIDEO_DELAY: Duration = Duration::from_millis(500);
+        const COVER_DELAY: Duration = Duration::from_millis(1500);
         let loading = computed(move || {
             self.session.with(|state| match state {
                 SessionState::Idle | SessionState::Failed { .. } => false,
@@ -316,8 +318,15 @@ impl Player {
         effect(move || {
             if pending.get() {
                 if !visible.get_untracked() {
+                    let wait = if self.shell.tv || self.audio_only() || crate::terminal() {
+                        WAIT_DELAY
+                    } else if self.startup_cover.with(Option::is_some) && !self.showing_story() {
+                        COVER_DELAY
+                    } else {
+                        VIDEO_DELAY
+                    };
                     delay.start(async move {
-                        timer(WAIT_DELAY).await;
+                        timer(wait).await;
                         if pending.get_untracked() {
                             visible.set(true);
                         }

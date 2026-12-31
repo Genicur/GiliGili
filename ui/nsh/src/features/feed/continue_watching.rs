@@ -236,6 +236,24 @@ impl ContinueWatching {
         })
     }
 
+    pub(super) fn upload_cover(
+        self,
+        index: usize,
+        link: &app_core::links::VideoLink,
+    ) -> Option<String> {
+        self.items.with_untracked(|items| {
+            let item = items.get(index)?;
+            match &item.action {
+                ResumeAction::Video(target) | ResumeAction::Target(Target::Online(target))
+                    if target == link =>
+                {
+                    catalog::thumbnail(item.cover.as_deref(), SHELF_COVER_WIDTH)
+                }
+                _ => None,
+            }
+        })
+    }
+
     pub(super) fn open(self, b: Browser, index: usize) {
         let Some(item) = self.items.with_untracked(|items| items.get(index).cloned()) else {
             return;
@@ -267,7 +285,7 @@ impl ContinueWatching {
                         owner: item.subtitle.clone(),
                         cover: catalog::thumbnail(
                             item.cover.as_deref(),
-                            crate::kit::media::scaled_cover_width(480),
+                            crate::kit::media::scaled_cover_width(SHELF_COVER_WIDTH),
                         ),
                         duration: item.duration,
                         progress: item.progress,

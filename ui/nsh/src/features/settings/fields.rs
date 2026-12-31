@@ -16,6 +16,7 @@ use ui_model::navigation::{FeedTab, FilmTab, LiveTab, PgcMode, with_last_tab};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Setting {
     Muted,
+    BackgroundPlayback,
     Autoplay,
     EnterFullscreen,
     ExitFullscreen,
@@ -246,6 +247,7 @@ impl Setting {
             Self::ManageAccounts => ("settings-manage-accounts", "账号管理"),
             Self::Shortcuts => ("settings-shortcuts", "键盘快捷键"),
             Self::Muted => ("settings-muted", "默认静音"),
+            Self::BackgroundPlayback => ("settings-background-playback", "后台播放"),
             Self::Autoplay => ("settings-autoplay", "自动播放"),
             Self::EnterFullscreen => ("settings-enter-fullscreen", "开始播放时进入全屏"),
             Self::ExitFullscreen => ("settings-exit-fullscreen", "播放结束时退出全屏"),
@@ -484,6 +486,7 @@ impl Setting {
             Self::WebUpload => "上传明文设置、空降助手、过滤和代理设置，使用独立的移动端备份文件。",
             Self::WebRestore => "从 WebDAV 拉取同步的播放、过滤、空降助手和代理设置。",
             Self::Remember => "关闭后暂停保存本机观看与搜索记录，已有记录保留。",
+            Self::BackgroundPlayback => "切到后台或锁屏后继续播放视频声音。直播单独设置。",
             Self::SystemControls => {
                 "关闭后不在系统中显示播放状态。主动开启后台音频时仍保留播放通知。"
             }
@@ -673,6 +676,9 @@ impl Setting {
                 |p, v| p.progress_style = v,
             ),
             Self::Muted => toggle(p.muted, |p, b| p.muted = b),
+            Self::BackgroundPlayback => {
+                toggle(p.background_playback, |p, b| p.background_playback = b)
+            }
             Self::VolumeBalance => toggle(p.volume_balance, |p, b| p.volume_balance = b),
             Self::AudioDelay => {
                 use media_core::playback::{

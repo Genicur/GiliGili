@@ -307,6 +307,9 @@ impl Player {
         }
     }
     pub(super) fn popup_sheet(self, menu: Menu, tool: Option<Tool>) -> View {
+        if menu == Menu::Speed && !self.shell.tv {
+            return self.speed_panel(tool);
+        }
         if self.phone_grid(menu) {
             return self.phone_options(menu, tool);
         }

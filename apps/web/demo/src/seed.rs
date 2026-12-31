@@ -936,6 +936,7 @@ fn build_videos(base: &str, creators: &BTreeMap<NonZeroU64, CreatorRecord>) -> V
             .iter()
             .enumerate()
             .map(|(p_idx, &(p_title, secs))| VideoPart {
+                display_aspect: None,
                 number: nz32(u32::try_from(p_idx + 1).unwrap_or(1)),
                 cid: nz64(spec.aid * 10 + u64::try_from(p_idx + 1).unwrap_or(1)),
                 title: String::from(p_title),

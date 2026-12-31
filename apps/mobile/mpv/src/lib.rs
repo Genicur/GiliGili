@@ -33,7 +33,7 @@ use media_core::{
         MobileDecodePath, MobileEnhancementProfile, MobilePerformanceGuard, MobilePlatform,
         MobileVideoContext, Mode, Options, OutputOptions, OverloadSeverity, Phase, Start, Status,
         SuperResolution, VideoCommand, VideoOptions, Volume, clamp_audio_delay_ms,
-        session::Updates,
+        session::{Reporter, Updates},
     },
     source::{AudioCandidates, LocalMedia, LocalTracks, Media, MediaCandidate, Source},
 };
@@ -778,15 +778,204 @@ impl VideoOutput for Direct<'_> {
     }
 }
 
-fn play(
+struct Work {
     target: platform::Target,
     request: Request,
     commands: mpsc::Receiver<Command>,
-    reporter: Arc<media_core::playback::session::Reporter<()>>,
-) -> Result<(), String> {
+    reporter: Arc<Reporter<()>>,
+    #[cfg(target_os = "android")]
+    retired: Option<mpsc::Sender<WorkSender>>,
+}
+
+#[cfg(target_os = "android")]
+type WorkSender = mpsc::Sender<Box<Work>>;
+
+#[cfg(target_os = "android")]
+struct Recycle {
+    key: android::ReuseKey,
+    ready: mpsc::Receiver<WorkSender>,
+}
+
+struct Worker {
+    handle: JoinHandle<()>,
+    #[cfg(target_os = "android")]
+    recycle: Option<Recycle>,
+}
+
+#[cfg(target_os = "android")]
+struct IdleWorker {
+    key: android::ReuseKey,
+    handle: JoinHandle<()>,
+    send: WorkSender,
+}
+
+#[cfg(target_os = "android")]
+static IDLE: Mutex<Option<IdleWorker>> = Mutex::new(None);
+
+impl Worker {
+    fn start(
+        target: platform::Target,
+        request: Request,
+        commands: mpsc::Receiver<Command>,
+        reporter: Arc<Reporter<()>>,
+    ) -> Option<Self> {
+        #[cfg(target_os = "android")]
+        let (retired, recycle) = android::ReuseKey::new(&request)
+            .map(|key| {
+                let (retired, ready) = mpsc::channel();
+                (Some(retired), Some(Recycle { key, ready }))
+            })
+            .unwrap_or_default();
+        let work = Box::new(Work {
+            target,
+            request,
+            commands,
+            reporter,
+            #[cfg(target_os = "android")]
+            retired,
+        });
+        #[cfg(target_os = "android")]
+        let work = if let Some(slot) = &recycle
+            && let Some(idle) = IDLE
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take_if(|idle| idle.key == slot.key)
+        {
+            match idle.send.send(work) {
+                Ok(()) => {
+                    return Some(Self {
+                        handle: idle.handle,
+                        recycle,
+                    });
+                }
+                Err(err) => err.0,
+            }
+        } else {
+            work
+        };
+        let handle = thread::Builder::new()
+            .name("gili-mpv".into())
+            .spawn(move || {
+                let reporter = work.reporter.clone();
+                if let Err(reason) = run(work) {
+                    failed(&reporter, reason);
+                }
+            })
+            .ok()?;
+        Some(Self {
+            handle,
+            #[cfg(target_os = "android")]
+            recycle,
+        })
+    }
+
+    fn close(self) {
+        #[cfg(target_os = "android")]
+        if let Some(Recycle { key, ready }) = self.recycle
+            && let Ok(send) = ready.recv()
+        {
+            *IDLE.lock().unwrap_or_else(|e| e.into_inner()) = Some(IdleWorker {
+                key,
+                handle: self.handle,
+                send,
+            });
+            return;
+        }
+        let _ = self.handle.join();
+    }
+}
+
+fn failed(reporter: &Reporter<()>, reason: String) {
+    reporter.publish(
+        Some(Status {
+            phase: Phase::Failed(reason),
+            ..Default::default()
+        }),
+        None,
+    );
+    reporter.close();
+}
+
+fn run(work: Box<Work>) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    let mut job = work;
+    #[cfg(not(target_os = "android"))]
+    let job = work;
+    let target = &job.target;
+    let request = &job.request;
     #[cfg(not(any(target_os = "ios", target_os = "tvos")))]
-    let _guard = target.initialize()?;
+    target.initialize()?;
     let (output, gain) = request.output();
+    let online = request.root.is_none();
+    let mut configured = Ok(());
+    let mpv = Mpv::with_initializer(|init| {
+        configured = (|| {
+            media_mpv::configure(&init, &output, &request.agent, online, request.live, gain)?;
+            target.configure(&init, request)
+        })();
+        Ok(())
+    })
+    .map_err(|e| e.to_string())?;
+    configured.map_err(|e| e.to_string())?;
+    let core = media_mpv::PlaybackCore::new(mpv)?;
+    let mpv = core.client();
+    let mut session = Session::new(mpv, gain)?;
+    #[cfg(not(target_os = "android"))]
+    return play(
+        mpv,
+        &mut session,
+        &job.target,
+        job.request,
+        job.commands,
+        job.reporter,
+    );
+    #[cfg(target_os = "android")]
+    loop {
+        if let Err(reason) = play(
+            mpv,
+            &mut session,
+            &job.target,
+            job.request,
+            job.commands,
+            job.reporter.clone(),
+        ) {
+            failed(&job.reporter, reason);
+            return Ok(());
+        }
+        let Some(retired) = job.retired else {
+            return Ok(());
+        };
+        if !android::detach(mpv) {
+            return Ok(());
+        }
+        drop(job.target);
+        drop(job.reporter);
+        let (send, next) = mpsc::channel();
+        if retired.send(send).is_err() {
+            return Ok(());
+        }
+        let Ok(next) = next.recv_timeout(Duration::from_secs(10)) else {
+            return Ok(());
+        };
+        job = next;
+        if !job.target.attach(mpv) {
+            failed(&job.reporter, "video output unavailable".to_owned());
+            return Ok(());
+        }
+        platform::log_info("reused idle video player");
+    }
+}
+
+fn play<'a>(
+    mpv: &'a Mpv,
+    session: &mut Session<'a>,
+    target: &platform::Target,
+    request: Request,
+    commands: mpsc::Receiver<Command>,
+    reporter: Arc<Reporter<()>>,
+) -> Result<(), String> {
+    let (output, gain) = request.output();
+    session.set_gain(gain);
     let runtime = target.runtime(&request);
     let mode = if request.live {
         Mode::Live {
@@ -811,17 +1000,6 @@ fn play(
             ..VideoOptions::default()
         },
     };
-    let online = request.root.is_none();
-    let mut configured = Ok(());
-    let mpv = Mpv::with_initializer(|init| {
-        configured = (|| {
-            media_mpv::configure(&init, &output, &request.agent, online, request.live, gain)?;
-            target.configure(&init, &request)
-        })();
-        Ok(())
-    })
-    .map_err(|e| e.to_string())?;
-    configured.map_err(|e| e.to_string())?;
     let shader_dir = request.shader_dir.clone();
     let surface_size = request.surface_size;
     if reporter.is_closed() {
@@ -837,8 +1015,6 @@ fn play(
         relay: None,
         gate: Default::default(),
     };
-    let core = media_mpv::PlaybackCore::new(mpv)?;
-    let mpv = core.client();
     let enhancement = MobileEnhancement::new(
         mpv,
         output.super_resolution,
@@ -848,7 +1024,6 @@ fn play(
         shader_dir,
         surface_size,
     );
-    let mut session = Session::new(mpv, gain)?;
     session.play(job, |_, _| {
         Ok(Direct {
             mpv,
@@ -860,7 +1035,7 @@ fn play(
 
 struct Player {
     commands: mpsc::Sender<Command>,
-    worker: JoinHandle<()>,
+    worker: Worker,
     updates: Updates<()>,
     #[cfg(not(any(target_os = "ios", target_os = "tvos")))]
     metadata: android::MetadataCache,
@@ -875,30 +1050,16 @@ fn open(target: platform::Target, request: Request) -> i64 {
     let (mut updates, reporter) = Updates::channel();
     let reporter = Arc::new(reporter);
     reporter.begin_attempt();
-    let Ok(handle) = thread::Builder::new()
-        .name("gili-mpv".into())
-        .spawn(move || {
-            if let Err(reason) = play(target, request, receiver, reporter.clone()) {
-                reporter.publish(
-                    Some(Status {
-                        phase: Phase::Failed(reason),
-                        ..Default::default()
-                    }),
-                    None,
-                );
-                reporter.close();
-            }
-        })
-    else {
+    let Some(worker) = Worker::start(target, request, receiver, reporter) else {
         return 0;
     };
-    updates.wake_worker_on_close(handle.thread().clone());
+    updates.wake_worker_on_close(worker.handle.thread().clone());
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     PLAYERS.lock().unwrap_or_else(|e| e.into_inner()).insert(
         id,
         Player {
             commands,
-            worker: handle,
+            worker,
             updates,
             #[cfg(not(any(target_os = "ios", target_os = "tvos")))]
             metadata: Default::default(),
@@ -915,7 +1076,7 @@ fn control(id: i64, op: i32, value: i64) {
         drop(players);
         if let Some(player) = player {
             drop(player.updates);
-            let _ = player.worker.join();
+            player.worker.close();
         }
         return;
     }
@@ -942,10 +1103,11 @@ fn control(id: i64, op: i32, value: i64) {
             let height = (packed & 0xffff_ffff) as u32;
             Command::Video(VideoCommand::Resize([width, height]))
         }
+        7 => Command::SetAudioOnly(value != 0),
         _ => return,
     };
     let _ = player.commands.send(command);
-    player.worker.thread().unpark();
+    player.worker.handle.thread().unpark();
 }
 
 #[derive(serde::Serialize)]
@@ -1098,6 +1260,40 @@ mod tests {
             "agent": "GiliGili", "referer": "", "position": 0, "paused": true,
             "rate": 100, "volume": 60
         }))
+    }
+
+    #[test]
+    fn reuse_is_limited_to_compatible_online_video_outputs() -> Result<(), serde_json::Error> {
+        use android::ReuseKey;
+        let mut item = request()?;
+        assert!(ReuseKey::new(&item).is_none());
+        item.audio = Some("https://example.invalid/audio".into());
+        let first = ReuseKey::new(&item);
+        assert!(first.is_some());
+        item.primary = "https://example.invalid/other".into();
+        item.volume = 20;
+        item.rate = 150;
+        assert!(ReuseKey::new(&item) == first);
+        item.position = 20000;
+        assert!(ReuseKey::new(&item) != first);
+        item.position = 0;
+        item.buffer = Some(Buffer::LIVE);
+        assert!(ReuseKey::new(&item) != first);
+        item.live = true;
+        assert!(ReuseKey::new(&item).is_none());
+        item.live = false;
+        item.hardware = DecodeMode::Software;
+        assert!(ReuseKey::new(&item).is_none());
+        item.hardware = DecodeMode::Auto;
+        item.super_resolution = ShaderPreset::Fsr;
+        assert!(ReuseKey::new(&item).is_none());
+        item.super_resolution = ShaderPreset::Off;
+        item.root = Some("/local".into());
+        assert!(ReuseKey::new(&item).is_none());
+        item.root = None;
+        item.audio_only = true;
+        assert!(ReuseKey::new(&item).is_none());
+        Ok(())
     }
 
     #[test]

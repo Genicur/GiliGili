@@ -13,6 +13,32 @@ pub(super) enum Item {
 }
 
 impl Player {
+    pub(super) fn bind_background_playback(self, background: Memo<bool>) {
+        let enabled = computed(move || self.audio_only() || background.get());
+        let start = computed(move || {
+            if !enabled.get() || lifecycle() == Lifecycle::Background || self.shell.in_pip.get() {
+                return None;
+            }
+            self.session.with(|state| match state {
+                SessionState::Active { native, .. }
+                    if native.playing_in_foreground() && !native.background_audio =>
+                {
+                    Some(native.id)
+                }
+                _ => None,
+            })
+        });
+        effect(move || {
+            if !enabled.get() {
+                if let Some(id) = self.session_id() {
+                    self.video.command("stopBackgroundAudio", json!(id));
+                }
+            } else if let Some(id) = start.get() {
+                self.video.command("backgroundAudio", json!(id));
+            }
+        });
+    }
+
     pub(in crate::features) fn can_browse_audio(self) -> bool {
         !self.shell.tv
             && (self.offline == Some(Kind::Audio)

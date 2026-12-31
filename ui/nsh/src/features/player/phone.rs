@@ -1,5 +1,7 @@
 use super::*;
-use crate::kit::player_chrome::{HudAction, hud_chip, hud_icon_button, hud_switch};
+use crate::kit::player_chrome::{
+    HudAction, bottom_scrim, hud_chip, hud_icon_button, hud_switch, top_scrim,
+};
 use crate::policy::UiContext;
 
 #[derive(Clone, Copy)]
@@ -44,7 +46,6 @@ impl Slide {
 #[derive(Clone, Copy)]
 pub(super) struct Portrait {
     details: Slide,
-    controls: Slide,
     open: Stored<bool>,
 }
 
@@ -52,23 +53,25 @@ impl Portrait {
     pub(super) fn new() -> Self {
         Self {
             details: Slide::new(0.),
-            controls: Slide::new(1.),
             open: stored(false),
         }
     }
 }
 
-fn insets(ctx: UiContext, height: f32, aspect: f32, controls: f32, details: f32) -> (f32, f32) {
+pub(super) fn bar_insets(ctx: UiContext) -> (f32, f32) {
     let safe = ctx.safe_area;
     let row = tokens::MIN_TOUCH_TARGET;
-    let above = safe.top + row;
-    let below = safe.bottom + 2. * row;
+    (safe.top + row, safe.bottom + 2. * row)
+}
+
+pub(in crate::features) fn opening_insets(ctx: UiContext, aspect: f32) -> (f32, f32) {
+    let (above, below) = bar_insets(ctx);
     let spare = ctx.viewport.height.0 - ctx.viewport.width.0 / aspect;
-    let amount = if spare >= above + below { 1. } else { controls };
-    let top = above * amount * (1. - details) + safe.top * details;
-    let bottom = below * amount * (1. - details);
-    let scale = ((height - 1.).max(0.) / (top + bottom).max(1.)).min(1.);
-    (top * scale, bottom * scale)
+    if spare >= above + below {
+        (above, below)
+    } else {
+        (0., 0.)
+    }
 }
 
 impl Player {
@@ -115,36 +118,33 @@ impl Player {
 
     pub(super) fn video_insets(self, height: Signal<f32>) -> Memo<(f32, f32)> {
         let portrait = self.portrait;
-        let visible = computed(move || self.chrome.is_visible() || self.has_error());
         effect(move || {
-            let active = self.portrait_fullscreen();
-            let shown = visible.get();
-            if !active || self.is_locked() || self.drawer_tab().is_some() || self.reading() {
+            if !self.portrait_stage() {
                 portrait.open.replace(false);
                 portrait.details.jump(0.);
-                portrait.controls.jump(if shown { 1. } else { 0. });
-            } else {
-                portrait.controls.settle(if shown { 1. } else { 0. });
             }
         });
         computed(move || self.portrait_insets(height.get()))
     }
 
+    fn portrait_stage(self) -> bool {
+        self.portrait_fullscreen()
+            && !self.is_locked()
+            && self.drawer_tab().is_none()
+            && !self.reading()
+    }
+
     pub(super) fn portrait_insets(self, height: f32) -> (f32, f32) {
-        if !self.portrait_fullscreen()
-            || self.is_locked()
-            || self.drawer_tab().is_some()
-            || self.reading()
-        {
+        if !self.portrait_stage() {
             return (0., 0.);
         }
-        insets(
-            self.shell.policy(),
-            height,
-            self.inline_aspect(),
-            self.portrait.controls.value.get(),
-            self.portrait.details.value.get(),
-        )
+        let ctx = self.shell.policy();
+        let (above, below) = opening_insets(ctx, self.inline_aspect());
+        let details = self.portrait.details.value.get();
+        let top = above * (1. - details) + ctx.safe_area.top * details;
+        let bottom = below * (1. - details);
+        let scale = ((height - 1.).max(0.) / (top + bottom).max(1.)).min(1.);
+        (top * scale, bottom * scale)
     }
 
     pub(super) fn phone(
@@ -198,6 +198,10 @@ impl Player {
         let top = strip()
             .absolute()
             .top(move || px(ctx.get().safe_area.top))
+            .child(dynamic(move || {
+                let safe = ctx.get().safe_area.top;
+                top_scrim(safe + 2. * row).top(px(-safe))
+            }))
             .child(
                 hud_icon_button(
                     ctx,
@@ -242,6 +246,10 @@ impl Player {
                 self.controls_height
                     .set(bounds.size.height.0 + ctx.get_untracked().safe_area.bottom);
             })
+            .child(dynamic(move || {
+                let safe = ctx.get().safe_area.bottom;
+                bottom_scrim(safe + 3. * row).bottom(px(-safe))
+            }))
             .child(
                 strip()
                     .child(self.play_button())

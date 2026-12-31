@@ -141,6 +141,7 @@ impl Episode {
             interactive: false,
             redirected_episode: None,
             parts: vec![VideoPart {
+                display_aspect: None,
                 number: self.part,
                 cid: self.cid,
                 title: self.title.clone(),

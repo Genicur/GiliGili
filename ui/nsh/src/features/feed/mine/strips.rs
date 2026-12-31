@@ -305,7 +305,7 @@ impl Browser {
                 } else {
                     catalog::thumbnail(
                         card.cover.as_deref(),
-                        crate::kit::media::scaled_cover_width(480),
+                        crate::kit::media::scaled_cover_width(SHELF_COVER_WIDTH),
                     )
                 };
                 if self.shell.family == UiFamily::Phone

@@ -33,6 +33,7 @@ import java.util.function.BooleanSupplier;
 final class MediaTest {
     public static void run(Instrumentation runner) throws Exception {
         androidx.media3.common.util.Log.setLogLevel(androidx.media3.common.util.Log.LOG_LEVEL_OFF);
+        startupBuffer();
         Context context = runner.getTargetContext();
         File root = new File(context.getFilesDir(), "giligili");
         Files.createDirectories(root.toPath());
@@ -158,6 +159,14 @@ final class MediaTest {
         if (counters == null) return 0;
         counters.ensureUpdated();
         return counters.renderedOutputBufferCount;
+    }
+
+    static void startupBuffer() {
+        check(StartupVideo.enoughBuffer(1_300_000, 1, 300, 600_000, 12_000_000), "use an early aligned boundary on fast downloads");
+        check(!StartupVideo.enoughBuffer(1_300_000, 1, 300, 200_000, 12_000_000), "wait for a slow transfer");
+        check(!StartupVideo.enoughBuffer(1_300_000, 1, 500, 2_000_000, 12_000_000), "allow for request latency");
+        check(!StartupVideo.enoughBuffer(1_300_000, 2, 100, 600_000, 12_000_000), "adjust for double speed");
+        check(StartupVideo.enoughBuffer(4_000_000, 2, 2400, 150_000, 12_000_000), "keep the normal upgrade threshold");
     }
 
     private static void check(boolean valid, String message) { if (!valid) throw new AssertionError(message); }

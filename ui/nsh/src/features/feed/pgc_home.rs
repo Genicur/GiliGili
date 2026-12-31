@@ -412,7 +412,7 @@ impl Home {
             b.grid_reveal.set_grid_layout(columns, 5);
             b.list.scroll_to_offset(px(0.), false);
             b.scrolled(0.);
-            b.visible.replace(None);
+            b.visible.set(None);
             modular::reset_viewable_to_top(b.viewable_lines);
             b.load.set(FeedLoad::Loading {
                 mode,

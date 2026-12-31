@@ -99,7 +99,10 @@ fn unavailable() -> RequestError {
     RequestError::Unavailable("该视频暂不支持速览。".into())
 }
 
-fn part<'a>(detail: &'a VideoDetail, link: &VideoLink) -> Result<&'a VideoPart, RequestError> {
+pub(super) fn part<'a>(
+    detail: &'a VideoDetail,
+    link: &VideoLink,
+) -> Result<&'a VideoPart, RequestError> {
     if !detail.matches_id(&link.id)
         || detail.interactive
         || detail.redirected_episode.is_some()
@@ -204,6 +207,7 @@ mod tests {
         link.part = NonZeroU32::new(2);
         assert!(part(&detail, &link).is_err());
         detail.parts.push(VideoPart {
+            display_aspect: None,
             number: NonZeroU32::new(2).unwrap(),
             cid: NonZeroU64::new(9).unwrap(),
             title: "Second".into(),

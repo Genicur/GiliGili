@@ -69,6 +69,11 @@ impl MediaStage {
         self
     }
 
+    pub fn danmaku_base_size(mut self, value: impl IntoReactive<Value>) -> Self {
+        self.inner = self.inner.prop("danmakuBaseSize", value);
+        self
+    }
+
     pub fn subtitles(mut self, value: impl IntoReactive<Value>) -> Self {
         self.inner = self.inner.prop("subtitles", value);
         self

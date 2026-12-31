@@ -826,10 +826,6 @@ impl Shell {
         });
     }
 
-    fn orientation_locked(self) -> bool {
-        self.orientation.get().is_locked()
-    }
-
     fn orientation_locked_untracked(self) -> bool {
         self.orientation.get_untracked().is_locked()
     }
@@ -887,7 +883,7 @@ impl Shell {
         }
         let epoch = self.bump_orientation_epoch();
         let command = if lock { "lock" } else { "unlock" };
-        spawn(async move {
+        spawn_in(self.owner, async move {
             let ok = matches!(
                 host::call(host::ROTATE, Value::String(command.into())).await,
                 Ok(Value::Bool(true))
@@ -1740,19 +1736,14 @@ mod tests {
                                 shell.rotate_screen(move || status.set("denied".into()))
                             }),
                     )
-                    .child(kit::player_chrome::orientation_lock_button(
-                        shell.ui_ctx,
-                        || false,
-                        move || shell.orientation_locked(),
-                        move || {
-                            shell.toggle_orientation_lock(
-                                move |locked| {
-                                    status.set(if locked { "locked" } else { "unlocked" }.into())
-                                },
-                                move || status.set("lock-denied".into()),
-                            )
-                        },
-                    ))
+                    .child(view().size(px(44.)).test_id("act-lock").on_press(move || {
+                        shell.toggle_orientation_lock(
+                            move |locked| {
+                                status.set(if locked { "locked" } else { "unlocked" }.into())
+                            },
+                            move || status.set("lock-denied".into()),
+                        )
+                    }))
                     .child(
                         view()
                             .size(px(44.))
@@ -1766,7 +1757,7 @@ mod tests {
                             format!(
                                 "can={} locked={} status={}",
                                 shell.can_rotate.get(),
-                                shell.orientation_locked(),
+                                shell.orientation.get().is_locked(),
                                 status.get()
                             )
                         })
@@ -1831,47 +1822,29 @@ mod tests {
         .unwrap();
 
         accept.store(false, Ordering::Relaxed);
-        ui.press("id:lock-orientation").unwrap();
+        ui.press("id:act-lock").unwrap();
         ui.wait_for_within(
             "text:can=true locked=false status=lock-denied",
             Duration::from_secs(2),
         )
         .unwrap();
-        assert!(
-            !ui.screen()
-                .accessibility_state("id:lock-orientation")
-                .unwrap()
-                .selected
-        );
 
         accept.store(true, Ordering::Relaxed);
-        ui.press("id:lock-orientation").unwrap();
+        ui.press("id:act-lock").unwrap();
         ui.wait_for_within(
             "text:can=true locked=true status=locked",
             Duration::from_secs(2),
         )
         .unwrap();
-        assert!(
-            ui.screen()
-                .accessibility_state("id:lock-orientation")
-                .unwrap()
-                .selected
-        );
 
-        ui.press("id:lock-orientation").unwrap();
+        ui.press("id:act-lock").unwrap();
         ui.wait_for_within(
             "text:can=true locked=false status=unlocked",
             Duration::from_secs(2),
         )
         .unwrap();
-        assert!(
-            !ui.screen()
-                .accessibility_state("id:lock-orientation")
-                .unwrap()
-                .selected
-        );
 
-        ui.press("id:lock-orientation").unwrap();
+        ui.press("id:act-lock").unwrap();
         ui.wait_for_within(
             "text:can=true locked=true status=locked",
             Duration::from_secs(2),
@@ -1884,7 +1857,7 @@ mod tests {
         )
         .unwrap();
 
-        ui.press("id:lock-orientation").unwrap();
+        ui.press("id:act-lock").unwrap();
         ui.wait_for_within(
             "text:can=true locked=true status=locked",
             Duration::from_secs(2),
@@ -1905,7 +1878,7 @@ mod tests {
             Duration::from_secs(2),
         )
         .unwrap();
-        ui.press("id:lock-orientation").unwrap();
+        ui.press("id:act-lock").unwrap();
         ui.wait_for_within(
             "text:can=true locked=true status=locked",
             Duration::from_secs(2),
@@ -1921,7 +1894,7 @@ mod tests {
 
         ui.send_host_event("giligili.pipMode", serde_json::json!(false))
             .unwrap();
-        ui.press("id:lock-orientation").unwrap();
+        ui.press("id:act-lock").unwrap();
         ui.wait_for_within(
             "text:can=true locked=true status=locked",
             Duration::from_secs(2),
@@ -1934,7 +1907,7 @@ mod tests {
             Duration::from_secs(2),
         )
         .unwrap();
-        ui.press("id:lock-orientation").unwrap();
+        ui.press("id:act-lock").unwrap();
         ui.wait_for_within(
             "text:can=true locked=false status=lock-denied",
             Duration::from_secs(2),

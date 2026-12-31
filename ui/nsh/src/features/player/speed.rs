@@ -20,16 +20,6 @@ fn nearest(rates: &[u16], target: f64) -> Option<u16> {
 }
 
 impl Player {
-    pub(super) fn speed_anchor_tool(self) -> Tool {
-        if self.menu_parent_untracked().is_some() {
-            Tool::More
-        } else if self.toolbar().visible(Tool::Rate) || self.portrait_fullscreen() {
-            Tool::Rate
-        } else {
-            Tool::More
-        }
-    }
-
     fn current_rate(self, hold: bool) -> u16 {
         let rate = (self.speed.get() * 100.).round() as u16;
         if hold {
@@ -51,32 +41,14 @@ impl Player {
     }
 
     fn save_rate(self, hold: bool, rate: u16) {
-        let t = self.triggers;
-        if t.saving.get_untracked() {
-            return;
-        }
-        self.levels.flush_volume();
-        let expected = self.shell.preferences.get_untracked();
-        let mut next = expected.clone();
-        if hold {
-            next.hold_rate = match t.hold_source.get_untracked() {
-                Some((saved, mode)) if rate == saved && !HOLD_RATES.contains(&rate) => mode,
-                _ => HoldRate::Fixed(rate),
-            };
-        } else {
-            next.rate_percent = rate;
-        }
-        if next == expected {
-            return;
-        }
-        let client = self.shell.client.get();
-        t.saving.set(true);
-        t.save.start(async move {
-            let saved = client.update_preferences(expected, next).await;
-            self.shell.preferences.set(client.preferences());
-            t.saving.set(false);
-            if let Err(error) = saved {
-                self.message(describe(&error));
+        self.save_playback_preference(|next| {
+            if hold {
+                next.hold_rate = match self.triggers.hold_source.get_untracked() {
+                    Some((saved, mode)) if rate == saved && !HOLD_RATES.contains(&rate) => mode,
+                    _ => HoldRate::Fixed(rate),
+                };
+            } else {
+                next.rate_percent = rate;
             }
         });
     }
@@ -133,11 +105,24 @@ impl Player {
         }
     }
 
-    pub(super) fn speed_panel(self) -> View {
+    pub(super) fn speed_panel(self, tool: Option<Tool>) -> View {
         let ctx = self.shell.ui_ctx;
-        let tool = self.speed_anchor_tool();
+        let width = move || {
+            let safe = ctx.get().safe_width();
+            if tool.is_some() {
+                POPOVER_WIDTH.min(safe - 16.).max(1.)
+            } else {
+                safe
+            }
+        };
+        let body = scroll().w_full().flex_1().min_h_0().child(dynamic(move || {
+            let hold = self.triggers.hold_source.get().is_some();
+            untracked(|| self.speed_controls(hold, width))
+        }));
+        let Some(tool) = tool else {
+            return self.phone_options_sheet(Menu::Speed, panel_height(), body);
+        };
         let room = signal(None::<f32>);
-        let width = move || POPOVER_WIDTH.min(ctx.get().safe_width() - 16.).max(1.);
         let height = move || {
             let max_h = room.get().unwrap_or(ctx.get().viewport.height.0).max(1.);
             px(panel_height().min(max_h))
@@ -147,10 +132,7 @@ impl Player {
             .w(move || px(width()))
             .h(height)
             .py(px(if crate::terminal() { 0. } else { 6. }))
-            .child(scroll().w_full().flex_1().min_h_0().child(dynamic(move || {
-                let hold = self.triggers.hold_source.get().is_some();
-                untracked(|| self.speed_controls(hold, width))
-            })));
+            .child(body);
         ui_nsh_widgets::sheet::anchored_popover(
             self.triggers.anchor(tool),
             panel,

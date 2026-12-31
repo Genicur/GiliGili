@@ -755,6 +755,7 @@ mod tests {
     #[test]
     fn resolve_resume_enforces_part_duration_and_completion_wrap() {
         let parts = [1, 2].map(|n| VideoPart {
+            display_aspect: None,
             number: NonZeroU32::new(n).unwrap(),
             cid: NonZeroU64::new(u64::from(n)).unwrap(),
             title: String::new(),
