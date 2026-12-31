@@ -3279,6 +3279,50 @@ fn phone_landscape_auto_fullscreen_and_portrait_return_flow() -> Result<(), Stri
 }
 
 #[test]
+fn phone_rotation_follows_screen_across_layout_breakpoints() -> Result<(), String> {
+    let (_dir, mut ui, log) = start_rotatable_fixture::<PhoneWithOwner>(320., 568., 320)?;
+    ui.wait_for("label:进入全屏")?;
+    ui.send_host_event("test.active", json!(true))?;
+    let player = ui.screen().id("id:native-player")?;
+    log.lock().unwrap().clear();
+    ui.set_viewport(Size::new(px(568.), px(320.)))?;
+    ui.wait_for("id:player-exit-fullscreen")?;
+    ui.set_viewport(Size::new(px(844.), px(390.)))?;
+    ui.set_viewport(Size::new(px(960.), px(500.)))?;
+    ui.set_viewport(Size::new(px(500.), px(500.)))?;
+    assert!(ui.screen().id("id:player-exit-fullscreen").is_ok());
+    ui.set_viewport(Size::new(px(500.), px(960.)))?;
+    ui.wait_for("label:进入全屏")?;
+    assert_eq!(ui.screen().id("id:native-player")?, player);
+    assert_eq!(
+        *log.lock().unwrap(),
+        [
+            ("fullscreen".into(), json!(true)),
+            ("fullscreen".into(), json!(false)),
+            ("rotate".into(), json!("release")),
+        ]
+    );
+    ui.set_viewport(Size::new(px(640.), px(360.)))?;
+    ui.wait_for("id:player-exit-fullscreen")?;
+    ui.set_environment("landscape cutout", |env| {
+        env.safe_area.left = px(48.);
+    })?;
+    log.lock().unwrap().clear();
+    ui.press("id:player-exit-fullscreen")?;
+    ui.wait_for("label:进入全屏")?;
+    ui.set_environment("hide system bars", |env| env.safe_area.left = px(0.))?;
+    assert!(ui.screen().id("id:player-exit-fullscreen").is_err());
+    assert_eq!(
+        *log.lock().unwrap(),
+        [
+            ("rotate".into(), json!("return_portrait")),
+            ("fullscreen".into(), json!(false)),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
 fn phone_opening_in_landscape_starts_fullscreen() -> Result<(), String> {
     let (_dir, mut ui, log) = start_rotatable_fixture::<PhoneWithOwner>(844., 390., 390)?;
     ui.wait_for("id:player-exit-fullscreen")?;

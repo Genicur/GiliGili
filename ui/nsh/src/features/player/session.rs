@@ -1179,7 +1179,9 @@ impl Player {
         if fullscreen && self.can_auto_fullscreen() {
             let portrait = policy.auto_fullscreen_on_portrait(untracked(|| self.inline_aspect()));
             if self.is_fullscreen_untracked() {
-                if policy.is_phone() && !policy.is_landscape() && !portrait {
+                if policy.phone_orientation() == Some(crate::policy::PhoneOrientation::Portrait)
+                    && !portrait
+                {
                     self.set_full(false);
                 }
             } else if policy.is_tablet()
@@ -1596,9 +1598,7 @@ impl Player {
             crate::host::post(crate::host::FULLSCREEN, Value::Bool(true));
             if !self.audio_only() {
                 let aspect = untracked(|| self.inline_aspect());
-                if policy.auto_landscape_fullscreen(can_rotate, aspect)
-                    && policy.window != crate::policy::WindowClass::ShortWide
-                {
+                if policy.auto_landscape_fullscreen(can_rotate, aspect) {
                     crate::host::post(crate::host::ROTATE, Value::String("landscape".into()));
                 }
             }

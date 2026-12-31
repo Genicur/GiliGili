@@ -40,6 +40,7 @@ final class GiliGiliScene: UIResponder, UIWindowSceneDelegate {
         let window = GiliGiliWindow(windowScene: scene)
         let controller = GiliGiliController()
         #if os(iOS)
+        controller.sceneWindow = window
         for context in connectionOptions.urlContexts {
             controller.receiveIncomingURL(context.url)
         }
@@ -197,10 +198,12 @@ final class GiliGiliController: UIViewController {
     private var host: UnsafeMutableRawPointer?
     #if os(iOS)
     let documents = SettingsDocument()
+    fileprivate weak var sceneWindow: UIWindow?
     private var fullscreen = false
     private var lockedOrientations: UIInterfaceOrientationMask?
     private var overriddenOrientation = false
     private var lastCanRotate: Bool?
+    private var lastMultiWindow = false
     private var inPiP = false
     private var pendingURLs: [URL] = []
     private var lastDirectLink = Date.distantPast
@@ -294,9 +297,18 @@ final class GiliGiliController: UIViewController {
         cache = caches.appendingPathComponent("giligili/cache", isDirectory: true)
         #endif
         GiliGiliVideoSource.configureLocalRoot(files.appendingPathComponent("giligili", isDirectory: true))
+        #if os(iOS)
+        let screen = sceneWindow?.windowScene?.screen.bounds.size ?? view.bounds.size
+        let multiWindow = sceneWindow?.windowScene.map { !isFullScreenScene($0) } ?? false
+        lastMultiWindow = multiWindow
+        #else
+        let screen = view.bounds.size
+        let multiWindow = false
+        #endif
         host = files.path.withCString { filesPtr in
             cache.path.withCString { cachePtr in
-                giligili_install(Unmanaged.passUnretained(view).toOpaque(), filesPtr, cachePtr)
+                giligili_install(Unmanaged.passUnretained(view).toOpaque(), filesPtr, cachePtr,
+                                 Double(min(screen.width, screen.height)), multiWindow)
             }
         }
         #if os(iOS)
@@ -506,26 +518,28 @@ final class GiliGiliController: UIViewController {
     }
 
     func updateRotationAvailability() {
-        guard let host else { return }
+        guard let host, let scene = view.window?.windowScene else { return }
+        let multiWindow = !isFullScreenScene(scene)
         let allowed = canRotateNow()
         if !allowed {
             releaseOrientation()
         }
-        if lastCanRotate != allowed {
+        if lastCanRotate != allowed || lastMultiWindow != multiWindow {
             lastCanRotate = allowed
-            giligili_can_rotate(host, allowed)
+            lastMultiWindow = multiWindow
+            giligili_can_rotate(host, allowed, multiWindow)
         }
     }
 
     private func isFullScreenScene(_ scene: UIWindowScene) -> Bool {
-        let windowSize = view.window?.bounds.size ?? .zero
+        let windowSize = (view.window ?? sceneWindow)?.bounds.size ?? .zero
         let screenSize = scene.screen.bounds.size
         guard windowSize.width > 0, windowSize.height > 0,
               screenSize.width > 0, screenSize.height > 0 else {
             return false
         }
-        return abs(windowSize.width - screenSize.width) <= 1.0
-            && abs(windowSize.height - screenSize.height) <= 1.0
+        return abs(min(windowSize.width, windowSize.height) - min(screenSize.width, screenSize.height)) <= 1.0
+            && abs(max(windowSize.width, windowSize.height) - max(screenSize.width, screenSize.height)) <= 1.0
     }
 
     private func canRotateNow() -> Bool {

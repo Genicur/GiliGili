@@ -5,7 +5,9 @@ import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.view.OrientationEventListener;
+import android.view.Surface;
 import java.util.function.IntConsumer;
 
 /** A temporary request for the fullscreen Activity only. Never change the system rotation lock. */
@@ -17,8 +19,10 @@ public final class WindowRotation {
         boolean inPip();
         int requestedOrientation();
         void setRequestedOrientation(int orientation);
-        default boolean canDetectOrientation() { return false; }
-        default void setPortraitWatcherEnabled(boolean enabled) {}
+        boolean canDetectOrientation();
+        boolean autoRotateEnabled();
+        boolean naturalLandscape();
+        void setWatcherEnabled(boolean enabled);
     }
 
     private static final class ActivityHost implements Host {
@@ -51,7 +55,15 @@ public final class WindowRotation {
         @Override public boolean canDetectOrientation() {
             return orientationListener != null && orientationListener.canDetectOrientation();
         }
-        @Override public void setPortraitWatcherEnabled(boolean enabled) {
+        @Override public boolean autoRotateEnabled() {
+            return Settings.System.getInt(activity.getContentResolver(), Settings.System.ACCELEROMETER_ROTATION, 0) != 0;
+        }
+        @Override public boolean naturalLandscape() {
+            int rotation = activity.getDisplay().getRotation();
+            boolean sideways = rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270;
+            return (configuration().orientation == Configuration.ORIENTATION_LANDSCAPE) != sideways;
+        }
+        @Override public void setWatcherEnabled(boolean enabled) {
             if (orientationListener == null || watching == enabled) return;
             watching = enabled;
             if (enabled) orientationListener.enable();
@@ -59,12 +71,17 @@ public final class WindowRotation {
         }
     }
 
+    private enum Hold {
+        LANDSCAPE, PORTRAIT, RETURN_PORTRAIT
+    }
+
+    private static final String HOLD = "orientationHold";
     private static final String PREVIOUS = "orientationBeforeFullscreen";
     private static final String LOCKED = "orientationLocked";
     private final Host host;
     private Integer previous;
     private boolean locked;
-    private boolean returningToPortrait;
+    private Hold hold;
     private boolean active = true;
     private int lastPhysicalDegrees = OrientationEventListener.ORIENTATION_UNKNOWN;
 
@@ -82,6 +99,8 @@ public final class WindowRotation {
         if (state != null) {
             if (state.containsKey(PREVIOUS)) previous = state.getInt(PREVIOUS);
             locked = state.getBoolean(LOCKED, false);
+            String saved = state.getString(HOLD);
+            if (saved != null) hold = Hold.valueOf(saved);
         }
     }
 
@@ -94,7 +113,7 @@ public final class WindowRotation {
     }
 
     public boolean isReturningToPortrait() {
-        return returningToPortrait;
+        return hold == Hold.RETURN_PORTRAIT;
     }
 
     public static boolean isReleaseMode(String mode) {
@@ -134,73 +153,79 @@ public final class WindowRotation {
             release();
             return true;
         }
-        if ("return_portrait".equals(mode)) {
-            locked = false;
-            if (!available()) {
-                release();
-                return false;
-            }
-            if (host.configuration().orientation != Configuration.ORIENTATION_LANDSCAPE
-                    || !host.canDetectOrientation()) {
-                release();
-                return true;
-            }
-            if (previous == null) previous = host.requestedOrientation();
-            returningToPortrait = true;
-            lastPhysicalDegrees = OrientationEventListener.ORIENTATION_UNKNOWN;
-            host.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT);
-            host.setPortraitWatcherEnabled(active);
+        boolean returning = "return_portrait".equals(mode);
+        if (!available()) {
+            if (returning) release();
+            return false;
+        }
+        int current = host.configuration().orientation;
+        int next = targetOrientation(returning ? "portrait" : mode, current);
+        if (next == ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) return false;
+        if (returning && (current != Configuration.ORIENTATION_LANDSCAPE || !host.canDetectOrientation())) {
+            release();
             return true;
         }
-        if (!available()) return false;
-        Configuration config = host.configuration();
-        int next = targetOrientation(mode, config.orientation);
-        if (next == ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) return false;
-        clearPortraitReturn();
         if (previous == null) previous = host.requestedOrientation();
-        if ("lock".equals(mode)) locked = true;
+        locked = !returning && (locked || "lock".equals(mode));
+        hold = null;
+        if (returning) {
+            hold = Hold.RETURN_PORTRAIT;
+        } else if (!locked && host.canDetectOrientation() && host.autoRotateEnabled()) {
+            hold = next == ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE ? Hold.LANDSCAPE : Hold.PORTRAIT;
+        }
+        lastPhysicalDegrees = OrientationEventListener.ORIENTATION_UNKNOWN;
         host.setRequestedOrientation(next);
+        host.setWatcherEnabled(active && hold != null);
         return true;
     }
 
     public void onFullscreenChanged(boolean fullscreen) {
         if (fullscreen) {
-            clearPortraitReturn();
-        } else if (!returningToPortrait) {
+            if (isReturningToPortrait()) release();
+        } else if (!isReturningToPortrait()) {
             release();
         }
     }
 
     public void setActive(boolean active) {
         this.active = active;
-        host.setPortraitWatcherEnabled(active && returningToPortrait);
+        lastPhysicalDegrees = OrientationEventListener.ORIENTATION_UNKNOWN;
+        host.setWatcherEnabled(active && hold != null);
     }
 
     public void onConfigurationChanged() {
-        maybeReleasePortraitReturn();
+        releaseIfAligned();
     }
 
     void onPhysicalOrientationChanged(int degrees) {
+        if (!active || hold == null) return;
         lastPhysicalDegrees = degrees;
-        maybeReleasePortraitReturn();
+        releaseIfAligned();
     }
 
-    private void maybeReleasePortraitReturn() {
-        if (!returningToPortrait) return;
-        if (!isUprightPortraitDegrees(lastPhysicalDegrees)) return;
-        if (host.configuration().orientation != Configuration.ORIENTATION_PORTRAIT) return;
-        release();
-    }
-
-    private void clearPortraitReturn() {
-        returningToPortrait = false;
-        lastPhysicalDegrees = OrientationEventListener.ORIENTATION_UNKNOWN;
-        host.setPortraitWatcherEnabled(false);
+    private void releaseIfAligned() {
+        if (hold == null || lastPhysicalDegrees == OrientationEventListener.ORIENTATION_UNKNOWN) return;
+        boolean landscape = hold == Hold.LANDSCAPE;
+        int target = landscape ? Configuration.ORIENTATION_LANDSCAPE : Configuration.ORIENTATION_PORTRAIT;
+        if (host.configuration().orientation != target) return;
+        int degrees = lastPhysicalDegrees;
+        boolean aligned = landscape != host.naturalLandscape()
+                ? Math.abs(degrees % 180 - 90) <= 30
+                : isUprightPortraitDegrees(degrees) || (landscape && Math.abs(degrees - 180) <= 30);
+        if (!aligned) return;
+        if (isReturningToPortrait() || host.autoRotateEnabled()) {
+            release();
+        } else {
+            hold = null;
+            host.setWatcherEnabled(false);
+        }
     }
 
     public void release() {
         locked = false;
-        clearPortraitReturn();
+        hold = null;
+        lastPhysicalDegrees = OrientationEventListener.ORIENTATION_UNKNOWN;
+        host.setWatcherEnabled(false);
         if (previous == null) return;
         int request = previous;
         previous = null;
@@ -210,5 +235,6 @@ public final class WindowRotation {
     public void save(Bundle state) {
         if (previous != null) state.putInt(PREVIOUS, previous);
         if (locked) state.putBoolean(LOCKED, true);
+        if (hold != null) state.putString(HOLD, hold.name());
     }
 }

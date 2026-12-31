@@ -30,7 +30,7 @@ use nsh_core::element::ImageSrc;
 use super::*;
 use crate::{
     layouts::detail::{Layout, StageHeightMode},
-    policy::UiFamily,
+    policy::{PhoneOrientation, UiFamily},
 };
 use comments::{Discussion, Interaction, Tool as CommentTool};
 use kit::{
@@ -1497,49 +1497,51 @@ impl Details {
                 untracked(|| this.load_online_viewers());
             });
         }
-        let was_short_wide = stored(false);
+        let last_orientation = stored(None);
         effect(move || {
             let policy = this.shell.policy();
             let can_rotate = this.shell.can_rotate.get();
-            let in_pip = this.shell.in_pip.get();
-            let active = lifecycle() != Lifecycle::Background;
-            if !active || in_pip {
+            if lifecycle() == Lifecycle::Background || this.shell.in_pip.get() {
                 return;
             }
-            let short_wide = policy.window == crate::policy::WindowClass::ShortWide;
-            let prev_short_wide = was_short_wide.replace(short_wide);
-            if short_wide && !prev_short_wide {
-                this.shell.clear_manual_rotation();
-                if !this.player.is_fullscreen_untracked()
-                    && !untracked(|| this.player.audio_only())
-                    && !this.player.has_error_untracked()
-                    && !untracked(|| this.modal_open())
-                    && untracked(|| keyboard_height().0 <= policy.safe_area.bottom)
-                    && policy.auto_fullscreen_on_landscape(
-                        can_rotate,
-                        untracked(|| this.player.inline_aspect()),
-                    )
-                {
-                    untracked(|| this.player.set_full(true));
-                }
-            } else if !short_wide && prev_short_wide {
-                let manual = this.shell.take_manual_rotation();
-                if !manual
-                    && this.player.is_fullscreen_untracked()
-                    && !this.shell.orientation_locked_untracked()
-                    && !this.player.is_locked_untracked()
-                    && !untracked(|| this.player.audio_only())
-                    && !untracked(|| this.player.showing_story())
-                    && !this.player.downloading.get_untracked()
-                    && untracked(|| keyboard_height().0 <= policy.safe_area.bottom)
-                    && policy.auto_exit_fullscreen_on_portrait(
-                        can_rotate,
-                        untracked(|| this.player.inline_aspect()),
-                    )
-                {
-                    untracked(|| this.player.set_full(false));
-                }
+            let Some(orientation) = policy.phone_orientation() else {
+                return;
+            };
+            let previous = last_orientation.replace(Some(orientation));
+            if previous == Some(orientation) {
+                return;
             }
+            let manual = this.shell.take_manual_rotation();
+            untracked(|| {
+                if manual
+                    || this.player.audio_only()
+                    || keyboard_height().0 > policy.safe_area.bottom
+                    || !policy.follows_rotation(can_rotate, this.player.inline_aspect())
+                {
+                    return;
+                }
+                match orientation {
+                    PhoneOrientation::Landscape => {
+                        if !this.player.is_fullscreen_untracked()
+                            && !this.player.has_error_untracked()
+                            && !this.modal_open()
+                        {
+                            this.player.set_full(true);
+                        }
+                    }
+                    PhoneOrientation::Portrait => {
+                        if previous.is_some()
+                            && this.player.is_fullscreen_untracked()
+                            && !this.shell.orientation_locked_untracked()
+                            && !this.player.is_locked_untracked()
+                            && !this.player.showing_story()
+                            && !this.player.downloading.get_untracked()
+                        {
+                            this.player.set_full(false);
+                        }
+                    }
+                }
+            });
         });
         if tablet_upload {
             this.observe_split(sidebar);

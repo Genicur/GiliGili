@@ -539,7 +539,7 @@ struct Shell {
     caps: Capabilities,
     command_modifier_override: Option<bool>,
     owner: Owner,
-    can_rotate: Signal<bool>,
+    can_rotate: Memo<bool>,
     orientation: Signal<OrientationMode>,
     orientation_epoch: Stored<u64>,
     manual_rotate: Stored<bool>,
@@ -838,10 +838,7 @@ impl Shell {
     }
 
     fn rotate_screen(self, denied: impl FnOnce() + 'static) {
-        if !self.can_rotate.get_untracked()
-            || self.in_pip.get_untracked()
-            || self.policy_untracked().multi_window
-        {
+        if !self.can_rotate.get_untracked() {
             return;
         }
         self.manual_rotate.replace(true);
@@ -870,11 +867,7 @@ impl Shell {
         changed: impl FnOnce(bool) + 'static,
         denied: impl FnOnce() + 'static,
     ) {
-        if lock
-            && (!self.can_rotate.get_untracked()
-                || self.in_pip.get_untracked()
-                || self.policy_untracked().multi_window)
-        {
+        if lock && !self.can_rotate.get_untracked() {
             denied();
             return;
         }
@@ -1441,16 +1434,25 @@ fn with_shell(page: fn(Shell) -> View) -> impl IntoElement {
                 }
                 theme::install(preferences, tv);
                 let multi_window = signal(!tv && initial_multi_window);
-                let can_rotate = signal(!tv && initial_rotation == Some(true));
+                let rotation_available = signal(!tv && initial_rotation == Some(true));
+                let in_pip = signal(false);
+                let can_rotate = computed(move || {
+                    rotation_available.get() && !multi_window.get() && !in_pip.get()
+                });
                 let orientation = signal(OrientationMode::Unlocked);
                 let orientation_epoch = stored(0u64);
+                let manual_rotate = stored(false);
+                let reset_orientation = move || {
+                    orientation_epoch.with(|e| *e += 1);
+                    manual_rotate.replace(false);
+                    orientation.set(OrientationMode::Unlocked);
+                };
                 if !tv {
                     host::on_event(host::MULTI_WINDOW, move |value| {
                         if let Some(active) = value.as_bool() {
                             multi_window.set(active);
                             if active {
-                                orientation_epoch.with(|e| *e += 1);
-                                orientation.set(OrientationMode::Unlocked);
+                                reset_orientation();
                             }
                         }
                     });
@@ -1458,21 +1460,18 @@ fn with_shell(page: fn(Shell) -> View) -> impl IntoElement {
                 if !tv && initial_rotation.is_some() {
                     host::on_event(host::CAN_ROTATE, move |value| {
                         let allowed = value.as_bool() == Some(true);
-                        can_rotate.set(allowed);
+                        rotation_available.set(allowed);
                         if !allowed {
-                            orientation_epoch.with(|e| *e += 1);
-                            orientation.set(OrientationMode::Unlocked);
+                            reset_orientation();
                         }
                     });
                 }
-                let in_pip = signal(false);
                 if caps.pip {
                     host::on_event(host::PIP_MODE, move |value| {
                         if let Some(active) = value.as_bool() {
                             in_pip.set(active);
                             if active {
-                                orientation_epoch.with(|e| *e += 1);
-                                orientation.set(OrientationMode::Unlocked);
+                                reset_orientation();
                             }
                         }
                     });
@@ -1551,7 +1550,7 @@ fn with_shell(page: fn(Shell) -> View) -> impl IntoElement {
                         can_rotate,
                         orientation,
                         orientation_epoch,
-                        manual_rotate: stored(false),
+                        manual_rotate,
                         search_cache: stored(features::search::Cache::default()),
                         watched_epoch: signal(0u64),
                         in_pip,
@@ -1887,7 +1886,7 @@ mod tests {
         ui.send_host_event("giligili.pipMode", serde_json::json!(true))
             .unwrap();
         ui.wait_for_within(
-            "text:can=true locked=false status=locked",
+            "text:can=false locked=false status=locked",
             Duration::from_secs(2),
         )
         .unwrap();
@@ -1903,13 +1902,13 @@ mod tests {
         ui.send_host_event("giligili.multiWindow", serde_json::json!(true))
             .unwrap();
         ui.wait_for_within(
-            "text:can=true locked=false status=locked",
+            "text:can=false locked=false status=locked",
             Duration::from_secs(2),
         )
         .unwrap();
         ui.press("id:act-lock").unwrap();
         ui.wait_for_within(
-            "text:can=true locked=false status=lock-denied",
+            "text:can=false locked=false status=lock-denied",
             Duration::from_secs(2),
         )
         .unwrap();

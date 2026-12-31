@@ -4,10 +4,10 @@
 #include <stddef.h>
 
 // Calls to this interface are serialized by UIKit's main actor.
-void *giligili_install(void *parent, const char *files, const char *cache);
+void *giligili_install(void *parent, const char *files, const char *cache, double screen_short_side, bool multi_window);
 void giligili_close(void *host);
 void giligili_scan_qr_result(int32_t status, const uint8_t *bytes, size_t count);
-void giligili_can_rotate(void *host, bool allowed);
+void giligili_can_rotate(void *host, bool allowed, bool multi_window);
 void giligili_rotate_result(uint64_t request, bool ok);
 void giligili_pip_mode(void *host, bool active);
 void giligili_pip_result(uint64_t request, bool ok);

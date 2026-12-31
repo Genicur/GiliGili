@@ -154,6 +154,12 @@ pub enum UiFamily {
     LargeScreen,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PhoneOrientation {
+    Portrait,
+    Landscape,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Experience {
     Tv,
@@ -767,40 +773,51 @@ impl UiContext {
         w >= h || h - video_h < 180.
     }
 
-    /// On Phone with rotation available, entering fullscreen on a landscape video (`aspect >= 1.15`)
-    /// automatically requests landscape orientation while keeping portrait videos upright.
-    pub fn auto_landscape_fullscreen(&self, can_rotate: bool, source_aspect: f32) -> bool {
+    pub(crate) fn phone_orientation(&self) -> Option<PhoneOrientation> {
+        let (w, h) = (self.viewport.width.0, self.viewport.height.0);
+        if !self.is_phone() || !w.is_finite() || !h.is_finite() || w <= 0. || h <= 0. {
+            return None;
+        }
+        if w >= h * 1.25 {
+            Some(PhoneOrientation::Landscape)
+        } else if h >= w * 1.25 {
+            Some(PhoneOrientation::Portrait)
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn follows_rotation(&self, can_rotate: bool, aspect: f32) -> bool {
         self.is_phone()
-            && !self.multi_window
-            && can_rotate
-            && source_aspect.is_finite()
-            && source_aspect >= 1.15
+            && self.supports_orientation_controls(can_rotate)
+            && aspect.is_finite()
+            && aspect >= 1.15
+    }
+
+    pub fn auto_landscape_fullscreen(&self, can_rotate: bool, source_aspect: f32) -> bool {
+        self.phone_orientation() == Some(PhoneOrientation::Portrait)
+            && self.follows_rotation(can_rotate, source_aspect)
     }
 
     pub fn auto_fullscreen_on_landscape(&self, can_rotate: bool, source_aspect: f32) -> bool {
-        self.window == WindowClass::ShortWide
-            && self.auto_landscape_fullscreen(can_rotate, source_aspect)
+        self.phone_orientation() == Some(PhoneOrientation::Landscape)
+            && self.follows_rotation(can_rotate, source_aspect)
     }
 
     pub(crate) fn portrait_player(&self, aspect: f32) -> bool {
-        self.is_phone() && !self.multi_window && !self.is_landscape() && aspect > 0. && aspect < 1.
+        self.phone_orientation() == Some(PhoneOrientation::Portrait)
+            && !self.multi_window
+            && aspect > 0.
+            && aspect < 1.
     }
 
     pub(crate) fn auto_fullscreen_on_portrait(&self, aspect: f32) -> bool {
         self.portrait_player(aspect) && aspect <= 0.65
     }
 
-    pub fn auto_exit_fullscreen_on_portrait(&self, can_rotate: bool, source_aspect: f32) -> bool {
-        self.window == WindowClass::Compact
-            && !self.is_landscape()
-            && self.auto_landscape_fullscreen(can_rotate, source_aspect)
-    }
-
-    pub const fn return_portrait_on_exit_fullscreen(&self, can_rotate: bool) -> bool {
-        self.is_phone()
-            && !self.multi_window
-            && can_rotate
-            && matches!(self.window, WindowClass::ShortWide)
+    pub fn return_portrait_on_exit_fullscreen(&self, can_rotate: bool) -> bool {
+        self.phone_orientation() == Some(PhoneOrientation::Landscape)
+            && self.supports_orientation_controls(can_rotate)
     }
 
     pub const fn supports_orientation_controls(&self, can_rotate: bool) -> bool {
@@ -1368,15 +1385,12 @@ mod tests {
         assert!(phone.auto_landscape_fullscreen(true, 16. / 9.));
         assert!(!phone.auto_landscape_fullscreen(true, 9. / 16.));
         assert!(!phone.auto_fullscreen_on_landscape(true, 16. / 9.));
-        assert!(phone.auto_exit_fullscreen_on_portrait(true, 16. / 9.));
         assert!(phone.auto_fullscreen_on_portrait(9. / 16.));
         assert!(phone.auto_fullscreen_on_portrait(9. / 20.));
         assert!(phone.portrait_player(3. / 4.));
         assert!(!phone.auto_fullscreen_on_portrait(3. / 4.));
         assert!(!phone.portrait_player(1.));
         assert!(!phone.with_multi_window(true).portrait_player(9. / 16.));
-        assert!(!phone.auto_exit_fullscreen_on_portrait(true, 9. / 16.));
-        assert!(!phone.auto_exit_fullscreen_on_portrait(false, 16. / 9.));
         assert!(!phone.return_portrait_on_exit_fullscreen(true));
 
         let phone_land = ctx(
@@ -1390,7 +1404,7 @@ mod tests {
         assert!(phone_land.auto_fullscreen_on_landscape(true, 16. / 9.));
         assert!(!phone_land.auto_fullscreen_on_landscape(false, 16. / 9.));
         assert!(!phone_land.auto_fullscreen_on_landscape(true, 9. / 16.));
-        assert!(!phone_land.auto_exit_fullscreen_on_portrait(true, 16. / 9.));
+        assert!(!phone_land.auto_landscape_fullscreen(true, 16. / 9.));
         assert!(!phone_land.portrait_player(9. / 16.));
         assert!(phone_land.return_portrait_on_exit_fullscreen(true));
         assert!(!phone_land.return_portrait_on_exit_fullscreen(false));
@@ -1403,14 +1417,12 @@ mod tests {
         assert!(!tablet.supports_orientation_controls(false));
         assert!(!tablet.auto_landscape_fullscreen(true, 16. / 9.));
         assert!(!tablet.auto_fullscreen_on_landscape(true, 16. / 9.));
-        assert!(!tablet.auto_exit_fullscreen_on_portrait(true, 16. / 9.));
         assert!(!tablet.portrait_player(9. / 16.));
         assert!(!tablet.return_portrait_on_exit_fullscreen(true));
 
         assert!(!tv.supports_orientation_controls(true));
         assert!(!tv.auto_landscape_fullscreen(true, 16. / 9.));
         assert!(!tv.auto_fullscreen_on_landscape(true, 16. / 9.));
-        assert!(!tv.auto_exit_fullscreen_on_portrait(true, 16. / 9.));
         assert!(!tv.portrait_player(9. / 16.));
         assert!(!tv.return_portrait_on_exit_fullscreen(true));
     }

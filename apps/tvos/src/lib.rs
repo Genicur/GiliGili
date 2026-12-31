@@ -29,6 +29,7 @@ use std::{
 };
 
 static CAN_ROTATE: AtomicBool = AtomicBool::new(false);
+static MULTI_WINDOW: AtomicBool = AtomicBool::new(false);
 static ROTATE_ID: AtomicU64 = AtomicU64::new(1);
 static ROTATE_CALLS: Mutex<Option<HashMap<u64, HostCall>>> = Mutex::new(None);
 static PIP_ID: AtomicU64 = AtomicU64::new(1);
@@ -80,6 +81,8 @@ pub unsafe extern "C" fn giligili_install(
     parent: *mut UIView,
     files: *const c_char,
     cache: *const c_char,
+    screen_short_side: f64,
+    multi_window: bool,
 ) -> *mut AppView {
     let Some(mtm) = MainThreadMarker::new() else {
         return ptr::null_mut();
@@ -119,15 +122,13 @@ pub unsafe extern "C" fn giligili_install(
     const TV: bool = cfg!(target_os = "tvos");
     const UI_SCALE: f64 = if TV { 1.85 } else { 1.0 };
     let bounds = parent.bounds();
-    let min_side = bounds.size.width.min(bounds.size.height);
-    let smallest_width_dp = if min_side.is_finite() && min_side > 0.0 {
-        (min_side / UI_SCALE).round() as u32
-    } else {
-        584
-    };
+    let smallest_width_dp = (screen_short_side.is_finite() && screen_short_side > 0.0)
+        .then(|| (screen_short_side / UI_SCALE).round() as u32);
     let view = AppView::new(mtm, bounds, options);
     let host = view.host();
-    CAN_ROTATE.store(!TV, Ordering::Relaxed);
+    let can_rotate = !TV && !multi_window;
+    CAN_ROTATE.store(can_rotate, Ordering::Relaxed);
+    MULTI_WINDOW.store(multi_window, Ordering::Relaxed);
     let params = json!({
         "tv": TV,
         "device_kind": if TV { "apple_tv" } else { "handheld" },
@@ -144,7 +145,8 @@ pub unsafe extern "C" fn giligili_install(
         "playback_tuning": true,
         "caption_drag": true,
         "pip": !TV,
-        "can_rotate": !TV,
+        "can_rotate": can_rotate,
+        "multi_window": multi_window,
         "incoming": !TV,
         "foreground_links": !TV,
         "clipboard": !TV,
@@ -162,6 +164,7 @@ pub unsafe extern "C" fn giligili_install(
     host.handle("giligili.getEnvironment", move |call| {
         let mut current = environment.clone();
         current["can_rotate"] = Value::Bool(CAN_ROTATE.load(Ordering::Relaxed));
+        current["multi_window"] = Value::Bool(MULTI_WINDOW.load(Ordering::Relaxed));
         call.resolve(current);
     });
     host.handle("giligili.codecs", |call| {
@@ -371,6 +374,7 @@ pub unsafe extern "C" fn giligili_install(
             "giligili.fullscreen",
             "giligili.rotate",
             "giligili.canRotate",
+            "giligili.multiWindow",
             "giligili.pip",
             "giligili.pipMode",
             "giligili.finish",
@@ -472,12 +476,22 @@ pub unsafe extern "C" fn giligili_open_url(host: *mut AppView, url: *const c_cha
 /// # Safety
 /// The handle must come from giligili_install and still be owned by GiliGiliController.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn giligili_can_rotate(host: *mut AppView, allowed: bool) {
+pub unsafe extern "C" fn giligili_can_rotate(
+    host: *mut AppView,
+    allowed: bool,
+    multi_window: bool,
+) {
     CAN_ROTATE.store(allowed, Ordering::Relaxed);
+    let changed = MULTI_WINDOW.swap(multi_window, Ordering::Relaxed) != multi_window;
     if host.is_null() {
         return;
     }
     let view = unsafe { &*host };
+    if changed {
+        let _ = view
+            .host()
+            .send("giligili.multiWindow", Value::Bool(multi_window));
+    }
     let _ = view.host().send("giligili.canRotate", Value::Bool(allowed));
 }
 
