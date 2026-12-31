@@ -203,32 +203,33 @@ impl Playback {
     }
 
     pub fn poll(&mut self, events: &Events) -> bool {
-        let Some(update) = self.player.poll() else {
-            return false;
-        };
-        let next_frame = update.frame.is_some();
+        let mut next_frame = false;
         let mut report = false;
-        if let Some(frame) = update.frame {
-            self.frames += 1;
-            if self.frame.is_none() {
-                self.first_frame = Some(self.started.elapsed().as_millis() as u64);
-                report = true;
+        while let Some(update) = self.player.poll() {
+            if let Some(frame) = update.frame {
+                next_frame = true;
+                self.frames += 1;
+                if self.frame.is_none() {
+                    self.first_frame = Some(self.started.elapsed().as_millis() as u64);
+                    report = true;
+                }
+                if frame.caption != self.frame.as_ref().and_then(|f| f.caption) {
+                    let bounds =
+                        frame.caption.map_or_else(|| json!({"id": self.id}), |rect| json!(rect));
+                    events.emit("captionBounds", bounds);
+                }
+                self.frame = Some(frame);
             }
-            if frame.caption != self.frame.as_ref().and_then(|f| f.caption) {
-                let bounds = frame.caption.map_or_else(|| json!({"id": self.id}), |rect| json!(rect));
-                events.emit("captionBounds", bounds);
+            if let Some(mut status) = update.status {
+                report |= self.status.phase != status.phase
+                    || self.status.seek_revision != status.seek_revision
+                    || self.status.speed != status.speed
+                    || self.status.display_size != status.display_size
+                    || self.emitted.elapsed()
+                        >= Duration::from_millis(if self.clock.live { 1000 } else { 200 });
+                self.clock.observe(&self.status, &mut status);
+                self.status = status;
             }
-            self.frame = Some(frame);
-        }
-        if let Some(mut status) = update.status {
-            report |= self.status.phase != status.phase
-                || self.status.seek_revision != status.seek_revision
-                || self.status.speed != status.speed
-                || self.status.display_size != status.display_size
-                || self.emitted.elapsed()
-                    >= Duration::from_millis(if self.clock.live { 1000 } else { 200 });
-            self.clock.observe(&self.status, &mut status);
-            self.status = status;
         }
         if report {
             self.emitted = Instant::now();
@@ -402,7 +403,7 @@ impl Playback {
         {
             let host = events.clone();
             let [width, height] = [frame.width, frame.height];
-            let pixels = frame.rgba.clone();
+            let pixels = frame.rgb.to_vec();
             let title = value["title"].as_str().map(str::to_owned);
             let position = Duration::from_millis(self.clock.position(&self.status));
             self.capture = thread::Builder::new()
@@ -437,7 +438,11 @@ impl Playback {
 impl Drop for Playback {
     fn drop(&mut self) {
         if let Some(handle) = self.capture.take() {
-            let _ = handle.join();
+            if handle.is_finished() {
+                let _ = handle.join();
+            } else {
+                bridge::track_exit_worker(handle);
+            }
         }
     }
 }
@@ -450,7 +455,7 @@ fn save_screenshot(name: &str, width: u32, height: u32, pixels: &[u8]) -> io::Re
     fs::create_dir_all(&dir)?;
     let mut png = Vec::new();
     PngEncoder::new(&mut png)
-        .write_image(pixels, width, height, ExtendedColorType::Rgba8)
+        .write_image(pixels, width, height, ExtendedColorType::Rgb8)
         .map_err(io::Error::other)?;
     bridge::save(&dir, name, "png", png.as_slice())
 }

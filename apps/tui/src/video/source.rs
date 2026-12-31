@@ -25,6 +25,7 @@ pub(super) struct Request {
     pub agent: String,
     pub gain: f64,
     pub muted: bool,
+    pub silent_preview: bool,
     pub limit: Option<Duration>,
 }
 
@@ -49,6 +50,7 @@ struct Properties {
     playing: Option<bool>,
     muted: bool,
     preview: bool,
+    auxiliary: bool,
     position_ms: u64,
     limit_ms: u64,
     volume: Option<f32>,
@@ -157,10 +159,15 @@ impl Request {
         } else {
             Mode::vod(props.video.is_empty() && props.segments.is_empty())
         };
+        let silent_preview = props.auxiliary && props.preview && props.muted && props.audio.is_empty();
         let media = props.tracks()?;
-        let mut buffer = props
-            .buffer
-            .unwrap_or(if props.live { Buffer::LIVE } else { Buffer::VOD });
+        let mut buffer = props.buffer.unwrap_or(if props.live {
+            Buffer::LIVE
+        } else if props.preview {
+            Buffer { mib: 16, seconds: 8 }
+        } else {
+            Buffer::VOD
+        });
         buffer.normalize();
         let mut volume_options = Volume::default();
         volume_options.set_fraction(volume);
@@ -195,6 +202,7 @@ impl Request {
                 props.volume_gain_db.clamp(-96., 12.)
             },
             muted: props.muted,
+            silent_preview,
             limit: (props.limit_ms > 0).then(|| Duration::from_millis(props.limit_ms)),
         })
     }
@@ -220,6 +228,7 @@ impl Request {
             },
             agent: "GiliGili".into(),
             muted: prefs.muted,
+            silent_preview: false,
             gain: 0.,
             limit: None,
         }
@@ -313,6 +322,44 @@ mod tests {
         assert_eq!(request.options.video.rate, 125);
         assert_eq!(request.options.output.buffer, Buffer { mib: 64, seconds: 30 });
         assert_eq!(request.gain, -5.);
+        Ok(())
+    }
+
+    #[test]
+    fn preview_uses_bounded_demuxer_buffer() -> Result<(), String> {
+        let request = Request::parse(&json!({
+            "video": ["https://example.com/video"],
+            "preview": true,
+            "limitMs": 30000,
+            "muted": true
+        }))?;
+        assert_eq!(request.options.output.buffer, Buffer { mib: 16, seconds: 8 });
+        assert!(!request.silent_preview);
+
+        let silent = Request::parse(&json!({
+            "video": ["https://example.com/video"],
+            "preview": true,
+            "auxiliary": true,
+            "muted": true
+        }))?;
+        assert!(silent.silent_preview);
+
+        let with_audio = Request::parse(&json!({
+            "video": ["https://example.com/video"],
+            "audio": ["https://example.com/audio"],
+            "preview": true,
+            "auxiliary": true,
+            "muted": true
+        }))?;
+        assert!(!with_audio.silent_preview);
+
+        let unmuted = Request::parse(&json!({
+            "video": ["https://example.com/video"],
+            "preview": true,
+            "auxiliary": true,
+            "muted": false
+        }))?;
+        assert!(!unmuted.silent_preview);
         Ok(())
     }
 
