@@ -228,6 +228,7 @@ fn LiveHarness() -> impl IntoElement {
                 b.focus.set(Focus::Author(0));
             }
             Some("warm_switch_live") => {
+                let loaded = b.rows.with(|rows| rows.live_loaded_at);
                 b.go(Browse::Home(Home::Anime));
                 b.request.cancel();
                 b.display(live_page(601..=604, None).into(), Load::Open);
@@ -239,6 +240,8 @@ fn LiveHarness() -> impl IntoElement {
                 let has_snapshot = b.section_snapshot(&initial).is_some();
                 b.go(initial.clone());
                 let recalled = has_snapshot
+                    && loaded.is_some()
+                    && b.rows.with(|rows| rows.live_loaded_at) == loaded
                     && b.count.get_untracked() == 12
                     && matches!(b.load.get_untracked(), FeedLoad::Idle);
                 warm_recall.set(Some(if recalled {

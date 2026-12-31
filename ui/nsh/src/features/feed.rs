@@ -154,6 +154,7 @@ enum Focus {
 
 #[derive(Clone, Default)]
 struct Rows {
+    live_loaded_at: Option<Instant>,
     discovery: Option<discovery::Snapshot>,
     pgc_discovery: Option<pgc_home::Snapshot>,
     history: Option<std::sync::Arc<nsh_client::library::HistoryPage>>,
@@ -261,7 +262,6 @@ struct SavedTab {
     anchor: usize,
     first: usize,
     offset: f32,
-    captured_at: Instant,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2592,6 +2592,9 @@ impl Browser {
             }
             if !append {
                 *rows = Rows::default();
+                if self.route.with_untracked(|r| matches!(r, Browse::Live(..))) {
+                    rows.live_loaded_at = Some(now());
+                }
                 rows.issue = loaded.issue;
                 rows.follow_total = loaded.follow_total;
             }
@@ -2694,7 +2697,6 @@ impl Browser {
             first,
             anchor,
             offset: self.offset.get(),
-            captured_at: now(),
         };
         if self.shell.family == UiFamily::LargeScreen
             && let Some(index) = Tabs::workspace(&saved.route)
@@ -3009,7 +3011,9 @@ impl Browser {
         if let Some(saved) = saved {
             let revalidate_live = self.shell.family == UiFamily::LargeScreen
                 && matches!(route, Browse::Live(..))
-                && now().saturating_duration_since(saved.captured_at) >= LIVE_REVALIDATE_AFTER;
+                && saved.rows.live_loaded_at.is_none_or(|loaded| {
+                    now().saturating_duration_since(loaded) >= LIVE_REVALIDATE_AFTER
+                });
             self.load_header(&route, false);
             self.recall(saved);
             if revalidate_live {
@@ -3029,20 +3033,9 @@ impl Browser {
             .preferences
             .with_untracked(|prefs| prefs.feed.clone());
         self.request.start(async move {
-            let resolved = match route {
-                Browse::Live(section, _)
-                    if section.tab() == ui_model::navigation::LiveTab::Area =>
-                {
-                    self.sections.live_area(self, &client, section, true).await
-                }
-                _ => Ok(route),
-            };
-            let Ok(resolved) = resolved else {
-                return;
-            };
             match catalog::load_with_priority(
                 &client,
-                resolved,
+                route.clone(),
                 None,
                 prefs,
                 true,
@@ -3054,7 +3047,7 @@ impl Browser {
                     let engaged = self.detail.is_open_untracked()
                         || self.away.get_untracked()
                         || !matches!(self.focus.get_untracked(), Focus::Card(0));
-                    if !engaged {
+                    if !engaged && self.route.with_untracked(|current| *current == route) {
                         self.display(fresh, Load::Refresh);
                     }
                 }
@@ -5576,7 +5569,6 @@ mod tests {
                 anchor: 0,
                 identity: None,
                 offset: 100. * i as f32,
-                captured_at: now(),
             });
         }
         let other = Browse::Home(Home::Recommended);
@@ -5720,7 +5712,6 @@ mod tests {
             anchor: 1,
             first: 0,
             offset: 75.,
-            captured_at: now(),
         });
         assert!(tabs.take(&Browse::Home(Home::Film)).is_none());
         let mut saved = tabs.take(&Browse::Home(Home::Popular)).unwrap();
@@ -5752,7 +5743,6 @@ mod tests {
                 anchor: 0,
                 first: 0,
                 offset: 0.,
-                captured_at: now(),
             });
         }
         assert!(tabs.take(&Browse::Home(Home::Weekly)).is_none());
@@ -5965,7 +5955,6 @@ mod tests {
                 anchor: 0,
                 first: 0,
                 offset: 50. * (i + 1) as f32,
-                captured_at: now(),
             };
             let slot = Tabs::workspace(route);
             assert!(slot.is_some());
@@ -6008,7 +5997,6 @@ mod tests {
             anchor: 0,
             first: 0,
             offset: 120.,
-            captured_at: now(),
         });
         let phone_recalled = tabs.enter(live_route, UiFamily::Phone);
         assert!(phone_recalled.is_some());

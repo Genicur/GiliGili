@@ -1511,7 +1511,6 @@ mod tests {
                 first: 0,
                 offset: 0.,
                 anchor: 0,
-                captured_at: nsh_core::time::now(),
             };
             b.tabs.with(|tabs| {
                 tabs.stash(make_saved(follow_anime.clone(), "saved-follow"));
@@ -1649,7 +1648,6 @@ mod tests {
                     first: 0,
                     offset: 0.,
                     anchor: 0,
-                    captured_at: nsh_core::time::now(),
                 }
             };
             b.previous.with(|prev| {
