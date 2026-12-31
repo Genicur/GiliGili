@@ -91,31 +91,21 @@ fn viewport(size: [u32; 2], limit: [u32; 2]) -> [u32; 2] {
     }
 }
 
-fn zero_margins_rgb24(dst: &mut [u8], width: usize, height: usize, cols: usize, rows: usize) -> usize {
-    let dst_stride = cols * 3;
-    let dst_y0 = (rows - height) / 2;
-    let dst_x0 = (cols - width) / 2;
-    let left_bytes = dst_x0 * 3;
-    let right_start = left_bytes + width * 3;
-
-    if dst_y0 > 0 {
-        dst[..dst_y0 * dst_stride].fill(0);
+fn direct_rgb24(
+    dst: &mut [u8],
+    width: usize,
+    height: usize,
+    cols: usize,
+    rows: usize,
+) -> Option<&mut [u8]> {
+    if width != cols || height > rows {
+        return None;
     }
-    if dst_y0 + height < rows {
-        dst[(dst_y0 + height) * dst_stride..].fill(0);
-    }
-    if left_bytes > 0 || right_start < dst_stride {
-        for row in 0..height {
-            let row_start = (dst_y0 + row) * dst_stride;
-            if left_bytes > 0 {
-                dst[row_start..row_start + left_bytes].fill(0);
-            }
-            if right_start < dst_stride {
-                dst[row_start + right_start..row_start + dst_stride].fill(0);
-            }
-        }
-    }
-    dst_y0 * dst_stride + left_bytes
+    let start = (rows - height) / 2 * cols * 3;
+    let end = start + height * cols * 3;
+    dst[..start].fill(0);
+    dst[end..].fill(0);
+    Some(&mut dst[start..end])
 }
 
 fn copy_fitted_rgb24(src: &[u8], width: usize, height: usize, dst: &mut [u8], cols: usize, rows: usize) {
@@ -308,17 +298,11 @@ impl<'a> Renderer<'a> {
     fn render_sw_rgb24(
         context: NonNull<sys::mpv_render_context>,
         size: [u32; 2],
-        mut stride: usize,
         target: &mut [u8],
     ) -> Result<(), String> {
         let [w, h] = [size[0] as usize, size[1] as usize];
-        let row_bytes = w * 3;
-        let required = if h == 0 {
-            0
-        } else {
-            (h - 1).saturating_mul(stride).saturating_add(row_bytes)
-        };
-        if stride < row_bytes || !stride.is_multiple_of(3) || target.len() < required {
+        let mut stride = w * 3;
+        if stride.checked_mul(h) != Some(target.len()) {
             return Err("无法绘制视频（无效的缓冲区步长）".into());
         }
         let mut dimensions = size.map(|v| v as i32);
@@ -364,24 +348,15 @@ impl<'a> Renderer<'a> {
         let [sw, sh] = orient(self.viewport, angle);
         let [cols, rows] = [sw as usize, sh as usize];
 
-        let rgb = if angle == 0 && !self.picture.mirrored() && width <= cols && height <= rows {
-            if !self.buffer.is_empty() {
-                self.buffer = Vec::new();
-            }
-            let mut fitted = self.pool.acquire(cols * rows * 3);
-            let offset = zero_margins_rgb24(&mut fitted, width, height, cols, rows);
-            Self::render_sw_rgb24(self.context, size, cols * 3, &mut fitted[offset..])?;
-            fitted
+        let mut rgb = self.pool.acquire(cols * rows * 3);
+        if let Some(target) = direct_rgb24(&mut rgb, width, height, cols, rows) {
+            self.buffer = Vec::new();
+            Self::render_sw_rgb24(self.context, size, target)?;
         } else {
-            let needed = width * height * 3;
-            if self.buffer.len() != needed {
-                self.buffer.resize(needed, 0);
-            }
-            Self::render_sw_rgb24(self.context, size, width * 3, &mut self.buffer)?;
-            let mut fitted = self.pool.acquire(cols * rows * 3);
-            copy_fitted_rgb24(&self.buffer, width, height, &mut fitted, cols, rows);
-            fitted
-        };
+            self.buffer.resize(width * height * 3, 0);
+            Self::render_sw_rgb24(self.context, size, &mut self.buffer)?;
+            copy_fitted_rgb24(&self.buffer, width, height, &mut rgb, cols, rows);
+        }
 
         let (mut rgb, out_w, out_h) = if angle == 0 {
             (rgb, sw, sh)
@@ -589,27 +564,20 @@ mod tests {
     }
 
     #[test]
-    fn zero_margins_rgb24_clears_only_outer_bands_and_returns_exact_subrect_offset() {
-        for (w, h, cols, rows) in [(5, 3, 5, 3), (5, 3, 9, 3), (5, 3, 5, 7), (5, 3, 8, 6)] {
-            let mut src = Vec::with_capacity(w * h * 3);
-            for i in 0..(w * h) {
-                src.extend_from_slice(&[(i * 7 + 1) as u8, (i * 13 + 3) as u8, (i * 29 + 5) as u8]);
+    fn direct_rgb24_only_exposes_complete_packed_rows() {
+        for (w, h, cols, rows) in [(5, 3, 5, 3), (5, 3, 9, 3), (5, 3, 5, 8), (5, 3, 8, 6), (5, 3, 5, 2)]
+        {
+            let mut dst = vec![0xAA; cols * rows * 3];
+            let target = direct_rgb24(&mut dst, w, h, cols, rows);
+            if w != cols || h > rows {
+                assert!(target.is_none());
+                continue;
             }
-            let mut expected = vec![0xCC_u8; cols * rows * 3];
+            let src = vec![0x77; w * h * 3];
+            target.unwrap_or_default().copy_from_slice(&src);
+            let mut expected = vec![0xCC; dst.len()];
             copy_fitted_rgb24(&src, w, h, &mut expected, cols, rows);
-
-            let mut direct = vec![0xAA_u8; cols * rows * 3];
-            let offset = zero_margins_rgb24(&mut direct, w, h, cols, rows);
-            let dy = (rows - h) / 2;
-            let dx = (cols - w) / 2;
-            assert_eq!(offset, (dy * cols + dx) * 3);
-            for row in 0..h {
-                let d0 = offset + row * cols * 3;
-                let s0 = row * w * 3;
-                assert!(direct[d0..d0 + w * 3].iter().all(|&b| b == 0xAA));
-                direct[d0..d0 + w * 3].copy_from_slice(&src[s0..s0 + w * 3]);
-            }
-            assert_eq!(direct, expected, "mismatch for {w}x{h} in {cols}x{rows}");
+            assert_eq!(dst, expected);
         }
     }
 }

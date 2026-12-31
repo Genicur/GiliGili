@@ -101,7 +101,7 @@ pub(crate) struct CaptionBounds {
     travel: f32,
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Timeline {
     id: i64,
@@ -119,7 +119,7 @@ struct Timeline {
     has_advanced: bool,
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Comment {
     #[serde(default)]
@@ -404,47 +404,25 @@ impl Overlay {
         } else {
             self.last_live_seq = 0;
             next.danmaku.sort_by_key(|c| (c.time_ms, !c.own));
-            let mut unchanged = false;
+            if self.timeline.as_deref() == Some(&next) {
+                return Ok(false);
+            }
             let preserved = if let (Some(old), Some(stage)) = (&self.timeline, &mut self.stage)
                 && !old.live
                 && old.id == next.id
                 && old.style == next.style
                 && old.subtitles.is_empty() == next.subtitles.is_empty()
-                && !old.danmaku.is_empty()
-                && !next.danmaku.is_empty()
-                && let Some(ingested) = stage.ingested_ms
+                && old.caption_style == next.caption_style
+                && stage.cursor > 0
+                && next.danmaku.get(..stage.cursor) == Some(&old.danmaku[..stage.cursor])
             {
-                let old_first = old.danmaku[0].time_ms;
-                let next_first = next.danmaku[0].time_ms;
-                let covered = old_first <= ingested
-                    && (old_first <= ingested.saturating_sub(stage.max_age) || next_first >= old_first);
-                let cutoff = ingested.min(old.danmaku.last().map_or(0, |c| c.time_ms));
-                let old_own = old.danmaku.iter().filter(|c| c.own && c.time_ms <= cutoff).count();
-                let next_own = next.danmaku.iter().filter(|c| c.own && c.time_ms <= cutoff).count();
-                if covered && old_own == next_own {
-                    let subs_same = old.subtitles == next.subtitles
-                        && old.caption_scale == next.caption_scale
-                        && old.caption_style == next.caption_style;
-                    if !subs_same {
-                        stage.subtitle = None;
-                    }
-                    unchanged = subs_same
-                        && old.danmaku.len() == next.danmaku.len()
-                        && old.danmaku.first().map(|c| (c.time_ms, c.text.as_str()))
-                            == next.danmaku.first().map(|c| (c.time_ms, c.text.as_str()))
-                        && old.danmaku.last().map(|c| (c.time_ms, c.text.as_str()))
-                            == next.danmaku.last().map(|c| (c.time_ms, c.text.as_str()));
-                    stage.cursor = next.danmaku.partition_point(|r| r.time_ms <= cutoff);
-                    true
-                } else {
-                    false
+                if old.subtitles != next.subtitles || old.caption_scale != next.caption_scale {
+                    stage.subtitle = None;
                 }
+                true
             } else {
                 false
             };
-            if unchanged {
-                return Ok(false);
-            }
             self.timeline = Some(Arc::new(next));
             self.timeline_gen = next_timeline_gen();
             if !preserved {
@@ -541,7 +519,6 @@ struct Stage {
     opacity_u8: u32,
     planner: Planner,
     cursor: usize,
-    ingested_ms: Option<u64>,
     active: Vec<Cue>,
     special: Vec<Animated>,
     special_buf: Option<Vec<u8>>,
@@ -633,7 +610,6 @@ impl Stage {
             opacity_u8: (opacity * 255.).round().clamp(0., 255.) as u32,
             planner: Planner::new(viewport)?,
             cursor: 0,
-            ingested_ms: None,
             active: Vec::new(),
             special: Vec::new(),
             special_buf: None,
@@ -648,7 +624,7 @@ impl Stage {
         if self.special.is_empty() && self.special_buf.is_some() {
             self.special_buf = None;
         }
-        if self.ingested_ms.is_none() && !timeline.has_advanced {
+        if self.cursor == 0 && !timeline.has_advanced {
             self.cursor = timeline
                 .danmaku
                 .partition_point(|r| r.time_ms < now.saturating_sub(self.max_age));
@@ -657,20 +633,16 @@ impl Stage {
         let size = font_size(self.base, style);
         let content_size = [self.content.width as f32, self.content.height as f32];
         if timeline.danmaku.get(self.cursor).is_none_or(|row| row.time_ms > now) {
-            self.ingested_ms = Some(now);
             return;
         }
         let mut fonts: Option<std::sync::MutexGuard<'static, Fonts>> = None;
         let mut reordered = false;
         let mut rasterized = 0usize;
-        let mut hit_budget = false;
-        let mut last_consumed_ms = self.ingested_ms;
         for row in timeline.danmaku[self.cursor..].iter().take_while(|r| r.time_ms <= now) {
             let age = now - row.time_ms;
             if let Some(payload) = row.advanced.as_deref() {
                 if age < payload.duration_ms && self.special.len() < MAX_SPECIAL_ACTIVE {
                     if rasterized >= MAX_RASTERS_PER_FRAME && !row.own {
-                        hit_budget = true;
                         break;
                     }
                     let fonts = fonts.get_or_insert_with(Fonts::shared);
@@ -681,12 +653,10 @@ impl Stage {
                     }
                 }
                 self.cursor += 1;
-                last_consumed_ms = Some(row.time_ms);
                 continue;
             }
             if age >= self.max_age {
                 self.cursor += 1;
-                last_consumed_ms = Some(row.time_ms);
                 continue;
             }
             let mode = match row.mode.as_str() {
@@ -696,7 +666,6 @@ impl Stage {
                 "scroll" => Mode::Scroll,
                 _ => {
                     self.cursor += 1;
-                    last_consumed_ms = Some(row.time_ms);
                     continue;
                 }
             };
@@ -721,7 +690,6 @@ impl Stage {
                 .or_else(|| cue_cache.get(&row.text, truncated_key))
             {
                 self.cursor += 1;
-                last_consumed_ms = Some(row.time_ms);
                 let Some(placement) = self.planner.place(row.time_ms, mode, measured.into(), row.own)
                 else {
                     continue;
@@ -733,11 +701,9 @@ impl Stage {
                 continue;
             }
             if rasterized >= MAX_RASTERS_PER_FRAME && !row.own {
-                hit_budget = true;
                 break;
             }
             self.cursor += 1;
-            last_consumed_ms = Some(row.time_ms);
             let text = Text {
                 size,
                 weight: style.weight,
@@ -774,7 +740,6 @@ impl Stage {
                     .push(Cue { start: row.time_ms, placement, image, mask: None });
             }
         }
-        self.ingested_ms = if hit_budget { last_consumed_ms } else { Some(now) };
         if reordered {
             self.special.sort_by_key(|c| c.motion.layer);
         }
@@ -1620,6 +1585,33 @@ mod tests {
             .unwrap_or_default();
         assert_eq!(after_ptrs.len(), 3);
         assert_eq!(&after_ptrs[..2], &before_ptrs[..]);
+        Ok(())
+    }
+
+    #[test]
+    fn vod_refresh_replaces_changed_middle_comment() -> Result<(), serde_json::Error> {
+        let mut timeline = json!({
+            "id": 42,
+            "style": Style::new(&Comments::default(), false),
+            "danmaku": [
+                {"timeMs": 1000, "text": "A", "mode": "top", "own": false, "color": 1},
+                {"timeMs": 2000, "text": "B", "mode": "top", "own": false, "color": 2},
+                {"timeMs": 3000, "text": "C", "mode": "top", "own": false, "color": 3}
+            ]
+        });
+        let mut overlay = Overlay::default();
+        overlay.set_timeline_for(42, &timeline.to_string())?;
+        let mut rgb = vec![0; 320 * 180 * 3];
+        overlay.draw(&mut rgb, 320, 180, 2100);
+        timeline["danmaku"][1]["text"] = json!("updated");
+        assert!(overlay.set_timeline_for(42, &timeline.to_string())?);
+        rgb.fill(0);
+        overlay.draw(&mut rgb, 320, 180, 2100);
+        let mut fresh = Overlay::default();
+        fresh.set_timeline_for(42, &timeline.to_string())?;
+        let mut expected = vec![0; rgb.len()];
+        fresh.draw(&mut expected, 320, 180, 2100);
+        assert!(rgb == expected);
         Ok(())
     }
 

@@ -311,6 +311,7 @@ impl Graphics {
     }
 
     pub fn clear(&mut self, writer: &mut impl ByteSink) -> io::Result<()> {
+        self.stalled = None;
         self.blocks_cache = None;
         if self.stored.is_some() {
             let id = self.id;
@@ -589,6 +590,26 @@ mod tests {
         graphics.present(&mut output, area, 3, 1, 1, &[0; 3])?;
         assert_eq!(graphics.stored, Some((3, 1, 1)));
         assert_eq!(graphics.visible, Some(area));
+        Ok(())
+    }
+
+    #[test]
+    fn clearing_a_stalled_frame_cancels_its_retry() -> io::Result<()> {
+        reset_uploads();
+        let mut graphics = Graphics::new(true);
+        graphics.local = true;
+        let mut output = Vec::new();
+        let area = Rect::new(1, 1, 4, 4);
+        graphics.present(&mut output, area, 1, 1, 1, &[0; 3])?;
+        for _ in 0..3 {
+            let file = tempfile::NamedTempFile::new()?.into_temp_path();
+            UPLOADS.with_borrow_mut(|uploads| uploads.queue.push_back(file));
+        }
+        graphics.present(&mut output, area, 2, 1, 1, &[0; 3])?;
+        reset_uploads();
+        assert!(graphics.retry_deadline().is_some());
+        graphics.clear(&mut output)?;
+        assert!(graphics.retry_deadline().is_none());
         Ok(())
     }
 
