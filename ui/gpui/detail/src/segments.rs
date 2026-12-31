@@ -194,6 +194,10 @@ impl DetailView {
         }
     }
 
+    pub(super) fn segment_muted(&self) -> bool {
+        self.segments.run.muted()
+    }
+
     fn set_segment_mute(&mut self, muted: bool) {
         if self.segments.run.set_muted(muted)
             && let Some(active) = self.playback.active()

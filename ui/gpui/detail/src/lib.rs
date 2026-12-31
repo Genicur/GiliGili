@@ -495,6 +495,8 @@ pub(crate) struct ActivePlayback {
     pub(crate) checkpoint: Checkpoint,
     pub(crate) initial: Start,
     start_notice: Option<StartNotice>,
+    adaptive: ui_core::playback::adaptive::Adaptive,
+    adapted_video: Option<usize>,
     _updates: Task<()>,
 }
 
@@ -2033,6 +2035,54 @@ impl DetailView {
         }
     }
 
+    fn player_updates(
+        mut updates: media_output::Updates,
+        track_id: u64,
+        seek_revision: u64,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
+        let mut owner = PlaybackWindow::new(window, cx);
+        cx.spawn_in(window, async move |view, cx| {
+            while let Some(mut update) = updates.next().await {
+                if let Some(status) = &mut update.status {
+                    status.seek_revision = status.seek_revision.max(seek_revision);
+                }
+                let received = if owner.is_detached()
+                    && view
+                        .read_with(cx, |view, _| !view.needs_playback_window(&update))
+                        .unwrap_or(false)
+                {
+                    view.update(cx, |view, cx| view.receive(update, None, cx))
+                } else {
+                    owner.reattach(cx).await;
+                    update_in_owner_window(&view, cx, |view, window, cx| {
+                        view.receive(update, Some(window), cx);
+                    })
+                };
+                if received.is_err() {
+                    return;
+                }
+            }
+            let _ = view.update(cx, |view, _| match &mut view.playback {
+                PlaybackSession::Active { active, .. }
+                | PlaybackSession::SuspendedHot { active, .. }
+                    if active.media_track.id() == track_id =>
+                {
+                    active.media_track.release_resources();
+                }
+                PlaybackSession::Active { .. }
+                | PlaybackSession::SuspendedHot { .. }
+                | PlaybackSession::Idle
+                | PlaybackSession::PendingAutoplay
+                | PlaybackSession::PendingRestart(_)
+                | PlaybackSession::HistoryDeferred { .. }
+                | PlaybackSession::Resolving { .. }
+                | PlaybackSession::Failed { .. } => {}
+            });
+        })
+    }
+
     fn start_player(
         &mut self,
         source: Source,
@@ -2093,7 +2143,6 @@ impl DetailView {
                     Self::media_command,
                 )
                 .with_online_playback(online, cx);
-                let mut owner = PlaybackWindow::new(window, cx);
                 let track_id = media_track.id();
                 PlaybackSession::Active {
                     active: Box::new(ActivePlayback {
@@ -2104,41 +2153,9 @@ impl DetailView {
                         checkpoint,
                         initial: start,
                         start_notice,
-                        _updates: cx.spawn_in(window, async move |view, cx| {
-                            while let Some(update) = updates.next().await {
-                                let received = if owner.is_detached()
-                                    && view
-                                        .read_with(cx, |view, _| !view.needs_playback_window(&update))
-                                        .unwrap_or(false)
-                                {
-                                    view.update(cx, |view, cx| view.receive(update, None, cx))
-                                } else {
-                                    owner.reattach(cx).await;
-                                    update_in_owner_window(&view, cx, |view, window, cx| {
-                                        view.receive(update, Some(window), cx);
-                                    })
-                                };
-                                if received.is_err() {
-                                    return;
-                                }
-                            }
-                            let _ = view.update(cx, |view, _| match &mut view.playback {
-                                PlaybackSession::Active { active, .. }
-                                | PlaybackSession::SuspendedHot { active, .. }
-                                    if active.media_track.id() == track_id =>
-                                {
-                                    active.media_track.release_resources();
-                                }
-                                PlaybackSession::Active { .. }
-                                | PlaybackSession::SuspendedHot { .. }
-                                | PlaybackSession::Idle
-                                | PlaybackSession::PendingAutoplay
-                                | PlaybackSession::PendingRestart(_)
-                                | PlaybackSession::HistoryDeferred { .. }
-                                | PlaybackSession::Resolving { .. }
-                                | PlaybackSession::Failed { .. } => {}
-                            });
-                        }),
+                        adapted_video: None,
+                        adaptive: Default::default(),
+                        _updates: Self::player_updates(updates, track_id, 0, window, cx),
                     }),
                     visibility: ActiveVisibility::Normal,
                 }
@@ -2999,6 +3016,7 @@ impl DetailView {
                 self.sync_subtitle_overlay(window, cx);
             }
         }
+        self.adapt_quality(window, cx);
         if controls_changed {
             cx.notify();
         } else if pip_progress_changed && video_visible {
