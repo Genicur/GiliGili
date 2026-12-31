@@ -50,6 +50,10 @@ pub use native_window::{
     supports_window_transparency,
 };
 pub use native_window::{pip_bounds, pip_work_area, set_pip_bounds};
+#[cfg(target_os = "macos")]
+pub use topmost::set_pip_topmost;
+#[cfg(not(target_os = "macos"))]
+pub use topmost::set_topmost as set_pip_topmost;
 pub use topmost::set_topmost;
 pub use tray::{TrayCommand, TrayContent, TrayItem};
 

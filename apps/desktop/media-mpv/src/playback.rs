@@ -32,6 +32,8 @@ use session::{SessionSlot, Sessions};
 use video::DesktopVideo;
 
 const VIDEO_RENDER_LEAD: Duration = Duration::from_millis(30);
+#[cfg(target_os = "macos")]
+const LIVE_DECODE_GRACE: Duration = Duration::from_secs(15);
 const PREVIEW_READ_AHEAD: Duration = media_core::playback::Buffer::STARTUP_READ_AHEAD;
 type ComponentDownload = dyn Fn(&str, &str) -> Result<Box<dyn io::Read>, String> + Send + Sync;
 
@@ -369,6 +371,10 @@ fn run(slot: &SessionSlot, config: WorkerConfig) -> Result<(), String> {
         trace.mark(StartupStage::MpvConfigured);
     }
     let mut session = media_mpv::Session::new(&mpv, 0.)?;
+    #[cfg(target_os = "macos")]
+    if live && !config.preview {
+        session.set_hidden_disable_delay(LIVE_DECODE_GRACE);
+    }
     #[cfg(test)]
     if let Some(delay) = hidden_disable_delay {
         session.set_hidden_disable_delay(delay);

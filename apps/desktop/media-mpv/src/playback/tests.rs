@@ -1823,6 +1823,36 @@ fn prepared_worker_is_reused_for_non_zero_gain_and_consecutive_gain_changes() {
     assert!(backend.sessions.get(0).worker_id().is_none());
 }
 
+#[cfg(all(target_os = "macos", feature = "memory-soak"))]
+#[test]
+fn live_video_keeps_its_decoder_across_temporary_occlusion() {
+    let backend = MpvBackend::default();
+    let clip = video();
+    let sound = audio();
+    let media = Source::Local(LocalMedia {
+        tracks: LocalTracks::Video {
+            parts: vec![(clip.path().to_owned(), 0)],
+            audio: Some(sound.path().to_owned()),
+        },
+        volume: None,
+    });
+    let mut options = video_options(false);
+    options.mode = Mode::Live { audio_only: false };
+    options.output.buffer = Buffer::LIVE;
+    let (player, mut updates) = backend.start(media, String::new(), options, "test").unwrap();
+    next_matching(&mut updates, |u| u.frame.is_some());
+    let (gate, start) = hide_video_and_wait(player.as_ref(), &mut updates);
+    let hidden = next_matching(&mut updates, |u| {
+        assert!(u.frame.is_none());
+        u.status.as_ref().is_some_and(|s| s.position >= start + 2.)
+    });
+    assert_eq!(hidden.status.unwrap().video_track_enabled, Some(true));
+    gate.set_video_visible(true);
+    next_matching(&mut updates, |u| u.frame.is_some());
+    drop(player);
+    backend.wait_for_stopped_players();
+}
+
 #[test]
 fn hidden_video_with_audio_disables_decoding_and_restores_across_pause_seek_and_suspend() {
     let backend = MpvBackend::default().with_hidden_disable_delay(Duration::from_millis(80));
