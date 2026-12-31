@@ -1,21 +1,79 @@
 <p align="center">
-  <img src="./assets/brand/logo.svg" alt="GiliGili logo" width="128">
+  <img src="./assets/brand/logo.svg" alt="GiliGili logo" width="104">
 </p>
 
 <h1 align="center">GiliGili</h1>
 
 <p align="center"><a href="README.md">简体中文</a> · English</p>
 
-<p align="center">An open-source third-party Bilibili client for macOS, Windows, and Linux, built with Rust and GPUI.</p>
+<p align="center">A lightweight, open-source third-party Bilibili client built with Rust.</p>
+
+<p align="center">macOS · Windows · Linux · Android</p>
 
 <p align="center">
   <a href="https://giligili.wenmou.top/">Website</a> ·
+  <a href="https://giligili.wenmou.top/#playground">Interactive demo</a> ·
   <a href="#installation">Download and install</a> ·
   <a href="https://github.com/mengdehong/GiliGili/releases">GitHub Releases</a> ·
-  <a href="docs/BENCHMARK.md">Benchmarks</a>
+  <a href="#benchmarks">Benchmarks</a>
 </p>
 
-[![GiliGili home screen, appearance settings, standard playback, and theater mode](docs/screenshot/overview.webp)](docs/screenshot/overview.webp)
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot/overview-dark.webp">
+    <img src="docs/screenshot/overview-light.webp" alt="GiliGili in theater mode on desktop, recommendations on an Android phone, and video with comments side by side on a tablet" width="84%">
+  </picture>
+</p>
+
+<details>
+<summary>Desktop screenshots</summary>
+
+<p align="center">
+  <a href="docs/screenshot/overview.webp">
+    <img src="docs/screenshot/overview.webp" alt="GiliGili desktop home screen, appearance settings, standard playback, and theater mode" width="88%">
+  </a>
+</p>
+
+</details>
+
+<details>
+<summary>Android phones and tablets</summary>
+
+<p align="center">
+  <a href="docs/screenshot/android.webp">
+    <img src="docs/screenshot/android.webp" alt="Recommendations, anime, and video details on a phone, with video and comments side by side on a tablet" width="88%">
+  </a>
+</p>
+
+</details>
+
+<details>
+<summary>Watch Bilibili in the terminal</summary>
+
+<p align="center">
+  <a href="docs/screenshot/tui-demo.webp">
+    <img src="docs/screenshot/tui-demo.webp" alt="Using gili tui to browse rankings, play a video, and switch to theater mode with the keyboard" width="88%">
+  </a>
+</p>
+
+</details>
+
+## Benchmarks
+
+<p align="center">
+  <a href="docs/screenshot/benchmark.png">
+    <img src="docs/screenshot/benchmark.png" alt="macOS performance comparison of GiliGili, the official Bilibili app, PiliPlus, and Bilibili in Chrome" width="42.295%" align="top">
+  </a>
+  <a href="docs/android/screenshot/benchmark.png">
+    <img src="docs/android/screenshot/benchmark.png" alt="Android performance comparison of GiliGili, the official Bilibili app, and PiliPlus" width="47.705%" align="top">
+  </a>
+</p>
+
+<p align="center">
+  <sub>Results vary by device, operating system, and playback conditions. Click either chart to enlarge it.</sub><br>
+  <a href="docs/BENCHMARK.md">macOS test details</a> ·
+  <a href="docs/android/BENCHMARK.md">Android test details</a>
+</p>
 
 ## Installation
 
@@ -69,9 +127,13 @@ Choose one of the following AUR packages. These examples use `paru`.
 - Install the prebuilt [giligili-bin](https://aur.archlinux.org/packages/giligili-bin) package with `paru -S giligili-bin`.
 - Build [giligili](https://aur.archlinux.org/packages/giligili) from source with `paru -S giligili`.
 
+### Android (ARM64)
+
+Download and install `giligili-android.apk`. The same APK works on phones and tablets.
+
 ### Launch from a terminal (optional)
 
-For all installations except Flatpak, open a new terminal and run `gili` or `giligili` to start the app.
+After installing the desktop app, open a new terminal and run `gili` or `giligili` to launch it. Run `gili tui` for the terminal interface. For Flatpak, see the command below.
 
 - **Homebrew, Microsoft Store, and AUR** register both commands automatically.
 - **Standalone Windows installer** — Leave the option to add GiliGili to your user PATH checked.

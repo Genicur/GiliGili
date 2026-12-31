@@ -39,21 +39,22 @@ const featureItems = [
     title: '顺手，也耐看',
     desc: '深浅主题、背景壁纸与强调色随心换，键鼠、触控与遥控器各自顺手',
     image: '/assets/settings.webp',
-    alt: 'GiliGili 主题与壁纸外观设置界面',
+    alt: 'GiliGili 主题、窗口背景和布局设置',
   },
   {
     id: 'shot-home',
     title: '打开就是内容',
     desc: '推荐、热门、番剧、动态与搜索一栏直达，长列表流畅滑动',
     image: '/assets/home.webp',
-    alt: 'GiliGili 桌面端首页推荐流界面',
+    alt: 'GiliGili 桌面端首页的入站必刷视频',
   },
   {
     id: 'shot-overview',
     title: '一套 Rust 核心，全端共用',
     desc: '桌面采用 GPUI 与 libmpv，移动与电视采用 NSH，无 Electron 与套壳网页',
     image: '/assets/overview.webp',
-    alt: 'GiliGili 多界面总览',
+    size: { width: 3552, height: 2278 },
+    alt: 'GiliGili 桌面端首页、外观设置、标准播放和影院模式',
     link: `${repository}#readme`,
     linkLabel: '了解技术架构 ↗',
   },
@@ -269,7 +270,7 @@ const jsonLd = JSON.stringify({
           {featureItems.map((item, idx) => (
             <figure id={item.id} class="feature-panel" role="tabpanel" hidden={idx !== 0}>
               {item.image ? (
-                <img src={item.image} alt={item.alt} loading={idx === 0 ? 'eager' : 'lazy'} decoding="async" width="1790" height="1153" />
+                <img src={item.image} alt={item.alt} loading={idx === 0 ? 'eager' : 'lazy'} decoding="async" {...(item.size ?? { width: 3420, height: 2146 })} />
               ) : (
                 <div class="mobile-shots">
                   <a href={tablet.src} target="_blank" rel="noopener">
