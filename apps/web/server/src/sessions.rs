@@ -234,6 +234,41 @@ impl Pool {
         .await
     }
 
+    pub async fn live_buvid(&self, reference: String, claimed_uid: u64) -> Result<Option<String>> {
+        self.run(move |state| {
+            let previous = state.references.get(&reference).ok_or(UNAUTHORIZED)?;
+            let mid = previous.account().mid;
+            if claimed_uid != mid.get() {
+                return Err(StatusCode::FORBIDDEN);
+            }
+            let session = state
+                .db
+                .session(mid)
+                .map_err(|_| FAILED)?
+                .filter(|s| s.cookies() == previous.cookies())
+                .ok_or(UNAUTHORIZED)?;
+            let buvid = state
+                .db
+                .buvid(Identity::Saved(mid))
+                .map_err(|_| FAILED)?
+                .map(|b| b.as_str().to_owned())
+                .or_else(|| session.cookies().get("buvid3").map(str::to_owned));
+            Ok(buvid)
+        })
+        .await
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn save_buvid_for_test(
+        &self,
+        identity: Identity,
+        buvid: app_core::accounts::Buvid,
+    ) {
+        self.run(move |state| state.db.set_buvid(identity, Some(&buvid)).map_err(|_| FAILED))
+            .await
+            .unwrap();
+    }
+
     pub async fn guest(&self, value: String) -> Result<()> {
         self.run(move |s| {
             s.guest = value;
@@ -339,11 +374,13 @@ impl Sessions {
     }
 
     pub fn get(&self, peer: IpAddr, headers: &HeaderMap) -> Result<Pool> {
+        self.get_by_token(header(headers, "x-gili-session"), peer, headers)
+    }
+
+    pub fn get_by_token(&self, session: &str, peer: IpAddr, headers: &HeaderMap) -> Result<Pool> {
         let mut browsers = self.browsers.lock().map_err(|_| FAILED)?;
         browsers.retain(|_, b| b.last_use.elapsed() < IDLE);
-        let b = browsers
-            .get_mut(header(headers, "x-gili-session"))
-            .ok_or(UNAUTHORIZED)?;
+        let b = browsers.get_mut(session).ok_or(UNAUTHORIZED)?;
         if b.address.is_some_and(|addr| !local(addr, peer, headers)) {
             return Err(StatusCode::FORBIDDEN);
         }

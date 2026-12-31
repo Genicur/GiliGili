@@ -40,6 +40,8 @@ pub(crate) struct DanmuJoinInfo {
     pub token: String,
     pub hosts: Vec<DanmuHost>,
     pub buvid: String,
+    pub session: Option<String>,
+    pub account: Option<String>,
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
@@ -126,6 +128,32 @@ pub(crate) fn extract_buvid3_from_cookie(cookie: Option<&HeaderValue>) -> String
         }
     }
     String::new()
+}
+
+pub(crate) fn extract_account_reference_from_cookie(cookie: Option<&HeaderValue>) -> Option<String> {
+    let raw = cookie.and_then(|c| c.to_str().ok())?;
+    for part in raw.split(';') {
+        if let Some((k, v)) = part.trim().split_once('=')
+            && k.trim() == "gili_web"
+        {
+            let trimmed = v.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_owned());
+            }
+        }
+    }
+    None
+}
+
+fn current_web_session() -> Option<String> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        wasm_ws::web_session_token()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        None
+    }
 }
 
 pub(crate) fn parse_danmu_hosts(data: &Value) -> Vec<DanmuHost> {
@@ -456,15 +484,23 @@ pub(crate) fn parse_ws_server_message(raw: &str) -> WsServerMessage {
 
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub(crate) fn build_join_payload(info: &DanmuJoinInfo) -> String {
-    serde_json::json!({
+    let mut payload = serde_json::json!({
         "type": "join",
         "roomId": info.room_id.get(),
         "uid": info.uid,
         "token": info.token,
         "hosts": info.hosts,
         "buvid": info.buvid,
-    })
-    .to_string()
+    });
+    if let Some(obj) = payload.as_object_mut() {
+        if let Some(session) = info.session.as_deref().filter(|s| !s.is_empty()) {
+            obj.insert(String::from("session"), Value::String(session.to_owned()));
+        }
+        if let Some(account) = info.account.as_deref().filter(|s| !s.is_empty()) {
+            obj.insert(String::from("account"), Value::String(account.to_owned()));
+        }
+    }
+    payload.to_string()
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
@@ -560,6 +596,32 @@ fn fetch_initial_history(
     }
 }
 
+fn build_danmu_join_info(
+    room: NonZeroU64,
+    user: Option<NonZeroU64>,
+    token: String,
+    hosts: Vec<DanmuHost>,
+    cookie: Option<&HeaderValue>,
+    session: Option<String>,
+) -> DanmuJoinInfo {
+    let account = extract_account_reference_from_cookie(cookie);
+    let buvid = if account.is_some() {
+        String::new()
+    } else {
+        extract_buvid3_from_cookie(cookie)
+    };
+    let session = account.as_ref().and(session);
+    DanmuJoinInfo {
+        room_id: room,
+        uid: user.map_or(0, NonZeroU64::get),
+        token,
+        hosts,
+        buvid,
+        session,
+        account,
+    }
+}
+
 fn fetch_danmu_join_info(
     api_base: &str,
     room: NonZeroU64,
@@ -575,13 +637,7 @@ fn fetch_danmu_join_info(
     if hosts.is_empty() {
         return Err(RequestError::Retryable(String::from("未获取到可用的直播弹幕服务器地址。")));
     }
-    Ok(DanmuJoinInfo {
-        room_id: room,
-        uid: user.map_or(0, NonZeroU64::get),
-        token,
-        hosts,
-        buvid: extract_buvid3_from_cookie(cookie),
-    })
+    Ok(build_danmu_join_info(room, user, token, hosts, cookie, current_web_session()))
 }
 
 pub(crate) fn start_live_events(
@@ -661,6 +717,9 @@ mod wasm_ws {
 
         #[wasm_bindgen(js_namespace = ["globalThis", "location"], js_name = "toString", catch)]
         fn location_href() -> Result<String, JsValue>;
+
+        #[wasm_bindgen(js_namespace = ["globalThis", "sessionStorage"], js_name = "getItem", catch)]
+        fn session_storage_get_item(key: &str) -> Result<Option<String>, JsValue>;
 
         #[wasm_bindgen(js_name = "setTimeout")]
         fn set_timeout(cb: &JsValue, ms: u32) -> i32;
@@ -890,6 +949,14 @@ mod wasm_ws {
         }
     }
 
+    pub(super) fn web_session_token() -> Option<String> {
+        session_storage_get_item("gili.web.session")
+            .ok()
+            .flatten()
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+    }
+
     pub(super) fn spawn_ws_session(
         join_info: DanmuJoinInfo,
         sender: Sender<Events>,
@@ -1113,5 +1180,64 @@ mod tests {
         assert_eq!(hosts[0].host, "broadcastlv.chat.bilibili.com");
         assert_eq!(hosts[0].wss_port, 443);
         assert_eq!(hosts[1].wss_port, 2245);
+    }
+
+    #[test]
+    fn extracts_account_reference_and_builds_join_payload_for_logged_in_and_guest() {
+        let logged_in_cookie = HeaderValue::from_static("gili_web=acct-ref-123");
+        assert_eq!(
+            extract_account_reference_from_cookie(Some(&logged_in_cookie)).as_deref(),
+            Some("acct-ref-123")
+        );
+        assert_eq!(extract_buvid3_from_cookie(Some(&logged_in_cookie)), "");
+
+        let logged_in_with_guest_buvid =
+            HeaderValue::from_static("gili_web=acct-ref-123; buvid3=GUEST-XYZ");
+        let logged_in_info = build_danmu_join_info(
+            NonZeroU64::new(21452505).unwrap(),
+            NonZeroU64::new(1001),
+            String::from("tok-1"),
+            vec![DanmuHost {
+                host: String::from("broadcastlv.chat.bilibili.com"),
+                wss_port: 443,
+            }],
+            Some(&logged_in_with_guest_buvid),
+            Some(String::from("sess-token-xyz")),
+        );
+        assert_eq!(logged_in_info.buvid, "");
+        assert_eq!(logged_in_info.session.as_deref(), Some("sess-token-xyz"));
+        assert_eq!(logged_in_info.account.as_deref(), Some("acct-ref-123"));
+
+        let logged_in_payload: Value =
+            serde_json::from_str(&build_join_payload(&logged_in_info)).unwrap();
+        assert_eq!(logged_in_payload["type"], "join");
+        assert_eq!(logged_in_payload["uid"], 1001);
+        assert_eq!(logged_in_payload["buvid"], "");
+        assert_eq!(logged_in_payload["session"], "sess-token-xyz");
+        assert_eq!(logged_in_payload["account"], "acct-ref-123");
+
+        let guest_cookie = HeaderValue::from_static("buvid3=GUEST-XYZ; b_nut=1700000000");
+        assert_eq!(extract_account_reference_from_cookie(Some(&guest_cookie)), None);
+        assert_eq!(extract_buvid3_from_cookie(Some(&guest_cookie)), "GUEST-XYZ");
+
+        let guest_info = build_danmu_join_info(
+            NonZeroU64::new(21452505).unwrap(),
+            None,
+            String::from("tok-2"),
+            vec![DanmuHost {
+                host: String::from("broadcastlv.chat.bilibili.com"),
+                wss_port: 443,
+            }],
+            Some(&guest_cookie),
+            Some(String::from("sess-token-xyz")),
+        );
+        assert_eq!(guest_info.buvid, "GUEST-XYZ");
+        assert!(guest_info.session.is_none());
+        assert!(guest_info.account.is_none());
+
+        let guest_payload: Value = serde_json::from_str(&build_join_payload(&guest_info)).unwrap();
+        assert_eq!(guest_payload["buvid"], "GUEST-XYZ");
+        assert!(guest_payload.get("session").is_none());
+        assert!(guest_payload.get("account").is_none());
     }
 }
