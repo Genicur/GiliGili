@@ -1,0 +1,194 @@
+{
+  "platform": "android",
+  "commit": "51b59190cde1d45306377149823f0b5df2554298-dirty",
+  "window_size": [
+    1264,
+    2780
+  ],
+  "memory_metric": "android_tree_pss_mb",
+  "environment": "OnePlus PJE110 (SM8550) · 16 GB · Android 17 · 1264×2780 · 60 Hz",
+  "date": "2026-12-31",
+  "daily": "BV1GJ411x7h7",
+  "four_k": "BV1R1e4zKEh1",
+  "codec": "AV1",
+  "seconds": 30,
+  "clients": [
+    {
+      "name": "giligili",
+      "version": "0.2.0-preview.30",
+      "package_id": "io.github.giligili",
+      "package_mb": 27.052022,
+      "cold_s": [
+        0.101,
+        0.096,
+        0.097
+      ],
+      "tab_s": [],
+      "home": [
+        {
+          "cpu": 0.0,
+          "memory_mb": 175.63136
+        },
+        {
+          "cpu": 0.0,
+          "memory_mb": 156.82048
+        },
+        {
+          "cpu": 0.0,
+          "memory_mb": 173.820928
+        }
+      ],
+      "playback_timing": {
+        "warmup": 5,
+        "seconds": 15
+      },
+      "danmaku_off_verified": true,
+      "daily": [
+        {
+          "cpu": 16.438356164802997,
+          "memory_mb": 231.822336
+        },
+        {
+          "cpu": 15.789473684554507,
+          "memory_mb": 235.401216
+        },
+        {
+          "cpu": 17.142857138295565,
+          "memory_mb": 224.310272
+        }
+      ],
+      "four_k": [
+        {
+          "cpu": 30.18867924369158,
+          "memory_mb": 286.76096
+        },
+        {
+          "cpu": 26.923076914075978,
+          "memory_mb": 299.113472
+        },
+        {
+          "cpu": 28.04232804039349,
+          "memory_mb": 285.522944
+        }
+      ]
+    },
+    {
+      "name": "bilibili",
+      "version": "9.25.0",
+      "package_id": "tv.danmaku.bili",
+      "package_mb": 251.921872,
+      "cold_s": [
+        0.657,
+        0.59,
+        0.542
+      ],
+      "tab_s": [],
+      "home": [
+        {
+          "cpu": 47.85243741418648,
+          "memory_mb": 1129.950208
+        },
+        {
+          "cpu": 36.12903225155204,
+          "memory_mb": 1125.377536
+        },
+        {
+          "cpu": 48.02650795891931,
+          "memory_mb": 1117.16864
+        }
+      ],
+      "playback_timing": {
+        "warmup": 5,
+        "seconds": 15
+      },
+      "danmaku_off_verified": true,
+      "daily": [
+        {
+          "cpu": 26.85,
+          "memory_mb": 1342.3
+        },
+        {
+          "cpu": 36.07,
+          "memory_mb": 1347.74
+        },
+        {
+          "cpu": 35.35,
+          "memory_mb": 1377.34
+        }
+      ],
+      "four_k": [
+        {
+          "cpu": 43.54,
+          "memory_mb": 1690.2
+        },
+        {
+          "cpu": 32.7,
+          "memory_mb": 1664.85
+        },
+        {
+          "cpu": 43.32,
+          "memory_mb": 1632.93
+        }
+      ]
+    },
+    {
+      "name": "piliplus",
+      "version": "2.2.2-948adfe5b",
+      "package_id": "com.example.piliplus",
+      "package_mb": 25.45365,
+      "cold_s": [
+        0.246,
+        0.249,
+        0.245
+      ],
+      "tab_s": [],
+      "home": [
+        {
+          "cpu": 0.0,
+          "memory_mb": 218.469376
+        },
+        {
+          "cpu": 0.0,
+          "memory_mb": 219.021312
+        },
+        {
+          "cpu": 0.0,
+          "memory_mb": 218.525696
+        }
+      ],
+      "playback_timing": {
+        "warmup": 5,
+        "seconds": 15
+      },
+      "danmaku_off_verified": true,
+      "daily": [
+        {
+          "cpu": 26.16822429177688,
+          "memory_mb": 339.121664
+        },
+        {
+          "cpu": 24.175824184236557,
+          "memory_mb": 338.97984
+        },
+        {
+          "cpu": 29.807692306624595,
+          "memory_mb": 339.56864
+        }
+      ],
+      "four_k": [
+        {
+          "cpu": 43.434343444967034,
+          "memory_mb": 414.31910400000004
+        },
+        {
+          "cpu": 49.49494950705545,
+          "memory_mb": 430.15936
+        },
+        {
+          "cpu": 51.68539325085505,
+          "memory_mb": 436.035072
+        }
+      ]
+    }
+  ]
+}
