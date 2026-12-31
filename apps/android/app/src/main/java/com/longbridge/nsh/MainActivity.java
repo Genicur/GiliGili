@@ -18,6 +18,7 @@ import android.widget.EditText;
 import io.github.giligili.BuildConfig;
 import io.github.giligili.HostDevice;
 import io.github.giligili.DownloadService;
+import io.github.giligili.StartupCache;
 import io.github.giligili.VideoSurface;
 import io.github.giligili.VideoCodecs;
 import io.github.giligili.ListeningService;
@@ -269,6 +270,7 @@ public final class MainActivity extends Activity {
         });
         app.handle("giligili.voiceSearch", (value, reply) -> voiceSearch.start(this, value, reply));
         app.handle("giligili.saveMedia", (value, reply) -> MediaExport.save(getApplication(), value, reply::resolve));
+        app.handle("giligili.preloadMedia", (value, reply) -> StartupCache.request(getApplication(), value));
         app.handle("giligili.codecs", (ignored, reply) -> {
             Thread t = new Thread(() -> reply.resolve(VideoCodecs.discover()), "giligili-codecs");
             t.start();
@@ -707,6 +709,7 @@ public final class MainActivity extends Activity {
     @Override public boolean onPictureInPictureRequested() { return true; }
 
     @Override protected void onStop() {
+        StartupCache.cancel(true);
         links.stopped();
         if (launchTiming != null) launchTiming.stop();
         launchTiming = null;

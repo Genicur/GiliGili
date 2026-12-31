@@ -58,7 +58,7 @@ final class MpvPlayer extends SimpleBasePlayer implements SurfaceHolder.Callback
     private static native void control(long handle, int command, long value);
     private static native String poll(long handle, long[] state);
 
-    private static final int CLOSE = 0, PAUSE = 1, SEEK = 2, RATE = 3, VOLUME = 4, AUDIO_DELAY = 5, RESIZE = 6;
+    private static final int CLOSE = 0, PAUSE = 1, SEEK = 2, RATE = 3, VOLUME = 4, AUDIO_DELAY = 5, RESIZE = 6, AUDIO_ONLY = 7;
     private static final int AUDIO_DELAY_MIN_MS = -2000, AUDIO_DELAY_MAX_MS = 2000;
     private static final Commands COMMANDS = new Commands.Builder().addAll(COMMAND_PLAY_PAUSE,
             COMMAND_PREPARE, COMMAND_RELEASE, COMMAND_SET_VIDEO_SURFACE, COMMAND_SET_VOLUME,
@@ -185,7 +185,7 @@ final class MpvPlayer extends SimpleBasePlayer implements SurfaceHolder.Callback
     private OutputTarget output = OutputTarget.None.INSTANCE;
     private int surfaceWidth, surfaceHeight;
     private long surfaceGeneration;
-    private boolean background, playing, first, seekable;
+    private boolean background, videoHidden, surfaceLost, playing, first, seekable;
     private long position, duration, buffered;
     private PositionClock clock;
 
@@ -454,6 +454,14 @@ final class MpvPlayer extends SimpleBasePlayer implements SurfaceHolder.Callback
         applyPlayback();
     }
 
+    void backgroundVideo(boolean hidden) {
+        if (source.audioOnly() || videoHidden == hidden) return;
+        videoHidden = hidden;
+        if (!surfaceLost && engine instanceof EngineState.Running running) {
+            control(running.handle, AUDIO_ONLY, hidden ? 1 : 0);
+        }
+    }
+
     @Override protected State getState() {
         var item = new MediaItemData.Builder(source.id()).setIsSeekable(seekable)
                 .setDurationUs(duration > 0 ? duration * 1000 : C.TIME_UNSET).build();
@@ -535,6 +543,7 @@ final class MpvPlayer extends SimpleBasePlayer implements SurfaceHolder.Callback
             if (opened == 0) main.post(this::fail);
             else {
                 engine = new EngineState.Running(opened, paused);
+                if (videoHidden) control(opened, AUDIO_ONLY, 1);
                 main.post(refresh);
             }
         } catch (JSONException | UnsatisfiedLinkError failure) {
@@ -706,6 +715,7 @@ final class MpvPlayer extends SimpleBasePlayer implements SurfaceHolder.Callback
     }
 
     private void detach() {
+        surfaceLost = false;
         main.removeCallbacks(refresh);
         ++surfaceGeneration;
         Surface detachedSurface = output.surface();
@@ -782,7 +792,15 @@ final class MpvPlayer extends SimpleBasePlayer implements SurfaceHolder.Callback
     }
 
     @Override public void surfaceDestroyed(SurfaceHolder target) {
-        if (output instanceof OutputTarget.Holder current && current.holder() == target) detach();
+        if (output instanceof OutputTarget.Holder current && current.holder() == target) loseSurface();
+    }
+
+    private void loseSurface() {
+        if (videoHidden && engine instanceof EngineState.Running) {
+            surfaceLost = true;
+        } else {
+            detach();
+        }
     }
     @Override public void surfaceChanged(SurfaceHolder target, int format, int w, int h) {
         if (output instanceof OutputTarget.Holder current && current.holder() == target) {
@@ -800,7 +818,7 @@ final class MpvPlayer extends SimpleBasePlayer implements SurfaceHolder.Callback
         start();
     }
     @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture target) {
-        if (output instanceof OutputTarget.Texture) detach();
+        if (output instanceof OutputTarget.Texture) loseSurface();
         return true;
     }
     @Override public void onSurfaceTextureSizeChanged(SurfaceTexture target, int width, int height) {

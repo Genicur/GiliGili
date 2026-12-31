@@ -64,6 +64,13 @@ final class VideoOutput {
         surfaceReady = listener;
     }
 
+    void retainSurface(boolean retain) {
+        if (android.os.Build.VERSION.SDK_INT >= 34) {
+            direct.setSurfaceLifecycle(retain ? SurfaceView.SURFACE_LIFECYCLE_FOLLOWS_ATTACHMENT
+                    : SurfaceView.SURFACE_LIFECYCLE_DEFAULT);
+        }
+    }
+
     Surface directSurface() {
         return switch (mode.kind()) {
             case DIRECT, SWITCHING_TO_DIRECT -> direct.getHolder().getSurface();

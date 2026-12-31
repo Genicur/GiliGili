@@ -274,6 +274,40 @@ final class ScenarioTest {
             runner.runOnMainSync(() -> video.command("pause", null));
             await(() -> !yes(state, "playing") && "ready".equals(phase(state)), "pause after surface rebind", state);
 
+            if (ListeningService.supported(host)) {
+                for (long limit : new long[]{0, 4500}) {
+                    long sessionId = limit == 0 ? 212L : 213L;
+                    runner.runOnMainSync(() -> {
+                        video.setProp("volume", 0.05);
+                        video.setProp("source", Map.of("id", sessionId, "video", List.of(videoUri),
+                                "audio", List.of(audioUri), "playing", true, "muted", false, "limitMs", limit));
+                    });
+                    await(() -> id(state) == sessionId && yes(state, "firstFrame") && yes(state, "playing"),
+                            "video before background playback", state);
+                    runner.runOnMainSync(() -> video.command("backgroundAudio", sessionId));
+                    await(() -> yes(state, "backgroundAudio"), "video listening service", state);
+                    if (!mainBool(runner, () -> host.moveTaskToBack(true))) throw new AssertionError("move to background");
+                    await(() -> !host.resumed && !yes(state, "foreground"), "video in background", state);
+                    long hidden = position(state);
+                    await(() -> listeningPast(runner, video, hidden + 600), "background video audio advancing", state);
+                    runner.runOnMainSync(() -> video.command("pause", null));
+                    await(() -> !yes(state, "playing") && yes(state, "backgroundAudio")
+                            && position(state) >= hidden + 500, "pause background video", state);
+                    runner.runOnMainSync(() -> video.command("play", null));
+                    runner.getTargetContext().startActivity(new Intent(runner.getTargetContext(), PipHostActivity.class)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                                    | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+                    await(() -> host.resumed && yes(state, "foreground") && yes(state, "playing")
+                            && position(state) > hidden + 800, "video foreground return", state);
+                    assertQuadrants(runner, screen, video, "RGBY", "restored_background_video");
+                    if (!(limit == 0 ? "mpv" : "exo").equals(engine(state))) {
+                        throw new AssertionError("engine changed during background playback: " + engine(state));
+                    }
+                    runner.runOnMainSync(() -> video.command("stopBackgroundAudio", sessionId));
+                    await(() -> !yes(state, "backgroundAudio") && yes(state, "playing"), "disable without pausing", state);
+                }
+            }
+
             runner.runOnMainSync(() -> {
                 video.setProp("volume", 0.05);
                 video.setProp("source", Map.of("id", 211L, "audio", List.of(audioUri),
@@ -290,7 +324,7 @@ final class ScenarioTest {
                         && yes(state, "playing") && yes(state, "backgroundAudio"),
                         "background listening active", state);
                 long bgPos = position(state);
-                SystemClock.sleep(450);
+                await(() -> listeningPast(runner, video, bgPos + 400), "audio before focus loss", state);
 
                 AudioManager am = host.getSystemService(AudioManager.class);
                 AudioFocusRequest transientFocus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
@@ -607,6 +641,14 @@ final class ScenarioTest {
 
     private static String engine(AtomicReference<Map<String, Object>> state) {
         return String.valueOf(state.get().getOrDefault("engine", ""));
+    }
+
+    private static boolean listeningPast(Instrumentation runner, VideoSurface video, long position) {
+        return mainBool(runner, () -> {
+            var session = video.listeningSession();
+            return session != null && session.active() && session.player.isPlaying()
+                    && session.player.getCurrentPosition() >= position;
+        });
     }
 
     private static long position(AtomicReference<Map<String, Object>> state) {

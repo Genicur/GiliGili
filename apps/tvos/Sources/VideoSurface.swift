@@ -318,6 +318,7 @@ final class GiliGiliVideoSurface: UIView {
         notifications.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 guard let self, !self.isDisposed else { return }
+                if !self.foreground { self.setVideoHidden(false) }
                 self.foreground = true
                 self.backgroundPauseTimer = nil
                 self.windowLight.attach(to: self.displayScreen)
@@ -553,6 +554,9 @@ final class GiliGiliVideoSurface: UIView {
             }
             return
         case "overlay": overlay.setTimeline(value as? String ?? ""); return
+        case "danmakuBaseSize":
+            overlay.danmakuBaseSize = GiliGiliVideoSource.number(value).map { CGFloat($0) }
+            return
         case "subjects": overlay.setSubjects((value as? NSNumber)?.int64Value ?? 0); return
         case "danmaku": showDanmaku = value as? Bool ?? true; overlay.setEnabled(danmaku: showDanmaku, subtitles: showSubtitles); return
         case "subtitles": showSubtitles = value as? Bool ?? true; overlay.setEnabled(danmaku: showDanmaku, subtitles: showSubtitles); return
@@ -652,9 +656,14 @@ final class GiliGiliVideoSurface: UIView {
                 self?.updateSystemPlayback(force: true)
             }
         #endif
-        case "backgroundAudio":
+        case "backgroundAudio", "stopBackgroundAudio":
             guard let id = GiliGiliVideoSource.number(value), Int64(id) == source.id else { return }
-            toggleBackgroundAudio(for: source)
+            if name == "stopBackgroundAudio" {
+                guard !source.live, !source.audioOnly, backgroundAudioActive else { return }
+                stopBackgroundAudio()
+            } else {
+                toggleBackgroundAudio(for: source)
+            }
         case "previous", "next":
             guard !source.live, foreground, window != nil, !pip.isActive,
                   name == "next" ? source.hasNext : source.hasPrevious else { return }
@@ -805,8 +814,10 @@ final class GiliGiliVideoSurface: UIView {
         }
         pip.onStopped = { [weak self] restored in
             guard let self, !self.isDisposed else { return }
-            if !self.foreground && !self.backgroundAudioActive && !restored {
+            if !self.foreground && !restored {
                 self.desiredPlaying = false
+                self.backgroundAudioActive = false
+                self.backgroundPauseTimer = nil
                 self.releasePlaybackPreservingFailure()
                 self.emitStatus()
             } else {
@@ -862,19 +873,27 @@ final class GiliGiliVideoSurface: UIView {
         pip.start(playerLayer: videoLayer, completion: done)
     }
 
+    private func stopBackgroundAudio() {
+        backgroundAudioActive = false
+        backgroundPauseTimer = nil
+        if !foreground && !pip.isActive && !pip.isStarting {
+            suspend()
+            return
+        }
+        updateAudio()
+        updateSystemPlayback(force: true)
+        emitStatus()
+    }
+
     private func toggleBackgroundAudio(for source: GiliGiliVideoSource) {
         #if os(iOS)
-        guard source.audioOnly, foreground, window != nil else {
+        guard (!source.live || source.audioOnly), foreground, window != nil else {
             emitEvent("backgroundUnavailable", ["id": source.id])
             return
         }
         if backgroundAudioActive {
             guard source.live else { return }
-            backgroundAudioActive = false
-            backgroundPauseTimer = nil
-            updateAudio()
-            updateSystemPlayback(force: true)
-            emitStatus()
+            stopBackgroundAudio()
             return
         }
         guard hasPlayer, isCurrentlyPlaying else {
@@ -908,10 +927,26 @@ final class GiliGiliVideoSurface: UIView {
         })
     }
 
+    private func setVideoHidden(_ hidden: Bool) {
+        guard source?.audioOnly == false, !pip.isActive, !pip.isStarting else { return }
+        switch state {
+        case .active(.mpv(let session)):
+            session.mpv.setVideoHidden(hidden)
+        case .active(.avPlayer(let session)):
+            videoLayer.player = hidden ? nil : session.player
+        default:
+            break
+        }
+    }
+
     private func suspend() {
         guard !isDisposed else { return }
         pausedLive = false
         windowLight.restore()
+        if foreground && backgroundAudioActive {
+            command("hold", value: 0)
+            setVideoHidden(true)
+        }
         foreground = false
         if backgroundAudioActive || pip.isActive || pip.isStarting {
             updateOverlay()

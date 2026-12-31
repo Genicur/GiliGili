@@ -160,6 +160,11 @@ final class GiliGiliVideoOverlay: UIView {
     private var viewport = GiliGiliVideoViewport(picture: .zero, rect: CGRect(x: 0, y: 0, width: 1, height: 1), transform: .identity)
     private var generation = 0
     private var lastJSON = ""
+    var danmakuBaseSize: CGFloat? {
+        didSet {
+            if danmakuBaseSize != oldValue { prepare() }
+        }
+    }
     private var preparedSize = CGSize.zero
     private var preparedScale: CGFloat = 0
     private var sessionID: Int64 = -1
@@ -633,10 +638,11 @@ final class GiliGiliVideoOverlay: UIView {
         preparedScale = scale
         guard !lastJSON.isEmpty, size.width > 0, size.height > 0, !crop.picture.isEmpty else { return }
         let json = lastJSON
+        let base = danmakuBaseSize ?? max(22, min(36, size.height / 22))
         let preparation = preparation
         layoutTask = Task { @MainActor [weak self] in
             do {
-                let result = try await preparation.prepare(json, size: size, picture: crop.picture)
+                let result = try await preparation.prepare(json, size: size, picture: crop.picture, base: base)
                 let changes = await preparation.occlusions(result, key: key, crop: crop)
                 try Task.checkCancellation()
                 guard let self, self.generation == token else { return }
@@ -1348,7 +1354,7 @@ private actor GiliGiliOverlayPreparation {
         return result
     }
 
-    func prepare(_ json: String, size: CGSize, picture: CGRect) throws -> GiliGiliOverlayLayout {
+    func prepare(_ json: String, size: CGSize, picture: CGRect, base: CGFloat) throws -> GiliGiliOverlayLayout {
         try Task.checkCancellation()
         let timeline: Timeline
         if json == cachedJSON, let cachedTimeline { timeline = cachedTimeline }
@@ -1360,7 +1366,6 @@ private actor GiliGiliOverlayPreparation {
             timeline = decoded
         }
         let style = timeline.style
-        let base = max(22, min(36, size.height / 22))
         let fontSize = base * CGFloat(max(50, min(200, style?.scale ?? 100))) / 100
         let defaultFont = CTFontCreateUIFontForLanguage(.system, fontSize, nil)
             ?? CTFontCreateWithName("Helvetica" as CFString, fontSize, nil)

@@ -292,6 +292,11 @@ final class MpvPlayback {
         giligili_mpv_control(handle, 2, target)
     }
 
+    func setVideoHidden(_ hidden: Bool) {
+        guard !audioOnly, case .running(let handle, _, _, _, _) = lifecycle else { return }
+        giligili_mpv_control(handle, 7, hidden ? 1 : 0)
+    }
+
     func setAudioDelay(ms: Int) {
         let clamped = Self.clampAudioDelayMs(ms)
         guard clamped != audioDelayMs else { return }

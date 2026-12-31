@@ -297,6 +297,7 @@ public final class VideoOverlay extends ViewGroup {
     private Crop crop = new Crop(0, 0, 1, 1, PictureTransform.IDENTITY);
     private long subjectKey;
     private String json;
+    private float danmakuBaseSp;
     private Glyph subtitle;
     private Cue currentCue;
     private String placement = "bottom";
@@ -407,6 +408,12 @@ public final class VideoOverlay extends ViewGroup {
     public void setTimeline(String value) {
         if (released) return;
         json = value != null && value.length() <= MAX_JSON_CHARS ? value : null;
+        requestPlan();
+    }
+
+    void setDanmakuBaseSize(float sp) {
+        if (released || danmakuBaseSp == sp) return;
+        danmakuBaseSp = sp;
         requestPlan();
     }
 
@@ -773,10 +780,12 @@ public final class VideoOverlay extends ViewGroup {
         }
         Plan retained = keepRetained ? current : null;
         planState = new PlanState.Building(ticket, retained);
+        float base = danmakuBaseSp > 0 ? danmakuBaseSp * density * fontScale : baseSize(height, density, fontScale);
+        float subtitleBase = baseSize(visible.height, density, fontScale);
         worker.execute(() -> {
             if (generation.get() != ticket) return;
             Plan next;
-            try { next = parse(input, width, height, visible, density, fontScale, reserveSubtitles, ticket); }
+            try { next = parse(input, width, height, visible, density, base, subtitleBase, reserveSubtitles, ticket); }
             catch (Exception ignored) { next = null; }
             if (generation.get() != ticket || Thread.currentThread().isInterrupted()) return;
             Plan result = next;
@@ -868,13 +877,12 @@ public final class VideoOverlay extends ViewGroup {
         return layoutBatch(batch) ? batch : null;
     }
 
-    private Plan parse(String input, int width, int height, Picture picture, float density, float fontScale,
-                       boolean reserveSubtitles, int ticket) throws Exception {
+    private Plan parse(String input, int width, int height, Picture picture, float density, float base,
+                       float subtitleBase, boolean reserveSubtitles, int ticket) throws Exception {
         JSONObject root = new JSONObject(input);
         long id = root.getLong("id");
         JSONObject style = root.optJSONObject("style");
         if (style == null) style = new JSONObject();
-        float base = baseSize(height, density, fontScale);
         float size = base * bounded(style, "scale", 100, 50, 200) / 100f;
         float lane = size * bounded(style, "lineHeight", 16, 10, 30) / 10f;
         float opacity = bounded(style, "opacity", 100, 0, 100) / 100f;
@@ -884,7 +892,7 @@ public final class VideoOverlay extends ViewGroup {
         JSONArray ds = root.optJSONArray("danmaku"), ss = root.optJSONArray("subtitles");
         ArrayList<Cue> cues = new ArrayList<>();
         float scale = Math.max(80, Math.min(140, root.optInt("captionScale", 100))) / 100f;
-        float subtitleSize = baseSize(picture.height, density, fontScale) * 1.1f * scale;
+        float subtitleSize = subtitleBase * 1.1f * scale;
         CaptionStyle caption = CaptionStyle.from(root, picture.width, picture.height);
         paint.setTypeface(caption.typeface);
         paint.setTextSize(subtitleSize);
