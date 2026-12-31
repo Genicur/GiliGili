@@ -97,6 +97,17 @@ pub trait Backend: Send + Sync {
         user_agent: &'static str,
     ) -> io::Result<(Box<dyn Player>, Updates)>;
 
+    fn start_alternative(
+        &self,
+        _current: &OutputGate,
+        _media: Source,
+        _title: String,
+        _options: Options,
+        _user_agent: &'static str,
+    ) -> io::Result<(Box<dyn Player>, Updates)> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
     fn start_preview(
         &self,
         media: Source,

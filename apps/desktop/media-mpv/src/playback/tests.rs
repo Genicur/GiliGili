@@ -1164,6 +1164,146 @@ fn preview_worker_delivers_terminal_error_and_reuses_cleanly() {
 }
 
 #[test]
+fn live_picture_samples_stop_when_the_alternative_is_cancelled() {
+    let file = video();
+    let backend = MpvBackend::default();
+    let mut options = video_options(false);
+    options.mode = Mode::Live { audio_only: false };
+    options.output.buffer = Buffer::LIVE;
+    let (player, mut updates) = backend
+        .start(online(file.path()), String::new(), options, "test")
+        .unwrap();
+    let gate = player.output_gate();
+    assert!(gate.picture_sender().is_none());
+    let pictures = gate.subscribe_pictures();
+    player.resize(16., 16., 1.);
+    next_matching(&mut updates, |update| update.frame.is_some() && !pictures.is_empty());
+    drop(pictures);
+    assert!(gate.picture_sender().is_none());
+    next_matching(&mut updates, |update| update.frame.is_some());
+}
+
+#[test]
+fn live_clock_preserves_the_original_demux_timestamp() {
+    let mut media = tempfile::Builder::new().suffix(".mpg").tempfile().unwrap();
+    media.write_all(include_bytes!("tests/mpeg2.mpg")).unwrap();
+    let backend = MpvBackend::default();
+    let mut options = video_options(false);
+    options.mode = Mode::Live { audio_only: false };
+    options.output.buffer = Buffer::LIVE;
+    let (player, mut updates) = backend
+        .start(online(media.path()), String::new(), options, "test")
+        .unwrap();
+    player.resize(64., 64., 1.);
+    let status = next_matching(&mut updates, |update| {
+        update.status.as_ref().is_some_and(|s| s.info.is_some())
+    })
+    .status
+    .unwrap();
+    assert!(
+        status.demux_start.is_some_and(|start| (0.52..0.55).contains(&start)),
+        "{:?}",
+        status.demux_start
+    );
+}
+
+#[test]
+fn alternative_catches_up_before_handoff_and_a_failed_candidate_is_isolated() {
+    use media_core::playback::adaptive::{Alignment, Reference};
+    let backend = MpvBackend::default();
+    let file = video();
+    let (first, mut updates) = backend
+        .start(online(file.path()), String::new(), video_options(false), "test")
+        .unwrap();
+    first.resize(16., 16., 1.);
+    next_matching(&mut updates, |update| {
+        update.status.as_ref().is_some_and(|status| status.position > 0.5)
+    });
+    let alternate = |source| {
+        backend
+            .start_alternative(&first.output_gate(), source, String::new(), video_options(false), "test")
+            .unwrap()
+    };
+    let (failed, mut errors) = alternate(Source::File(file.path().with_extension("missing")));
+    let deadline = Instant::now() + Duration::from_secs(6);
+    loop {
+        let update = complete(errors.next(), deadline).expect("missing error");
+        if update
+            .status
+            .is_some_and(|status| matches!(status.phase, Phase::Failed(_)))
+        {
+            break;
+        }
+    }
+    drop(failed);
+    next_matching(&mut updates, |update| update.frame.is_some());
+    let (second, mut next) = alternate(online(file.path()));
+    second.resize(16., 16., 1.);
+    let mut adjusted = false;
+    loop {
+        let Some(candidate) = complete(next.next(), deadline).unwrap().status else {
+            continue;
+        };
+        let Some(active) = complete(updates.next(), deadline).unwrap().status else {
+            continue;
+        };
+        let now = Instant::now();
+        let Some(reference) = Reference::read(&active, false, now) else {
+            continue;
+        };
+        match reference.align(&candidate, now) {
+            Alignment::Wait => {}
+            Alignment::Reject | Alignment::Hold(_) => panic!("local streams failed to align"),
+            Alignment::Adjust(rate) => {
+                adjusted = true;
+                second.send(Command::SetSpeed(rate));
+            }
+            Alignment::Ready => {
+                assert!(adjusted);
+                assert_eq!(candidate.speed, active.speed);
+                assert!(second.output_gate().muted());
+                break;
+            }
+        }
+    }
+}
+
+#[test]
+fn alternative_is_muted_and_keeps_the_current_decoder_running() {
+    let backend = MpvBackend::default();
+    let file = video();
+    let source = || Source::File(file.path().to_owned());
+    let (first, mut updates) = backend
+        .start(source(), String::new(), video_options(false), "test")
+        .unwrap();
+    let alternate = |player: &dyn Player| {
+        backend
+            .start_alternative(
+                &player.output_gate(),
+                source(),
+                String::new(),
+                video_options(false),
+                "test",
+            )
+            .unwrap()
+    };
+    first.resize(16., 16., 1.);
+    next_matching(&mut updates, |update| update.frame.is_some());
+    let (second, mut next) = alternate(first.as_ref());
+    assert!(second.output_gate().muted());
+    second.resize(16., 16., 1.);
+    next_matching(&mut next, |update| update.frame.is_some());
+    next_matching(&mut updates, |update| update.frame.is_some());
+    assert!(!first.output_gate().muted());
+    drop(first);
+    let (third, mut restored) = alternate(second.as_ref());
+    third.resize(16., 16., 1.);
+    next_matching(&mut restored, |update| update.frame.is_some());
+    next_matching(&mut next, |update| update.frame.is_some());
+    assert!(third.output_gate().muted());
+}
+
+#[test]
 fn live_worker_reuses_across_rooms_and_audio_only_without_leaking_state() {
     let backend = MpvBackend::default();
     let dark = solid_video(60);
