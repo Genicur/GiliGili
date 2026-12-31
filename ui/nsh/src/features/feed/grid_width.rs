@@ -158,9 +158,7 @@ impl GridResize {
         let pending = stored(None);
         let commit = move |value: Option<(f32, bool)>| match pane.target {
             ResizeTarget::Grid(_) if crate::terminal() => {
-                let next = value
-                    .filter(|(_, fill)| !fill)
-                    .map(|(width, _)| (width, pane.viewport));
+                let next = value.map(|(width, _)| (width, pane.viewport));
                 self.terminal_width.set(next);
                 self.preview.set(None);
             }

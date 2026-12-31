@@ -418,7 +418,8 @@ fn run(
             }
             input.playing = surfaces.has_player() && input.page.detail;
             input.flush_blur(&mut view);
-            let redraw = schedule.should_draw(now, view.next_frame_deadline());
+            let view_deadline = view.next_frame_deadline();
+            let redraw = schedule.should_draw(Instant::now(), view_deadline);
             if ready && redraw {
                 out.sync(|out| {
                     match std::mem::replace(&mut reset, Reset::None) {
@@ -1094,6 +1095,30 @@ mod tests {
             "hovering navigation rail edge should reveal resize rail"
         );
         assert!(!grid_cols.is_empty(), "hovering grid left edge should reveal resize rail");
+
+        let start = grid_cols[grid_cols.len() / 2].0;
+        let edge = 13;
+        let mut drag = MouseInput::default();
+        drag.column = start;
+        drag.row = 20;
+        drag.kind = MouseKind::Down(nsh_platform_tui::MouseButton::Left);
+        view.handle(mouse_move(start, drag.row));
+        view.handle(Input::Mouse(drag));
+        render_settled(&mut view, area, 3);
+        view.handle(mouse_move(edge, drag.row));
+        let preview = render_settled(&mut view, area, 6);
+        assert!(find_rail_glyphs(&preview).iter().any(|r| r.0 == edge));
+        drag.column = edge;
+        drag.kind = MouseKind::Up(nsh_platform_tui::MouseButton::Left);
+        view.handle(Input::Mouse(drag));
+        view.handle(mouse_move(80, drag.row));
+        render_settled(&mut view, area, 3);
+        view.handle(mouse_move(edge, drag.row));
+        let committed = render_settled(&mut view, area, 3);
+        assert!(
+            find_rail_glyphs(&committed).iter().any(|r| r.0 == edge),
+            "full width should survive release of the grid handle"
+        );
 
         view.handle(mouse_move(80, 20));
         let cleared = render_settled(&mut view, area, 3);
