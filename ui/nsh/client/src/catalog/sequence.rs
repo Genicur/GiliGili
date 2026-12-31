@@ -32,7 +32,7 @@ impl Detail {
         repeat: bool,
     ) -> Option<Destination> {
         match &self.content {
-            Content::Upload if !self.video.interactive => {
+            Content::Upload(_) if !self.video.interactive => {
                 let i = self.video.parts.iter().position(|p| p.number == part)?;
                 let next = step(i, self.video.parts.len(), forward, repeat)?;
                 let target = self.video.parts.get(next)?.number;

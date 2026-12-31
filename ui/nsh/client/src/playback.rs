@@ -53,8 +53,143 @@ pub struct Segment {
     duration_ms: u64,
 }
 
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartupVideo {
+    url: String,
+    codec: Codec,
+    initial: app_core::streams::DashIndex,
+    target: app_core::streams::DashIndex,
+    initial_bps: i32,
+    target_bps: i32,
+}
+
+impl StartupVideo {
+    fn select(
+        app: &Application,
+        catalog: &StreamCatalog,
+        tracks: app_core::streams::Selection,
+        selected_url: &str,
+        video_host: Option<&str>,
+        audio_host: Option<&str>,
+    ) -> Option<Self> {
+        use app_core::streams::VideoQuality;
+        let target = &catalog.video[tracks.video];
+        if target.quality != VideoQuality::P4k.code() || !target.separate_audio {
+            return None;
+        }
+        let codec = target.codec?;
+        let selected = target.manifest_for(selected_url);
+        let video = catalog.video.iter().position(|track| {
+            track.quality == VideoQuality::P720.code()
+                && track.separate_audio
+                && track.codec == Some(codec)
+        })?;
+        let media = app.vod_media_with_hosts(
+            catalog,
+            app_core::streams::Selection { video, ..tracks },
+            video_host,
+            audio_host,
+            false,
+        );
+        let url = media
+            .candidates
+            .into_iter()
+            .map(|c| c.url)
+            .find(|url| routes::acceptable(url))?;
+        let first = catalog.video[video].manifest_for(&url);
+        StartupVideo::pair(url, codec, first, selected)
+    }
+
+    fn pair(
+        url: String,
+        codec: Codec,
+        first: app_core::streams::VideoManifest,
+        selected: app_core::streams::VideoManifest,
+    ) -> Option<Self> {
+        let initial = first.dash?;
+        let target = selected.dash?;
+        let initial_bps = i32::try_from(first.bitrate_bps?.get()).ok()?;
+        let target_bps = i32::try_from(selected.bitrate_bps?.get()).ok()?;
+        (initial.duration_ms == target.duration_ms
+            && initial.length == target.length
+            && initial_bps < target_bps
+            && initial.width < target.width
+            && u64::from(initial.width) * u64::from(target.height)
+                == u64::from(target.width) * u64::from(initial.height))
+        .then_some(Self {
+            url,
+            codec,
+            initial,
+            target,
+            initial_bps,
+            target_bps,
+        })
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Preload {
+    video: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    audio: Option<String>,
+    referer: String,
+    startup: StartupVideo,
+    position_ms: u64,
+}
+
+impl Preload {
+    pub(crate) fn select(
+        app: &Application,
+        catalog: &StreamCatalog,
+        options: StreamOptions,
+        resume: Option<Duration>,
+    ) -> Option<Self> {
+        if catalog.access != PlaybackAccess::Full {
+            return None;
+        }
+        let tracks = catalog.default_selection(options.video, options.audio, &options.codecs);
+        let track = catalog.video.get(tracks.video)?;
+        if !track.separate_audio || !options.codecs.contains(&track.codec?) {
+            return None;
+        }
+        let media = app.vod_media(catalog, tracks, None, false);
+        let first = media
+            .candidates
+            .into_iter()
+            .find(|c| routes::acceptable(&c.url))?;
+        let audio = match first.audio {
+            Some(audio) => Some(
+                std::iter::once(&audio.primary)
+                    .chain(&audio.backups)
+                    .find(|url| routes::acceptable(url))?
+                    .clone(),
+            ),
+            None if catalog.audio.is_empty() => None,
+            None => return None,
+        };
+        let startup = StartupVideo::select(app, catalog, tracks, &first.url, None, None)?;
+        let position_ms = resume
+            .or(catalog.resume_position)
+            .and_then(app_core::history::resumable_position)
+            .unwrap_or_default()
+            .as_millis()
+            .try_into()
+            .ok()?;
+        Some(Self {
+            video: first.url,
+            audio,
+            referer: media.referer,
+            startup,
+            position_ms,
+        })
+    }
+}
+
 #[derive(Clone)]
 pub struct Source {
+    pub startup: Option<StartupVideo>,
     pub segments: Vec<Segment>,
     pub video: Vec<String>,
     pub audio: Vec<String>,
@@ -131,6 +266,7 @@ impl Source {
             hdr: false,
             source_height: None,
             source_fps: None,
+            startup: None,
         })
     }
 }
@@ -446,7 +582,36 @@ impl Playback {
     }
 
     pub fn source(&mut self, position: Duration) -> Result<Source, RequestError> {
-        self.apply(self.plan, position)
+        let mut source = self.apply(self.plan, position)?;
+        if cfg!(target_os = "android")
+            && !self.interactive
+            && !source.video.is_empty()
+            && (!source.audio.is_empty() || self.catalog.audio.is_empty())
+            && source.access == PlaybackAccess::Full
+        {
+            source.startup = source.video.first().and_then(|url| {
+                StartupVideo::select(
+                    &self.app,
+                    &self.catalog,
+                    self.plan.tracks,
+                    url,
+                    self.video_host.as_deref(),
+                    self.audio_host.as_deref(),
+                )
+            });
+            if source.source_height == Some(2160) {
+                let track = &self.catalog.video[self.plan.tracks.video];
+                log::info!(
+                    "startupPlan enabled={} codec={:?} target={:?} audio_tracks={} qualities={:?}",
+                    source.startup.is_some(),
+                    track.codec,
+                    track.manifest_for(&source.video[0]).dash,
+                    self.catalog.audio.len(),
+                    self.catalog.video.iter().filter(|t| t.codec == track.codec).map(|t| t.quality).collect::<Vec<_>>()
+                );
+            }
+        }
+        Ok(source)
     }
 
     fn apply(&mut self, plan: Plan, position: Duration) -> Result<Source, RequestError> {
@@ -564,6 +729,7 @@ impl Playback {
             hdr,
             source_height,
             source_fps,
+            startup: None,
         };
         self.routes = Routes::from_source(&source, &self.catalog.video[plan.tracks.video]);
         self.plan = plan;
@@ -606,6 +772,64 @@ mod tests {
             },
             position,
         )
+    }
+
+    #[test]
+    fn startup_requires_matching_dash_timing_and_aspect_ratio() {
+        use app_core::streams::{DashIndex, VideoManifest};
+        let index = DashIndex {
+            width: 1280,
+            height: 720,
+            start: 896,
+            length: 512,
+            duration_ms: 210_000,
+        };
+        let initial = VideoManifest {
+            dash: Some(index),
+            bitrate_bps: std::num::NonZeroU64::new(1_000_000),
+            ..Default::default()
+        };
+        let target = VideoManifest {
+            dash: Some(DashIndex {
+                width: 3840,
+                height: 2160,
+                start: 942,
+                ..index
+            }),
+            bitrate_bps: std::num::NonZeroU64::new(9_000_000),
+            ..Default::default()
+        };
+        let pair = |dash| {
+            StartupVideo::pair(
+                String::new(),
+                Codec::Av1,
+                VideoManifest { dash, ..initial },
+                target,
+            )
+        };
+        assert!(pair(Some(index)).is_some());
+        assert!(pair(None).is_none());
+        assert!(
+            pair(Some(DashIndex {
+                height: 640,
+                ..index
+            }))
+            .is_none()
+        );
+        assert!(
+            pair(Some(DashIndex {
+                duration_ms: 180_000,
+                ..index
+            }))
+            .is_none()
+        );
+        assert!(
+            pair(Some(DashIndex {
+                length: 500,
+                ..index
+            }))
+            .is_none()
+        );
     }
 
     #[test]

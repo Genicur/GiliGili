@@ -277,6 +277,7 @@ pub struct Preferences {
     pub vod_buffer: Buffer,
     pub live_buffer: Buffer,
     pub muted: bool,
+    pub background_playback: bool,
     pub system_media: app_core::system_media::SystemMedia,
     pub danmaku: crate::comments::Comments,
     pub subtitle_policy: SubtitlePolicy,
@@ -368,6 +369,7 @@ impl Default for Preferences {
             vod_buffer: Buffer::VOD,
             live_buffer: Buffer::LIVE,
             muted: false,
+            background_playback: false,
             system_media: Default::default(),
             clipboard_links: false,
             danmaku: crate::comments::Comments::default(),
@@ -516,6 +518,28 @@ impl Preferences {
             audio: self.audio_quality,
             codecs: self.codecs(supported),
         }
+    }
+
+    pub fn preload_options(
+        &self,
+        supported: &[Codec],
+        network: crate::NetworkState,
+    ) -> Option<crate::playback::StreamOptions> {
+        let options = self.streams_for(supported, network);
+        (matches!(
+            network.kind,
+            crate::NetworkKind::Wifi | crate::NetworkKind::Wired
+        ) && !network.metered
+            && self.autoplay
+            && self.audio_delay_ms == 0
+            && self.hardware_decode == HardwareDecode::Auto
+            && self.super_resolution == SuperResolutionMode::Off
+            && matches!(
+                options.video,
+                VideoQualityPreference::Automatic
+                    | VideoQualityPreference::Fixed(app_core::streams::VideoQuality::P4k)
+            ))
+        .then_some(options)
     }
 
     pub fn playback_rates(&self, tv: bool, active: u16) -> Vec<u16> {
@@ -701,6 +725,7 @@ impl Preferences {
             vod_buffer: field(&map, "vod_buffer", default.vod_buffer),
             live_buffer: field(&map, "live_buffer", default.live_buffer),
             muted: field(&map, "muted", default.muted),
+            background_playback: field(&map, "background_playback", default.background_playback),
             badges: field(&map, "badges", default.badges),
             system_notifications: field(&map, "system_notifications", default.system_notifications),
             system_media: field(&map, "system_media", default.system_media),
@@ -1150,6 +1175,31 @@ mod tests {
             Some(700.)
         );
         Ok(())
+    }
+
+    #[test]
+    fn preload_options_require_unmetered_startup_playback() {
+        use crate::{NetworkKind, NetworkState};
+        use app_core::streams::VideoQuality;
+        let mut prefs = Preferences {
+            autoplay: true,
+            quality: VideoQualityPreference::Fixed(VideoQuality::P4k),
+            ..Preferences::default()
+        };
+        let wifi = NetworkState::new(NetworkKind::Wifi, false);
+        let options = |p: &Preferences, net| p.preload_options(&[Codec::Hevc], net);
+        assert!(options(&prefs, wifi).is_some());
+        assert!(options(&prefs, NetworkState::new(NetworkKind::Cellular, false)).is_none());
+        assert!(options(&prefs, NetworkState::new(NetworkKind::Wifi, true)).is_none());
+        prefs.quality = VideoQualityPreference::Fixed(VideoQuality::P1080);
+        assert!(options(&prefs, wifi).is_none());
+        prefs.quality = VideoQualityPreference::Automatic;
+        assert!(options(&prefs, wifi).is_some());
+        prefs.autoplay = false;
+        assert!(options(&prefs, wifi).is_none());
+        prefs.autoplay = true;
+        prefs.audio_delay_ms = 250;
+        assert!(options(&prefs, wifi).is_none());
     }
 
     #[test]
