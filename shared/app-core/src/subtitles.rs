@@ -1,3 +1,5 @@
+pub mod bcc;
+
 use std::num::NonZeroU64;
 
 use http::HeaderValue;
@@ -151,5 +153,7 @@ pub trait Subtitles {
         format: SubtitleFormat,
     ) -> Result<String, RequestError>;
 
-    fn import_bcc(&self, source: &str) -> Result<String, String>;
+    fn import_bcc(&self, source: &str) -> Result<String, String> {
+        bcc::import_webvtt(source).map_err(|error| error.to_string())
+    }
 }

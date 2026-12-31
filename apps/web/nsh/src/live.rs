@@ -115,7 +115,7 @@ use app_core::{
         StreamCatalog, StreamOptions, StreamsPort, TranslationCode, TranslationLanguage, VideoFormat,
         VideoManifest, VideoQuality, VideoSource, audio_rank, quality_distance,
     },
-    subtitles::{OnlineTrack, SubtitleFormat, Subtitles},
+    subtitles::{OnlineTrack, SubtitleFormat, Subtitles, bcc},
     timeline::{Chapter, Heatmap, SpriteGrid, Storyboard, Timeline, WatchedIntervals},
     updates::{
         DownloadOutcome, DownloadProgress, Package, PackageKind, Release, UpdateChannel, UpdatePlatform,
@@ -135,7 +135,7 @@ use http::HeaderValue;
 use media_core::{
     playback::PlayerOptions,
     source::{AudioResourceKey, LocalMedia, Media, MediaCandidate, TrackVolume},
-    subtitles::{Cue, TextFormat},
+    subtitles::Cue,
     time::Instant,
 };
 use serde::{Deserialize, Serialize};
@@ -6656,9 +6656,30 @@ impl Subtitles for LiveRemote {
         track: &OnlineTrack,
         max_cues: usize,
     ) -> Result<Vec<Cue>, RequestError> {
+        let Some(json) = self.subtitle_body(track)? else {
+            return Ok(Vec::new());
+        };
+        parse_live_subtitle_cues(&json, max_cues)
+    }
+
+    fn subtitle_text(
+        &self,
+        _bvid: &Bvid,
+        track: &OnlineTrack,
+        format: SubtitleFormat,
+    ) -> Result<String, RequestError> {
+        let Some(json) = self.subtitle_body(track)? else {
+            return Ok(bcc::export_cues(Vec::new(), format));
+        };
+        export_live_subtitle(&json, format)
+    }
+}
+
+impl LiveRemote {
+    fn subtitle_body(&self, track: &OnlineTrack) -> Result<Option<String>, RequestError> {
         let url = track.url();
         let Some(host) = url.host_str() else {
-            return Ok(Vec::new());
+            return Ok(None);
         };
         let mut pq = format!("/{host}{}", url.path());
         if let Some(q) = url.query() {
@@ -6666,44 +6687,27 @@ impl Subtitles for LiveRemote {
             pq.push_str(q);
         }
         let reply = call_bili_proxy(&self.api_base, "subtitle", "GET", &pq, None, None, false)?;
-        let root: Value = serde_json::from_str(&reply.body)
-            .map_err(|_| RequestError::InvalidResponse(String::from("字幕格式无效。")))?;
-        Ok(root
-            .get("body")
-            .and_then(Value::as_array)
-            .map(|arr| {
-                arr.iter()
-                    .take(max_cues)
-                    .filter_map(|row| {
-                        Cue::new(
-                            row.get("from")?.as_f64()?,
-                            row.get("to")?.as_f64()?,
-                            row.get("content")?.as_str()?.to_owned(),
-                        )
-                        .ok()
-                    })
-                    .collect()
-            })
-            .unwrap_or_default())
+        Ok(Some(reply.body))
     }
+}
 
-    fn subtitle_text(
-        &self,
-        bvid: &Bvid,
-        track: &OnlineTrack,
-        format: SubtitleFormat,
-    ) -> Result<String, RequestError> {
-        let cues = self.subtitle_cues(bvid, track, 2000)?;
-        Ok(match format {
-            SubtitleFormat::WebVtt => media_core::subtitles::render(cues, TextFormat::WebVtt),
-            SubtitleFormat::Srt => media_core::subtitles::render(cues, TextFormat::Srt),
-            SubtitleFormat::Json => String::from("{\"body\":[]}"),
-        })
+fn parse_live_subtitle_cues(json: &str, max_cues: usize) -> Result<Vec<Cue>, RequestError> {
+    if json.len() > app_core::subtitles::MAX_TRACK_BYTES {
+        return Err(RequestError::InvalidResponse(String::from(
+            "无法识别字幕格式或内容超出限制。",
+        )));
     }
+    bcc::timed(json, max_cues)
+        .map_err(|_| RequestError::InvalidResponse(String::from("无法识别字幕格式或内容超出限制。")))
+}
 
-    fn import_bcc(&self, source: &str) -> Result<String, String> {
-        Ok(source.to_owned())
+fn export_live_subtitle(json: &str, format: SubtitleFormat) -> Result<String, RequestError> {
+    if json.len() > app_core::subtitles::MAX_TRACK_BYTES {
+        return Err(RequestError::InvalidResponse(String::from(
+            "无法识别字幕格式或内容超出限制。",
+        )));
     }
+    bcc::export_bilibili(json, format).map_err(|error| RequestError::Retryable(error.to_string()))
 }
 
 #[derive(Deserialize)]
@@ -10687,5 +10691,71 @@ mod tests {
         let parsed_folded = parse_comment_item_with_base(base, &folded).expect("folded comment");
         assert!(parsed_folded.folded);
         assert!(parsed_folded.previews.is_empty());
+    }
+
+    #[test]
+    fn live_subtitle_export_json_and_import_bcc_round_trip_and_reject_invalid() {
+        let bcc_json = r#"{"font_size":0.4,"body":[{"from":2.0,"to":3.5,"content":"第二句"},{"from":0.5,"to":1.5,"content":"第一句"}]}"#;
+        let exported_json = export_live_subtitle(bcc_json, SubtitleFormat::Json).expect("json");
+        assert_eq!(exported_json, bcc_json);
+        let parsed: Value = serde_json::from_str(&exported_json).expect("valid json");
+        let body = parsed["body"].as_array().expect("body array");
+        assert_eq!(body.len(), 2);
+        assert_eq!(body[0]["from"], 2.0);
+        assert_eq!(body[0]["content"], "第二句");
+
+        let exported_vtt = export_live_subtitle(bcc_json, SubtitleFormat::WebVtt).expect("vtt");
+        assert!(exported_vtt.starts_with("WEBVTT\n\n"));
+        assert!(exported_vtt.contains("00:00:00.500 --> 00:00:01.500\n第一句"));
+        assert!(exported_vtt.contains("00:00:02.000 --> 00:00:03.500\n第二句"));
+
+        let exported_srt = export_live_subtitle(bcc_json, SubtitleFormat::Srt).expect("srt");
+        assert!(exported_srt.starts_with("1\n00:00:00,500 --> 00:00:01,500\n第一句\n\n"));
+        assert!(exported_srt.contains("2\n00:00:02,000 --> 00:00:03,500\n第二句\n\n"));
+
+        let cues: Vec<_> = parse_live_subtitle_cues(bcc_json, 10)
+            .expect("cues")
+            .into_iter()
+            .map(Cue::into_parts)
+            .collect();
+        assert_eq!(cues, [(500, 1500, "第一句".into()), (2000, 3500, "第二句".into())]);
+
+        let remote = LiveRemote {
+            api_base: String::new(),
+            media_base: String::new(),
+            image_cache: Arc::new(Mutex::new(ImageCache::default())),
+            cache_generation: Arc::new(AtomicU64::new(1)),
+            guest_repos: None,
+            guest_ready: Arc::new(AtomicBool::new(false)),
+            guest_gate: Arc::new(Mutex::new(GuestBootstrapState::default())),
+        };
+        let imported = remote
+            .import_bcc(&format!("\u{feff}{bcc_json}"))
+            .expect("valid bcc import");
+        assert_eq!(imported, exported_vtt);
+        let transcript = media_core::subtitles::Transcript::parse(
+            &imported,
+            media_core::subtitles::TranscriptFormat::WebVtt,
+        )
+        .expect("imported webvtt must parse");
+        assert_eq!(transcript.cues().len(), 2);
+
+        assert!(remote.import_bcc("not json").is_err());
+        assert!(remote.import_bcc("[]").is_err());
+        assert!(
+            remote
+                .import_bcc(r#"{"body":[{"from":2,"to":1,"content":"bad"}]}"#)
+                .is_err()
+        );
+        assert!(export_live_subtitle("not json", SubtitleFormat::Json).is_err());
+        let oversized = " ".repeat(app_core::subtitles::MAX_TRACK_BYTES + 1);
+        assert!(matches!(
+            parse_live_subtitle_cues(&oversized, 10),
+            Err(RequestError::InvalidResponse(_))
+        ));
+        assert!(matches!(
+            export_live_subtitle(&oversized, SubtitleFormat::Json),
+            Err(RequestError::InvalidResponse(_))
+        ));
     }
 }

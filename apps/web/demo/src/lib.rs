@@ -276,6 +276,31 @@ mod tests {
             .subtitle_text(&bvid, &tracks[1], SubtitleFormat::WebVtt)
             .unwrap();
         assert!(vtt.starts_with("WEBVTT"));
+        let srt = app
+            .subtitles()
+            .subtitle_text(&bvid, &tracks[0], SubtitleFormat::Srt)
+            .unwrap();
+        assert!(srt.starts_with("1\n"));
+        let json = app
+            .subtitles()
+            .subtitle_text(&bvid, &tracks[0], SubtitleFormat::Json)
+            .unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed["body"].as_array().unwrap().len(), 8);
+        let imported = app.subtitles().import_bcc(&format!("\u{feff}{json}")).unwrap();
+        assert!(imported.starts_with("WEBVTT\n\n"));
+        let transcript = media_core::subtitles::Transcript::parse(
+            &imported,
+            media_core::subtitles::TranscriptFormat::WebVtt,
+        )
+        .unwrap();
+        assert_eq!(transcript.cues().len(), 8);
+        assert!(app.subtitles().import_bcc("not json").is_err());
+        assert!(
+            app.subtitles()
+                .import_bcc("{\"body\":[{\"from\":2,\"to\":1,\"content\":\"x\"}]}")
+                .is_err()
+        );
 
         let chapters = app.timeline().video_chapters(&bvid, cid, None).unwrap();
         assert_eq!(chapters.len(), 4);

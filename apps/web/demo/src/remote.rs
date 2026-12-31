@@ -84,7 +84,7 @@ use app_core::{
         QualityAvailability, StreamCatalog, StreamOptions, StreamsPort, VideoFormat, VideoManifest,
         VideoQuality, VideoSource,
     },
-    subtitles::{OnlineTrack, SubtitleFormat, Subtitles},
+    subtitles::{OnlineTrack, SubtitleFormat, Subtitles, bcc},
     timeline::{Chapter, Heatmap, Storyboard, Timeline},
     updates::{
         DownloadOutcome, DownloadProgress, Package, PackageKind, Release, UpdateChannel, UpdatePlatform,
@@ -100,7 +100,7 @@ use chrono::NaiveDate;
 use http::HeaderValue;
 use media_core::{
     source::{Media, MediaCandidate},
-    subtitles::{Cue, TextFormat},
+    subtitles::Cue,
     time::Instant,
 };
 use url::Url;
@@ -1235,28 +1235,7 @@ impl Subtitles for DemoRemote {
         format: SubtitleFormat,
     ) -> Result<String, RequestError> {
         let cues = self.subtitle_cues(bvid, track, 256)?;
-        Ok(match format {
-            SubtitleFormat::WebVtt => media_core::subtitles::render(cues, TextFormat::WebVtt),
-            SubtitleFormat::Srt => media_core::subtitles::render(cues, TextFormat::Srt),
-            SubtitleFormat::Json => {
-                let body: Vec<serde_json::Value> = cues
-                    .into_iter()
-                    .map(|c| {
-                        let (s, e, content) = c.into_parts();
-                        serde_json::json!({
-                            "from": (s as f64) / 1000.0,
-                            "to": (e as f64) / 1000.0,
-                            "content": content,
-                        })
-                    })
-                    .collect();
-                serde_json::json!({ "body": body }).to_string()
-            }
-        })
-    }
-
-    fn import_bcc(&self, source: &str) -> Result<String, String> {
-        Ok(source.to_owned())
+        Ok(bcc::export_cues(cues, format))
     }
 }
 
