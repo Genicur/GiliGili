@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 
 import {
   allocateTrack,
+  captionPlacement,
   evalAdvancedSample,
   layoutDanmakuItems,
   normalizeDanmakuStyle,
@@ -458,6 +459,23 @@ describe("live-player HLS & FLV/TS helpers", () => {
     });
     const detected = detectCodecFromMoov(initSeg);
     assert.equal(detected.combinedMime, 'video/mp4; codecs="avc1.640028, mp4a.40.2"');
+  });
+});
+
+describe("subtitle placement", () => {
+  it("keeps preset positions distinct when custom is null and clears visible controls", () => {
+    const place = (position) =>
+      captionPlacement({ position, custom: null, top: 0.1, bottom: 0.2 }, 400, 400, 50, 0);
+    assert.equal(place("top").top, 40);
+    assert.equal(place("raised").top, 262);
+    assert.equal(place("bottom").top, 270);
+  });
+
+  it("maps dragging to the space left by letterboxing, margins and both subtitle lines", () => {
+    const place = (custom) => captionPlacement({ custom }, 500, 300, 60, 10);
+    assert.equal(place(0).top, 130);
+    assert.deepEqual(place(0.5), { top: 220, start: 0.5, travel: 0.36 });
+    assert.equal(place(1).top, 310);
   });
 });
 

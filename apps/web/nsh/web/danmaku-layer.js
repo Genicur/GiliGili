@@ -410,7 +410,28 @@ export function evalAdvancedSample(adv, elapsedMs, viewport, textSize = [0, 0], 
   };
 }
 
-export function createDanmakuLayer(root) {
+export function captionPlacement(layout, height, pictureHeight, boxHeight, marginPercent) {
+  const origin = (height - pictureHeight) / 2;
+  const margin = pictureHeight * marginPercent / 100;
+  const travel = Math.max(0, pictureHeight - boxHeight - 2 * margin);
+  let y;
+  if (Number.isFinite(layout?.custom)) {
+    y = margin + travel * layout.custom;
+  } else if (layout?.position === "top") {
+    y = pictureHeight * 0.05 + margin;
+  } else if (layout?.position === "raised") {
+    y = pictureHeight * 0.78 - boxHeight - margin;
+  } else {
+    y = pictureHeight - Math.max(12, pictureHeight * 0.04) - boxHeight - margin;
+  }
+  const upper = Math.max(origin, (layout?.top || 0) * height);
+  const lower = height - Math.max(origin, (layout?.bottom || 0) * height);
+  const top = Math.max(origin, Math.min(lower - boxHeight, Math.max(upper, origin + y)));
+  const start = travel > 0 ? Math.max(0, Math.min(1, (top - origin - margin) / travel)) : 0;
+  return { top, start, travel: travel / height };
+}
+
+export function createDanmakuLayer(root, video, onCaptionBounds) {
   const danmakuCanvas = document.createElement("canvas");
   danmakuCanvas.dataset.giligiliLayer = "danmaku";
   Object.assign(danmakuCanvas.style, {
@@ -428,7 +449,7 @@ export function createDanmakuLayer(root) {
     position: "absolute",
     left: "6%",
     right: "6%",
-    bottom: "10%",
+    top: "0",
     display: "none",
     justifyContent: "center",
     pointerEvents: "none",
@@ -555,29 +576,60 @@ export function createDanmakuLayer(root) {
     }
   };
 
+  let visibleCue = null;
+  let hitSession = null;
+  const clearHit = () => {
+    if (hitSession !== null) {
+      onCaptionBounds({ id: hitSession });
+      hitSession = null;
+    }
+  };
+
+  const placeCaption = () => {
+    if (!visibleCue) return;
+    const width = root.clientWidth;
+    const height = root.clientHeight;
+    if (!width || !height) return clearHit();
+    const pictureHeight = video.style.objectFit === "contain" && video.videoWidth && video.videoHeight
+      ? Math.min(height, width * video.videoHeight / video.videoWidth)
+      : height;
+    const boxHeight = subtitleBox.offsetHeight;
+    const { top, start, travel } = captionPlacement(
+      captionLayout, height, pictureHeight, boxHeight, timeline.captionStyle?.bottomMargin || 0,
+    );
+    subtitleWrap.style.top = `${top}px`;
+    if (!captionLayout?.draggable || travel * height <= 1) return clearHit();
+    const left = Math.max(0, (width - subtitleBox.offsetWidth) / (2 * width));
+    hitSession = timeline.id;
+    onCaptionBounds({
+      id: hitSession,
+      rect: [left, top / height, 1 - left, Math.min(1, (top + boxHeight) / height)],
+      start,
+      travel,
+    });
+  };
+
+  const observer = new ResizeObserver(placeCaption);
+  observer.observe(root);
+  observer.observe(subtitleBox);
+  video.addEventListener("resize", placeCaption);
+
+  const hideCaption = () => {
+    visibleCue = null;
+    subtitleWrap.style.display = "none";
+    clearHit();
+  };
+
   const renderSubtitles = (posMs) => {
-    if (
-      !subtitlesEnabled ||
-      !timeline ||
-      !Array.isArray(timeline.subtitles) ||
-      timeline.subtitles.length === 0
-    ) {
-      subtitleWrap.style.display = "none";
+    const cue = subtitlesEnabled && Array.isArray(timeline?.subtitles) && timeline.subtitles.find(
+      (item) => posMs >= item.startMs && posMs < item.endMs && item.text,
+    );
+    if (!cue) {
+      if (visibleCue) hideCaption();
       return;
     }
-
-    const active = [];
-    for (let i = 0; i < timeline.subtitles.length; i += 1) {
-      const cue = timeline.subtitles[i];
-      if (posMs >= cue.startMs && posMs < cue.endMs && cue.text) {
-        active.push(cue.text);
-      }
-    }
-    if (active.length === 0) {
-      subtitleWrap.style.display = "none";
-      return;
-    }
-
+    if (cue === visibleCue) return;
+    visibleCue = cue;
     const rawScale = Number(timeline.captionScale);
     const scale =
       Number.isFinite(rawScale) && rawScale > 0
@@ -601,24 +653,9 @@ export function createDanmakuLayer(root) {
     subtitleWrap.style.left = `${sideMargin}%`;
     subtitleWrap.style.right = `${sideMargin}%`;
 
-    if (captionLayout && Number.isFinite(Number(captionLayout.custom))) {
-      const frac = Math.max(0.05, Math.min(0.95, Number(captionLayout.custom)));
-      subtitleWrap.style.top = `${Math.round(frac * 100)}%`;
-      subtitleWrap.style.bottom = "auto";
-    } else if (captionLayout && captionLayout.position === "top") {
-      subtitleWrap.style.top = `${Math.max(12, Math.round((Number(captionLayout.top) || 0) + 14))}px`;
-      subtitleWrap.style.bottom = "auto";
-    } else if (captionLayout && Number.isFinite(Number(captionLayout.bottom))) {
-      subtitleWrap.style.top = "auto";
-      subtitleWrap.style.bottom = `${Math.max(12, Math.round(Number(captionLayout.bottom) + 14))}px`;
-    } else {
-      const bottomPct = Number.isFinite(Number(cs.bottomMargin)) ? Math.max(4, Number(cs.bottomMargin)) : 10;
-      subtitleWrap.style.top = "auto";
-      subtitleWrap.style.bottom = `${bottomPct}%`;
-    }
-
-    subtitleBox.textContent = active.join("\n");
+    subtitleBox.textContent = cue.text;
     subtitleWrap.style.display = "flex";
+    placeCaption();
   };
 
   const renderDanmaku = (posMs) => {
@@ -857,7 +894,9 @@ export function createDanmakuLayer(root) {
     },
     setCaptionLayout(layout) {
       captionLayout = layout && typeof layout === "object" ? layout : null;
+      placeCaption();
     },
+    placeCaption,
     reset() {
       timeline = null;
       timelineRevision += 1;
@@ -866,7 +905,7 @@ export function createDanmakuLayer(root) {
       cachedVodAdvanced = [];
       lastSessionId = null;
       resetLiveState();
-      subtitleWrap.style.display = "none";
+      hideCaption();
       if (canvas2d) {
         canvas2d.clearRect(0, 0, danmakuCanvas.width, danmakuCanvas.height);
       }
@@ -879,6 +918,8 @@ export function createDanmakuLayer(root) {
       renderSubtitles(posMs);
     },
     destroy() {
+      observer.disconnect();
+      video.removeEventListener("resize", placeCaption);
       resetLiveState();
       try {
         danmakuCanvas.remove();

@@ -523,7 +523,7 @@ function createVideoStage(ctx, resolveUrl, hooks) {
   audioEl.preload = "auto";
 
   root.append(video);
-  const overlayLayer = createDanmakuLayer(root);
+  const overlayLayer = createDanmakuLayer(root, video, (bounds) => ctx.emit("captionBounds", bounds));
 
   let destroyed = false;
   let sessionId = 0;
@@ -1332,6 +1332,7 @@ function createVideoStage(ctx, resolveUrl, hooks) {
         }
         case "pictureFit": {
           video.style.objectFit = resolvePictureFit(value);
+          overlayLayer.placeCaption();
           break;
         }
         case "pictureTransform": {
