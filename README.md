@@ -62,14 +62,28 @@
 
 ## 声明
 
-GiliGili 是出于个人兴趣开发的第三方哔哩哔哩客户端，供学习、研究和测试使用。使用时请遵守适用法律和平台规则。[哔哩哔哩用户使用协议](https://www.bilibili.com/blackboard/account-useragreement.html)
+GiliGili 是出于个人兴趣开发的第三方客户端，供学习、研究和测试使用，与哔哩哔哩官方无隶属关系。使用前请阅读并遵守[哔哩哔哩用户使用协议](https://www.bilibili.com/blackboard/account-useragreement.html)、其他平台规则及适用法律法规。
 
-客户端展示的视频、直播、弹幕等内容的相关权利归各自的权利人所有。软件按 [MIT 许可证](LICENSE) 提供。
+- **访问权限**：GiliGili 根据哔哩哔哩返回的权限信息处理播放和下载请求，不提供绕过付费、会员或地区限制的功能。
+- **内容版权**：视频、直播、弹幕等内容的相关权利归各自的权利人所有。除非另获授权，下载或缓存的内容仅供个人非商业使用，请勿转载或公开传播。
+
+GiliGili 按 [MIT 许可证](LICENSE) 以现状提供，不附带任何担保。该许可证仅适用于软件，不授予平台内容的使用权。
 
 ## 致谢
+
+衷心感谢以下开源项目的作者和贡献者
 
 - [PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus)
 - [GPUI](https://gpui.rs/)
 - [GPUI Kit](https://github.com/longbridge/gpui-kit)
+- [NSH](https://github.com/longbridge/nsh)
 - [libmpv](https://github.com/mpv-player/mpv)
+- [FFmpeg](https://ffmpeg.org/)
+- [Media3](https://github.com/androidx/media)
+- [Anime4K](https://github.com/bloc97/Anime4K)
+- [ArtCNN](https://github.com/Artoriuz/ArtCNN)
+- [FSRCNNX](https://github.com/igv/FSRCNN-TensorFlow)
+- [AMD FidelityFX](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK)
+- [material-colors](https://github.com/Aiving/material-colors)
 - [Iconoir](https://github.com/iconoir-icons/iconoir)
+- 本项目所依赖的其他开源项目
