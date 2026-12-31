@@ -457,6 +457,19 @@ pub struct Track {
 }
 
 impl Track {
+    pub fn is_online(&self) -> bool {
+        self.online.is_some()
+    }
+
+    pub fn replace_player(&self, player: &dyn Player) {
+        let mut tracks = self.shared.lock_tracks();
+        if let Some(active) = tracks.by_focus.iter_mut().find(|active| active.id == self.id) {
+            active.audio.set_muted(true);
+            active.audio = player.output_gate();
+            tracks.sync_audio();
+        }
+    }
+
     pub fn update_menu_controls(&self, update: impl FnOnce(&mut MenuControls)) {
         let mut tracks = self.shared.lock_tracks();
         let before = tracks.menu_playback();
