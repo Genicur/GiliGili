@@ -1,21 +1,79 @@
 <p align="center">
-  <img src="./assets/brand/logo.svg" alt="GiliGili logo" width="128">
+  <img src="./assets/brand/logo.svg" alt="GiliGili logo" width="104">
 </p>
 
 <h1 align="center">GiliGili</h1>
 
 <p align="center">简体中文 · <a href="README.en.md">English</a></p>
 
-<p align="center">用 Rust 和 GPUI 构建的开源第三方哔哩哔哩客户端，支持 macOS、Windows 和 Linux。</p>
+<p align="center">轻量、开源的第三方哔哩哔哩客户端，使用 Rust 构建。</p>
+
+<p align="center">macOS · Windows · Linux · Android · TUI · Web</p>
 
 <p align="center">
   <a href="https://giligili.wenmou.top/">官网</a> ·
+  <a href="https://giligili.wenmou.top/#playground">在线体验</a> ·
   <a href="#安装">下载与安装</a> ·
   <a href="https://github.com/mengdehong/GiliGili/releases">GitHub Releases</a> ·
-  <a href="docs/BENCHMARK.md">性能实测</a>
+  <a href="#性能实测">性能实测</a>
 </p>
 
-[![GiliGili 首页、外观设置、标准播放和影院模式](docs/screenshot/overview.webp)](docs/screenshot/overview.webp)
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot/overview-dark.webp">
+    <img src="docs/screenshot/overview-light.webp" alt="GiliGili 桌面端影院模式、Android 手机推荐页和平板播放与评论分屏" width="84%">
+  </picture>
+</p>
+
+<details>
+<summary>桌面端截图</summary>
+
+<p align="center">
+  <a href="docs/screenshot/overview.webp">
+    <img src="docs/screenshot/overview.webp" alt="GiliGili 桌面端首页、外观设置、标准播放和影院模式" width="88%">
+  </a>
+</p>
+
+</details>
+
+<details>
+<summary>Android 手机与平板</summary>
+
+<p align="center">
+  <a href="docs/screenshot/android.webp">
+    <img src="docs/screenshot/android.webp" alt="手机上的推荐、番剧和视频详情，以及平板上的视频与评论分栏" width="88%">
+  </a>
+</p>
+
+</details>
+
+<details>
+<summary>TUI</summary>
+
+<p align="center">
+  <a href="docs/screenshot/tui-demo.webp">
+    <img src="docs/screenshot/tui-demo.webp" alt="运行 gili tui，用键盘浏览排行榜、播放视频并切换到影院模式" width="88%">
+  </a>
+</p>
+
+</details>
+
+## 性能实测
+
+<p align="center">
+  <a href="docs/screenshot/benchmark.png">
+    <img src="docs/screenshot/benchmark.png" alt="macOS 上 GiliGili、哔哩哔哩官方客户端、PiliPlus 和 Chrome 网页端的性能对比" width="42.295%" align="top">
+  </a>
+  <a href="docs/android/screenshot/benchmark.png">
+    <img src="docs/android/screenshot/benchmark.png" alt="Android 上 GiliGili、哔哩哔哩官方客户端和 PiliPlus 的性能对比" width="47.705%" align="top">
+  </a>
+</p>
+
+<p align="center">
+  <sub>实际表现因设备、系统和播放环境而异。点击图片可查看大图。</sub><br>
+  <a href="docs/BENCHMARK.md">macOS 测试详情</a> ·
+  <a href="docs/android/BENCHMARK.md">Android 测试详情</a>
+</p>
 
 ## 安装
 
@@ -42,7 +100,7 @@
   ```sh
   flatpak install --user --from https://download.giligili.wenmou.top/flatpak/top.wenmou.giligili.flatpakref
   ```
-  - AppImage（ARM64 用户请将以下两处文件名改为 `giligili-linux-arm64.AppImage`）
+  - AppImage（ARM64 用户将文件名改为 `giligili-linux-arm64.AppImage`）
   ```sh
   chmod +x ./giligili-linux-x64.AppImage
   ./giligili-linux-x64.AppImage
@@ -50,15 +108,8 @@
 - Arch Linux
   - 从 AUR 安装预编译版 [giligili-bin](https://aur.archlinux.org/packages/giligili-bin)，例如运行 `paru -S giligili-bin`。
   - 如需从源码构建，安装 [giligili](https://aur.archlinux.org/packages/giligili)，例如运行 `paru -S giligili`。
-
-### 从终端启动（可选）
-
-除 Flatpak 版外，可在新终端中运行 `gili` 或 `giligili` 启动应用。
-
-- **Homebrew、Microsoft Store 和 AUR** 会自动注册这两个命令。
-- **Windows 独立安装包**默认勾选「添加到当前用户的 PATH」，保留勾选即可。
-- **DMG 和 AppImage** 用户请先打开应用，在「设置 → 系统 → 通用 → 窗口与系统」中开启[「终端命令」](docs/screenshot/terminal-commands.webp)。如果终端找不到命令，请在 shell 配置文件（如 `~/.zshrc`）中加入 `export PATH="$HOME/.local/bin:$PATH"`，再打开新终端。
-- **Flatpak** 用户请运行 `flatpak run top.wenmou.giligili`。
+- Android（ARM64）
+  - 手机和平板共用同一个安装包，下载并安装 `giligili-android.apk`。
 
 ## 声明
 

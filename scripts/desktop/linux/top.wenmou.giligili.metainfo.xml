@@ -20,22 +20,22 @@
     <screenshot type="default">
       <caption>Browse Bilibili’s must-watch videos</caption>
       <caption xml:lang="zh_CN">浏览入站必刷视频</caption>
-      <image type="source" width="3580" height="2306">https://giligili.wenmou.top/screenshots/home.png</image>
+      <image type="source" width="3420" height="2146">https://giligili.wenmou.top/screenshots/home.png</image>
     </screenshot>
     <screenshot>
       <caption>Watch a video with danmaku and browse related videos</caption>
       <caption xml:lang="zh_CN">观看弹幕视频，浏览相关推荐</caption>
-      <image type="source" width="3580" height="2306">https://giligili.wenmou.top/screenshots/video-player.png</image>
+      <image type="source" width="3420" height="2146">https://giligili.wenmou.top/screenshots/video-player.png</image>
     </screenshot>
     <screenshot>
       <caption>Read comments alongside the video in theater mode</caption>
       <caption xml:lang="zh_CN">在影院模式下边看视频边读评论</caption>
-      <image type="source" width="3580" height="2306">https://giligili.wenmou.top/screenshots/theater-mode.png</image>
+      <image type="source" width="3420" height="2146">https://giligili.wenmou.top/screenshots/theater-mode.png</image>
     </screenshot>
     <screenshot>
       <caption>Customize the wallpaper, colors and interface scale</caption>
       <caption xml:lang="zh_CN">自定义背景壁纸、配色和界面缩放</caption>
-      <image type="source" width="3580" height="2306">https://giligili.wenmou.top/screenshots/settings.png</image>
+      <image type="source" width="3420" height="2146">https://giligili.wenmou.top/screenshots/settings.png</image>
     </screenshot>
   </screenshots>
   <content_rating type="oars-1.1">
