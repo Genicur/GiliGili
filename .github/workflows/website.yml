@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - 'website/**'
+      - 'tools/bench/benchmark.json'
+      - 'tools/bench/benchmark-android.json'
       - 'docs/screenshot/*.webp'
       - 'assets/brand/logo.svg'
       - '.github/desktop-installers'
@@ -20,6 +22,8 @@ on:
   pull_request:
     paths:
       - 'website/**'
+      - 'tools/bench/benchmark.json'
+      - 'tools/bench/benchmark-android.json'
       - 'docs/screenshot/*.webp'
       - 'assets/brand/logo.svg'
       - '.github/desktop-installers'

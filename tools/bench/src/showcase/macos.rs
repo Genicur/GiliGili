@@ -11,12 +11,15 @@ use crate::{
     },
     platform::{
         self, ProcessTreeSampler, check_interrupted,
-        macos::{self, Macos, Session, chrome, observation::confirm, presets::resolve_targets},
+        macos::{
+            self, Macos, Session, chrome, geometry::Display, observation::confirm,
+            presets::resolve_targets,
+        },
         wait_until,
     },
     report::showcase::{
-        Benchmark, CLIENTS, Client, HOME_SAMPLE_SECS, HOME_SETTLE_SECS, PLAY_SAMPLE_SECS,
-        PLAY_SETTLE_SECS, PlaybackTiming, Usage,
+        Benchmark, CLIENTS, Client, FullscreenDisplay, HOME_SAMPLE_SECS, HOME_SETTLE_SECS,
+        PLAY_SAMPLE_SECS, PLAY_SETTLE_SECS, PlaybackTiming, Usage,
     },
 };
 use anyhow::{Context, Result, ensure};
@@ -44,7 +47,7 @@ pub enum Scenario {
     Home(Observation),
     #[command(name = "online-1080p", about = "1080p 在线播放的稳态内存和 CPU")]
     Daily(VideoArgs),
-    #[command(about = "4K 或密集弹幕下的稳态内存和 CPU")]
+    #[command(about = "4K 播放器全屏或密集弹幕下的稳态内存和 CPU")]
     Stress {
         #[command(flatten)]
         video: VideoArgs,
@@ -60,7 +63,7 @@ pub struct SuiteOptions {
     #[arg(
         long,
         conflicts_with = "all",
-        help = "从指定的四端 JSON 复用其余三端，默认使用仓库基准数据"
+        help = "从含 4K 播放器全屏数据的四端 JSON 复用其余三端，首次请用 --all"
     )]
     baseline: Option<PathBuf>,
     #[arg(long, value_name = "NAME=PATH", value_parser = path_override, help = "指定被测应用路径，例如 giligili=build/GiliGili.app")]
@@ -156,6 +159,13 @@ pub fn run(scenario: Scenario) -> Result<()> {
     }
 }
 
+fn main_display() -> Result<Display> {
+    macos::active_displays()?
+        .into_iter()
+        .find(|d| d.main)
+        .context("未找到 macOS 主屏")
+}
+
 fn run_suite(options: SuiteOptions) -> Result<()> {
     ensure!(!options.guided || io::stdin().is_terminal(), "手动播放测试需要交互式终端");
     let daily = Video::from_bvid(&options.daily)?;
@@ -179,6 +189,8 @@ fn run_suite(options: SuiteOptions) -> Result<()> {
             home: Vec::new(),
             playback_timing: Some(PlaybackTiming { warmup: PLAY_SETTLE_SECS, seconds: play_seconds }),
             danmaku_off_verified: false,
+            four_k_version: None,
+            four_k_window_px: None,
             danmaku: None,
             daily: Vec::new(),
             four_k: Vec::new(),
@@ -193,6 +205,7 @@ fn run_suite(options: SuiteOptions) -> Result<()> {
         );
         c.package_mb = Some(package_mb(&path)?);
     }
+    let display = main_display()?;
     let env = Macos.snapshot();
     let mut meta = Vec::new();
     if let Some(chip) = env.chip {
@@ -208,6 +221,17 @@ fn run_suite(options: SuiteOptions) -> Result<()> {
         platform: Some("macos".into()),
         commit: None,
         window_size: None,
+        four_k_fullscreen: Some(FullscreenDisplay {
+            backing_px: [display.backing_px.width, display.backing_px.height],
+            safe_area_px: display.fullscreen_safe_area_pt.map(|bounds| {
+                [
+                    (bounds.width_pt * display.scale).round() as u32,
+                    (bounds.height_pt * display.scale).round() as u32,
+                ]
+            }),
+            scale: display.scale,
+            refresh_hz: display.refresh_hz,
+        }),
         memory_metric: Some("phys_footprint_mb".into()),
         environment: meta.join(" · "),
         date: String::from_utf8(date.stdout)?.trim().to_owned(),
@@ -247,11 +271,16 @@ fn run_suite(options: SuiteOptions) -> Result<()> {
             require_avc: true,
         };
         apps.run(Some(&play), |session| {
-            let stats = measure_playback(session, &play, play_seconds)?;
+            let (stats, pixels) = measure_playback(session, &play, play_seconds, Some(&display))?;
             let c = find_client(&mut result.clients, session.target.name)?;
             if load == Load::Daily {
                 c.daily.push(stats)
             } else {
+                ensure!(
+                    c.four_k_window_px.is_none() || c.four_k_window_px == pixels,
+                    "4K 全屏窗口尺寸变化"
+                );
+                c.four_k_window_px = pixels;
                 c.four_k.push(stats)
             }
             Ok(format!("{} {stats}", load.label()))
@@ -327,8 +356,9 @@ impl VideoArgs {
             require_avc: false,
         };
 
+        let display = (load == Load::FourK).then(main_display).transpose()?;
         apps.run(Some(&play), |session| {
-            let stats = measure_playback(session, &play, seconds)?;
+            let (stats, _) = measure_playback(session, &play, seconds, display.as_ref())?;
             Ok(format!("{}    {stats}", load.label()))
         })
     }
@@ -355,7 +385,12 @@ fn home(session: &mut Session, seconds: u64, verify_baseline: bool) -> Result<(U
     Ok((stats, format!("首页 {stats} · {environment}")))
 }
 
-fn measure_playback(session: &mut Session, play: &Playback, seconds: u64) -> Result<Usage> {
+fn measure_playback(
+    session: &mut Session,
+    play: &Playback,
+    seconds: u64,
+    display: Option<&Display>,
+) -> Result<(Usage, Option<[u32; 2]>)> {
     eprintln!("{} · {} · {}", session.target.name, play.video.bvid(), play.load.label());
     let started = match session.target.name {
         TargetName::Giligili => Macos.launch_giligili_link(session, &play.video.native_url())?,
@@ -364,8 +399,11 @@ fn measure_playback(session: &mut Session, play: &Playback, seconds: u64) -> Res
     };
     let root = ready(session, started)?;
     let player = play.prepare(session, root.pid)?;
-    player.measure(session, |session| {
-        settle(PLAY_SETTLE_SECS, seconds)?;
+    player.measure(session, display, |player, session| {
+        let fullscreen = play.load == Load::FourK;
+        if !fullscreen {
+            settle(PLAY_SETTLE_SECS, seconds)?;
+        }
         let before = match player.progress(session) {
             Err(error) if play.require_avc && io::stdin().is_terminal() => {
                 check_interrupted()?;
@@ -380,7 +418,15 @@ fn measure_playback(session: &mut Session, play: &Playback, seconds: u64) -> Res
             }
             result => result?,
         };
+        if fullscreen {
+            player.wait_for_controls(session)?;
+            settle(PLAY_SETTLE_SECS, seconds)?;
+            player.check(session)?;
+        }
         let stats = sample(session, root, seconds, |session| player.check(session))?;
+        if fullscreen {
+            player.check(session)?;
+        }
         before.verify(player.progress(session)?)?;
         Ok(stats)
     })

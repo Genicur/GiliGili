@@ -30,7 +30,7 @@ fn snapshot<T: Send + 'static>(
     pid: i32,
     id: u32,
     small: bool,
-    process: fn(&CGImage) -> Option<T>,
+    process: impl Fn(&CGImage) -> Option<T> + Copy + Send + Sync + 'static,
 ) -> Option<T> {
     if !screen_capture_access() || !objc2::available!(macos = 14.0) {
         return None;
@@ -121,6 +121,24 @@ pub fn rows(pid: i32, id: u32, clock: bool) -> Rows {
         },
     )
     .unwrap_or_default()
+}
+
+pub fn tooltip(pid: i32, id: u32, bounds: CGRect, center: CGPoint) -> Option<String> {
+    snapshot(pid, id, false, move |image| {
+        let scale = CGImage::width(Some(image)) as f64 / bounds.size.width;
+        let crop = CGRect::new(
+            CGPoint::new(
+                (center.x - bounds.origin.x - 46.) * scale,
+                (center.y - bounds.origin.y + 14.) * scale,
+            ),
+            CGSize::new(92. * scale, 49. * scale),
+        );
+        let tip = CGImage::with_image_in_rect(Some(image), crop)?;
+        recognize::<false>(&tip)?
+            .into_iter()
+            .map(|(_, label)| label)
+            .find(|s| s.contains("弹幕"))
+    })
 }
 
 fn thumbnail(image: &CGImage) -> Option<[u8; 48 * 32]> {

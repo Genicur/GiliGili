@@ -1,4 +1,5 @@
 mod ax;
+pub mod fullscreen;
 mod player;
 mod piliplus;
 mod vision;
@@ -15,6 +16,9 @@ use std::{process::Command, time::Duration};
 #[derive(Serialize, Deserialize)]
 enum Request {
     Resize(WindowBounds),
+    EnterFullscreen(TargetName),
+    LeaveFullscreen,
+    ControlsHidden(TargetName),
     OpenBvid {
         bvid: String,
         title: String,
@@ -67,6 +71,16 @@ pub fn run(pid: i32, request: &str) -> Result<()> {
     let _app = objc2_app_kit::NSApplication::sharedApplication(mtm);
     let app = App::new(pid)?;
     let response = match operation {
+        Request::EnterFullscreen(target) => {
+            fullscreen::enter(&app, target)?;
+            serde_json::Value::Null
+        }
+        Request::LeaveFullscreen => {
+            app.focus();
+            app.escape();
+            serde_json::Value::Null
+        }
+        Request::ControlsHidden(target) => fullscreen::controls_hidden(&app, target)?.into(),
         Request::Resize(bounds) => serde_json::to_value(resize(&app, bounds)?)?,
         Request::OpenBvid { bvid, title } => {
             player::open(&app, &bvid, &title)?;

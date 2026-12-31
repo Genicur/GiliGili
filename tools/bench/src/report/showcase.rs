@@ -31,6 +31,15 @@ pub struct PlaybackTiming {
     pub seconds: u64,
 }
 
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct FullscreenDisplay {
+    pub backing_px: [u32; 2],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub safe_area_px: Option<[u32; 2]>,
+    pub scale: f64,
+    pub refresh_hz: Option<f64>,
+}
+
 #[derive(Serialize, Deserialize)]
 pub struct Benchmark {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -39,6 +48,8 @@ pub struct Benchmark {
     pub commit: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window_size: Option<[u32; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub four_k_fullscreen: Option<FullscreenDisplay>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory_metric: Option<String>,
     pub environment: String,
@@ -67,6 +78,10 @@ pub struct Client {
     pub playback_timing: Option<PlaybackTiming>,
     #[serde(default)]
     pub danmaku_off_verified: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub four_k_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub four_k_window_px: Option<[u32; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub danmaku: Option<DanmakuComparison>,
     pub daily: Vec<Usage>,
@@ -189,6 +204,32 @@ impl Benchmark {
         self.platform.as_deref() == Some("android")
     }
 
+    fn validate_viewport(&self, client: &Client) -> Result<()> {
+        match (self.four_k_fullscreen, client.four_k_window_px) {
+            (None, None) => Ok(()),
+            (Some(display), Some([w, h])) => {
+                let [width, height] = display.backing_px;
+                ensure!(
+                    w > 0
+                        && h > 0
+                        && w <= width
+                        && h <= height
+                        && ([w, h] == display.backing_px
+                            || display.safe_area_px.is_some_and(
+                                |[sw, sh]| sw == w && f64::from(sh.abs_diff(h)) <= display.scale
+                            ))
+                        && display.scale.is_finite()
+                        && display.scale > 0.
+                        && display.refresh_hz.is_none_or(|hz| hz.is_finite() && hz > 0.),
+                    "{} 的 4K 全屏显示参数无效",
+                    client.name
+                );
+                Ok(())
+            }
+            _ => anyhow::bail!("{} 缺少匹配的 4K 全屏数据", client.name),
+        }
+    }
+
     pub fn validate_giligili(&self) -> Result<&Client> {
         Video::from_bvid(&self.daily)?;
         Video::from_bvid(&self.four_k)?;
@@ -204,6 +245,7 @@ impl Benchmark {
             .context("缺少 giligili 测试数据")?;
         let runs = client.cold_s.len();
         ensure!(runs > 0, "缺少采样轮次");
+        self.validate_viewport(client)?;
         client.validate(runs).context("giligili 数据无效")?;
         Ok(client)
     }
@@ -213,6 +255,10 @@ impl Benchmark {
             ensure!(baseline.is_android(), "基线数据不是 Android 对比报告");
             baseline.validate_android().context("Android 基准数据不完整")?;
         } else {
+            ensure!(
+                self.four_k_fullscreen == baseline.four_k_fullscreen,
+                "4K 播放模式或显示参数与基线不一致，请用 --all 重测四端，或用 --baseline 指定匹配的全屏报告"
+            );
             baseline.validate().context("基准数据不完整")?;
         }
         ensure!(
@@ -262,6 +308,7 @@ impl Benchmark {
                 .iter()
                 .find(|c| c.name == target)
                 .with_context(|| format!("缺少 {target}"))?;
+            self.validate_viewport(client)?;
             client.validate(runs).with_context(|| format!("{target} 数据无效"))?;
         }
         Ok(())
@@ -531,7 +578,16 @@ pub fn render_comparison(
         base_client.cold_s.len(),
         cand_client.cold_s.len()
     );
+    ensure!(
+        baseline.four_k_fullscreen.is_some() == candidate.four_k_fullscreen.is_some(),
+        "4K 窗口与播放器全屏数据不可混用"
+    );
     if !allow_env_diff {
+        ensure!(
+            baseline.four_k_fullscreen == candidate.four_k_fullscreen
+                && base_client.four_k_window_px == cand_client.four_k_window_px,
+            "4K 全屏显示参数不一致"
+        );
         ensure!(
             baseline.window_size == candidate.window_size,
             "窗口尺寸不一致：{:?} vs {:?}",
@@ -629,16 +685,20 @@ pub fn render_comparison(
     } else {
         ""
     };
-    let window = candidate
-        .window_size
-        .map(|[w, h]| {
-            if candidate.is_android() {
-                format!("屏幕分辨率 {w}×{h}。")
-            } else {
-                format!("窗口尺寸 {w}×{h}。")
-            }
-        })
-        .unwrap_or_default();
+    let window = if let Some([w, h]) = cand_client.four_k_window_px {
+        format!("4K 播放器全屏，窗口 {w}×{h} px。")
+    } else {
+        candidate
+            .window_size
+            .map(|[w, h]| {
+                if candidate.is_android() {
+                    format!("屏幕分辨率 {w}×{h}。")
+                } else {
+                    format!("窗口尺寸 {w}×{h}。")
+                }
+            })
+            .unwrap_or_default()
+    };
     writeln!(
         md,
         "\n## 测试条件\n\n- 1080p 播放 {}，4K 播放 {}。统一使用 {}编码。{danmaku}{window}\n- 首页每轮预热 {HOME_SETTLE_SECS} 秒，采样 {} 秒。播放每轮预热 {} 秒，采样 {} 秒。CPU 以单核满载为 100%，{}。",
@@ -674,6 +734,7 @@ mod tests {
             platform: Some("linux".into()),
             commit: Some("abc1234".into()),
             window_size: Some([1280, 800]),
+            four_k_fullscreen: None,
             memory_metric: Some("pss_mb".into()),
             environment: "Intel i7-14700 · 64 GB · Arch Linux · Wayland".into(),
             date: "2026-12-27".into(),
@@ -695,6 +756,8 @@ mod tests {
                     seconds: PLAY_SAMPLE_SECS,
                 }),
                 danmaku_off_verified: true,
+                four_k_version: None,
+                four_k_window_px: None,
                 danmaku: None,
                 daily: vec![usage(20.0, 240.0); 3],
                 four_k: vec![usage(40.0, 300.0); 3],
@@ -721,6 +784,7 @@ mod tests {
             platform: Some("android".into()),
             commit: Some("abc1234".into()),
             window_size: Some([1264, 2780]),
+            four_k_fullscreen: None,
             memory_metric: Some("android_tree_pss_mb".into()),
             environment: "OnePlus PJE110 (SM8550) · 16 GB · Android 17 · 60 Hz".into(),
             date: "2026-12-28".into(),
@@ -743,6 +807,8 @@ mod tests {
                         seconds: PLAY_SAMPLE_SECS,
                     }),
                     danmaku_off_verified: true,
+                    four_k_version: None,
+                    four_k_window_px: None,
                     danmaku: None,
                     daily: vec![Usage { cpu: 14.20, memory_mb: 245.80 }; 3],
                     four_k: vec![Usage { cpu: 28.60, memory_mb: 312.40 }; 3],
@@ -761,6 +827,8 @@ mod tests {
                         seconds: PLAY_SAMPLE_SECS,
                     }),
                     danmaku_off_verified: true,
+                    four_k_version: None,
+                    four_k_window_px: None,
                     danmaku: None,
                     daily: vec![Usage { cpu: 41.50, memory_mb: 892.30 }; 3],
                     four_k: vec![Usage { cpu: 64.80, memory_mb: 1124.60 }; 3],
@@ -779,6 +847,8 @@ mod tests {
                         seconds: PLAY_SAMPLE_SECS,
                     }),
                     danmaku_off_verified: true,
+                    four_k_version: None,
+                    four_k_window_px: None,
                     danmaku: None,
                     daily: vec![Usage { cpu: 24.50, memory_mb: 420.00 }; 3],
                     four_k: vec![Usage { cpu: 42.10, memory_mb: 580.00 }; 3],
@@ -804,6 +874,9 @@ mod tests {
         assert!(md.contains("| 启动耗时（s） | 0.250 | 0.200 | -0.050 (-20.0%) |"));
         assert!(md.contains("| 安装包（MB） | 40.00 | 36.00 | -4.00 (-10.0%) |"));
         let mut macos = Benchmark::published()?;
+        macos.four_k_fullscreen = None;
+        macos.clients[0].four_k_window_px = None;
+        macos.clients[0].four_k_version = None;
         macos.clients[0].version = "0.1.24".into();
         for sample in &mut macos.clients[0].daily {
             sample.cpu = 8.05;
@@ -907,6 +980,38 @@ mod tests {
         assert!(current.reuse_comparisons(baseline, runs).is_err());
         assert_eq!(current.clients.len(), 1);
         Ok(())
+    }
+
+    #[test]
+    fn fullscreen_requires_compatible_samples_and_display() -> Result<()> {
+        let mut current = Benchmark::published()?;
+        let runs = current.clients[0].cold_s.len();
+        let window = current.clients[0].four_k_window_px.take();
+        assert!(current.validate().is_err());
+        current.clients[0].four_k_window_px = window;
+        current.validate()?;
+        let (md, html) = render::desktop_report(&current)?;
+        for report in [md, html] {
+            assert!(report.contains("4K 播放器全屏"));
+        }
+        let full = serde_json::to_value(&current)?;
+        let mut previous = Benchmark::published()?;
+        previous.four_k_fullscreen = None;
+        for client in &mut previous.clients {
+            client.four_k_window_px = None;
+            client.four_k_version = None;
+        }
+        assert!(render_comparison(&previous, &current, true).is_err());
+        current.clients.retain(|c| c.name == TargetName::Giligili);
+        assert!(current.reuse_comparisons(previous, runs).is_err());
+        let mut baseline: Benchmark = serde_json::from_value(full.clone())?;
+        baseline.clients[1].four_k_window_px = Some([2560, 1600]);
+        assert!(current.reuse_comparisons(baseline, runs).is_err());
+        let mut baseline: Benchmark = serde_json::from_value(full.clone())?;
+        baseline.four_k_fullscreen.as_mut().context("缺少主屏数据")?.refresh_hz = Some(120.);
+        assert!(current.reuse_comparisons(baseline, runs).is_err());
+        current.reuse_comparisons(serde_json::from_value(full)?, runs)?;
+        current.validate()
     }
 
     #[test]

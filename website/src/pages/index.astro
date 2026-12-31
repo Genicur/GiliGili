@@ -1,6 +1,6 @@
 ---
 import BenchmarkSwitch from '../components/BenchmarkSwitch.astro';
-import { benchmarks, charts, metrics, rows } from '../benchmarks';
+import { benchmarks, macMemoryShare } from '../benchmarks';
 import phone from '../assets/android-phone.webp';
 import tablet from '../assets/android-tablet.webp';
 import Icons from '../components/Icons.astro';
@@ -131,7 +131,7 @@ const jsonLd = JSON.stringify({
 
         <BenchmarkSwitch />
         <div aria-live="polite" aria-atomic="true">
-          {benchmarks.map(({ id, label, clients }, i) => (
+          {benchmarks.map(({ id, label, clients, metrics }, i) => (
             <dl class="metric-strip" data-benchmark={id} hidden={i !== 0} aria-label={`${label} 实测`}>
               {metrics.map(({ key, label, unit, digits }) => (
                 <div class="metric-cell">
@@ -173,7 +173,7 @@ const jsonLd = JSON.stringify({
           <h2 id="benchmark-title">性能对比</h2>
           <BenchmarkSwitch />
         </div>
-        {benchmarks.map(({ id, device, codec, memory, report, clients }, i) => (
+        {benchmarks.map(({ id, device, codec, memory, report, clients, charts }, i) => (
           <div data-benchmark={id} hidden={i !== 0}>
             <div class="bench-context">
               <p>{device} · GiliGili {clients[0].version}<br />{codec} 在线播放，关闭弹幕。内存统计采用{memory}。</p>
@@ -185,7 +185,7 @@ const jsonLd = JSON.stringify({
                 const max = sorted[sorted.length - 1][key];
                 return (
                   <div class="bar-group">
-                    <h3>{label}</h3>
+                    <h3>{label}{id === 'macos' && key === 'playback' && ` · 约为官方的 ${macMemoryShare}%`}</h3>
                     <ul class="bar-list">
                       {sorted.map(client => (
                         <li class:list={['bar-row', client.primary && 'is-gili']}>
@@ -206,7 +206,7 @@ const jsonLd = JSON.stringify({
 
         <details class="bench-details">
           <summary>完整对比数据</summary>
-          {benchmarks.map(({ id, label, clients }, i) => (
+          {benchmarks.map(({ id, label, clients, rows }, i) => (
             <div class="bench-table-wrap" data-benchmark={id} hidden={i !== 0}>
               <table class="bench-table" aria-label={`${label} 性能对比`}>
                 <thead>

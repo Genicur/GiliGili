@@ -286,6 +286,49 @@ impl Browser {
             .map_err(|_| anyhow::anyhow!("invalid Chrome playback observation"))
     }
 
+    pub fn enter_fullscreen(&mut self, page: &Page) -> Result<()> {
+        let clicked = self.evaluate(
+            page,
+            r#"(() => {
+            const button = document.querySelector('.bpx-player-ctrl-full');
+            if (!button || document.fullscreenElement) return false;
+            button.click();
+            return true;
+        })()"#,
+            true,
+            false,
+        )?;
+        ensure!(clicked.as_bool() == Some(true), "无法点击播放器全屏按钮");
+        self.request(
+            Some(page),
+            "Input.dispatchMouseEvent",
+            json!({ "type": "mouseMoved", "x": 240, "y": 200 }),
+        )?;
+        Ok(())
+    }
+
+    pub fn fullscreen_ready(&mut self, page: &Page) -> Result<bool> {
+        let ready = self.evaluate(page, r#"(() => {
+            const v = [...document.querySelectorAll('.bpx-player-video-wrap video, #bilibili-player video')]
+                .find(v => !v.paused && v.videoWidth && v.clientWidth);
+            const player = v?.closest('.bpx-player-container');
+            const controls = player?.querySelector('.bpx-player-ctrl-full');
+            if (!controls || document.hidden ||
+                !(document.fullscreenElement?.contains(v) || player.dataset.screen === 'full')) return false;
+            const r = v.getBoundingClientRect();
+            const fit = Math.min(innerWidth / v.videoWidth, innerHeight / v.videoHeight);
+            if (r.width < v.videoWidth * fit - 2 || r.height < v.videoHeight * fit - 2 ||
+                Math.abs(r.left + r.right - innerWidth) > 4 ||
+                Math.abs(r.top + r.bottom - innerHeight) > 4) return false;
+            for (let node = controls; node; node = node.parentElement) {
+                const css = getComputedStyle(node);
+                if (css.display === 'none' || css.visibility === 'hidden' || +css.opacity === 0) return true;
+            }
+            return controls.getBoundingClientRect().top >= innerHeight;
+        })()"#, false, false)?;
+        Ok(ready.as_bool() == Some(true))
+    }
+
     fn reveal_quality_menu(&mut self, page: &Page) -> Result<bool> {
         let point = self.evaluate(
             page,

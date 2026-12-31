@@ -117,12 +117,32 @@ pub(super) fn desktop_report(data: &Benchmark) -> Result<(String, String)> {
     let version = format!(" · GiliGili {}", giligili.client.version);
     let environment = data.environment.strip_suffix(&version).unwrap_or(&data.environment);
     let env = format!("{}{} · {count}", escape(environment), escape(&version));
-    let video = format!(
-        "1080p 播放 {}，4K 播放 {}。四端统一使用 {}编码。",
-        data.daily,
-        data.four_k,
-        escape(&data.codec)
-    );
+    let video = if let Some(screen) = data.four_k_fullscreen {
+        let mut note = format!(
+            "1080p 窗口播放（{}），4K 播放器全屏（{}）。统一使用 {}。",
+            data.daily,
+            data.four_k,
+            escape(&data.codec)
+        );
+        let pixels = giligili.client.four_k_window_px;
+        if let Some([w, h]) = pixels
+            && clients.iter().all(|c| c.client.four_k_window_px == pixels)
+        {
+            write!(note, "全屏窗口 {w}×{h} px，{}×", screen.scale)?;
+            if let Some(hz) = screen.refresh_hz {
+                write!(note, "，{hz} Hz")?;
+            }
+            note.push('。');
+        }
+        note
+    } else {
+        format!(
+            "1080p 播放 {}，4K 播放 {}。四端统一使用 {}编码。",
+            data.daily,
+            data.four_k,
+            escape(&data.codec)
+        )
+    };
     let mut md = format!(
         "# Benchmark\n\n{} · {env}\n\n![Benchmark](screenshot/benchmark.png)\n\n## 测试结果\n\n| 指标 |",
         escape(&data.date)
@@ -187,8 +207,13 @@ pub(super) fn desktop_report(data: &Benchmark) -> Result<(String, String)> {
         .fold(1100., f64::max);
     panel("1080p 在线播放 · CPU（%）", cpu, |c| Some(c.daily.cpu), false)?;
     panel("1080p 在线播放 · 内存（MB）", mb, |c| Some(c.daily.memory_mb), false)?;
-    panel("4K 在线播放 · CPU（%）", cpu, |c| Some(c.four_k.cpu), false)?;
-    panel("4K 在线播放 · 内存（MB）", mb, |c| Some(c.four_k.memory_mb), false)?;
+    let mode = if data.four_k_fullscreen.is_some() {
+        "4K 全屏播放"
+    } else {
+        "4K 在线播放"
+    };
+    panel(&format!("{mode} · CPU（%）"), cpu, |c| Some(c.four_k.cpu), false)?;
+    panel(&format!("{mode} · 内存（MB）"), mb, |c| Some(c.four_k.memory_mb), false)?;
     panel("首页静置 · CPU（%）", 10., |c| Some(c.home.cpu), false)?;
     panel("首页静置 · 内存（MB）", 600., |c| Some(c.home.memory_mb), false)?;
     panel("启动耗时（s）", 1., |c| Some(c.cold), true)?;

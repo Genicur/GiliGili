@@ -69,6 +69,36 @@ fn reveal(app: &App, warp: bool) -> Option<CGRect> {
     Some(rect)
 }
 
+pub(super) fn enter_fullscreen(app: &App) -> Result<()> {
+    focus(app);
+    let nodes = visible(app);
+    if nodes.iter().any(|n| n.named("Github"))
+        && nodes.iter().any(|n| n.named("不再提醒"))
+        && let Some(cancel) = nodes.iter().find(|n| n.named("取消"))
+    {
+        ensure!(app.click(cancel), "无法关闭 PiliPlus 更新提示");
+        sleep(600);
+    }
+    let bounds = reveal(app, true).context("无法显示 PiliPlus 播放控件")?;
+    let fullscreen = wait(|| {
+        let right = header_button(app, bounds, Control::Settings)?.bounds()?;
+        let bottom = visible(app).iter().find(|n| n.named("暂停"))?.bounds()?;
+        (right.mid().x > bottom.mid().x && bottom.mid().y > right.mid().y)
+            .then(|| objc2_core_foundation::CGPoint::new(right.mid().x, bottom.mid().y))
+    })
+    .context("无法定位 PiliPlus 正在播放的视频")?;
+    app.hover(fullscreen, true);
+    sleep(750);
+    app.click_at(fullscreen);
+    Ok(())
+}
+
+pub(super) fn controls_hidden(app: &App) -> bool {
+    let nodes = visible(app);
+    nodes.iter().any(|n| clock(n.labels()).is_some())
+        && !nodes.iter().any(|n| n.named("暂停") || n.named("更多设置"))
+}
+
 pub fn start(app: &App) -> bool {
     focus(app);
     let Some(bounds) = app.window().and_then(|w| w.bounds()) else {
@@ -162,6 +192,7 @@ fn header_button(app: &App, bounds: CGRect, control: Control) -> Option<Node> {
     header.sort_by(|a, b| b.1.origin.x.total_cmp(&a.1.origin.x));
     let offset = match control {
         Control::Settings => 0,
+        Control::Danmaku if app.window().is_some_and(|w| w.enabled("AXFullScreen")) => 2,
         Control::Danmaku => 3,
     };
     header.into_iter().nth(offset).map(|(node, _)| node)
@@ -184,6 +215,13 @@ fn danmaku_button(app: &App, id: u32) -> Result<(Node, bool)> {
     let center = button.bounds().context("无法定位 PiliPlus 弹幕开关")?.mid();
     app.hover(center, true);
     sleep(800);
+    if app.window().is_some_and(|w| w.enabled("AXFullScreen")) {
+        match vision::tooltip(app.pid, id, bounds, center).as_deref().map(str::trim) {
+            Some("开启弹幕") => return Ok((button, false)),
+            Some("关闭弹幕") => return Ok((button, true)),
+            _ => {}
+        }
+    }
     let state = vision::rows(app.pid, id, false).into_iter().find_map(|(rect, label)| {
         let x = bounds.origin.x + rect.mid().x * bounds.size.width;
         let y = bounds.origin.y + (1. - rect.mid().y) * bounds.size.height;

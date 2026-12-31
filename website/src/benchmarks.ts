@@ -2,7 +2,7 @@ import macos from '../../tools/bench/benchmark.json';
 import android from '../../tools/bench/benchmark-android.json';
 import { repository } from './release';
 
-const reportBase = `${repository}/blob/b587dd0aed01b350ee6e2dd2c646b205690c32fa/docs`;
+const reportBase = `${repository}/blob/main/docs`;
 const names: Record<string, string> = {
   giligili: 'GiliGili',
   bilibili: '哔哩哔哩官方',
@@ -22,17 +22,23 @@ function mean(values: number[]) {
 
 function summarize(report: typeof macos | typeof android, homeMemory: typeof mean) {
   return report.clients.map(client => ({
+    id: client.name,
     primary: client.name === 'giligili',
     name: names[client.name],
     version: client.version,
     startup: median(client.cold_s),
     idle: homeMemory(client.home.map(sample => sample.memory_mb)),
     playback: median(client.four_k.map(sample => sample.memory_mb)),
+    playbackCpu: median(client.four_k.map(sample => sample.cpu)),
     hdMemory: median(client.daily.map(sample => sample.memory_mb)),
     hdCpu: median(client.daily.map(sample => sample.cpu)),
     installer: client.package_mb,
   })).sort((a, b) => Number(b.primary) - Number(a.primary));
 }
+
+const macClients = summarize(macos, mean);
+const official = macClients.find(client => client.id === 'bilibili')!;
+export const macMemoryShare = Math.round(macClients[0].playback / official.playback * 100);
 
 export const benchmarks = [
   {
@@ -42,7 +48,8 @@ export const benchmarks = [
     codec: macos.codec,
     memory: '进程树物理内存',
     report: `${reportBase}/BENCHMARK.md`,
-    clients: summarize(macos, mean),
+    clients: macClients,
+    ...measurements(true),
   },
   {
     id: 'android',
@@ -52,23 +59,30 @@ export const benchmarks = [
     memory: '应用总 PSS',
     report: `${reportBase}/android/BENCHMARK.md`,
     clients: summarize(android, median),
+    ...measurements(false),
   },
 ];
 
-export const metrics = [
-  { key: 'startup', label: '冷启动', unit: 's', digits: 2 },
-  { key: 'idle', label: '首页内存', unit: 'MB', digits: 0 },
-  { key: 'playback', label: '4K 播放内存', unit: 'MB', digits: 0 },
-  { key: 'installer', label: '安装包大小', unit: 'MB', digits: 1 },
-] as const;
+function measurements(fullscreen: boolean) {
+  const hd = fullscreen ? '1080p 窗口播放' : '1080p 在线播放';
+  const uhd = fullscreen ? '4K 全屏播放' : '4K 在线播放';
+  const metrics = [
+    { key: 'startup', label: '冷启动', unit: 's', digits: 2 },
+    { key: 'idle', label: '首页内存', unit: 'MB', digits: 0 },
+    { key: 'playback', label: fullscreen ? '4K 全屏内存' : '4K 播放内存', unit: 'MB', digits: 0 },
+    { key: 'installer', label: '安装包大小', unit: 'MB', digits: 1 },
+  ] as const;
 
-export const charts = metrics.filter(m => m.key === 'playback' || m.key === 'startup').reverse();
+  const charts = metrics.filter(m => m.key === 'playback' || m.key === 'startup').reverse();
 
-export const rows = [
-  { key: 'hdMemory', label: '1080p 在线播放内存', unit: 'MB', digits: 2 },
-  { key: 'playback', label: '4K 在线播放内存', unit: 'MB', digits: 2 },
-  { key: 'hdCpu', label: '1080p 播放 CPU', unit: '%', digits: 2 },
-  { key: 'idle', label: '首页静置内存', unit: 'MB', digits: 2 },
-  { key: 'startup', label: '冷启动耗时', unit: 's', digits: 3 },
-  { key: 'installer', label: '安装包大小', unit: 'MB', digits: 2 },
-] as const;
+  const rows = [
+    { key: 'hdMemory', label: `${hd}内存`, unit: 'MB', digits: 2 },
+    { key: 'playback', label: `${uhd}内存`, unit: 'MB', digits: 2 },
+    { key: 'hdCpu', label: `${hd} CPU`, unit: '%', digits: 2 },
+    { key: 'playbackCpu', label: `${uhd} CPU`, unit: '%', digits: 2 },
+    { key: 'idle', label: '首页静置内存', unit: 'MB', digits: 2 },
+    { key: 'startup', label: '冷启动耗时', unit: 's', digits: 3 },
+    { key: 'installer', label: '安装包大小', unit: 'MB', digits: 2 },
+  ] as const;
+  return { metrics, charts, rows };
+}

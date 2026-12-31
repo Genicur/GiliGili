@@ -2,7 +2,14 @@ use crate::{
     core::{DanmakuState, TargetName, Video},
     platform::{
         check_interrupted,
-        macos::{Session, capture, chrome, geometry::WindowSize, observation::confirm},
+        macos::{
+            Session,
+            capture::{self, fullscreen},
+            chrome,
+            geometry::{Display, WindowSize},
+            observation::confirm,
+        },
+        wait_until,
     },
 };
 use anyhow::{Context, Result, ensure};
@@ -213,6 +220,7 @@ pub struct Playback {
 }
 
 pub struct Player {
+    fullscreen: Option<(Display, fullscreen::Viewport)>,
     require_avc: bool,
     clock: NativeClock,
     page: Option<chrome::Page>,
@@ -229,9 +237,14 @@ impl Playback {
             None
         };
         if self.guided {
+            let mode = if self.load == Load::FourK {
+                "请保持窗口播放，测试会自动进入播放器全屏。"
+            } else {
+                ""
+            };
             let codec = if self.require_avc { " H.264（AVC）" } else { "" };
             eprintln!(
-                "请在 {target} 播放 {url}，确认 {}{codec} 正在播放后按回车。",
+                "请在 {target} 播放 {url}，确认 {}{codec} 正在播放后按回车。{mode}",
                 self.load.label()
             );
             confirm()?;
@@ -255,7 +268,12 @@ impl Playback {
                 browser.watch_codec(&page)?;
             }
             let video = wait_for_playback(browser, &page, !self.guided, timeout)?;
-            if !self.guided && !self.load.matches(video.width, video.height) {
+            if !self.guided
+                && (!self.load.matches(video.width, video.height)
+                    || (self.load == Load::FourK
+                        && self.require_avc
+                        && browser.video_codec.as_deref() != Some("h264")))
+            {
                 let code = match self.load {
                     Load::Daily => 80,
                     Load::FourK => 120,
@@ -277,6 +295,7 @@ impl Playback {
             clock.wait(!self.guided, timeout)?;
         }
         Ok(Player {
+            fullscreen: None,
             clock,
             page,
             load: self.load,
@@ -319,21 +338,21 @@ impl Player {
         Ok(state)
     }
 
-    pub fn measure<T>(
+    fn with_danmaku_off<T>(
         &self,
         session: &mut Session,
-        sample: impl FnOnce(&mut Session) -> Result<T>,
+        sample: impl FnOnce(&Self, &mut Session) -> Result<T>,
     ) -> Result<T> {
         if self.load == Load::Dense {
-            return sample(session);
+            return sample(self, session);
         }
         let initial = self.danmaku(session, None)?;
         if initial == DanmakuState::Off {
-            return sample(session);
+            return sample(self, session);
         }
         let result = self
             .danmaku(session, Some(DanmakuState::Off))
-            .and_then(|_| sample(session));
+            .and_then(|_| sample(self, session));
         if let Err(error) = self.danmaku(session, Some(initial)) {
             let message = format!("恢复 {} 弹幕开关失败", self.clock.target);
             return match result {
@@ -342,6 +361,64 @@ impl Player {
             };
         }
         result
+    }
+
+    pub fn measure<T>(
+        mut self,
+        session: &mut Session,
+        display: Option<&Display>,
+        sample: impl FnOnce(&Self, &mut Session) -> Result<T>,
+    ) -> Result<(T, Option<[u32; 2]>)> {
+        if self.load != Load::FourK {
+            return self.with_danmaku_off(session, sample).map(|value| (value, None));
+        }
+        let display = display.context("缺少 4K 主屏信息")?;
+        let pid = self.clock.pid;
+        let result = (|| {
+            if let Some(page) = &self.page {
+                session
+                    .devtools
+                    .as_mut()
+                    .context("播放器连接已断开")?
+                    .enter_fullscreen(page)?;
+            } else {
+                fullscreen::enter_native(pid, self.clock.target)?;
+            }
+            let view = fullscreen::wait_for_window(pid, display)?;
+            self.clock.window = view.window;
+            self.fullscreen = Some((display.clone(), view));
+            eprintln!("播放器全屏 {}×{} px", view.pixels[0], view.pixels[1]);
+            self.with_danmaku_off(session, sample)
+                .map(|value| (value, Some(view.pixels)))
+        })();
+        if let Err(error) = fullscreen::leave(pid, display) {
+            return match result {
+                Ok(_) => Err(error),
+                Err(cause) => Err(cause.context(format!("退出播放器全屏失败（{error:#}）"))),
+            };
+        }
+        result
+    }
+
+    fn controls_hidden(&self, session: &mut Session) -> Result<bool> {
+        if let Some(page) = &self.page {
+            session
+                .devtools
+                .as_mut()
+                .context("播放器连接已断开")?
+                .fullscreen_ready(page)
+        } else {
+            fullscreen::hidden(self.clock.pid, self.clock.target)
+        }
+    }
+
+    pub fn wait_for_controls(&self, session: &mut Session) -> Result<()> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !self.controls_hidden(session)? {
+            ensure!(Instant::now() < deadline, "播放器未保持全屏或控制栏未隐藏");
+            wait_until(Instant::now() + PAGE_POLL)?;
+        }
+        Ok(())
     }
 
     fn web(&self, session: &mut Session, page: &chrome::Page) -> Result<chrome::VideoState> {
@@ -365,6 +442,12 @@ impl Player {
     }
 
     pub fn check(&self, session: &mut Session) -> Result<()> {
+        if let Some((display, viewport)) = &self.fullscreen {
+            viewport.check(self.clock.pid, display)?;
+            if self.page.is_some() {
+                ensure!(self.controls_hidden(session)?, "播放器已退出全屏或控制栏可见");
+            }
+        }
         if let Some(page) = &self.page {
             self.web(session, page)?;
         }
