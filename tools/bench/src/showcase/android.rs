@@ -1,7 +1,7 @@
 use crate::{
     android::{
         Device, Target,
-        adb::{AndroidApp, BILIBILI_PACKAGE, PACKAGE},
+        adb::{AndroidApp, BILIBILI_PACKAGE, PACKAGE, PILIPLUS_PACKAGE},
         cool_down,
         frames::Frames,
         parse::{CodecMetric, TreeSnapshot, parse_display_size},
@@ -21,7 +21,7 @@ use anyhow::{Context, Result, bail, ensure};
 use chrono::Local;
 use clap::{Args, Subcommand, ValueEnum};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     io::{self, BufRead, IsTerminal},
     path::PathBuf,
@@ -37,7 +37,7 @@ const SCROLL_PAUSE_SECS: f64 = 0.85;
 
 #[derive(Subcommand)]
 pub enum Scenario {
-    #[command(about = "运行 GiliGili 与哔哩哔哩官方完整对比测试并导出 Markdown 报告与 PNG 图表")]
+    #[command(about = "运行 GiliGili、哔哩哔哩官方与 PiliPlus 完整对比测试并导出 Markdown 报告与 PNG 图表")]
     Run(RunOptions),
     #[command(about = "冷启动耗时对比（am start -W TotalTime）")]
     ColdStart(AppArgs),
@@ -121,8 +121,8 @@ fn app_override(value: &str) -> Result<(TargetName, PathBuf), String> {
         return Err("path cannot be empty".into());
     }
     let target = TargetName::from_str(name, false)?;
-    if !matches!(target, TargetName::Giligili | TargetName::Bilibili) {
-        return Err("Android showcase only supports giligili and bilibili".into());
+    if !matches!(target, TargetName::Giligili | TargetName::Bilibili | TargetName::Piliplus) {
+        return Err("Android showcase only supports giligili, bilibili, and piliplus".into());
     }
     Ok((target, PathBuf::from(path)))
 }
@@ -135,6 +135,8 @@ pub struct DeviceCommon {
     giligili_package: String,
     #[arg(long, default_value = BILIBILI_PACKAGE, help = "官方哔哩哔哩 Android 包名")]
     bilibili_package: String,
+    #[arg(long, default_value = PILIPLUS_PACKAGE, help = "PiliPlus Android 包名")]
+    piliplus_package: String,
     #[arg(long, value_parser = clap::value_parser!(u8).range(0..=6), default_value_t = 0, help = "轮次开始前允许的最高热状态等级")]
     max_thermal: u8,
     #[arg(long, value_parser = nonnegative, default_value_t = 60.0, help = "等待设备降温的最长时长（秒）")]
@@ -151,8 +153,8 @@ pub struct AppArgs {
         long,
         value_enum,
         value_delimiter = ',',
-        default_value = "giligili,bilibili",
-        help = "被测客户端（支持 giligili,bilibili）"
+        default_value = "giligili,bilibili,piliplus",
+        help = "被测客户端（支持 giligili,bilibili,piliplus）"
     )]
     targets: Vec<TargetName>,
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=100))]
@@ -189,7 +191,7 @@ pub struct RunOptions {
     common: DeviceCommon,
     #[arg(
         long,
-        help = "从已有 Android benchmark.json 复用哔哩哔哩官方数据，仅重测 GiliGili"
+        help = "从已有 Android benchmark.json 复用其余客户端数据，仅重测 GiliGili"
     )]
     baseline: Option<PathBuf>,
     #[arg(long, default_value_t = 3, value_parser = clap::value_parser!(u32).range(1..=100))]
@@ -228,8 +230,8 @@ fn validate_targets(targets: &[TargetName]) -> Result<Vec<TargetName>> {
     let mut deduped = Vec::new();
     for &t in targets {
         ensure!(
-            matches!(t, TargetName::Giligili | TargetName::Bilibili),
-            "Android 对比仅支持 giligili 和 bilibili，收到 {t}"
+            matches!(t, TargetName::Giligili | TargetName::Bilibili | TargetName::Piliplus),
+            "Android 对比仅支持 giligili、bilibili 和 piliplus，收到 {t}"
         );
         if !deduped.contains(&t) {
             deduped.push(t);
@@ -249,6 +251,7 @@ fn resolve_targets(
         let package = match name {
             TargetName::Giligili => &common.giligili_package,
             TargetName::Bilibili => &common.bilibili_package,
+            TargetName::Piliplus => &common.piliplus_package,
             _ => unreachable!(),
         };
         let app = device.resolve_app(package)?;
@@ -411,10 +414,13 @@ fn wait_for_playback_active(device: &Device, app: &AndroidApp) -> Result<()> {
     )
 }
 
-fn pick_primary_codec(metrics: &[CodecMetric], since_seq: u64) -> Option<CodecMetric> {
+fn pick_primary_codec(
+    metrics: &[CodecMetric],
+    before_seen: &HashSet<(String, Option<i64>)>,
+) -> Option<CodecMetric> {
     metrics
         .iter()
-        .filter(|m| m.seq > since_seq && m.input_frames > 0)
+        .filter(|m| !before_seen.contains(&m.identity()) && m.input_frames > 0)
         .max_by_key(|m| (m.playback_duration_s, m.input_frames, m.seq))
         .cloned()
 }
@@ -474,13 +480,12 @@ fn measure_playback(
         device.wake_screen()?;
         device.stop_app(&target.app.package)?;
         process::sleep(1.0)?;
-        let before_seq = device
+        let before_seen: HashSet<(String, Option<i64>)> = device
             .app_codec_metrics(target.app.uid)
             .unwrap_or_default()
             .into_iter()
-            .map(|m| m.seq)
-            .max()
-            .unwrap_or(0);
+            .map(|m| m.identity())
+            .collect();
 
         eprintln!("{} · {} · {}", target.name, video.bvid(), load.label());
         device.start_app_view(view_component, &url)?;
@@ -499,12 +504,16 @@ fn measure_playback(
         eprintln!("等待 {PLAY_SETTLE_SECS} 秒后采样 {} 秒…", cfg.seconds);
         process::sleep(PLAY_SETTLE_SECS as f64)?;
         let usage = sample_steady(device, &target.app, cfg.hz, cfg.seconds, !cfg.guided);
+        let _ = device.capture(&["shell", "input", "keyevent", "4"]);
+        let _ = process::sleep(0.5);
+        let _ = device.capture(&["shell", "input", "keyevent", "4"]);
+        let _ = process::sleep(0.9);
         let _ = device.stop_app(&target.app.package);
         let usage = usage?;
 
         process::sleep(0.35)?;
         let after_metrics = device.app_codec_metrics(target.app.uid).unwrap_or_default();
-        let primary = pick_primary_codec(&after_metrics, before_seq);
+        let primary = pick_primary_codec(&after_metrics, &before_seen);
         match verify_stream_metric(primary.as_ref(), load, cfg.codec, cfg.allow_unverified) {
             Ok(observed_codec) => return Ok((usage, observed_codec)),
             Err(err) if cfg.guided && io::stdin().is_terminal() => {
@@ -798,6 +807,7 @@ pub fn run(scenario: Scenario) -> Result<()> {
         }
         Scenario::Home(args) => {
             let device = Device::new(&args.apps.common.target)?;
+            device.verify()?;
             let hz = device.tick_hz().context("无法读取设备 CLK_TCK")?;
             let targets = resolve_targets(&device, &args.apps.common, &args.apps.targets)?;
             run_single_rounds(&device, &args.apps.common, &targets, args.apps.runs, |t| {
@@ -809,6 +819,7 @@ pub fn run(scenario: Scenario) -> Result<()> {
         Scenario::Stress(args) => run_video(args, Load::FourK),
         Scenario::Scroll(args) => {
             let device = Device::new(&args.common.target)?;
+            device.verify()?;
             let hz = device.tick_hz().context("无法读取设备 CLK_TCK")?;
             let display = parse_display_size(&device.capture(&["shell", "wm", "size"])?)
                 .context("无法读取设备屏幕分辨率")?;
@@ -826,6 +837,7 @@ fn run_video(args: VideoArgs, load: Load) -> Result<()> {
     ensure!(!args.guided || io::stdin().is_terminal(), "手动确认模式需要交互式终端");
     let video = Video::from_bvid(&args.bvid)?;
     let device = Device::new(&args.apps.common.target)?;
+    device.verify()?;
     let hz = device.tick_hz().context("无法读取设备 CLK_TCK")?;
     let targets = resolve_targets(&device, &args.apps.common, &args.apps.targets)?;
     let play_cfg = PlaybackConfig {
@@ -881,6 +893,8 @@ mod tests {
     fn verify_stream_metric_checks_resolution_and_codec() {
         let avc_1080 = CodecMetric {
             seq: 10,
+            timestamp: "12-31 02:38:10.358".into(),
+            codec_id: Some(-9090399123521142784),
             codec: "c2.qti.avc.decoder".into(),
             mime: "video/avc".into(),
             width: 1920,
@@ -888,6 +902,9 @@ mod tests {
             playback_duration_s: 20,
             input_frames: 600,
         };
+        let prev = CodecMetric { seq: 2500, timestamp: "12-31 02:30:00.000".into(), codec_id: Some(1), ..avc_1080.clone() };
+        let seen: HashSet<_> = [prev.identity()].into_iter().collect();
+        assert_eq!(pick_primary_codec(&[prev, avc_1080.clone()], &seen), Some(avc_1080.clone()));
         assert_eq!(
             verify_stream_metric(Some(&avc_1080), Load::Daily, CodecExpectation::Avc, false).unwrap(),
             Some("H.264（AVC）".into())
@@ -912,13 +929,19 @@ mod tests {
     #[test]
     fn validates_android_targets_and_package_overrides() {
         assert_eq!(
-            validate_targets(&[TargetName::Giligili, TargetName::Bilibili, TargetName::Giligili])
-                .unwrap(),
-            vec![TargetName::Giligili, TargetName::Bilibili]
+            validate_targets(&[
+                TargetName::Giligili,
+                TargetName::Bilibili,
+                TargetName::Piliplus,
+                TargetName::Giligili,
+            ])
+            .unwrap(),
+            vec![TargetName::Giligili, TargetName::Bilibili, TargetName::Piliplus]
         );
         assert!(validate_targets(&[TargetName::Chrome]).is_err());
         assert!(app_override("giligili=app.apk").is_ok());
         assert!(app_override("bilibili=bili.apk").is_ok());
+        assert!(app_override("piliplus=pili.apk").is_ok());
         assert!(app_override("chrome=c.apk").is_err());
     }
 }

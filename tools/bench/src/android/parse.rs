@@ -456,6 +456,8 @@ pub struct TreeSnapshot {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CodecMetric {
     pub seq: u64,
+    pub timestamp: String,
+    pub codec_id: Option<i64>,
     pub codec: String,
     pub mime: String,
     pub width: u32,
@@ -465,6 +467,10 @@ pub struct CodecMetric {
 }
 
 impl CodecMetric {
+    pub fn identity(&self) -> (String, Option<i64>) {
+        (self.timestamp.clone(), self.codec_id)
+    }
+
     pub fn codec_family(&self) -> &'static str {
         let mime = self.mime.to_ascii_lowercase();
         let name = self.codec.to_ascii_lowercase();
@@ -677,6 +683,7 @@ pub fn parse_tree_snapshot(raw: &str) -> TreeSnapshot {
 }
 
 pub fn parse_codec_metrics(raw: &str, uid: u32) -> Vec<CodecMetric> {
+    let uid_str = uid.to_string();
     let mut results = Vec::new();
     for line in raw.lines() {
         let trimmed = line.trim();
@@ -686,13 +693,26 @@ pub fn parse_codec_metrics(raw: &str, uid: u32) -> Vec<CodecMetric> {
         let Ok(seq) = seq_str.trim().parse::<u64>() else {
             continue;
         };
-        let uid_marker = format!("({uid}, ");
-        if !rest.contains(&uid_marker) {
+        let Some(after_open) = rest.strip_prefix('(') else {
+            continue;
+        };
+        let Some((timestamp, after_ts)) = after_open.split_once("), (") else {
+            continue;
+        };
+        let Some((owner_tuple, props)) = after_ts.split_once("), (") else {
+            continue;
+        };
+        let owner_matches = owner_tuple
+            .split(',')
+            .map(str::trim)
+            .enumerate()
+            .any(|(idx, part)| (idx == 0 || idx == 2) && part == uid_str);
+        if !owner_matches {
             continue;
         }
         let field = |key: &str| -> Option<&str> {
             let pat = format!("android.media.mediacodec.{key}=");
-            let after = rest.split_once(&pat)?.1;
+            let after = props.split_once(&pat)?.1;
             let end = after.find([',', ')']).unwrap_or(after.len());
             Some(after[..end].trim())
         };
@@ -717,8 +737,11 @@ pub fn parse_codec_metrics(raw: &str, uid: u32) -> Vec<CodecMetric> {
         let input_frames = field("video.input.frames")
             .and_then(|s| s.parse::<u64>().ok())
             .unwrap_or(0);
+        let codec_id = field("id").and_then(|s| s.parse::<i64>().ok());
         results.push(CodecMetric {
             seq,
+            timestamp: timestamp.trim().to_owned(),
+            codec_id,
             codec: codec.to_owned(),
             mime: mime.to_owned(),
             width,
@@ -853,13 +876,15 @@ mod showcase_parse_tests {
     #[test]
     fn parses_media_metrics_codec_and_filters_by_uid_and_video_decoder() {
         let raw = "\
- 2394: {codec, (12-28 18:14:26.304), (10265, 0, 10265), (android.media.mediacodec.codec=c2.qti.avc.decoder, android.media.mediacodec.encoder=0, android.media.mediacodec.height=1080, android.media.mediacodec.mime=video/avc, android.media.mediacodec.mode=video, android.media.mediacodec.playback-duration-sec=18, android.media.mediacodec.video.input.frames=540, android.media.mediacodec.width=1920)}\n\
+ 2394: {codec, (12-28 18:14:26.304), (10265, 0, 10265), (android.media.mediacodec.codec=c2.qti.avc.decoder, android.media.mediacodec.encoder=0, android.media.mediacodec.height=1080, android.media.mediacodec.id=101, android.media.mediacodec.mime=video/avc, android.media.mediacodec.mode=video, android.media.mediacodec.playback-duration-sec=18, android.media.mediacodec.video.input.frames=540, android.media.mediacodec.width=1920)}\n\
  2395: {codec, (12-28 18:14:26.304), (10265, 0, 10265), (android.media.mediacodec.codec=c2.android.aac.decoder, android.media.mediacodec.encoder=0, android.media.mediacodec.mime=audio/mp4a-latm, android.media.mediacodec.mode=audio)}\n\
  2396: {codec, (12-28 18:14:26.304), (10265, 0, 10265), (android.media.mediacodec.codec=c2.qti.avc.encoder, android.media.mediacodec.encoder=1, android.media.mediacodec.height=1080, android.media.mediacodec.mime=video/avc, android.media.mediacodec.mode=video, android.media.mediacodec.width=1920)}\n\
- 2448: {codec, (12-28 18:14:52.597), (10263, 0, 10263), (android.media.mediacodec.codec=c2.qti.av1.decoder, android.media.mediacodec.encoder=0, android.media.mediacodec.height=2160, android.media.mediacodec.mime=video/av01, android.media.mediacodec.mode=video, android.media.mediacodec.playback-duration-sec=21, android.media.mediacodec.video.input.frames=630, android.media.mediacodec.width=3840)}\n";
+ 2448: {codec, (12-28 18:14:52.597), (io.github.giligili, 0, 10263), (android.media.mediacodec.codec=c2.qti.av1.decoder, android.media.mediacodec.encoder=0, android.media.mediacodec.height=2160, android.media.mediacodec.id=-42, android.media.mediacodec.mime=video/av01, android.media.mediacodec.mode=video, android.media.mediacodec.playback-duration-sec=21, android.media.mediacodec.video.input.frames=630, android.media.mediacodec.width=3840)}\n";
         let bili = parse_codec_metrics(raw, 10265);
         assert_eq!(bili.len(), 1);
         assert_eq!(bili[0].seq, 2394);
+        assert_eq!(bili[0].timestamp, "12-28 18:14:26.304");
+        assert_eq!(bili[0].codec_id, Some(101));
         assert_eq!(bili[0].width, 1920);
         assert_eq!(bili[0].height, 1080);
         assert_eq!(bili[0].codec_family(), "H.264（AVC）");
@@ -867,6 +892,8 @@ mod showcase_parse_tests {
 
         let gili = parse_codec_metrics(raw, 10263);
         assert_eq!(gili.len(), 1);
+        assert_eq!(gili[0].timestamp, "12-28 18:14:52.597");
+        assert_eq!(gili[0].codec_id, Some(-42));
         assert_eq!(gili[0].width, 3840);
         assert_eq!(gili[0].height, 2160);
         assert_eq!(gili[0].codec_family(), "AV1");

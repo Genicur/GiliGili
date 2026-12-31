@@ -11,9 +11,10 @@ pub const DESKTOP_CLIENTS: [(TargetName, &str, &str); 4] = [
     (TargetName::Chrome, "Chrome 网页端", "#EA4335"),
 ];
 
-pub const ANDROID_CLIENTS: [(TargetName, &str, &str); 2] = [
+pub const ANDROID_CLIENTS: [(TargetName, &str, &str); 3] = [
     (TargetName::Giligili, "GiliGili", "#5AB8FF"),
     (TargetName::Bilibili, "哔哩哔哩官方", "#FB5D8D"),
+    (TargetName::Piliplus, "PiliPlus", "#5AB77E"),
 ];
 
 #[cfg(target_os = "macos")]
@@ -278,7 +279,7 @@ impl Benchmark {
         let runs = self.clients.first().context("缺少测试数据")?.cold_s.len();
         ensure!(
             runs > 0 && self.clients.len() == ANDROID_CLIENTS.len(),
-            "需要 GiliGili 与哔哩哔哩官方两端的完整测试数据"
+            "需要 GiliGili、哔哩哔哩官方与 PiliPlus 三端的完整测试数据"
         );
         let has_scroll = self.clients.iter().any(|c| c.scroll.is_some());
         for (target, _, _) in ANDROID_CLIENTS {
@@ -290,7 +291,7 @@ impl Benchmark {
             client.validate(runs).with_context(|| format!("{target} 数据无效"))?;
             ensure!(
                 !has_scroll || client.scroll.is_some(),
-                "{target} 缺少首页滑动数据，两端滑动场景需保持一致"
+                "{target} 缺少首页滑动数据，三端滑动场景需保持一致"
             );
         }
         Ok(())
@@ -734,6 +735,24 @@ mod tests {
                     four_k: vec![Usage { cpu: 64.80, memory_mb: 1124.60 }; 3],
                     scroll: make_scroll(16.80, 4.60, 78.20, 946.50),
                 },
+                Client {
+                    name: TargetName::Piliplus,
+                    version: "2.2.2".into(),
+                    package_id: Some("com.example.piliplus".into()),
+                    package_mb: Some(25.45),
+                    cold_s: vec![0.620, 0.640, 0.630],
+                    tab_s: Vec::new(),
+                    home: vec![Usage { cpu: 1.20, memory_mb: 260.00 }; 3],
+                    playback_timing: Some(PlaybackTiming {
+                        warmup: PLAY_SETTLE_SECS,
+                        seconds: PLAY_SAMPLE_SECS,
+                    }),
+                    danmaku_off_verified: true,
+                    danmaku: None,
+                    daily: vec![Usage { cpu: 24.50, memory_mb: 420.00 }; 3],
+                    four_k: vec![Usage { cpu: 42.10, memory_mb: 580.00 }; 3],
+                    scroll: make_scroll(10.20, 1.40, 56.00, 390.00),
+                },
             ],
         }
     }
@@ -780,11 +799,11 @@ mod tests {
         let data = sample_android_benchmark(true);
         data.validate()?;
         let (md, html, height) = render::android_report(&data)?;
-        assert!(md.contains("| 指标 | GiliGili | 哔哩哔哩官方 |"));
-        assert!(md.contains("| 1080p 在线播放 · CPU（%） | 14.20 | 41.50 |"));
-        assert!(md.contains("| 首页滑动 · 帧耗时 P95（ms） | 6.40 | 16.80 |"));
-        assert!(md.contains("| 首页滑动 · 卡顿率（%） | 0.20 | 4.60 |"));
-        assert!(md.contains("| 安装包（MB） | 24.11 | 251.92 |"));
+        assert!(md.contains("| 指标 | GiliGili | 哔哩哔哩官方 | PiliPlus |"));
+        assert!(md.contains("| 1080p 在线播放 · CPU（%） | 14.20 | 41.50 | 24.50 |"));
+        assert!(md.contains("| 首页滑动 · 帧耗时 P95（ms） | 6.40 | 16.80 | 10.20 |"));
+        assert!(md.contains("| 首页滑动 · 卡顿率（%） | 0.20 | 4.60 | 1.40 |"));
+        assert!(md.contains("| 安装包（MB） | 24.11 | 251.92 | 25.45 |"));
         assert_eq!(html.matches("<section").count(), 12);
         assert!(html.contains("<main class='scroll'>"));
         assert!(html.contains("首页滑动"));
@@ -810,7 +829,7 @@ mod tests {
         partial.clients.retain(|c| c.name == TargetName::Giligili);
         partial.reuse_comparisons(sample_android_benchmark(true), 3)?;
         partial.validate()?;
-        assert_eq!(partial.clients.len(), 2);
+        assert_eq!(partial.clients.len(), 3);
         Ok(())
     }
 

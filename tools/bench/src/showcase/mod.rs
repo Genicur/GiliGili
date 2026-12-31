@@ -25,7 +25,7 @@ pub enum Command {
     #[cfg(target_os = "linux")]
     #[command(flatten)]
     Desktop(linux::Scenario),
-    #[command(about = "Android 端 GiliGili 与哔哩哔哩官方 APP 对比测试")]
+    #[command(about = "Android 端 GiliGili、哔哩哔哩官方与 PiliPlus 对比测试")]
     Android {
         #[command(subcommand)]
         scenario: android::Scenario,

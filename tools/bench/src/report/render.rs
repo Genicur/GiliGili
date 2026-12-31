@@ -281,7 +281,7 @@ pub(super) fn android_report(data: &Benchmark) -> Result<(String, String, u32)> 
     let environment = data.environment.strip_suffix(&version).unwrap_or(&data.environment);
     let env = format!("{}{} · {count}", escape(environment), escape(&version));
     let video = format!(
-        "1080p 播放 {}，4K 播放 {}。两端统一使用 {}编码。",
+        "1080p 播放 {}，4K 播放 {}。三端统一使用 {}编码。",
         data.daily,
         data.four_k,
         escape(&data.codec)
@@ -293,7 +293,11 @@ pub(super) fn android_report(data: &Benchmark) -> Result<(String, String, u32)> 
     for c in &clients {
         write!(md, " {} |", c.name)?;
     }
-    md.push_str("\n|:--|--:|--:|\n| 版本 |");
+    md.push_str("\n|:--|");
+    for _ in &clients {
+        md.push_str("--:|");
+    }
+    md.push_str("\n| 版本 |");
     for c in &clients {
         write!(md, " {} |", escape(&c.client.version))?;
     }
@@ -469,11 +473,11 @@ pub(super) fn android_report(data: &Benchmark) -> Result<(String, String, u32)> 
             2,
         )?;
         html.push_str("<div class='playback-frame'><span>首页滑动</span></div></main>");
-        scroll_note.push_str("<p><b>首页滑动</b><span>两端执行相同首页连续滑动手势，统计帧耗时 P95、卡顿率、CPU 与全部进程 PSS 内存。</span></p>");
+        scroll_note.push_str("<p><b>首页滑动</b><span>三端执行相同首页连续滑动手势，统计帧耗时 P95、卡顿率、CPU 与全部进程 PSS 内存。</span></p>");
     }
 
     let (conditions, warning) = timing_description(data);
-    let danmaku = if verified { "两端均关闭弹幕。" } else { "" };
+    let danmaku = if verified { "三端均关闭弹幕。" } else { "" };
     let stats_line = format!(
         "{conditions}{warning}CPU 以单核满载为 100%，内存统计应用全部进程 TOTAL PSS（十进制 MB）。"
     );
@@ -487,10 +491,10 @@ pub(super) fn android_report(data: &Benchmark) -> Result<(String, String, u32)> 
     if has_scroll {
         writeln!(
             md,
-            "- 首页滑动在两端首页执行相同连续滑动手势，通过 `dumpsys gfxinfo framestats` 统计帧耗时 P95 与卡顿率。"
+            "- 首页滑动在三端首页执行相同连续滑动手势，通过 `dumpsys gfxinfo framestats` 统计帧耗时 P95 与卡顿率。"
         )?;
     }
-    let height = if has_scroll { 1075 } else { 735 };
+    let height = if has_scroll { 1260 } else { 860 };
     Ok((md, html, height))
 }
 

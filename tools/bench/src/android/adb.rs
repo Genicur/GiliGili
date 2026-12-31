@@ -15,6 +15,7 @@ use std::{
 pub const PACKAGE: &str = "io.github.giligili";
 pub const ACTIVITY: &str = "io.github.giligili/com.longbridge.nsh.MainActivity";
 pub const BILIBILI_PACKAGE: &str = "tv.danmaku.bili";
+pub const PILIPLUS_PACKAGE: &str = "com.example.piliplus";
 const MAX_OUTPUT: usize = 4 * 1024 * 1024;
 
 #[derive(Clone, Debug)]
