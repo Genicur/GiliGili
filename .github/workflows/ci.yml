@@ -296,7 +296,7 @@ jobs:
         if: runner.environment == 'github-hosted'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends libglib2.0-dev libssl-dev pkg-config libmpv2 mold
+          sudo apt-get install -y --no-install-recommends libglib2.0-dev libssl-dev pkg-config libmpv2 mold fonts-noto-cjk
       - *linux-linker
       - if: runner.environment == 'github-hosted'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
