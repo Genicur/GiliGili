@@ -573,21 +573,7 @@ final class GiliGiliVideoSurface: UIView {
         default: return
         }
         guard let value, !(value is NSNull) else {
-            #if os(iOS)
-            systemPlayback?.clearArtwork()
-            #endif
-            pausedLive = false
-            cancelPendingPiPHandoff()
-            stopPictureInPicture()
-            backgroundAudioActive = false
-            backgroundPauseTimer = nil
-            audioReady = false
-            transition(to: .idle)
-            source = nil
-            windowLight.restore()
-            systemPlayback?.setActive(false)
-            overlay.setSessionID(-1)
-            updateHostState(forceSystemMedia: true)
+            resetSourceSession(clearTarget: true)
             return
         }
         do {
@@ -601,16 +587,7 @@ final class GiliGiliVideoSurface: UIView {
                 updateHostState(forceSystemMedia: true)
                 return
             }
-            pausedLive = false
-            cancelPendingPiPHandoff()
-            stopPictureInPicture()
-            backgroundAudioActive = false
-            backgroundPauseTimer = nil
-            audioReady = false
-            transition(to: .idle)
-            #if os(iOS)
-            systemPlayback?.clearArtwork()
-            #endif
+            resetSourceSession(clearTarget: false)
             source = next
             overlay.setSessionID(next.id)
             retry.resetForNewSource()
@@ -622,23 +599,32 @@ final class GiliGiliVideoSurface: UIView {
             applyWindowBrightness()
             open()
         } catch {
-            pausedLive = false
-            cancelPendingPiPHandoff()
-            stopPictureInPicture()
-            backgroundAudioActive = false
-            backgroundPauseTimer = nil
-            audioReady = false
-            transition(to: .idle)
-            source = nil
-            windowLight.restore()
-            systemPlayback?.setActive(false)
-            overlay.setSessionID(-1)
-            updateHostState(forceSystemMedia: true)
+            resetSourceSession(clearTarget: true)
             var status = emptyStatus(id: (value as? [String: Any])?["id"] as? NSNumber ?? 0)
             status["phase"] = "error"
             status["errorCategory"] = "invalid_source"
             status["error"] = "播放地址或参数无效，请重新打开视频。"
             emitEvent("status", status)
+        }
+    }
+
+    private func resetSourceSession(clearTarget: Bool) {
+        #if os(iOS)
+        systemPlayback?.clearArtwork()
+        #endif
+        pausedLive = false
+        cancelPendingPiPHandoff()
+        stopPictureInPicture()
+        backgroundAudioActive = false
+        backgroundPauseTimer = nil
+        audioReady = false
+        transition(to: .idle)
+        if clearTarget {
+            source = nil
+            windowLight.restore()
+            systemPlayback?.setActive(false)
+            overlay.setSessionID(-1)
+            updateHostState(forceSystemMedia: true)
         }
     }
 
