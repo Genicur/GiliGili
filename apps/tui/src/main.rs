@@ -1076,27 +1076,39 @@ mod tests {
         };
         assert!(find_rail_glyphs(&idle).is_empty(), "resize rails must be hidden at rest");
 
-        let mut sidebar_cols = Vec::new();
-        let mut grid_cols = Vec::new();
+        let mut sidebar_seen = false;
+        let mut grid = None;
         for col in 0..=45_u16 {
             view.handle(mouse_move(col, 20));
             let hovered = render_settled(&mut view, area, 2);
-            let rails = find_rail_glyphs(&hovered);
-            if !rails.is_empty() {
-                if col <= 13 {
-                    sidebar_cols.push((col, rails));
+            for (x, ..) in find_rail_glyphs(&hovered) {
+                if x <= 13 {
+                    sidebar_seen = true;
                 } else {
-                    grid_cols.push((col, rails));
+                    grid = Some(x);
                 }
             }
+            if sidebar_seen && grid.is_some() {
+                break;
+            }
         }
-        assert!(
-            !sidebar_cols.is_empty(),
-            "hovering navigation rail edge should reveal resize rail"
-        );
-        assert!(!grid_cols.is_empty(), "hovering grid left edge should reveal resize rail");
-
-        let start = grid_cols[grid_cols.len() / 2].0;
+        assert!(sidebar_seen, "hovering navigation rail edge should reveal resize rail");
+        let start = grid.expect("hovering grid left edge should reveal resize rail");
+        let wait_for_rail = |view: &mut AppView, column: Option<u16>| {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                let frame = render_settled(view, area, 1);
+                let rails = find_rail_glyphs(&frame);
+                let matched = match column {
+                    Some(x) => rails.iter().any(|r| r.0 == x),
+                    None => rails.is_empty(),
+                };
+                if matched {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "expected rail {column:?}, got {rails:?}");
+            }
+        };
         let edge = 13;
         let mut drag = MouseInput::default();
         drag.column = start;
@@ -1106,27 +1118,16 @@ mod tests {
         view.handle(Input::Mouse(drag));
         render_settled(&mut view, area, 3);
         view.handle(mouse_move(edge, drag.row));
-        let preview = render_settled(&mut view, area, 6);
-        assert!(find_rail_glyphs(&preview).iter().any(|r| r.0 == edge));
+        wait_for_rail(&mut view, Some(edge));
         drag.column = edge;
         drag.kind = MouseKind::Up(nsh_platform_tui::MouseButton::Left);
         view.handle(Input::Mouse(drag));
         view.handle(mouse_move(80, drag.row));
-        render_settled(&mut view, area, 3);
+        wait_for_rail(&mut view, None);
         view.handle(mouse_move(edge, drag.row));
-        let committed = render_settled(&mut view, area, 3);
-        assert!(
-            find_rail_glyphs(&committed).iter().any(|r| r.0 == edge),
-            "full width should survive release of the grid handle"
-        );
-
+        wait_for_rail(&mut view, Some(edge));
         view.handle(mouse_move(80, 20));
-        let cleared = render_settled(&mut view, area, 3);
-        let remaining = find_rail_glyphs(&cleared);
-        assert!(
-            remaining.is_empty(),
-            "moving away from resize handle should hide resize rail again: {remaining:?}"
-        );
+        wait_for_rail(&mut view, None);
 
         host.send("giligili.shortcut", serde_json::json!("secondary-b"))
             .map_err(io::Error::other)?;
