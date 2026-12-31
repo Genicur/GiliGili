@@ -91,3 +91,23 @@ rm created visible uploaded published
 tag=v0.1.26 preview=false expected_notes=$notes
 GITHUB_EVENT_NAME=push GITHUB_REF_NAME=$tag publish
 test -f published
+
+export RUNNER_OS=Linux RUST_TARGET=x86_64-unknown-linux-gnu CARGO_TARGET_DIR="$work/target"
+export GITHUB_RUN_ID=123 GITHUB_SHA="$sha" GITHUB_OUTPUT="$work/restored"
+export ARTIFACT_NAME=giligili-linux-x64.AppImage
+export GILIGILI_TUI_COMPONENT=tui GILIGILI_WEB_COMPONENT=web
+mkdir dist
+cp installer "dist/$ARTIFACT_NAME"
+bash "$root/.github/verified-installer" save
+rm "dist/$ARTIFACT_NAME"
+GITHUB_RUN_ID=124 bash "$root/.github/verified-installer" restore
+GILIGILI_WEB_COMPONENT=updated bash "$root/.github/verified-installer" restore
+PREVIEW_VERSION=0.2.0-preview.1 bash "$root/.github/verified-installer" restore
+test ! -e "dist/$ARTIFACT_NAME"
+bash "$root/.github/verified-installer" restore
+grep -Fxq restored=true "$GITHUB_OUTPUT"
+cmp installer "dist/$ARTIFACT_NAME"
+printf damaged > "$CARGO_TARGET_DIR/verified/$RUST_TARGET/installer"
+rm "dist/$ARTIFACT_NAME"
+bash "$root/.github/verified-installer" restore
+test ! -e "dist/$ARTIFACT_NAME"

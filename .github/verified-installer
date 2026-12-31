@@ -1,0 +1,30 @@
+set -euo pipefail
+
+dir="${CARGO_TARGET_DIR:-$(dirname "$RUNNER_TEMP")/giligili-ci-cache}/verified/$RUST_TARGET"
+file="dist/$ARTIFACT_NAME"
+digest() {
+  if [[ $RUNNER_OS == macOS ]]; then
+    shasum -a 256
+  else
+    sha256sum
+  fi | cut -d' ' -f1
+}
+
+key=$(printf '%s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" "$ARTIFACT_NAME" "${PREVIEW_VERSION:-}" \
+  "${GILIGILI_DESKTOP_BUILD_NUMBER:-}" "$GILIGILI_TUI_COMPONENT" "$GILIGILI_WEB_COMPONENT" | digest)
+case $1 in
+  restore)
+    if [[ -s "$dir/verified" && -s "$dir/installer" ]] &&
+       read -r previous checksum < "$dir/verified" &&
+       [[ $previous == "$key" && $(digest < "$dir/installer") == "$checksum" ]]; then
+      cp "$dir/installer" "$file"
+      echo "restored=true" >> "$GITHUB_OUTPUT"
+    fi
+    ;;
+  save)
+    mkdir -p "$dir"
+    cp "$file" "$dir/installer"
+    checksum=$(digest < "$file")
+    echo "$key $checksum" > "$dir/verified"
+    ;;
+esac

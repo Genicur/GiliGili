@@ -6,6 +6,7 @@ ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 APP_DIR="$ROOT_DIR/apps/web/nsh"
 
 SKIP_WASM=0
+BUILT_WASM=0
 CHECK_ONLY=0
 REQUIRE_WASM_BUILD=0
 
@@ -15,6 +16,7 @@ Usage: scripts/web/check-nsh.sh [options]
 
 Options:
   --skip-wasm           Skip Wasm32 check/build step
+  --use-built-wasm      Test with an existing WebAssembly bundle embedded in the server
   --check-only          Run cargo check --target wasm32-unknown-unknown instead of build.sh
   --require-wasm-build  Fail if wasm-bindgen, wasm-opt >= 120, or pinned NSH runtime is missing
   -h, --help            Show this help
@@ -25,6 +27,11 @@ while (($# > 0)); do
   case "$1" in
     --skip-wasm)
       SKIP_WASM=1
+      shift
+      ;;
+    --use-built-wasm)
+      SKIP_WASM=1
+      BUILT_WASM=1
       shift
       ;;
     --check-only)
@@ -60,7 +67,6 @@ fi
 echo "[check-nsh] 1/4 Running host unit tests..."
 cargo test --manifest-path "$APP_DIR/Cargo.toml"
 
-BUILT_WASM=0
 if (( SKIP_WASM == 0 )); then
   if (( CHECK_ONLY == 0 && REQUIRE_WASM_BUILD == 0 )) && ! bash "$APP_DIR/build.sh" --check-tools; then
     echo "[check-nsh] Full Wasm toolchain unavailable; falling back to wasm32 cargo check..."
@@ -75,6 +81,9 @@ if (( SKIP_WASM == 0 )); then
     bash "$APP_DIR/build.sh"
     BUILT_WASM=1
   fi
+elif (( BUILT_WASM )); then
+  echo "[check-nsh] 2/4 Using existing WebAssembly bundle."
+  test -s "$APP_DIR/dist/giligili-nsh.wasm"
 else
   echo "[check-nsh] 2/4 Skipping Wasm32 check/build (--skip-wasm)."
 fi

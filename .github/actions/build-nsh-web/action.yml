@@ -1,0 +1,62 @@
+name: Build NSH web assets
+description: Reuse the same WebAssembly bundle for desktop releases and the website
+inputs:
+  verify:
+    description: Run the website regression tests with the embedded bundle
+    default: 'false'
+  rebuild:
+    description: Force a fresh bundle
+    default: 'false'
+outputs:
+  digest:
+    description: Digest of the embedded assets
+    value: ${{ steps.assets.outputs.digest }}
+runs:
+  using: composite
+  steps:
+    - id: source
+      shell: bash
+      run: |
+        set -euo pipefail
+        key=$(git ls-tree HEAD -- .cargo rust-toolchain.toml Cargo.toml apps/mobile/Cargo.toml \
+          apps/web/nsh apps/web/demo assets shared ui/nsh website/media/covers scripts/mobile/nsh.rev \
+          scripts/mobile/nsh-checkout .github/actions/wasm-tools .github/actions/build-nsh-web | git hash-object --stdin)
+        echo "key=$key" >> "$GITHUB_OUTPUT"
+    - id: bundle
+      if: inputs.rebuild != 'true' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+      uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809
+      with:
+        key: nsh-web-${{ steps.source.outputs.key }}
+        path: apps/web/nsh/dist
+    - if: steps.bundle.outputs.cache-hit != 'true'
+      uses: ./.github/actions/wasm-tools
+      with:
+        app: nsh
+    - name: Cache NSH source
+      if: steps.bundle.outputs.cache-hit != 'true' || inputs.verify == 'true'
+      uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809
+      with:
+        path: outputs/mobile/build/sources/nsh-runtime
+        key: web-nsh-src-${{ hashFiles('scripts/mobile/nsh.rev') }}
+    - name: Checkout pinned NSH runtime
+      if: steps.bundle.outputs.cache-hit != 'true' || inputs.verify == 'true'
+      shell: bash
+      run: |
+        mkdir -p outputs/mobile/build/sources
+        bash scripts/mobile/nsh-checkout outputs/mobile/build/sources/nsh-runtime "$(cat scripts/mobile/nsh.rev)"
+    - name: Build WebAssembly
+      if: steps.bundle.outputs.cache-hit != 'true'
+      shell: bash
+      run: CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$(nproc)}" bash apps/web/nsh/build.sh
+    - name: Verify embedded WebAssembly
+      if: inputs.verify == 'true'
+      shell: bash
+      run: bash scripts/web/check-nsh.sh --use-built-wasm
+    - id: assets
+      shell: bash
+      env:
+        DIGEST: ${{ hashFiles('apps/web/nsh/dist/**') }}
+      run: |
+        test -s apps/web/nsh/dist/giligili-nsh.wasm
+        test -n "$DIGEST"
+        echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"

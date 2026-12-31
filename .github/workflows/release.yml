@@ -515,6 +515,8 @@ jobs:
 
   web_assets:
     needs: plan
+    outputs:
+      digest: ${{ steps.web.outputs.digest }}
     if: needs.plan.outputs.macos == 'true' || needs.plan.outputs.linux == 'true' || needs.plan.outputs.windows == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -522,15 +524,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/wasm-tools
-        with:
-          app: nsh
-      - name: Checkout pinned NSH runtime
-        run: |
-          mkdir -p outputs/mobile/build/sources
-          bash scripts/mobile/nsh-checkout outputs/mobile/build/sources/nsh-runtime "$(cat scripts/mobile/nsh.rev)"
-      - name: Build the shared NSH web assets
-        run: CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$(nproc)}" bash apps/web/nsh/build.sh
+      - id: web
+        uses: ./.github/actions/build-nsh-web
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: frontend-web-assets
@@ -691,8 +686,19 @@ jobs:
       - &frontends
         id: frontends
         uses: ./.github/actions/build-frontends
+        with:
+          web-digest: ${{ needs.web_assets.outputs.digest }}
+      - &restore-installer
+        name: Restore verified installer on retry
+        if: runner.environment == 'self-hosted' && github.run_attempt != '1'
+        id: installer
+        shell: bash
+        env:
+          PREVIEW_VERSION: ${{ inputs.preview_version }}
+        run: bash .github/verified-installer restore
       - &build-release
         name: Build release
+        if: steps.installer.outputs.restored != 'true'
         shell: bash
         env:
           PREVIEW_VERSION: ${{ inputs.preview_version }}
@@ -711,6 +717,7 @@ jobs:
           ' release-build.json >> "$GITHUB_ENV"
 
       - name: Build Linux AppImage
+        if: steps.installer.outputs.restored != 'true'
         env:
           GILIGILI_SOURCE_CACHE: ${{ env.GILIGILI_SOURCE_CACHE || format('{0}/appimage-tools', runner.temp) }}
         shell: bash
@@ -719,6 +726,7 @@ jobs:
           cargo run --profile ci --locked -p xtask -- bundle linux "$RELEASE_BINARY" "dist/$ARTIFACT_NAME" "$RELEASE_RESOURCES"
 
       - name: Test playback with packaged libmpv
+        if: steps.installer.outputs.restored != 'true'
         shell: bash
         run: |
           image="$PWD/dist/$ARTIFACT_NAME"
@@ -732,6 +740,7 @@ jobs:
           "$APPDIR/usr/bin/playback-tests" --test-threads=1
 
       - name: Verify AppImage host VA-API selection
+        if: steps.installer.outputs.restored != 'true'
         shell: bash
         run: |
           probe=$(mktemp -d)
@@ -746,7 +755,28 @@ jobs:
           custom=$(LD_PRELOAD="$lib/libva.so.2" "$probe/AppRun" LD_PRELOAD)
           test "$custom" = "$lib/libva.so.2"
 
-      - *upload-installer
+      - &save-installer
+        name: Keep verified installer for upload retries
+        if: runner.environment == 'self-hosted' && steps.installer.outputs.restored != 'true'
+        shell: bash
+        env:
+          PREVIEW_VERSION: ${{ inputs.preview_version }}
+        run: bash .github/verified-installer save
+      - &upload-tui
+        name: Upload TUI component
+        uses: ./.github/actions/upload-release-file
+        with:
+          name: ${{ env.TUI_PACKAGE }}
+      - &upload-web
+        name: Upload Web component
+        uses: ./.github/actions/upload-release-file
+        with:
+          name: ${{ env.WEB_PACKAGE }}
+      - &upload-desktop
+        name: Upload desktop installer
+        uses: ./.github/actions/upload-release-file
+        with:
+          name: ${{ env.ARTIFACT_NAME }}
 
   linux_arm64:
     needs: [plan, libmpv_arm64, web_assets]
@@ -875,6 +905,7 @@ jobs:
       - *cache-rust
       - uses: ./.github/actions/build-libmpv
       - *frontends
+      - *restore-installer
       - *build-release
 
       - name: Build Windows packages
@@ -897,16 +928,13 @@ jobs:
           if ($env:WINDOWS_MSIX_NAME) { $msix += "dist/$env:WINDOWS_MSIX_NAME" }
           cargo run --profile ci --locked -p xtask -- bundle windows "$env:RELEASE_BINARY" "dist/$env:ARTIFACT_NAME" "$env:RELEASE_RESOURCES" "$env:MPV_DIR" "$env:MINGW_BIN" @msix
 
-      - *upload-installer
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: env.WINDOWS_MSIX_NAME != ''
+      - *upload-tui
+      - *upload-web
+      - *upload-desktop
+      - if: env.WINDOWS_MSIX_NAME != ''
+        uses: ./.github/actions/upload-release-file
         with:
           name: ${{ env.WINDOWS_MSIX_NAME }}
-          path: dist/${{ env.WINDOWS_MSIX_NAME }}
-          archive: false
-          overwrite: true
-          if-no-files-found: error
 
   macos:
     needs: [plan, route, apple_host, web_assets]
@@ -975,14 +1003,17 @@ jobs:
       - *cache-rust
       - uses: ./.github/actions/build-libmpv
       - *frontends
+      - *restore-installer
       - *build-release
       - name: Build macOS DMG
+        if: steps.installer.outputs.restored != 'true'
         shell: bash
         run: |
           mkdir -p dist
           cargo run --profile ci --locked -p xtask --target "$RUST_TARGET" -- bundle macos "$RELEASE_BINARY" "dist/$ARTIFACT_NAME" "$RELEASE_RESOURCES"
 
       - name: Verify macOS DMG and bundled playback library
+        if: steps.installer.outputs.restored != 'true'
         run: |
           image="dist/$ARTIFACT_NAME"
           hdiutil verify "$image"
@@ -1044,7 +1075,10 @@ jobs:
           EOF
           "$RUNNER_TEMP/probe/MacOS/check"
 
-      - *upload-installer
+      - *save-installer
+      - *upload-tui
+      - *upload-web
+      - *upload-desktop
 
   verify_appimage:
     name: AppImage x64 dependencies on ${{ matrix.system }}
