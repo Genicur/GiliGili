@@ -607,7 +607,12 @@ impl Playback {
                     track.codec,
                     track.manifest_for(&source.video[0]).dash,
                     self.catalog.audio.len(),
-                    self.catalog.video.iter().filter(|t| t.codec == track.codec).map(|t| t.quality).collect::<Vec<_>>()
+                    self.catalog
+                        .video
+                        .iter()
+                        .filter(|t| t.codec == track.codec)
+                        .map(|t| t.quality)
+                        .collect::<Vec<_>>()
                 );
             }
         }
