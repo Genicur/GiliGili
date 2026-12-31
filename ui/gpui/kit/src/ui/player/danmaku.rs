@@ -431,6 +431,7 @@ struct Layout {
     duration: f64,
     position: f64,
     next: usize,
+    inserted: SmallVec<[usize; 1]>,
     warmed: usize,
     prepared: VecDeque<(usize, Option<AdvancedText>)>,
     scale: f32,
@@ -450,10 +451,6 @@ fn same_cue(a: &Cue, b: &Cue) -> bool {
         && a.occurrences.first().map(|entry| entry.id) == b.occurrences.first().map(|entry| entry.id)
         && a.parts == b.parts
         && a.advanced == b.advanced
-}
-
-fn slice_matches(a: &[Cue], b: &[Cue]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).all(|(left, right)| same_cue(left, right))
 }
 
 impl Layout {
@@ -477,6 +474,7 @@ impl Layout {
             raster: Default::default(),
             position: f64::NEG_INFINITY,
             next: 0,
+            inserted: SmallVec::new(),
             warmed: 0,
             prepared: VecDeque::new(),
             scale,
@@ -510,46 +508,66 @@ impl Layout {
         f64::from(self.style.scroll_duration * cycles).max(f64::from(self.style.fixed_duration) * 2.)
     }
 
+    fn live_cursor(&self, cues: &[Cue]) -> Option<usize> {
+        let consumed = &self.cues[..self.next];
+        let first = cues.first()?;
+        let dropped = consumed.partition_point(|cue| cue.position < first.position);
+        let mut retained = &consumed[dropped..];
+        while !cues.starts_with(retained) {
+            let (head, rest) = retained.split_first()?;
+            if head.position != first.position {
+                return None;
+            }
+            retained = rest;
+        }
+        Some(retained.len())
+    }
+
+    fn video_cursor(&mut self, cues: &[Cue]) -> Option<usize> {
+        let mut from = self.position - self.history();
+        for item in &self.active {
+            from = from.min(item.motion.start);
+        }
+        for entry in &self.advanced {
+            from = from.min(entry.start);
+        }
+        let consumed = &self.cues[..self.next];
+        let old = consumed.partition_point(|cue| cue.position < from);
+        let mut next = cues.partition_point(|cue| cue.position < from);
+        for (index, previous) in consumed.iter().enumerate().skip(old) {
+            loop {
+                let cue = cues.get(next)?;
+                if same_cue(previous, cue) {
+                    next += 1;
+                    break;
+                }
+                if cue.position > previous.position {
+                    return None;
+                }
+                if cue.own || index > old {
+                    self.inserted.push(next);
+                } else if index != 0
+                    || cue.position < 0.
+                    || cue.position as u64 / SEGMENT_SECONDS
+                        >= previous.position as u64 / SEGMENT_SECONDS
+                {
+                    return None;
+                }
+                next += 1;
+            }
+        }
+        Some(next)
+    }
+
     fn update_cues(&mut self, cues: Arc<Vec<Cue>>, is_live: bool) {
         if self.position.is_finite() {
-            let mut from = self.position - self.history();
-            for item in &self.active {
-                from = from.min(item.motion.start);
-            }
-            for entry in &self.advanced {
-                from = from.min(entry.start);
-            }
-            let old = self.cues.partition_point(|cue| cue.position < from);
-            let new = cues.partition_point(|cue| cue.position < from);
-            let new_next = cues.partition_point(|cue| cue.position <= self.position);
-            let old_slice = self.cues.get(old..self.next).unwrap_or(&[]);
-            let new_slice = &cues[new..new_next];
-            let live_prefix_trimmed = is_live
-                && new == 0
-                && new_slice.len() < old_slice.len()
-                && slice_matches(&old_slice[old_slice.len() - new_slice.len()..], new_slice);
-            let earlier_segment_loaded = !is_live
-                && old == 0
-                && old_slice.len() < new_slice.len()
-                && old_slice.first().is_some_and(|first| {
-                    first.position >= SEGMENT_SECONDS as f64 && {
-                        let first_segment = (first.position as u64) / SEGMENT_SECONDS;
-                        let added = new_slice.len() - old_slice.len();
-                        new_slice[..added].iter().all(|cue| {
-                            !cue.own
-                                && cue.position >= 0.
-                                && (cue.position as u64) / SEGMENT_SECONDS < first_segment
-                        }) && slice_matches(old_slice, &new_slice[added..])
-                    }
-                });
-            let preserved = (old_slice.is_empty() && new_slice.is_empty())
-                || (!old_slice.is_empty()
-                    && !new_slice.is_empty()
-                    && (slice_matches(old_slice, new_slice)
-                        || live_prefix_trimmed
-                        || earlier_segment_loaded));
-            if preserved {
-                self.next = new_next;
+            let cursor = if is_live {
+                self.live_cursor(&cues)
+            } else {
+                self.video_cursor(&cues)
+            };
+            if let Some(next) = cursor {
+                self.next = next;
             } else {
                 self.position = f64::NEG_INFINITY;
             }
@@ -577,6 +595,7 @@ impl Layout {
                 face.reset();
             }
             self.active.clear();
+            self.inserted.clear();
             self.lanes.clear();
             self.advanced.clear();
             self.warmed = 0;
@@ -662,7 +681,7 @@ impl Layout {
         let keep_since = position;
         self.lanes.sync(&self.active);
         let has_paused = self.active.iter().any(|item| item.motion.time.paused());
-        for index in pending {
+        for index in std::mem::take(&mut self.inserted).into_iter().chain(pending) {
             let cue = &self.cues[index];
             if let Some(motion) = &cue.advanced {
                 let prepared = self.prepared.pop_front_if(|(at, _)| *at == index);
@@ -2554,6 +2573,93 @@ mod tests {
     }
 
     #[test]
+    fn late_batches_keep_scrolling_cues_in_their_pip_lanes() {
+        let mut app = gpui_kit::TestAppContext::build(gpui_kit::TestDispatcher::new(0), None);
+        let cx = app.add_empty_window();
+        cx.update(|window, cx| {
+            let style = Style {
+                font_size: 22.,
+                line_height: 1.5,
+                scroll_duration: 7.,
+                area: 0.5,
+                ..layout().style
+            };
+            for live in [true, false] {
+                let text = "画中画滚动弹幕".repeat(4);
+                let mut cues = vec![
+                    cue(1, 346., &text),
+                    cue(2, 349.5, &text),
+                    cue(3, 353., &text),
+                    cue(4, 356.5, &text),
+                ];
+                let mut layout = Layout::new(
+                    Arc::new(cues.clone()),
+                    style,
+                    size(px(360.), px(203.)),
+                    Font::default(),
+                    if live { 0. } else { 720. },
+                    1.,
+                );
+                layout.update(359.95, None, window, cx);
+                layout.update(360.05, None, window, cx);
+                let lane = layout.active.last().unwrap().motion.y;
+                assert!(lane > 0.);
+                cues.push(cue(5, 360.01, &text));
+                layout.update_cues(Arc::new(cues), live);
+                layout.update(360.1, None, window, cx);
+                let item = layout.active.iter().find(|item| item.id == NonZeroU64::new(4)).unwrap();
+                assert_eq!(item.motion.y, lane, "live={live}");
+                assert_eq!(layout.active.last().unwrap().id, NonZeroU64::new(5));
+            }
+        });
+    }
+
+    #[test]
+    fn late_send_confirmation_preserves_held_and_already_scrolling_cues() {
+        let mut app = gpui_kit::TestAppContext::build(gpui_kit::TestDispatcher::new(0), None);
+        app.add_empty_window().update(|window, cx| {
+            let mut cues = vec![cue(1, 1., "held"), cue(2, 2.2, "moving")];
+            let mut layout = Layout::new(
+                Arc::new(cues.clone()),
+                layout().style,
+                size(px(500.), px(200.)),
+                Font::default(),
+                60.,
+                1.,
+            );
+            let held = NonZeroU64::new(1);
+            layout.update(2., None, window, cx);
+            let x = layout.active[0].motion.x(2.);
+            layout.update(2.5, held, window, cx);
+            let lane = layout.active[1].motion.y;
+            cues.insert(1, Cue { own: true, ..cue(3, 2.1, "sent") });
+            layout.update_cues(Arc::new(cues.clone()), false);
+            layout.update(2.6, held, window, cx);
+            cues.insert(2, cue(4, 2.15, "refreshed"));
+            layout.update_cues(Arc::new(cues.clone()), false);
+            layout.update(2.7, held, window, cx);
+            layout.update_cues(Arc::new(cues), false);
+            layout.update(2.8, held, window, cx);
+            let item = |id| {
+                layout
+                    .active
+                    .iter()
+                    .find(|item| item.id == NonZeroU64::new(id))
+                    .unwrap()
+            };
+            assert_eq!(item(1).motion.x(2.8), x);
+            assert_eq!(item(2).motion.y, lane);
+            assert!(item(3).text.own);
+            assert_eq!(item(4).motion.start, 2.15);
+            assert_eq!(layout.active.len(), 4);
+            layout.update(1.5, None, window, cx);
+            assert_eq!(layout.active.len(), 1);
+            layout.update(2.8, None, window, cx);
+            assert_eq!(layout.active.len(), 4);
+        });
+    }
+
+    #[test]
     fn seeking_keeps_the_lane_assigned_before_an_earlier_cue_expired() {
         let mut app = gpui_kit::TestAppContext::build(gpui_kit::TestDispatcher::new(0), None);
         let cx = app.add_empty_window();
@@ -2672,7 +2778,9 @@ mod tests {
                         Arc::new(vec![sent, cue(10, 1., "early1"), cue(11, 2., "early2")]),
                         false,
                     );
-                    assert!(!early_layout.position.is_finite());
+                    early_layout.update(2.6, None, window, cx);
+                    assert_eq!(early_layout.active.len(), 3);
+                    assert!(early_layout.active.iter().any(|item| item.id == NonZeroU64::new(12)));
 
                     let mut hovered_layout = Layout::new(
                         Arc::new(vec![cue(20, 1., "held")]),
@@ -2689,7 +2797,7 @@ mod tests {
                     assert!(!hovered_layout.position.is_finite());
 
                     let mut live_layout = Layout::new(
-                        Arc::new(vec![cue(30, 1., "live1"), cue(31, 2., "live2")]),
+                        Arc::new(vec![cue(30, 2., "live1"), cue(31, 2., "live2")]),
                         layout.style,
                         size(px(800.), px(400.)),
                         Font::default(),
@@ -2700,6 +2808,21 @@ mod tests {
                     live_layout.update_cues(Arc::new(vec![cue(31, 2., "live2")]), true);
                     assert_eq!(live_layout.position, 2.5);
                     assert_eq!(live_layout.active.len(), 2);
+                    live_layout
+                        .update_cues(Arc::new(vec![cue(31, 2., "live2"), cue(32, 2.45, "live3")]), true);
+                    live_layout.update(2.55, None, window, cx);
+                    live_layout.update_cues(
+                        Arc::new(vec![cue(32, 2.45, "live3"), cue(33, 2.5, "live4")]),
+                        true,
+                    );
+                    live_layout.update(2.6, None, window, cx);
+                    assert!(
+                        live_layout
+                            .active
+                            .iter()
+                            .map(|item| item.id)
+                            .eq((30..=33).map(NonZeroU64::new))
+                    );
 
                     let mut adv_motion = advanced_entry(NonZeroU64::new(40)).motion;
                     let adv = |motion: Arc<Advanced>| Cue {

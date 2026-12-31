@@ -488,7 +488,7 @@ impl LiveView {
             self.refresh_followed_rooms(cx);
             self.refresh_anchor_follow(cx);
             self.chat.reset(Some(window), cx);
-            self.refresh_live_cues();
+            self.refresh_live_cues(cx);
             if let Some(room) = room {
                 self.start_chat(room, window, cx);
             }

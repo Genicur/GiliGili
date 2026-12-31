@@ -86,9 +86,9 @@ impl LiveView {
                 window,
                 cx,
                 move || client.shields(room),
-                |view, result, _, _| {
+                |view, result, _, cx| {
                     view.chat.session.shields = result.into();
-                    view.refresh_live_cues();
+                    view.refresh_live_cues(cx);
                 },
             ),
         };
@@ -180,7 +180,7 @@ impl LiveView {
                                 }
                             }
                         }
-                        view.refresh_live_cues();
+                        view.refresh_live_cues(cx);
                         if input.is_some_and(|submitted| {
                             view.chat.shield_input.read(cx).value().trim() == submitted
                         }) {

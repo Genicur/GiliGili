@@ -490,11 +490,13 @@ export function createDanmakuLayer(root, video, onCaptionBounds) {
 
   const LIVE_CACHE_CAP = 500;
   const liveItemsMap = new Map();
+  let lastLiveSeq = 0;
   let liveTrackPools = null;
   let liveTrackCount = 0;
 
   const resetLiveState = () => {
     liveItemsMap.clear();
+    lastLiveSeq = 0;
     liveTrackPools = null;
     liveTrackCount = 0;
   };
@@ -522,8 +524,13 @@ export function createDanmakuLayer(root, video, onCaptionBounds) {
       canvas2d.font = `${st.weight} ${st.fontPx}px "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif`;
     }
 
+    let maxSeq = lastLiveSeq;
     for (let i = 0; i < items.length; i += 1) {
       const item = items[i];
+      if (Number.isSafeInteger(item?.seq)) {
+        if (item.seq <= lastLiveSeq) continue;
+        maxSeq = Math.max(maxSeq, item.seq);
+      }
       const text = String(item?.text || "").trim();
       if (!text) continue;
       const key =
@@ -569,6 +576,7 @@ export function createDanmakuLayer(root, video, onCaptionBounds) {
       }
     }
 
+    lastLiveSeq = maxSeq;
     for (const [k, entry] of liveItemsMap) {
       if (now - entry.startMs > entry.durationMs + 2000) {
         liveItemsMap.delete(k);
