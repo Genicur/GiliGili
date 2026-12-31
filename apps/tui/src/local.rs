@@ -1,5 +1,6 @@
 use std::{
     io,
+    ops::ControlFlow,
     path::PathBuf,
     sync::atomic::Ordering,
     time::{Duration, Instant},
@@ -16,7 +17,6 @@ use ratatui_core::{
     style::{Color, Modifier, Style},
     terminal::Terminal,
 };
-use ratatui_crossterm::CrosstermBackend;
 use ui_model::{
     design::theme::Palette,
     format::{clock, format_time, seek_position},
@@ -25,6 +25,8 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::{
     graphics::{Graphics, cell_pixels},
+    output::TermBackend,
+    overlay::blocks::CaptionCache,
     palette::{Action, Palette as CommandPanel, Playback},
     video::Player,
 };
@@ -158,10 +160,45 @@ impl Controls {
         if self.full { 'f' } else { 'q' }
     }
 
-    fn resize(&self, bounds: Rect) -> [u32; 2] {
-        let (width, height) = cell_pixels();
+    fn resize(&self, bounds: Rect, (width, height): (u32, u32)) -> [u32; 2] {
         let area = self.area(bounds);
         [width * u32::from(area.width), height * u32::from(area.height)]
+    }
+
+    fn timeline_column(&self, bounds: Rect) -> u16 {
+        if bounds.width == 0 {
+            return 0;
+        }
+        let duration = self.status.duration.max(0.001);
+        bounds.x
+            + (f64::from(bounds.width - 1) * (self.position() / duration).clamp(0., 1.)).round() as u16
+    }
+
+    fn apply_status(&mut self, status: Status, bounds: Rect, kitty: bool) -> bool {
+        let was_visible = self.visible();
+        let prev_phase = self.status.phase.clone();
+        let prev_sec = self.position() as u64;
+        let prev_dur = self.status.duration as u64;
+        let prev_col = self.timeline_column(bounds);
+        let prev_seekable = self.status.seekable;
+        let prev_sub_err = self.status.subtitle_error.is_some();
+        let sub_changed = !kitty && self.status.subtitle_text != status.subtitle_text;
+        if status.seek_revision >= self.revision {
+            self.seek = None;
+        }
+        self.status = status;
+        let now_visible = self.visible();
+        if prev_phase != self.status.phase || was_visible != now_visible || sub_changed {
+            return true;
+        }
+        if !now_visible {
+            return false;
+        }
+        prev_sec != self.position() as u64
+            || prev_dur != self.status.duration as u64
+            || prev_col != self.timeline_column(bounds)
+            || prev_seekable != self.status.seekable
+            || prev_sub_err != self.status.subtitle_error.is_some()
     }
 
     fn position(&self) -> f64 {
@@ -220,7 +257,23 @@ impl Controls {
         seek_position(&target.to_string(), self.status.duration)
     }
 
-    fn handle(&mut self, event: Event, bounds: Rect, player: &mut Player) -> bool {
+    fn handle_wheel(&mut self, bounds: Rect, column: u16, row: u16, delta: i16, player: &Player) {
+        if delta == 0 {
+            return;
+        }
+        self.pointer(bounds, Position::new(column, row));
+        self.reveal();
+        self.feedback = None;
+        let mut vol = self.volume;
+        let step = if delta < 0 { VOLUME_STEP } else { -VOLUME_STEP };
+        let mut steps = VolumeSteps::default();
+        for _ in 0..delta.unsigned_abs() {
+            vol.level = steps.step(vol, step);
+        }
+        self.set_volume(player, vol.level);
+    }
+
+    fn handle(&mut self, event: Event, bounds: Rect, cell_px: (u32, u32), player: &mut Player) -> bool {
         if let Some(panel) = &mut self.panel {
             let Some(action) = panel.handle(event) else {
                 return false;
@@ -228,7 +281,7 @@ impl Controls {
             match action {
                 Action::Press(KeyCode::Char(key), _) => {
                     self.panel = None;
-                    return self.key(key, bounds, player);
+                    return self.key(key, bounds, cell_px, player);
                 }
                 Action::Key(key @ ("play" | "pause")) => player.set_playing(&self.status, key == "play"),
                 Action::Speed(rate) => self.set_rate(player, rate),
@@ -334,10 +387,10 @@ impl Controls {
             }
             _ => return false,
         };
-        self.key(key, bounds, player)
+        self.key(key, bounds, cell_px, player)
     }
 
-    fn key(&mut self, key: char, bounds: Rect, player: &mut Player) -> bool {
+    fn key(&mut self, key: char, bounds: Rect, cell_px: (u32, u32), player: &mut Player) -> bool {
         self.reveal();
         self.feedback = None;
         match key {
@@ -354,7 +407,7 @@ impl Controls {
             'f' => {
                 self.full = !self.full;
                 self.reset_pointer();
-                player.resize(self.resize(bounds));
+                player.resize(self.resize(bounds, cell_px));
             }
             'c' => {
                 self.captions(player);
@@ -623,16 +676,19 @@ pub fn play(
     );
     let mut output = crate::output::Output::new();
     let mut out = output.writer();
-    let mut terminal = Terminal::new(CrosstermBackend::new(out.clone()))?;
+    let mut terminal = Terminal::new(TermBackend::new(out.clone()))?;
     let mut bounds = Rect::from(terminal.size()?);
-    let mut player = Player::file(path, controls.resize(bounds), &prefs, kitty, waiter.wake())
+    let mut cell_px = cell_pixels();
+    let mut player = Player::file(path, controls.resize(bounds, cell_px), &prefs, kitty, waiter.wake())
         .map_err(io::Error::other)?;
     controls.captions(&player);
+    let mut caption_cache = CaptionCache::default();
     let mut image = None;
     let mut serial = 0;
     let mut dirty = true;
+    let mut present_frame = false;
     let mut ready = true;
-    let mut reset = false;
+    let mut reset = crate::Reset::None;
     let mut result = Ok(());
     let mut caption_bottom = 100.;
     while !signals.quit.load(Ordering::Relaxed) && std::io::IsTerminal::is_terminal(&std::io::stdin()) {
@@ -651,48 +707,53 @@ pub fn play(
             ready = true;
             session.suspend()?;
             signals.resumed.store(false, Ordering::Release);
+            terminal.backend_mut().reset_state();
             bounds = Rect::from(terminal.size()?);
+            cell_px = cell_pixels();
             controls.reset_pointer();
             controls.reveal();
-            player.resize(controls.resize(bounds));
+            player.resize(controls.resize(bounds, cell_px));
             player.set_visible(true);
             if playing {
                 player.send(Command::SetPaused(false));
             }
-            reset = true;
+            reset = crate::Reset::Clear;
             dirty = true;
             continue;
         }
         #[cfg(unix)]
         if signals.resumed.swap(false, Ordering::AcqRel) {
             session.resume()?;
+            terminal.backend_mut().reset_state();
             bounds = Rect::from(terminal.size()?);
+            cell_px = cell_pixels();
             controls.reset_pointer();
             controls.reveal();
-            player.resize(controls.resize(bounds));
-            reset = true;
+            player.resize(controls.resize(bounds, cell_px));
+            reset = crate::Reset::Clear;
             dirty = true;
         }
-        dirty |= controls.expire(Instant::now());
-        if let Some(update) = player.poll() {
+        let now = Instant::now();
+        dirty |= controls.expire(now);
+        let mut failed = None;
+        while let Some(update) = player.poll() {
             if let Some(status) = update.status {
                 if let Phase::Failed(error) = status.phase {
-                    result = Err(io::Error::other(error));
+                    failed = Some(error);
                     break;
                 }
-                if status.seek_revision >= controls.revision {
-                    controls.seek = None;
-                }
-                dirty |= controls.visible()
-                    || controls.status.phase != status.phase
-                    || (!kitty && controls.status.subtitle_text != status.subtitle_text);
-                controls.status = status;
+                dirty |= controls.apply_status(status, bounds, kitty);
             }
             if let Some(frame) = update.frame {
                 image = Some(frame);
                 serial += 1;
+                present_frame |= kitty;
                 dirty |= !kitty;
             }
+        }
+        if let Some(error) = failed {
+            result = Err(io::Error::other(error));
+            break;
         }
         let area = controls.area(bounds);
         if kitty && caption_bottom != controls.caption_bottom(bounds) {
@@ -700,26 +761,36 @@ pub fn play(
             player.set_caption_bottom(caption_bottom);
         }
         dirty |= fps && rate.update(image.as_ref().map(|f| (serial, f.width, f.height)));
-        if ready && (dirty || (kitty && image.is_some())) {
+        let retry_due = graphics.retry_deadline().is_some_and(|due| due <= now);
+        let present_kitty = kitty && image.is_some() && (dirty || present_frame || retry_due);
+        if ready && (dirty || present_kitty) {
             out.sync(|out| {
                 if dirty {
-                    if std::mem::take(&mut reset) {
-                        graphics.clear(out)?;
-                        terminal.resize(bounds)?;
+                    match std::mem::replace(&mut reset, crate::Reset::None) {
+                        crate::Reset::None => {}
+                        crate::Reset::Resize => {
+                            graphics.invalidate_placement();
+                            terminal.resize(bounds)?;
+                        }
+                        crate::Reset::Clear => {
+                            graphics.clear(out)?;
+                            terminal.resize(bounds)?;
+                        }
                     }
                     terminal.draw(|frame| {
                         if !kitty && let Some(video) = &image {
-                            graphics.draw(
+                            graphics.draw_cached(
                                 area,
                                 frame.buffer_mut(),
+                                serial,
                                 video.width,
                                 video.height,
-                                &video.rgba,
+                                &video.rgb,
                             );
                             if controls.captions
                                 && let Some(text) = &controls.status.subtitle_text
                             {
-                                crate::overlay::blocks::caption(
+                                crate::overlay::blocks::caption_cached(
                                     frame.buffer_mut(),
                                     if controls.visible() {
                                         controls.inline_area(bounds)
@@ -728,6 +799,7 @@ pub fn play(
                                     },
                                     text,
                                     Default::default(),
+                                    &mut caption_cache,
                                 );
                             }
                         }
@@ -749,20 +821,19 @@ pub fn play(
                         }
                     })?;
                 }
-                if kitty && let Some(frame) = &image {
-                    graphics.present(out, area, serial, frame.width, frame.height, &frame.rgba)?;
+                if present_kitty && let Some(frame) = &image {
+                    graphics.present(out, area, serial, frame.width, frame.height, &frame.rgb)?;
                 }
                 Ok(())
             })?;
             dirty = false;
+            present_frame = false;
         }
         ready = output.drain(Duration::from_millis(5))?;
         let deadline = [
             controls.next_deadline(),
             fps.then(|| rate.next_deadline()).flatten(),
             graphics.retry_deadline(),
-            matches!(controls.status.phase, Phase::Loading | Phase::Buffering)
-                .then(|| Instant::now() + Duration::from_millis(500)),
         ]
         .into_iter()
         .flatten()
@@ -776,41 +847,87 @@ pub fn play(
             crate::output::Wait::Closed => break,
             crate::output::Wait::Wake => {}
             crate::output::Wait::Input => {
-                match event::read()? {
-                    Event::Resize(..) => {
-                        bounds = Rect::from(terminal.size()?);
-                        reset = true;
-                        controls.reset_pointer();
-                        controls.reveal();
-                        player.resize(controls.resize(bounds));
-                    }
-                    Event::Mouse(m) if m.kind == MouseEventKind::Moved && controls.panel.is_none() => {
-                        dirty |= controls.pointer(bounds, Position::new(m.column, m.row));
-                        continue;
-                    }
-                    Event::Mouse(m)
-                        if matches!(m.kind, MouseEventKind::Moved | MouseEventKind::Up(_))
-                            && controls.panel.is_some() =>
-                    {
-                        if let Some(panel) = &mut controls.panel {
-                            let before = panel.hover_state();
-                            let _ = panel.handle(Event::Mouse(m));
-                            dirty |= m.kind == MouseEventKind::Moved && before != panel.hover_state();
+                let stop = crate::drain_input_batch(
+                    16,
+                    |coalesce| waiter.poll_input(coalesce),
+                    event::read,
+                    |batch_event| {
+                        match batch_event {
+                            crate::BatchEvent::Wheel { column, row, delta, .. } => {
+                                if let Some(panel) = &mut controls.panel {
+                                    panel.handle_wheel(column, row, delta);
+                                } else {
+                                    controls.handle_wheel(bounds, column, row, delta, &player);
+                                }
+                                dirty = true;
+                            }
+                            crate::BatchEvent::Event(ev) => match ev {
+                                Event::Resize(..) => {
+                                    terminal.backend_mut().invalidate_size();
+                                    bounds = Rect::from(terminal.size()?);
+                                    cell_px = cell_pixels();
+                                    reset = reset.max(crate::Reset::Resize);
+                                    controls.reset_pointer();
+                                    controls.reveal();
+                                    player.resize(controls.resize(bounds, cell_px));
+                                    dirty = true;
+                                    return Ok(ControlFlow::Break(false));
+                                }
+                                Event::Mouse(m)
+                                    if m.kind == MouseEventKind::Moved && controls.panel.is_none() =>
+                                {
+                                    dirty |= controls.pointer(bounds, Position::new(m.column, m.row));
+                                }
+                                Event::Mouse(m)
+                                    if matches!(
+                                        m.kind,
+                                        MouseEventKind::Moved | MouseEventKind::Up(_)
+                                    ) && controls.panel.is_some() =>
+                                {
+                                    if let Some(panel) = &mut controls.panel {
+                                        let before = panel.hover_state();
+                                        let _ = panel.handle(Event::Mouse(m));
+                                        dirty |= m.kind == MouseEventKind::Moved
+                                            && before != panel.hover_state();
+                                    }
+                                }
+                                event => {
+                                    #[cfg(unix)]
+                                    if controls.panel.is_none() && crate::input::suspend(&event) {
+                                        signals.suspend.store(true, Ordering::Release);
+                                        return Ok(ControlFlow::Break(false));
+                                    }
+                                    let had_panel = controls.panel.is_some();
+                                    let was_full = controls.full;
+                                    if controls.handle(event, bounds, cell_px, &mut player) {
+                                        return Ok(ControlFlow::Break(true));
+                                    }
+                                    dirty = true;
+                                    if controls.panel.is_some() != had_panel
+                                        || controls.full != was_full
+                                        || controls
+                                            .panel
+                                            .as_ref()
+                                            .is_some_and(CommandPanel::needs_layout)
+                                    {
+                                        return Ok(ControlFlow::Break(false));
+                                    }
+                                }
+                            },
                         }
-                        continue;
-                    }
-                    event => {
+                        Ok(ControlFlow::Continue(()))
+                    },
+                    || {
                         #[cfg(unix)]
-                        if controls.panel.is_none() && crate::input::suspend(&event) {
-                            signals.suspend.store(true, Ordering::Release);
-                            continue;
-                        }
-                        if controls.handle(event, bounds, &mut player) {
-                            break;
-                        }
-                    }
+                        let suspended = signals.suspend.load(Ordering::Relaxed);
+                        #[cfg(not(unix))]
+                        let suspended = false;
+                        !suspended && !signals.quit.load(Ordering::Relaxed)
+                    },
+                )?;
+                if stop {
+                    break;
                 }
-                dirty = true;
             }
         }
     }
@@ -954,5 +1071,26 @@ mod tests {
             .unwrap_or(screen.width);
         let reserved: String = (end - 19..end).map(|x| frame[(x, 0)].symbol()).collect();
         assert!(reserved.trim().is_empty(), "{reserved:?}");
+    }
+
+    #[test]
+    fn status_ticks_only_dirty_when_visible_clock_column_or_state_changes() {
+        let (mut controls, _) = fixture();
+        let bounds = Rect::new(0, 0, 80, 24);
+        let mut next = controls.status.clone();
+        next.position = 30.15;
+        assert!(!controls.apply_status(next.clone(), bounds, true));
+        next.position = 31.05;
+        assert!(controls.apply_status(next.clone(), bounds, true));
+        next.position = 31.20;
+        assert!(controls.apply_status(next.clone(), bounds, true));
+        next.position = 31.30;
+        assert!(!controls.apply_status(next.clone(), bounds, false));
+        next.subtitle_text = Some("字幕".into());
+        assert!(controls.apply_status(next.clone(), bounds, false));
+        next.subtitle_text = Some("字幕2".into());
+        assert!(!controls.apply_status(next.clone(), bounds, true));
+        next.phase = Phase::Paused;
+        assert!(controls.apply_status(next, bounds, true));
     }
 }

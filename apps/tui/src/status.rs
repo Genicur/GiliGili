@@ -33,41 +33,75 @@ pub fn shield(frame: &mut Frame, theme: Palette) {
     }
 }
 
-pub fn apply_theme(buffer: &mut Buffer, theme: Palette, video: &[Rect]) {
+pub fn apply_theme(buffer: &mut Buffer, area: Rect, theme: Palette, video: &[Rect]) {
+    let area = area.intersection(buffer.area);
+    let buf_width = usize::from(buffer.area.width);
+    if area.is_empty() || buf_width == 0 {
+        return;
+    }
     let rgb = Color::from_u32;
     let base = theme.base;
     let light = theme.divider == 0;
-    let light_selection =
-        LightSegmentPalette::new(base.popover, theme.accent.selection, theme.accent_ink, base.ink)
-            .selected;
+    let selection = if light {
+        rgb(
+            LightSegmentPalette::new(base.popover, theme.accent.selection, theme.accent_ink, base.ink)
+                .selected,
+        )
+    } else {
+        rgb(shade(base.surface, theme.accent_ink, 18))
+    };
     let accent = rgb(theme.accent_ink);
+    let on_accent = rgb(theme.on_accent);
     let background = rgb(base.background);
-    let width = usize::from(buffer.area.width).max(1);
-    for (y, row) in buffer.content.chunks_mut(width).enumerate() {
-        for (x, cell) in row.iter_mut().enumerate() {
-            if cell.symbol() == "▀" {
+    let chrome = rgb(base.chrome);
+    let surface = rgb(base.surface);
+    let hover = rgb(base.hover);
+    let pressed = rgb(base.pressed);
+    let ink = rgb(base.ink);
+    let muted = rgb(base.muted);
+    let danger_ink = rgb(theme.status.danger.ink);
+    let warning_ink = rgb(theme.status.warning.ink);
+    let success_ink = rgb(theme.status.success.ink);
+    let info_ink = rgb(theme.status.info.ink);
+    let danger_tint = rgb(theme.status.danger.tint);
+    let warning_tint = rgb(theme.status.warning.tint);
+    let success_tint = rgb(theme.status.success.tint);
+    let x_start = usize::from(area.x - buffer.area.x);
+    let x_end = usize::from(area.right() - buffer.area.x);
+    let y_start = usize::from(area.y - buffer.area.y);
+    let y_end = usize::from(area.bottom() - buffer.area.y);
+    for row_idx in y_start..y_end {
+        let row_y = buffer.area.y + row_idx as u16;
+        let row_has_video = video.iter().any(|rect| row_y >= rect.y && row_y < rect.bottom());
+        let row_offset = row_idx * buf_width;
+        let row = &mut buffer.content[row_offset + x_start..row_offset + x_end];
+        for (dx, cell) in row.iter_mut().enumerate() {
+            let sym = cell.symbol();
+            if matches!(sym, "▀" | "▄") {
                 continue;
             }
-            let media = video.iter().any(|rect| rect.contains((x as u16, y as u16).into()));
-            if media
+            let cell_x = area.x + dx as u16;
+            if row_has_video
                 && (cell.bg == Color::Black
-                    || (cell.bg == Color::Reset && cell.symbol() == " " && cell.fg == Color::Reset))
+                    || (cell.bg == Color::Reset && sym == " " && cell.fg == Color::Reset))
+                && video.iter().any(|rect| rect.contains((cell_x, row_y).into()))
             {
                 continue;
             }
-            if !cell.symbol().starts_with('\u{10eeee}') {
+            let is_kgp = sym.starts_with('\u{10eeee}');
+            if !is_kgp {
                 cell.fg = match cell.fg {
                     Color::Blue | Color::Rgb(143, 155, 255) | Color::Rgb(79, 70, 229) => accent,
-                    Color::Red => rgb(theme.status.danger.ink),
-                    Color::Yellow => rgb(theme.status.warning.ink),
-                    Color::Green => rgb(theme.status.success.ink),
-                    Color::Cyan => rgb(theme.status.info.ink),
-                    Color::Reset => rgb(base.ink),
-                    Color::White | Color::Gray if light => rgb(base.ink),
+                    Color::Red => danger_ink,
+                    Color::Yellow => warning_ink,
+                    Color::Green => success_ink,
+                    Color::Cyan => info_ink,
+                    Color::Reset => ink,
+                    Color::White | Color::Gray if light => ink,
                     Color::Rgb(r, g, b)
                         if r.abs_diff(b) <= 14 && g.abs_diff(b) <= 12 && (96..=165).contains(&r) =>
                     {
-                        rgb(base.muted)
+                        muted
                     }
                     fg => fg,
                 };
@@ -75,28 +109,29 @@ pub fn apply_theme(buffer: &mut Buffer, theme: Palette, video: &[Rect]) {
             cell.bg = match cell.bg {
                 Color::Reset => background,
                 Color::Rgb(143, 155, 255) | Color::Rgb(79, 70, 229) => {
-                    cell.fg = rgb(theme.on_accent);
+                    if !is_kgp {
+                        cell.fg = on_accent;
+                    }
                     accent
                 }
-                Color::Rgb(r, g, b) if r.abs_diff(g) <= 12 && r.abs_diff(b) <= 18 => rgb(match r {
-                    0..=33 => base.background,
-                    34..=42 => base.chrome,
-                    43..=53 => base.surface,
-                    54..=62 => base.hover,
-                    63..=81 if light => light_selection,
-                    63..=81 => shade(base.surface, theme.accent_ink, 18),
-                    _ if light && r <= 130 => base.pressed,
+                Color::Rgb(r, g, b) if r.abs_diff(g) <= 12 && r.abs_diff(b) <= 18 => match r {
+                    0..=33 => background,
+                    34..=42 => chrome,
+                    43..=53 => surface,
+                    54..=62 => hover,
+                    63..=81 => selection,
+                    _ if light && r <= 130 => pressed,
                     _ => continue,
-                }),
+                },
                 Color::Rgb(r, g, b) if light && r.max(g).max(b) <= 150 => {
                     if b > r + 15 && b >= g {
-                        rgb(light_selection)
+                        selection
                     } else if r > g + 15 && r > b + 10 {
-                        rgb(theme.status.danger.tint)
+                        danger_tint
                     } else if r > b + 15 && g > b + 10 {
-                        rgb(theme.status.warning.tint)
+                        warning_tint
                     } else if g > r + 10 && g > b + 10 {
-                        rgb(theme.status.success.tint)
+                        success_tint
                     } else {
                         let tint = u32::from_be_bytes([0, r, g, b]);
                         rgb(shade(base.surface, tint, 15))
@@ -171,6 +206,14 @@ fn phase_label(phase: &Phase, live: bool) -> &'static str {
     }
 }
 
+fn fill_row(buffer: &mut Buffer, area: Rect, y: u16, style: Style) {
+    for x in area.left()..area.right() {
+        let cell = &mut buffer[(x, y)];
+        cell.reset();
+        cell.set_style(style);
+    }
+}
+
 pub fn paint_quit_confirm(frame: &mut Frame, input: &mut Controls) {
     let area = frame.area();
     input.hints.clear();
@@ -188,7 +231,7 @@ pub fn paint_quit_confirm(frame: &mut Frame, input: &mut Controls) {
     } else {
         " 再按 q 退出 "
     };
-    buffer.set_string(0, y, " ".repeat(area.width as usize), style);
+    fill_row(buffer, area, y, style);
     let (mut x, _) = buffer.set_stringn(
         0,
         y,
@@ -280,7 +323,7 @@ pub fn paint(
     } else {
         " : 命令 "
     };
-    buffer.set_string(0, y, " ".repeat(area.width as usize), style);
+    fill_row(buffer, area, y, style);
     let (mut x, _) = buffer.set_stringn(
         0,
         y,
@@ -647,7 +690,8 @@ mod tests {
         buffer[(0, 0)].set_char('字').set_fg(Color::White).set_bg(Color::Black);
         buffer[(2, 0)].set_char('\u{10eeee}').set_fg(Color::Rgb(112, 112, 112));
         buffer[(3, 0)].set_char('!').set_fg(Color::Red);
-        apply_theme(&mut buffer, theme, &[Rect::new(0, 0, 2, 1)]);
+        let area = buffer.area;
+        apply_theme(&mut buffer, area, theme, &[Rect::new(0, 0, 2, 1)]);
         assert_eq!(buffer[(0, 0)].fg, Color::White);
         assert_eq!(buffer[(0, 0)].bg, Color::Black);
         assert_eq!(buffer[(2, 0)].fg, Color::Rgb(112, 112, 112));
@@ -668,7 +712,8 @@ mod tests {
         buffer[(0, 0)].set_bg(Color::Rgb(41, 59, 74)).set_fg(Color::Blue);
         buffer[(2, 0)].set_char('▀').set_bg(Color::Rgb(41, 59, 74));
         buffer[(5, 0)].set_bg(Color::Rgb(70, 74, 79));
-        apply_theme(&mut buffer, theme, &[Rect::new(1, 0, 1, 1), Rect::new(4, 0, 1, 1)]);
+        let area = buffer.area;
+        apply_theme(&mut buffer, area, theme, &[Rect::new(1, 0, 1, 1), Rect::new(4, 0, 1, 1)]);
         assert_eq!(buffer[(0, 0)].fg, Color::from_u32(theme.accent_ink));
         assert_eq!(buffer[(0, 0)].bg, Color::from_u32(expected));
         assert_eq!(buffer[(1, 0)].bg, Color::Reset);
@@ -684,10 +729,57 @@ mod tests {
         let mut buffer = Buffer::empty(Rect::new(0, 0, 3, 1));
         buffer[(0, 0)].set_char('╭').set_fg(Color::Gray).set_bg(Color::Reset);
         buffer[(2, 0)].set_char('字').set_fg(Color::White).set_bg(Color::Black);
-        apply_theme(&mut buffer, theme, &[Rect::new(0, 0, 3, 1)]);
+        let area = buffer.area;
+        apply_theme(&mut buffer, area, theme, &[Rect::new(0, 0, 3, 1)]);
         assert_eq!(buffer[(0, 0)].bg, Color::from_u32(theme.base.background));
         assert_eq!(buffer[(1, 0)].bg, Color::Reset);
         assert_eq!(buffer[(2, 0)].bg, Color::Black);
+    }
+
+    #[test]
+    fn lower_half_blocks_and_kgp_placeholders_on_accent_preserve_fg() {
+        for dark in [false, true] {
+            let theme = Palette::new(Default::default(), Default::default(), Default::default(), dark);
+            let mut buffer = Buffer::empty(Rect::new(0, 0, 6, 1));
+            buffer[(0, 0)]
+                .set_char('▄')
+                .set_fg(Color::Rgb(120, 120, 120))
+                .set_bg(Color::Rgb(79, 70, 229));
+            buffer[(1, 0)]
+                .set_char('\u{10eeee}')
+                .set_fg(Color::Rgb(1, 2, 3))
+                .set_bg(Color::Rgb(79, 70, 229));
+            buffer[(2, 0)]
+                .set_char('\u{10eeee}')
+                .set_fg(Color::Rgb(4, 5, 6))
+                .set_bg(Color::Rgb(143, 155, 255));
+            buffer[(3, 0)]
+                .set_char('\u{10eeee}')
+                .set_fg(Color::Rgb(7, 8, 9))
+                .set_bg(Color::Reset);
+            buffer[(4, 0)]
+                .set_char('\u{10eeee}')
+                .set_fg(Color::Rgb(10, 11, 12))
+                .set_bg(Color::Rgb(38, 38, 38));
+            buffer[(5, 0)]
+                .set_char('\u{10eeee}')
+                .set_fg(Color::Rgb(13, 14, 15))
+                .set_bg(Color::Rgb(48, 48, 48));
+            let area = buffer.area;
+            apply_theme(&mut buffer, area, theme, &[]);
+            assert_eq!(buffer[(0, 0)].fg, Color::Rgb(120, 120, 120));
+            assert_eq!(buffer[(0, 0)].bg, Color::Rgb(79, 70, 229));
+            assert_eq!(buffer[(1, 0)].fg, Color::Rgb(1, 2, 3));
+            assert_eq!(buffer[(1, 0)].bg, Color::from_u32(theme.accent_ink));
+            assert_eq!(buffer[(2, 0)].fg, Color::Rgb(4, 5, 6));
+            assert_eq!(buffer[(2, 0)].bg, Color::from_u32(theme.accent_ink));
+            assert_eq!(buffer[(3, 0)].fg, Color::Rgb(7, 8, 9));
+            assert_eq!(buffer[(3, 0)].bg, Color::from_u32(theme.base.background));
+            assert_eq!(buffer[(4, 0)].fg, Color::Rgb(10, 11, 12));
+            assert_eq!(buffer[(4, 0)].bg, Color::from_u32(theme.base.chrome));
+            assert_eq!(buffer[(5, 0)].fg, Color::Rgb(13, 14, 15));
+            assert_eq!(buffer[(5, 0)].bg, Color::from_u32(theme.base.surface));
+        }
     }
 
     #[test]
@@ -715,5 +807,19 @@ mod tests {
                 assert!(row.contains(expected), "{w}: {row}");
             }
         }
+    }
+
+    #[test]
+    fn apply_theme_respects_area_bounds_and_skips_status_row() {
+        let theme = Palette::new(Default::default(), Default::default(), Default::default(), true);
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 4, 3));
+        buffer[(1, 0)].set_char('A').set_fg(Color::Reset).set_bg(Color::Reset);
+        buffer[(1, 1)].set_char('B').set_fg(Color::Reset).set_bg(Color::Reset);
+        buffer[(1, 2)].set_char('S').set_fg(Color::Red).set_bg(Color::Reset);
+        apply_theme(&mut buffer, Rect::new(0, 0, 4, 2), theme, &[]);
+        assert_eq!(buffer[(1, 0)].bg, Color::from_u32(theme.base.background));
+        assert_eq!(buffer[(1, 1)].bg, Color::from_u32(theme.base.background));
+        assert_eq!(buffer[(1, 2)].fg, Color::Red);
+        assert_eq!(buffer[(1, 2)].bg, Color::Reset);
     }
 }

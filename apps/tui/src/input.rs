@@ -1,4 +1,4 @@
-use crate::palette::{Action, Hints, Palette, Playback, find};
+use crate::palette::{Action, CommandContext, Hints, Palette, Playback, find};
 use mobile_client::preferences::appearance::{Appearance, AppearanceMode};
 use ui_model::design::theme::Palette as Theme;
 use std::sync::{
@@ -243,6 +243,13 @@ fn hint_key(hints: &[(std::ops::Range<u16>, char)], column: u16) -> Option<Event
     Some(Event::Key(KeyEvent::new(code, Mod::NONE)))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Receive {
+    None,
+    Status,
+    Immediate,
+}
+
 pub struct Controls {
     pub palette: Option<Palette>,
     host: HostChannel,
@@ -280,8 +287,8 @@ impl Controls {
         let update = state.clone();
         let state_wake = wake.clone();
         let initial = Mutex::new(Some(query).filter(|q| !q.is_empty()));
-        host.handle("giligili.terminalState", move |call| {
-            if let Ok(page) = serde_json::from_value(call.data().clone()) {
+        host.handle("giligili.terminalState", move |mut call| {
+            if let Ok(page) = serde_json::from_value(call.take_data()) {
                 *update.lock().unwrap_or_else(|e| e.into_inner()) = Some(page);
                 if let Some(term) = initial.lock().unwrap_or_else(|e| e.into_inner()).take() {
                     let _ = call.sender().send("giligili.terminal", json!({"search": term}));
@@ -348,6 +355,10 @@ impl Controls {
         self.pending_quit.is_some()
     }
 
+    pub fn scanning(&self) -> bool {
+        self.scan.enabled
+    }
+
     pub fn flush_blur(&mut self, view: &mut AppView) {
         if std::mem::take(&mut self.pending_blur) {
             view.set_focused(false);
@@ -378,33 +389,37 @@ impl Controls {
         [self.search.due, pending_g, pending_quit].into_iter().flatten().min()
     }
 
-    pub fn receive(&mut self) -> bool {
+    pub fn receive(&mut self) -> Receive {
         if self.help.swap(false, Ordering::AcqRel) && !self.scan.enabled {
             self.pending_quit = None;
             self.palette = Some(self.commands(true));
-            return true;
+            return Receive::Immediate;
         }
-        let mut changed = self.search.poll(self.palette.as_mut(), &self.host);
-        changed |= self.finder.poll(&mut self.palette, &self.host, self.page.find);
+        let mut immediate = self.search.poll(self.palette.as_mut(), &self.host);
+        immediate |= self.finder.poll(&mut self.palette, &self.host, self.page.find);
         if self
             .pending_g
             .is_some_and(|time| time.elapsed() >= Duration::from_secs(1))
         {
             self.pending_g = None;
-            changed = true;
+            immediate = true;
         }
         if self.pending_quit.is_some_and(|time| time.elapsed() >= QUIT_CONFIRM) {
             self.pending_quit = None;
-            changed = true;
+            immediate = true;
         }
         let full = self.full();
         if self.last_full != full {
             self.last_full = full;
-            changed = true;
+            immediate = true;
         }
         let pending = self.state.lock().unwrap_or_else(|e| e.into_inner()).take();
         let Some(mut page) = pending else {
-            return changed;
+            return if immediate {
+                Receive::Immediate
+            } else {
+                Receive::None
+            };
         };
         self.scan.sync(&mut page);
         if self.page.theme != page.theme || self.page.seed != page.seed {
@@ -430,7 +445,11 @@ impl Controls {
         }
         self.page = page;
         self.last_full = self.full();
-        true
+        if immediate {
+            Receive::Immediate
+        } else {
+            Receive::Status
+        }
     }
 
     fn palette_playback(&self) -> Playback {
@@ -472,11 +491,16 @@ impl Controls {
 
     fn commands(&self, help: bool) -> Palette {
         let playback = self.palette_playback();
-        Palette::commands(playback, help, &self.page.rail)
-            .with_reading(self.page.reading && self.page.mini)
-            .with_storyboard(playback == Playback::Video && !self.page.blocking)
-            .with_card(self.page.card.as_ref())
-            .with_find(self.page.find, self.page.finding)
+        Palette::commands_for(CommandContext {
+            playing: playback,
+            help,
+            rail: &self.page.rail,
+            reading: self.page.reading && self.page.mini,
+            storyboard: playback == Playback::Video && !self.page.blocking,
+            card: self.page.card.as_ref(),
+            find: self.page.find,
+            finding: self.page.finding,
+        })
     }
 
     pub fn full(&self) -> bool {
@@ -615,6 +639,48 @@ impl Controls {
             }
         }
         Ok(key.kind == KeyEventKind::Repeat && !repeatable(key, text))
+    }
+
+    pub fn handle_wheel(
+        &mut self,
+        view: &mut AppView,
+        column: u16,
+        row: u16,
+        mods: Mod,
+        delta: i16,
+        height: u16,
+    ) -> io::Result<bool> {
+        if delta == 0 {
+            return Ok(false);
+        }
+        self.flush_blur(view);
+        self.editing = view.cursor_style() == CursorStyle::Bar;
+        if self.editing {
+            self.pending_quit = None;
+        }
+        if self.scan.enabled {
+            self.scan_action("cancel")?;
+        }
+        if let Some(palette) = self.palette.as_mut() {
+            palette.handle_wheel(column, row, delta);
+            return Ok(true);
+        }
+        if self.page.jump.is_some() && !self.editing {
+            self.send("giligili.terminal", json!({"jump":"cancel"}))?;
+            if row == height.saturating_sub(1) {
+                return Ok(true);
+            }
+        }
+        self.pointer = true;
+        self.hint_hover =
+            ((!self.full() || self.pending_quit()) && row == height.saturating_sub(1)).then_some(column);
+        let mut input = MouseInput::default();
+        input.column = column;
+        input.row = row;
+        input.modifiers = modifiers(mods);
+        input.kind = MouseKind::Wheel { x: 0, y: delta };
+        view.handle(Input::Mouse(input));
+        Ok(true)
     }
 
     pub fn handle(&mut self, view: &mut AppView, event: Event, height: u16) -> io::Result<bool> {
@@ -1345,12 +1411,31 @@ mod keyboard_tests {
         let host = view.host();
         let quit = Arc::new(AtomicBool::new(false));
         let mut controls = Controls::new(&host, quit, String::new(), crate::output::Wake::default());
-        assert!(!controls.receive());
+        assert_eq!(controls.receive(), Receive::None);
         controls.fullscreen.store(true, Ordering::Release);
-        assert!(controls.receive());
-        assert!(!controls.receive());
+        assert_eq!(controls.receive(), Receive::Immediate);
+        assert_eq!(controls.receive(), Receive::None);
         controls.fullscreen.store(false, Ordering::Release);
-        assert!(controls.receive());
+        assert_eq!(controls.receive(), Receive::Immediate);
+    }
+
+    #[test]
+    fn terminal_state_receive_classifies_status_vs_immediate() {
+        let view = nsh_platform_tui::AppView::new(nsh_platform_tui::AppOptions::default());
+        let host = view.host();
+        let quit = Arc::new(AtomicBool::new(false));
+        let mut controls = Controls::new(&host, quit, String::new(), crate::output::Wake::default());
+        *controls.state.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some(Page { label: "直播".to_owned(), ..Page::default() });
+        assert_eq!(controls.receive(), Receive::Status);
+        assert_eq!(controls.page.label, "直播");
+        assert_eq!(controls.receive(), Receive::None);
+
+        *controls.state.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some(Page { label: "番剧".to_owned(), ..Page::default() });
+        controls.fullscreen.store(true, Ordering::Release);
+        assert_eq!(controls.receive(), Receive::Immediate);
+        assert_eq!(controls.page.label, "番剧");
     }
 
     #[test]
@@ -1501,6 +1586,29 @@ mod keyboard_tests {
         assert!(controls.palette.is_none());
         controls.handle(&mut view, Event::Key(KeyEvent::new(K::Char('f'), Mod::CONTROL)), 30)?;
         assert!(controls.palette.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn handle_wheel_steps_palette_by_multi_notch_delta() -> io::Result<()> {
+        let mut view = nsh_platform_tui::AppView::new(nsh_platform_tui::AppOptions::default());
+        let host = view.host();
+        let quit = Arc::new(AtomicBool::new(false));
+        let mut controls = Controls::new(&host, quit, String::new(), crate::output::Wake::default());
+        let mut palette = Palette::commands(Playback::Idle, false, &[]);
+        let area = ratatui_core::layout::Rect::new(0, 0, 80, 24);
+        let mut buffer = ratatui_core::buffer::Buffer::empty(area);
+        palette.draw(area, &mut buffer, controls.theme);
+        controls.palette = Some(palette);
+
+        let before = controls.palette.as_ref().map(|p| p.hover_state().0);
+        assert_eq!(before, Some(0));
+        assert!(controls.handle_wheel(&mut view, 20, 10, Mod::NONE, 4, 24)?);
+        let after_down = controls.palette.as_ref().map(|p| p.hover_state().0);
+        assert_eq!(after_down, Some(4));
+        assert!(controls.handle_wheel(&mut view, 20, 10, Mod::NONE, -2, 24)?);
+        let after_up = controls.palette.as_ref().map(|p| p.hover_state().0);
+        assert_eq!(after_up, Some(2));
         Ok(())
     }
 }

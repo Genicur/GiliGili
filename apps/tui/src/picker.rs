@@ -33,9 +33,46 @@ type Job = Box<dyn FnOnce() + Send>;
 type Result<T> = std::result::Result<T, &'static str>;
 const INVALID: &str = "请指定可访问的常规文件，不支持软链接和设备";
 
+#[derive(Default)]
+struct PickerWorker {
+    sender: Option<SyncSender<Job>>,
+    handle: Option<thread::JoinHandle<()>>,
+}
+
+impl PickerWorker {
+    fn try_send(&mut self, job: Job) -> bool {
+        if self.sender.is_none() {
+            let (tasks, jobs) = mpsc::sync_channel::<Job>(1);
+            let Ok(handle) = thread::Builder::new().name("tui-picker".into()).spawn(move || {
+                for job in jobs {
+                    job();
+                }
+            }) else {
+                return false;
+            };
+            self.sender = Some(tasks);
+            self.handle = Some(handle);
+        }
+        self.sender.as_ref().is_some_and(|tasks| tasks.try_send(job).is_ok())
+    }
+
+    fn join(&mut self) {
+        self.sender = None;
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+impl Drop for PickerWorker {
+    fn drop(&mut self) {
+        self.join();
+    }
+}
+
 pub struct Picker {
     incoming: Receiver<Prompt>,
-    tasks: SyncSender<Job>,
+    worker: PickerWorker,
     wake: Wake,
     dialog: Option<Prompt>,
 }
@@ -91,12 +128,6 @@ struct Dialog {
 impl Picker {
     pub fn install(host: &HostChannel, wake: Wake) -> io::Result<Self> {
         let (send, incoming) = mpsc::sync_channel(1);
-        let (tasks, jobs) = mpsc::sync_channel::<Job>(1);
-        thread::Builder::new().name("tui-picker".into()).spawn(move || {
-            for job in jobs {
-                job();
-            }
-        })?;
         let paste = send.clone();
         let paste_wake = wake.clone();
         host.handle("giligili.pasteText", move |call| {
@@ -131,7 +162,19 @@ impl Picker {
             })));
             pick_wake.notify();
         });
-        Ok(Self { incoming, tasks, wake, dialog: None })
+        Ok(Self {
+            incoming,
+            worker: PickerWorker::default(),
+            wake,
+            dialog: None,
+        })
+    }
+
+    pub fn shutdown(&mut self, host: &HostChannel) {
+        host.remove_handler("giligili.pasteText");
+        host.remove_handler("giligili.pickFiles");
+        self.dialog = None;
+        self.worker.join();
     }
 
     pub fn active(&self) -> bool {
@@ -189,6 +232,20 @@ impl Picker {
         true
     }
 
+    pub fn handle_wheel(&mut self, column: u16, row: u16, delta: i16) -> bool {
+        let Some(dialog) = self.dialog.as_mut() else {
+            return false;
+        };
+        if let Prompt::File(d) = dialog
+            && delta != 0
+            && !d.area.is_empty()
+            && d.area.contains((column, row).into())
+        {
+            d.step(isize::from(delta));
+        }
+        true
+    }
+
     pub fn handle(&mut self, event: &Event) -> bool {
         if matches!(event, Event::FocusGained | Event::FocusLost | Event::Resize(..))
             || matches!(event, Event::Key(key) if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL))
@@ -218,8 +275,8 @@ impl Picker {
                     (Up | BackTab, _) | (Char('p'), true) => d.step(-1),
                     (Down, _) | (Char('n'), true) => d.step(1),
                     (Tab | Enter, _) if !d.entries.is_empty() => d.fill(d.selected),
-                    (Tab, _) => d.submit(&self.tasks, &self.wake, true),
-                    (Enter, _) => d.submit(&self.tasks, &self.wake, false),
+                    (Tab, _) => d.submit(&mut self.worker, &self.wake, true),
+                    (Enter, _) => d.submit(&mut self.worker, &self.wake, false),
                     (Char('t'), true) if d.request.options.files.multiple() => d.add(),
                     (Backspace, _) if d.line.text.is_empty() && !d.chosen.is_empty() => {
                         if let Some(path) = d.chosen.pop() {
@@ -267,10 +324,10 @@ impl Picker {
                         match button {
                             Some(Button::Cancel) => self.finish(Vec::new()),
                             _ if d.pending.is_some() => {}
-                            Some(Button::Complete) => d.submit(&self.tasks, &self.wake, true),
+                            Some(Button::Complete) => d.submit(&mut self.worker, &self.wake, true),
                             Some(Button::Add) => d.add(),
                             Some(Button::Open) if d.entries.is_empty() => {
-                                d.submit(&self.tasks, &self.wake, false)
+                                d.submit(&mut self.worker, &self.wake, false)
                             }
                             Some(Button::Open) => d.fill(d.selected),
                             None if row == 1 => {
@@ -429,7 +486,7 @@ impl Dialog {
         }
     }
 
-    fn submit(&mut self, tasks: &SyncSender<Job>, wake: &Wake, suggest: bool) {
+    fn submit(&mut self, worker: &mut PickerWorker, wake: &Wake, suggest: bool) {
         let options = self.request.options.files.clone();
         let image = self.request.options.image;
         let line = self.line.text.clone();
@@ -459,7 +516,7 @@ impl Dialog {
             wake.notify();
         };
         self.reset();
-        if tasks.try_send(Box::new(job)).is_ok() {
+        if worker.try_send(Box::new(job)) {
             self.pending = Some(pending);
         } else {
             self.message = "文件选择器忙，请稍后重试";
@@ -642,16 +699,21 @@ fn complete(request: &FilePickRequest, text: &str) -> Result<Vec<String>> {
             || (name.starts_with('.') && !partial.starts_with('.'))
             || !name.starts_with(partial)
         {
-            return;
+            return ControlFlow::Continue(());
         }
-        if matches.len() < 256 && (folder || passes(&request.filters, Path::new(name))) {
-            let tail = if folder {
-                MAIN_SEPARATOR.to_string()
-            } else {
-                String::new()
-            };
-            matches.push(format!("{prefix}{name}{tail}"));
+        if folder || passes(&request.filters, Path::new(name)) {
+            let mut entry = String::with_capacity(prefix.len() + name.len() + usize::from(folder));
+            entry.push_str(prefix);
+            entry.push_str(name);
+            if folder {
+                entry.push(MAIN_SEPARATOR);
+            }
+            matches.push(entry);
+            if matches.len() >= 256 {
+                return ControlFlow::Break(());
+            }
         }
+        ControlFlow::Continue(())
     })
     .map_err(|_| "无法打开目录，请检查路径与权限")?;
     if matches.is_empty() {
@@ -734,7 +796,7 @@ fn load(request: &FilePickRequest, paths: &[String]) -> Result<Vec<PickedFile>> 
         if metadata.len() > limit {
             return Err("文件过大，请选择较小的文件");
         }
-        let mut bytes = Vec::new();
+        let mut bytes = Vec::with_capacity(usize::try_from(metadata.len()).unwrap_or(0));
         file.take(limit + 1)
             .read_to_end(&mut bytes)
             .map_err(|_| "无法读取文件")?;
@@ -782,16 +844,19 @@ mod access {
         Ok(openat(&parent, name, FLAGS, Mode::empty())?.into())
     }
 
-    pub fn list(path: &Path, mut push: impl FnMut(&str, bool)) -> io::Result<()> {
+    pub fn list(path: &Path, mut push: impl FnMut(&str, bool) -> ControlFlow<()>) -> io::Result<()> {
         for entry in Dir::new(directory(path)?)?.take(16384) {
             let entry = entry?;
             let Ok(name) = entry.file_name().to_str() else {
                 continue;
             };
-            match entry.file_type() {
+            let flow = match entry.file_type() {
                 FileType::Directory => push(name, true),
                 FileType::RegularFile => push(name, false),
-                _ => {}
+                _ => continue,
+            };
+            if flow.is_break() {
+                break;
             }
         }
         Ok(())
@@ -819,15 +884,16 @@ mod access {
         File::open(path)
     }
 
-    pub fn list(path: &Path, mut push: impl FnMut(&str, bool)) -> io::Result<()> {
+    pub fn list(path: &Path, mut push: impl FnMut(&str, bool) -> ControlFlow<()>) -> io::Result<()> {
         check(path)?;
         for entry in std::fs::read_dir(path)?.take(16384) {
             let entry = entry?;
             let kind = entry.file_type()?;
             if (kind.is_dir() || kind.is_file())
                 && let Some(name) = entry.file_name().to_str()
+                && push(name, kind.is_dir()).is_break()
             {
-                push(name, kind.is_dir());
+                break;
             }
         }
         Ok(())

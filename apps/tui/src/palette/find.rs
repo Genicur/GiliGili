@@ -81,9 +81,9 @@ impl Finder {
 }
 
 impl Palette {
-    pub fn with_find(mut self, enabled: bool, finding: bool) -> Self {
+    pub(super) fn apply_find(&mut self, enabled: bool, finding: bool) -> bool {
         if !enabled {
-            return self;
+            return false;
         }
         let key = if matches!(self.playing, Playback::Mini | Playback::MiniLive) {
             "Shift+F"
@@ -110,12 +110,19 @@ impl Palette {
                 cmd("上一处匹配", "findprev", "查找 上一个 匹配", "N", Action::RepeatFind(true)),
             ]);
         }
-        self.filter();
+        true
+    }
+
+    #[cfg(test)]
+    pub fn with_find(mut self, enabled: bool, finding: bool) -> Self {
+        if self.apply_find(enabled, finding) {
+            self.filter();
+        }
         self
     }
 
     pub fn find(playing: Playback, seed: &str) -> Self {
-        let mut panel = Self::open(playing, Mode::Find, &[]);
+        let mut panel = Self::open_unfiltered(playing, Mode::Find, &[]);
         panel.paste(seed);
         panel
     }

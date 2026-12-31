@@ -13,6 +13,7 @@ mod video;
 use std::{
     env,
     io::{self, IsTerminal, Write, stdout},
+    ops::ControlFlow,
     path::PathBuf,
     sync::{
         Arc, Mutex,
@@ -35,7 +36,6 @@ use crossterm::{
 use nsh_core::geometry::{DevicePixels, Size};
 use nsh_platform_tui::{AppOptions, AppView, Graphics, Limits, Root};
 use ratatui_core::{backend::Backend, buffer::Cell, layout::Rect, terminal::Terminal};
-use ratatui_crossterm::CrosstermBackend;
 use ui_model::design::theme::Palette;
 
 use filedescriptor::{FileDescriptor, StdioDescriptor};
@@ -282,6 +282,15 @@ fn rgb(value: u32) -> [u8; 3] {
     [r, g, b]
 }
 
+fn refresh_cell_pixels(current: &mut (u32, u32), host: &nsh_platform_tui::HostChannel) {
+    let next = graphics::cell_pixels();
+    if next != *current {
+        *current = next;
+        let (w, h) = next;
+        let _ = host.send("giligili.terminalCell", serde_json::json!([w, h]));
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run(
     kitty: bool,
@@ -294,9 +303,8 @@ fn run(
     cache: PathBuf,
     enhanced: bool,
 ) -> io::Result<()> {
-    if kitty {
-        overlay::warm_up();
-    }
+    let budget = nsh_core::image::budget();
+    budget.set_limit(budget.limit().min(48 << 20));
     let wake = waiter.wake();
     let clipboard = Arc::new(bridge::Clipboard::new(wake.clone()));
     let theme = Palette::new(Default::default(), Default::default(), Default::default(), true);
@@ -308,8 +316,9 @@ fn run(
     let mut rate = status::Rate::default();
     options.capabilities.background_color = Some(rgb(theme.base.background));
     options.capabilities.foreground_color = Some(rgb(theme.base.ink));
+    let mut cell_pixels = graphics::cell_pixels();
     if kitty {
-        let (w, h) = graphics::cell_pixels();
+        let (w, h) = cell_pixels;
         options.capabilities.cell_pixels =
             Some(Size::new(DevicePixels(w as i32), DevicePixels(h as i32)));
         options.capabilities.graphics = Graphics::KittyPlaceholders;
@@ -346,16 +355,17 @@ fn run(
         .capabilities_json(&bridge::capabilities());
     let mut output = output::Output::new();
     let mut out = output.writer();
-    let backend = CrosstermBackend::new(view.measure_writer(out.clone()));
+    let backend = output::TermBackend::new(view.measure_writer(out.clone()));
     let mut terminal = Terminal::new(view.measure_backend(backend))?;
-    let mut dirty = true;
+    let mut video_areas = Vec::new();
+    let mut schedule = RedrawSchedule::new(true);
     let mut first = Some(root);
     let mut focused = true;
     let mut shield = false;
     let mut report_text_keys = false;
     let result = (|| -> io::Result<()> {
         let mut ready = true;
-        let mut reset = false;
+        let mut reset = Reset::None;
         while !signals.quit.load(Ordering::Relaxed)
             && !view.exit_requested()
             && io::stdin().is_terminal()
@@ -374,35 +384,53 @@ fn run(
                 ready = true;
                 session.suspend()?;
                 signals.resumed.store(false, Ordering::Release);
+                terminal.backend_mut().inner_mut().reset_state();
+                surfaces.invalidate_cell_pixels();
+                refresh_cell_pixels(&mut cell_pixels, &host);
                 surfaces.resume();
                 report_text_keys = false;
                 focused = true;
-                reset = true;
-                dirty = true;
+                reset = Reset::Clear;
+                schedule.mark_immediate();
                 let _ = host.send("giligili.terminalFocus", true.into());
                 continue;
             }
             #[cfg(unix)]
             if signals.resumed.swap(false, Ordering::AcqRel) {
                 session.resume()?;
+                terminal.backend_mut().inner_mut().reset_state();
+                surfaces.invalidate_cell_pixels();
+                refresh_cell_pixels(&mut cell_pixels, &host);
                 report_text_keys = false;
-                reset = true;
-                dirty = true;
+                reset = Reset::Clear;
+                schedule.mark_immediate();
             }
-            dirty |= view_dirty.swap(false, Ordering::AcqRel);
-            dirty |= shield != (!focused && bridge::sensitive());
-            dirty |= surfaces.poll();
-            dirty |= fps && rate.update(surfaces.frame_info());
-            dirty |= picker.poll();
-            dirty |= input.receive();
+            let now = Instant::now();
+            schedule.mark_immediate_if(view_dirty.swap(false, Ordering::AcqRel));
+            schedule.mark_immediate_if(shield != (!focused && bridge::sensitive()));
+            schedule.mark_immediate_if(surfaces.poll());
+            schedule.mark_immediate_if(fps && rate.update(surfaces.frame_info()));
+            schedule.mark_immediate_if(picker.poll());
+            match input.receive() {
+                input::Receive::None => {}
+                input::Receive::Status => schedule.mark_status(now),
+                input::Receive::Immediate => schedule.mark_immediate(),
+            }
             input.playing = surfaces.has_player() && input.page.detail;
             input.flush_blur(&mut view);
-            let redraw = dirty || view.next_frame_deadline().is_some_and(|due| due <= Instant::now());
+            let redraw = schedule.should_draw(now, view.next_frame_deadline());
             if ready && redraw {
                 out.sync(|out| {
-                    if std::mem::take(&mut reset) {
-                        surfaces.clear(out)?;
-                        terminal.resize(Rect::from(terminal.size()?))?;
+                    match std::mem::replace(&mut reset, Reset::None) {
+                        Reset::None => {}
+                        Reset::Resize => {
+                            surfaces.invalidate_placement();
+                            terminal.resize(Rect::from(terminal.size()?))?;
+                        }
+                        Reset::Clear => {
+                            surfaces.clear(out)?;
+                            terminal.resize(Rect::from(terminal.size()?))?;
+                        }
                     }
                     surfaces.begin_frame();
                     terminal.draw(|frame| {
@@ -417,11 +445,8 @@ fn run(
                             status::shield(frame, input.theme);
                         } else {
                             input.editing = view.cursor_style() == nsh_platform_tui::CursorStyle::Bar;
-                            status::apply_theme(
-                                frame.buffer_mut(),
-                                input.theme,
-                                &surfaces.video_areas(),
-                            );
+                            surfaces.fill_video_areas(&mut video_areas);
+                            status::apply_theme(frame.buffer_mut(), area, input.theme, &video_areas);
                             if !full {
                                 status::paint(frame, &mut input, surfaces.state(), &rate, &picker);
                             } else {
@@ -463,7 +488,7 @@ fn run(
                     }
                     Ok(())
                 })?;
-                dirty = false;
+                schedule.clear();
             } else if ready && ((!shield && surfaces.active()) || clipboard.pending()) {
                 out.sync(|out| {
                     clipboard.flush(out)?;
@@ -482,6 +507,7 @@ fn run(
                 input.next_deadline(),
                 fps.then(|| rate.next_deadline()).flatten(),
                 surfaces.next_deadline(),
+                schedule.deadline(),
             ]
             .into_iter()
             .flatten()
@@ -495,43 +521,130 @@ fn run(
                 output::Wait::Closed => break,
                 output::Wait::Wake => {}
                 output::Wait::Input => {
-                    let event = event::read()?;
-                    if enhanced && input.keyboard_event(&event, picker.active() || shield || !focused)? {
-                        continue;
-                    }
-                    if input::interrupt(&event) {
+                    let mut process = |batch_event: BatchEvent,
+                                       schedule: &mut RedrawSchedule,
+                                       focused: &mut bool,
+                                       reset: &mut Reset|
+                     -> io::Result<ControlFlow<bool>> {
+                        let mode_before = (
+                            picker.active(),
+                            input.palette.is_some(),
+                            input.editing,
+                            shield,
+                            *focused,
+                            input.page.scan,
+                            input.scanning(),
+                            input.page.jump.is_some(),
+                            input.pending_quit(),
+                            input.pending_g(),
+                            input.tab,
+                        );
+                        let mut break_batch = false;
+                        match batch_event {
+                            BatchEvent::Wheel { column, row, modifiers, delta } => {
+                                if !shield {
+                                    if picker.handle_wheel(column, row, delta) {
+                                        schedule.mark_immediate();
+                                    } else {
+                                        let height = terminal.size()?.height;
+                                        schedule.mark_immediate_if(input.handle_wheel(
+                                            &mut view, column, row, modifiers, delta, height,
+                                        )?);
+                                    }
+                                }
+                            }
+                            BatchEvent::Event(event) => {
+                                if enhanced
+                                    && input
+                                        .keyboard_event(&event, picker.active() || shield || !*focused)?
+                                {
+                                    return Ok(ControlFlow::Continue(()));
+                                }
+                                if input::interrupt(&event) {
+                                    return Ok(ControlFlow::Break(true));
+                                }
+                                #[cfg(unix)]
+                                if !shield
+                                    && !input.editing
+                                    && input.palette.is_none()
+                                    && !picker.active()
+                                    && input::suspend(&event)
+                                {
+                                    signals.suspend.store(true, Ordering::Release);
+                                    return Ok(ControlFlow::Break(false));
+                                }
+                                match event {
+                                    Event::FocusLost => {
+                                        *focused = false;
+                                        break_batch = true;
+                                    }
+                                    Event::FocusGained => {
+                                        *focused = true;
+                                        break_batch = true;
+                                    }
+                                    Event::Resize(..) => {
+                                        terminal.backend_mut().inner_mut().invalidate_size();
+                                        surfaces.invalidate_cell_pixels();
+                                        refresh_cell_pixels(&mut cell_pixels, &host);
+                                        *reset = (*reset).max(Reset::Resize);
+                                        schedule.mark_immediate();
+                                        break_batch = true;
+                                    }
+                                    _ => {}
+                                }
+                                if !shield || matches!(event, Event::FocusGained) {
+                                    let passive = matches!(&event, Event::Key(k) if k.kind == KeyEventKind::Release)
+                                        || matches!(
+                                            &event,
+                                            Event::Mouse(m) if matches!(m.kind, MouseEventKind::Moved | MouseEventKind::Up(_))
+                                        );
+                                    if picker.handle(&event) {
+                                        schedule.mark_immediate_if(!passive);
+                                    } else {
+                                        let height = terminal.size()?.height;
+                                        schedule
+                                            .mark_immediate_if(input.handle(&mut view, event, height)?);
+                                    }
+                                }
+                            }
+                        }
+                        let mode_after = (
+                            picker.active(),
+                            input.palette.is_some(),
+                            input.editing,
+                            shield,
+                            *focused,
+                            input.page.scan,
+                            input.scanning(),
+                            input.page.jump.is_some(),
+                            input.pending_quit(),
+                            input.pending_g(),
+                            input.tab,
+                        );
+                        if break_batch
+                            || mode_after != mode_before
+                            || input.palette.as_ref().is_some_and(palette::Palette::needs_layout)
+                            || signals.quit.load(Ordering::Relaxed)
+                        {
+                            return Ok(ControlFlow::Break(false));
+                        }
+                        Ok(ControlFlow::Continue(()))
+                    };
+                    let stop_loop = drain_input_batch(
+                        16,
+                        |coalesce| waiter.poll_input(coalesce),
+                        event::read,
+                        |event| process(event, &mut schedule, &mut focused, &mut reset),
+                        || {
+                            #[cfg(unix)]
+                            let suspended = signals.suspend.load(Ordering::Relaxed);
+                            #[cfg(not(unix))]
+                            let suspended = false;
+                            !suspended && !signals.quit.load(Ordering::Relaxed)
+                        },
+                    )?;
+                    if stop_loop {
                         break;
-                    }
-                    #[cfg(unix)]
-                    if !shield
-                        && !input.editing
-                        && input.palette.is_none()
-                        && !picker.active()
-                        && input::suspend(&event)
-                    {
-                        signals.suspend.store(true, Ordering::Release);
-                        continue;
-                    }
-                    match event {
-                        Event::FocusLost => focused = false,
-                        Event::FocusGained => focused = true,
-                        Event::Resize(..) => {
-                            reset = true;
-                            dirty = true;
-                        }
-                        _ => {}
-                    }
-                    if !shield || matches!(event, Event::FocusGained) {
-                        let passive = matches!(&event, Event::Key(k) if k.kind == KeyEventKind::Release)
-                            || matches!(
-                                &event,
-                                Event::Mouse(m) if matches!(m.kind, MouseEventKind::Moved | MouseEventKind::Up(_))
-                            );
-                        if picker.handle(&event) {
-                            dirty |= !passive;
-                        } else {
-                            dirty |= input.handle(&mut view, event, terminal.size()?.height)?;
-                        }
                     }
                 }
             }
@@ -544,11 +657,204 @@ fn run(
         let _ = wait.recv_timeout(Duration::from_millis(500));
     }
     view.stop();
+    picker.shutdown(&host);
+    bridge::shutdown(&host);
     let _ = terminal.backend_mut().draw(std::iter::once((0, 0, &Cell::default())));
     let cleanup = surfaces
         .clear(&mut out)
         .and_then(|_| output.drain(Duration::from_millis(140)).map(|_| ()));
     result.and(cleanup)
+}
+
+const STATUS_COALESCE: Duration = Duration::from_millis(8);
+
+#[derive(Default)]
+struct RedrawSchedule {
+    immediate: bool,
+    status_due: Option<Instant>,
+}
+
+impl RedrawSchedule {
+    fn new(immediate: bool) -> Self {
+        Self { immediate, status_due: None }
+    }
+
+    fn mark_immediate(&mut self) {
+        self.immediate = true;
+        self.status_due = None;
+    }
+
+    fn mark_immediate_if(&mut self, dirty: bool) {
+        if dirty {
+            self.mark_immediate();
+        }
+    }
+
+    fn mark_status(&mut self, now: Instant) {
+        if !self.immediate {
+            self.status_due.get_or_insert(now + STATUS_COALESCE);
+        }
+    }
+
+    fn should_draw(&self, now: Instant, view_deadline: Option<Instant>) -> bool {
+        self.immediate
+            || view_deadline.is_some_and(|due| due <= now)
+            || self.status_due.is_some_and(|due| due <= now)
+    }
+
+    fn clear(&mut self) {
+        self.immediate = false;
+        self.status_due = None;
+    }
+
+    fn deadline(&self) -> Option<Instant> {
+        (!self.immediate).then_some(self.status_due).flatten()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Reset {
+    None,
+    Resize,
+    Clear,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum BatchEvent {
+    Event(Event),
+    Wheel {
+        column: u16,
+        row: u16,
+        modifiers: crossterm::event::KeyModifiers,
+        delta: i16,
+    },
+}
+
+enum Pending {
+    Motion(Event),
+    Wheel {
+        column: u16,
+        row: u16,
+        modifiers: crossterm::event::KeyModifiers,
+        delta: i16,
+    },
+}
+
+fn wheel_step(event: &Event) -> Option<(u16, u16, crossterm::event::KeyModifiers, i16)> {
+    let Event::Mouse(m) = event else {
+        return None;
+    };
+    let step = match m.kind {
+        MouseEventKind::ScrollUp => -1,
+        MouseEventKind::ScrollDown => 1,
+        _ => return None,
+    };
+    Some((m.column, m.row, m.modifiers, step))
+}
+
+fn is_coalescible_motion(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::Mouse(m) if matches!(m.kind, MouseEventKind::Moved | MouseEventKind::Drag(_))
+    )
+}
+
+fn can_coalesce_motion(pending: &Event, next: &Event) -> bool {
+    matches!(
+        (pending, next),
+        (Event::Mouse(prev), Event::Mouse(curr))
+            if matches!(prev.kind, MouseEventKind::Moved | MouseEventKind::Drag(_))
+                && prev.kind == curr.kind
+                && prev.modifiers == curr.modifiers
+    )
+}
+
+pub(crate) fn drain_input_batch<P, R, F, T>(
+    limit: usize,
+    mut poll_input: P,
+    mut read_event: R,
+    mut process: F,
+    mut should_flush_tail: T,
+) -> io::Result<bool>
+where
+    P: FnMut(bool) -> io::Result<bool>,
+    R: FnMut() -> io::Result<Event>,
+    F: FnMut(BatchEvent) -> io::Result<ControlFlow<bool>>,
+    T: FnMut() -> bool,
+{
+    let flush = |pending: &mut Option<Pending>, process: &mut F| -> io::Result<ControlFlow<bool>> {
+        match pending.take() {
+            Some(Pending::Motion(ev)) => process(BatchEvent::Event(ev)),
+            Some(Pending::Wheel { column, row, modifiers, delta }) if delta != 0 => {
+                process(BatchEvent::Wheel { column, row, modifiers, delta })
+            }
+            _ => Ok(ControlFlow::Continue(())),
+        }
+    };
+    let mut pending: Option<Pending> = None;
+    let mut stop_loop = false;
+    for i in 0..limit {
+        if i > 0 && !poll_input(pending.is_some())? {
+            break;
+        }
+        let event = read_event()?;
+        if is_coalescible_motion(&event) {
+            let same =
+                matches!(&pending, Some(Pending::Motion(prev)) if can_coalesce_motion(prev, &event));
+            if !same && let ControlFlow::Break(exit) = flush(&mut pending, &mut process)? {
+                stop_loop = exit;
+                if !stop_loop {
+                    pending = Some(Pending::Motion(event));
+                }
+                break;
+            }
+            pending = Some(Pending::Motion(event));
+            continue;
+        }
+        if let Some((column, row, modifiers, step)) = wheel_step(&event) {
+            if let Some(Pending::Wheel {
+                column: prev_col,
+                row: prev_row,
+                modifiers: prev_mods,
+                delta,
+            }) = &mut pending
+                && *prev_col == column
+                && *prev_row == row
+                && *prev_mods == modifiers
+            {
+                *delta = delta.saturating_add(step);
+                continue;
+            }
+            if let ControlFlow::Break(exit) = flush(&mut pending, &mut process)? {
+                stop_loop = exit;
+                if !stop_loop {
+                    pending = Some(Pending::Wheel { column, row, modifiers, delta: step });
+                }
+                break;
+            }
+            pending = Some(Pending::Wheel { column, row, modifiers, delta: step });
+            continue;
+        }
+        let mut stop_batch = false;
+        if let ControlFlow::Break(exit) = flush(&mut pending, &mut process)? {
+            stop_loop = exit;
+            stop_batch = true;
+        }
+        if !stop_loop && let ControlFlow::Break(exit) = process(BatchEvent::Event(event))? {
+            stop_loop = exit;
+            stop_batch = true;
+        }
+        if stop_batch {
+            break;
+        }
+    }
+    if !stop_loop
+        && should_flush_tail()
+        && let ControlFlow::Break(exit) = flush(&mut pending, &mut process)?
+    {
+        stop_loop = exit;
+    }
+    Ok(stop_loop)
 }
 
 #[cfg(test)]
@@ -817,6 +1123,7 @@ mod tests {
             "collapsed navigation rail divider should still reveal on hover"
         );
         view.stop();
+        bridge::shutdown(&host);
         Ok(())
     }
 
@@ -883,5 +1190,262 @@ mod tests {
         assert!(text.contains("75%"), "expected numeric slider readout:\n{text}");
         view.stop();
         Ok(())
+    }
+
+    #[test]
+    fn drain_input_batch_coalesces_motion_and_preserves_order() -> io::Result<()> {
+        use crossterm::event::{KeyModifiers, MouseButton, MouseEvent};
+        use std::{cell::RefCell, collections::VecDeque};
+
+        let mouse = |kind: MouseEventKind, column: u16, modifiers: KeyModifiers| {
+            Event::Mouse(MouseEvent { kind, column, row: 10, modifiers })
+        };
+
+        let queue = RefCell::new(VecDeque::from([
+            mouse(MouseEventKind::Moved, 1, KeyModifiers::NONE),
+            mouse(MouseEventKind::Moved, 2, KeyModifiers::NONE),
+            mouse(MouseEventKind::Drag(MouseButton::Left), 3, KeyModifiers::NONE),
+            mouse(MouseEventKind::Drag(MouseButton::Left), 4, KeyModifiers::NONE),
+            mouse(MouseEventKind::Drag(MouseButton::Left), 5, KeyModifiers::NONE),
+            mouse(MouseEventKind::Drag(MouseButton::Left), 6, KeyModifiers::SHIFT),
+            mouse(MouseEventKind::Drag(MouseButton::Left), 7, KeyModifiers::SHIFT),
+            mouse(MouseEventKind::Drag(MouseButton::Right), 8, KeyModifiers::SHIFT),
+            mouse(MouseEventKind::Up(MouseButton::Left), 8, KeyModifiers::NONE),
+        ]));
+        let mut polls = Vec::new();
+        let mut processed = Vec::new();
+        let stop = drain_input_batch(
+            16,
+            |coalesce| {
+                polls.push(coalesce);
+                Ok(!queue.borrow().is_empty())
+            },
+            || queue.borrow_mut().pop_front().ok_or_else(|| io::Error::other("empty")),
+            |event| {
+                processed.push(event);
+                Ok(ControlFlow::Continue(()))
+            },
+            || true,
+        )?;
+        assert!(!stop);
+        assert_eq!(polls, vec![true, true, true, true, true, true, true, true, false]);
+        assert_eq!(
+            processed,
+            vec![
+                BatchEvent::Event(mouse(MouseEventKind::Moved, 2, KeyModifiers::NONE)),
+                BatchEvent::Event(mouse(MouseEventKind::Drag(MouseButton::Left), 5, KeyModifiers::NONE)),
+                BatchEvent::Event(mouse(
+                    MouseEventKind::Drag(MouseButton::Left),
+                    7,
+                    KeyModifiers::SHIFT
+                )),
+                BatchEvent::Event(mouse(
+                    MouseEventKind::Drag(MouseButton::Right),
+                    8,
+                    KeyModifiers::SHIFT
+                )),
+                BatchEvent::Event(mouse(MouseEventKind::Up(MouseButton::Left), 8, KeyModifiers::NONE)),
+            ]
+        );
+
+        let queue = RefCell::new(VecDeque::from([
+            mouse(MouseEventKind::Drag(MouseButton::Left), 10, KeyModifiers::NONE),
+            mouse(MouseEventKind::Drag(MouseButton::Right), 11, KeyModifiers::NONE),
+            mouse(MouseEventKind::Moved, 12, KeyModifiers::NONE),
+        ]));
+        let mut processed = Vec::new();
+        let stop = drain_input_batch(
+            16,
+            |_| Ok(!queue.borrow().is_empty()),
+            || queue.borrow_mut().pop_front().ok_or_else(|| io::Error::other("empty")),
+            |event| {
+                processed.push(event);
+                Ok(ControlFlow::Break(false))
+            },
+            || true,
+        )?;
+        assert!(!stop);
+        assert_eq!(
+            processed,
+            vec![
+                BatchEvent::Event(mouse(
+                    MouseEventKind::Drag(MouseButton::Left),
+                    10,
+                    KeyModifiers::NONE
+                )),
+                BatchEvent::Event(mouse(
+                    MouseEventKind::Drag(MouseButton::Right),
+                    11,
+                    KeyModifiers::NONE
+                )),
+            ]
+        );
+        assert_eq!(queue.borrow().len(), 1);
+
+        let queue = RefCell::new(VecDeque::from([
+            mouse(MouseEventKind::Drag(MouseButton::Left), 20, KeyModifiers::NONE),
+            Event::FocusLost,
+            mouse(MouseEventKind::Moved, 21, KeyModifiers::NONE),
+        ]));
+        let mut processed = Vec::new();
+        let stop = drain_input_batch(
+            16,
+            |_| Ok(!queue.borrow().is_empty()),
+            || queue.borrow_mut().pop_front().ok_or_else(|| io::Error::other("empty")),
+            |event| {
+                processed.push(event);
+                Ok(ControlFlow::Break(false))
+            },
+            || true,
+        )?;
+        assert!(!stop);
+        assert_eq!(
+            processed,
+            vec![
+                BatchEvent::Event(mouse(
+                    MouseEventKind::Drag(MouseButton::Left),
+                    20,
+                    KeyModifiers::NONE
+                )),
+                BatchEvent::Event(Event::FocusLost),
+            ]
+        );
+        assert_eq!(queue.borrow().len(), 1);
+
+        Ok(())
+    }
+
+    #[test]
+    fn drain_input_batch_coalesces_wheel_bursts_and_flushes_on_boundaries() -> io::Result<()> {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent};
+        use std::{cell::RefCell, collections::VecDeque};
+
+        let wheel = |kind: MouseEventKind, column: u16, row: u16, modifiers: KeyModifiers| {
+            Event::Mouse(MouseEvent { kind, column, row, modifiers })
+        };
+        let key_a = Event::Key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
+
+        let queue = RefCell::new(VecDeque::from([
+            wheel(MouseEventKind::ScrollDown, 5, 10, KeyModifiers::NONE),
+            wheel(MouseEventKind::ScrollDown, 5, 10, KeyModifiers::NONE),
+            wheel(MouseEventKind::ScrollUp, 5, 10, KeyModifiers::NONE),
+            wheel(MouseEventKind::ScrollDown, 5, 10, KeyModifiers::NONE),
+            wheel(MouseEventKind::ScrollUp, 6, 10, KeyModifiers::NONE),
+            wheel(MouseEventKind::ScrollDown, 6, 10, KeyModifiers::NONE),
+            wheel(MouseEventKind::ScrollUp, 6, 10, KeyModifiers::SHIFT),
+            wheel(MouseEventKind::ScrollUp, 6, 10, KeyModifiers::SHIFT),
+            key_a.clone(),
+            wheel(MouseEventKind::ScrollDown, 1, 2, KeyModifiers::NONE),
+        ]));
+        let mut processed = Vec::new();
+        let stop = drain_input_batch(
+            16,
+            |_| Ok(!queue.borrow().is_empty()),
+            || queue.borrow_mut().pop_front().ok_or_else(|| io::Error::other("empty")),
+            |event| {
+                processed.push(event);
+                Ok(ControlFlow::Continue(()))
+            },
+            || true,
+        )?;
+        assert!(!stop);
+        assert_eq!(
+            processed,
+            vec![
+                BatchEvent::Wheel {
+                    column: 5,
+                    row: 10,
+                    modifiers: KeyModifiers::NONE,
+                    delta: 2
+                },
+                BatchEvent::Wheel {
+                    column: 6,
+                    row: 10,
+                    modifiers: KeyModifiers::SHIFT,
+                    delta: -2
+                },
+                BatchEvent::Event(key_a),
+                BatchEvent::Wheel {
+                    column: 1,
+                    row: 2,
+                    modifiers: KeyModifiers::NONE,
+                    delta: 1
+                },
+            ]
+        );
+
+        let queue = RefCell::new(VecDeque::from([
+            wheel(MouseEventKind::ScrollDown, 3, 4, KeyModifiers::NONE),
+            wheel(MouseEventKind::ScrollDown, 3, 4, KeyModifiers::NONE),
+            wheel(MouseEventKind::ScrollUp, 3, 5, KeyModifiers::NONE),
+            wheel(MouseEventKind::ScrollUp, 3, 5, KeyModifiers::NONE),
+        ]));
+        let mut processed = Vec::new();
+        let stop = drain_input_batch(
+            16,
+            |_| Ok(!queue.borrow().is_empty()),
+            || queue.borrow_mut().pop_front().ok_or_else(|| io::Error::other("empty")),
+            |event| {
+                processed.push(event);
+                Ok(ControlFlow::Break(false))
+            },
+            || true,
+        )?;
+        assert!(!stop);
+        assert_eq!(
+            processed,
+            vec![
+                BatchEvent::Wheel {
+                    column: 3,
+                    row: 4,
+                    modifiers: KeyModifiers::NONE,
+                    delta: 2
+                },
+                BatchEvent::Wheel {
+                    column: 3,
+                    row: 5,
+                    modifiers: KeyModifiers::NONE,
+                    delta: -1
+                },
+            ]
+        );
+        assert_eq!(queue.borrow().len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn redraw_schedule_coalesces_status_updates_without_delaying_immediate_wakes() {
+        let t0 = Instant::now();
+        let mut schedule = RedrawSchedule::new(false);
+        assert!(!schedule.should_draw(t0, None));
+        assert_eq!(schedule.deadline(), None);
+
+        schedule.mark_status(t0);
+        assert!(!schedule.should_draw(t0, None));
+        assert_eq!(schedule.deadline(), Some(t0 + STATUS_COALESCE));
+
+        let t1 = t0 + Duration::from_millis(2);
+        schedule.mark_immediate();
+        assert!(schedule.should_draw(t1, None));
+        assert_eq!(schedule.deadline(), None);
+        schedule.clear();
+        assert!(!schedule.should_draw(t1, None));
+
+        schedule.mark_status(t1);
+        let t2 = t1 + Duration::from_millis(3);
+        schedule.mark_status(t2);
+        assert_eq!(schedule.deadline(), Some(t1 + STATUS_COALESCE));
+        assert!(!schedule.should_draw(t1 + Duration::from_millis(7), None));
+        assert!(schedule.should_draw(t1 + STATUS_COALESCE, None));
+        schedule.clear();
+        assert_eq!(schedule.deadline(), None);
+
+        let t3 = t1 + Duration::from_millis(10);
+        schedule.mark_status(t3);
+        let view_due = t3 + Duration::from_millis(1);
+        assert!(!schedule.should_draw(t3, Some(view_due)));
+        assert!(schedule.should_draw(view_due, Some(view_due)));
+        schedule.clear();
+        assert!(!schedule.should_draw(t3 + STATUS_COALESCE, None));
     }
 }
