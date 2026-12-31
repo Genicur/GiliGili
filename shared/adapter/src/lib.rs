@@ -17,7 +17,8 @@ use std::sync::Arc;
 
 #[cfg(feature = "memory-soak")]
 pub use bilibili::soak::{
-    connect as memory_soak, offline as offline_replay, screenshots as screenshot_replay,
+    BenchFixture, benchmark, connect as memory_soak, offline as offline_replay,
+    screenshots as screenshot_replay,
 };
 
 #[derive(Clone, Copy)]

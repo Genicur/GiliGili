@@ -23,6 +23,7 @@ pub const ROTATE: &str = "giligili.rotate";
 pub const CAN_ROTATE: &str = "giligili.canRotate";
 pub const SECURE: &str = "giligili.secure";
 pub const EXPORT_SETTINGS: &str = "giligili.exportSettings";
+pub const EXPORT_SUBTITLE: &str = "giligili.exportSubtitle";
 pub const INSTALL_UPDATE: &str = "giligili.installUpdate";
 pub const CLEAR_APP_DATA: &str = "giligili.clearAppData";
 pub const SAVE_MEDIA: &str = "giligili.saveMedia";

@@ -542,6 +542,7 @@ impl Default for VideoOptions {
 pub struct PlayerOptions {
     pub video: VideoOptions,
     pub subtitles: SubtitleOptions,
+    pub subtitle_languages: Option<crate::subtitles::Languages>,
     pub rates: Vec<u16>,
     pub hold_rate: HoldRate,
     pub end_behavior: Option<EndBehavior>,
@@ -559,6 +560,7 @@ impl Default for PlayerOptions {
         Self {
             video: VideoOptions::default(),
             subtitles: SubtitleOptions::default(),
+            subtitle_languages: None,
             rates: DEFAULT_RATES.to_vec(),
             hold_rate: HoldRate::Fixed(200),
             end_behavior: None,

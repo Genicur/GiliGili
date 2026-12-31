@@ -22,7 +22,10 @@ use app_core::{
 };
 use gpui_kit::{Context, PathPromptOptions, Task, Window, component::WindowExt};
 
-use media_core::playback::{Status, SubtitleDelay, SubtitleFile};
+use media_core::{
+    playback::{Status, SubtitleDelay, SubtitleFile, SubtitlePolicy},
+    subtitles::{Language, Languages, Mode, Selected},
+};
 use media_output::{Backend, Command, Player};
 
 use super::DetailView;
@@ -48,13 +51,6 @@ enum TrackLoad {
     Failed(String),
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum SubtitleSlot {
-    #[default]
-    Primary,
-    Secondary,
-}
-
 #[derive(Default)]
 pub(super) struct Subtitles {
     video: Option<(Bvid, NonZeroU64)>,
@@ -63,7 +59,6 @@ pub(super) struct Subtitles {
     selection: Selection,
     previous: Option<TrackId>,
     secondary: Option<TrackId>,
-    slot: SubtitleSlot,
     list: Option<list::SubtitleList>,
     active: Option<TrackId>,
     active_secondary: Option<TrackId>,
@@ -114,25 +109,11 @@ impl Track {
     }
 
     fn display(&self) -> (&str, Option<&'static str>) {
-        if matches!(self.source, TrackSource::Local) {
-            return (&self.label, Some("本地"));
-        }
-        let translated = app_core::subtitles::translated_language(&self.label);
-        let language = match translated.unwrap_or(&self.label) {
-            "English" | "en" | "ai-en" => "英语",
-            "English(US)" | "English (US)" | "en-US" => "英语（美国）",
-            "English(UK)" | "English (UK)" | "en-GB" => "英语（英国）",
-            "zh-Hans" => "中文（简体）",
-            "zh-Hant" => "中文（繁体）",
-            "zh" | "ai-zh" => "中文",
-            language => language,
-        };
-        let source = if translated.is_some() {
-            Some("AI 翻译")
-        } else {
-            self.automatic().then_some("AI 生成")
-        };
-        (language, source)
+        ui_core::format::subtitle_track(
+            &self.label,
+            self.automatic(),
+            matches!(self.source, TrackSource::Local),
+        )
     }
 
     fn title(&self) -> String {
@@ -178,6 +159,16 @@ impl Subtitles {
         }
     }
 
+    fn languages(&self) -> Vec<Option<Language>> {
+        self.tracks
+            .iter()
+            .map(|t| {
+                (!matches!(t.source, TrackSource::Local))
+                    .then(|| app_core::subtitles::language(&t.label, t.automatic()))
+            })
+            .collect()
+    }
+
     fn resolve_secondary(&self, primary: Option<TrackId>) -> Option<TrackId> {
         let primary = primary?;
         self.secondary.filter(|&id| id != primary && self.track(id).is_some())
@@ -195,7 +186,6 @@ impl Subtitles {
             }
             Selection::Off => {
                 self.secondary = None;
-                self.slot = SubtitleSlot::Primary;
             }
             Selection::Default => {}
         }
@@ -204,7 +194,6 @@ impl Subtitles {
     fn select_secondary_state(&mut self, primary: Option<TrackId>, id: Option<TrackId>) -> bool {
         let Some(primary) = primary else {
             self.secondary = None;
-            self.slot = SubtitleSlot::Primary;
             return false;
         };
         if let Some(id) = id {
@@ -305,7 +294,6 @@ impl Subtitles {
                 self.selection = Selection::Off;
                 self.secondary = None;
                 self.active_secondary = None;
-                self.slot = SubtitleSlot::Primary;
             } else if self.secondary == Some(id) {
                 self.secondary = None;
             }
@@ -465,25 +453,83 @@ impl DetailView {
         }
     }
 
+    fn default_subtitles(&self, policy: SubtitlePolicy) -> Option<Selected> {
+        if policy == SubtitlePolicy::Off {
+            return None;
+        }
+        let muted = self.player_volume().level == 0;
+        if self.options.subtitle_languages.is_none() {
+            return policy
+                .select(self.subtitles.tracks.iter().map(Track::automatic), muted)
+                .map(|primary| Selected { primary, secondary: None });
+        }
+        Selected::resolve(
+            &self.subtitles.languages(),
+            self.options.subtitle_languages.as_ref(),
+            policy,
+            muted,
+        )
+    }
+
     fn subtitle_target(&self) -> Option<TrackId> {
         match self.subtitles.selection {
             Selection::Off => None,
             Selection::Track(id) => self.subtitles.track(id).map(|track| track.id),
             Selection::Default => self
-                .options
-                .subtitles
-                .policy
-                .select(
-                    self.subtitles.tracks.iter().map(Track::automatic),
-                    self.player_volume().level == 0,
-                )
-                .and_then(|index| self.subtitles.tracks.get(index))
-                .map(|track| track.id),
+                .default_subtitles(self.options.subtitles.policy)
+                .map(|s| self.subtitles.tracks[s.primary].id),
         }
     }
 
-    fn secondary_subtitle_target(&self) -> Option<TrackId> {
-        self.subtitles.resolve_secondary(self.subtitle_target())
+    fn selected_subtitles(&self) -> Option<Selected> {
+        let primary = self.subtitle_target()?;
+        let index = |id| self.subtitles.tracks.iter().position(|t| t.id == id);
+        Some(Selected {
+            primary: index(primary)?,
+            secondary: self.subtitles.resolve_secondary(Some(primary)).and_then(index),
+        })
+    }
+
+    fn remember_subtitles(&mut self, languages: Option<Languages>, cx: &mut Context<Self>) {
+        if self.options.subtitle_languages != languages {
+            self.edit_options(cx, |options| options.subtitle_languages = languages);
+        }
+    }
+
+    fn choose_subtitles(&mut self, selected: Selected, cx: &mut Context<Self>) {
+        self.activate_subtitles(selected, cx);
+        if self.options.subtitle_languages.is_some()
+            && let Some(languages) = selected.languages(&self.subtitles.languages())
+        {
+            self.remember_subtitles(Some(languages), cx);
+        }
+    }
+
+    fn activate_subtitles(&mut self, selected: Selected, cx: &mut Context<Self>) {
+        let primary = self.subtitles.tracks[selected.primary].id;
+        let secondary = selected.secondary.map(|i| self.subtitles.tracks[i].id);
+        if self.subtitles.secondary == Some(primary)
+            && secondary == self.subtitles.active
+            && let Some(delay) = self.subtitle_delay()
+        {
+            self.subtitles.tracks[selected.primary].delay = delay;
+        }
+        self.subtitles.select_primary_state(Selection::Track(primary));
+        self.subtitles.select_secondary_state(Some(primary), secondary);
+        self.commit_subtitles(cx);
+    }
+
+    fn choose_subtitle_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
+        if let Some(s) = Selected::with_mode(
+            mode,
+            &self.subtitles.languages(),
+            self.options.subtitle_languages.as_ref(),
+            self.selected_subtitles(),
+        ) {
+            self.choose_subtitles(s, cx);
+        } else {
+            self.select_subtitle(Selection::Off, cx);
+        }
     }
 
     fn start_track_load(&mut self, id: TrackId, cx: &mut Context<Self>) {
@@ -539,7 +585,14 @@ impl DetailView {
     }
 
     pub(super) fn sync_subtitles(&mut self, cx: &mut Context<Self>) {
-        let primary = self.subtitle_target();
+        let primary = if self.subtitles.selection == Selection::Default {
+            let selected = self.default_subtitles(self.options.subtitles.policy);
+            self.subtitles.secondary =
+                selected.and_then(|s| s.secondary).map(|i| self.subtitles.tracks[i].id);
+            selected.map(|s| self.subtitles.tracks[s.primary].id)
+        } else {
+            self.subtitle_target()
+        };
         if let Some(id) = primary {
             if self.subtitles.secondary == Some(id) {
                 self.subtitles.secondary = None;
@@ -550,7 +603,6 @@ impl DetailView {
             }
         } else {
             self.subtitles.secondary = None;
-            self.subtitles.slot = SubtitleSlot::Primary;
             if self.subtitles.active.is_some() || self.subtitles.active_secondary.is_some() {
                 self.apply_subtitle(None, None, cx);
             }
@@ -614,6 +666,11 @@ impl DetailView {
     pub(super) fn toggle_captions(&mut self, cx: &mut Context<Self>) {
         let selection = if self.captions_menu_state() == Some(true) {
             Selection::Off
+        } else if self.options.subtitle_languages.is_some()
+            && let Some(selected) = self.default_subtitles(SubtitlePolicy::PreferManual)
+        {
+            self.activate_subtitles(selected, cx);
+            return;
         } else if let Some(id) = self.subtitles.preferred_track() {
             Selection::Track(id)
         } else {
@@ -628,20 +685,20 @@ impl DetailView {
     }
 
     fn select_subtitle(&mut self, selection: Selection, cx: &mut Context<Self>) {
-        self.subtitles.select_primary_state(selection);
-        if self.subtitle_error().is_some() {
-            self.apply_subtitle(None, None, cx);
-        }
-        self.sync_subtitles(cx);
-        cx.notify();
-    }
-
-    fn select_secondary_subtitle(&mut self, id: Option<TrackId>, cx: &mut Context<Self>) {
-        let primary = self.subtitle_target();
-        if !self.subtitles.select_secondary_state(primary, id) {
-            cx.notify();
+        if let Selection::Track(id) = selection
+            && let Some(index) = self.subtitles.tracks.iter().position(|t| t.id == id)
+        {
+            let selected = self
+                .selected_subtitles()
+                .map_or(Selected { primary: index, secondary: None }, |s| s.pick(false, index));
+            self.choose_subtitles(selected, cx);
             return;
         }
+        self.subtitles.select_primary_state(selection);
+        self.commit_subtitles(cx);
+    }
+
+    fn commit_subtitles(&mut self, cx: &mut Context<Self>) {
         if self.subtitle_error().is_some() {
             self.apply_subtitle(None, None, cx);
         }
@@ -729,8 +786,11 @@ impl DetailView {
                 match result {
                     Some(Ok((label, file))) => {
                         let id = view.subtitles.push_local_track(label, file);
-                        if for_secondary && view.subtitle_target().is_some() {
-                            view.select_secondary_subtitle(Some(id), cx);
+                        if for_secondary && let Some(selected) = view.selected_subtitles() {
+                            view.choose_subtitles(
+                                selected.pick(true, view.subtitles.tracks.len() - 1),
+                                cx,
+                            );
                         } else {
                             view.select_subtitle(Selection::Track(id), cx);
                         }
@@ -759,11 +819,7 @@ impl DetailView {
         if self.subtitles.dialog.is_some() {
             return;
         }
-        let extension = match format {
-            SubtitleFormat::WebVtt => "vtt",
-            SubtitleFormat::Srt => "srt",
-            SubtitleFormat::Json => "json",
-        };
+        let extension = format.extension();
         let title = match &self.detail {
             super::Load::Ready(video) => Some(video.detail.title.as_str()),
             _ => None,
@@ -1023,10 +1079,8 @@ mod tests {
         assert_eq!(state.secondary, None);
 
         assert!(state.select_secondary_state(Some(secondary), Some(primary)));
-        state.slot = SubtitleSlot::Secondary;
         state.select_primary_state(Selection::Off);
         assert_eq!(state.secondary, None);
-        assert_eq!(state.slot, SubtitleSlot::Primary);
     }
 
     #[test]

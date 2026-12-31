@@ -80,14 +80,29 @@ For all installations except Flatpak, open a new terminal and run `gili` or `gil
 
 ## Disclaimer and license
 
-GiliGili is an unofficial Bilibili client developed as a personal project for learning, research, and testing. Please follow applicable laws and platform rules, including the [Bilibili User Agreement](https://www.bilibili.com/blackboard/account-useragreement.html).
+GiliGili is an independent client developed as a personal project for learning, research, and testing. It is unaffiliated with Bilibili. Before using it, please review and follow the [Bilibili User Agreement](https://www.bilibili.com/blackboard/account-useragreement.html), other platform rules, and applicable laws and regulations. Do not scrape platform data in bulk without permission.
 
-All rights to videos, live streams, danmaku, and other content displayed in the client remain with their respective owners. GiliGili is available under the [MIT License](LICENSE).
+- **Access** — GiliGili respects the permissions Bilibili returns for playback and download requests. It provides no way to bypass paywalls, membership requirements, or regional restrictions.
+- **Content rights** — Rights to videos, live streams, danmaku, and other content remain with their respective owners. Unless you have additional permission, use downloaded or cached content only for personal, noncommercial purposes and do not repost or share it publicly.
+- **Risks** — Using a third-party client may trigger platform safeguards that limit features or restrict your account. Please consider these risks. You are responsible for how you use the client and the consequences of your actions.
+
+GiliGili is provided as is, without warranty, under the [MIT License](LICENSE). This license covers the software only and grants no rights to Bilibili content.
 
 ## Acknowledgments
+
+Heartfelt thanks to the authors and contributors of the following open-source projects.
 
 - [PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus)
 - [GPUI](https://gpui.rs/)
 - [GPUI Kit](https://github.com/longbridge/gpui-kit)
+- [NSH](https://github.com/longbridge/nsh)
 - [libmpv](https://github.com/mpv-player/mpv)
+- [FFmpeg](https://ffmpeg.org/)
+- [Media3](https://github.com/androidx/media)
+- [Anime4K](https://github.com/bloc97/Anime4K)
+- [ArtCNN](https://github.com/Artoriuz/ArtCNN)
+- [FSRCNNX](https://github.com/igv/FSRCNN-TensorFlow)
+- [AMD FidelityFX](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK)
+- [material-colors](https://github.com/Aiving/material-colors)
 - [Iconoir](https://github.com/iconoir-icons/iconoir)
+- All other open-source projects that GiliGili relies on

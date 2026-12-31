@@ -1,3 +1,5 @@
+mod special;
+
 use std::{
     cell::Cell,
     io,
@@ -34,11 +36,17 @@ pub enum ProbeScenario {
     Hidden,
     DetailUi,
     IdleAnim,
+    MixedDanmaku,
+    Comments,
+    HomeScroll,
 }
 
 impl ProbeScenario {
     pub fn parse(value: &str) -> Option<Self> {
         match value {
+            "mixed-danmaku" => Some(Self::MixedDanmaku),
+            "comments" => Some(Self::Comments),
+            "home-scroll" => Some(Self::HomeScroll),
             "switch" => Some(Self::Switch),
             "hidden" => Some(Self::Hidden),
             "detail-ui" => Some(Self::DetailUi),
@@ -82,11 +90,22 @@ pub fn run_probe(
         run_idle_anim_probe();
         return;
     }
-    let Some(url) = url.filter(|url| !url.is_empty()) else {
-        eprintln!("探针场景缺少测试视频地址");
-        std::process::exit(2);
+    let backend = match scenario {
+        ProbeScenario::HomeScroll | ProbeScenario::Comments => {
+            Clips::new(backend, MediaInput::Http(String::new()))
+        }
+        _ => {
+            let Some(url) = url.filter(|url| !url.is_empty()) else {
+                eprintln!("探针场景缺少测试视频地址");
+                std::process::exit(2);
+            };
+            if scenario == ProbeScenario::MixedDanmaku {
+                Clips::new(backend, MediaInput::File(url.into()))
+            } else {
+                Clips::with_distinct_volume(backend, MediaInput::Http(url))
+            }
+        }
     };
-    let backend = Clips::with_distinct_volume(backend, MediaInput::Http(url));
     let backend = move |_: Application| backend;
     crate::run_with(local, backend, connect, false, move |window, cx| {
         cx.spawn_in(window, async move |main, cx| {
@@ -95,6 +114,10 @@ pub fn run_probe(
                 ProbeScenario::Hidden => run_hidden(main, cx).await,
                 ProbeScenario::DetailUi => run_detail_ui(main, cx).await,
                 ProbeScenario::IdleAnim => Ok(()),
+                ProbeScenario::MixedDanmaku => special::mixed(main, cx).await,
+                ProbeScenario::Comments | ProbeScenario::HomeScroll => {
+                    special::scroll(main, scenario, cx).await
+                }
             };
             if let Err(error) = result {
                 eprintln!("性能探针中止，{error:#}");

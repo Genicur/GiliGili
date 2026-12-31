@@ -198,12 +198,42 @@ impl Scene {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum Special {
+    MixedDanmaku,
+    Comments,
+    SrGeneral,
+    SrAnime,
+    HomeScroll,
+    SrGeneralFast,
+    SrAnimeFast,
+}
+
+pub const SPECIAL_PROFILE: &str = "macos-special";
+
+impl Special {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::MixedDanmaku => "mixed-danmaku",
+            Self::Comments => "comments",
+            Self::SrGeneral => "sr-general",
+            Self::SrAnime => "sr-anime",
+            Self::HomeScroll => "home-scroll",
+            Self::SrGeneralFast => "sr-general-fast",
+            Self::SrAnimeFast => "sr-anime-fast",
+        }
+    }
+}
+
 pub fn is_registered_scene(name: &str) -> bool {
-    SCENES.iter().any(|spec| spec.name == name)
+    scene_names().any(|scene| scene == name)
 }
 
 pub fn scene_names() -> impl Iterator<Item = &'static str> {
-    SCENES.iter().map(|spec| spec.name)
+    SCENES
+        .iter()
+        .map(|spec| spec.name)
+        .chain(Special::value_variants().iter().map(|s| s.name()))
 }
 
 pub fn selected_scenes(suite: Suite, only: &[Scene]) -> Vec<Scene> {
@@ -291,7 +321,7 @@ impl PerfStore {
         if primary.try_exists()? {
             return read_report(&primary);
         }
-        if self.legacy_macos_fallback {
+        if self.legacy_macos_fallback && profile != SPECIAL_PROFILE {
             let legacy = self.root.join("baseline.json");
             if legacy.try_exists()? {
                 return read_report(&legacy);
@@ -305,7 +335,7 @@ impl PerfStore {
         if primary.try_exists()? {
             return read_report(&primary);
         }
-        if self.legacy_macos_fallback {
+        if self.legacy_macos_fallback && profile != SPECIAL_PROFILE {
             let legacy = self.root.join("latest.json");
             if legacy.try_exists()? {
                 return read_report(&legacy);
@@ -373,6 +403,16 @@ fn format_change(key: &str, old: f64, now: f64) -> String {
     }
 }
 
+fn worst_value(record: &Record, key: &str) -> f64 {
+    let higher_is_better = key.ends_with(" FPS") || key.ends_with("cues") || key == "Painted covers";
+    record
+        .rounds
+        .iter()
+        .filter_map(|r| r.values.get(key).copied())
+        .reduce(if higher_is_better { f64::min } else { f64::max })
+        .unwrap_or_default()
+}
+
 pub fn show(name: &str, record: &Record, prior: Option<&Record>) -> Result<()> {
     println!(
         "\n{name:<22} {:>12} {:>12} {:>12} {:>12}",
@@ -389,11 +429,7 @@ pub fn show(name: &str, record: &Record, prior: Option<&Record>) -> Result<()> {
             metrics::median(r.rounds.iter().filter_map(|round| round.values.get(key).copied()))
         };
         let now = values(record).context("无有效结果")?;
-        let worst = record
-            .rounds
-            .iter()
-            .filter_map(|round| round.values.get(key).copied())
-            .fold(0., f64::max);
+        let worst = worst_value(record, key);
         let mut change = String::from("—");
         let mut base = String::from("—");
         if let Some(old) = comparable.and_then(values) {
@@ -405,11 +441,15 @@ pub fn show(name: &str, record: &Record, prior: Option<&Record>) -> Result<()> {
                 delta.signum() * 100.
             };
             change = format_change(key, old, now);
-            let color = if delta.abs() < 0.1 || pct.abs() < 5. {
+            let color = if key.ends_with("cues")
+                || key == "Painted covers"
+                || delta.abs() < 0.1
+                || pct.abs() < 5.
+            {
                 0
-            } else if delta < 0. {
+            } else if (delta < 0.) != key.ends_with(" FPS") {
                 32
-            } else if pct < 15. {
+            } else if pct.abs() < 15. {
                 33
             } else {
                 31
@@ -462,11 +502,7 @@ pub fn render_pair_markdown(
                 metrics::median(r.rounds.iter().filter_map(|round| round.values.get(key).copied()))
             };
             let now = values(record).context("无有效结果")?;
-            let worst = record
-                .rounds
-                .iter()
-                .filter_map(|round| round.values.get(key).copied())
-                .fold(0., f64::max);
+            let worst = worst_value(record, key);
             let (base_col, change_col) = match comparable.and_then(values) {
                 Some(old) => (format!("{old:.2}"), format_change(key, old, now)),
                 None => ("—".into(), "—".into()),
@@ -589,6 +625,26 @@ mod tests {
     }
 
     #[test]
+    fn special_reports_are_comparable_but_excluded_from_every_suite() -> Result<()> {
+        let mut report = Report::new();
+        for &scene in Special::value_variants() {
+            let name = scene.name();
+            assert_eq!(Special::from_str(name, false).unwrap(), scene);
+            assert!(Scene::from_str(name, false).is_err());
+            assert!(selected_scenes(Suite::All, &[]).iter().all(|s| s.spec().name != name));
+            let mut record = sample_record("Overlay FPS", 60., Some(name));
+            let mut slow = Round::default();
+            slow.add("Overlay FPS", 45.);
+            record.rounds.push(slow);
+            assert_eq!(worst_value(&record, "Overlay FPS"), 45.);
+            assert!(report.insert(name.to_owned(), record).is_none());
+        }
+        validate_report(&report)?;
+        assert_eq!(ordered_scenes(&report).len(), report.len());
+        Ok(())
+    }
+
+    #[test]
     fn selected_scenes_respects_suites_and_canonical_order() {
         assert_eq!(
             selected_scenes(Suite::Core, &[]),
@@ -699,6 +755,7 @@ mod tests {
         save(&dir.path().join("baseline.json"), &legacy)?;
         let loaded_legacy = store.load_baseline("macos-aarch64-native")?;
         assert!(loaded_legacy.contains_key("startup"));
+        assert!(store.load_baseline("macos-special")?.is_empty());
 
         let incoming = dir.path().join("incoming.json");
         let mut mobile = Report::new();

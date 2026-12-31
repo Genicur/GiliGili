@@ -282,6 +282,7 @@ async fn drawn(cx: &mut AsyncWindowContext) -> Result<()> {
 }
 
 enum MediaInput {
+    File(PathBuf),
     Files(PathBuf),
     Http(String),
 }
@@ -313,6 +314,7 @@ impl<B> Clips<B> {
             .and_then(|id| id.parse::<NonZeroU64>().ok())
             .ok_or_else(|| io::Error::other("测试媒体地址无效"))?;
         match &self.input {
+            MediaInput::File(path) => Ok(Source::File(path.clone())),
             MediaInput::Files(dir) => Ok(Source::File(dir.join(format!("{cid}.mp4")))),
             MediaInput::Http(url) => {
                 media.candidates[0].url.clone_from(url);

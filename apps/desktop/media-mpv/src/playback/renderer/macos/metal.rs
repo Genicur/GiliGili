@@ -32,7 +32,11 @@ pub(super) struct Submission {
 impl Submission {
     pub(super) fn complete(&self) -> Result<bool, String> {
         match self.command.status() {
-            MTLCommandBufferStatus::Completed => Ok(true),
+            MTLCommandBufferStatus::Completed => {
+                #[cfg(test)]
+                crate::playback::tests::special::record_gpu(&*self.command);
+                Ok(true)
+            }
             MTLCommandBufferStatus::Error => Err("Metal 视频指令执行失败".into()),
             _ => Ok(false),
         }
@@ -224,7 +228,10 @@ impl Metal {
                     .is_none_or(|model| model.quality != *quality || model.size != size)
                 {
                     self.general = None;
-                    self.general = Some(LumaNetwork::new(&device, &self.library, *quality, size)?);
+                    let network = LumaNetwork::new(&device, &self.library, *quality, size)?;
+                    #[cfg(test)]
+                    crate::playback::tests::special::record_textures(&network.scratch);
+                    self.general = Some(network);
                 }
                 let model = self.general.as_ref().ok_or("通用超分不可用")?;
                 encode(&|encoder| model.encode(encoder, &src, &dst, params))?;
@@ -236,7 +243,10 @@ impl Metal {
                     .is_none_or(|network| network.first.kind != *kind || network.size != size)
                 {
                     self.network = None;
-                    self.network = Some(AnimePipeline::new(&device, &self.library, *kind, size)?);
+                    let network = AnimePipeline::new(&device, &self.library, *kind, size)?;
+                    #[cfg(test)]
+                    crate::playback::tests::special::record_textures(&network.scratch);
+                    self.network = Some(network);
                 }
                 let network = self.network.as_ref().ok_or("Anime4K 不可用")?;
                 encode(&|encoder| network.encode(encoder, &src, &dst, yuv, mirrored))?;

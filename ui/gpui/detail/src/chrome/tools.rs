@@ -155,7 +155,7 @@ impl DetailView {
                 (ControlPanel::Speed, super::speed::WIDTH * scale, Some(self.speed_options(cx)))
             }
             Some(ControlPanel::Subtitles | ControlPanel::SubtitleList) if layout.compact() => {
-                let (width, content) = self.subtitle_panel(window, cx);
+                let (width, content) = self.subtitle_panel(width, window, cx);
                 (ControlPanel::Subtitles, width, content)
             }
             _ => tools(tools_width, None),

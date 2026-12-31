@@ -336,7 +336,44 @@ struct Summary<'a> {
     scroll: Option<ScrollUsage>,
 }
 
-fn summarize(client: &Client) -> Result<Summary<'_>> {
+#[derive(Clone, Copy)]
+pub(super) enum HomeMemory {
+    Mean,
+    Median,
+}
+
+impl HomeMemory {
+    pub(super) fn for_report(data: &Benchmark) -> Self {
+        match data.platform.as_deref() {
+            None | Some("macos") => Self::Mean,
+            _ => Self::Median,
+        }
+    }
+
+    pub(super) fn usage(self, samples: &[Usage]) -> Result<Usage> {
+        let cpu = median(samples.iter().map(|s| s.cpu)).context("缺少首页 CPU 采样")?;
+        let values = samples.iter().map(|s| s.memory_mb);
+        let memory_mb = match self {
+            Self::Mean => values.sum::<f64>() / samples.len() as f64,
+            Self::Median => median(values).context("缺少首页内存采样")?,
+        };
+        Ok(Usage { cpu, memory_mb })
+    }
+
+    pub(super) fn rounds_label(self, runs: usize) -> String {
+        let rounds = match runs {
+            1 => return "单轮实测".into(),
+            3 => "三轮".to_owned(),
+            _ => format!("{runs} 轮"),
+        };
+        match self {
+            Self::Mean => format!("首页静置内存取{rounds}平均值，其余指标取中位数"),
+            Self::Median => format!("各项取{rounds}中位数"),
+        }
+    }
+}
+
+fn summarize(client: &Client, home_memory: HomeMemory) -> Result<Summary<'_>> {
     let scroll = client
         .scroll
         .as_deref()
@@ -353,10 +390,7 @@ fn summarize(client: &Client) -> Result<Summary<'_>> {
         .transpose()?;
     Ok(Summary {
         client,
-        home: Usage {
-            cpu: median(client.home.iter().map(|s| s.cpu)).context("缺少首页 CPU 采样")?,
-            memory_mb: median(client.home.iter().map(|s| s.memory_mb)).context("缺少首页内存采样")?,
-        },
+        home: home_memory.usage(&client.home)?,
         daily: Usage {
             cpu: median(client.daily.iter().map(|s| s.cpu)).context("缺少 1080p CPU 采样")?,
             memory_mb: median(client.daily.iter().map(|s| s.memory_mb))
@@ -373,14 +407,6 @@ fn summarize(client: &Client) -> Result<Summary<'_>> {
 
 fn escape(s: &str) -> String {
     s.replace('|', "&#124;").replace(['\n', '\r'], " ")
-}
-
-fn rounds_label(runs: usize) -> String {
-    match runs {
-        1 => "单轮实测".into(),
-        3 => "各项取三轮中位数".into(),
-        _ => format!("各项取 {runs} 轮中位数"),
-    }
 }
 
 fn memory_note(metric: Option<&str>) -> &'static str {
@@ -417,7 +443,8 @@ fn playback_timing(data: &Benchmark, client: &Client) -> PlaybackTiming {
 #[cfg(target_os = "linux")]
 pub fn render_single_markdown(data: &Benchmark) -> Result<String> {
     let client = data.validate_giligili()?;
-    let summary = summarize(client)?;
+    let home_memory = HomeMemory::for_report(data);
+    let summary = summarize(client, home_memory)?;
     let runs = client.cold_s.len();
     let timing = playback_timing(data, client);
     let mut md = format!(
@@ -425,7 +452,7 @@ pub fn render_single_markdown(data: &Benchmark) -> Result<String> {
         escape(&data.date),
         escape(&data.environment),
         escape(&client.version),
-        rounds_label(runs),
+        home_memory.rounds_label(runs),
         escape(&client.version),
     );
     writeln!(md, "| 1080p 在线播放 · CPU（%） | {:.2} |", summary.daily.cpu)?;
@@ -522,8 +549,12 @@ pub fn render_comparison(
         );
     }
 
-    let base = summarize(base_client)?;
-    let cand = summarize(cand_client)?;
+    let home_memory = match (HomeMemory::for_report(baseline), HomeMemory::for_report(candidate)) {
+        (HomeMemory::Mean, HomeMemory::Mean) => HomeMemory::Mean,
+        _ => HomeMemory::Median,
+    };
+    let base = summarize(base_client, home_memory)?;
+    let cand = summarize(cand_client, home_memory)?;
     let runs = base_client.cold_s.len();
 
     let base_label = escape(&base_client.version);
@@ -537,7 +568,7 @@ pub fn render_comparison(
     let mut md = format!(
         "# 跨版本性能对比\n\n{date} · {} · {}\n\n| 指标 | {base_label} | {cand_label} | 变化幅度 |\n|:--|--:|--:|--:|\n",
         escape(&candidate.environment),
-        rounds_label(runs),
+        home_memory.rounds_label(runs),
     );
 
     let rows: [(&str, f64, f64, bool, usize); 7] = [
@@ -772,7 +803,11 @@ mod tests {
         assert!(md.contains("| 首页静置 · CPU（%） | 0.00 | 0.20 | +0.20 pp |"));
         assert!(md.contains("| 启动耗时（s） | 0.250 | 0.200 | -0.050 (-20.0%) |"));
         assert!(md.contains("| 安装包（MB） | 40.00 | 36.00 | -4.00 (-10.0%) |"));
-        let macos = Benchmark::published()?;
+        let mut macos = Benchmark::published()?;
+        macos.clients[0].version = "0.1.24".into();
+        for sample in &mut macos.clients[0].daily {
+            sample.cpu = 8.05;
+        }
         let linux = sample_benchmark("v0.1.25-preview.3", 1.0, 1.0, 0.200);
         let published = render_comparison(&macos, &linux, true)?;
         assert!(published.contains("| 指标 | 0.1.24 | v0.1.25-preview.3 | 变化幅度 |"));
@@ -900,7 +935,27 @@ mod tests {
     }
 
     #[test]
-    fn summary_uses_measured_medians_and_matches_the_published_report() -> Result<()> {
+    fn desktop_home_memory_uses_the_mean_without_changing_other_medians() -> Result<()> {
+        let mut data = Benchmark::published()?;
+        let client = &mut data.clients[0];
+        for (sample, value) in client.home.iter_mut().zip([1., 2., 9.]) {
+            sample.cpu = value;
+            sample.memory_mb = value * 10.;
+        }
+        client.daily.clone_from(&client.home);
+        let (md, html) = render::desktop_report(&data)?;
+        let comparison = render_comparison(&data, &data, false)?;
+        for report in [&md, &comparison] {
+            assert!(report.contains("| 首页静置 · 内存（MB） | 40.00 |"));
+            assert!(report.contains("| 首页静置 · CPU（%） | 2.00 |"));
+            assert!(report.contains("| 1080p 在线播放 · 内存（MB） | 20.00 |"));
+        }
+        assert!(html.contains("<strong>40.00</strong>"));
+        Ok(())
+    }
+
+    #[test]
+    fn summary_matches_the_published_report() -> Result<()> {
         let mut data = Benchmark::published()?;
         data.clients.reverse();
         data.validate()?;

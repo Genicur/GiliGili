@@ -646,6 +646,12 @@ impl CommentsView {
         self.content().map(|content| content.subject)
     }
 
+    #[cfg(feature = "memory-soak")]
+    pub fn probe_scroll(&self) -> Option<ScrollHandle> {
+        self.page.page().filter(|page| page.items.len() == 10_000)?;
+        Some(self.scroll.active().target.area().clone())
+    }
+
     pub fn total_count(&self) -> Option<u64> {
         self.page.page().and_then(|page| page.total)
     }

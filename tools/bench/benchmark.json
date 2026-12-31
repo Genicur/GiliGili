@@ -1,6 +1,6 @@
 {
   "environment": "Apple M5 · 16 GB · macOS 26.7.2",
-  "date": "2026-12-12 至 2026-12-22",
+  "date": "2026-12-12 至 2026-12-22（其他三端） · 2026-12-31（GiliGili）",
   "daily": "BV1GJ411x7h7",
   "four_k": "BV1R1e4zKEh1",
   "codec": "H.264（AVC）",
@@ -9,26 +9,26 @@
   "clients": [
     {
       "name": "giligili",
-      "version": "0.1.24",
-      "package_mb": 21.892096,
+      "version": "0.2.0-preview.30",
+      "package_mb": 23.91296,
       "cold_s": [
-        0.142731334,
-        0.194571125,
-        0.174821417
+        1.216,
+        0.166,
+        0.165
       ],
       "tab_s": [],
       "home": [
         {
           "cpu": 0.0,
-          "memory_mb": 98.042888
+          "memory_mb": 110.462
         },
         {
           "cpu": 0.0,
-          "memory_mb": 129.6968
+          "memory_mb": 97.3712
         },
         {
-          "cpu": 0.0,
-          "memory_mb": 92.275696
+          "cpu": 0.02,
+          "memory_mb": 109.8885
         }
       ],
       "playback_timing": {
@@ -38,30 +38,30 @@
       "danmaku_off_verified": true,
       "daily": [
         {
-          "cpu": 7.989221783286758,
-          "memory_mb": 190.563504
+          "cpu": 8.11,
+          "memory_mb": 188.93
         },
         {
-          "cpu": 8.045768951618586,
-          "memory_mb": 185.173144
+          "cpu": 8.18,
+          "memory_mb": 181.58
         },
         {
-          "cpu": 8.220739680828942,
-          "memory_mb": 189.801648
+          "cpu": 8.42,
+          "memory_mb": 193.71
         }
       ],
       "four_k": [
         {
-          "cpu": 15.53036663172698,
-          "memory_mb": 211.969224
+          "cpu": 14.52,
+          "memory_mb": 215.11
         },
         {
-          "cpu": 15.481651538670544,
-          "memory_mb": 216.474872
+          "cpu": 14.5,
+          "memory_mb": 222.25
         },
         {
-          "cpu": 15.44938304736316,
-          "memory_mb": 206.17748
+          "cpu": 14.63,
+          "memory_mb": 215.56
         }
       ]
     },

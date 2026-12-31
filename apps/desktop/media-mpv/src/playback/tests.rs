@@ -1,4 +1,6 @@
 pub(super) mod network;
+#[cfg(target_os = "macos")]
+pub(super) mod special;
 
 use std::{
     future::Future,

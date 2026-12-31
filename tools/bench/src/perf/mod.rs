@@ -3,6 +3,8 @@ mod apple;
 pub mod desktop;
 mod mobile;
 mod remote;
+#[cfg(target_os = "macos")]
+mod special;
 
 use crate::{
     platform::{Environment, install_interrupt_handler},
@@ -44,6 +46,9 @@ pub struct Options {
 
 #[derive(Subcommand)]
 enum Action {
+    #[cfg(target_os = "macos")]
+    #[command(about = "macOS 独立专项：万条混合弹幕、评论滚动、Metal 超分（需接电）")]
+    Special(special::Options),
     #[command(about = "Android 核心离线回归采样（package/startup/idle/1080p/4k/opening）")]
     Android(Box<android::Options>),
     #[command(about = "iOS 模拟器性能采样")]
@@ -168,6 +173,8 @@ pub fn run(options: Options) -> Result<()> {
             install_interrupt_handler()?;
         }
         return match action {
+            #[cfg(target_os = "macos")]
+            Action::Special(args) => special::run(args),
             Action::Android(args) => android::run(*args),
             Action::Ios(args) => apple::run(apple::Platform::Ios, *args),
             Action::Tvos(args) => apple::run(apple::Platform::Tvos, *args),

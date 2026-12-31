@@ -5050,6 +5050,7 @@ dependencies = [
  "objc2-metal 0.3.2",
  "rcgen",
  "rustls",
+ "serde_json",
  "sha2 0.10.9",
  "smallvec",
  "tempfile",

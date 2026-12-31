@@ -23,8 +23,8 @@ fn tablet_transcript_keeps_fullscreen_and_caption_policy() -> Result<(), String>
         .clone();
     ui.press("label:进入全屏")?;
     ui.press("id:player-captions")?;
-    expect(&mut ui, "text:字幕文本与搜索")?;
-    ui.press("text:字幕文本与搜索")?;
+    expect(&mut ui, "id:caption-reader")?;
+    ui.press("id:caption-reader")?;
     expect(&mut ui, "id:fullscreen-reader")?;
     assert!(stage_size(&ui)?.width.0 < 1280.);
     ui.clear_commands();

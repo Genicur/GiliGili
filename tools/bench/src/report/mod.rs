@@ -1,6 +1,7 @@
 pub mod android;
 pub mod perf;
 mod render;
+mod special;
 pub mod showcase;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -31,6 +32,12 @@ pub struct CompareArgs {
     pub allow_env_diff: bool,
     #[arg(long, value_name = "FILE", help = "将对比 Markdown 写入指定文件")]
     pub out: Option<PathBuf>,
+    #[arg(
+        long, value_name = "DIR", requires = "second",
+        conflicts_with_all = ["allow_env_diff", "profile", "out"],
+        help = "将两份同条件报告的弹幕、评论与两个质量档超分导出为 HTML 和 PNG"
+    )]
+    pub special_chart: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -141,6 +148,9 @@ pub fn compare(args: CompareArgs) -> Result<()> {
     let (Some(baseline), Some(candidate)) = (args.first.as_deref(), args.second.as_deref()) else {
         bail!("请提供两份报告路径 <BASELINE> <CANDIDATE>，或使用 --profile <PROFILE> [CANDIDATE]");
     };
+    if let Some(dir) = args.special_chart {
+        return special::export(&perf::read_report(baseline)?, &perf::read_report(candidate)?, &dir);
+    }
     let rendered = render_file_comparison(baseline, candidate, args.allow_env_diff)?;
     write_output(args.out.as_deref(), &rendered)
 }
@@ -155,7 +165,8 @@ mod tests {
     fn auto_detects_and_compares_all_legacy_and_current_report_formats() -> Result<()> {
         let dir = tempfile::tempdir()?;
 
-        let published = showcase::Benchmark::published()?;
+        let mut published = showcase::Benchmark::published()?;
+        published.clients[0].version = "0.1.24".into();
         let base_show = dir.path().join("bench-a.json");
         let cand_show = dir.path().join("bench-b.json");
         fs::write(&base_show, serde_json::to_vec(&published)?)?;

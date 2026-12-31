@@ -1,0 +1,12 @@
+<!DOCTYPE html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>GiliGili Benchmark · {old} 与 {new}</title>
+<style>{common}
+{css}</style>
+<body><header><h1>GiliGili Benchmark</h1><div class="legend"><span class="old"><i></i>{old}</span><span class="new"><i></i>{new}</span></div></header>
+<main>{body}</main>
+<aside>
+<p><b>测试环境</b><span>{chip} · {gb} GB · macOS {os} · 全程接电 · {runs} 轮中位数 · 各图独立刻度，变化幅度相对 {old} 计算。</span></p>
+<p><b>混合弹幕</b><span>离线 1080p60 · 200 秒 · 每秒 50 条，含滚动 7,000 条，顶部、底部和高级弹幕各 1,000 条。</span></p>
+<p><b>绘制统计</b><span>两版全片实际绘制的弹幕分别为 {before} 条和 {after} 条（按 ID 去重）。CPU、内存和弹幕帧率取第 5–185 秒。</span></p>
+<p><b>评论滚动</b><span>离线载入 10,000 条评论，每轮向下滚动 17,280 像素后返回顶部，共 360 步。</span></p>
+<p><b>超分测试</b><span>本地 H.264 视频 · 1280 × 720 → 2560 × 1440 · 30 FPS · VideoToolbox 硬解 · Metal 超分。</span></p>
+<p><b>测试范围</b><span>弹幕和评论测桌面应用（1120 × 821），超分仅测播放后端。中间纹理已计入进程内存。</span></p></aside></body></html>

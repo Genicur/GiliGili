@@ -64,3 +64,7 @@ cc = "1"
 anyhow = "1"
 sha2.workspace = true
 tempfile.workspace = true
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2-metal = { version = "0.3.2", default-features = false, features = ["objc2-core-foundation"] }
+serde_json.workspace = true

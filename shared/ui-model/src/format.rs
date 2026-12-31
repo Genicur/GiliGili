@@ -5,6 +5,20 @@ use app_core::pgc_browse::{BrowseKind, FollowPosition, FollowedSeason};
 use app_core::streams::{PartialReason, PlaybackAccess, QualityAvailability, StreamCatalog, VideoQuality};
 use chrono::{DateTime, Datelike, Local};
 
+pub fn subtitle_track(label: &str, automatic: bool, local: bool) -> (&str, Option<&'static str>) {
+    if local {
+        return (label, Some("本地"));
+    }
+    let translated = app_core::subtitles::translated_language(label);
+    let name = app_core::subtitles::language_name(translated.unwrap_or(label));
+    let source = if translated.is_some() {
+        Some("AI 翻译")
+    } else {
+        automatic.then_some("AI 生成")
+    };
+    (name, source)
+}
+
 pub fn search_matches(word: &str, query: &str) -> Vec<std::ops::Range<usize>> {
     if query.is_empty() {
         return Vec::new();

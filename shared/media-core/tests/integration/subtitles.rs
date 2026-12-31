@@ -4,6 +4,50 @@ use std::time::Duration;
 use media_core::playback::{Direction, SubtitleDelay, SubtitlePolicy};
 
 #[test]
+fn bilingual_choices_survive_reordering_and_respect_automatic_activation() {
+    use media_core::subtitles::{Language, Mode, Selected};
+    let zh = Some(Language { name: "中文".into(), automatic: false });
+    let ai = Some(Language { name: "中文".into(), automatic: true });
+    let en = Some(Language { name: "英语".into(), automatic: false });
+    let tracks = [zh.clone(), ai.clone(), en.clone(), None];
+    let pair = Selected { primary: 0, secondary: Some(2) };
+    assert_eq!(Selected::with_mode(Mode::Dual, &tracks, None, None), Some(pair));
+    let swapped = Selected { primary: 2, secondary: Some(0) };
+    assert_eq!(pair.pick(false, 2), swapped);
+    assert_eq!(swapped.pick(true, 2), pair);
+    assert_eq!(pair.pick(true, 3).languages(&tracks), None);
+    let saved = swapped.languages(&tracks);
+    let reordered = [en, ai, zh];
+    assert_eq!(Selected::resolve(&reordered, saved.as_ref(), SubtitlePolicy::Off, true), None);
+    assert_eq!(
+        Selected::resolve(&reordered, saved.as_ref(), SubtitlePolicy::PreferManual, false),
+        Some(pair)
+    );
+    let single = Selected { primary: 0, secondary: None };
+    assert_eq!(
+        Selected::resolve(&reordered[..2], saved.as_ref(), SubtitlePolicy::PreferManual, false),
+        Some(single)
+    );
+    assert_eq!(Selected::with_mode(Mode::Dual, &reordered[..1], None, None), Some(single));
+    assert_eq!(Selected::with_mode(Mode::Single, &reordered, None, Some(pair)), Some(single));
+    assert_eq!(Selected::with_mode(Mode::Off, &reordered, None, Some(pair)), None);
+    let bilingual_ai = pair.pick(true, 1);
+    let saved = bilingual_ai.languages(&reordered);
+    assert_eq!(
+        Selected::resolve(&reordered, saved.as_ref(), SubtitlePolicy::WhenMuted, false),
+        Some(single)
+    );
+    assert_eq!(
+        Selected::resolve(&reordered, saved.as_ref(), SubtitlePolicy::WhenMuted, true),
+        Some(bilingual_ai)
+    );
+    assert_eq!(
+        Selected::resolve(&reordered, saved.as_ref(), SubtitlePolicy::SkipAutomatic, true),
+        Some(single)
+    );
+}
+
+#[test]
 fn subtitle_delay_maps_cues_in_both_directions_and_stops_at_the_limits() {
     let zero = SubtitleDelay::default();
     let later = zero.step(Direction::Forward);

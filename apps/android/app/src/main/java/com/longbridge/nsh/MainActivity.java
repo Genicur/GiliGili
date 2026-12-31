@@ -261,6 +261,7 @@ public final class MainActivity extends Activity {
             if (launchTiming != null && app != null) launchTiming.visible(this, app, value);
         });
         app.handle("giligili.exportSettings", (value, reply) -> documents.create(this, value, reply));
+        app.handle("giligili.exportSubtitle", (value, reply) -> documents.create(this, value, reply));
         app.handle("giligili.installUpdate", (value, reply) -> updateInstaller.install(this, value, reply));
         app.handle("giligili.scanQr", (ignored, reply) -> qrScan.start(this, reply));
         app.handle("giligili.clipboardLinks", (value, reply) -> {

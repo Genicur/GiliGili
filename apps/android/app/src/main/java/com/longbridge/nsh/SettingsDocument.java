@@ -7,6 +7,7 @@ import android.net.Uri;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
 
 final class SettingsDocument {
     static final int CREATE = 0x474c;
@@ -14,14 +15,28 @@ final class SettingsDocument {
     private Export pending;
 
     void create(Activity activity, Object value, NshHostReply reply) {
+        String filename = "giligili-mobile-settings.json";
+        String mime = "application/json";
+        if (value instanceof Map<?, ?> document) {
+            if (!(document.get("filename") instanceof String name)
+                    || name.contains("/") || name.contains("\\")
+                    || !(name.endsWith(".srt") || name.endsWith(".vtt") || name.endsWith(".json"))) {
+                reply.reject("Invalid subtitle filename");
+                return;
+            }
+            filename = name;
+            if (name.endsWith(".vtt")) mime = "text/vtt";
+            if (name.endsWith(".srt")) mime = "application/x-subrip";
+            value = document.get("text");
+        }
         if (pending != null || !(value instanceof String text) || text.isEmpty()) {
-            reply.reject("Cannot start settings export");
+            reply.reject("Cannot start document export");
             return;
         }
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE)
-                .setType("application/json")
-                .putExtra(Intent.EXTRA_TITLE, "giligili-mobile-settings.json");
+                .setType(mime)
+                .putExtra(Intent.EXTRA_TITLE, filename);
         pending = new Export(text, reply);
         try {
             activity.startActivityForResult(intent, CREATE);
@@ -49,7 +64,7 @@ final class SettingsDocument {
                 if (output == null) throw new IOException();
                 output.write(job.text().getBytes(StandardCharsets.UTF_8));
             } catch (IOException | RuntimeException failure) {
-                job.reply().reject("Cannot write settings document");
+                job.reply().reject("Cannot write document");
                 return;
             }
             job.reply().resolve(true);
