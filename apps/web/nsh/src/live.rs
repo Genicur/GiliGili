@@ -6600,6 +6600,32 @@ impl Authentication for LiveRemote {
     }
 }
 
+fn parse_live_subtitle_tracks(data: &Value) -> Vec<OnlineTrack> {
+    data.get("subtitle")
+        .and_then(|s| s.get("subtitles"))
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|t| {
+                    let raw_url = t.get("subtitle_url")?.as_str()?;
+                    let url = app_core::image_url(raw_url.trim())?;
+                    let lan = t.get("lan").and_then(Value::as_str).map(str::trim);
+                    let lan_doc = t.get("lan_doc").and_then(Value::as_str).map(str::trim);
+                    let automatic = t.get("ai_type").and_then(Value::as_i64).unwrap_or(0) > 0
+                        || t.get("type").and_then(Value::as_i64) == Some(1)
+                        || lan.is_some_and(|lan| lan.starts_with("ai-"));
+                    let label = lan_doc
+                        .filter(|label| !label.is_empty())
+                        .or_else(|| lan.filter(|label| !label.is_empty()))
+                        .unwrap_or("字幕");
+                    let (label, automatic) = app_core::subtitles::track_label(label, automatic);
+                    Some(OnlineTrack::new(label.to_owned(), automatic, url))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 impl Subtitles for LiveRemote {
     fn subtitle_tracks(
         &self,
@@ -6612,23 +6638,7 @@ impl Subtitles for LiveRemote {
         let referer = format!("https://www.bilibili.com/video/{bvid}/");
         let data =
             self.bili_json_opts("api", "GET", &path, cookie, None, true, false, Some(&referer))?;
-        let tracks = data
-            .get("subtitle")
-            .and_then(|s| s.get("subtitles"))
-            .and_then(Value::as_array)
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|t| {
-                        let label = t.get("lan_doc")?.as_str()?.to_owned();
-                        let raw_url = t.get("subtitle_url")?.as_str()?;
-                        let url = normalize_https_url(raw_url)?;
-                        let auto = t.get("ai_type").and_then(Value::as_u64).unwrap_or(0) > 0;
-                        Some(OnlineTrack::new(label, auto, url))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        Ok(tracks)
+        Ok(parse_live_subtitle_tracks(&data))
     }
 
     fn last_watched_part(
@@ -10757,5 +10767,127 @@ mod tests {
             export_live_subtitle(&oversized, SubtitleFormat::Json),
             Err(RequestError::InvalidResponse(_))
         ));
+    }
+
+    #[test]
+    fn parse_live_subtitle_tracks_detects_ai_and_normalizes_labels() {
+        let data = json!({
+            "subtitle": {
+                "subtitles": [
+                    {
+                        "lan": "zh-CN",
+                        "lan_doc": "中文（简体）",
+                        "subtitle_url": "//aisubtitle.hdslb.com/bfs/subtitle/manual.json",
+                        "type": 0,
+                        "ai_type": 0
+                    },
+                    {
+                        "lan": "zh-CN",
+                        "lan_doc": "中文",
+                        "subtitle_url": "http://aisubtitle.hdslb.com/bfs/subtitle/ai_type_plain.json",
+                        "ai_type": 1
+                    },
+                    {
+                        "lan": "en-US",
+                        "lan_doc": "English",
+                        "subtitle_url": "https://aisubtitle.hdslb.com/bfs/subtitle/type_one_plain.json",
+                        "type": 1
+                    },
+                    {
+                        "lan": " ai-zh ",
+                        "lan_doc": "中文",
+                        "subtitle_url": "https://aisubtitle.hdslb.com/bfs/subtitle/ai_lan_plain.json",
+                        "type": 0,
+                        "ai_type": 0
+                    },
+                    {
+                        "lan": "zh-CN",
+                        "lan_doc": "中文（自动生成）",
+                        "subtitle_url": "https://aisubtitle.hdslb.com/bfs/subtitle/suffix_auto.json",
+                        "type": 0,
+                        "ai_type": 0
+                    },
+                    {
+                        "lan": "en-US",
+                        "lan_doc": "English (auto-generated)",
+                        "subtitle_url": "https://aisubtitle.hdslb.com/bfs/subtitle/suffix_en.json",
+                        "type": 1
+                    },
+                    {
+                        "lan": "ai-zh",
+                        "lan_doc": "中文（AI 生成）",
+                        "subtitle_url": "https://aisubtitle.hdslb.com/bfs/subtitle/suffix_ai.json",
+                        "type": 0,
+                        "ai_type": 0
+                    },
+                    {
+                        "lan": " ai-en ",
+                        "lan_doc": "   ",
+                        "subtitle_url": "https://aisubtitle.hdslb.com/bfs/subtitle/empty_doc.json"
+                    },
+                    {
+                        "lan": "",
+                        "subtitle_url": "https://aisubtitle.hdslb.com/bfs/subtitle/missing_labels.json"
+                    },
+                    {
+                        "lan": "zh-CN",
+                        "lan_doc": "无链接",
+                        "subtitle_url": ""
+                    },
+                    {
+                        "lan": "zh-CN",
+                        "lan_doc": "非法协议JS",
+                        "subtitle_url": "javascript:alert(1)"
+                    },
+                    {
+                        "lan": "zh-CN",
+                        "lan_doc": "非法协议FTP",
+                        "subtitle_url": "ftp://aisubtitle.hdslb.com/bfs/subtitle/bad.json"
+                    },
+                    {
+                        "lan": "zh-CN",
+                        "lan_doc": "含片段",
+                        "subtitle_url": "https://aisubtitle.hdslb.com/bfs/subtitle/frag.json#section"
+                    }
+                ]
+            }
+        });
+        let tracks = parse_live_subtitle_tracks(&data);
+        assert_eq!(tracks.len(), 9);
+
+        assert_eq!(tracks[0].label, "中文（简体）");
+        assert!(!tracks[0].automatic);
+        assert_eq!(
+            tracks[0].url().as_str(),
+            "https://aisubtitle.hdslb.com/bfs/subtitle/manual.json"
+        );
+
+        assert_eq!(tracks[1].label, "中文");
+        assert!(tracks[1].automatic);
+        assert_eq!(
+            tracks[1].url().as_str(),
+            "https://aisubtitle.hdslb.com/bfs/subtitle/ai_type_plain.json"
+        );
+
+        assert_eq!(tracks[2].label, "English");
+        assert!(tracks[2].automatic);
+
+        assert_eq!(tracks[3].label, "中文");
+        assert!(tracks[3].automatic);
+
+        assert_eq!(tracks[4].label, "中文");
+        assert!(tracks[4].automatic);
+
+        assert_eq!(tracks[5].label, "English");
+        assert!(tracks[5].automatic);
+
+        assert_eq!(tracks[6].label, "中文");
+        assert!(tracks[6].automatic);
+
+        assert_eq!(tracks[7].label, "ai-en");
+        assert!(tracks[7].automatic);
+
+        assert_eq!(tracks[8].label, "字幕");
+        assert!(!tracks[8].automatic);
     }
 }
