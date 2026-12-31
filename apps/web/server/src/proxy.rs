@@ -171,6 +171,7 @@ fn referer(raw: Option<&str>, live: bool) -> String {
 
 impl Proxy {
     pub fn new() -> std::result::Result<Self, reqwest::Error> {
+        #[expect(deprecated, reason = "Share ring across HTTP and WebSocket clients")]
         let _ = rustls::crypto::ring::default_provider().install_default();
         let http = Client::builder()
             .redirect(Policy::none())
