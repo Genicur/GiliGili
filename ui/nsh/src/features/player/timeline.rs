@@ -40,6 +40,32 @@ impl Watched {
         self.tracker.with(WatchedTracker::clear);
         self.ranges.set(Arc::from([]));
     }
+
+    fn finish_write(
+        self,
+        watched_epoch: Signal<u64>,
+        epoch: u64,
+        write: &watched::PendingWrite,
+        result: &Result<app_core::history::WatchedSave, RequestError>,
+    ) -> bool {
+        let current_epoch = watched_epoch.get_untracked();
+        if current_epoch != epoch {
+            if self.epoch.get() != current_epoch {
+                self.clear();
+                return true;
+            }
+            return false;
+        }
+        let cleared = self
+            .tracker
+            .with(|tracker| tracker.finish_write(write, result));
+        if cleared {
+            self.load.cancel();
+            self.ranges.set(Arc::from([]));
+            watched_epoch.update(|value| *value = value.wrapping_add(1));
+        }
+        cleared
+    }
 }
 
 #[derive(Clone)]
@@ -926,6 +952,8 @@ impl Player {
             watched.tracker.with(|t| t.select(media));
             watched.ranges.set(Arc::from([]));
             self.load_watched();
+        } else if watched.epoch.get() != self.shell.watched_epoch.get_untracked() {
+            self.load_watched();
         }
         watched.tracker.with(|t| t.start(position_secs));
     }
@@ -933,6 +961,9 @@ impl Player {
     fn load_watched(self) {
         let watched = self.watched;
         let epoch = self.shell.watched_epoch.get_untracked();
+        if watched.epoch.get() != epoch {
+            watched.clear();
+        }
         watched.epoch.replace(epoch);
         let Some(media) = watched.tracker.with(|t| t.media().cloned()) else {
             return;
@@ -1007,6 +1038,11 @@ impl Player {
         if !self.detail.get().records_progress() || self.access.get_untracked().is_limited() {
             return;
         }
+        let epoch = self.shell.watched_epoch.get_untracked();
+        if self.watched.epoch.get() != epoch {
+            self.watched.clear();
+            return;
+        }
         let Some(write) = self
             .watched
             .tracker
@@ -1014,10 +1050,31 @@ impl Player {
         else {
             return;
         };
+        let write = Arc::new(write);
+        let pending = Arc::clone(&write);
         let client = self.shell.client.get();
-        let _ = client.save(move |app| {
-            let _ = watched::merge(app, &write.key, write.revision, &write.intervals)?;
-            Ok(())
+        let shell = self.shell;
+        let player = self.watched.load.owner;
+        let done = client.enqueue_write(move |app| {
+            watched::merge(app, &pending.key, pending.revision, &pending.intervals)
+        });
+        spawn_in(shell.owner, async move {
+            let result = done.await;
+            if let Err(ref error) = result {
+                client.diagnostics().warn(
+                    "player::flush_watched",
+                    &format!("watched save failed ({})", error.diagnostic()),
+                );
+            }
+            if !player.is_live() {
+                return;
+            }
+            if self
+                .watched
+                .finish_write(shell.watched_epoch, epoch, &write, &result)
+            {
+                self.load_watched();
+            }
         });
     }
 
@@ -1030,8 +1087,9 @@ impl Player {
         let shell = self.shell;
         self.watched.clear();
         let player = self.watched.load.owner;
+        let done = client.enqueue_write(watched::clear_all);
         spawn_in(shell.owner, async move {
-            let result = client.write(watched::clear_all).await;
+            let result = done.await;
             if result.is_ok() {
                 shell
                     .watched_epoch
@@ -1440,5 +1498,655 @@ mod tests {
         assert!(in_edge_guard(391., 421.));
         assert!(in_edge_guard(418., 421.));
         assert!(!in_edge_guard(10., 100.));
+    }
+
+    #[test]
+    fn watched_finish_write_restores_errors_handles_cleared_and_respects_epoch()
+    -> Result<(), String> {
+        use std::num::NonZeroU64;
+
+        use app_core::{
+            accounts::Identity,
+            history::{WatchedCoverage, WatchedKey, WatchedMedia, WatchedRevision, WatchedSave},
+            links::Bvid,
+            timeline::WatchedIntervals,
+        };
+        use media_core::playback::Phase;
+        use nsh_engine::EngineConfig;
+        use nsh_testing::{Headless, windowed_root};
+
+        #[component]
+        fn WatchedWriteFixture() -> impl IntoElement {
+            let watched_epoch = signal(0u64);
+            let watched = Watched::new(0);
+            let media = WatchedMedia::Part {
+                bvid: Bvid::parse("BV1mK4y1C7Bz").unwrap(),
+                cid: NonZeroU64::new(10).unwrap(),
+            };
+            let key = WatchedKey {
+                identity: Identity::Guest,
+                media: media.clone(),
+            };
+            let range = |start: f64, end: f64| TimeRange::new(start, end).unwrap();
+            let bind_rev = |rev: u64| {
+                watched.tracker.with(|tracker| {
+                    tracker.select(Some(media.clone()));
+                    let mut intervals = WatchedIntervals::default();
+                    intervals.insert(range(0., 2.));
+                    assert!(tracker.bind(
+                        key.clone(),
+                        WatchedCoverage {
+                            revision: WatchedRevision(rev),
+                            intervals,
+                        },
+                        crate::media_now(),
+                    ));
+                    assert!(!tracker.observe(Phase::Playing, 5., 60., 1., 0, true, false));
+                    assert!(tracker.observe(Phase::Playing, 5.5, 60., 1., 0, true, false));
+                    assert!(tracker.observe(Phase::Playing, 6., 60., 1., 0, true, false));
+                });
+                watched.ranges.set(
+                    watched
+                        .tracker
+                        .with(|tracker| Arc::<[TimeRange]>::from(tracker.ranges())),
+                );
+            };
+
+            bind_rev(0);
+            let first = watched
+                .tracker
+                .with(|tracker| tracker.take_pending(true, crate::media_now()))
+                .unwrap();
+            let reload_on_err = watched.finish_write(
+                watched_epoch,
+                0,
+                &first,
+                &Err(RequestError::Retryable("disk".into())),
+            );
+            assert!(!reload_on_err);
+            assert_eq!(watched_epoch.get_untracked(), 0);
+            assert_eq!(watched.ranges.get_untracked().len(), 2);
+            let retried = watched
+                .tracker
+                .with(|tracker| tracker.take_pending(true, crate::media_now()))
+                .unwrap();
+            assert_eq!(retried.intervals.as_slice(), &[range(5., 6.)]);
+
+            let reload_on_cleared =
+                watched.finish_write(watched_epoch, 0, &retried, &Ok(WatchedSave::Cleared));
+            assert!(reload_on_cleared);
+            assert_eq!(watched_epoch.get_untracked(), 1);
+            assert!(watched.ranges.get_untracked().is_empty());
+            assert!(
+                watched
+                    .tracker
+                    .with(|tracker| tracker.take_pending(true, crate::media_now()))
+                    .is_none()
+            );
+
+            watched.epoch.replace(1);
+            bind_rev(1);
+            let second = watched
+                .tracker
+                .with(|tracker| tracker.take_pending(true, crate::media_now()))
+                .unwrap();
+            watched_epoch.set(2);
+            let stale_err_reload = watched.finish_write(
+                watched_epoch,
+                1,
+                &second,
+                &Err(RequestError::Retryable("stale".into())),
+            );
+            assert!(stale_err_reload);
+            assert_eq!(watched_epoch.get_untracked(), 2);
+            assert!(watched.ranges.get_untracked().is_empty());
+            assert!(
+                watched
+                    .tracker
+                    .with(|tracker| tracker.take_pending(true, crate::media_now()))
+                    .is_none()
+            );
+
+            watched.epoch.replace(2);
+            bind_rev(2);
+            let already_synced =
+                watched.finish_write(watched_epoch, 1, &second, &Ok(WatchedSave::Cleared));
+            assert!(!already_synced);
+            assert_eq!(watched_epoch.get_untracked(), 2);
+            assert_eq!(watched.ranges.get_untracked().len(), 2);
+
+            text("watched-ok")
+        }
+
+        let config = EngineConfig::new(windowed_root::<WatchedWriteFixture>());
+        let mut ui = Headless::start(config).map_err(|e| e.to_string())?;
+        ui.first_render()?;
+        ui.wait_for("text:watched-ok")?;
+        Ok(())
+    }
+
+    #[test]
+    fn client_enqueue_write_preserves_fifo_order_and_surfaces_ok_err_and_dropped_sender() {
+        use std::{
+            collections::VecDeque,
+            pin::pin,
+            sync::{Arc, Mutex},
+            task::{Context, Poll, Waker},
+        };
+
+        use nsh_client::{Client, Executor, Job, Queue, preferences::Preferences};
+
+        struct QueuedExecutor {
+            queues: Mutex<Vec<Queue>>,
+            jobs: Mutex<VecDeque<Job>>,
+            reject: bool,
+        }
+
+        impl Executor for QueuedExecutor {
+            fn submit(&self, queue: Queue, job: Job) -> Result<(), RequestError> {
+                self.queues
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(queue);
+                if self.reject {
+                    Err(RequestError::Retryable("closed".into()))
+                } else {
+                    self.jobs
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push_back(job);
+                    Ok(())
+                }
+            }
+        }
+
+        let app = mobile_client::in_memory_replay_application();
+        let exec = Arc::new(QueuedExecutor {
+            queues: Mutex::new(Vec::new()),
+            jobs: Mutex::new(VecDeque::new()),
+            reject: false,
+        });
+        let client =
+            Client::in_memory(app.clone(), Preferences::default()).with_executor(exec.clone());
+
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let order_first = Arc::clone(&order);
+        let order_second = Arc::clone(&order);
+        let mut first = pin!(client.enqueue_write(move |_| {
+            order_first
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push("first");
+            Ok(42u32)
+        }));
+        let mut second = pin!(client.enqueue_write(move |_| {
+            order_second
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push("second");
+            Err::<u32, _>(RequestError::Unavailable("failed".into()))
+        }));
+        let mut dropped = pin!(client.enqueue_write(|_| Ok(99u32)));
+
+        assert_eq!(
+            *exec.queues.lock().unwrap_or_else(|e| e.into_inner()),
+            vec![Queue::Write, Queue::Write, Queue::Write]
+        );
+        let mut cx = Context::from_waker(Waker::noop());
+        assert!(matches!(second.as_mut().poll(&mut cx), Poll::Pending));
+        assert!(matches!(first.as_mut().poll(&mut cx), Poll::Pending));
+        assert!(matches!(dropped.as_mut().poll(&mut cx), Poll::Pending));
+
+        let job1 = exec
+            .jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pop_front()
+            .unwrap();
+        let job2 = exec
+            .jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pop_front()
+            .unwrap();
+        let job3 = exec
+            .jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pop_front()
+            .unwrap();
+        job1(&app);
+        job2(&app);
+        drop(job3);
+
+        assert_eq!(
+            *order.lock().unwrap_or_else(|e| e.into_inner()),
+            vec!["first", "second"]
+        );
+        assert!(matches!(
+            second.as_mut().poll(&mut cx),
+            Poll::Ready(Err(RequestError::Unavailable(_)))
+        ));
+        assert!(matches!(first.as_mut().poll(&mut cx), Poll::Ready(Ok(42))));
+        assert!(matches!(
+            dropped.as_mut().poll(&mut cx),
+            Poll::Ready(Err(RequestError::Retryable(_)))
+        ));
+
+        let rejecting = Arc::new(QueuedExecutor {
+            queues: Mutex::new(Vec::new()),
+            jobs: Mutex::new(VecDeque::new()),
+            reject: true,
+        });
+        let rejected_client = client.with_executor(rejecting);
+        let mut rejected = pin!(rejected_client.enqueue_write(|_| Ok(())));
+        assert!(matches!(
+            rejected.as_mut().poll(&mut cx),
+            Poll::Ready(Err(RequestError::Retryable(_)))
+        ));
+    }
+
+    #[test]
+    fn player_watched_epoch_invariants_cover_load_flush_prepare_and_clear_windows()
+    -> Result<(), String> {
+        use std::{
+            collections::VecDeque,
+            num::{NonZeroU32, NonZeroU64},
+            sync::{Arc, Mutex},
+            time::Duration,
+        };
+
+        use app_core::{
+            VideoDetail, VideoPart,
+            accounts::Identity,
+            history::{WatchedCoverage, WatchedKey, WatchedMedia, WatchedRevision},
+            links::Bvid,
+            timeline::WatchedIntervals,
+        };
+        use media_core::playback::Phase;
+        use nsh_client::{Executor, Job, Queue, catalog::Detail};
+        use nsh_core::platform::Os;
+        use nsh_engine::EngineConfig;
+        use nsh_testing::{Headless, windowed_root};
+        use serde_json::json;
+
+        struct ControlledExecutor {
+            writes: Mutex<VecDeque<Job>>,
+            locals: Mutex<VecDeque<Job>>,
+        }
+
+        impl ControlledExecutor {
+            fn new() -> Self {
+                Self {
+                    writes: Mutex::new(VecDeque::new()),
+                    locals: Mutex::new(VecDeque::new()),
+                }
+            }
+
+            fn write_len(&self) -> usize {
+                self.writes.lock().unwrap_or_else(|e| e.into_inner()).len()
+            }
+
+            fn local_len(&self) -> usize {
+                self.locals.lock().unwrap_or_else(|e| e.into_inner()).len()
+            }
+
+            fn pop_write(&self) -> Option<Job> {
+                self.writes
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .pop_front()
+            }
+
+            fn clear_locals(&self) {
+                self.locals
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clear();
+            }
+        }
+
+        impl Executor for ControlledExecutor {
+            fn submit(&self, queue: Queue, job: Job) -> Result<(), RequestError> {
+                match queue {
+                    Queue::Write => self
+                        .writes
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push_back(job),
+                    Queue::Local => self
+                        .locals
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push_back(job),
+                    _ => {}
+                }
+                Ok(())
+            }
+        }
+
+        #[component]
+        fn WatchedPlayerFixture() -> impl IntoElement {
+            crate::with_shell(|shell| {
+                let exec = Arc::new(ControlledExecutor::new());
+                let app = shell.client.get().app().clone();
+                shell
+                    .client
+                    .replace(shell.client.get().with_executor(exec.clone()));
+
+                let bvid = Bvid::parse("BV1mK4y1C7Bz").unwrap();
+                let cid = NonZeroU64::new(7001).unwrap();
+                let video = VideoDetail {
+                    bvid: bvid.clone(),
+                    aid: NonZeroU64::new(1001),
+                    title: "已看区间测试".into(),
+                    owner: "测试UP主".into(),
+                    owner_id: Some(NonZeroU64::MIN),
+                    owner_avatar: None,
+                    published_at: None,
+                    stats: None,
+                    staff: vec![],
+                    supporter: Default::default(),
+                    warning: None,
+                    description: String::new(),
+                    cover: None,
+                    collection: None,
+                    interactive: false,
+                    redirected_episode: None,
+                    parts: vec![VideoPart {
+                        number: NonZeroU32::MIN,
+                        cid,
+                        title: "第一话".into(),
+                        duration: Some(Duration::from_secs(120)),
+                        display_aspect: None,
+                    }],
+                    playback: Ok(()),
+                };
+                let recording = nsh_client::history::recording(true).unwrap();
+                let mut detail = Detail::upload_fixture(video);
+                detail.recording = Some(recording);
+                detail.history = Some(nsh_client::history::Session {
+                    identity: Identity::Guest,
+                    recording,
+                });
+                let data = stored(Arc::new(detail));
+                let playlist = Playlist::new();
+                let player = Player::new(
+                    shell,
+                    data,
+                    crate::features::player::Launch {
+                        playlist,
+                        cover: None,
+                        start_audio: false,
+                        transfer: None,
+                        opened_from_drawer: false,
+                        returning: None,
+                        drawer: None,
+                    },
+                    computed(|| false),
+                    |_, _| {},
+                    signal_with(Vec::new(), SignalEquals::Never),
+                );
+
+                let media = WatchedMedia::Part { bvid, cid };
+                let key = WatchedKey {
+                    identity: Identity::Guest,
+                    media: media.clone(),
+                };
+                let range = |start: f64, end: f64| TimeRange::new(start, end).unwrap();
+                let bind_and_dirty = move |rev: u64, base: (f64, f64), dirty: (f64, f64)| {
+                    player.watched.tracker.with(|tracker| {
+                        tracker.select(Some(media.clone()));
+                        let mut intervals = WatchedIntervals::default();
+                        intervals.insert(range(base.0, base.1));
+                        assert!(tracker.bind(
+                            key.clone(),
+                            WatchedCoverage {
+                                revision: WatchedRevision(rev),
+                                intervals,
+                            },
+                            crate::media_now(),
+                        ));
+                        assert!(!tracker.observe(
+                            Phase::Playing,
+                            dirty.0,
+                            120.,
+                            1.,
+                            rev,
+                            true,
+                            false,
+                        ));
+                        assert!(tracker.observe(
+                            Phase::Playing,
+                            (dirty.0 + dirty.1) * 0.5,
+                            120.,
+                            1.,
+                            rev,
+                            true,
+                            false,
+                        ));
+                        assert!(tracker.observe(
+                            Phase::Playing,
+                            dirty.1,
+                            120.,
+                            1.,
+                            rev,
+                            true,
+                            false,
+                        ));
+                    });
+                    player.watched.ranges.set(
+                        player
+                            .watched
+                            .tracker
+                            .with(|tracker| Arc::<[TimeRange]>::from(tracker.ranges())),
+                    );
+                };
+
+                let stage = signal("init");
+                on_host_event("test.watched", move |step| match step.as_str().unwrap() {
+                    "flush_stale" => {
+                        player.prepare_watched(0.);
+                        exec.clear_locals();
+                        bind_and_dirty(0, (0., 2.), (5., 6.));
+                        assert_eq!(exec.write_len(), 0);
+                        shell.watched_epoch.set(1);
+                        player.flush_watched(true);
+                        assert_eq!(exec.write_len(), 0);
+                        assert_eq!(exec.local_len(), 0);
+                        assert_eq!(player.watched.epoch.get(), 0);
+                        assert!(player.watched.ranges.get_untracked().is_empty());
+                        assert!(
+                            player
+                                .watched
+                                .tracker
+                                .with(|t| t.take_pending(true, crate::media_now()))
+                                .is_none()
+                        );
+                        stage.set("flush_stale_ok");
+                    }
+                    "prepare_same_part" => {
+                        exec.clear_locals();
+                        player.prepare_watched(12.);
+                        assert_eq!(player.watched.epoch.get(), 1);
+                        let status = NativeStatus {
+                            id: 1,
+                            state: NativeState::Playing,
+                            foreground: true,
+                            requested: true,
+                            system_light: None,
+                            first_frame: true,
+                            audio_ready: true,
+                            background_audio: false,
+                            first_frame_ms: 0,
+                            playing: true,
+                            position_ms: 12_500,
+                            external_seek_revision: 0,
+                            buffered_ms: 20_000,
+                            duration_ms: 120_000,
+                            speed: 1.,
+                            width: 1280,
+                            height: 720,
+                            pixel_ratio: 1.,
+                            decoder: String::new(),
+                            rendered_frames: 1,
+                            dropped_frames: 0,
+                            candidate: 0,
+                        };
+                        player.observe_watched(&status, true);
+                        assert_eq!(
+                            player.watched.ranges.get_untracked().as_ref(),
+                            &[range(12., 12.5)]
+                        );
+                        stage.set("prepare_same_part_ok");
+                    }
+                    "prepare_same_part_verify" => {
+                        assert_eq!(exec.local_len(), 1);
+                        stage.set("prepare_same_part_verified");
+                    }
+                    "clear_ok_start" => {
+                        exec.clear_locals();
+                        bind_and_dirty(1, (0., 2.), (20., 21.));
+                        player.clear_watched();
+                        assert_eq!(exec.write_len(), 1);
+                        bind_and_dirty(1, (0., 3.), (22., 23.));
+                        assert!(!player.watched.ranges.get_untracked().is_empty());
+                        let job = exec.pop_write().unwrap();
+                        job(&app);
+                        stage.set("clear_ok_sent");
+                    }
+                    "clear_ok_verify" => {
+                        assert_eq!(shell.watched_epoch.get_untracked(), 2);
+                        assert_eq!(player.watched.epoch.get(), 2);
+                        assert!(player.watched.ranges.get_untracked().is_empty());
+                        assert!(
+                            player
+                                .watched
+                                .tracker
+                                .with(|t| t.take_pending(true, crate::media_now()))
+                                .is_none()
+                        );
+                        stage.set("clear_ok_verified");
+                    }
+                    "clear_ok_local_verify" => {
+                        assert_eq!(exec.local_len(), 1);
+                        stage.set("clear_ok_local_verified");
+                    }
+                    "clear_err_cross_epoch_start" => {
+                        exec.clear_locals();
+                        bind_and_dirty(2, (0., 2.), (30., 31.));
+                        player.clear_watched();
+                        assert_eq!(exec.write_len(), 1);
+                        shell.watched_epoch.set(3);
+                        bind_and_dirty(2, (1., 4.), (32., 33.));
+                        assert!(!player.watched.ranges.get_untracked().is_empty());
+                        drop(exec.pop_write().unwrap());
+                        stage.set("clear_err_cross_sent");
+                    }
+                    "clear_err_cross_epoch_verify" => {
+                        assert_eq!(shell.watched_epoch.get_untracked(), 3);
+                        assert_eq!(player.watched.epoch.get(), 3);
+                        assert!(player.watched.ranges.get_untracked().is_empty());
+                        assert!(
+                            player
+                                .watched
+                                .tracker
+                                .with(|t| t.take_pending(true, crate::media_now()))
+                                .is_none()
+                        );
+                        stage.set("clear_err_cross_verified");
+                    }
+                    "clear_err_cross_local_verify" => {
+                        assert_eq!(exec.local_len(), 1);
+                        stage.set("clear_err_cross_local_verified");
+                    }
+                    "clear_err_same_epoch_start" => {
+                        exec.clear_locals();
+                        player.clear_watched();
+                        assert_eq!(exec.write_len(), 1);
+                        drop(exec.pop_write().unwrap());
+                        stage.set("clear_err_same_sent");
+                    }
+                    "clear_err_same_epoch_verify" => {
+                        assert_eq!(shell.watched_epoch.get_untracked(), 3);
+                        assert_eq!(player.watched.epoch.get(), 3);
+                        stage.set("clear_err_same_verified");
+                    }
+                    "clear_err_same_local_verify" => {
+                        assert_eq!(exec.local_len(), 1);
+                        stage.set("clear_err_same_local_verified");
+                    }
+                    other => panic!("unexpected step: {other}"),
+                });
+
+                view().child(text(move || stage.get()))
+            })
+        }
+
+        let private = crate::fixture_root();
+        let root = windowed_root::<WatchedPlayerFixture>()
+            .app_id("io.github.giligili.watched-epoch")
+            .capabilities_json(
+                r#"{"host":["giligili.environment","giligili.getEnvironment","giligili.codecs","test.watched"]}"#,
+            );
+        let mut cfg = EngineConfig::new(root);
+        cfg.environment.os = Os::Android;
+        cfg.viewport = Size {
+            width: px(360.),
+            height: px(740.),
+        };
+        cfg.support_dir = Some(private.runtime());
+        cfg.data_dir = Some(private.state());
+        cfg.host
+            .send(
+                "giligili.environment",
+                json!({
+                    "tv": false,
+                    "smallest_width_dp": 360,
+                    "secure_storage": true,
+                    "offline_replay": true,
+                    "files": private.files(),
+                    "cache": private.cache()
+                }),
+            )
+            .map_err(|e| e.to_string())?;
+        cfg.host
+            .handle("giligili.codecs", |call| call.resolve(json!(["video/avc"])));
+        let mut ui = Headless::start(cfg).map_err(|e| e.to_string())?;
+        ui.first_render()?;
+
+        for (step, expected) in [
+            ("flush_stale", "text:flush_stale_ok"),
+            ("prepare_same_part", "text:prepare_same_part_ok"),
+            (
+                "prepare_same_part_verify",
+                "text:prepare_same_part_verified",
+            ),
+            ("clear_ok_start", "text:clear_ok_sent"),
+            ("clear_ok_verify", "text:clear_ok_verified"),
+            ("clear_ok_local_verify", "text:clear_ok_local_verified"),
+            ("clear_err_cross_epoch_start", "text:clear_err_cross_sent"),
+            (
+                "clear_err_cross_epoch_verify",
+                "text:clear_err_cross_verified",
+            ),
+            (
+                "clear_err_cross_local_verify",
+                "text:clear_err_cross_local_verified",
+            ),
+            ("clear_err_same_epoch_start", "text:clear_err_same_sent"),
+            (
+                "clear_err_same_epoch_verify",
+                "text:clear_err_same_verified",
+            ),
+            (
+                "clear_err_same_local_verify",
+                "text:clear_err_same_local_verified",
+            ),
+        ] {
+            ui.send_host_event("test.watched", json!(step))?;
+            ui.wait_for(expected)?;
+        }
+        Ok(())
     }
 }
