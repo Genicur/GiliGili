@@ -736,6 +736,46 @@ impl Browser {
         self.destination_rail(false, RailOwner::Detail, None)
     }
 
+    fn home_grid(self, route: &Browse) -> bool {
+        if self.shell.family == UiFamily::Phone {
+            phone::home_index(route).is_some() && !phone_subpage(route)
+        } else {
+            destination(route, self.shell.family) == Primary::Home
+        }
+    }
+
+    pub(in crate::features) fn on_home(self) -> bool {
+        !self.search.get()
+            && !self.phone_downloads.get()
+            && self.sheet.get().is_none()
+            && self.route.with(|route| self.home_grid(route))
+    }
+
+    pub(in crate::features) fn return_home(self) {
+        self.search.set(false);
+        self.phone_downloads.set(false);
+        self.sheet.set(None);
+        self.departed.replace(None);
+        if !self.route.with_untracked(|route| self.home_grid(route)) {
+            if self.shell.family == UiFamily::Phone {
+                let tab = self.tabs.with(|tabs| tabs.active.primary());
+                let saved = self.previous.with(|stack| {
+                    let index = stack.iter().position(|entry| {
+                        self.home_grid(&entry.grid.route) && Tab::of(&entry.grid.route) == Some(tab)
+                    })?;
+                    stack.remove(index)
+                });
+                if let Some(entry) = saved {
+                    self.tabs.with(|tabs| tabs.stash(entry.grid));
+                }
+                self.home(tab);
+            } else {
+                self.select_rail(Primary::Home);
+            }
+        }
+        self.previous.with(VecDeque::clear);
+    }
+
     pub(in crate::features) fn detail_search(self) {
         self.departed.replace(self.detail.depart());
         self.search.set(true);
@@ -803,6 +843,12 @@ impl Browser {
     }
 
     fn leave_for(self, item: Primary) {
+        if item == Primary::Home && self.shell.policy_untracked().is_tablet() && !crate::terminal()
+        {
+            self.detail.return_to_grid();
+            self.return_home();
+            return;
+        }
         let place = self.current_destination();
         if place == item && self.shell.policy_untracked().is_tablet() {
             self.detail.return_to_grid();
@@ -1051,8 +1097,145 @@ impl Browser {
 
 #[cfg(test)]
 mod tests {
+    use super::super::{space_dm_test::start_harness, tests::sample_page};
     use super::*;
     use crate::policy::{DeviceKind, Inset, UiContext};
+
+    #[component]
+    fn VideoHome() -> impl IntoElement {
+        crate::with_shell(|shell| {
+            let b = browser(shell);
+            let target = || sample_page(1).items.remove(0).target;
+            b.display(sample_page(1).into(), Load::Open);
+            b.scrolled(320.);
+            b.detail.start(target());
+            crate::host::on_event(crate::host::KEY, move |value| match value.as_str() {
+                Some("next") => b
+                    .detail
+                    .follow_incoming(target(), false, |_, _| unreachable!()),
+                Some("creator") => {
+                    b.remember_visit(b.route.get_untracked(), b.detail.depart());
+                    let creator = nsh_client::creator::Location::from(std::num::NonZeroU64::MIN);
+                    b.route.set(Browse::Creator(creator.into()));
+                    b.detail.start(target());
+                }
+                Some("search") => {
+                    b.navigate(Browse::Search(Default::default()), Some(sample_page(2)));
+                    b.detail.start(target());
+                }
+                _ => {}
+            });
+            view().size_full().child(dynamic(move || {
+                if b.detail.is_open() {
+                    untracked(|| detail::phone_tests::render_upload(shell, b.detail, b))
+                } else {
+                    assert!(matches!(b.route.get(), Browse::Home(_)));
+                    assert_eq!(b.offset.get(), 320.);
+                    assert_eq!(b.rows.with(|rows| rows.items.len()), 1);
+                    assert!(!b.can_travel(false));
+                    view()
+                        .size_full()
+                        .test_id("restored-home")
+                        .child(text("首页"))
+                }
+            }))
+        })
+    }
+
+    #[test]
+    fn player_home_skips_video_and_creator_history_without_refreshing() -> Result<(), String> {
+        let (_dir, mut ui) = start_harness::<VideoHome>(320., 720., 320)?;
+        ui.wait_for("id:player-floating-back")?;
+        assert!(ui.screen().id("id:player-home").is_err());
+        ui.press("label:进入全屏")?;
+        assert!(ui.screen().id("id:player-home").is_err());
+        ui.press("id:player-exit-fullscreen")?;
+        ui.send_host_event(crate::host::KEY, json!("next"))?;
+        ui.wait_for("id:player-home")?;
+        let bounds = |id| {
+            ui.screen()
+                .layout(id)?
+                .map(|layout| layout.bounds)
+                .ok_or_else(|| format!("missing {id}"))
+        };
+        let back = bounds("id:player-floating-back")?;
+        let home = bounds("id:player-home")?;
+        let more = bounds("id:player-more")?;
+        assert_eq!(back.right(), home.origin.x);
+        assert!(home.right() <= more.origin.x);
+        assert!(home.size.width >= px(tokens::MIN_TOUCH_TARGET));
+        assert_eq!(home.origin.y, back.origin.y);
+        assert_eq!(home.size, back.size);
+        ui.press("label:进入全屏")?;
+        ui.wait_for("id:player-home")?;
+        ui.press("id:player-exit-fullscreen")?;
+        ui.press("id:player-floating-back")?;
+        assert!(ui.screen().id("id:player-home").is_err());
+        ui.send_host_event(crate::host::KEY, json!("creator"))?;
+        ui.wait_for("id:player-home")?;
+        ui.send_host_event(crate::host::KEY, json!("next"))?;
+        ui.press("id:player-home")?;
+        ui.wait_for("id:restored-home")?;
+        ui.send_host_event(crate::host::KEY, json!("search"))?;
+        ui.press("id:player-home")?;
+        ui.wait_for("id:restored-home")?;
+        Ok(())
+    }
+
+    #[test]
+    fn phone_home_exits_fullscreen_in_both_orientations() -> Result<(), String> {
+        let (_dir, mut ui) = start_harness::<VideoHome>(320., 720., 320)?;
+        ui.wait_for("id:player-floating-back")?;
+        for portrait in [true, false] {
+            ui.send_host_event(crate::host::KEY, json!("search"))?;
+            if portrait {
+                ui.native_event(
+                    "id:native-player",
+                    "status",
+                    json!({
+                        "id": 1, "phase": "ready", "foreground": true, "firstFrame": true,
+                        "width": 1080, "height": 1920, "pixelRatio": 1., "durationMs": 120000
+                    }),
+                )?;
+                ui.wait_for("id:portrait-comments")?;
+            } else {
+                ui.press("label:进入全屏")?;
+                ui.set_viewport(Size::new(px(720.), px(320.)))?;
+            }
+            ui.wait_for("id:player-exit-fullscreen")?;
+            let screen = ui.screen();
+            let back = screen
+                .layout("id:player-exit-fullscreen")?
+                .ok_or("exit")?
+                .bounds;
+            let home = screen.layout("id:player-home")?.ok_or("home")?.bounds;
+            assert_eq!(back.right(), home.origin.x);
+            assert!(home.size.width >= px(tokens::MIN_TOUCH_TARGET));
+            assert_eq!(back.origin.y, home.origin.y);
+            assert_eq!(back.size, home.size);
+            ui.press("id:player-home")?;
+            ui.wait_for("id:restored-home")?;
+            assert!(ui.screen().id("id:player-exit-fullscreen").is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn tablet_video_home_moves_to_the_rail_when_widened() -> Result<(), String> {
+        let (_dir, mut ui) = start_harness::<VideoHome>(640., 840., 800)?;
+        ui.wait_for("id:player-floating-back")?;
+        ui.send_host_event(crate::host::KEY, json!("next"))?;
+        ui.wait_for("id:player-home")?;
+        ui.press("label:进入全屏")?;
+        assert!(ui.screen().id("id:player-home").is_err());
+        ui.press("id:player-exit-fullscreen")?;
+        ui.set_viewport(Size::new(px(1280.), px(800.)))?;
+        ui.wait_for("id:rail-home")?;
+        assert!(ui.screen().id("id:player-home").is_err());
+        ui.press("id:rail-home")?;
+        ui.wait_for("id:restored-home")?;
+        Ok(())
+    }
 
     fn ctx(device: DeviceKind, width: f32, height: f32, sw: Option<f32>) -> UiContext {
         UiContext::from_metrics(

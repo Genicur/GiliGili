@@ -237,6 +237,25 @@ impl Player {
             ))
     }
 
+    pub(super) fn home_button(self) -> Option<impl IntoElement> {
+        let (visible, home) = self.home.get()?;
+        Some(when(visible, move || {
+            let home = home.clone();
+            hud_icon_button(
+                self.shell.ui_ctx,
+                HOME,
+                "回到首页",
+                || false,
+                || false,
+                move || {
+                    self.shell.note_touch_input();
+                    home();
+                },
+            )
+            .test_id("player-home")
+        }))
+    }
+
     pub(super) fn touch_top_bar(self, bar: Memo<Toolbar>, drawers: impl IntoElement) -> View {
         let ctx = self.shell.ui_ctx;
         let focused = move |t: Tool| self.tool.get() == Some(t);
@@ -246,6 +265,11 @@ impl Player {
             self.activate(t);
         };
         let is_full = move || self.is_fullscreen();
+        let inline_back = move || {
+            !is_full()
+                && !self.is_theater()
+                && (self.shell.family == UiFamily::Phone || !ctx.get().detail_two_pane())
+        };
         let inset = move |left| {
             let insets = ctx.get().playback_hud_insets();
             px(if !is_full() {
@@ -284,14 +308,12 @@ impl Player {
                 hud_bar_container(ctx, false)
                     .pl(left)
                     .pr(right)
-                    // Fullscreen: Exit Fullscreen + Title
                     .child(when(is_full, move || {
                         view()
                             .flex_1()
                             .min_w_0()
                             .flex_row()
                             .items_center()
-                            .gap(px(tokens::space::SM))
                             .pr(px(16.))
                             .child(
                                 hud_icon_button(
@@ -307,6 +329,9 @@ impl Player {
                                 )
                                 .test_id("player-exit-fullscreen"),
                             )
+                            .when(self.shell.family == UiFamily::Phone, |row| {
+                                row.child(self.home_button())
+                            })
                             .child(
                                 text(move || {
                                     self.order_changed.get();
@@ -318,6 +343,7 @@ impl Player {
                                         None => title,
                                     }
                                 })
+                                .ml(px(tokens::space::SM))
                                 .text_size(move || {
                                     px(TypeScale::for_distance(ctx.get().distance).body)
                                 })
@@ -328,28 +354,26 @@ impl Player {
                                 .min_w_0(),
                             )
                     }))
-                    .child(when(
-                        move || {
-                            !is_full()
-                                && !self.is_theater()
-                                && (self.shell.family == UiFamily::Phone
-                                    || !ctx.get().detail_two_pane())
-                        },
-                        move || {
-                            hud_icon_button(
-                                ctx,
-                                BACK,
-                                "返回",
-                                || false,
-                                || false,
-                                move || {
-                                    self.shell.note_touch_input();
-                                    self.trigger_exit_detail();
-                                },
+                    .child(when(inline_back, move || {
+                        view()
+                            .flex_row()
+                            .flex_none()
+                            .child(
+                                hud_icon_button(
+                                    ctx,
+                                    BACK,
+                                    "返回",
+                                    || false,
+                                    || false,
+                                    move || {
+                                        self.shell.note_touch_input();
+                                        self.trigger_exit_detail();
+                                    },
+                                )
+                                .test_id("player-floating-back"),
                             )
-                            .test_id("player-floating-back")
-                        },
-                    ))
+                            .child(self.home_button())
+                    }))
                     // Spacer when inline so right-cluster stays flush right
                     .child(when(
                         move || !is_full(),

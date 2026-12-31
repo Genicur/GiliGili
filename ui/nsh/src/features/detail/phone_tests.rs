@@ -73,6 +73,30 @@ fn reset_layout(shell: Shell) {
         .update(|prefs| prefs.apply_layout(Default::default()));
 }
 
+pub(in crate::features) fn render_upload(
+    shell: Shell,
+    nav: Navigation,
+    browser: feed::Browser,
+) -> View {
+    let details = Details::new(
+        shell,
+        sample_upload(true),
+        nav,
+        stored(Rc::new(|_, _| {})),
+        Some(browser),
+        None,
+        LaunchMode::Fresh {
+            start_audio: false,
+            follow: None,
+            watch_later: false,
+        },
+    );
+    details
+        .player
+        .set_active_for_test(media_core::playback::Mode::Video);
+    details.render()
+}
+
 fn render_fixture(shell: Shell, with_owner: bool) -> View {
     reset_layout(shell);
     let nav = Navigation::new();
@@ -745,16 +769,24 @@ fn phone_danmaku_inline_and_fullscreen_drawer_separation_and_actions() -> Result
     })?;
     ui.send_host_event("test.full", json!(true))?;
     ui.wait_for("id:player-drawer-danmaku")?;
-    let chip = ui
+    let button = ui
         .screen()
         .layout("id:player-drawer-danmaku")?
-        .ok_or("danmaku chip")?;
+        .ok_or("danmaku list button")?;
     let bottom = ui
         .screen()
         .layout("id:player-bottom-bar")?
         .ok_or("bottom bar")?;
-    assert!(!chip.hidden && !chip.clipped);
-    assert!(chip.bounds.origin.y.0 + chip.bounds.size.height.0 <= bottom.bounds.origin.y.0);
+    assert!(!button.hidden && !button.clipped);
+    assert!(button.bounds.bottom() <= bottom.bounds.origin.y);
+    assert!(
+        !ui.screen()
+            .matches("id:player-drawer-danmaku >> text:弹幕列表")?
+    );
+    assert_eq!(
+        ui.screen().id("label:弹幕列表")?,
+        ui.screen().id("id:player-drawer-danmaku")?
+    );
 
     ui.press("id:player-drawer-danmaku")?;
     ui.wait_for("id:player-fullscreen-drawer")?;

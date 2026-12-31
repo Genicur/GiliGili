@@ -186,6 +186,7 @@ impl Player {
             audio_delay_save: Task::new(),
             audio_delay_dirty: stored(None),
             exit_detail: stored(None),
+            home: stored(None),
             watch_later_complete: stored(None),
             watch_later_auto_removed: stored(false),
             compose: stored(None),

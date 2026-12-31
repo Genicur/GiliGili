@@ -11,7 +11,7 @@ mod navigation;
 mod notes;
 mod phone;
 #[cfg(test)]
-mod phone_tests;
+pub(in crate::features) mod phone_tests;
 mod queue;
 mod reviews;
 mod strip;
@@ -1194,6 +1194,18 @@ impl Details {
             }
         });
         if let Some(browser) = browser {
+            if !shell.tv && !crate::terminal() {
+                let visible =
+                    computed(move || nav.is_open() && (nav.has_parent() || !browser.on_home()));
+                player.home.replace(Some((
+                    visible,
+                    std::rc::Rc::new(move || {
+                        nav.clear_history();
+                        this.navigate_back();
+                        browser.return_home();
+                    }),
+                )));
+            }
             let detail_ref = data.get();
             if detail_ref.is_upload() && detail_ref.local().is_none() {
                 let bvid = detail_ref.video.bvid.clone();
@@ -1788,6 +1800,9 @@ impl Details {
 
     pub(super) fn navigate_back(self) {
         if self.player.can_browse_audio() {
+            if self.player.is_fullscreen_untracked() {
+                self.player.set_full(false);
+            }
             self.nav
                 .audio
                 .set(Some(strip::Strip::Ready(std::rc::Rc::new(self))));

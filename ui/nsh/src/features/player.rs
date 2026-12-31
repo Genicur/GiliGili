@@ -1176,6 +1176,7 @@ pub(super) struct Launch {
 }
 
 type ExitCallback = Stored<Option<Rc<dyn Fn()>>>;
+type HomeAction = (Memo<bool>, Rc<dyn Fn()>);
 type WatchLaterCompleteCallback = Stored<Option<Rc<dyn Fn(bool)>>>;
 type ReplaceCallback = Stored<Rc<dyn Fn(nsh_client::catalog::Target, Option<Transfer>)>>;
 
@@ -1254,6 +1255,7 @@ pub(super) struct Player {
     audio_delay_save: Task,
     audio_delay_dirty: Stored<Option<i32>>,
     exit_detail: ExitCallback,
+    pub(in crate::features) home: Stored<Option<HomeAction>>,
     watch_later_complete: WatchLaterCompleteCallback,
     watch_later_auto_removed: Stored<bool>,
     pub(in crate::features) compose: ExitCallback,

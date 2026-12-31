@@ -318,6 +318,14 @@ impl Navigation {
         true
     }
 
+    pub(super) fn has_parent(self) -> bool {
+        self.path.with(|path| !path.parents.is_empty())
+    }
+
+    pub(super) fn clear_history(self) {
+        self.path.replace(ReturnPath::default());
+    }
+
     pub(in crate::features) fn return_to_grid(self) {
         self.path.with(|path| path.parents.clear());
         self.back_video();
@@ -356,7 +364,7 @@ impl Navigation {
     pub fn close_audio(self) {
         if self.audio.get_untracked().is_some() {
             self.set_route(DetailRoute::Closed);
-            self.path.replace(ReturnPath::default());
+            self.clear_history();
             self.playlist.queue.replace(None);
         }
     }

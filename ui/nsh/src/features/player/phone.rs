@@ -166,9 +166,10 @@ impl Player {
                     when(
                         move || bar.get().visible(Tool::DanmakuList),
                         move || {
-                            hud_chip(
+                            hud_icon_button(
                                 ctx,
-                                "弹幕列表",
+                                CHAT,
+                                FullscreenDrawerTab::Danmaku.label(),
                                 move || self.tool.get() == Some(Tool::DanmakuList),
                                 move || self.drawer_tab() == Some(FullscreenDrawerTab::Danmaku),
                                 move || self.hud_press(Tool::DanmakuList),
@@ -208,6 +209,7 @@ impl Player {
                 )
                 .test_id("player-exit-fullscreen"),
             )
+            .child(self.home_button())
             .child(
                 view()
                     .flex_1()
