@@ -291,7 +291,7 @@ impl Player {
     pub(super) fn buffering_message(self) -> impl IntoElement {
         const WAIT_DELAY: Duration = Duration::from_millis(200);
         const VIDEO_DELAY: Duration = Duration::from_millis(500);
-        const COVER_DELAY: Duration = Duration::from_millis(1500);
+        const COVER_DELAY: Duration = Duration::from_secs(1);
         let loading = computed(move || {
             self.session.with(|state| match state {
                 SessionState::Idle | SessionState::Failed { .. } => false,

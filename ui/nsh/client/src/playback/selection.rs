@@ -252,6 +252,7 @@ mod tests {
             audio: [30216, 30280]
                 .into_iter()
                 .map(|quality| AudioTrack {
+                    dash_index: None,
                     key: None,
                     quality,
                     label: String::new(),

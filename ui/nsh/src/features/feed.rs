@@ -965,17 +965,9 @@ pub(crate) fn page(shell: Shell) -> View {
     b.mine_state.observe_account(shell);
     if matches!(try_os(), Some(Os::Android | Os::Ios)) {
         let initial = stored(true);
-        effect(move || {
-            b.revision.get();
-            shell.identity_epoch.get();
-            let net = crate::map_network(network());
+        let covered = computed(move || b.detail.is_open() || b.covered() || shell.web.visible());
+        let preload_network = computed(move || {
             let active = lifecycle() == Lifecycle::Active
-                && matches!(
-                    net.kind,
-                    nsh_client::NetworkKind::Wifi
-                        | nsh_client::NetworkKind::Wired
-                        | nsh_client::NetworkKind::Cellular
-                )
                 && shell.preferences.with(|p| p.remember())
                 && b.route.with(|r| {
                     matches!(
@@ -988,16 +980,21 @@ pub(crate) fn page(shell: Shell) -> View {
                             | Browse::Library(..)
                     )
                 });
+            crate::preload_network(network()).filter(|_| active)
+        });
+        effect(move || {
+            shell.identity_epoch.get();
             b.prepare_uploads.cancel();
-            if !active {
+            let Some(net) = preload_network.get() else {
                 initial.replace(true);
                 b.clear_uploads();
                 return;
-            }
-            b.preload_media(json!({"clear": !net.allows_wifi_only()}));
-            if b.covered() || b.detail.is_open() || shell.web.visible() {
+            };
+            b.preload_media(json!({"clear": !net.allows_media_preload()}));
+            if covered.get() {
                 return;
             }
+            b.revision.get();
             let Some((first, last)) = b.visible.get() else {
                 initial.replace(true);
                 b.prepared_uploads.with(Vec::clear);
@@ -1948,7 +1945,7 @@ impl Browser {
     ) {
         use futures_util::{StreamExt, stream};
         self.prepare_uploads.start(async move {
-            let unmetered = net.allows_wifi_only();
+            let unmetered = net.allows_media_preload();
             if !initial || !unmetered {
                 timer(std::time::Duration::from_millis(150)).await;
             }
@@ -1961,11 +1958,12 @@ impl Browser {
             if links.is_empty() {
                 return;
             }
+            let budget = media_core::playback::PreloadBudget::visible(links.len());
             let passes = if unmetered { 2 } else { 1 };
             for pass in 0..passes {
-                let mut work = stream::iter(links.iter().cloned().enumerate())
-                    .map(|(index, link)| {
-                        let media = if index < 2 && unmetered && try_os() == Some(Os::Android) {
+                let mut work = stream::iter(links.iter().cloned())
+                    .map(|link| {
+                        let media = if unmetered && try_os() == Some(Os::Android) {
                             self.shell.preferences.with_untracked(|p| {
                                 p.preload_options(&self.shell.codecs.get(), net)
                             })
@@ -1974,11 +1972,11 @@ impl Browser {
                         };
                         self.prepare_upload(link, unmetered, media)
                     })
-                    .buffer_unordered(2);
+                    .buffer_unordered(if unmetered { 3 } else { 2 });
                 while let Some(result) = work.next().await {
                     match result {
                         Ok(Some(plan)) => self.preload_media(json!({
-                            "media": plan, "userAgent": self.shell.client.get().user_agent(),
+                            "media": plan, "budget": budget, "userAgent": self.shell.client.get().user_agent(),
                         })),
                         Err(RequestError::Cooldown { .. } | RequestError::RiskControl) => return,
                         _ => {}
@@ -5394,7 +5392,11 @@ fn visible_uploads(
             }
             _ => None,
         })
-        .take(if unmetered { 24 } else { 2 })
+        .take(if unmetered {
+            media_core::playback::PreloadBudget::MAX_VISIBLE
+        } else {
+            2
+        })
         .collect()
 }
 

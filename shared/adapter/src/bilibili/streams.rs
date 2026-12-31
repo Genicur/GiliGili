@@ -613,15 +613,20 @@ fn add_playback(
                         codec_id: representation.codecid,
                         language: catalog.translation.query_value().to_owned(),
                     });
+                let dash_index = representation.dash_range();
                 let unique = seen.insert(quality);
                 match catalog.audio.iter_mut().find(|track| track.quality == quality) {
                     Some(track) => {
                         if !unique || track.key != key {
                             track.key = None;
                         }
+                        if track.key.is_none() || track.dash_index != dash_index {
+                            track.dash_index = None;
+                        }
                         append_urls(&mut track.urls, urls);
                     }
                     None => catalog.audio.push(AudioTrack {
+                        dash_index,
                         key,
                         quality,
                         label: audio_label(quality),
@@ -1125,7 +1130,8 @@ mod tests {
             "dash": {
                 "video": [{"id":80,"baseUrl":"https://cdn.example/high"},{"id":64,"baseUrl":"https://cdn.example/low"}],
                 "audio": [
-                    {"id":30232,"codecs":"mp4a.40.2","baseUrl":"https://cdn.example/audio"},
+                    {"id":30232,"codecs":"mp4a.40.2","baseUrl":"https://cdn.example/audio",
+                     "segment_base":{"index_range":"720-2965"}},
                     {"id":30216,"codecs":"mp4a.40.2","baseUrl":"https://cdn.example/audio"},
                     {"id":30250,"baseUrl":"https://cdn.example/audio"}
                 ]
@@ -1146,6 +1152,8 @@ mod tests {
             language: "en".into(),
         };
         assert_eq!(key(0, 0), Some(expected));
+        assert_eq!(catalog.audio[0].dash_index, Some(DashRange { start: 720, length: 2246 }));
+        assert_eq!(catalog.audio[1].dash_index, None);
         assert_eq!(key(0, 0), key(1, 0));
         assert_ne!(key(0, 0), key(0, 1));
         assert!(key(0, 2).is_none());
@@ -1155,6 +1163,7 @@ mod tests {
         .unwrap();
         add_playback(&mut catalog, other, u32::MAX, id);
         assert!(catalog.audio[0].key.is_none());
+        assert_eq!(catalog.audio[0].dash_index, None);
     }
 
     #[test]

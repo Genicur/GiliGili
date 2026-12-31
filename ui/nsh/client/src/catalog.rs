@@ -14,19 +14,19 @@ pub use sequence::Destination;
 use std::{
     num::{NonZeroU32, NonZeroU64},
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use crate::{creator, history as records, library, live, search, series, social};
 use app_core::{
     Application, RequestError, VideoDetail,
-    accounts::{Identity, Purpose},
+    accounts::{Identity, PlaybackAccount, Purpose},
     feed::{
         CardTarget, Listing, PageRequest, RankCategory, Reader,
         preferences::{FeedPrefs, Filters},
     },
     history::ResumePoint,
-    links::{CommentAnchor, LinkTarget, VideoId, VideoLink},
+    links::{Bvid, CommentAnchor, LinkTarget, VideoId, VideoLink},
     list::{HistoryKey, Progress},
     pgc::{Season, SeasonKind, SeasonLink},
     pgc_browse::BrowseKind,
@@ -786,6 +786,41 @@ pub enum PreparedNext {
     Streams(Arc<PreparedStreams>),
 }
 
+impl PreparedNext {
+    pub fn preload(
+        &self,
+        app: &Application,
+        options: crate::playback::StreamOptions,
+        choices: Option<crate::playback::Choices>,
+    ) -> Option<crate::playback::Preload> {
+        let streams = match self {
+            Self::Upload(upload) => &upload.streams,
+            Self::Streams(streams) => streams,
+        };
+        if !streams.current() || streams.request.account != app.playback_account().ok()? {
+            return None;
+        }
+        let slot = streams.catalog.lock().ok()?;
+        crate::playback::Preload::select(
+            app,
+            slot.as_ref()?,
+            options,
+            crate::playback::PreloadStart::Next(choices),
+        )
+    }
+}
+
+fn upload_request(bvid: &Bvid, cid: NonZeroU64, account: PlaybackAccount) -> CatalogRequest {
+    CatalogRequest {
+        bvid: bvid.clone(),
+        cid,
+        episode: None,
+        episode_restriction: None,
+        account,
+        translation: None,
+    }
+}
+
 pub struct PreparedStreams {
     request: CatalogRequest,
     catalog: Mutex<Option<StreamCatalog>>,
@@ -852,14 +887,7 @@ impl PreparedUpload {
         if !recording.is_current() || epoch != crate::snapshots::epoch() {
             return Ok(None);
         }
-        let request = CatalogRequest {
-            bvid: video.bvid.clone(),
-            cid: part.cid,
-            episode: None,
-            episode_restriction: None,
-            account,
-            translation: None,
-        };
+        let request = upload_request(&video.bvid, part.cid, account);
         Ok(Some(Self {
             video: Arc::new(video),
             streams: Arc::new(PreparedStreams {
@@ -909,9 +937,14 @@ impl PreparedUpload {
             .filter(|point| point.cid == streams.request.cid)
             .map(|point| point.position);
         let slot = streams.catalog.lock().unwrap_or_else(|e| e.into_inner());
-        Ok(slot
-            .as_ref()
-            .and_then(|catalog| crate::playback::Preload::select(app, catalog, options, resume)))
+        Ok(slot.as_ref().and_then(|catalog| {
+            crate::playback::Preload::select(
+                app,
+                catalog,
+                options,
+                crate::playback::PreloadStart::Feed(resume),
+            )
+        }))
     }
 
     pub fn matches(&self, link: &VideoLink) -> bool {
@@ -930,7 +963,26 @@ enum Content {
     Offline(Box<Local>),
 }
 
+struct OpeningAccount {
+    account: PlaybackAccount,
+    revision: SystemTime,
+    epoch: u64,
+}
+
+impl OpeningAccount {
+    fn current(&self, revision: Option<SystemTime>) -> bool {
+        Some(self.revision) == revision && self.epoch == crate::snapshots::epoch()
+    }
+
+    fn verified(self, app: &Application) -> Option<PlaybackAccount> {
+        let identity = self.account.uid.map_or(Identity::Guest, Identity::Saved);
+        app.verify_reader(Purpose::Playback, identity).ok()?;
+        self.current(app.account_revision()).then_some(self.account)
+    }
+}
+
 pub struct Detail {
+    opening: Mutex<Option<OpeningAccount>>,
     prepared: Mutex<Option<Arc<PreparedStreams>>>,
     content: Content,
     pub video: VideoDetail,
@@ -1019,7 +1071,12 @@ impl Detail {
                 if self.video.redirected_episode.is_some() {
                     return Err(RequestError::Unavailable("此投稿需要番剧播放入口。".into()));
                 }
-                self.upload_request(app, cid)?
+                let opening = self.opening.lock().ok().and_then(|mut slot| slot.take());
+                let account = match opening.and_then(|account| account.verified(app)) {
+                    Some(account) => account,
+                    None => app.playback_account()?,
+                };
+                upload_request(&self.video.bvid, cid, account)
             }
             Content::Series(data) => {
                 series::request(&data.info, data.selected, app.playback_account()?)?
@@ -1043,21 +1100,6 @@ impl Detail {
         request.fetch(app.streams())
     }
 
-    fn upload_request(
-        &self,
-        app: &Application,
-        cid: NonZeroU64,
-    ) -> Result<CatalogRequest, RequestError> {
-        Ok(CatalogRequest {
-            bvid: self.video.bvid.clone(),
-            cid,
-            episode: None,
-            episode_restriction: None,
-            account: app.playback_account()?,
-            translation: None,
-        })
-    }
-
     pub fn prepare_next(
         &self,
         app: &Application,
@@ -1079,7 +1121,7 @@ impl Detail {
                     .video
                     .part(Some(number))
                     .map_err(RequestError::Unavailable)?;
-                self.upload_request(app, part.cid)?
+                upload_request(&self.video.bvid, part.cid, app.playback_account()?)
             }
             Finish::Local(Destination::Episode(id)) => {
                 let Some(data) = self.series() else {
@@ -1159,6 +1201,7 @@ impl Detail {
                 &video,
                 matches!(content, Content::Upload),
             ),
+            opening: Mutex::default(),
             prepared: Mutex::new(prepared),
             content,
             video,
@@ -1180,6 +1223,7 @@ impl Detail {
         };
         Self {
             description: crate::rich::Prose::description(&video, true),
+            opening: Mutex::default(),
             prepared: Default::default(),
             content: Content::Upload,
             video,
@@ -1207,6 +1251,7 @@ impl Detail {
             .collect();
         let description = crate::rich::Prose::description(&video, false);
         Self {
+            opening: Mutex::default(),
             prepared: Default::default(),
             content: Content::Series(Box::new(Series {
                 info,
@@ -1245,26 +1290,30 @@ pub fn open_upload(
     sync: bool,
     prepared: Option<PreparedUpload>,
 ) -> Result<Detail, RequestError> {
+    let epoch = crate::snapshots::epoch();
+    let revision = if cfg!(target_os = "android")
+        && app_core::network::ReadContext::current().priority
+            == app_core::network::Priority::Playback
+    {
+        app.account_revision()
+    } else {
+        None
+    };
     let account = app.playback_account()?;
-    if let Some(early) = prepared
+    let (video, streams) = if let Some(early) = prepared
         && remember
         && early.matches(&link)
         && early.streams.request.account == account
     {
-        return Detail::online(
-            app,
-            Some(early.streams),
-            Content::Upload,
-            Arc::unwrap_or_clone(early.video),
-            link,
-            remember,
-        );
-    }
-    let video = app.catalog().detail_for_playback(
-        &link.id,
-        account.cookie.as_ref(),
-        account.authenticated,
-    )?;
+        (Arc::unwrap_or_clone(early.video), Some(early.streams))
+    } else {
+        let video = app.catalog().detail_for_playback(
+            &link.id,
+            account.cookie.as_ref(),
+            account.authenticated,
+        )?;
+        (video, None)
+    };
     if let Some(episode) = video.redirected_episode {
         return open_season(
             app,
@@ -1275,7 +1324,17 @@ pub fn open_upload(
             None,
         );
     }
-    Detail::online(app, None, Content::Upload, video, link, remember)
+    let mut detail = Detail::online(app, streams, Content::Upload, video, link, remember)?;
+    if let Some(revision) = revision
+        && !detail.video.interactive
+    {
+        detail.opening = Mutex::new(Some(OpeningAccount {
+            account,
+            revision,
+            epoch,
+        }));
+    }
+    Ok(detail)
 }
 
 pub fn season(
@@ -1603,6 +1662,7 @@ impl Detail {
             part_history: Default::default(),
             history: None,
             recording,
+            opening: Mutex::default(),
             prepared: Default::default(),
             content: Content::Offline(Box::new(Local {
                 cover: offline.cover,
@@ -1800,6 +1860,7 @@ mod tests {
                 start: None,
             },
             video,
+            opening: Mutex::default(),
             prepared: Default::default(),
             content: Content::Upload,
             collection_history: Default::default(),
@@ -2095,6 +2156,22 @@ mod tests {
     }
 
     #[test]
+    fn opening_account_requires_an_unchanged_revision_and_epoch() {
+        let _guard = crate::lock_transient_state_for_test();
+        let revision = SystemTime::UNIX_EPOCH;
+        let opening = OpeningAccount {
+            account: PlaybackAccount::from_session(None, None),
+            revision,
+            epoch: crate::snapshots::epoch(),
+        };
+        assert!(opening.current(Some(revision)));
+        assert!(!opening.current(None));
+        assert!(!opening.current(Some(revision + Duration::from_secs(1))));
+        crate::snapshots::invalidate();
+        assert!(!opening.current(Some(revision)));
+    }
+
+    #[test]
     fn prepared_streams_are_single_use_and_bound_to_the_request_and_recording() {
         let _guard = crate::lock_transient_state_for_test();
         crate::reset_transient_state_for_test();
@@ -2181,6 +2258,7 @@ mod tests {
             },
         );
         catalog.audio.push(AudioTrack {
+            dash_index: None,
             key: None,
             quality: 30280,
             label: "Audio".into(),

@@ -1091,6 +1091,20 @@ fn map_network(net: nsh_core::platform::Network) -> nsh_client::NetworkState {
     nsh_client::NetworkState::new(kind, net.expensive)
 }
 
+fn preload_network(net: nsh_core::platform::Network) -> Option<nsh_client::NetworkState> {
+    use nsh_core::platform::{CellularData, NetworkKind};
+    if net.constrained {
+        return None;
+    }
+    match net.kind {
+        NetworkKind::Wifi | NetworkKind::Wired => Some(map_network(net)),
+        NetworkKind::Cellular if net.cellular_data != CellularData::Restricted => {
+            Some(map_network(net))
+        }
+        _ => None,
+    }
+}
+
 struct VisibleClient(Client);
 
 impl Drop for VisibleClient {

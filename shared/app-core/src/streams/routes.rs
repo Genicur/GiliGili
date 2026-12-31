@@ -117,6 +117,20 @@ pub fn is_pcdn_host(host: &str) -> bool {
     host.starts_with("xy") || host.contains("mcdn") || host.starts_with("b-")
 }
 
+pub fn startup_alternative(primary: &Url, backup: &Url) -> bool {
+    primary.scheme() == "https"
+        && backup.scheme() == "https"
+        && backup.has_host()
+        && primary.host_str() != backup.host_str()
+        && primary
+            .path_segments()
+            .and_then(|mut parts| parts.next_back())
+            .is_some_and(|file| {
+                !file.is_empty()
+                    && backup.path_segments().and_then(|mut parts| parts.next_back()) == Some(file)
+            })
+}
+
 impl RouteOrder<'_> {
     pub(super) fn key(&self, url: &str) -> (bool, bool, bool, bool) {
         let url = Url::parse(url).ok();
@@ -137,6 +151,17 @@ mod tests {
     use crate::streams::{
         AudioQuality, AudioTrack, AudioTranslation, PlaybackAccess, VideoQuality, VideoSource,
     };
+
+    #[test]
+    fn startup_alternatives_require_a_different_host_and_the_same_media() {
+        let primary = Url::parse("https://a.example/v/1.m4s?from=a").unwrap();
+        let allows = |url| startup_alternative(&primary, &Url::parse(url).unwrap());
+        assert!(allows("https://b.example/cdn/1.m4s?from=b"));
+        assert!(!allows("https://a.example/v/1.m4s?from=b"));
+        assert!(!allows("https://b.example/v/2.m4s"));
+        assert!(allows("https://mcdn.example/v/1.m4s"));
+        assert!(!allows("http://b.example/v/1.m4s"));
+    }
 
     #[test]
     fn automatic_routes_keep_edge_nodes_last_even_after_success() {
@@ -170,6 +195,7 @@ mod tests {
             volume: None,
             video: Vec::new(),
             audio: vec![AudioTrack {
+                dash_index: None,
                 key: None,
                 quality: AudioQuality::Kbps192.code(),
                 label: String::new(),

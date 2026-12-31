@@ -18,6 +18,7 @@ import androidx.media3.datasource.DataSpec;
 import androidx.media3.exoplayer.DecoderCounters;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.MediaSource;
+import androidx.media3.extractor.ChunkIndex;
 import java.io.File;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -34,6 +35,7 @@ final class MediaTest {
     public static void run(Instrumentation runner) throws Exception {
         androidx.media3.common.util.Log.setLogLevel(androidx.media3.common.util.Log.LOG_LEVEL_OFF);
         startupBuffer();
+        startupRoutes();
         Context context = runner.getTargetContext();
         File root = new File(context.getFilesDir(), "giligili");
         Files.createDirectories(root.toPath());
@@ -161,7 +163,80 @@ final class MediaTest {
         return counters.renderedOutputBufferCount;
     }
 
+    static void startupRoutes() throws Exception {
+        Uri first = Uri.parse("https://primary.example/track.m4s");
+        Uri mirror = Uri.parse("https://backup.example/track.m4s");
+        var slowClosed = new java.util.concurrent.CountDownLatch(1);
+        var waitForCancel = new java.util.concurrent.CountDownLatch(1);
+        DataSource.Factory factory = () -> new DataSource() {
+            private Uri uri;
+            private int delivered;
+            @Override public void addTransferListener(androidx.media3.datasource.TransferListener listener) {}
+            @Override public Uri getUri() { return uri; }
+            @Override public long open(DataSpec request) { uri = request.uri; return 4; }
+            @Override public int read(byte[] data, int offset, int length) throws IOException {
+                if (first.equals(uri) && delivered > 0) {
+                    try {
+                        waitForCancel.await(2, java.util.concurrent.TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        throw new java.io.InterruptedIOException();
+                    }
+                }
+                if (delivered == 4) return -1;
+                int size = Math.min(2, Math.min(length, 4 - delivered));
+                for (int i = 0; i < size; i++) data[offset + i] = (byte) ++delivered;
+                return size;
+            }
+            @Override public void close() {
+                if (first.equals(uri)) slowClosed.countDown();
+            }
+        };
+        var primary = new DataSpec.Builder().setUri(first).build();
+        var backup = primary.withUri(mirror);
+        var winner = StartupRoutes.race(factory, List.of(), primary, backup, -1, 40);
+        try {
+            check(winner.backup, "a stalled partial response must not win the race");
+            check(slowClosed.await(1, java.util.concurrent.TimeUnit.SECONDS), "close the losing request");
+            byte[] bytes = new byte[4];
+            check(winner.read(bytes, 0, 1) == 1 && winner.read(bytes, 1, 1) == 1
+                    && winner.read(bytes, 2, 2) == 2 && winner.read(bytes, 0, 4) == -1, "consume the prefix once");
+            check(java.util.Arrays.equals(bytes, new byte[]{1, 2, 3, 4}), "track bytes remain continuous");
+        } finally {
+            waitForCancel.countDown();
+            winner.discard();
+        }
+        var direct = StartupRoutes.race(factory, List.of(), backup, primary, -1, 200);
+        check(!direct.backup, "keep a responsive primary");
+        direct.discard();
+    }
+
     static void startupBuffer() {
+        check(StartupCache.prefixBytes(1500, 800_000, 3) == 301_500, "include header with the initial seconds");
+        check(StartupCache.prefixBytes(1500, 12_000_000, 3) == 1024 * 1024, "bound high bitrate preloads");
+        var track = new StartupVideo.Track(1280, 720, 800_000, new StartupVideo.Index(100, 100), 60_000);
+        var direct = new StartupVideo(null, "video/avc", null, track, null, Map.of());
+        check(!direct.requiresDash(0), "read a fixed track sequentially from the start");
+        check(direct.requiresDash(1000), "seek with the index for resume");
+        check(new StartupVideo(null, "video/avc", track, track, null, Map.of()).requiresDash(0), "preserve adaptive playback");
+        check(StartupVideo.Index.parse(null) == null, "allow missing audio index");
+        check(StartupVideo.Index.parse(Map.of("start", 720, "length", 2246)).end() == 2966, "audio index extent");
+        check(StartupVideo.Index.parse(Map.of("start", 1L << 32, "length", 1)) == null, "reject oversized offsets");
+        check(StartupVideo.Index.parse(Map.of("start", 0, "length", 1)) == null, "require initialization bytes");
+        check(!StartupVideo.fitsEarlyUpgrade(1_500_000, 1, 11_000_000, 80_000_000, 180_000), "defer a large transfer");
+        check(!StartupVideo.fitsEarlyUpgrade(1_500_000, 1, 11_000_000, 94_000_000, 160_000), "reserve time for network jitter");
+        check(StartupVideo.fitsEarlyUpgrade(1_500_000, 1, 11_000_000, 160_000_000, 180_000), "use a fast connection");
+        check(StartupVideo.fitsEarlyUpgrade(1_500_000, 1, 4_500_000, 80_000_000, 180_000), "keep normal early upgrades");
+        check(StartupVideo.fitsEarlyUpgrade(2_000_000, 1, 11_000_000, 80_000_000, 180_000), "honor the normal buffer");
+        check(!StartupVideo.fitsEarlyUpgrade(3_000_000, 2, 11_000_000, 80_000_000, 180_000), "scale the buffer by speed");
+        check(!StartupVideo.fitsEarlyUpgrade(1_500_000, 1, -1, 80_000_000, 180_000), "require a known segment length");
+        check(!StartupVideo.fitsEarlyUpgrade(1_500_000, 1, 4_500_000, 0, 180_000), "require a bandwidth estimate");
+        ChunkIndex index = new ChunkIndex(new int[]{900_000, 800_000, 3_000_000},
+                new long[]{5000, 905_000, 1_706_000}, new long[]{5_000_000, 5_000_000, 5_000_000},
+                new long[]{0, 5_000_000, 10_000_000});
+        check(StartupCache.resumeBytes(index, 0, 2_000_000, 2_000_000) == 900_000, "cover the resume segment");
+        check(StartupCache.resumeBytes(index, 0, 4_900_000, 2_000_000) == 900_000 + 512 * 1024, "cover a nearby boundary");
+        check(StartupCache.resumeBytes(index, 1, 9_900_000, 2_000_000) == 800_000, "avoid noncontiguous ranges");
+        check(StartupCache.resumeBytes(index, 2, 12_000_000, 160_000) == 160_000, "bound resume traffic");
         check(StartupVideo.enoughBuffer(1_300_000, 1, 300, 600_000, 12_000_000), "use an early aligned boundary on fast downloads");
         check(!StartupVideo.enoughBuffer(1_300_000, 1, 300, 200_000, 12_000_000), "wait for a slow transfer");
         check(!StartupVideo.enoughBuffer(1_300_000, 1, 500, 2_000_000, 12_000_000), "allow for request latency");

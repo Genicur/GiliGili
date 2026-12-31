@@ -9,12 +9,16 @@ use nsh_testing::Headless;
 use serde_json::json;
 
 fn report(ui: &mut Headless, id: i64, phase: &str) -> Result<(), &'static str> {
+    report_at(ui, id, phase, if phase == "ended" { 20000 } else { 6500 })
+}
+
+fn report_at(ui: &mut Headless, id: i64, phase: &str, position: u64) -> Result<(), &'static str> {
     ui.native_event(
         "id:native-player",
         "status",
         json!({
             "id":id,"phase":phase,"foreground":true,"playing":phase=="ready",
-            "firstFrame":true,"bufferedMs":20000,"durationMs":20000,"positionMs":if phase=="ended" {20000} else {6500}
+            "firstFrame":true,"bufferedMs":20000,"durationMs":20000,"positionMs":position
         }),
     )
     .map_err(|_| "player status")
@@ -57,15 +61,20 @@ fn start_queue(ui: &mut Headless) -> Result<i64, &'static str> {
 #[test]
 #[ignore = "loads guest recommendations and stream catalogs"]
 fn buffered_queue_advances_only_once_after_the_current_video_ends() -> Result<(), &'static str> {
+    check_buffered_queue(Network::new(NetworkKind::Wifi), 6500)?;
+    check_buffered_queue(Network::new(NetworkKind::Cellular).expensive(true), 15000)
+}
+
+fn check_buffered_queue(network: Network, position: u64) -> Result<(), &'static str> {
     let (_dir, mut ui) = guest_live()?;
     let first = start_queue(&mut ui)?;
-    ui.set_environment("wifi", |e| e.network = Network::new(NetworkKind::Wifi))
-        .map_err(|_| "wifi")?;
+    ui.set_environment("network", |e| e.network = network)
+        .map_err(|_| "network")?;
     ui.clear_commands();
-    report(&mut ui, first, "ready")?;
+    report_at(&mut ui, first, "ready", position)?;
     ui.wait(std::time::Duration::from_secs(1))
         .map_err(|_| "playback")?;
-    report(&mut ui, first, "ready")?;
+    report_at(&mut ui, first, "ready", position + 1000)?;
     assert_eq!(media_id(ui.screen()), Some(first));
     assert_eq!(plays(&ui), 0);
     report(&mut ui, first, "ended")?;

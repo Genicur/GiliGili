@@ -1255,12 +1255,7 @@ fn frame_rate<'de, D: serde::Deserializer<'de>>(source: D) -> Result<Option<f64>
 }
 
 impl Representation {
-    pub(super) fn dash_index(&self, duration_ms: Option<u64>) -> Option<app_core::streams::DashIndex> {
-        let size = |v: &Option<serde_json::Value>| {
-            u32::try_from(v.as_ref()?.as_u64()?)
-                .ok()
-                .filter(|v| (1..=16384).contains(v))
-        };
+    pub(super) fn dash_range(&self) -> Option<app_core::streams::DashRange> {
         let (start, length) = [self.segment_base.as_ref(), self.camel_segment_base.as_ref()]
             .into_iter()
             .flatten()
@@ -1271,6 +1266,16 @@ impl Representation {
                 let end = end.parse::<u32>().ok()?;
                 (start > 0 && end >= start && end < 1024 * 1024).then(|| (start, end - start + 1))
             })?;
+        Some(app_core::streams::DashRange { start, length })
+    }
+
+    pub(super) fn dash_index(&self, duration_ms: Option<u64>) -> Option<app_core::streams::DashIndex> {
+        let size = |v: &Option<serde_json::Value>| {
+            u32::try_from(v.as_ref()?.as_u64()?)
+                .ok()
+                .filter(|v| (1..=16384).contains(v))
+        };
+        let app_core::streams::DashRange { start, length } = self.dash_range()?;
         Some(app_core::streams::DashIndex {
             width: size(&self.width)?,
             height: size(&self.height)?,

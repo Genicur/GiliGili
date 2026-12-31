@@ -33,7 +33,7 @@ impl NetworkState {
         Self { kind, metered }
     }
 
-    pub const fn allows_preload(self) -> bool {
+    pub const fn allows_media_preload(self) -> bool {
         !self.metered && matches!(self.kind, NetworkKind::Wifi | NetworkKind::Wired)
     }
 

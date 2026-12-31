@@ -32,7 +32,7 @@ use session::{SessionSlot, Sessions};
 use video::DesktopVideo;
 
 const VIDEO_RENDER_LEAD: Duration = Duration::from_millis(30);
-const PREVIEW_READ_AHEAD: Duration = Duration::from_secs(3);
+const PREVIEW_READ_AHEAD: Duration = media_core::playback::Buffer::STARTUP_READ_AHEAD;
 type ComponentDownload = dyn Fn(&str, &str) -> Result<Box<dyn io::Read>, String> + Send + Sync;
 
 #[derive(Default)]

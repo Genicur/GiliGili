@@ -527,17 +527,40 @@ impl Preferences {
         supported: &[Codec],
         network: crate::NetworkState,
     ) -> Option<crate::playback::StreamOptions> {
+        if !network.allows_media_preload() {
+            return None;
+        }
+        self.startup_options(supported, network)
+    }
+
+    pub fn cellular_next_options(
+        &self,
+        supported: &[Codec],
+        network: crate::NetworkState,
+    ) -> Option<crate::playback::StreamOptions> {
+        if network.kind != crate::NetworkKind::Cellular {
+            return None;
+        }
+        self.startup_options(supported, network)
+    }
+
+    fn startup_options(
+        &self,
+        supported: &[Codec],
+        network: crate::NetworkState,
+    ) -> Option<crate::playback::StreamOptions> {
         let options = self.streams_for(supported, network);
-        (network.allows_preload()
-            && self.autoplay
+        (self.autoplay
             && self.audio_delay_ms == 0
             && self.hardware_decode == HardwareDecode::Auto
             && self.super_resolution == SuperResolutionMode::Off
-            && matches!(
-                options.video,
-                VideoQualityPreference::Automatic
-                    | VideoQualityPreference::Fixed(app_core::streams::VideoQuality::P4k)
-            ))
+            && match options.video {
+                VideoQualityPreference::Automatic => true,
+                VideoQualityPreference::Fixed(quality) => {
+                    quality == app_core::streams::VideoQuality::P4k
+                        || quality.supports_direct_dash_start()
+                }
+            })
         .then_some(options)
     }
 
@@ -1178,6 +1201,45 @@ mod tests {
     }
 
     #[test]
+    fn cellular_preload_is_for_the_next_item_only_and_respects_cellular_quality() {
+        use crate::{NetworkKind, NetworkState};
+        use app_core::streams::VideoQuality;
+        let mut prefs = Preferences {
+            autoplay: true,
+            cellular_quality: VideoQualityPreference::Automatic,
+            ..Preferences::default()
+        };
+        let net = NetworkState::new(NetworkKind::Cellular, true);
+        let codecs = &[Codec::Hevc];
+        assert!(prefs.preload_options(codecs, net).is_none());
+        assert!(prefs.cellular_next_options(codecs, net).is_some());
+        assert!(
+            prefs
+                .cellular_next_options(codecs, NetworkState::new(NetworkKind::Wifi, true))
+                .is_none()
+        );
+        prefs.cellular_quality = VideoQualityPreference::Fixed(VideoQuality::P480);
+        assert!(prefs.cellular_next_options(codecs, net).is_none());
+        for quality in [
+            VideoQuality::P720,
+            VideoQuality::P720p60,
+            VideoQuality::P1080,
+            VideoQuality::P1080High,
+            VideoQuality::P1080p60,
+            VideoQuality::P4k,
+        ] {
+            let fixed = VideoQualityPreference::Fixed(quality);
+            prefs.cellular_quality = fixed;
+            assert_eq!(
+                prefs.cellular_next_options(codecs, net).unwrap().video,
+                fixed
+            );
+        }
+        prefs.autoplay = false;
+        assert!(prefs.cellular_next_options(codecs, net).is_none());
+    }
+
+    #[test]
     fn preload_options_require_unmetered_startup_playback() {
         use crate::{NetworkKind, NetworkState};
         use app_core::streams::VideoQuality;
@@ -1190,8 +1252,13 @@ mod tests {
         let options = |p: &Preferences, net| p.preload_options(&[Codec::Hevc], net);
         assert!(options(&prefs, wifi).is_some());
         assert!(options(&prefs, NetworkState::new(NetworkKind::Cellular, false)).is_none());
+        assert!(options(&prefs, NetworkState::new(NetworkKind::Cellular, true)).is_none());
         assert!(options(&prefs, NetworkState::new(NetworkKind::Wifi, true)).is_none());
-        prefs.quality = VideoQualityPreference::Fixed(VideoQuality::P1080);
+        for quality in [VideoQuality::P1080, VideoQuality::P720] {
+            prefs.quality = VideoQualityPreference::Fixed(quality);
+            assert_eq!(options(&prefs, wifi).unwrap().video, prefs.quality);
+        }
+        prefs.quality = VideoQualityPreference::Fixed(VideoQuality::Hdr);
         assert!(options(&prefs, wifi).is_none());
         prefs.quality = VideoQualityPreference::Automatic;
         assert!(options(&prefs, wifi).is_some());

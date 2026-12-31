@@ -1346,6 +1346,7 @@ impl StreamsPort for DemoRemote {
             volume: None,
             video: Vec::new(),
             audio: vec![AudioTrack {
+                dash_index: None,
                 key: None,
                 quality: AudioQuality::Kbps192.code(),
                 label: String::from(AudioQuality::Kbps192.label()),

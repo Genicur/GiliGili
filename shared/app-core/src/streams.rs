@@ -15,7 +15,7 @@ pub use live::{LiveArea, LiveContainer, LiveRoom, LiveRoomInfo, LiveSourceMetada
 pub use preview::{VideoPreview, PreviewTarget, PreviewProgress};
 pub use probe::{CdnSample, CdnTarget};
 pub use quality::{AudioQualityPreference, LiveQualityPreference, VideoQualityPreference};
-pub use routes::is_pcdn_host;
+pub use routes::{is_pcdn_host, startup_alternative};
 pub(crate) use routes::RouteHistory;
 use routes::{RecentRoutes, RouteOrder};
 
@@ -76,6 +76,15 @@ qualities!(VideoQuality, P720, {
     P360 = 16 => "360P 流畅",
     P240 = 6 => "240P 极速",
 });
+
+impl VideoQuality {
+    pub const fn supports_direct_dash_start(self) -> bool {
+        matches!(
+            self,
+            Self::P720 | Self::P720p60 | Self::P1080 | Self::P1080High | Self::P1080p60
+        )
+    }
+}
 
 qualities!(AudioQuality, Kbps192, {
     HiRes = 30251 => "Hi-Res",
@@ -322,7 +331,14 @@ pub struct VideoTrack {
     sources: Vec<VideoSource>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct DashRange {
+    pub start: u32,
+    pub length: u32,
+}
+
 pub struct AudioTrack {
+    pub dash_index: Option<DashRange>,
     pub key: Option<AudioResourceKey>,
     pub quality: u32,
     pub label: String,
@@ -349,7 +365,24 @@ pub struct VideoManifest {
     pub bitrate_bps: Option<NonZeroU64>,
 }
 
+impl DashIndex {
+    pub fn can_switch_to(self, target: Self) -> bool {
+        self.duration_ms == target.duration_ms
+            && self.length == target.length
+            && self.width < target.width
+            && u64::from(self.width) * u64::from(target.height)
+                == u64::from(target.width) * u64::from(self.height)
+    }
+}
+
 impl VideoTrack {
+    pub fn mirrors(&self, url: &str) -> &[String] {
+        self.sources
+            .iter()
+            .find(|source| source.segments.len() == 1 && source.segments[0].iter().any(|s| s == url))
+            .map_or(&[], |source| source.segments[0].as_slice())
+    }
+
     pub fn manifest_for(&self, url: &str) -> VideoManifest {
         self.sources
             .iter()
@@ -384,6 +417,26 @@ pub struct CdnEndpoint {
 }
 
 impl StreamCatalog {
+    pub fn dash_startup_selection(&self, target: Selection) -> Option<Selection> {
+        let track = self.video.get(target.video)?;
+        if !track.separate_audio || self.access != PlaybackAccess::Full {
+            return None;
+        }
+        let codec = track.codec?;
+        match VideoQuality::from_code(track.quality)? {
+            VideoQuality::P4k => {
+                let video = self.video.iter().position(|candidate| {
+                    candidate.quality == VideoQuality::P720.code()
+                        && candidate.separate_audio
+                        && candidate.codec == Some(codec)
+                })?;
+                Some(Selection { video, ..target })
+            }
+            quality if quality.supports_direct_dash_start() => Some(target),
+            _ => None,
+        }
+    }
+
     pub fn display_aspect(&self) -> Option<f32> {
         self.video.iter().flat_map(|t| &t.sources).find_map(|source| {
             let dash = source.manifest.dash?;
@@ -860,6 +913,7 @@ mod tests {
             ]
             .into_iter()
             .map(|quality| AudioTrack {
+                dash_index: None,
                 key: None,
                 quality,
                 label: String::new(),
@@ -926,6 +980,40 @@ mod tests {
             order_codecs(&[Codec::Hevc, Codec::Avc], Some(Codec::Av1)),
             [Codec::Hevc, Codec::Avc]
         );
+    }
+
+    #[test]
+    fn dash_startup_preserves_audio_and_requires_a_compatible_intro() {
+        let mut catalog = StreamCatalog {
+            volume: None,
+            video: [(120, Codec::Hevc), (64, Codec::Avc), (64, Codec::Hevc)]
+                .into_iter()
+                .map(|(quality, codec)| VideoTrack {
+                    quality,
+                    codec: Some(codec),
+                    label: String::new(),
+                    separate_audio: true,
+                    sources: vec![],
+                })
+                .collect(),
+            audio: vec![],
+            translations: vec![],
+            translation: AudioTranslation::Off,
+            access: PlaybackAccess::Full,
+            advertised_formats: vec![],
+            account_uid: None,
+            pgc_segments: vec![],
+            resume_position: None,
+            referer: String::new(),
+        };
+        let target = Selection { video: 0, audio: Some(1) };
+        let intro = Selection { video: 2, ..target };
+        assert_eq!(catalog.dash_startup_selection(target), Some(intro));
+        assert_eq!(catalog.dash_startup_selection(intro), Some(intro));
+        catalog.video[2].separate_audio = false;
+        assert_eq!(catalog.dash_startup_selection(target), None);
+        assert_eq!(catalog.dash_startup_selection(intro), None);
+        assert_eq!(catalog.dash_startup_selection(Selection { video: 3, ..target }), None);
     }
 
     #[test]

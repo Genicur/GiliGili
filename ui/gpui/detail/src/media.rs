@@ -1301,6 +1301,7 @@ mod tests {
         };
         for quality in [30280, 30216, 30232] {
             streams.catalog.audio.push(app_core::streams::AudioTrack {
+                dash_index: None,
                 key: None,
                 quality,
                 label: String::new(),

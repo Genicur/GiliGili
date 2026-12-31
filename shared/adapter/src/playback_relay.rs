@@ -12,13 +12,16 @@ use std::{
     time::Duration,
 };
 
-use app_core::{offline::MediaContent, streams::is_pcdn_host};
+use app_core::{
+    offline::MediaContent,
+    streams::{is_pcdn_host, startup_alternative},
+};
 use futures_util::stream;
 use http::{HeaderValue, Method, Request, Response, StatusCode, header};
 use http_body_util::{BodyExt, Empty, StreamBody, combinators::UnsyncBoxBody};
 use hyper::body::{Bytes, Frame, Incoming};
 use media_core::{
-    playback::stream::{RouteTrack, VOD_TIMEOUT},
+    playback::stream::{RouteTrack, STARTUP_ROUTE_DELAY, VOD_TIMEOUT},
     source::{AudioCandidates, AudioResourceKey, Media, MediaCandidate, PlaybackRelay},
 };
 use reqwest::Client;
@@ -398,9 +401,46 @@ async fn respond(
     Ok(response)
 }
 
+struct Opened {
+    index: usize,
+    response: reqwest::Response,
+    total: u64,
+    first: Option<Bytes>,
+}
+
 impl Track {
     fn url(&self) -> &str {
         self.urls[self.current.load(Ordering::Acquire)].as_str()
+    }
+
+    async fn connect(
+        &self,
+        index: usize,
+        start: u64,
+        end: RequestedEnd,
+        backup: Option<usize>,
+    ) -> Result<Opened, RouteError> {
+        let Some(backup) = backup else {
+            return self.request(index, start, end, false).await;
+        };
+        let primary = self.request(index, start, end, true);
+        tokio::pin!(primary);
+        if let Ok(result) = timeout(STARTUP_ROUTE_DELAY, &mut primary).await {
+            return result;
+        }
+        let alternate = self.request(backup, start, end, true);
+        tokio::pin!(alternate);
+        tokio::select! {
+            biased;
+            result = &mut primary => match result {
+                Ok(opened) => Ok(opened),
+                Err(error) => alternate.await.map_err(|_| error),
+            },
+            result = &mut alternate => match result {
+                Ok(opened) => Ok(opened),
+                Err(_) => primary.await,
+            },
+        }
     }
 
     async fn request(
@@ -408,11 +448,12 @@ impl Track {
         index: usize,
         start: u64,
         end: RequestedEnd,
-    ) -> Result<(reqwest::Response, u64), RouteError> {
+        prime: bool,
+    ) -> Result<Opened, RouteError> {
         let range = end.range_header(start);
         let mut url = self.urls[index].clone();
         for _ in 0..=2 {
-            let response = self
+            let mut response = self
                 .client
                 .get(url.clone())
                 .header(header::REFERER, self.referer.clone())
@@ -429,8 +470,17 @@ impl Track {
             if !response.status().is_success() {
                 return Err(RouteError::Http(response.status()));
             }
-            let total = self.validate(index, start, end, &response).ok_or(RouteError::Invalid)?;
-            return Ok((response, total));
+            let length = response.content_length();
+            let first = if prime {
+                let chunk = response.chunk().await.map_err(|_| RouteError::Network)?;
+                Some(chunk.filter(|bytes| !bytes.is_empty()).ok_or(RouteError::Invalid)?)
+            } else {
+                None
+            };
+            let total = self
+                .validate(index, start, end, &response, length)
+                .ok_or(RouteError::Invalid)?;
+            return Ok(Opened { index, response, total, first });
         }
         Err(RouteError::Invalid)
     }
@@ -441,6 +491,7 @@ impl Track {
         start: u64,
         end: RequestedEnd,
         response: &reqwest::Response,
+        length: Option<u64>,
     ) -> Option<u64> {
         let headers = response.headers();
         if !is_identity(headers) {
@@ -454,7 +505,6 @@ impl Track {
         if first != start || !end.matches_last(last, total) {
             return None;
         }
-        let length = response.content_length();
         match response.status() {
             StatusCode::PARTIAL_CONTENT if length.is_none_or(|len| len == last - first + 1) => {}
             StatusCode::OK if first == 0 && last == total - 1 && length == Some(total) => {}
@@ -584,6 +634,7 @@ struct Transfer {
     requested_end: RequestedEnd,
     total: Option<u64>,
     source: Source,
+    first: Option<Bytes>,
 }
 
 impl Transfer {
@@ -601,6 +652,7 @@ impl Transfer {
             requested_end,
             total: None,
             source: Source::Cache,
+            first: None,
         }
     }
 
@@ -673,14 +725,22 @@ impl Transfer {
             let attempt = self.attempts;
             let budget = route_budget(remaining, self.routes.len(), preferred);
             preferred = false;
+            let backup = if attempt == 1 && self.offset == 0 && budget > STARTUP_ROUTE_DELAY {
+                self.routes
+                    .iter()
+                    .copied()
+                    .find(|&next| startup_alternative(&self.track.urls[i], &self.track.urls[next]))
+            } else {
+                None
+            };
             let mut cancelled = self.generation.clone();
             let result = tokio::select! {
                 biased;
                 _ = cancelled.changed() => return false,
-                result = timeout(budget, self.track.request(i, self.offset, request_end)) => result,
+                result = timeout(budget, self.track.connect(i, self.offset, request_end, backup)) => result,
             };
             let host = self.track.urls[i].host_str().unwrap_or_default();
-            let (response, total) = match result.unwrap_or(Err(RouteError::Timeout)) {
+            let opened = match result.unwrap_or(Err(RouteError::Timeout)) {
                 Ok(value) => value,
                 Err(error) => {
                     eprintln!("CDN 请求失败 host={host} attempt={attempt} error={error:?}");
@@ -701,6 +761,16 @@ impl Transfer {
             if self.stale() {
                 return false;
             }
+            let Opened { index, response, total, first } = opened;
+            if index != i
+                && let Some(pos) = self.routes.iter().position(|&route| route == index)
+            {
+                self.routes.remove(pos);
+                self.routes.push_front(i);
+            }
+            let i = index;
+            let host = self.track.urls[i].host_str().unwrap_or_default();
+            self.first = first;
             if attempt > 1 || i != self.track.current.load(Ordering::Acquire) {
                 eprintln!("CDN 请求恢复 host={host} attempt={attempt}");
             }
@@ -738,7 +808,9 @@ impl Transfer {
                     }
                 }
                 Source::Upstream { mut response, mut retry, mut read_deadline } => {
-                    let read = {
+                    let read = if let Some(first) = self.first.take() {
+                        Ok(Ok(Some(first)))
+                    } else {
                         let mut chunk = std::pin::pin!(response.chunk());
                         let retry_signaled =
                             retry.as_ref().is_some_and(|rx| rx.has_changed().unwrap_or(true));
@@ -1179,6 +1251,30 @@ mod tests {
             assert_eq!(get(&relay.candidate().url, range).status(), StatusCode::BAD_GATEWAY);
             server.join().unwrap();
         }
+    }
+
+    #[test]
+    fn a_slow_first_body_can_lose_to_a_mirror_without_losing_the_first_chunk() {
+        let (relay, listener) = fixture(&["slow", "mirror"]);
+        let server = thread::spawn(move || {
+            let mut slow = request(&listener, "slow", "bytes=0-");
+            write!(slow, "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-9/10\r\nContent-Length: 10\r\n\r\n").unwrap();
+            partial(request(&listener, "mirror", "bytes=0-"), 0, "mirror", "0123456789");
+        });
+        runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let mut opened = relay.main.connect(0, 0, RequestedEnd::Open, Some(1)).await.unwrap();
+                assert_eq!(opened.index, 1);
+                let mut data = opened.first.unwrap().to_vec();
+                while let Some(chunk) = opened.response.chunk().await.unwrap() {
+                    data.extend_from_slice(&chunk);
+                }
+                assert_eq!(data, b"0123456789");
+            });
+        server.join().unwrap();
     }
 
     #[test]

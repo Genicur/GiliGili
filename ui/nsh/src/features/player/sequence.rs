@@ -75,7 +75,7 @@ impl Intent {
 pub(super) struct NextItem {
     task: Task,
     attempted: Stored<Option<i64>>,
-    ready: Stored<Option<PreparedNext>>,
+    ready: Stored<Option<(PreparedNext, bool)>>,
 }
 
 impl NextItem {
@@ -88,21 +88,36 @@ impl NextItem {
     }
 
     pub(super) fn cancel(self) {
-        self.take();
+        self.finish(true);
     }
 
     pub(super) fn take(self) -> Option<PreparedNext> {
+        self.finish(false)
+    }
+
+    fn finish(self, clear: bool) -> Option<PreparedNext> {
         self.task.cancel();
-        self.ready.replace(None)
+        let (prepared, sent_media) = self.ready.replace(None)?;
+        if sent_media {
+            crate::host::post(crate::host::PRELOAD_MEDIA, json!({"clear": clear}));
+        }
+        Some(prepared)
     }
 }
 
-fn in_preload_window(native: &NativeStatus) -> bool {
+fn in_preload_window(native: &NativeStatus, network: nsh_client::NetworkState) -> bool {
+    let window = if network.kind == nsh_client::NetworkKind::Cellular {
+        Duration::from_secs(5)
+    } else if network.allows_media_preload() {
+        media_core::playlist::NEXT_ITEM_WINDOW
+    } else {
+        return false;
+    };
     let remaining = native.duration_ms.saturating_sub(native.position_ms);
     native.playing_in_foreground()
         && native.duration_ms > 0
         && native.position_ms >= 5_000
-        && remaining <= media_core::playlist::NEXT_ITEM_WINDOW.as_millis() as u64
+        && remaining <= window.as_millis() as u64
         && native.buffered_ms.saturating_sub(native.position_ms) >= remaining.min(5_000)
 }
 
@@ -117,34 +132,37 @@ impl Player {
         {
             return;
         }
+        let route = computed(|| crate::preload_network(network()));
         let eligible = computed(move || {
+            let network = route.get()?;
+            if lifecycle() != Lifecycle::Active {
+                return None;
+            }
             self.session.with(|session| match session {
                 SessionState::Active {
                     session_id,
                     native,
                     pending_seek: None,
                     ..
-                } if in_preload_window(native) => Some(*session_id),
+                } if in_preload_window(native, network) => Some((*session_id, network)),
                 _ => None,
             })
         });
         let remember = computed(move || self.shell.preferences.with(|p| p.remember()));
-        let route = computed(|| (lifecycle(), crate::map_network(network())));
         effect(move || {
-            let id = eligible.get();
+            let candidate = eligible.get();
             let owner = self.shell.identity_epoch.get();
             let behavior = self.behavior.get();
             self.order_changed.get();
             self.next.cancel();
-            let Some(id) = id else { return };
-            let (phase, network) = route.get();
+            let Some((id, network)) = candidate else {
+                return;
+            };
             if !remember.get()
-                || phase != Lifecycle::Active
                 || self.shell.in_pip.get()
                 || self.shell.sleep.active()
                 || self.downloading.get()
                 || self.access.get().is_limited()
-                || !network.allows_preload()
                 || self.next.attempted.get() == Some(id)
                 || self.session.with_untracked(|session| {
                     session
@@ -181,21 +199,43 @@ impl Player {
             };
             self.next.attempted.replace(Some(id));
             let client = self.shell.client.get();
+            let media = if try_os() == Some(Os::Android) {
+                self.shell
+                    .preferences
+                    .with_untracked(|p| p.cellular_next_options(&self.shell.codecs.get(), network))
+            } else {
+                None
+            };
+            let choices = self.choices();
             self.shell.load(
                 self.next.task,
                 Priority::Background,
                 move |app| {
-                    if !client.network().allows_preload() {
+                    if client.network() != network {
                         return Ok(None);
                     }
-                    detail.prepare_next(app, next, upload)
+                    let Some(prepared) = detail.prepare_next(app, next, upload)? else {
+                        return Ok(None);
+                    };
+                    let plan = media.and_then(|options| prepared.preload(app, options, choices));
+                    Ok(Some((prepared, plan)))
                 },
                 move |result| {
                     if owner == self.shell.identity_epoch.get_untracked()
-                        && eligible.get_untracked() == Some(id)
-                        && let Ok(Some(prepared)) = result
+                        && eligible.get_untracked() == candidate
+                        && let Ok(Some((prepared, plan))) = result
                     {
-                        self.next.ready.replace(Some(prepared));
+                        let sent_media = plan.is_some();
+                        if let Some(plan) = plan {
+                            crate::host::post(
+                                crate::host::PRELOAD_MEDIA,
+                                json!({
+                                    "cellularNext": true, "media": plan,
+                                    "userAgent": self.shell.client.get().user_agent(),
+                                }),
+                            );
+                        }
+                        self.next.ready.replace(Some((prepared, sent_media)));
                     }
                 },
             );
@@ -630,33 +670,48 @@ mod tests {
     use std::num::NonZeroU64;
 
     #[test]
-    fn preload_requires_unmetered_wifi_or_wired_and_buffered_foreground_playback() {
-        use nsh_client::{NetworkKind::*, NetworkState};
-        for kind in [Wifi, Wired, Cellular, Offline, Other, Unknown] {
-            assert_eq!(
-                NetworkState::new(kind, false).allows_preload(),
-                matches!(kind, Wifi | Wired)
-            );
-            assert!(!NetworkState::new(kind, true).allows_preload());
+    fn next_item_requires_buffered_foreground_playback_and_waits_longer_on_cellular() {
+        use nsh_core::platform::{CellularData, Network, NetworkKind};
+        let wifi = Network::new(NetworkKind::Wifi);
+        let cellular = Network::new(NetworkKind::Cellular).expensive(true);
+        assert!(crate::preload_network(cellular.constrained(true)).is_none());
+        assert!(crate::preload_network(wifi.constrained(true)).is_none());
+        assert!(crate::preload_network(cellular.cellular_data(CellularData::Restricted)).is_none());
+        for kind in [NetworkKind::None, NetworkKind::Other, NetworkKind::Unknown] {
+            assert!(crate::preload_network(Network::new(kind)).is_none());
         }
+        let eligible = |native: &NativeStatus, net| {
+            crate::preload_network(net).is_some_and(|net| in_preload_window(native, net))
+        };
         let mut native = NativeStatus::initial(1, 45_000, true);
         native.duration_ms = 60_000;
         native.state = NativeState::Playing;
         native.first_frame = true;
         native.foreground = true;
         native.buffered_ms = 49_999;
-        assert!(!in_preload_window(&native));
+        assert!(!eligible(&native, wifi));
         native.buffered_ms = 60_000;
-        assert!(in_preload_window(&native));
+        assert!(eligible(&native, wifi));
+        assert!(eligible(&native, Network::new(NetworkKind::Wired)));
+        assert!(!eligible(&native, wifi.expensive(true)));
+        assert!(!eligible(&native, cellular));
         native.position_ms = 44_999;
-        assert!(!in_preload_window(&native));
+        assert!(!eligible(&native, wifi));
+        native.position_ms = 54_999;
+        assert!(!eligible(&native, cellular));
+        native.position_ms = 55_000;
+        assert!(eligible(&native, cellular));
+        assert!(eligible(&native, cellular.expensive(false)));
+        native.buffered_ms = 59_999;
+        assert!(!eligible(&native, cellular));
+        native.buffered_ms = 60_000;
         native.position_ms = 59_800;
-        assert!(in_preload_window(&native));
+        assert!(eligible(&native, wifi));
         native.foreground = false;
-        assert!(!in_preload_window(&native));
+        assert!(!eligible(&native, cellular));
         native.foreground = true;
         native.state = NativeState::Buffering;
-        assert!(!in_preload_window(&native));
+        assert!(!eligible(&native, cellular));
     }
 
     #[test]

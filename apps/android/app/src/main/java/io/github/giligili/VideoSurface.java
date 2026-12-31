@@ -99,6 +99,7 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
         final long identity;
         boolean compatibility;
         boolean startupAttempted;
+        boolean usingStartup;
         int candidate;
         long positionMs;
         long openedAt;
@@ -848,7 +849,7 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
         audioDelayMs = next;
         Player current = activePlayer();
         if (current instanceof MpvPlayer mpv) mpv.setAudioDelayMs(audioDelayMs);
-        else if (current instanceof ExoPlayer && next != 0 && media != null && media.source.startup != null
+        else if (current instanceof ExoPlayer && next != 0 && media != null && media.usingStartup
                 && !media.compatibility && MpvPlayer.available()) {
             openDirect(current);
         }
@@ -980,26 +981,30 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
         final long deadline = source.live && liveDeadline == 0
                 ? SystemClock.elapsedRealtime() + LIVE_TRANSPORT_MS : liveDeadline;
         session.beginAttempt(SystemClock.elapsedRealtime());
-        boolean startup = source.startup != null && !session.startupAttempted && !session.compatibility
+        boolean startup = !session.startupAttempted && !session.compatibility
                 && session.candidate == 0 && session.desiredPlaying && audioDelayMs == 0
-                && session.positionMs < source.startup.target().durationMs() - 6000
-                && "auto".equals(source.output.hardwareDecode()) && "off".equals(source.output.superResolution());
+                && "auto".equals(source.output.hardwareDecode()) && "off".equals(source.output.superResolution())
+                && source.canStartFromCacheOrDash(session.positionMs);
+        boolean dashStartup = startup && source.startup != null && source.startup.requiresDash(session.positionMs);
+        var routes = startup ? new StartupRoutes(source.startup, source.video, source.audio) : null;
+        session.usingStartup = startup;
         session.startupAttempted = true;
         boolean nativePlayback = !startup && !session.compatibility && source.limitMs == 0
                 && source.video.stream().allMatch(VideoSurface::supportedUri)
                 && source.audio.stream().allMatch(VideoSurface::supportedUri) && MpvPlayer.available();
         int bufferMs = source.output().customBuffer() ? source.output().seconds() * 1000 : 16000;
+        int startBufferMs = !startup ? 700 : session.positionMs > 0 ? 400 : dashStartup ? 150 : 350;
         Player current = nativePlayback
                 ? new MpvPlayer(application, source, session.candidate, session.positionMs, session.desiredPlaying, session.rate, session.muted ? 0 : volume, audioDelayMs)
                 : new ExoPlayer.Builder(context, renderersFactory(context, source.output().hardwareDecode(), startup))
-                .setTrackSelector(startup ? StartupVideo.selector(context)
+                .setTrackSelector(dashStartup ? StartupVideo.selector(context)
                         : new DefaultTrackSelector(context))
                 .setWakeMode(C.WAKE_MODE_NONE)
                 .setVideoChangeFrameRateStrategy(DisplayMatch.exoChangeFrameRateStrategy(HostDevice.isTelevision(context)))
                 .setAudioAttributes(MEDIA_AUDIO, !session.muted && volume > 0)
                 .setHandleAudioBecomingNoisy(source.pauseOnDisconnect)
                 .setLoadControl(new DefaultLoadControl.Builder()
-                        .setBufferDurationsMs(Math.min(5000, bufferMs), bufferMs, startup ? 150 : 700, 1500)
+                        .setBufferDurationsMs(Math.min(5000, bufferMs), bufferMs, startBufferMs, 1500)
                         .setTargetBufferBytes(source.output().mib() * 1024 * 1024)
                         .setPrioritizeTimeOverSizeThresholds(false).build())
                 .build();
@@ -1014,6 +1019,7 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
             private boolean live() { return playback == active && active.token == generation && media == session; }
             @Override public void onEvents(Player ignored, Player.Events changes) {
                 if (!live()) return;
+                if (startup) session.candidate = routes.candidate();
                 if (current instanceof MpvPlayer mpv) {
                     session.decoder = mpv.decoder();
                     session.audioDecoder = mpv.audioDecoder();
@@ -1072,6 +1078,7 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
             }
             @Override public void onRenderedFirstFrame() {
                 if (!live()) return;
+                if (startup) session.candidate = routes.candidate();
                 output.firstFrame();
                 session.firstFrame = true;
                 cancelFirstFrame(active);
@@ -1086,9 +1093,14 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
                     return;
                 }
                 if (startup) {
-                    android.util.Log.w("GiliGiliMedia", "startup failed code=" + error.errorCode);
-                    openDirect(current);
-                    return;
+                    if (error.errorCode != PlaybackException.ERROR_CODE_TIMEOUT && (error.errorCode < 2000 || error.errorCode >= 3000)) {
+                        android.util.Log.w("GiliGiliMedia", "startup failed code=" + error.errorCode);
+                        openDirect(current);
+                        return;
+                    }
+                    session.compatibility = true;
+                    session.candidate = routes.candidate();
+                    session.attemptedCandidates.add(session.candidate);
                 }
                 boolean behind = session.source.live && error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW;
                 if (behind && current.getPlayWhenReady() && inForeground(hostVisibility) && attached) {
@@ -1163,7 +1175,7 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
                 mediaSource = LocalMedia.source(context, source.video, source.audio, source.segments,
                         source.videoMime, source.audioMime, session.candidate);
             } else {
-                var http = StartupCache.playback(source.userAgent, source.referer, startup);
+                var http = StartupCache.playback(source.userAgent, source.referer, startup, routes);
                 DefaultMediaSourceFactory factory = new DefaultMediaSourceFactory(http);
                 if (source.live && MimeTypes.APPLICATION_M3U8.equals(source.videoMime)) {
                     factory.setLiveTargetOffsetMs(1800);
@@ -1173,10 +1185,12 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
                 } else {
                     int audioCount = Math.max(1, source.audio.size());
                     Uri uri = source.video.get(session.candidate / audioCount);
-                    MediaSource video = startup ? source.startup.source(http, uri)
+                    Uri audio = source.audio.isEmpty() ? null : source.audio.get(session.candidate % audioCount);
+                    boolean dashAudio = dashStartup && source.startup.aacIndex() != null;
+                    MediaSource video = dashStartup ? source.startup.source(http, uri, dashAudio ? audio : null)
                             : factory.createMediaSource(LocalMedia.item(uri, source.videoMime));
-                    mediaSource = source.audio.isEmpty() ? video : new MergingMediaSource(true, video,
-                            factory.createMediaSource(LocalMedia.item(source.audio.get(session.candidate % audioCount), source.audioMime)));
+                    mediaSource = audio == null || dashAudio ? video : new MergingMediaSource(true, video,
+                            factory.createMediaSource(LocalMedia.item(audio, source.audioMime)));
                 }
             }
             if (source.limitMs > 0) {
@@ -1706,6 +1720,11 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
             boolean previous, boolean next, boolean systemMedia, boolean pauseOnDisconnect,
             boolean seekTrackKeys, long stepMs, PlaybackOutput output, StartupVideo startup) {
         boolean audioOnly() { return video.isEmpty() && segments.isEmpty(); }
+        boolean canStartFromCacheOrDash(long position) {
+            if (startup != null) return position < startup.target().durationMs() - 6000;
+            return position == 0 && !local && !live && limitMs == 0 && !video.isEmpty()
+                    && StartupCache.hasCellularStart(video.get(0), referer, userAgent);
+        }
         long segmentDuration() {
             long total = 0;
             for (LocalMedia.Segment segment : segments) total += segment.durationMs();

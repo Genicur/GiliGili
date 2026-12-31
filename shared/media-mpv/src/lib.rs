@@ -537,6 +537,8 @@ fn play<T, V: VideoOutput>(
     };
     configure().map_err(|error| format!("无法配置播放器（{error}）。"))?;
     let mut last_error = "没有可用的播放地址。".to_string();
+    let initial_read_ahead =
+        initial_read_ahead.or_else(|| output.buffer.startup_read_ahead(referer.is_some(), options.mode));
     let mut playback = Playback {
         relay,
         mpv,

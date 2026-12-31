@@ -4184,6 +4184,7 @@ fn merge_vod_playurl_into_catalog(
                 }
             } else {
                 catalog.audio.push(AudioTrack {
+                    dash_index: None,
                     key,
                     quality: q,
                     label: AudioQuality::from_code(q)

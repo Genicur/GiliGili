@@ -351,6 +351,27 @@ pub struct PlaybackStats {
     pub input_bytes_per_second: Option<u64>,
 }
 
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreloadBudget {
+    video_bytes: usize,
+    audio_bytes: usize,
+}
+
+impl PreloadBudget {
+    pub const MAX_VISIBLE: usize = 24;
+    const PAGE_BYTES: usize = 6 * 1024 * 1024;
+
+    pub fn visible(count: usize) -> Self {
+        let item = Self::PAGE_BYTES / count.clamp(1, Self::MAX_VISIBLE);
+        let audio_bytes = (item / 6).clamp(32 * 1024, 64 * 1024);
+        Self {
+            video_bytes: (item - audio_bytes).min(1024 * 1024),
+            audio_bytes,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Buffer {
     pub mib: u16,
@@ -359,9 +380,15 @@ pub struct Buffer {
 
 impl Buffer {
     pub const VOD: Self = Self { mib: 64, seconds: 16 };
+    pub const STARTUP_READ_AHEAD: Duration = Duration::from_secs(3);
     pub const LIVE: Self = Self { mib: 32, seconds: 5 };
     pub const MIB_RANGE: (u16, u16, u16) = (8, 512, 8);
     pub const SECONDS_RANGE: (u16, u16, u16) = (1, 300, 1);
+
+    pub fn startup_read_ahead(self, online: bool, mode: Mode) -> Option<Duration> {
+        (online && mode == Mode::Video)
+            .then(|| Duration::from_secs(u64::from(self.seconds)).min(Self::STARTUP_READ_AHEAD))
+    }
 
     pub fn normalize(&mut self) {
         self.mib = self.mib.clamp(Self::MIB_RANGE.0, Self::MIB_RANGE.1);
@@ -710,6 +737,32 @@ impl SubtitleOptions {
         self.opacity = self.opacity.min(Self::MAX_OPACITY);
         self.side_margin = self.side_margin.min(Self::MAX_MARGIN);
         self.bottom_margin = self.bottom_margin.min(Self::MAX_MARGIN);
+    }
+}
+
+#[cfg(test)]
+mod buffer_tests {
+    use super::{Buffer, Duration, Mode, PreloadBudget};
+
+    #[test]
+    fn visible_preload_bounds_the_page_even_on_large_screens() {
+        for count in 1..=PreloadBudget::MAX_VISIBLE {
+            let budget = PreloadBudget::visible(count);
+            assert!(count * (budget.video_bytes + budget.audio_bytes) <= PreloadBudget::PAGE_BYTES);
+            assert!((192 * 1024..=1024 * 1024).contains(&budget.video_bytes));
+            assert!((32 * 1024..=64 * 1024).contains(&budget.audio_bytes));
+        }
+    }
+
+    #[test]
+    fn startup_limits_only_online_video_and_never_increases_a_smaller_buffer() {
+        let buffer = Buffer::VOD;
+        assert_eq!(buffer.startup_read_ahead(true, Mode::Video), Some(Duration::from_secs(3)));
+        let small = Buffer { seconds: 1, ..buffer };
+        assert_eq!(small.startup_read_ahead(true, Mode::Video), Some(Duration::from_secs(1)));
+        assert_eq!(buffer.startup_read_ahead(false, Mode::Video), None);
+        assert_eq!(buffer.startup_read_ahead(true, Mode::Audio), None);
+        assert_eq!(buffer.startup_read_ahead(true, Mode::Live { audio_only: false }), None);
     }
 }
 

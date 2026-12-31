@@ -5,6 +5,7 @@ use crate::{danmaku::Clock, time::Instant};
 use super::{Phase, Status};
 
 pub const START_TIMEOUT: Duration = Duration::from_secs(12);
+pub const STARTUP_ROUTE_DELAY: Duration = Duration::from_millis(200);
 pub const VOD_TIMEOUT: Duration = Duration::from_secs(4);
 pub const CONNECTION_TIMEOUT_MESSAGE: &str = "连接超时，请稍后刷新。";
 const SEEK_TOLERANCE: f64 = 0.15;
