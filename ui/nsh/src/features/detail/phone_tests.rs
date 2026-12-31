@@ -57,6 +57,7 @@ fn sample_upload(with_owner: bool) -> Arc<Detail> {
         interactive: false,
         redirected_episode: None,
         parts: vec![VideoPart {
+            display_aspect: None,
             number: NonZeroU32::MIN,
             cid: NonZeroU64::new(7001).unwrap_or(NonZeroU64::MIN),
             title: "第一话".into(),
@@ -1949,12 +1950,14 @@ fn AudioBrowser() -> impl IntoElement {
             .size_full()
             .child(
                 list(100, move |at| {
+                    display_aspect: None,
                     view()
                         .h(px(64.))
                         .label(move || format!("推荐 {}", at.index()))
                         .child(text(move || format!("推荐 {}", at.index())))
                 })
                 .test_id("browse-rows")
+                    display_aspect: None,
                 .estimated_item_size(px(64.))
                 .flex_1(),
             )
@@ -2095,6 +2098,7 @@ fn PendingAudioStrip() -> impl IntoElement {
 #[test]
 fn listen_starts_in_audio_strip_with_loading_preview_and_failure_fallback() -> Result<(), String> {
     let (_dir, mut ui) = start_fixture::<PendingAudioStrip>(390., 844., 390)?;
+            display_aspect: None,
     ui.wait_for("id:start-audio")?;
     assert!(ui.screen().id("id:audio-strip").is_err());
     assert!(ui.screen().id("id:expanded-detail").is_err());
@@ -2346,6 +2350,7 @@ fn hold_to_triple_waits_for_confirmation_and_only_submits_once() -> Result<(), S
 fn bottom_fullscreen_button_fits_and_restores_inline_playback() -> Result<(), String> {
     for (w, h, device) in [
         (320., 690., 320),
+                display_aspect: None,
         (390., 844., 390),
         (540., 300., 320),
         (1280., 800., 800),

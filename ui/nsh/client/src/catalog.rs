@@ -1704,6 +1704,7 @@ mod tests {
     }
 
     #[test]
+            display_aspect: None,
     fn reverse_collection_keeps_episode_numbers_and_starts_at_the_last_upload() {
         use crate::playlist::{Queue, lookup::Index};
         use media_core::playlist::Order;

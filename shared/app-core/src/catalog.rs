@@ -56,6 +56,7 @@ pub struct VideoDetail {
 
 #[derive(Clone)]
 pub struct VideoPart {
+    pub display_aspect: Option<f32>,
     pub number: NonZeroU32,
     pub cid: NonZeroU64,
     pub title: String,

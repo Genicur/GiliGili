@@ -2992,6 +2992,7 @@ impl Catalog for LiveRemote {
                     .iter()
                     .filter_map(|p| {
                         Some(VideoPart {
+                            display_aspect: None,
                             number: NonZeroU32::new(u32::try_from(p.get("page")?.as_u64()?).ok()?)?,
                             cid: NonZeroU64::new(p.get("cid")?.as_u64()?)?,
                             title: p.get("part").and_then(Value::as_str).unwrap_or("正片").to_owned(),
@@ -3005,6 +3006,7 @@ impl Catalog for LiveRemote {
             && let Some(cid) = data.get("cid").and_then(Value::as_u64).and_then(NonZeroU64::new)
         {
             parts.push(VideoPart {
+                display_aspect: None,
                 number: nz32(1),
                 cid,
                 title: String::from("正片"),
@@ -4222,6 +4224,7 @@ fn merge_vod_playurl_into_catalog(
                     codec,
                     VideoSource {
                         manifest: VideoManifest {
+                            dash: None,
                             frame_rate,
                             bitrate_bps: v
                                 .get("bandwidth")

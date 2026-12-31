@@ -4371,6 +4371,7 @@ mod tests {
             staff: Vec::new(),
             warning: None,
             parts: vec![VideoPart {
+                display_aspect: None,
                 cid,
                 number: part,
                 title: "P1".into(),

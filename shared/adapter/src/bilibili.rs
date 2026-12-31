@@ -701,6 +701,7 @@ struct Detail {
     desc: Option<String>,
     pic: Option<String>,
     cid: Option<u64>,
+    dimension: Option<serde_json::Value>,
     pages: Option<Vec<Page>>,
     ugc_season: Option<Season>,
     redirect_url: Option<String>,
@@ -710,6 +711,19 @@ struct Detail {
     is_charge_video: Option<Flag>,
     is_upower_preview: Option<Flag>,
     is_upower_play: Option<Flag>,
+}
+
+fn display_aspect(dimension: &serde_json::Value) -> Option<f32> {
+    let width = dimension.get("width")?.as_u64()?;
+    let height = dimension.get("height")?.as_u64()?;
+    if !(1..=16384).contains(&width) || !(1..=16384).contains(&height) {
+        return None;
+    }
+    match dimension.get("rotate").map_or(Some(0), serde_json::Value::as_i64)? {
+        0 | 180 => Some(width as f32 / height as f32),
+        1 | 90 | -90 | 270 => Some(height as f32 / width as f32),
+        _ => None,
+    }
 }
 
 impl Detail {
@@ -761,6 +775,12 @@ impl Detail {
                 }
                 let cid = NonZeroU64::new(page.cid?)?;
                 (number != NonZeroU32::MIN || self.cid == page.cid).then(|| VideoPart {
+                    display_aspect: page.dimension.as_ref().and_then(display_aspect).or_else(|| {
+                        self.dimension
+                            .as_ref()
+                            .filter(|_| self.cid == page.cid)
+                            .and_then(display_aspect)
+                    }),
                     number,
                     cid,
                     title: page.part.clone().unwrap_or_default(),
@@ -855,6 +875,7 @@ struct ArgueInfo {
 
 #[derive(Deserialize)]
 struct Page {
+    dimension: Option<serde_json::Value>,
     cid: Option<u64>,
     page: Option<u32>,
     part: Option<String>,
@@ -1235,6 +1256,20 @@ mod tests {
         for invalid in ["bV1B7411m7LV", "BV1B7411m7L", "BV1B7411m7L-"] {
             assert!(canonical_bvid(invalid).is_none(), "{invalid}");
         }
+    }
+
+    #[test]
+    fn display_aspect_follows_the_part_and_uses_rotation_and_matching_fallbacks() {
+        let mut wire = detail();
+        wire["dimension"] = serde_json::json!({"width":1920,"height":1080,"rotate":0});
+        wire["pages"][1]["dimension"] = serde_json::json!({"width":1920,"height":1080,"rotate":1});
+        let data: Detail = serde_json::from_value(wire.clone()).unwrap();
+        let parts = data.into_video(false).unwrap().parts;
+        assert_eq!(parts[0].display_aspect, Some(16. / 9.));
+        assert_eq!(parts[1].display_aspect, Some(9. / 16.));
+        wire["pages"][1]["dimension"]["height"] = serde_json::json!(0);
+        let data: Detail = serde_json::from_value(wire).unwrap();
+        assert_eq!(data.into_video(false).unwrap().parts[1].display_aspect, None);
     }
 
     #[test]

@@ -330,10 +330,21 @@ pub struct AudioTrack {
     pub urls: Vec<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DashIndex {
+    pub width: u32,
+    pub height: u32,
+    pub start: u32,
+    pub length: u32,
+    pub duration_ms: u64,
+}
+
 /// Declared by the manifest, not a measurement of decoder output or
 /// network speed. One quality and codec can have several representations.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct VideoManifest {
+    pub dash: Option<DashIndex>,
     pub frame_rate: Option<f64>,
     pub bitrate_bps: Option<NonZeroU64>,
 }
@@ -373,6 +384,13 @@ pub struct CdnEndpoint {
 }
 
 impl StreamCatalog {
+    pub fn display_aspect(&self) -> Option<f32> {
+        self.video.iter().flat_map(|t| &t.sources).find_map(|source| {
+            let dash = source.manifest.dash?;
+            (dash.width > 0 && dash.height > 0).then(|| dash.width as f32 / dash.height as f32)
+        })
+    }
+
     pub fn video_qualities(&self) -> Vec<QualityOption<'_>> {
         let mut seen = HashSet::new();
         let mut options: Vec<_> = self

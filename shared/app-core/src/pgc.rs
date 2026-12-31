@@ -426,6 +426,7 @@ impl SeasonEpisode {
                 .cid
                 .into_iter()
                 .map(|cid| VideoPart {
+                    display_aspect: None,
                     number: NonZeroU32::MIN,
                     cid,
                     title: self.title.clone(),

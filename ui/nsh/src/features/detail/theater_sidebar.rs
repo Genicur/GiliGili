@@ -2538,6 +2538,7 @@ mod tests {
     fn sample_upload_detail() -> Arc<Detail> {
         let bvid = Bvid::from_aid(NonZeroU64::new(42).unwrap()).unwrap();
         let part = |n: u32, title: &str| VideoPart {
+            display_aspect: None,
             number: NonZeroU32::new(n).unwrap(),
             cid: NonZeroU64::new(100 + u64::from(n)).unwrap(),
             title: title.into(),

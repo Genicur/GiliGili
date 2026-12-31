@@ -207,6 +207,7 @@ mod tests {
             number: NonZeroU32::new(2).unwrap(),
             cid: NonZeroU64::new(9).unwrap(),
             title: "Second".into(),
+            display_aspect: None,
             duration: None,
         });
         assert_eq!(part(&detail, &link).unwrap().cid.get(), 9);

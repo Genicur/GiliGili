@@ -351,6 +351,7 @@ mod tests {
             interactive: false,
             redirected_episode: None,
             parts: vec![app_core::VideoPart {
+                display_aspect: None,
                 number: NonZeroU32::MIN,
                 cid,
                 title: "P1".into(),

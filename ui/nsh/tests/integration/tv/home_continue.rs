@@ -125,12 +125,14 @@ fn seed_guest_history(dir: &Path) -> Result<(), String> {
             redirected_episode: None,
             parts: vec![
                 VideoPart {
+                    display_aspect: None,
                     number: p1,
                     cid: c11,
                     title: "P1".into(),
                     duration: Some(Duration::from_secs(600)),
                 },
                 VideoPart {
+                    display_aspect: None,
                     number: p2,
                     cid: c12,
                     title: "P2".into(),
@@ -166,6 +168,7 @@ fn seed_guest_history(dir: &Path) -> Result<(), String> {
             interactive: false,
             redirected_episode: None,
             parts: vec![VideoPart {
+                display_aspect: None,
                 number: p1,
                 cid: c21,
                 title: "P1".into(),

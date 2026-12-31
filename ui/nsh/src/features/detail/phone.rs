@@ -1751,12 +1751,14 @@ mod tests {
             .handle("giligili.secure", |call| call.resolve(json!(true)));
         let mut ui = Headless::start(cfg).map_err(|e| e.to_string())?;
         ui.first_render().map_err(|e| e.to_string())?;
+                        display_aspect: None,
         ui.wait_for("id:detail-player-surface")
             .map_err(|e| e.to_string())?;
         ui.send_host_event("test.active", Value::Null)
             .map_err(|e| e.to_string())?;
         Ok((private, ui))
     }
+                        display_aspect: None,
 
     fn node_height(ui: &Headless, id: &str) -> Result<f32, String> {
         Ok(ui
