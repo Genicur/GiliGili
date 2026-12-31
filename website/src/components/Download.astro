@@ -339,7 +339,9 @@ const tvPlatforms = [
       const heading = col.querySelector('h3')?.textContent;
       const iconHref = col.querySelector('.dl-col-head use')?.getAttribute('href');
       if (primary && heading && iconHref) {
-        primary.href = '#download';
+        primary.href = `#${detected.id}`;
+        primary.addEventListener('click', () => selectDlTab(detected.group));
+        document.querySelector<HTMLAnchorElement>('#other-platforms')!.hidden = false;
         primary.querySelector('span')!.textContent = `下载 ${heading} 版`;
         primary.querySelector('use')!.setAttribute('href', iconHref);
       }

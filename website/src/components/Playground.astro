@@ -325,12 +325,10 @@ const previewCards = [
     canvasBox.style.height = `${targetH}px`;
     canvasBox.style.transform = scale < 0.999 ? `scale(${scale.toFixed(4)})` : 'none';
 
-    for (const key of ['nsh', 'gpui'] as const) {
-      const frame = frames[key];
-      if (frame && !frame.hidden) {
-        frame.style.width = `${targetW}px`;
-        frame.style.height = `${targetH}px`;
-      }
+    const frame = frames[MODE_META[activeMode].target];
+    if (frame) {
+      frame.style.width = `${targetW}px`;
+      frame.style.height = `${targetH}px`;
     }
   }
 
@@ -454,7 +452,6 @@ const previewCards = [
     frame.setAttribute('allow', 'autoplay; fullscreen; clipboard-read; clipboard-write');
     frame.style.width = `${width}px`;
     frame.style.height = `${height}px`;
-    frame.hidden = false;
     const loaded = new Promise<void>((resolve, reject) => {
       const timer = window.setTimeout(() => reject(new Error('加载超时')), 10000);
       frame!.addEventListener('load', () => {
@@ -482,7 +479,7 @@ const previewCards = [
     const meta = MODE_META[mode];
     const otherTarget = meta.target === 'nsh' ? 'gpui' : 'nsh';
     if (frames[otherTarget]) {
-      frames[otherTarget]!.hidden = true;
+      frames[otherTarget]!.inert = true;
     }
 
     setStageState('loading');
@@ -538,7 +535,7 @@ const previewCards = [
       const frame = await ensureHostFrame(meta.target, width, height);
       if (token !== runToken) return;
 
-      frame.hidden = false;
+      frame.inert = false;
       frame.style.width = `${width}px`;
       frame.style.height = `${height}px`;
       void frame.offsetWidth;

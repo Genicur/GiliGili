@@ -1,0 +1,25 @@
+---
+import { benchmarks } from '../benchmarks';
+---
+<div class="benchmark-switch" role="group" aria-label="实测平台">
+  {benchmarks.map(({ id, label }, i) => (
+    <button type="button" data-platform={id} aria-pressed={i === 0}>{label}</button>
+  ))}
+</div>
+
+<script>
+  const buttons = document.querySelectorAll<HTMLButtonElement>('.benchmark-switch button');
+  const panels = document.querySelectorAll<HTMLElement>('[data-benchmark]');
+  function showPlatform(platform: string) {
+    for (const button of buttons) {
+      button.setAttribute('aria-pressed', String(button.dataset.platform === platform));
+    }
+    for (const panel of panels) panel.hidden = panel.dataset.benchmark !== platform;
+  }
+  for (const button of buttons) {
+    button.addEventListener('click', () => showPlatform(button.dataset.platform!));
+  }
+  if (window.matchMedia('(max-width: 720px)').matches || /Android/i.test(navigator.userAgent)) {
+    showPlatform('android');
+  }
+</script>
