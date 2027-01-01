@@ -308,24 +308,28 @@ impl NativeStatus {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::features) enum FullscreenBack {
+    Inline,
+    Theater,
+    PreviousPage,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::features) enum Presentation {
     Inline { focused: bool },
     Theater,
-    Fullscreen { return_to_theater: bool },
+    Fullscreen(FullscreenBack),
 }
 
 impl Presentation {
     pub(in crate::features) fn is_fullscreen(self) -> bool {
-        matches!(self, Self::Fullscreen { .. })
+        matches!(self, Self::Fullscreen(_))
     }
 
     pub(in crate::features) fn is_theater(self) -> bool {
         matches!(
             self,
-            Self::Theater
-                | Self::Fullscreen {
-                    return_to_theater: true
-                }
+            Self::Theater | Self::Fullscreen(FullscreenBack::Theater)
         )
     }
 
@@ -335,26 +339,17 @@ impl Presentation {
 
     fn enter_fullscreen(self) -> Self {
         match self {
-            Self::Fullscreen { return_to_theater } => Self::Fullscreen { return_to_theater },
-            Self::Theater => Self::Fullscreen {
-                return_to_theater: true,
-            },
-            Self::Inline { .. } => Self::Fullscreen {
-                return_to_theater: false,
-            },
+            Self::Fullscreen(_) => self,
+            Self::Theater => Self::Fullscreen(FullscreenBack::Theater),
+            Self::Inline { .. } => Self::Fullscreen(FullscreenBack::Inline),
         }
     }
 
     fn exit_fullscreen(self) -> Self {
         match self {
-            Self::Fullscreen {
-                return_to_theater: true,
-            } => Self::Theater,
-            Self::Fullscreen {
-                return_to_theater: false,
-            } => Self::Inline { focused: true },
-            Self::Theater => Self::Theater,
-            Self::Inline { focused } => Self::Inline { focused },
+            Self::Fullscreen(FullscreenBack::Theater) => Self::Theater,
+            Self::Fullscreen(_) => Self::Inline { focused: true },
+            Self::Theater | Self::Inline { .. } => self,
         }
     }
 }
@@ -1359,13 +1354,14 @@ impl Player {
 
     pub(in crate::features) fn set_theater(self, yes: bool) {
         let next = match (self.presentation.get_untracked(), yes) {
-            (Presentation::Fullscreen { .. }, true) => {
+            (Presentation::Fullscreen(_), true) => {
                 self.set_full(false);
                 Presentation::Theater
             }
-            (Presentation::Fullscreen { .. }, false) => Presentation::Fullscreen {
-                return_to_theater: false,
-            },
+            (Presentation::Fullscreen(FullscreenBack::Theater), false) => {
+                Presentation::Fullscreen(FullscreenBack::Inline)
+            }
+            (current @ Presentation::Fullscreen(_), false) => current,
             (Presentation::Inline { .. } | Presentation::Theater, true) => Presentation::Theater,
             (Presentation::Inline { .. } | Presentation::Theater, false) => {
                 Presentation::Inline { focused: true }
@@ -1503,6 +1499,24 @@ impl Player {
             Some(playback) => f(Some(&mut playback.borrow_mut())),
             None => f(None),
         }
+    }
+
+    pub(in crate::features) fn rendered_aspect(self) -> Option<f32> {
+        self.with_native(|state| {
+            let status = state?;
+            (status.width > 0
+                && status.height > 0
+                && status.output_ready()
+                && !status.is_released())
+            .then(|| self.inline_aspect())
+        })
+    }
+
+    pub(in crate::features) fn opening_stopped(self) -> bool {
+        self.has_error()
+            || self.with_native(|state| {
+                state.is_some_and(|s| s.is_ended() || s.is_released() || s.is_error())
+            })
     }
 
     fn has_error(self) -> bool {

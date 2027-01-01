@@ -29,7 +29,7 @@ impl VideoTile {
         options: impl Fn() + Copy + 'static,
         creator: impl Fn() + Copy + 'static,
     ) -> View {
-        self.grid_revealed(index, state, open, options, creator, None, None)
+        self.grid_revealed(index, state, move |_| open(), options, creator, None, None)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -37,7 +37,7 @@ impl VideoTile {
         self,
         index: impl Fn() -> usize + Copy + 'static,
         state: impl Fn() -> TileState + 'static,
-        open: impl Fn() + 'static,
+        open: impl Fn(ElementRef) + 'static,
         options: impl Fn() + Copy + 'static,
         creator: impl Fn() + Copy + 'static,
         reveal: Option<RevealSlot>,
@@ -70,9 +70,12 @@ impl VideoTile {
                 summary
             }
         };
+        let anchor = element_ref();
+        let open = move || open(anchor);
         let art = self
             .cover
             .render_revealed(Format::Grid(geo), reveal)
+            .element_ref(&anchor)
             .w_full()
             .child(dynamic(move || {
                 if ranked() || geo.get().portrait {

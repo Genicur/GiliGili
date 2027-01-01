@@ -1103,6 +1103,153 @@ mod tests {
     use crate::policy::{DeviceKind, Inset, UiContext};
 
     #[component]
+    fn CardPlayback() -> impl IntoElement {
+        crate::with_shell(|shell| {
+            let b = browser(shell);
+            b.route.set(Browse::Home(Home::Recommended));
+            let mut page = sample_page(1);
+            page.items.extend(sample_page(2).items);
+            page.items[0].cover = Some("https://i0.hdslb.com/bfs/archive/cover.jpg".into());
+            b.display(page.into(), Load::Open);
+            kit::back::root(
+                view().size_full(),
+                shell.ui_ctx,
+                move || b.detail.is_open(),
+                || false,
+            )
+            .child(
+                b.detail.card_layer(
+                    shell.ui_ctx,
+                    view().child(b.video_card(|| 0, None, false, false)).child(
+                        view()
+                            .test_id("no-cover")
+                            .child(b.video_card(|| 1, None, false, false)),
+                    ),
+                ),
+            )
+            .child(dynamic(move || {
+                b.detail.is_open().then(|| {
+                    untracked(|| detail::phone_tests::render_upload(shell, b.detail, b))
+                        .absolute()
+                        .inset_0()
+                })
+            }))
+        })
+    }
+
+    const CARD: &str = "id:video-card >> nth=0";
+
+    fn open_card(ui: &mut nsh_testing::Headless, card: &str) -> Result<(), String> {
+        ui.wait_for(card)?;
+        ui.press(card)?;
+        ui.wait_for("id:opening-card")?;
+        ui.wait_for("id:native-player")
+    }
+
+    fn first_frame(width: u32, height: u32) -> serde_json::Value {
+        json!({
+            "id": 1, "phase": "ready", "foreground": true, "firstFrame": true,
+            "durationMs": 300000, "positionMs": 0, "width": width, "height": height
+        })
+    }
+
+    #[test]
+    fn phone_card_waits_for_the_actual_video_shape() -> Result<(), String> {
+        let (_dir, mut ui) = start_harness::<CardPlayback>(390., 844., 390)?;
+        open_card(&mut ui, CARD)?;
+        ui.native_event(
+            "id:native-player",
+            "status",
+            json!({
+                "id": 1, "phase": "buffering", "foreground": true, "firstFrame": false,
+                "width": 1080, "height": 1920
+            }),
+        )?;
+        ui.wait_for("id:opening-card >> id:loading-spinner")?;
+        let player = ui.screen().id("id:native-player")?;
+        ui.engine().control().dispatch_event(
+            player,
+            nsh_core::EventKind::NativeEvent,
+            nsh_core::EventPayload::Native {
+                name: "status".into(),
+                data: first_frame(1080, 1920),
+            },
+        );
+        ui.wait_for("id:opening-portrait")?;
+        assert_eq!(
+            ui.screen()
+                .layout("id:detail-player-surface")?
+                .ok_or("missing player")?
+                .bounds
+                .size
+                .height,
+            px(844.)
+        );
+        ui.wait_for_gone("id:opening-card", Duration::from_secs(1))?;
+        assert_eq!(ui.screen().id("id:native-player")?, player);
+        ui.screen().id("id:player-exit-fullscreen")?;
+        ui.back()?;
+        ui.wait_for_gone("id:native-player", Duration::from_secs(1))?;
+        ui.screen().id(CARD)?;
+        Ok(())
+    }
+
+    #[test]
+    fn phone_card_cancels_loading_and_opens_landscape_inline() -> Result<(), String> {
+        let (_dir, mut ui) = start_harness::<CardPlayback>(390., 844., 390)?;
+        open_card(&mut ui, CARD)?;
+        ui.press("id:opening-card")?;
+        ui.wait_for_gone("id:native-player", Duration::from_secs(1))?;
+        open_card(&mut ui, CARD)?;
+        ui.native_event("id:native-player", "status", first_frame(1920, 1080))?;
+        ui.wait_for_gone("id:opening-card", Duration::from_secs(1))?;
+        ui.screen().id("id:phone-detail")?;
+        Ok(())
+    }
+
+    #[test]
+    fn phone_card_releases_the_feed_on_playback_error() -> Result<(), String> {
+        let (_dir, mut ui) = start_harness::<CardPlayback>(390., 844., 390)?;
+        open_card(&mut ui, CARD)?;
+        ui.native_event(
+            "id:native-player",
+            "status",
+            json!({
+                "id": 1, "phase": "error", "foreground": true, "error": "播放失败"
+            }),
+        )?;
+        ui.wait_for_gone("id:opening-card", Duration::from_secs(1))?;
+        ui.screen().id("id:phone-detail")?;
+        Ok(())
+    }
+
+    #[test]
+    fn phone_card_rotation_clears_the_overlay_without_replacing_playback() -> Result<(), String> {
+        let (_dir, mut ui) = start_harness::<CardPlayback>(390., 844., 390)?;
+        open_card(&mut ui, CARD)?;
+        let player = ui.screen().id("id:native-player")?;
+        ui.set_viewport(Size::new(px(844.), px(390.)))?;
+        ui.wait_for_gone("id:opening-card", Duration::from_secs(1))?;
+        assert_eq!(ui.screen().id("id:native-player")?, player);
+        Ok(())
+    }
+
+    #[test]
+    fn phone_card_without_animation_still_waits_for_portrait() -> Result<(), String> {
+        for (card, reduce) in [("id:no-cover >> id:video-card", false), (CARD, true)] {
+            let (_dir, mut ui) = start_harness::<CardPlayback>(390., 844., 390)?;
+            ui.set_environment("reduce motion", |env| env.reduce_motion = reduce)?;
+            open_card(&mut ui, card)?;
+            ui.native_event("id:native-player", "status", first_frame(1080, 1920))?;
+            ui.wait_for_gone("id:opening-card", Duration::from_secs(1))?;
+            ui.press("id:player-exit-fullscreen")?;
+            ui.wait_for_gone("id:native-player", Duration::from_secs(1))?;
+            ui.screen().id(card)?;
+        }
+        Ok(())
+    }
+
+    #[component]
     fn VideoHome() -> impl IntoElement {
         crate::with_shell(|shell| {
             let b = browser(shell);

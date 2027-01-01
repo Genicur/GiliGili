@@ -5,6 +5,7 @@ mod article;
 mod bangumi_tests;
 mod collections;
 mod download;
+mod entrance;
 mod large_screen;
 mod locator;
 mod navigation;
@@ -341,6 +342,9 @@ pub(super) fn page(
                 }
             },
             move |result| {
+                if result.is_err() {
+                    nav.finish_opening();
+                }
                 if result.is_err()
                     && let Some(strip) = nav.audio.get_untracked()
                 {
@@ -1890,6 +1894,10 @@ impl Details {
     }
 
     fn back(self) {
+        if self.nav.opening.with_untracked(Option::is_some) {
+            self.navigate_back();
+            return;
+        }
         if self.workspace_nav_key("back") {
             return;
         }
@@ -1979,6 +1987,7 @@ impl Details {
             }
         }
         if !floating_only
+            && !was_full
             && self.workspace.phone().is_some()
             && !matches!(self.tab.get_untracked(), Tab::About | Tab::Comments)
         {
@@ -2626,6 +2635,7 @@ impl Details {
     }
 
     fn render_entering(self, entrance: player::Entrance) -> View {
+        self.bind_card_opening();
         let g = self.layout;
         let ctx = self.shell.ui_ctx;
         let tv_inline_card = move || {

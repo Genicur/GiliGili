@@ -92,9 +92,17 @@ pub(in crate::features) fn render_upload(
             watch_later: false,
         },
     );
-    details
-        .player
-        .set_active_for_test(media_core::playback::Mode::Video);
+    if nav.opening_card() {
+        spawn(async move {
+            details
+                .player
+                .set_video_state_for_test(media_core::playback::Mode::Video, false);
+        });
+    } else {
+        details
+            .player
+            .set_active_for_test(media_core::playback::Mode::Video);
+    }
     details.render()
 }
 
@@ -1909,6 +1917,23 @@ fn PhonePortraitUpload() -> impl IntoElement {
 }
 
 #[test]
+fn known_portrait_back_stops_playback_without_opening_inline_details() -> Result<(), String> {
+    let (_dir, mut ui, log) = start_rotatable_fixture::<PhonePortraitUpload>(390., 844., 390)?;
+    ui.wait_for("id:player-exit-fullscreen")?;
+    ui.clear_commands();
+    ui.back()?;
+    assert!(ui.screen().commands().iter().any(|(_, cmd)| {
+        matches!(cmd, Command::Native { name, .. } if name.as_ref() == "stop")
+    }));
+    assert!(
+        log.lock()
+            .unwrap()
+            .contains(&("fullscreen".into(), json!(false)))
+    );
+    Ok(())
+}
+
+#[test]
 fn portrait_upload_uses_the_full_phone_before_native_video_output() -> Result<(), String> {
     let (_dir, mut ui, log) = start_rotatable_fixture::<PhonePortraitUpload>(390., 844., 390)?;
     ui.wait_for("id:detail-player-surface")?;
@@ -2652,57 +2677,57 @@ fn bottom_fullscreen_button_fits_and_restores_inline_playback() -> Result<(), St
     Ok(())
 }
 
+pub(super) fn pinch(ui: &mut Headless, spread: bool) -> Result<(), String> {
+    use nsh_core::geometry::point;
+    use nsh_testing::{TouchAction, TouchPointer};
+    let stage = "id:player-stage";
+    let bounds = ui
+        .screen()
+        .layout(stage)?
+        .ok_or("missing player-stage")?
+        .bounds;
+    let cx = bounds.size.width.0 * 0.5;
+    let cy = bounds.size.height.0 * 0.5;
+    let (start, end) = if spread { (40., 120.) } else { (120., 40.) };
+    ui.touch(&[
+        TouchPointer::new(
+            1,
+            vec![
+                TouchAction::Down {
+                    target: stage.into(),
+                    position: Some(point(px(cx - start), px(cy))),
+                },
+                TouchAction::Move {
+                    position: point(px(cx - end), px(cy)),
+                },
+                TouchAction::Up,
+            ],
+        ),
+        TouchPointer::new(
+            2,
+            vec![
+                TouchAction::Down {
+                    target: stage.into(),
+                    position: Some(point(px(cx + start), px(cy))),
+                },
+                TouchAction::Move {
+                    position: point(px(cx + end), px(cy)),
+                },
+                TouchAction::Up,
+            ],
+        ),
+    ])
+}
+
 #[test]
 fn player_stage_pinch_controls_fullscreen_and_crop_on_phone_and_tablet() -> Result<(), String> {
     use media_core::playback::PictureFit;
-    use nsh_core::geometry::point;
-    use nsh_testing::{TouchAction, TouchPointer};
 
     fn picture_fit(ui: &Headless) -> Result<u64, String> {
         ui.screen()
             .native_component("id:native-player")?
             .and_then(|player| player.props.get("pictureFit")?.as_u64())
             .ok_or_else(|| "missing pictureFit".to_owned())
-    }
-
-    fn pinch(ui: &mut Headless, spread: bool) -> Result<(), String> {
-        let stage = "id:player-stage";
-        let bounds = ui
-            .screen()
-            .layout(stage)?
-            .ok_or("missing player-stage")?
-            .bounds;
-        let cx = bounds.size.width.0 * 0.5;
-        let cy = bounds.size.height.0 * 0.5;
-        let (start, end) = if spread { (40., 120.) } else { (120., 40.) };
-        ui.touch(&[
-            TouchPointer::new(
-                1,
-                vec![
-                    TouchAction::Down {
-                        target: stage.into(),
-                        position: Some(point(px(cx - start), px(cy))),
-                    },
-                    TouchAction::Move {
-                        position: point(px(cx - end), px(cy)),
-                    },
-                    TouchAction::Up,
-                ],
-            ),
-            TouchPointer::new(
-                2,
-                vec![
-                    TouchAction::Down {
-                        target: stage.into(),
-                        position: Some(point(px(cx + start), px(cy))),
-                    },
-                    TouchAction::Move {
-                        position: point(px(cx + end), px(cy)),
-                    },
-                    TouchAction::Up,
-                ],
-            ),
-        ])
     }
 
     let auto_fit = crate::features::output::fit_index(PictureFit::Auto) as u64;

@@ -417,9 +417,22 @@ impl Browser {
                             creator: can_open_creator(),
                             single_line: single.get(),
                         },
-                        move || {
+                        move |anchor| {
                             self.shell.note_touch_input();
-                            self.show(index())
+                            self.show(index());
+                            if !preview
+                                && !terminal
+                                && self.in_home_pager()
+                                && let Some(card) = read()
+                                && let Target::Online(link) = &card.target
+                            {
+                                self.detail.open_from_card(
+                                    ctx.get_untracked(),
+                                    anchor,
+                                    self.upload_cover(link),
+                                    link,
+                                );
+                            }
                         },
                         open_options,
                         open_creator,

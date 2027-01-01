@@ -1716,6 +1716,7 @@ mod tests {
     #[component]
     fn PortraitStageFixture() -> impl IntoElement {
         crate::with_shell(|shell| {
+            let root = kit::back::root(view().size_full(), shell.ui_ctx, || true, || false);
             shell
                 .preferences
                 .update(|prefs| prefs.apply_layout(Default::default()));
@@ -1829,13 +1830,22 @@ mod tests {
                     refreshed.set(true);
                 }
             });
-            d.render().label(move || {
+            root.child(
+                view()
+                    .absolute()
+                    .left_0()
+                    .top(px(290.))
+                    .w(px(12.))
+                    .h(px(60.))
+                    .test_id("left-edge"),
+            )
+            .child(d.render().label(move || {
                 if refreshed.get() {
                     "已刷新"
                 } else {
                     "尚未刷新"
                 }
-            })
+            }))
         })
     }
 
@@ -2166,7 +2176,7 @@ mod tests {
     }
 
     #[test]
-    fn portrait_fullscreen_starts_once_and_keeps_details_reachable() -> Result<(), String> {
+    fn portrait_back_closes_comments_before_leaving_playback() -> Result<(), String> {
         for os in [Os::Android, Os::Ios] {
             let (_private, mut ui) = start_phone(os)?;
             emit_video_size(&mut ui, 1080, 1920)?;
@@ -2183,10 +2193,52 @@ mod tests {
             ui.press("id:portrait-comments")?;
             ui.wait(Duration::from_millis(350))?;
             assert!(node_height(&ui, "id:native-player")? < 400.);
-            ui.press("id:portrait-expand")?;
+            ui.back()?;
             ui.wait(Duration::from_millis(350))?;
+            assert_eq!(node_height(&ui, "id:detail-player-surface")?, 750.);
+            ui.clear_commands();
             ui.press("id:player-exit-fullscreen")?;
+            assert!(ui.screen().commands().iter().any(|(_, cmd)| {
+                matches!(cmd, nsh_core::Command::Native { name, .. } if name.as_ref() == "stop")
+            }));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn ios_edge_swipe_leaves_auto_portrait_playback() -> Result<(), String> {
+        let (_private, mut ui) = start_phone(Os::Ios)?;
+        emit_video_size(&mut ui, 1080, 1920)?;
+        ui.wait_for("id:portrait-comments")?;
+        ui.clear_commands();
+        ui.drag(
+            "id:left-edge",
+            point(px(145.), px(0.)),
+            DragOptions::default(),
+        )?;
+        assert!(ui.screen().commands().iter().any(|(_, cmd)| {
+            matches!(cmd, nsh_core::Command::Native { name, .. } if name.as_ref() == "stop")
+        }));
+        Ok(())
+    }
+
+    #[test]
+    fn manual_portrait_fullscreen_returns_to_the_same_inline_player() -> Result<(), String> {
+        let (_private, mut ui) = start_portrait_phone()?;
+        emit_video_size(&mut ui, 1080, 1920)?;
+        let player = ui.screen().id("id:native-player")?;
+        phone_tests::pinch(&mut ui, false)?;
+        for arrow in [false, true] {
+            ui.press("label:进入全屏")?;
+            ui.wait_for("id:portrait-comments")?;
+            if arrow {
+                ui.press("id:player-exit-fullscreen")?;
+            } else {
+                ui.back()?;
+            }
             emit_video_size(&mut ui, 1080, 1920)?;
+            ui.wait_for("id:phone-detail")?;
+            assert_eq!(ui.screen().id("id:native-player")?, player);
             assert!(node_height(&ui, "id:detail-player-surface")? < 550.);
         }
         Ok(())
@@ -2267,7 +2319,7 @@ mod tests {
             let (_private, mut ui) = start_phone(os)?;
             emit_video_size(&mut ui, width, height)?;
             if height > width {
-                ui.press("id:player-exit-fullscreen")?;
+                phone_tests::pinch(&mut ui, false)?;
             }
             ui.press("id:detail-tab-1")?;
             ui.wait_for("id:comment-0")?;
@@ -2447,7 +2499,7 @@ mod tests {
     {
         let (_private, mut ui) = start_portrait_phone()?;
         emit_video_size(&mut ui, 1080, 1920)?;
-        ui.press("id:player-exit-fullscreen")?;
+        phone_tests::pinch(&mut ui, false)?;
         let expanded = node_height(&ui, "id:native-player")?;
         ui.press("id:detail-tab-1")?;
         let compact = node_height(&ui, "id:native-player")?;

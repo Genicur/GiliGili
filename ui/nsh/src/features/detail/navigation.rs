@@ -143,6 +143,7 @@ type Departure = Stored<Box<dyn Fn() -> Option<Previous>>>;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Navigation {
+    pub(super) opening: Signal<Option<entrance::CardOpening>>,
     departure: Stored<Option<Departure>>,
     pub route: Signal<DetailRoute>,
     pub(super) audio: Signal<Option<strip::Strip>>,
@@ -156,6 +157,7 @@ pub(crate) struct Navigation {
 impl Navigation {
     pub fn new() -> Self {
         Self {
+            opening: signal_with(None, SignalEquals::Never),
             route: signal_with(DetailRoute::Closed, SignalEquals::Never),
             departure: stored(None),
             audio: signal_with(None, SignalEquals::Never),
@@ -197,6 +199,7 @@ impl Navigation {
     }
 
     fn set_route_with_preview(self, next: DetailRoute, preview: Option<strip::AudioPreview>) {
+        self.finish_opening();
         let start_audio = matches!(
             &next,
             DetailRoute::Open {

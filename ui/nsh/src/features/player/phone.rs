@@ -206,10 +206,13 @@ impl Player {
                 hud_icon_button(
                     ctx,
                     BACK,
-                    "退出全屏",
+                    "返回",
                     move || self.hud_focused(Tool::Fullscreen),
                     || false,
-                    move || self.hud_press(Tool::Fullscreen),
+                    move || {
+                        self.shell.note_touch_input();
+                        self.trigger_exit_detail();
+                    },
                 )
                 .test_id("player-exit-fullscreen"),
             )

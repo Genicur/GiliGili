@@ -357,7 +357,7 @@ impl Featured {
                         single_line: single.get(),
                         ..Default::default()
                     },
-                    move || {
+                    move |_| {
                         b.shell.note_touch_input();
                         self.open_season(b, kind, id, focusable);
                     },
