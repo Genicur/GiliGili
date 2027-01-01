@@ -13,8 +13,8 @@ use image::RgbaImage;
 use media_core::{
     danmaku::Clock,
     playback::{
-        CdnEndpoint, Enhancement, Phase, PlaybackInfo, PlaybackStats, Status, SubtitleDelay,
-        SubtitleFile, VideoColor, VideoStreamInfo, interpolation,
+        CdnEndpoint, Phase, PlaybackInfo, PlaybackStats, Status, SubtitleDelay, SubtitleFile,
+        VideoColor, VideoStreamInfo,
     },
     source::Source,
     time::Instant,
@@ -721,7 +721,6 @@ async fn run_video_loop(session: VideoLoopSession) {
         let buf_end = buffered_end(video, position);
         let status = Status {
             phase,
-            exhausted_routes: None,
             position,
             duration,
             seekable: duration > 0.0,
@@ -743,12 +742,9 @@ async fn run_video_loop(session: VideoLoopSession) {
             secondary_subtitle_text: secondary_cues
                 .as_deref()
                 .and_then(|cues| active_cue_text(cues, position, subtitle_delay)),
-            subtitle_error: None,
             speed,
             volume: Some(volume),
-            super_resolution: Enhancement::default(),
-            interpolation: interpolation::Report::default(),
-            supports_super_resolution: false,
+            ..Status::default()
         };
 
         reporter.publish(Some(status), frame);
