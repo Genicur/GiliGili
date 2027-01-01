@@ -87,7 +87,11 @@ impl SelectedStreams {
         let mut selection = self.selection;
         match track {
             RouteTrack::Video if self.automatic => {
-                selection.video = self.catalog.lower_video(selection, &self.profile.codecs)?;
+                selection.video = self.catalog.lower_video_filtered(
+                    selection,
+                    &self.profile.codecs,
+                    &self.profile.video_quality_filter,
+                )?;
             }
             RouteTrack::Audio if self.audio_preference == AudioQualityPreference::Automatic => {
                 selection.audio = Some(self.catalog.lower_audio(selection)?);
@@ -106,11 +110,21 @@ impl SelectedStreams {
         let account_changed = self.catalog.account_uid != catalog.account_uid;
         let preferred = VideoQuality::from_code(video.quality)
             .map_or(profile.video_quality, VideoQualityPreference::Fixed);
-        let defaults = catalog.default_selection(preferred, self.audio_preference, &profile.codecs);
+        let defaults = catalog.default_selection_filtered(
+            preferred,
+            self.audio_preference,
+            &profile.codecs,
+            &profile.video_quality_filter,
+        );
         let video = if account_changed && self.automatic {
-            catalog.highest_video(&profile.codecs)
+            catalog.highest_video_filtered(&profile.codecs, &profile.video_quality_filter)
         } else {
-            catalog.video_for_quality(video.quality, video.codec, &profile.codecs)
+            catalog.nearest_video(
+                video.quality,
+                video.codec,
+                &profile.codecs,
+                &profile.video_quality_filter,
+            )
         };
         Selection { video: video.unwrap_or(defaults.video), ..defaults }
     }
@@ -159,10 +173,11 @@ impl MediaState {
                     .map_or(profile.audio, |streams| streams.audio_preference);
                 let selection = self.streams.as_ref().map_or_else(
                     || {
-                        catalog.default_selection(
+                        catalog.default_selection_filtered(
                             profile.video_quality,
                             audio_preference,
                             &profile.codecs,
+                            &profile.video_quality_filter,
                         )
                     },
                     |streams| streams.selection_in(&catalog, &profile),
@@ -649,8 +664,11 @@ impl DetailView {
         }
         std::iter::once((None, "自动".into()))
             .chain(
-                ui_core::format::playable_video_qualities(&streams.catalog)
-                    .map(|(quality, label)| (Some(quality), label.to_owned())),
+                ui_core::format::playable_video_qualities_filtered(
+                    &streams.catalog,
+                    streams.profile.video_quality_filter,
+                )
+                .map(|(quality, label)| (Some(quality), label.to_owned())),
             )
             .collect()
     }
@@ -769,11 +787,12 @@ impl DetailView {
         let current = &streams.catalog.video[streams.selection.video];
         let video = if current.quality == quality {
             streams.selection.video
-        } else if let Some(video) =
-            streams
-                .catalog
-                .video_for_quality(quality, current.codec, &streams.profile.codecs)
-        {
+        } else if let Some(video) = streams.catalog.video_for_quality_filtered(
+            quality,
+            current.codec,
+            &streams.profile.codecs,
+            &streams.profile.video_quality_filter,
+        ) {
             video
         } else {
             return;
@@ -791,7 +810,10 @@ impl DetailView {
         if streams.automatic {
             return;
         }
-        let Some(video) = streams.catalog.highest_video(&streams.profile.codecs) else {
+        let Some(video) = streams
+            .catalog
+            .highest_video_filtered(&streams.profile.codecs, &streams.profile.video_quality_filter)
+        else {
             return;
         };
         streams.automatic = true;

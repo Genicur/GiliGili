@@ -171,8 +171,15 @@ pub fn video_label(id: u32, fallback: &str) -> &str {
 }
 
 pub fn playable_video_qualities(catalog: &StreamCatalog) -> impl Iterator<Item = (u32, &str)> {
+    playable_video_qualities_filtered(catalog, Default::default())
+}
+
+pub fn playable_video_qualities_filtered(
+    catalog: &StreamCatalog,
+    filter: app_core::streams::VideoQualityFilter,
+) -> impl Iterator<Item = (u32, &str)> {
     catalog
-        .video_qualities()
+        .video_qualities_filtered(&filter)
         .into_iter()
         .filter(|option| option.availability == QualityAvailability::Playable)
         .map(|option| (option.quality, video_label(option.quality, option.label)))

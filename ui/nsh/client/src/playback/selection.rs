@@ -4,7 +4,9 @@
 use media_core::time::Instant;
 use std::time::Duration;
 
-use app_core::streams::{Codec, PlaybackAccess, Selection, StreamCatalog, VideoQualityPreference};
+use app_core::streams::{
+    Codec, PlaybackAccess, Selection, StreamCatalog, VideoQualityFilter, VideoQualityPreference,
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Stalls(Option<Instant>);
@@ -75,6 +77,7 @@ pub(super) struct Plan {
     changes: u8,
     switched_codec: bool,
     stalls: Stalls,
+    pub filter: VideoQualityFilter,
 }
 
 impl Plan {
@@ -84,6 +87,7 @@ impl Plan {
         codecs: &[Codec],
         quality: VideoQualityPreference,
         restored: Option<Choices>,
+        filter: VideoQualityFilter,
     ) -> Self {
         let automatic = if let Some(saved) = restored {
             if let Some(track) = saved
@@ -93,17 +97,12 @@ impl Plan {
                 initial.audio = Some(track);
             }
             if let Some((quality, codec)) = saved.fixed {
-                if let Some(nearest) = catalog
-                    .video
-                    .iter()
-                    .min_by_key(|track| app_core::streams::quality_distance(track.quality, quality))
-                    && let Some(video) = catalog.video_for_quality(nearest.quality, codec, codecs)
-                {
+                if let Some(video) = catalog.nearest_video(quality, codec, codecs, &filter) {
                     initial.video = video;
                 }
                 false
             } else {
-                if let Some(best) = catalog.highest_video(codecs) {
+                if let Some(best) = catalog.highest_video_filtered(codecs, &filter) {
                     initial.video = best;
                 }
                 true
@@ -111,13 +110,13 @@ impl Plan {
         } else {
             quality == VideoQualityPreference::Automatic
         };
-        let mut plan = Self::start(initial, automatic);
+        let mut plan = Self::start(initial, automatic, filter);
         plan.audio_only =
             restored.is_some_and(Choices::audio_only) && plan.independent_audio(catalog);
         plan
     }
 
-    fn start(tracks: Selection, automatic: bool) -> Self {
+    fn start(tracks: Selection, automatic: bool, filter: VideoQualityFilter) -> Self {
         Self {
             tracks,
             automatic,
@@ -125,6 +124,7 @@ impl Plan {
             changes: 0,
             switched_codec: false,
             stalls: Stalls::default(),
+            filter,
         }
     }
 
@@ -146,13 +146,20 @@ impl Plan {
 
     pub fn choose(self, catalog: &StreamCatalog, codecs: &[Codec], choice: Choice) -> Option<Self> {
         let video = match choice {
-            Choice::Automatic => catalog.highest_video(codecs)?,
+            Choice::Automatic => catalog.highest_video_filtered(codecs, &self.filter)?,
             Choice::Video(quality) => {
                 let current = catalog.video.get(self.tracks.video)?;
-                if current.quality == quality {
+                if current.quality == quality
+                    && catalog.accepts_video_quality(quality, &self.filter)
+                {
                     self.tracks.video
                 } else {
-                    catalog.video_for_quality(quality, current.codec, codecs)?
+                    catalog.video_for_quality_filtered(
+                        quality,
+                        current.codec,
+                        codecs,
+                        &self.filter,
+                    )?
                 }
             }
             Choice::AudioOnly(enabled) => {
@@ -181,6 +188,7 @@ impl Plan {
                 ..self.tracks
             },
             choice == Choice::Automatic,
+            self.filter,
         ))
     }
 
@@ -219,7 +227,8 @@ impl Plan {
                     })
             })
             .flatten();
-        let video = alternate.or_else(|| catalog.lower_video(self.tracks, codecs))?;
+        let video = alternate
+            .or_else(|| catalog.lower_video_filtered(self.tracks, codecs, &self.filter))?;
         Some(Self {
             tracks: Selection {
                 video,
@@ -235,7 +244,9 @@ impl Plan {
 
 #[cfg(test)]
 mod tests {
-    use app_core::streams::{AudioTrack, AudioTranslation, PlaybackRestriction, VideoSource};
+    use app_core::streams::{
+        AudioTrack, AudioTranslation, PlaybackRestriction, VideoQuality, VideoSource,
+    };
 
     use super::*;
 
@@ -287,9 +298,44 @@ mod tests {
     }
 
     #[test]
+    fn quality_filter_limits_automatic_manual_and_recovery_choices() {
+        let cat = catalog();
+        let mut filter = VideoQualityFilter::default();
+        assert!(filter.set_allowed(VideoQuality::P1080, false));
+        assert!(filter.set_allowed(VideoQuality::P480, false));
+        let chosen = Plan::start(INITIAL, true, filter)
+            .choose(&cat, CODECS, Choice::Automatic)
+            .unwrap();
+        assert_eq!(chosen.tracks.video, 2);
+        assert_eq!(cat.video[chosen.tracks.video].quality, 64);
+        assert!(chosen.choose(&cat, CODECS, Choice::Video(80)).is_none());
+        assert!(chosen.choose(&cat, CODECS, Choice::Video(32)).is_none());
+        let pinned = chosen.choose(&cat, CODECS, Choice::Video(64)).unwrap();
+        assert_eq!(pinned.tracks.video, 2);
+        assert!(!pinned.automatic);
+        let lower = chosen.recover(&cat, CODECS, Recovery::Stall).unwrap();
+        assert_eq!(lower.tracks.video, 6);
+        assert_eq!(cat.video[lower.tracks.video].quality, 16);
+        let restored = Plan::new(
+            &cat,
+            INITIAL,
+            CODECS,
+            VideoQualityPreference::Automatic,
+            Some(Choices {
+                fixed: Some((80, None)),
+                audio: None,
+                audio_only: false,
+            }),
+            filter,
+        );
+        assert_eq!(restored.tracks.video, 2);
+        assert!(!restored.automatic);
+    }
+
+    #[test]
     fn decoder_tries_other_codec_once_then_only_lower_and_keeps_audio() {
         let cat = catalog();
-        let a = Plan::start(INITIAL, true);
+        let a = Plan::start(INITIAL, true, VideoQualityFilter::default());
         let b = a.recover(&cat, CODECS, Recovery::Decoder).unwrap();
         assert_eq!(
             b.tracks,
@@ -312,7 +358,7 @@ mod tests {
     #[test]
     fn quality_switch_keeps_the_current_codec_when_available() {
         let mut cat = catalog();
-        let hevc = Plan::start(INITIAL, true)
+        let hevc = Plan::start(INITIAL, true, VideoQualityFilter::default())
             .recover(&cat, CODECS, Recovery::Decoder)
             .unwrap();
         let pinned = hevc.choose(&cat, CODECS, Choice::Video(80)).unwrap();
@@ -336,7 +382,7 @@ mod tests {
     #[test]
     fn explicit_pin_even_on_current_track_and_preview_exclude_recovery() {
         let mut cat = catalog();
-        let initial = Plan::start(INITIAL, true);
+        let initial = Plan::start(INITIAL, true, VideoQualityFilter::default());
         let mut pinned = initial.choose(&cat, CODECS, Choice::Video(80)).unwrap();
         assert!(pinned.grace(&cat, Instant::now()).is_none());
         assert!(pinned.recover(&cat, CODECS, Recovery::Routes).is_none());
@@ -360,7 +406,7 @@ mod tests {
     #[test]
     fn consecutive_stalls_change_grace_and_real_recovery_resets_it() {
         let cat = catalog();
-        let mut auto = Plan::start(INITIAL, true);
+        let mut auto = Plan::start(INITIAL, true, VideoQualityFilter::default());
         let now = Instant::now();
         assert_eq!(auto.grace(&cat, now), Some(Duration::from_secs(6)));
         assert_eq!(
@@ -382,7 +428,7 @@ mod tests {
     #[test]
     fn listening_uses_only_full_independent_tracks_and_leaves_the_video_choice_intact() {
         let mut cat = catalog();
-        let initial = Plan::start(INITIAL, true);
+        let initial = Plan::start(INITIAL, true, VideoQualityFilter::default());
         let listen = Choice::AudioOnly(true);
         assert!(initial.choose(&cat, CODECS, listen).is_none());
         cat.audio[1].urls = vec!["http://audio.example/disabled".into()];
@@ -399,6 +445,7 @@ mod tests {
                 CODECS,
                 VideoQualityPreference::Automatic,
                 Some(options),
+                VideoQualityFilter::default(),
             )
         };
         assert!(restore(&cat).audio_only);
@@ -429,7 +476,7 @@ mod tests {
             video: 1,
             ..INITIAL
         };
-        let fixed = Plan::start(hevc, true)
+        let fixed = Plan::start(hevc, true, VideoQualityFilter::default())
             .choose(&cat, CODECS, Choice::Video(64))
             .unwrap()
             .choose(&cat, CODECS, Choice::Audio(0))
@@ -444,6 +491,7 @@ mod tests {
                 CODECS,
                 VideoQualityPreference::Automatic,
                 Some(fixed),
+                VideoQualityFilter::default(),
             )
         };
         let same = restore(&cat);

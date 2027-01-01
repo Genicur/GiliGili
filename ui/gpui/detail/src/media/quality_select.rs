@@ -174,7 +174,9 @@ pub(super) fn video_choices(
         audio: None,
         unavailable: false,
     };
-    let options = streams.catalog.video_qualities();
+    let options = streams
+        .catalog
+        .video_qualities_filtered(&streams.profile.video_quality_filter);
     let member = matches!(view.catalog_membership(cx), Membership::Active { .. });
     let account_required = options.iter().any(|option| {
         matches!(

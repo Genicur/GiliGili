@@ -14,7 +14,9 @@ use url::Url;
 pub use live::{LiveArea, LiveContainer, LiveRoom, LiveRoomInfo, LiveSourceMetadata, LiveStream};
 pub use preview::{VideoPreview, PreviewTarget, PreviewProgress};
 pub use probe::{CdnSample, CdnTarget};
-pub use quality::{AudioQualityPreference, LiveQualityPreference, VideoQualityPreference};
+pub use quality::{
+    AudioQualityPreference, LiveQualityPreference, VideoQualityFilter, VideoQualityPreference,
+};
 pub use routes::{is_pcdn_host, startup_alternative};
 pub(crate) use routes::RouteHistory;
 use routes::{RecentRoutes, RouteOrder};
@@ -422,6 +424,14 @@ pub struct CdnEndpoint {
 
 impl StreamCatalog {
     pub fn dash_startup_selection(&self, target: Selection) -> Option<Selection> {
+        self.dash_startup_selection_filtered(target, &VideoQualityFilter::default())
+    }
+
+    pub fn dash_startup_selection_filtered(
+        &self,
+        target: Selection,
+        filter: &VideoQualityFilter,
+    ) -> Option<Selection> {
         let track = self.video.get(target.video)?;
         if !track.separate_audio || self.access != PlaybackAccess::Full {
             return None;
@@ -429,6 +439,9 @@ impl StreamCatalog {
         let codec = track.codec?;
         match VideoQuality::from_code(track.quality)? {
             VideoQuality::P4k => {
+                if !self.accepts_video_quality(VideoQuality::P720.code(), filter) {
+                    return None;
+                }
                 let video = self.video.iter().position(|candidate| {
                     candidate.quality == VideoQuality::P720.code()
                         && candidate.separate_audio
@@ -449,10 +462,15 @@ impl StreamCatalog {
     }
 
     pub fn video_qualities(&self) -> Vec<QualityOption<'_>> {
+        self.video_qualities_filtered(&VideoQualityFilter::default())
+    }
+
+    pub fn video_qualities_filtered(&self, filter: &VideoQualityFilter) -> Vec<QualityOption<'_>> {
         let mut seen = HashSet::new();
         let mut options: Vec<_> = self
             .video
             .iter()
+            .filter(|track| filter.allows(track.quality))
             .filter(|track| seen.insert(track.quality))
             .map(|track| QualityOption {
                 quality: track.quality,
@@ -463,6 +481,7 @@ impl StreamCatalog {
         options.extend(
             self.advertised_formats
                 .iter()
+                .filter(|format| filter.allows(format.quality))
                 .filter(|format| seen.insert(format.quality))
                 .map(|format| QualityOption {
                     quality: format.quality,
@@ -480,16 +499,21 @@ impl StreamCatalog {
         audio: AudioQualityPreference,
         codecs: &[Codec],
     ) -> Selection {
+        self.default_selection_filtered(video, audio, codecs, &VideoQualityFilter::default())
+    }
+
+    pub fn default_selection_filtered(
+        &self,
+        video: VideoQualityPreference,
+        audio: AudioQualityPreference,
+        codecs: &[Codec],
+        filter: &VideoQualityFilter,
+    ) -> Selection {
         let video = match video {
-            VideoQualityPreference::Automatic => self.highest_video(codecs),
-            VideoQualityPreference::Fixed(video) => self
-                .video
-                .iter()
-                .enumerate()
-                .min_by_key(|(_, track)| {
-                    (quality_distance(track.quality, video.code()), codec_rank(track.codec, codecs))
-                })
-                .map(|(index, _)| index),
+            VideoQualityPreference::Automatic => self.highest_video_filtered(codecs, filter),
+            VideoQualityPreference::Fixed(video) => {
+                self.nearest_video(video.code(), None, codecs, filter)
+            }
         }
         .unwrap_or(0);
         Selection { video, audio: self.audio_selection(audio) }
@@ -523,7 +547,24 @@ impl StreamCatalog {
     }
 
     pub fn highest_video(&self, codecs: &[Codec]) -> Option<usize> {
-        let quality = self.video.iter().map(|track| track.quality).max()?;
+        self.highest_video_filtered(codecs, &VideoQualityFilter::default())
+    }
+
+    pub fn has_video_filtered(&self, filter: &VideoQualityFilter) -> bool {
+        self.video.iter().any(|track| filter.allows(track.quality))
+    }
+
+    pub fn highest_video_filtered(
+        &self,
+        codecs: &[Codec],
+        filter: &VideoQualityFilter,
+    ) -> Option<usize> {
+        let quality = self
+            .video
+            .iter()
+            .filter(|track| filter.allows(track.quality))
+            .map(|track| track.quality)
+            .max()?;
         self.video_for_quality(quality, None, codecs)
     }
 
@@ -539,14 +580,44 @@ impl StreamCatalog {
     }
 
     pub fn lower_video(&self, selection: Selection, codecs: &[Codec]) -> Option<usize> {
+        self.lower_video_filtered(selection, codecs, &VideoQualityFilter::default())
+    }
+
+    pub fn lower_video_filtered(
+        &self,
+        selection: Selection,
+        codecs: &[Codec],
+        filter: &VideoQualityFilter,
+    ) -> Option<usize> {
         let current = self.video.get(selection.video)?;
         let quality = self
             .video
             .iter()
+            .filter(|track| filter.allows(track.quality))
             .map(|track| track.quality)
             .filter(|&quality| quality < current.quality)
             .max()?;
         self.video_for_quality(quality, current.codec, codecs)
+    }
+
+    pub fn nearest_video(
+        &self,
+        quality: u32,
+        preferred_codec: Option<Codec>,
+        codecs: &[Codec],
+        filter: &VideoQualityFilter,
+    ) -> Option<usize> {
+        let nearest = self
+            .video
+            .iter()
+            .filter(|track| filter.allows(track.quality))
+            .map(|track| track.quality)
+            .min_by_key(|&track_quality| quality_distance(track_quality, quality))?;
+        self.video_for_quality(nearest, preferred_codec, codecs)
+    }
+
+    pub fn accepts_video_quality(&self, quality: u32, filter: &VideoQualityFilter) -> bool {
+        filter.allows(quality)
     }
 
     pub fn video_for_quality(
@@ -566,6 +637,18 @@ impl StreamCatalog {
                 )
             })
             .map(|(index, _)| index)
+    }
+
+    pub fn video_for_quality_filtered(
+        &self,
+        quality: u32,
+        preferred_codec: Option<Codec>,
+        codecs: &[Codec],
+        filter: &VideoQualityFilter,
+    ) -> Option<usize> {
+        self.accepts_video_quality(quality, filter)
+            .then(|| self.video_for_quality(quality, preferred_codec, codecs))
+            .flatten()
     }
 
     pub fn media(&self, selection: Selection, host: Option<&str>, audio_only: bool) -> Media {
@@ -1085,5 +1168,82 @@ mod tests {
                 .video,
             5,
         );
+    }
+
+    #[test]
+    fn quality_filter_hides_disabled_tracks_and_never_falls_back_to_them() {
+        let catalog = StreamCatalog {
+            volume: None,
+            video: [(116, Codec::Avc), (112, Codec::Hevc), (80, Codec::Avc)]
+                .into_iter()
+                .map(|(quality, codec)| VideoTrack {
+                    quality,
+                    codec: Some(codec),
+                    label: String::new(),
+                    separate_audio: false,
+                    sources: vec![],
+                })
+                .collect(),
+            audio: vec![],
+            translations: vec![],
+            translation: AudioTranslation::Off,
+            access: PlaybackAccess::Full,
+            advertised_formats: [120, 116, 80]
+                .into_iter()
+                .map(|quality| VideoFormat {
+                    quality,
+                    label: String::new(),
+                    availability: QualityAvailability::Membership,
+                })
+                .collect(),
+            account_uid: None,
+            pgc_segments: vec![],
+            resume_position: None,
+            referer: String::new(),
+        };
+        let mut filter = VideoQualityFilter::default();
+        assert!(filter.set_allowed(VideoQuality::P1080p60, false));
+        assert!(filter.set_allowed(VideoQuality::P1080, false));
+        assert!(filter.set_allowed(VideoQuality::P4k, false));
+        assert_eq!(
+            catalog
+                .video_qualities_filtered(&filter)
+                .iter()
+                .map(|option| option.quality)
+                .collect::<Vec<_>>(),
+            [112]
+        );
+        assert_eq!(catalog.highest_video_filtered(&[Codec::Avc, Codec::Hevc], &filter), Some(1));
+        assert_eq!(catalog.nearest_video(116, None, &[Codec::Avc, Codec::Hevc], &filter), Some(1));
+        assert_eq!(
+            catalog.default_selection_filtered(
+                VideoQualityPreference::Automatic,
+                AudioQualityPreference::Automatic,
+                &[Codec::Avc, Codec::Hevc],
+                &filter,
+            ),
+            Selection { video: 1, audio: None }
+        );
+        assert!(!catalog.accepts_video_quality(116, &filter));
+        assert!(!catalog.accepts_video_quality(80, &filter));
+        assert_eq!(
+            catalog.lower_video_filtered(
+                Selection { video: 1, audio: None },
+                &[Codec::Avc, Codec::Hevc],
+                &filter,
+            ),
+            None
+        );
+        assert!(catalog.has_video_filtered(&filter));
+
+        assert!(filter.set_allowed(VideoQuality::P1080High, false));
+        assert!(!catalog.has_video_filtered(&filter));
+        assert!(catalog.video_qualities_filtered(&filter).is_empty());
+        assert_eq!(catalog.highest_video_filtered(&[Codec::Avc, Codec::Hevc], &filter), None);
+        assert_eq!(
+            catalog.lower_video_filtered(Selection { video: 0, audio: None }, &[], &filter),
+            None
+        );
+        assert_eq!(catalog.nearest_video(116, None, &[], &filter), None);
     }
 }

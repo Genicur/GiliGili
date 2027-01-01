@@ -13,8 +13,8 @@ use app_core::{
     feed::{RankCategory, preferences::FeedPrefs},
     segments::{self, Policy},
     streams::{
-        AudioQuality, AudioQualityPreference, Codec, LiveQualityPreference, VideoQualityPreference,
-        order_codecs,
+        AudioQuality, AudioQualityPreference, Codec, LiveQualityPreference, VideoQuality,
+        VideoQualityFilter, VideoQualityPreference, order_codecs,
     },
     updates::UpdateChannel,
 };
@@ -293,6 +293,7 @@ pub struct Preferences {
     pub hold_rate: HoldRate,
     pub quality: VideoQualityPreference,
     pub cellular_quality: VideoQualityPreference,
+    pub video_quality_filter: VideoQualityFilter,
     pub audio_quality: AudioQualityPreference,
     pub live_quality: LiveQualityPreference,
     pub preferred_codec: Option<Codec>,
@@ -388,6 +389,7 @@ impl Default for Preferences {
             hold_rate: player.hold_rate,
             quality: VideoQualityPreference::Automatic,
             cellular_quality: VideoQualityPreference::Automatic,
+            video_quality_filter: VideoQualityFilter::default(),
             audio_quality: AudioQualityPreference::Fixed(AudioQuality::Kbps192.code()),
             live_quality: LiveQualityPreference::Automatic,
             preferred_codec: None,
@@ -508,6 +510,20 @@ impl Preferences {
         order_codecs(supported, self.preferred_codec)
     }
 
+    pub fn set_quality_allowed(&mut self, quality: VideoQuality, allowed: bool) {
+        if !self.video_quality_filter.set_allowed(quality, allowed) {
+            return;
+        }
+        if !allowed {
+            if self.quality == VideoQualityPreference::Fixed(quality) {
+                self.quality = VideoQualityPreference::Automatic;
+            }
+            if self.cellular_quality == VideoQualityPreference::Fixed(quality) {
+                self.cellular_quality = VideoQualityPreference::Automatic;
+            }
+        }
+    }
+
     pub fn video_quality(&self, network: crate::NetworkState) -> VideoQualityPreference {
         if network.allows_wifi_only() {
             self.quality
@@ -529,6 +545,7 @@ impl Preferences {
             video: self.video_quality(network),
             audio: self.audio_quality,
             codecs: self.codecs(supported),
+            filter: self.video_quality_filter,
         }
     }
 
@@ -693,6 +710,14 @@ impl Preferences {
         }
         self.volume_level = self.volume_level.min(Volume::default().limit);
         self.audio_delay_ms = media_core::playback::normalize_audio_delay_ms(self.audio_delay_ms);
+        if matches!(self.quality, VideoQualityPreference::Fixed(q) if !self.video_quality_filter.allows_known(q))
+        {
+            self.quality = VideoQualityPreference::Automatic;
+        }
+        if matches!(self.cellular_quality, VideoQualityPreference::Fixed(q) if !self.video_quality_filter.allows_known(q))
+        {
+            self.cellular_quality = VideoQualityPreference::Automatic;
+        }
         self
     }
 
@@ -776,6 +801,7 @@ impl Preferences {
             hold_rate: field(&map, "hold_rate", default.hold_rate),
             quality: field(&map, "quality", default.quality),
             cellular_quality: field(&map, "cellular_quality", default.cellular_quality),
+            video_quality_filter: field(&map, "video_quality_filter", default.video_quality_filter),
             audio_quality: field(&map, "audio_quality", default.audio_quality),
             live_quality: field(&map, "live_quality", default.live_quality),
             preferred_codec: field(&map, "preferred_codec", default.preferred_codec),
@@ -854,6 +880,40 @@ mod tests {
     use super::*;
     use app_core::streams::VideoQuality;
     use serde_json::json;
+
+    #[test]
+    fn quality_filter_persists_drops_disabled_defaults_and_keeps_one_quality_enabled()
+    -> Result<(), RequestError> {
+        let mut prefs = Preferences::decode(json!({}))?;
+        assert_eq!(prefs.video_quality_filter, VideoQualityFilter::default());
+        prefs.quality = VideoQualityPreference::Fixed(VideoQuality::P8k);
+        prefs.cellular_quality = VideoQualityPreference::Fixed(VideoQuality::P8k);
+        prefs.set_quality_allowed(VideoQuality::P8k, false);
+        assert_eq!(prefs.quality, VideoQualityPreference::Automatic);
+        assert_eq!(prefs.cellular_quality, VideoQualityPreference::Automatic);
+        prefs.set_quality_allowed(VideoQuality::P8k, false);
+        let saved = Preferences::decode(prefs.encode(json!({}))?)?;
+        assert!(!saved.video_quality_filter.allows_known(VideoQuality::P8k));
+        assert!(
+            saved
+                .video_quality_filter
+                .allows_known(VideoQuality::DolbyVision)
+        );
+        let mut last = saved.clone();
+        for quality in VideoQuality::ALL {
+            if last.video_quality_filter.allows_known(*quality) {
+                let is_last =
+                    last.video_quality_filter.hidden_count() == VideoQuality::ALL.len() - 1;
+                last.set_quality_allowed(*quality, false);
+                assert_eq!(last.video_quality_filter.allows_known(*quality), is_last);
+            }
+        }
+        assert_eq!(
+            last.video_quality_filter.hidden_count(),
+            VideoQuality::ALL.len() - 1
+        );
+        Ok(())
+    }
 
     #[test]
     fn navigation_width_defaults_only_apply_to_new_settings() -> Result<(), RequestError> {

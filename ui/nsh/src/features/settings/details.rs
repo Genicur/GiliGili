@@ -34,6 +34,7 @@ pub(super) enum Detail {
     Sponsor,
     Engine,
     Decoding,
+    Qualities,
 }
 
 impl Detail {
@@ -62,6 +63,7 @@ impl Detail {
             Self::Diagnostics => ("settings-diagnostics", "版本与诊断信息"),
             Self::Engine => ("settings-engine", "编码、解码与缓冲"),
             Self::Decoding => ("settings-engine", "编码与解码"),
+            Self::Qualities => ("settings-quality-filter", "可用画质"),
             Self::Sponsor => ("settings-sponsor", "空降助手 · SponsorBlock"),
             Self::Navigation => ("settings-navigation", "首页与导航"),
         }
@@ -81,6 +83,7 @@ impl Detail {
             | Self::Sponsor
             | Self::Engine
             | Self::Decoding
+            | Self::Qualities
             | Self::Interaction => Category::Playback,
             Self::Badges | Self::Inbox | Self::Keywords => Category::Accounts,
             Self::Cache | Self::Records | Self::Backup | Self::WebDav | Self::Diagnostics => {
@@ -124,9 +127,33 @@ impl Detail {
                 Comment(Control::LineHeight),
             ],
         );
+        const QUALITY_FILTER_ITEMS: &[Setting] = &[
+            AllowedQuality(VideoQuality::HdrVivid),
+            AllowedQuality(VideoQuality::P8k),
+            AllowedQuality(VideoQuality::DolbyVision),
+            AllowedQuality(VideoQuality::Hdr),
+            AllowedQuality(VideoQuality::P4k),
+            AllowedQuality(VideoQuality::P1080p60),
+            AllowedQuality(VideoQuality::P1080High),
+            AllowedQuality(VideoQuality::SuperResolution),
+            AllowedQuality(VideoQuality::P1080),
+            AllowedQuality(VideoQuality::P720p60),
+            AllowedQuality(VideoQuality::P720),
+            AllowedQuality(VideoQuality::P480),
+            AllowedQuality(VideoQuality::P360),
+            AllowedQuality(VideoQuality::P240),
+        ];
         match self {
             Self::Player => &[
-                ("默认画质", &[Quality, CellularQuality, LiveQualityChoice]),
+                (
+                    "默认画质",
+                    &[
+                        Quality,
+                        CellularQuality,
+                        LiveQualityChoice,
+                        More(Detail::Qualities),
+                    ],
+                ),
                 AUDIO,
                 (
                     "系统媒体控制",
@@ -182,6 +209,7 @@ impl Detail {
             ],
             Self::Sponsor => sponsor::GROUPS,
             Self::Engine | Self::Decoding => &[DECODING, BUFFERING],
+            Self::Qualities => &[("点播画质", QUALITY_FILTER_ITEMS)],
             Self::Diagnostics => &[
                 ("运行日志", &[ErrorLog, ClearErrorLog]),
                 ("反馈问题", &[CopyInfo]),
@@ -334,6 +362,14 @@ impl Detail {
                 p.preferred_codec.map_or("自动", |codec| codec.label()),
                 nsh_client::preferences::hardware_decode_label(p.hardware_decode)
             ),
+            Self::Qualities => match p.video_quality_filter.hidden_count() {
+                0 => "全部画质可用".into(),
+                hidden => format!(
+                    "已启用 {} / {} 档",
+                    VideoQuality::ALL.len() - hidden,
+                    VideoQuality::ALL.len()
+                ),
+            },
             Self::Badges => {
                 use ui_model::messages::badge::BadgeSource;
                 let enabled = BadgeSource::ALL
@@ -455,6 +491,7 @@ impl Editor {
                 Detail::Diagnostics => "diagnostic-settings",
                 Detail::Sponsor => "sponsor-settings",
                 Detail::Engine | Detail::Decoding => "engine-settings",
+                Detail::Qualities => "quality-filter-settings",
             })
             .flex_none()
             .w_full()

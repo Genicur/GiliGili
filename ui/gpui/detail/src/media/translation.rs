@@ -132,12 +132,19 @@ impl DetailView {
                 {
                     match result {
                         Ok(mut catalog) => {
-                            if catalog.translations.is_empty() {
-                                catalog.translations = std::mem::take(&mut streams.catalog.translations);
+                            if catalog.has_video_filtered(&streams.profile.video_quality_filter) {
+                                if catalog.translations.is_empty() {
+                                    catalog.translations =
+                                        std::mem::take(&mut streams.catalog.translations);
+                                }
+                                streams.selection = streams.selection_in(&catalog, &streams.profile);
+                                streams.catalog = catalog;
+                                view.restart_selection(None, window, cx);
+                            } else {
+                                view.media.translation.error = Some(
+                                    "当前音轨没有符合所选画质设置的清晰度，请启用更多可用画质。".into(),
+                                );
                             }
-                            streams.selection = streams.selection_in(&catalog, &streams.profile);
-                            streams.catalog = catalog;
-                            view.restart_selection(None, window, cx);
                         }
                         Err(error) => {
                             view.media.translation.error = Some(format!("无法切换原声翻译。{error}"))

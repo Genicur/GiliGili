@@ -1430,11 +1430,17 @@ pub fn selection(
     video: VideoQualityPreference,
     audio: AudioQualityPreference,
     codecs: &[Codec],
+    filter: app_core::streams::VideoQualityFilter,
 ) -> Result<Selection, RequestError> {
     if catalog.video.is_empty() {
         return Err(RequestError::Unavailable("没有可播放的视频轨道。".into()));
     }
-    Ok(catalog.default_selection(video, audio, codecs))
+    if !catalog.has_video_filtered(&filter) {
+        return Err(RequestError::Unavailable(
+            "当前视频没有符合所选画质设置的清晰度，请启用更多可用画质。".into(),
+        ));
+    }
+    Ok(catalog.default_selection_filtered(video, audio, codecs, &filter))
 }
 
 pub(crate) fn validate_selection(
@@ -2243,7 +2249,8 @@ mod tests {
                 &catalog,
                 VideoQualityPreference::Automatic,
                 AudioQualityPreference::Automatic,
-                &[Codec::Avc]
+                &[Codec::Avc],
+                Default::default(),
             )
             .is_err()
         );

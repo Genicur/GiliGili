@@ -14,13 +14,13 @@ use app_core::{
     segments::Clips,
     streams::{
         AudioQualityPreference, AudioTranslation, Codec, PlaybackAccess, StreamCatalog,
-        TranslationLanguage, VideoQuality, VideoQualityPreference,
+        TranslationLanguage, VideoQuality, VideoQualityFilter, VideoQualityPreference,
     },
 };
 
 use media_core::source::{LocalMedia, LocalTracks, TrackVolume};
 use serde::Serialize;
-use ui_model::format::{playable_video_qualities, video_label};
+use ui_model::format::{playable_video_qualities_filtered, video_label};
 #[cfg(not(target_arch = "wasm32"))]
 use url::Url;
 
@@ -30,6 +30,7 @@ pub struct StreamOptions {
     pub video: VideoQualityPreference,
     pub audio: AudioQualityPreference,
     pub codecs: Vec<Codec>,
+    pub filter: VideoQualityFilter,
 }
 
 pub struct Playback {
@@ -99,8 +100,9 @@ impl StartupVideo {
         selected_url: &str,
         video_host: Option<&str>,
         audio_host: Option<&str>,
+        filter: VideoQualityFilter,
     ) -> Option<Self> {
-        let start = catalog.dash_startup_selection(tracks)?;
+        let start = catalog.dash_startup_selection_filtered(tracks, &filter)?;
         let target = &catalog.video[tracks.video];
         let codec = target.codec?;
         let selected = target.manifest_for(selected_url);
@@ -203,8 +205,24 @@ impl Preload {
         if catalog.access != PlaybackAccess::Full || restored.is_some_and(Choices::audio_only) {
             return None;
         }
-        let initial = catalog.default_selection(options.video, options.audio, &options.codecs);
-        let tracks = Plan::new(catalog, initial, &options.codecs, options.video, restored).tracks;
+        if !catalog.has_video_filtered(&options.filter) {
+            return None;
+        }
+        let initial = catalog.default_selection_filtered(
+            options.video,
+            options.audio,
+            &options.codecs,
+            &options.filter,
+        );
+        let tracks = Plan::new(
+            catalog,
+            initial,
+            &options.codecs,
+            options.video,
+            restored,
+            options.filter,
+        )
+        .tracks;
         let track = catalog.video.get(tracks.video)?;
         if !track.separate_audio || !options.codecs.contains(&track.codec?) {
             return None;
@@ -221,7 +239,13 @@ impl Preload {
             None
         } else {
             Some(StartupVideo::select(
-                app, catalog, tracks, &first.url, None, None,
+                app,
+                catalog,
+                tracks,
+                &first.url,
+                None,
+                None,
+                options.filter,
             )?)
         };
         Self::from_candidate(
@@ -368,6 +392,7 @@ impl Playback {
             video,
             audio,
             codecs,
+            filter,
         } = options;
         let bandwidth = app.online_playback();
         let clip = clip.into().resolve(app, detail)?;
@@ -375,8 +400,8 @@ impl Playback {
         catalog
             .video
             .retain(|track| track.codec.is_none_or(|c| codecs.contains(&c)));
-        let selected = catalog::selection(&catalog, video, audio, &codecs)?;
-        let mut plan = Plan::new(&catalog, selected, &codecs, video, restored);
+        let selected = catalog::selection(&catalog, video, audio, &codecs, filter)?;
+        let mut plan = Plan::new(&catalog, selected, &codecs, video, restored, filter);
         let interactive = detail.video.interactive || clip.scene().is_some();
         if interactive {
             plan.audio_only = false;
@@ -501,6 +526,7 @@ impl Playback {
             VideoQualityPreference::Automatic,
             AudioQualityPreference::Automatic,
             &self.codecs,
+            self.plan.filter,
         ) {
             Ok(selected) => selected,
             Err(error) => {
@@ -517,6 +543,7 @@ impl Playback {
             &self.codecs,
             VideoQualityPreference::Automatic,
             Some(saved),
+            self.plan.filter,
         );
         if self.interactive {
             plan.audio_only = false;
@@ -569,7 +596,7 @@ impl Playback {
     }
 
     pub fn qualities(&self) -> Vec<(u32, &str)> {
-        playable_video_qualities(&self.catalog).collect()
+        playable_video_qualities_filtered(&self.catalog, self.plan.filter).collect()
     }
 
     pub fn multiple_audio_tracks(&self) -> bool {
@@ -682,6 +709,7 @@ impl Playback {
                     url,
                     self.video_host.as_deref(),
                     self.audio_host.as_deref(),
+                    self.plan.filter,
                 )?;
                 let mirrors = self.catalog.video[tracks.video].mirrors(url);
                 let video = source.video.iter().position(|candidate| {
@@ -695,7 +723,9 @@ impl Playback {
                     })
                 });
                 let intro = startup.intro.as_ref().and_then(|_| {
-                    let first = self.catalog.dash_startup_selection(tracks)?;
+                    let first = self
+                        .catalog
+                        .dash_startup_selection_filtered(tracks, &self.plan.filter)?;
                     self.catalog.video[first.video]
                         .mirrors(&startup.url)
                         .iter()

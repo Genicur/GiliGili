@@ -90,6 +90,9 @@ impl Hit {
             )) => "用户名 作者 UP主 UP 主 正则 关键词 屏蔽 过滤",
             Setting::More(Detail::Engine) => "播放缓冲 网络缓冲 播放引擎 解码设置",
             Setting::More(Detail::Decoding) => "播放引擎 解码设置",
+            Setting::More(Detail::Qualities) | Setting::AllowedQuality(_) => {
+                "可用画质 画质过滤 隐藏画质 点播清晰度 分辨率"
+            }
             Setting::LiveQualityChoice => "直播清晰度",
             Setting::Quality => "默认清晰度 分辨率 HDR 4K 8K 杜比",
             Setting::CellularQuality => "移动网络 蜂窝 流量 4G 5G 清晰度 分辨率",

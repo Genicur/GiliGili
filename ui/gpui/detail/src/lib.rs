@@ -1793,6 +1793,11 @@ impl DetailView {
                         fetch_catalog(&request, &api, trace)
                     })
                     .await?;
+                    if !catalog.has_video_filtered(&profile.video_quality_filter) {
+                        return Err(RequestError::Unavailable(
+                            "当前视频没有符合所选画质设置的清晰度，请启用更多可用画质。".into(),
+                        ));
+                    }
                     if resume_online
                         && !history.is_some_and(|account| account.uid == catalog.account_uid)
                     {

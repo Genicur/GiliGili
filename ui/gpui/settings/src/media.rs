@@ -26,7 +26,7 @@ use media_core::playback::{
 use crate::ui::{
     self,
     quality::ENHANCEMENT_TIERS,
-    settings::{SECTION_GAP, SettingRow, hint, section},
+    settings::{SECTION_GAP, SettingRow, hint, section, settings_switch},
 };
 
 use super::{
@@ -37,6 +37,7 @@ use super::{
 };
 
 pub(super) const ENGINE: &str = "编码、解码与缓冲";
+pub(super) const QUALITY_FILTER: &str = "可用画质";
 const INTERPOLATION: &str = "实时插帧（实验性）";
 const INTERPOLATION_ENGINE: &str = "插帧引擎 · 2×";
 const INTERPOLATION_QUALITY: &str = "插帧质量";
@@ -144,6 +145,20 @@ pub(super) fn matches_enhancement(title: &str, query: &str) -> bool {
 }
 
 pub(super) fn matches_quality(title: &str, query: &str) -> bool {
+    if title == QUALITY_FILTER {
+        return [
+            "可用画质",
+            "画质过滤",
+            "隐藏画质",
+            "画质列表",
+            "清晰度",
+            "4k",
+            "8k",
+            "hdr",
+        ]
+        .iter()
+        .any(|label| label.contains(query));
+    }
     title == ENGINE
         && [
             DECODING,
@@ -193,6 +208,16 @@ impl SettingsView {
         let prefs = &self.settings.media;
         let card = Card::PlaybackQuality;
         rows.extend(stream_rows(&prefs.stream, cx), cx);
+        if rows.matches(card, QUALITY_FILTER) {
+            let hidden = prefs.stream.video_quality_filter.hidden_count();
+            let summary = if hidden == 0 {
+                "全部画质可用".to_owned()
+            } else {
+                format!("已启用 {} / {} 档", VideoQuality::ALL.len() - hidden, VideoQuality::ALL.len())
+            };
+            let entry = crate::SettingsDetail::QualityFilter.entry(hint(summary, cx).truncate(), cx);
+            rows.push(card, div().id("playback-quality-filter").child(entry));
+        }
         if platform::capabilities().mpv_tuning && rows.matches(card, ENGINE) {
             let entry =
                 crate::SettingsDetail::Engine.entry(hint(engine_summary(prefs), cx).truncate(), cx);
@@ -249,6 +274,34 @@ impl SettingsView {
             ).w(CONTROL_WIDTH).into_any_element(),
         ), cx);
         self.interpolation_rows(rows, cx);
+    }
+
+    pub(super) fn quality_filter_controls(&self, cx: &Context<Self>) -> Div {
+        let filter = self.settings.media.stream.video_quality_filter;
+        let rows = VideoQuality::ALL.iter().copied().map(|quality| {
+            let enabled = filter.allows_known(quality);
+            let control = settings_switch(
+                ("quality-filter", quality.code() as usize),
+                quality.label(),
+                enabled,
+                cx,
+            )
+            .on_change(cx.listener(move |view, &checked, window, cx| {
+                view.edit_settings(window, cx, |settings| {
+                    settings.media.stream.set_quality_allowed(quality, checked);
+                });
+            }));
+            SettingRow::new(quality.label(), control).render(cx)
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap(SECTION_GAP)
+            .child(section(QUALITY_FILTER, None, rows, cx))
+            .child(hint(
+                "关闭后，该画质不会出现在点播画质选择中；自动选择也只会在已启用的画质中挑选。至少保留一档。",
+                cx,
+            ))
     }
 
     pub(super) fn engine_controls(&self, cx: &Context<Self>) -> Div {
@@ -397,7 +450,13 @@ fn stream_rows(stream: &StreamPrefs, cx: &Context<SettingsView>) -> [Row; 3] {
                 "video-quality",
                 VIDEO_QUALITY,
                 std::iter::once(VideoQualityPreference::Automatic)
-                    .chain(VideoQuality::ALL.iter().copied().map(VideoQualityPreference::Fixed))
+                    .chain(
+                        VideoQuality::ALL
+                            .iter()
+                            .copied()
+                            .filter(|&quality| stream.video_quality_filter.allows_known(quality))
+                            .map(VideoQualityPreference::Fixed),
+                    )
                     .map(|value| (value, value.label())),
                 (stream.video_quality, stream.video_quality.label()),
                 |view, value, window, cx| {

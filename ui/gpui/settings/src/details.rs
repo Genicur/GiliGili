@@ -32,6 +32,7 @@ pub enum SettingsDetail {
     Privacy,
     Messages(Panel),
     Engine,
+    QualityFilter,
     DanmakuRules,
     DanmakuMotion,
     Sponsor,
@@ -91,7 +92,7 @@ impl SettingsDetail {
             Self::Filter(_) => Card::Filters,
             Self::NetworkData(page) => page.card(),
             Self::Privacy | Self::Messages(_) => Card::Cloud,
-            Self::Engine => Card::PlaybackQuality,
+            Self::Engine | Self::QualityFilter => Card::PlaybackQuality,
             Self::Sponsor => Card::AutoSkip,
             Self::Interaction => Card::PlaybackBehavior,
             Self::DanmakuRules => Card::DanmakuFilters,
@@ -115,6 +116,7 @@ impl SettingsDetail {
             Self::Privacy => ui_account::privacy::TITLE,
             Self::Messages(panel) => panel.title(),
             Self::Engine => crate::media::ENGINE,
+            Self::QualityFilter => crate::media::QUALITY_FILTER,
             Self::DanmakuMotion => "弹幕运动与交互",
             Self::DanmakuRules => crate::danmaku::RULES_TITLE,
             Self::Shortcuts(group) => group.label(),
@@ -253,6 +255,7 @@ impl SettingsView {
             SettingsDetail::Privacy => div().child(self.cloud_privacy.clone()),
             SettingsDetail::Messages(_) => div().child(self.message_settings.clone()),
             SettingsDetail::Engine => self.engine_controls(cx),
+            SettingsDetail::QualityFilter => self.quality_filter_controls(cx),
             SettingsDetail::DanmakuMotion => section(
                 "运动与交互",
                 self.danmaku_group_reset(true, cx)

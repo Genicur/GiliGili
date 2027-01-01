@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 use danmaku_core::preferences::{DEFAULT_FONT_SCALE, MAX_FONT_SCALE, MIN_FONT_SCALE};
 
 use app_core::streams::{
-    AudioQuality, AudioQualityPreference, Codec, LiveQuality, LiveQualityPreference,
-    VideoQualityPreference,
+    AudioQuality, AudioQualityPreference, Codec, LiveQuality, LiveQualityPreference, VideoQuality,
+    VideoQualityFilter, VideoQualityPreference,
 };
 use media_core::playlist::EndBehavior;
 
@@ -27,6 +27,7 @@ pub struct StreamPrefs {
     pub audio: AudioQualityPreference,
     pub codecs: Vec<Codec>,
     pub live: LiveQualityPreference,
+    pub video_quality_filter: VideoQualityFilter,
 }
 
 #[derive(Deserialize)]
@@ -89,6 +90,7 @@ struct SavedStreamPrefs {
     audio: Option<SavedAudioPreference>,
     codecs: Option<Vec<Codec>>,
     live: Option<SavedLivePreference>,
+    video_quality_filter: Option<VideoQualityFilter>,
 }
 
 impl SavedStreamPrefs {
@@ -110,6 +112,7 @@ impl SavedStreamPrefs {
             audio,
             codecs: self.codecs.unwrap_or(defaults.codecs),
             live,
+            video_quality_filter: self.video_quality_filter.unwrap_or(defaults.video_quality_filter),
         }
     }
 }
@@ -121,6 +124,7 @@ impl Default for StreamPrefs {
             audio: AudioQualityPreference::Automatic,
             codecs: Codec::default().preference_order().to_vec(),
             live: LiveQualityPreference::Automatic,
+            video_quality_filter: VideoQualityFilter::default(),
         }
     }
 }
@@ -140,6 +144,22 @@ impl StreamPrefs {
             seen.push(*codec);
             true
         });
+        if matches!(self.video_quality, VideoQualityPreference::Fixed(q) if !self.video_quality_filter.allows_known(q))
+        {
+            self.video_quality = VideoQualityPreference::Automatic;
+        }
+    }
+
+    pub fn set_quality_allowed(&mut self, quality: VideoQuality, allowed: bool) -> bool {
+        if !self.video_quality_filter.set_allowed(quality, allowed) {
+            return false;
+        }
+        if !allowed
+            && matches!(self.video_quality, VideoQualityPreference::Fixed(code) if code == quality)
+        {
+            self.video_quality = VideoQualityPreference::Automatic;
+        }
+        true
     }
 }
 
@@ -641,7 +661,8 @@ impl SuperChatDisplay {
 mod tests {
     use super::{
         AudioQuality, AudioQualityPreference, Buffer, CdnKind, LiveQuality, LiveQualityPreference,
-        MediaChange, MediaPrefs, MiniPlayerWidth, PlayerSidebarTab, PlayerSidebarWidth,
+        MediaChange, MediaPrefs, MiniPlayerWidth, PlayerSidebarTab, PlayerSidebarWidth, VideoQuality,
+        VideoQualityFilter, VideoQualityPreference,
     };
 
     #[test]
@@ -1050,5 +1071,37 @@ mod tests {
 
         MediaChange::AudioDelay(-9999).apply(&mut out_of_range);
         assert_eq!(out_of_range.audio_delay_ms, AUDIO_DELAY_MIN_MS);
+    }
+
+    #[test]
+    fn quality_filter_persists_and_keeps_a_valid_default_with_one_quality_enabled() {
+        let mut prefs: MediaPrefs = serde_json::from_str("{}").unwrap();
+        assert_eq!(prefs.stream.video_quality_filter, VideoQualityFilter::default());
+        prefs.stream.video_quality = VideoQualityPreference::Fixed(VideoQuality::P4k);
+        assert!(prefs.stream.set_quality_allowed(VideoQuality::P4k, false));
+        assert_eq!(prefs.stream.video_quality, VideoQualityPreference::Automatic);
+        assert!(prefs.stream.set_quality_allowed(VideoQuality::P8k, false));
+        let saved = serde_json::to_string(&prefs).unwrap();
+        let restored: MediaPrefs = serde_json::from_str(&saved).unwrap();
+        assert!(!restored.stream.video_quality_filter.allows_known(VideoQuality::P4k));
+        assert!(!restored.stream.video_quality_filter.allows_known(VideoQuality::P8k));
+        assert!(
+            restored
+                .stream
+                .video_quality_filter
+                .allows_known(VideoQuality::HdrVivid)
+        );
+        let mut stream = restored.stream.clone();
+        for quality in VideoQuality::ALL {
+            if stream.video_quality_filter.allows_known(*quality) {
+                let last = stream.video_quality_filter.hidden_count() == VideoQuality::ALL.len() - 1;
+                assert_eq!(stream.set_quality_allowed(*quality, false), !last);
+            }
+        }
+        assert_eq!(stream.video_quality_filter.hidden_count(), VideoQuality::ALL.len() - 1);
+        let mut stale = restored;
+        stale.stream.video_quality = VideoQualityPreference::Fixed(VideoQuality::P4k);
+        stale.normalize();
+        assert_eq!(stale.stream.video_quality, VideoQualityPreference::Automatic);
     }
 }

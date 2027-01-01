@@ -44,6 +44,7 @@ pub(super) enum Setting {
     Hold,
     Quality,
     CellularQuality,
+    AllowedQuality(VideoQuality),
     Remember,
     Proxy,
     CdnVideo,
@@ -276,6 +277,7 @@ impl Setting {
             Self::Hold => ("settings-hold", "长按临时倍速"),
             Self::Quality => ("settings-quality", "默认画质"),
             Self::CellularQuality => ("settings-cellular-quality", "移动网络画质"),
+            Self::AllowedQuality(quality) => (quality_filter_id(quality), quality.label()),
             Self::Proxy => ("settings-proxy", "代理设置"),
             Self::CdnVideo => ("settings-cdn-video", "视频链接或 BV 号"),
             Self::CdnStart => ("settings-cdn-start", "测试播放线路"),
@@ -446,6 +448,7 @@ impl Setting {
             Self::AudioQualityChoice => "不提供该音轨时选择接近的音质。",
             Self::Quality => "可用清晰度取决于片源和账号权限。",
             Self::CellularQuality => "使用移动网络或计费网络时的默认清晰度。",
+            Self::AllowedQuality(_) => "关闭后，该画质不会出现在点播画质选择中。",
             Self::WatchSync => {
                 "使用观看记录账号续播并上报进度。游客、不记记录或云端暂停记录时不同步。"
             }
@@ -948,6 +951,7 @@ impl Setting {
                         VideoQuality::ALL
                             .iter()
                             .copied()
+                            .filter(|&quality| p.video_quality_filter.allows_known(quality))
                             .map(VideoQualityPreference::Fixed),
                     )
                     .map(|v| (v, v.label())),
@@ -960,10 +964,15 @@ impl Setting {
                         VideoQuality::ALL
                             .iter()
                             .copied()
+                            .filter(|&quality| p.video_quality_filter.allows_known(quality))
                             .map(VideoQualityPreference::Fixed),
                     )
                     .map(|v| (v, v.label())),
                 |p, v| p.cellular_quality = v,
+            ),
+            Self::AllowedQuality(quality) => toggle(
+                p.video_quality_filter.allows_known(quality),
+                move |p, allowed| p.set_quality_allowed(quality, allowed),
             ),
             Self::AudioQualityChoice => choices(
                 p.audio_quality,
@@ -1188,6 +1197,25 @@ pub(super) fn choices<T: Copy + PartialEq + 'static>(
                 change(p, value)
             }
         }),
+    }
+}
+
+fn quality_filter_id(quality: VideoQuality) -> &'static str {
+    match quality {
+        VideoQuality::HdrVivid => "settings-quality-allowed-hdr-vivid",
+        VideoQuality::P8k => "settings-quality-allowed-8k",
+        VideoQuality::DolbyVision => "settings-quality-allowed-dolby-vision",
+        VideoQuality::Hdr => "settings-quality-allowed-hdr",
+        VideoQuality::P4k => "settings-quality-allowed-4k",
+        VideoQuality::P1080p60 => "settings-quality-allowed-1080p60",
+        VideoQuality::P1080High => "settings-quality-allowed-1080p-high",
+        VideoQuality::SuperResolution => "settings-quality-allowed-super-resolution",
+        VideoQuality::P1080 => "settings-quality-allowed-1080p",
+        VideoQuality::P720p60 => "settings-quality-allowed-720p60",
+        VideoQuality::P720 => "settings-quality-allowed-720p",
+        VideoQuality::P480 => "settings-quality-allowed-480p",
+        VideoQuality::P360 => "settings-quality-allowed-360p",
+        VideoQuality::P240 => "settings-quality-allowed-240p",
     }
 }
 
