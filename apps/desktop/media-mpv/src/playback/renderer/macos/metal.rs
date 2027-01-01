@@ -34,7 +34,7 @@ impl Submission {
         match self.command.status() {
             MTLCommandBufferStatus::Completed => {
                 #[cfg(test)]
-                crate::playback::tests::special::record_gpu(&*self.command);
+                crate::playback::tests::special::record_gpu(&self.command);
                 Ok(true)
             }
             MTLCommandBufferStatus::Error => Err("Metal 视频指令执行失败".into()),
