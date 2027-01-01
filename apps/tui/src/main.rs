@@ -1082,13 +1082,15 @@ mod tests {
         )?;
 
         let mut screen = Screen::new(&mut view, 160, 40);
-        let idle =
-            screen.until(&mut view, "home navigation", |frame| contents(frame, 14).contains("首页"));
+        let navigation_end = 14;
+        let idle = screen.until(&mut view, "home navigation", |frame| {
+            contents(frame, navigation_end).contains("首页")
+        });
         assert_eq!(rail(idle), None, "resize handles must be hidden at rest");
         let middle = idle.area.width / 2;
         let row = idle.area.height / 2;
-        let sidebar = screen.hover_rail(&mut view, 0, middle);
-        let start = screen.hover_rail(&mut view, sidebar + 1, middle);
+        let sidebar = screen.hover_rail(&mut view, 0, navigation_end);
+        let start = screen.hover_rail(&mut view, navigation_end, middle);
         let edge = sidebar + 2;
         assert!(start > edge, "the grid needs room to expand");
         view.handle(mouse_move(start, row));
