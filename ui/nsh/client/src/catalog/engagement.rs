@@ -615,6 +615,7 @@ pub fn share_folder(
     app.verify_reader(Purpose::Main, Identity::Saved(uid))
 }
 
+#[cfg(any(test, feature = "test-fixtures"))]
 pub fn is_favorite_subscribed(
     app: &Application,
     uid: NonZeroU64,

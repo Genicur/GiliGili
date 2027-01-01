@@ -397,21 +397,6 @@ pub fn render_icon_button(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn icon_button_base(
-    ctx: Memo<impl ControlContext>,
-    glyph: &'static str,
-    name: &'static str,
-    size: Option<f32>,
-    focused: impl Fn() -> bool + Copy + 'static,
-    active: impl Fn() -> bool + Copy + 'static,
-    enabled: impl Fn() -> bool + Copy + 'static,
-    press: impl Fn() + 'static,
-) -> View {
-    let state = Control::new(ctx, move || enabled() && focused(), active, enabled);
-    icon_button_inner(&state, glyph, name, size, state.press(press))
-}
-
 fn terminal_button(
     state: &Control,
     glyph: &'static str,
@@ -500,39 +485,6 @@ fn terminal_button(
             } else {
                 tokens::MUTED.rgba()
             }
-        })))
-}
-
-fn icon_button_inner(
-    state: &Control,
-    glyph: &'static str,
-    name: &'static str,
-    size: Option<f32>,
-    press: Listener<PressEvent>,
-) -> View {
-    if crate::is_terminal() {
-        return terminal_button(state, glyph, name, press);
-    }
-    let side = move |s: &dyn ControlState| size.unwrap_or_else(|| s.style().scale.button);
-    let ink = state.bind(|s| {
-        (if s.ring() || s.active() {
-            tokens::ACCENT
-        } else {
-            tokens::INK
-        })
-        .rgba()
-    });
-    let motion = IconMotion::new();
-    let run = state.bind(|s| s.enabled() && s.style().layout != ControlLayout::Tv);
-    motion
-        .attach_icon(state.action(press), glyph, run)
-        .size(state.bind(move |s| px(side(s))))
-        .hit_slop(state.bind(move |s| touch_insets(s.style(), side(s), None)))
-        .label(name)
-        .tooltip(icon_hint(name))
-        .child(dynamic(state.bind(move |s| {
-            let size = size.map_or_else(|| s.style().scale.icon, |value| value * 0.5);
-            motion.icon(glyph, size, false, ink.clone())
         })))
 }
 

@@ -1,8 +1,5 @@
 use crate::{
-    controls::{
-        SegmentedControl, SegmentedItem, pill_button, render_icon_button, segment_thumb_layer,
-        selection,
-    },
+    controls::{SegmentedControl, SegmentedItem, render_icon_button, selection},
     focus,
     icons::*,
     space::author_badge,
@@ -37,94 +34,6 @@ pub enum Tool {
     Latest,
     Mine,
     Refresh,
-}
-
-pub fn sort_button(
-    ctx: Memo<impl ControlContext>,
-    title: &'static str,
-    focused: impl Fn() -> bool + Copy + 'static,
-    active: impl Fn() -> bool + Copy + 'static,
-    press: impl Fn() + 'static,
-) -> View {
-    if ctx.get_untracked().controls().layout == ControlLayout::Tv {
-        return pill_button(ctx, None, title, focused, active, press);
-    }
-    let desktop = ctx.get_untracked().controls().layout == ControlLayout::Desktop;
-    let scale = move || ctx.get().controls().typography.body / 14.;
-    let is_focused = move || focus::shows_focus(ctx.get(), focused());
-    view()
-        .relative()
-        .h(move || px(if desktop { 22. * scale() } else { 26. }))
-        .px(move || px(if desktop { 10. * scale() } else { 8. }))
-        .items_center()
-        .justify_center()
-        .rounded(px(radius::SM))
-        .border(move || {
-            px(if is_focused() {
-                focus::focus_border_width(ctx.get())
-            } else {
-                0.
-            })
-        })
-        .border_color(move || {
-            if is_focused() {
-                FOCUS_RING.rgba()
-            } else {
-                transparent()
-            }
-        })
-        .bg(move || {
-            if is_focused() && !active() {
-                FOCUS_SURFACE.rgba()
-            } else {
-                transparent()
-            }
-        })
-        .hover(move |s| {
-            s.bg(move || {
-                if active() {
-                    transparent()
-                } else {
-                    INK.rgba().opacity(0.04)
-                }
-            })
-        })
-        .hit_slop(move || {
-            if ctx.get().controls().layout == ControlLayout::Phone {
-                EdgeInsets {
-                    top: px(9.),
-                    bottom: px(9.),
-                    left: px(2.),
-                    right: px(2.),
-                }
-            } else {
-                EdgeInsets::default()
-            }
-        })
-        .role(AccessibilityRole::Button)
-        .label(title)
-        .on_press(press)
-        .active(|v| v.opacity(0.75))
-        .child(when(active, || segment_thumb_layer(radius::SM)))
-        .child(dynamic(move || {
-            let is_active = active();
-            text(title)
-                .text_size(move || px(if desktop { 12.5 * scale() } else { 12.5 }))
-                .font_weight(if is_active {
-                    FontWeight::MEDIUM
-                } else {
-                    FontWeight::NORMAL
-                })
-                .text_color(move || {
-                    if is_active {
-                        ACCENT.rgba()
-                    } else if is_focused() {
-                        INK.rgba()
-                    } else {
-                        MUTED.rgba()
-                    }
-                })
-        }))
 }
 
 pub enum Toolbar {

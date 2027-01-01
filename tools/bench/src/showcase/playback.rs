@@ -185,21 +185,21 @@ pub enum Load {
 }
 
 impl Load {
-    pub fn label(self) -> &'static str {
+    fn standard(self) -> Option<super::Load> {
         match self {
-            Self::Daily => "1080p",
-            Self::FourK => "4K",
-            Self::Dense => "密集弹幕（人工确认）",
+            Self::Daily => Some(super::Load::Daily),
+            Self::FourK => Some(super::Load::FourK),
+            Self::Dense => None,
         }
     }
 
+    pub fn label(self) -> &'static str {
+        self.standard().map_or("密集弹幕（人工确认）", super::Load::label)
+    }
+
     fn matches(self, width: u32, height: u32) -> bool {
-        let (long, short) = (width.max(height), width.min(height));
-        match self {
-            Self::Daily => short == 1080 && long <= 1920,
-            Self::FourK => short == 2160 && long <= 4096,
-            Self::Dense => short > 0,
-        }
+        self.standard()
+            .map_or(width.min(height) > 0, |load| load.matches(width, height))
     }
 
     fn validate(self, width: u32, height: u32) -> Result<()> {

@@ -21,10 +21,6 @@ impl PgcSelection {
         }
     }
 
-    pub fn single(field: IndexField, keyword: impl Into<String>) -> Self {
-        Self { field, keywords: vec![keyword.into()], sort: None }
-    }
-
     pub fn order_keyword(&self) -> Option<&str> {
         (self.field == IndexField::Order)
             .then(|| self.keywords.first().map(String::as_str))
@@ -332,7 +328,7 @@ impl PgcHomeLayout {
         }
     }
 
-    pub fn default_fallback_order(kind: BrowseKind) -> PgcSelection {
+    fn default_fallback_order(kind: BrowseKind) -> PgcSelection {
         match kind {
             BrowseKind::Anime => PgcSelection::order("8", Some("0")),
             BrowseKind::Film => PgcSelection::order("2", Some("0")),

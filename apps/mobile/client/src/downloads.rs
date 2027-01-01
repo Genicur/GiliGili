@@ -36,6 +36,14 @@ struct Shared {
     wake: Condvar,
 }
 
+fn entry_display_title(entry: &Entry) -> String {
+    if entry.episode.title.is_empty() || entry.episode.title == entry.episode.video_title {
+        entry.episode.video_title.clone()
+    } else {
+        format!("{} · {}", entry.episode.title, entry.episode.video_title)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum QueueLifecycle {
     Background,
@@ -155,13 +163,7 @@ impl Queue {
             }
         }
         let active = active_count > 0;
-        let current_title = current.map(|entry| {
-            if entry.episode.title.is_empty() || entry.episode.title == entry.episode.video_title {
-                entry.episode.video_title.clone()
-            } else {
-                format!("{} · {}", entry.episode.title, entry.episode.video_title)
-            }
-        });
+        let current_title = current.map(entry_display_title);
         BackgroundProgress {
             active,
             transferring: current.is_some_and(|entry| entry.state == State::Downloading),
@@ -458,13 +460,7 @@ impl Backend for NativeDownloads {
             };
             target.push(Row {
                 key: entry.key(),
-                title: if entry.episode.title.is_empty()
-                    || entry.episode.title == entry.episode.video_title
-                {
-                    entry.episode.video_title.clone()
-                } else {
-                    format!("{} · {}", entry.episode.title, entry.episode.video_title)
-                },
+                title: entry_display_title(entry),
                 cover: poster_for_entry(entry, &media, &host),
                 quality: match entry.options {
                     Options::Video { video, .. } => VideoQuality::from_code(video),

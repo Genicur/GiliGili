@@ -464,6 +464,23 @@ impl MobileEnhancement {
             self.context.source = source;
         }
         self.refresh_output_from_mpv(mpv);
+        self.apply_video_info(&info, speed);
+    }
+
+    fn refresh_from_status(&mut self, mpv: &Mpv, status: &Status) {
+        if self.requested == SuperResolution::Off {
+            return;
+        }
+        self.refresh_output_from_mpv(mpv);
+        if let Some(video) = status.info.as_ref().and_then(|info| info.video.as_ref()) {
+            if let Some(size) = status.display_size.or(video.resolution) {
+                self.context.source = Some(size);
+            }
+            self.apply_video_info(video, status.speed);
+        }
+    }
+
+    fn apply_video_info(&mut self, info: &media_core::playback::VideoStreamInfo, speed: f64) {
         let speed = if speed.is_finite() && speed > 0. {
             speed
         } else {
@@ -485,40 +502,6 @@ impl MobileEnhancement {
                 self.update_decode_from_hwdec(Some(name.as_str()));
             }
             None => {}
-        }
-    }
-
-    fn refresh_from_status(&mut self, mpv: &Mpv, status: &Status) {
-        if self.requested == SuperResolution::Off {
-            return;
-        }
-        self.refresh_output_from_mpv(mpv);
-        let speed = if status.speed.is_finite() && status.speed > 0. {
-            status.speed
-        } else {
-            1.
-        };
-        if let Some(video) = status.info.as_ref().and_then(|info| info.video.as_ref()) {
-            if let Some(size) = status.display_size.or(video.resolution) {
-                self.context.source = Some(size);
-            }
-            self.context.effective_fps = video.source_fps.or(Some(30.)).map(|fps| fps * speed);
-            self.context.range = video.color.dynamic_range;
-            self.context.bit_depth = video.color.bit_depth;
-            self.context.rgb = video.color.matrix.as_deref() == Some("rgb")
-                || video.color.pixel_format.as_deref().is_some_and(|fmt| {
-                    fmt.starts_with("rgb")
-                        || fmt.starts_with("bgr")
-                        || fmt.starts_with("rgba")
-                        || fmt.starts_with("bgra")
-                });
-            match video.hardware_decoder.as_ref() {
-                Some(HardwareDecoder::Software) => self.decode = MobileDecodePath::Software,
-                Some(HardwareDecoder::Hardware(name)) => {
-                    self.update_decode_from_hwdec(Some(name.as_str()));
-                }
-                None => {}
-            }
         }
     }
 

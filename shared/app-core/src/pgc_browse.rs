@@ -731,17 +731,6 @@ impl FollowLibrary {
         Ok(Some(library))
     }
 
-    pub fn watch_history(
-        directory: &dyn SeasonDirectory,
-        cookie: &HeaderValue,
-        seasons: HashSet<NonZeroU64>,
-        cancelled: impl Fn() -> bool,
-    ) -> FollowWatchHistory {
-        let targets = FollowWatchTargets::default();
-        targets.set(seasons);
-        Self::watch_history_for(directory, cookie, &targets, cancelled)
-    }
-
     pub fn watch_history_for(
         directory: &dyn SeasonDirectory,
         cookie: &HeaderValue,
@@ -1275,12 +1264,9 @@ mod tests {
                 history_pages: vec![vec![(99, 10); size]; 14],
                 ..Default::default()
             };
-            let history = FollowLibrary::watch_history(
-                &directory,
-                &cookie,
-                HashSet::from([NonZeroU64::MIN]),
-                || false,
-            );
+            let targets = FollowWatchTargets::default();
+            targets.set(HashSet::from([NonZeroU64::MIN]));
+            let history = FollowLibrary::watch_history_for(&directory, &cookie, &targets, || false);
             assert!(history.watches.is_empty());
             assert!(history.is_complete());
             assert_eq!(directory.history_calls.load(Ordering::SeqCst), expected);

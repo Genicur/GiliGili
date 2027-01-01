@@ -99,55 +99,17 @@ impl Discussion {
     ) -> View {
         let ctx = self.shell.ui_ctx;
         let scale = tokens::TypeScale::for_distance(ctx.get_untracked().distance);
-        let id = row.id;
-        let (comment_text, has_large_emote) = self.comment_body(&row, scale.body, false);
-        let line_height = ui_nsh_widgets::rich_text::line_height_for(scale.body, has_large_emote);
         let body = if self.shell.tv {
+            let (comment_text, has_large_emote) = self.comment_body(&row, scale.body, false);
+            let line_height =
+                ui_nsh_widgets::rich_text::line_height_for(scale.body, has_large_emote);
             comment_text
                 .max_w(move || px(ui_model::design::COMMENT_BODY_WIDTH * ctx.get().rail_scale()))
                 .line_height(px(line_height))
                 .number_of_lines(0)
                 .into_element()
         } else {
-            let expanded = signal(self.is_expanded(id));
-            let lines = self.lines();
-            let folded = row.folded;
-            let content = if folded {
-                let row_for_fold = row.clone();
-                let font = scale.body;
-                let toggle = move || {
-                    let next = self.toggle_expanded(id);
-                    expanded.set(next);
-                };
-                view().min_w_0().child(dynamic(move || {
-                    let is_open = expanded.get();
-                    let (rendered, large) = self.comment_body(&row_for_fold, font, is_open);
-                    let lh = ui_nsh_widgets::rich_text::line_height_for(font, large);
-                    ui_nsh_widgets::rich_text::expandable(
-                        rendered,
-                        id.to_string(),
-                        lines,
-                        lh,
-                        expanded,
-                        true,
-                        toggle,
-                    )
-                }))
-            } else {
-                ui_nsh_widgets::rich_text::expandable(
-                    comment_text,
-                    id.to_string(),
-                    lines,
-                    line_height,
-                    expanded,
-                    false,
-                    move || {
-                        let next = self.toggle_expanded(id);
-                        expanded.set(next);
-                    },
-                )
-            };
-            content
+            self.expandable_body(&row, scale.body, self.lines())
                 .max_w(move || px(ui_model::design::COMMENT_BODY_WIDTH * ctx.get().rail_scale()))
                 .into_element()
         };

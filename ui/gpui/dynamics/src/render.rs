@@ -286,7 +286,7 @@ impl DynamicsView {
         }
     }
 
-    pub fn reading_width(&self) -> f32 {
+    fn reading_width(&self) -> f32 {
         let (reference, inset) = match (&self.panel, &self.body) {
             (None, Body::Feed(_)) => {
                 (ReadingPage::DynamicsFeed.default_width(self.width, self.scale), 0.)
@@ -773,24 +773,16 @@ impl DynamicsView {
         comments.update(cx, |comments, cx| {
             comments.set_layout(width, self.palette, &self.comment_prefs, self.interactions, cx);
         });
-        let mut section = div()
-            .relative()
-            .w_full()
-            .child(div().w(px(width)).max_w_full().mx_auto().child(comments));
-        let hud = if available {
-            let scroll = self.scroll.clone();
-            section = section.child(self.width_overlay(
-                pane,
-                pane.comment_rails(width, &scroll),
-                self.palette,
-                window,
-                cx,
-            ));
-            self.comment_resize
-                .hud(preview.is_some(), fill, || format!("{width:.0} px"), window, cx)
-        } else {
-            None
-        };
+        let resize = available.then(|| (pane, self.scroll.clone()));
+        let (section, hud) = ui::width::comment_width_section(
+            self,
+            comments,
+            (width, fill),
+            resize,
+            self.palette,
+            window,
+            cx,
+        );
         (Some(section), hud)
     }
 

@@ -368,24 +368,10 @@ impl Room {
     }
 }
 
-fn target() -> View {
-    view()
-        .role(AccessibilityRole::Button)
-        .flex_none()
-        .flex_row()
-        .items_center()
-        .justify_center()
-        .h(crate::terminal_cell().height)
-        .hover(|v| v.bg(tokens::HOVER))
-        .active(|v| v.bg(tokens::SELECTION))
-        .focus_visible(|v| v.bg(tokens::ACCENT_FILL))
-}
+use crate::features::output::{terminal_action as action_view, terminal_target as target};
 
 pub(super) fn action(caption: &'static str, press: impl Fn() + 'static) -> View {
-    target()
-        .label(caption)
-        .on_press(press)
-        .child(label(caption, 14., tokens::INK))
+    action_view(caption, press)
 }
 
 pub(super) fn icon_action(

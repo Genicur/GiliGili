@@ -4,7 +4,7 @@ use std::{
     num::NonZeroU64,
     ops::{Deref, Range},
     rc::Rc,
-    sync::{Arc, LazyLock},
+    sync::Arc,
 };
 
 use app_core::{
@@ -15,11 +15,9 @@ use app_core::{
     },
 };
 use gpui_kit::SharedString;
-use regex::Regex;
 use url::Url;
 
-use ui_core::dynamics::PlainAction;
-pub use ui_core::dynamics::topic_ranges;
+use ui_core::dynamics::{PlainAction, topic_ranges};
 
 pub(super) enum FeedRow {
     Post(PostSnapshot),
@@ -247,16 +245,6 @@ impl From<PlainAction> for TextAction {
     }
 }
 
-#[expect(
-    clippy::expect_used,
-    reason = "the emote pattern is a fixed regular expression"
-)]
-static EMOTES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[[^\[\]\r\n]+\]").expect("emote token"));
-
-pub fn has_emote_token(text: &str) -> bool {
-    EMOTES.is_match(text)
-}
-
 impl BodyPlan {
     pub(super) fn has_large_emote(&self) -> bool {
         self.spans.iter().any(|span| {
@@ -288,12 +276,13 @@ impl BodyPlan {
         }
         text.push_str(&title[end..]);
         if let Some(emotes) = emotes {
-            for token in EMOTES.find_iter(&text) {
-                if let Some(url) = emotes.get(token.as_str()) {
+            for range in ui_kit::ui::emote::emote_token_ranges(&text) {
+                let token = &text[range.clone()];
+                if let Some(url) = emotes.get(token) {
                     spans.push(Span {
-                        range: token.range(),
+                        range,
                         kind: SpanKind::Emoji {
-                            token: token.as_str().into(),
+                            token: token.into(),
                             url: Some(url.clone()),
                             size: EmoteSize::Small,
                         },

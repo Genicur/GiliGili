@@ -14,7 +14,7 @@ use app_core::{
 };
 use chrono::{DateTime, Local, NaiveDateTime, TimeDelta, TimeZone};
 use gpui_kit::{
-    Anchor, AnyElement, App, AppContext, Context, Div, DragMoveEvent, ElementId, Entity, EventEmitter,
+    Anchor, AnyElement, App, AppContext, Context, Div, DragMoveEvent, Entity, EventEmitter,
     ExternalPaths, FontWeight, KeyDownEvent, ObjectFit, PlatformInput, ScrollHandle, Task, Window,
     assets::IconName,
     base::input::{InputState, Paste},
@@ -38,7 +38,7 @@ use self::{
     pickers::{Picker, Triggers},
 };
 use ui_account as account_view;
-use ui_kit::ui::{self, Palette};
+use ui_kit::ui::{self, Palette, page::icon_button};
 
 const ACCESS_OPTIONS: [(Access, &str); 2] =
     [(Access::Public, "所有人可见"), (Access::Private, "仅自己可见")];
@@ -850,15 +850,6 @@ impl Render for ComposerView {
                 ),
             ))
     }
-}
-
-fn icon_button(id: impl Into<ElementId>, icon: IconName, label: &'static str) -> Button {
-    Button::new(id)
-        .ghost()
-        .small()
-        .icon(icon)
-        .accessibility_label(label)
-        .tooltip(label)
 }
 
 fn flow() -> Div {

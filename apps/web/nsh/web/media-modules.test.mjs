@@ -14,6 +14,7 @@ import {
 import {
   applySecureSurface,
   buildEnvironmentPayload,
+  createVideoStage,
   mapKeyboardEvent,
   normalizeDeviceKind,
   resolveInitialDark,
@@ -22,6 +23,8 @@ import {
   buildFmp4InitSegment,
   buildFmp4MediaSegment,
   classifyLiveStream,
+  createTsSegmentAppender,
+  createTsTimeline,
   demuxMpegTsPackets,
   parseAudioSpecificConfig,
   parseAvcDecoderConfig,
@@ -31,23 +34,14 @@ import {
   selectLiveMode,
 } from "./live-player.js";
 import {
+  concatBytes,
+  createBufferQueue,
+  createVodMsePlayer,
   detectCodecFromMoov,
   findSegmentForTime,
   parseSidx,
   parseTopLevelBoxes,
 } from "./vod-mse.js";
-
-function concatBytes(parts) {
-  let total = 0;
-  for (const p of parts) total += p.byteLength;
-  const out = new Uint8Array(total);
-  let off = 0;
-  for (const p of parts) {
-    out.set(p, off);
-    off += p.byteLength;
-  }
-  return out;
-}
 
 function u32(v) {
   return new Uint8Array([(v >>> 24) & 0xff, (v >>> 16) & 0xff, (v >>> 8) & 0xff, v & 0xff]);
@@ -245,6 +239,111 @@ describe("vod-mse ISO-BMFF helpers", () => {
 
     const flacMoov = buildSimpleMoov("soun", "fLaC", 28, null, true);
     assert.equal(detectCodecFromMoov(flacMoov).mime, 'audio/mp4; codecs="fLaC"');
+  });
+
+  it("concatBytes merges arbitrary chunks and createBufferQueue serializes SourceBuffer operations", async () => {
+    assert.deepEqual(
+      concatBytes([new Uint8Array([1, 2]), new Uint8Array(0), new Uint8Array([3, 4, 5])]),
+      new Uint8Array([1, 2, 3, 4, 5]),
+    );
+    assert.deepEqual(concatBytes([]), new Uint8Array(0));
+
+    const makeMockBuffer = () => {
+      const listeners = new Map();
+      let abortedCount = 0;
+      const sb = {
+        updating: false,
+        get abortedCount() {
+          return abortedCount;
+        },
+        addEventListener(type, fn) {
+          if (!listeners.has(type)) listeners.set(type, new Set());
+          listeners.get(type).add(fn);
+        },
+        removeEventListener(type, fn) {
+          listeners.get(type)?.delete(fn);
+        },
+        emit(type) {
+          this.updating = false;
+          for (const fn of [...(listeners.get(type) || [])]) fn();
+        },
+        abort() {
+          abortedCount += 1;
+        },
+      };
+      return sb;
+    };
+
+    const ms = { readyState: "open" };
+    const sb = makeMockBuffer();
+    const queue = createBufferQueue(ms, sb);
+    const order = [];
+
+    const first = queue.enqueue((buf) => {
+      order.push("start-1");
+      buf.updating = true;
+      setTimeout(() => {
+        order.push("end-1");
+        buf.emit("updateend");
+      }, 5);
+      return "ok-1";
+    });
+    const failing = queue.enqueue(() => {
+      order.push("fail-2");
+      throw new Error("append failed");
+    });
+    const third = queue.enqueue((buf) => {
+      order.push("start-3");
+      buf.updating = true;
+      setTimeout(() => {
+        order.push("end-3");
+        buf.emit("error");
+      }, 5);
+      return "ok-3";
+    });
+
+    assert.equal(await first, "ok-1");
+    await assert.rejects(failing, /append failed/);
+    assert.equal(await third, "ok-3");
+    assert.deepEqual(order, ["start-1", "end-1", "fail-2", "start-3", "end-3"]);
+
+    let activeStarted;
+    const activeReady = new Promise((resolve) => {
+      activeStarted = resolve;
+    });
+    const active = queue.enqueue((buf) => {
+      buf.updating = true;
+      activeStarted();
+      return "active";
+    });
+    const cleared = queue.enqueue(() => "never");
+    await activeReady;
+    queue.clearAndAbort();
+    assert.equal(await cleared, false);
+    assert.equal(sb.abortedCount, 1);
+    sb.emit("updateend");
+    assert.equal(await active, "active");
+
+    ms.readyState = "ended";
+    assert.equal(await queue.enqueue(() => "closed"), false);
+
+    ms.readyState = "open";
+    let inflightStarted;
+    const inflightReady = new Promise((resolve) => {
+      inflightStarted = resolve;
+    });
+    const runningBeforeDestroy = queue.enqueue((buf) => {
+      buf.updating = true;
+      inflightStarted();
+      return "inflight";
+    });
+    const droppedOnDestroy = queue.enqueue(() => "dropped");
+    await inflightReady;
+    queue.destroy();
+    assert.equal(await droppedOnDestroy, false);
+    assert.equal(await queue.enqueue(() => "after-destroy"), false);
+    sb.emit("updateend");
+    assert.equal(await runningBeforeDestroy, "inflight");
   });
 });
 
@@ -480,6 +579,15 @@ describe("subtitle placement", () => {
   });
 });
 
+function mockResizeObserver(t) {
+  const original = globalThis.ResizeObserver;
+  globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+  t.after(() => {
+    if (original === undefined) delete globalThis.ResizeObserver;
+    else globalThis.ResizeObserver = original;
+  });
+}
+
 describe("danmaku-layer collision-free track allocator", () => {
   it("does not replay expired or crowded-out live comments from overlapping snapshots", (t) => {
     let now = 0;
@@ -496,11 +604,10 @@ describe("danmaku-layer collision-free track allocator", () => {
       }),
     };
     globalThis.window = { devicePixelRatio: 1 };
-    globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+    mockResizeObserver(t);
     t.after(() => {
       delete globalThis.document;
       delete globalThis.window;
-      delete globalThis.ResizeObserver;
     });
     const root = { append() {}, getBoundingClientRect: () => ({ width: 320, height: 120 }) };
     const layer = createDanmakuLayer(root, new EventTarget(), () => {});
@@ -848,5 +955,1178 @@ describe("giligili-nsh-host environment and keyboard helpers", () => {
     assert.equal(resolveInitialDark("system"), undefined);
     assert.equal(resolveInitialDark("light"), false);
     assert.equal(resolveInitialDark("dark"), true);
+  });
+});
+
+describe("createVodMsePlayer external AbortSignal cancellation", () => {
+  function withMockMseEnv(fn) {
+    const origWindow = globalThis.window;
+    const origMediaSource = globalThis.MediaSource;
+    const origManaged = globalThis.ManagedMediaSource;
+    const origFetch = globalThis.fetch;
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+
+    const createdMediaSources = [];
+    const createdUrls = [];
+    const revokedUrls = [];
+
+    class FakeMediaSource {
+      static isTypeSupported() {
+        return true;
+      }
+      constructor() {
+        this.readyState = "closed";
+        this.listeners = new Map();
+        this.endOfStreamCalls = 0;
+        this.sourceBuffers = [];
+        createdMediaSources.push(this);
+      }
+      addEventListener(type, listener) {
+        if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+        this.listeners.get(type).add(listener);
+      }
+      removeEventListener(type, listener) {
+        this.listeners.get(type)?.delete(listener);
+      }
+      dispatch(type) {
+        for (const fn of [...(this.listeners.get(type) || [])]) {
+          fn();
+        }
+      }
+      addSourceBuffer(mime) {
+        const sb = {
+          mime,
+          updating: false,
+          abortCalls: 0,
+          appended: [],
+          listeners: new Map(),
+          addEventListener(t, fn) {
+            if (!this.listeners.has(t)) this.listeners.set(t, new Set());
+            this.listeners.get(t).add(fn);
+          },
+          removeEventListener(t, fn) {
+            this.listeners.get(t)?.delete(fn);
+          },
+          appendBuffer(buf) {
+            this.updating = true;
+            this.appended.push(buf);
+          },
+          abort() {
+            this.abortCalls += 1;
+            this.updating = false;
+          },
+        };
+        this.sourceBuffers.push(sb);
+        return sb;
+      }
+      endOfStream() {
+        this.endOfStreamCalls += 1;
+        this.readyState = "ended";
+      }
+    }
+
+    globalThis.MediaSource = FakeMediaSource;
+    globalThis.ManagedMediaSource = undefined;
+    globalThis.window = { MediaSource: FakeMediaSource };
+    URL.createObjectURL = () => {
+      const url = `blob:mock-${createdUrls.length + 1}`;
+      createdUrls.push(url);
+      return url;
+    };
+    URL.revokeObjectURL = (url) => {
+      revokedUrls.push(url);
+    };
+
+    const restore = () => {
+      if (origWindow === undefined) delete globalThis.window;
+      else globalThis.window = origWindow;
+      globalThis.MediaSource = origMediaSource;
+      globalThis.ManagedMediaSource = origManaged;
+      globalThis.fetch = origFetch;
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+    };
+
+    return Promise.resolve()
+      .then(() => fn({ createdMediaSources, createdUrls, revokedUrls }))
+      .finally(restore);
+  }
+
+  function makeMockVideo() {
+    return {
+      src: "",
+      pauseCalls: 0,
+      loadCalls: 0,
+      removedAttrs: [],
+      pause() {
+        this.pauseCalls += 1;
+      },
+      removeAttribute(name) {
+        this.removedAttrs.push(name);
+        if (name === "src") this.src = "";
+      },
+      load() {
+        this.loadCalls += 1;
+      },
+    };
+  }
+
+  function makeMinimalDashHeaderBytes() {
+    const avcC = new Uint8Array([
+      1, 0x64, 0x00, 0x28, 0xff, 0xe1, 0x00, 0x04, 0x67, 0x64, 0x00, 0x28, 0x01, 0x00, 0x02,
+      0x68, 0xee,
+    ]);
+    const init = buildFmp4InitSegment({
+      video: { trackId: 1, width: 1280, height: 720, avcC },
+    });
+    const sidx = makeSidxBox({
+      version: 0,
+      timescale: 1000,
+      ept: 0,
+      firstOffset: 0,
+      refs: [{ size: 4096, duration: 2000 }],
+    });
+    return concatBytes([init, sidx]);
+  }
+
+  it("returns immediately when passed an already-aborted signal", async () => {
+    await withMockMseEnv(async ({ createdMediaSources, createdUrls }) => {
+      let fetchCalls = 0;
+      globalThis.fetch = async () => {
+        fetchCalls += 1;
+        throw new Error("should not fetch");
+      };
+      const controller = new AbortController();
+      controller.abort();
+      const video = makeMockVideo();
+      const res = await createVodMsePlayer({
+        video,
+        videoCandidates: ["https://cdn.example/v.m4s"],
+        signal: controller.signal,
+      });
+      assert.deepEqual(res, { ok: false, reason: "Aborted" });
+      assert.equal(fetchCalls, 0);
+      assert.equal(createdMediaSources.length, 0);
+      assert.equal(createdUrls.length, 0);
+    });
+  });
+
+  it("cancels in-flight fetchDashHeader immediately when signal aborts", async () => {
+    await withMockMseEnv(async ({ createdMediaSources, createdUrls }) => {
+      let capturedSignal = null;
+      globalThis.fetch = (_url, opts) => {
+        capturedSignal = opts.signal;
+        return new Promise((_resolve, reject) => {
+          opts.signal.addEventListener("abort", () => {
+            reject(Object.assign(new Error("Aborted"), { name: "AbortError" }));
+          });
+        });
+      };
+      const controller = new AbortController();
+      const video = makeMockVideo();
+      const pending = createVodMsePlayer({
+        video,
+        videoCandidates: ["https://cdn.example/v.m4s"],
+        signal: controller.signal,
+      });
+      await Promise.resolve();
+      assert.ok(capturedSignal);
+      assert.equal(capturedSignal.aborted, false);
+      controller.abort();
+      assert.equal(capturedSignal.aborted, true);
+      const res = await pending;
+      assert.deepEqual(res, { ok: false, reason: "Aborted" });
+      assert.equal(createdMediaSources.length, 0);
+      assert.equal(createdUrls.length, 0);
+    });
+  });
+
+  it("cleans up MediaSource listeners, video src, and objectURL when aborted during sourceopen", async () => {
+    await withMockMseEnv(async ({ createdMediaSources, createdUrls, revokedUrls }) => {
+      const headerBytes = makeMinimalDashHeaderBytes();
+      globalThis.fetch = async () => ({
+        ok: true,
+        status: 206,
+        arrayBuffer: async () =>
+          headerBytes.buffer.slice(
+            headerBytes.byteOffset,
+            headerBytes.byteOffset + headerBytes.byteLength,
+          ),
+      });
+      const controller = new AbortController();
+      const video = makeMockVideo();
+      const pending = createVodMsePlayer({
+        video,
+        videoCandidates: ["https://cdn.example/v.m4s"],
+        signal: controller.signal,
+      });
+
+      for (let i = 0; i < 20 && createdMediaSources.length === 0; i += 1) {
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      assert.equal(createdMediaSources.length, 1);
+      assert.equal(createdUrls.length, 1);
+      assert.equal(video.src, createdUrls[0]);
+      const ms = createdMediaSources[0];
+      assert.equal(ms.listeners.get("sourceopen")?.size, 1);
+      assert.equal(ms.listeners.get("error")?.size, 1);
+
+      controller.abort();
+      const res = await pending;
+      assert.deepEqual(res, { ok: false, reason: "Aborted" });
+      assert.equal(ms.listeners.get("sourceopen")?.size, 0);
+      assert.equal(ms.listeners.get("error")?.size, 0);
+      assert.deepEqual(revokedUrls, [createdUrls[0]]);
+      assert.equal(video.src, "");
+      assert.equal(video.loadCalls, 1);
+    });
+  });
+
+  it("aborts immediately during init segment appendBuffer and aborts SourceBuffer cleanly", async () => {
+    await withMockMseEnv(async ({ createdMediaSources, createdUrls, revokedUrls }) => {
+      const headerBytes = makeMinimalDashHeaderBytes();
+      globalThis.fetch = async () => ({
+        ok: true,
+        status: 206,
+        arrayBuffer: async () =>
+          headerBytes.buffer.slice(
+            headerBytes.byteOffset,
+            headerBytes.byteOffset + headerBytes.byteLength,
+          ),
+      });
+      const controller = new AbortController();
+      const video = makeMockVideo();
+      const pending = createVodMsePlayer({
+        video,
+        videoCandidates: ["https://cdn.example/v.m4s"],
+        signal: controller.signal,
+      });
+
+      for (let i = 0; i < 20 && createdMediaSources.length === 0; i += 1) {
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      const ms = createdMediaSources[0];
+      ms.readyState = "open";
+      ms.dispatch("sourceopen");
+
+      for (let i = 0; i < 20 && ms.sourceBuffers.length === 0; i += 1) {
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      assert.equal(ms.sourceBuffers.length, 1);
+      const sb = ms.sourceBuffers[0];
+      assert.equal(sb.updating, true);
+
+      controller.abort();
+      const res = await pending;
+      assert.deepEqual(res, { ok: false, reason: "Aborted" });
+      assert.equal(sb.abortCalls, 1);
+      assert.deepEqual(revokedUrls, [createdUrls[0]]);
+      assert.equal(video.src, "");
+      assert.equal(video.loadCalls, 1);
+    });
+  });
+
+  it("aborts sibling fetchDashHeader when one track header fetch fails", async () => {
+    await withMockMseEnv(async () => {
+      let audioSignal = null;
+      globalThis.fetch = (url, opts) => {
+        if (url.includes("audio")) {
+          audioSignal = opts.signal;
+          return new Promise((_resolve, reject) => {
+            opts.signal.addEventListener("abort", () => {
+              reject(Object.assign(new Error("Aborted"), { name: "AbortError" }));
+            });
+          });
+        }
+        return Promise.resolve({ ok: false, status: 403 });
+      };
+      const video = makeMockVideo();
+      const res = await createVodMsePlayer({
+        video,
+        videoCandidates: ["https://cdn.example/video.m4s"],
+        audioCandidates: ["https://cdn.example/audio.m4s"],
+      });
+      assert.equal(res.ok, false);
+      assert.ok(audioSignal);
+      assert.equal(audioSignal.aborted, true);
+    });
+  });
+
+  it("does not clear video.src when replaced by a newer source before cleanupInitResources runs", async () => {
+    await withMockMseEnv(async ({ createdMediaSources, createdUrls, revokedUrls }) => {
+      const headerBytes = makeMinimalDashHeaderBytes();
+      globalThis.fetch = async () => ({
+        ok: true,
+        status: 206,
+        arrayBuffer: async () =>
+          headerBytes.buffer.slice(
+            headerBytes.byteOffset,
+            headerBytes.byteOffset + headerBytes.byteLength,
+          ),
+      });
+      const controller = new AbortController();
+      const video = makeMockVideo();
+      const pending = createVodMsePlayer({
+        video,
+        videoCandidates: ["https://cdn.example/v.m4s"],
+        signal: controller.signal,
+      });
+
+      for (let i = 0; i < 20 && createdMediaSources.length === 0; i += 1) {
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      assert.equal(video.src, createdUrls[0]);
+      video.src = "blob:newer-session";
+
+      controller.abort();
+      const res = await pending;
+      assert.deepEqual(res, { ok: false, reason: "Aborted" });
+      assert.equal(video.src, "blob:newer-session");
+      assert.equal(video.loadCalls, 0);
+      assert.deepEqual(revokedUrls, [createdUrls[0]]);
+    });
+  });
+
+  it("detaches external signal listeners after init succeeds and preserves replaced video.src on destroy", async () => {
+    await withMockMseEnv(async ({ createdMediaSources, createdUrls, revokedUrls }) => {
+      const headerBytes = makeMinimalDashHeaderBytes();
+      globalThis.fetch = async () => ({
+        ok: true,
+        status: 206,
+        arrayBuffer: async () =>
+          headerBytes.buffer.slice(
+            headerBytes.byteOffset,
+            headerBytes.byteOffset + headerBytes.byteLength,
+          ),
+      });
+      const baseController = new AbortController();
+      let activeAbortListeners = 0;
+      const wrappedSignal = {
+        get aborted() {
+          return baseController.signal.aborted;
+        },
+        addEventListener(type, fn, opts) {
+          if (type === "abort") activeAbortListeners += 1;
+          baseController.signal.addEventListener(type, fn, opts);
+        },
+        removeEventListener(type, fn, opts) {
+          if (type === "abort") activeAbortListeners -= 1;
+          baseController.signal.removeEventListener(type, fn, opts);
+        },
+      };
+
+      const video = {
+        ...makeMockVideo(),
+        currentTime: 0,
+        buffered: { length: 0 },
+        addEventListener() {},
+        removeEventListener() {},
+      };
+
+      const pending = createVodMsePlayer({
+        video,
+        videoCandidates: ["https://cdn.example/v.m4s"],
+        signal: wrappedSignal,
+      });
+
+      for (let i = 0; i < 20 && createdMediaSources.length === 0; i += 1) {
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      const ms = createdMediaSources[0];
+      ms.readyState = "open";
+      ms.dispatch("sourceopen");
+
+      for (let i = 0; i < 20 && ms.sourceBuffers.length === 0; i += 1) {
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      const sb = ms.sourceBuffers[0];
+      sb.updating = false;
+      for (const fn of [...(sb.listeners.get("updateend") || [])]) {
+        fn();
+      }
+
+      const player = await pending;
+      assert.equal(player.ok, true);
+      assert.equal(activeAbortListeners, 0);
+
+      let externalAbortTriggered = 0;
+      baseController.signal.addEventListener("abort", () => {
+        externalAbortTriggered += 1;
+      });
+
+      video.src = "blob:replaced-after-init";
+      player.destroy();
+      assert.equal(externalAbortTriggered, 0);
+      assert.equal(video.src, "blob:replaced-after-init");
+      assert.equal(video.loadCalls, 0);
+      assert.deepEqual(revokedUrls, [createdUrls[0]]);
+    });
+  });
+
+  it("does not fall back to direct playback when host receives stop or video error during VOD MSE init", async (t) => {
+    mockResizeObserver(t);
+    await withMockMseEnv(async () => {
+      const origDocument = globalThis.document;
+      const origWindow = globalThis.window;
+
+      const makeEl = (tag) => {
+        const listeners = new Map();
+        const el = {
+          tagName: tag.toUpperCase(),
+          style: {},
+          dataset: {},
+          children: [],
+          src: "",
+          paused: true,
+          ended: false,
+          currentTime: 0,
+          duration: NaN,
+          volume: 1,
+          muted: false,
+          playbackRate: 1,
+          readyState: 0,
+          buffered: { length: 0 },
+          error: null,
+          loadCalls: 0,
+          srcHistory: [],
+          append(...nodes) {
+            this.children.push(...nodes);
+          },
+          appendChild(node) {
+            this.children.push(node);
+            return node;
+          },
+          remove() {},
+          setAttribute() {},
+          removeAttribute(name) {
+            if (name === "src") this.src = "";
+          },
+          addEventListener(type, fn) {
+            if (!listeners.has(type)) listeners.set(type, new Set());
+            listeners.get(type).add(fn);
+          },
+          removeEventListener(type, fn) {
+            listeners.get(type)?.delete(fn);
+          },
+          dispatch(type) {
+            for (const fn of [...(listeners.get(type) || [])]) {
+              fn();
+            }
+          },
+          pause() {
+            this.paused = true;
+          },
+          play() {
+            this.paused = false;
+            return Promise.resolve();
+          },
+          load() {
+            this.loadCalls += 1;
+            this.srcHistory.push(this.src);
+          },
+          getContext() {
+            return null;
+          },
+          getBoundingClientRect() {
+            return { width: 0, height: 0 };
+          },
+        };
+        return el;
+      };
+
+      const createdVideos = [];
+      globalThis.document = {
+        createElement(tag) {
+          const el = makeEl(tag);
+          if (tag === "video") createdVideos.push(el);
+          return el;
+        },
+      };
+      globalThis.window = {
+        ...origWindow,
+        setInterval: () => 1,
+        clearInterval() {},
+        requestAnimationFrame: () => 1,
+        cancelAnimationFrame() {},
+      };
+
+      let fetchSignal = null;
+      globalThis.fetch = (_url, opts) => {
+        fetchSignal = opts.signal;
+        return new Promise((_resolve, reject) => {
+          opts.signal.addEventListener("abort", () => {
+            reject(Object.assign(new Error("Aborted"), { name: "AbortError" }));
+          });
+        });
+      };
+
+      const stage = createVideoStage(
+        { emit() {} },
+        (u) => u,
+        {
+          mediaSessionEnabled: false,
+          setActiveVideo() {},
+          clearActiveVideo() {},
+          setMediaSessionOwner() {},
+          isMediaSessionOwner: () => false,
+          clearMediaSessionOwner() {},
+        },
+      );
+
+      try {
+        const video = createdVideos[0];
+        stage.setProp("source", {
+          id: 1,
+          video: ["https://cdn.example/video.m4s"],
+          audio: ["https://cdn.example/audio.m4s"],
+          live: false,
+          playing: true,
+        });
+
+        await Promise.resolve();
+        assert.ok(fetchSignal);
+        assert.equal(fetchSignal.aborted, false);
+
+        video.error = { code: 4 };
+        video.dispatch("error");
+        assert.equal(video.loadCalls, 0);
+
+        stage.command("stop");
+        assert.equal(fetchSignal.aborted, true);
+
+        for (let i = 0; i < 10; i += 1) {
+          await new Promise((r) => setTimeout(r, 0));
+        }
+
+        assert.equal(video.loadCalls, 0);
+        assert.deepEqual(video.srcHistory, []);
+        assert.equal(video.src, "");
+      } finally {
+        stage.destroy();
+        if (origDocument === undefined) delete globalThis.document;
+        else globalThis.document = origDocument;
+        globalThis.window = origWindow;
+      }
+    });
+  });
+});
+
+describe("live-player TS timeline alignment and 33-bit wrap", () => {
+  const sampleVideo = (dts, duration = 3000) => ({ dts, duration });
+  const sampleAudio = (dts90k, sampleRate = 48000, duration = 1024) => ({
+    dts: Math.round((dts90k / 90000) * sampleRate),
+    dts90k,
+    duration,
+  });
+
+  it("aligns audio lagging behind video to a common 90kHz anchor", () => {
+    const timeline = createTsTimeline();
+    const res = timeline.resolveSegment({
+      videoSamples: [sampleVideo(900000, 3000), sampleVideo(903000, 3000)],
+      audioSamples: [sampleAudio(945000, 48000), sampleAudio(946920, 48000)],
+      sampleRate: 48000,
+    });
+    assert.equal(res.anchor90k, 900000);
+    assert.equal(res.videoBaseDecodeTime, 0);
+    assert.equal(res.audioBaseDecodeTime, 24000);
+  });
+
+  it("aligns audio leading video to a common anchor without negative tfdt", () => {
+    const timeline = createTsTimeline();
+    const res = timeline.resolveSegment({
+      videoSamples: [sampleVideo(945000, 3000)],
+      audioSamples: [sampleAudio(900000, 48000)],
+      sampleRate: 48000,
+    });
+    assert.equal(res.anchor90k, 900000);
+    assert.equal(res.audioBaseDecodeTime, 0);
+    assert.equal(res.videoBaseDecodeTime, 45000);
+  });
+
+  it("handles audio-only or video-only first segments before the other track arrives", () => {
+    const audioFirst = createTsTimeline();
+    const a1 = audioFirst.resolveSegment({
+      audioSamples: [sampleAudio(180000, 44100), sampleAudio(182090, 44100)],
+      sampleRate: 44100,
+    });
+    assert.equal(a1.audioBaseDecodeTime, 0);
+    assert.equal(a1.videoBaseDecodeTime, null);
+    const a2 = audioFirst.resolveSegment({
+      videoSamples: [sampleVideo(225000, 3000)],
+      audioSamples: [sampleAudio(225000, 44100)],
+      sampleRate: 44100,
+    });
+    assert.equal(a2.videoBaseDecodeTime, 45000);
+    assert.equal(a2.audioBaseDecodeTime, 22050);
+
+    const videoFirst = createTsTimeline();
+    const v1 = videoFirst.resolveSegment({
+      videoSamples: [sampleVideo(360000, 3000)],
+      sampleRate: 48000,
+    });
+    assert.equal(v1.videoBaseDecodeTime, 0);
+    assert.equal(v1.audioBaseDecodeTime, null);
+    const v2 = videoFirst.resolveSegment({
+      videoSamples: [sampleVideo(450000, 3000)],
+      audioSamples: [sampleAudio(405000, 48000)],
+      sampleRate: 48000,
+    });
+    assert.equal(v2.videoBaseDecodeTime, 90000);
+    assert.equal(v2.audioBaseDecodeTime, 24000);
+  });
+
+  it("unwraps 33-bit MPEG-TS DTS rollover monotonically and clears state on reset", () => {
+    const MOD33 = 8589934592;
+    const timeline = createTsTimeline();
+    const beforeWrap = MOD33 - 90000;
+    const afterWrap = 90000;
+
+    const seg1 = timeline.resolveSegment({
+      videoSamples: [sampleVideo(beforeWrap, 90000)],
+      audioSamples: [sampleAudio(beforeWrap + 45000, 48000, 1024)],
+      sampleRate: 48000,
+    });
+    assert.equal(seg1.videoBaseDecodeTime, 0);
+    assert.equal(seg1.audioBaseDecodeTime, 24000);
+
+    const seg2 = timeline.resolveSegment({
+      videoSamples: [sampleVideo(afterWrap, 90000)],
+      audioSamples: [sampleAudio(afterWrap + 45000, 48000, 1024)],
+      sampleRate: 48000,
+    });
+    assert.equal(seg2.videoBaseDecodeTime, 180000);
+    assert.equal(seg2.audioBaseDecodeTime, 120000);
+
+    const segBackward = timeline.resolveSegment({
+      videoSamples: [sampleVideo(afterWrap + 30000, 3000)],
+      audioSamples: [sampleAudio(afterWrap + 30000, 48000, 1024)],
+      sampleRate: 48000,
+    });
+    assert.equal(segBackward.videoBaseDecodeTime, 270000);
+    assert.equal(segBackward.audioBaseDecodeTime, 121024);
+
+    timeline.reset();
+    const fresh = timeline.resolveSegment({
+      videoSamples: [sampleVideo(500000, 3000)],
+      audioSamples: [sampleAudio(500000, 48000, 1024)],
+      sampleRate: 48000,
+    });
+    assert.equal(fresh.anchor90k, 500000);
+    assert.equal(fresh.videoBaseDecodeTime, 0);
+    assert.equal(fresh.audioBaseDecodeTime, 0);
+  });
+
+  it("handles A/V straddling the 33-bit boundary on the first segment and trims pre-anchor audio frames", () => {
+    const MOD33 = 8589934592;
+
+    const vBeforeA = createTsTimeline();
+    const s1 = vBeforeA.resolveSegment({
+      videoSamples: [sampleVideo(MOD33 - 45000, 3000)],
+      audioSamples: [sampleAudio(45000, 48000, 1024)],
+      sampleRate: 48000,
+    });
+    assert.equal(s1.videoBaseDecodeTime, 0);
+    assert.equal(s1.audioBaseDecodeTime, 48000);
+    assert.equal(s1.audioDropCount, 0);
+
+    const aBeforeV = createTsTimeline();
+    const s2 = aBeforeV.resolveSegment({
+      videoSamples: [sampleVideo(45000, 3000)],
+      audioSamples: [sampleAudio(MOD33 - 45000, 48000, 1024)],
+      sampleRate: 48000,
+    });
+    assert.equal(s2.audioBaseDecodeTime, 0);
+    assert.equal(s2.videoBaseDecodeTime, 90000);
+    assert.equal(s2.audioDropCount, 0);
+
+    const preAnchorAllDrop = createTsTimeline();
+    preAnchorAllDrop.resolveSegment({
+      videoSamples: [sampleVideo(945000, 3000)],
+      sampleRate: 48000,
+    });
+    const allDropped = preAnchorAllDrop.resolveSegment({
+      audioSamples: [sampleAudio(900000, 48000, 1024)],
+      sampleRate: 48000,
+    });
+    assert.equal(allDropped.audioDropCount, 1);
+    assert.equal(allDropped.audioBaseDecodeTime, null);
+
+    const preAnchorPartial = createTsTimeline();
+    preAnchorPartial.resolveSegment({
+      videoSamples: [sampleVideo(945000, 3000)],
+      sampleRate: 48000,
+    });
+    const partial = preAnchorPartial.resolveSegment({
+      audioSamples: [
+        sampleAudio(941160, 48000, 1024),
+        sampleAudio(943080, 48000, 1024),
+        sampleAudio(945000, 48000, 1024),
+        sampleAudio(946920, 48000, 1024),
+      ],
+      sampleRate: 48000,
+    });
+    assert.equal(partial.audioDropCount, 2);
+    assert.equal(partial.audioBaseDecodeTime, 0);
+
+    const longAudioThenVideo = createTsTimeline();
+    const half33 = 4294967296;
+    longAudioThenVideo.resolveSegment({
+      audioSamples: [sampleAudio(90000, 48000, 1024)],
+      sampleRate: 48000,
+    });
+    longAudioThenVideo.resolveSegment({
+      audioSamples: [sampleAudio(90000 + half33 - 90000, 48000, 1024)],
+      sampleRate: 48000,
+    });
+    const lateVideo = longAudioThenVideo.resolveSegment({
+      videoSamples: [sampleVideo((90000 + half33 + 180000) % MOD33, 3000)],
+      audioSamples: [sampleAudio((90000 + half33 + 180000) % MOD33, 48000, 1024)],
+      sampleRate: 48000,
+    });
+    assert.equal(lateVideo.videoBaseDecodeTime, half33 + 180000);
+
+    const postStartBackJump = createTsTimeline();
+    const initDual = postStartBackJump.resolveSegment({
+      videoSamples: [sampleVideo(900000, 3000)],
+      audioSamples: [sampleAudio(900000, 48000, 1024), sampleAudio(901920, 48000, 1024)],
+      sampleRate: 48000,
+    });
+    assert.equal(initDual.audioBaseDecodeTime, 0);
+    assert.equal(initDual.audioDropCount, 0);
+    const jumpedBack = postStartBackJump.resolveSegment({
+      videoSamples: [sampleVideo(450000, 3000)],
+      audioSamples: [sampleAudio(450000, 48000, 1024), sampleAudio(451920, 48000, 1024)],
+      sampleRate: 48000,
+    });
+    assert.equal(jumpedBack.audioDropCount, 0);
+    assert.equal(jumpedBack.audioBaseDecodeTime, 2048);
+
+    const longVideoThenAudioOnly = createTsTimeline();
+    longVideoThenAudioOnly.resolveSegment({
+      videoSamples: [sampleVideo(90000, 3000)],
+      sampleRate: 48000,
+    });
+    longVideoThenAudioOnly.resolveSegment({
+      videoSamples: [sampleVideo(90000 + half33 - 90000, 3000)],
+      sampleRate: 48000,
+    });
+    const lateAudioOnly = longVideoThenAudioOnly.resolveSegment({
+      audioSamples: [sampleAudio((90000 + half33 + 180000) % MOD33, 48000, 1024)],
+      sampleRate: 48000,
+    });
+    assert.equal(lateAudioOnly.audioDropCount, 0);
+    assert.equal(
+      lateAudioOnly.audioBaseDecodeTime,
+      Math.round(((half33 + 180000) / 90000) * 48000),
+    );
+  });
+
+  it("maintains zero cumulative A/V drift across 10 consecutive 60fps segments", () => {
+    const timeline = createTsTimeline();
+    const frameDur90k = 1500;
+    const framesPerSeg = 60;
+    const audioFramesPerSeg = 47;
+    const sampleRate = 48000;
+    const base90k = 900000;
+
+    let maxDriftSec = 0;
+    for (let seg = 0; seg < 10; seg += 1) {
+      const segStart90k = base90k + seg * framesPerSeg * frameDur90k;
+      const videoSamples = [];
+      for (let f = 0; f < framesPerSeg; f += 1) {
+        videoSamples.push(
+          sampleVideo(
+            segStart90k + f * frameDur90k,
+            f === framesPerSeg - 1 ? 3000 : frameDur90k,
+          ),
+        );
+      }
+      const audioSamples = [];
+      for (let a = 0; a < audioFramesPerSeg; a += 1) {
+        const globalAudioIdx = seg * audioFramesPerSeg + a;
+        const dts90k = base90k + Math.round((globalAudioIdx * 1024 * 90000) / sampleRate);
+        audioSamples.push(sampleAudio(dts90k, sampleRate, 1024));
+      }
+      const res = timeline.resolveSegment({ videoSamples, audioSamples, sampleRate });
+      const expectedVideoTfdt = seg * framesPerSeg * frameDur90k;
+      assert.equal(res.videoBaseDecodeTime, expectedVideoTfdt);
+      const videoSec = res.videoBaseDecodeTime / 90000;
+      const audioSec = res.audioBaseDecodeTime / sampleRate;
+      const driftSec = Math.abs(videoSec - audioSec);
+      if (driftSec > maxDriftSec) maxDriftSec = driftSec;
+    }
+    assert.ok(maxDriftSec < 0.05, `expected drift < 0.05s, got ${maxDriftSec}`);
+  });
+
+  it("synchronously creates all SourceBuffers before first appendBuffer and buffers single-track initial segments", async () => {
+    const avcC = new Uint8Array([
+      1, 0x64, 0x00, 0x28, 0xff, 0xe1, 0x00, 0x04, 0x67, 0x64, 0x00, 0x28, 0x01, 0x00, 0x02,
+      0x68, 0xee,
+    ]);
+    const asc = new Uint8Array([0x11, 0x90]);
+
+    function createStrictMediaSource() {
+      const events = [];
+      let haveMetadata = false;
+      const sourceBuffers = [];
+      const ms = {
+        readyState: "open",
+        sourceBuffers,
+        events,
+        addSourceBuffer(mime) {
+          events.push({ op: "addSourceBuffer", mime });
+          if (haveMetadata) {
+            throw Object.assign(new Error("QuotaExceededError"), {
+              name: "QuotaExceededError",
+            });
+          }
+          const listeners = new Map();
+          const sb = {
+            mime,
+            updating: false,
+            appended: [],
+            addEventListener(type, fn) {
+              if (!listeners.has(type)) listeners.set(type, new Set());
+              listeners.get(type).add(fn);
+            },
+            removeEventListener(type, fn) {
+              listeners.get(type)?.delete(fn);
+            },
+            appendBuffer(bytes) {
+              events.push({ op: "appendBuffer", mime, len: bytes.byteLength });
+              haveMetadata = true;
+              this.updating = true;
+              this.appended.push(bytes);
+              queueMicrotask(() => {
+                this.updating = false;
+                for (const fn of [...(listeners.get("updateend") || [])]) fn();
+              });
+            },
+            abort() {
+              this.updating = false;
+            },
+          };
+          sourceBuffers.push(sb);
+          return sb;
+        },
+      };
+      return ms;
+    }
+
+    const FakeCtor = { isTypeSupported: () => true };
+
+    const msDual = createStrictMediaSource();
+    const appenderDual = createTsSegmentAppender({
+      mediaSource: msDual,
+      Ctor: FakeCtor,
+    });
+    await appenderDual.appendSegment({
+      avcC,
+      asc,
+      sampleRate: 48000,
+      channels: 2,
+      videoSamples: [
+        { dts: 900000, pts: 900000, cts: 0, duration: 1500, isKeyframe: true, data: new Uint8Array([0, 0, 0, 2, 0x65, 0x88]) },
+      ],
+      audioSamples: [
+        { dts: 480000, dts90k: 900000, duration: 1024, data: new Uint8Array([0x21, 0x10]) },
+      ],
+    });
+    assert.equal(msDual.sourceBuffers.length, 2);
+    assert.equal(msDual.events[0].op, "addSourceBuffer");
+    assert.equal(msDual.events[1].op, "addSourceBuffer");
+    assert.equal(msDual.events[2].op, "appendBuffer");
+
+    const msBuffered = createStrictMediaSource();
+    const timelineBuffered = createTsTimeline();
+    const appenderBuffered = createTsSegmentAppender({
+      mediaSource: msBuffered,
+      Ctor: FakeCtor,
+      tsTimeline: timelineBuffered,
+    });
+    await appenderBuffered.appendSegment({
+      avcC,
+      asc: null,
+      sampleRate: 48000,
+      channels: 2,
+      videoSamples: [
+        { dts: 945000, pts: 945000, cts: 0, duration: 3000, isKeyframe: true, data: new Uint8Array([0, 0, 0, 2, 0x65, 0x88]) },
+      ],
+      audioSamples: [],
+    });
+    assert.equal(msBuffered.sourceBuffers.length, 0);
+
+    await appenderBuffered.appendSegment({
+      avcC,
+      asc,
+      sampleRate: 48000,
+      channels: 2,
+      videoSamples: [
+        { dts: 948000, pts: 948000, cts: 0, duration: 3000, isKeyframe: false, data: new Uint8Array([0, 0, 0, 2, 0x41, 0x99]) },
+      ],
+      audioSamples: [
+        { dts: 480000, dts90k: 900000, duration: 1024, data: new Uint8Array([0x21, 0x10]) },
+      ],
+    });
+    assert.equal(msBuffered.sourceBuffers.length, 2);
+    assert.equal(msBuffered.events[0].op, "addSourceBuffer");
+    assert.equal(msBuffered.events[1].op, "addSourceBuffer");
+    assert.equal(msBuffered.events[2].op, "appendBuffer");
+    assert.equal(msBuffered.sourceBuffers[0].appended.length, 3);
+    assert.equal(msBuffered.sourceBuffers[1].appended.length, 2);
+
+    const msDegrade = createStrictMediaSource();
+    const appenderDegrade = createTsSegmentAppender({
+      mediaSource: msDegrade,
+      Ctor: FakeCtor,
+      maxPendingSegments: 2,
+    });
+    for (let i = 0; i < 2; i += 1) {
+      await appenderDegrade.appendSegment({
+        avcC,
+        asc: null,
+        sampleRate: 48000,
+        channels: 2,
+        videoSamples: [
+          { dts: 900000 + i * 3000, pts: 900000 + i * 3000, cts: 0, duration: 3000, isKeyframe: i === 0, data: new Uint8Array([0, 0, 0, 2, 0x65, 0x88]) },
+        ],
+        audioSamples: [],
+      });
+    }
+    assert.equal(msDegrade.sourceBuffers.length, 1);
+    await appenderDegrade.appendSegment({
+      avcC,
+      asc,
+      sampleRate: 48000,
+      channels: 2,
+      videoSamples: [
+        { dts: 906000, pts: 906000, cts: 0, duration: 3000, isKeyframe: false, data: new Uint8Array([0, 0, 0, 2, 0x41, 0x99]) },
+      ],
+      audioSamples: [
+        { dts: 483200, dts90k: 906000, duration: 1024, data: new Uint8Array([0x21, 0x10]) },
+      ],
+    });
+    assert.equal(msDegrade.sourceBuffers.length, 1);
+    assert.equal(msDegrade.sourceBuffers[0].appended.length, 4);
+  });
+
+  it("drops pre-anchor audio frames in appendSegment before building fMP4 media segment", async () => {
+    const avcC = new Uint8Array([
+      1, 0x64, 0x00, 0x28, 0xff, 0xe1, 0x00, 0x04, 0x67, 0x64, 0x00, 0x28, 0x01, 0x00, 0x02,
+      0x68, 0xee,
+    ]);
+    const asc = new Uint8Array([0x11, 0x90]);
+    const sourceBuffers = [];
+    const ms = {
+      readyState: "open",
+      addSourceBuffer(mime) {
+        const listeners = new Map();
+        const sb = {
+          mime,
+          updating: false,
+          appended: [],
+          addEventListener(type, fn) {
+            if (!listeners.has(type)) listeners.set(type, new Set());
+            listeners.get(type).add(fn);
+          },
+          removeEventListener(type, fn) {
+            listeners.get(type)?.delete(fn);
+          },
+          appendBuffer(bytes) {
+            this.updating = true;
+            this.appended.push(bytes);
+            queueMicrotask(() => {
+              this.updating = false;
+              for (const fn of [...(listeners.get("updateend") || [])]) fn();
+            });
+          },
+          abort() {
+            this.updating = false;
+          },
+        };
+        sourceBuffers.push(sb);
+        return sb;
+      },
+    };
+    const timeline = createTsTimeline();
+    timeline.establishAnchor({
+      videoSamples: [{ dts: 945000, duration: 3000 }],
+      sampleRate: 48000,
+    });
+    const appender = createTsSegmentAppender({
+      mediaSource: ms,
+      Ctor: { isTypeSupported: () => true },
+      tsTimeline: timeline,
+    });
+    await appender.appendSegment({
+      avcC,
+      asc,
+      sampleRate: 48000,
+      channels: 2,
+      videoSamples: [
+        { dts: 945000, pts: 945000, cts: 0, duration: 3000, isKeyframe: true, data: new Uint8Array([0, 0, 0, 2, 0x65, 0x88]) },
+      ],
+      audioSamples: [
+        { dts: 499952, dts90k: 941160, duration: 1024, data: new Uint8Array([0xaa, 0xaa]) },
+        { dts: 500976, dts90k: 943080, duration: 1024, data: new Uint8Array([0xbb, 0xbb]) },
+        { dts: 502000, dts90k: 945000, duration: 1024, data: new Uint8Array([0xcc, 0xcc, 0xcc]) },
+      ],
+    });
+    assert.equal(sourceBuffers.length, 2);
+    const audioFrag = sourceBuffers[1].appended[1];
+    const boxes = parseTopLevelBoxes(audioFrag);
+    const mdat = boxes.find((b) => b.type === "mdat");
+    assert.ok(mdat);
+    const payload = audioFrag.subarray(mdat.offset + 8, mdat.offset + mdat.size);
+    assert.deepEqual([...payload], [0xcc, 0xcc, 0xcc]);
+  });
+
+  it("flushes short single-track pending segments on flush() and validates both codecs before addSourceBuffer", async () => {
+    const avcC = new Uint8Array([
+      1, 0x64, 0x00, 0x28, 0xff, 0xe1, 0x00, 0x04, 0x67, 0x64, 0x00, 0x28, 0x01, 0x00, 0x02,
+      0x68, 0xee,
+    ]);
+    const asc = new Uint8Array([0x11, 0x90]);
+    const makeMs = () => {
+      const sourceBuffers = [];
+      return {
+        readyState: "open",
+        sourceBuffers,
+        addSourceBuffer(mime) {
+          const listeners = new Map();
+          const sb = {
+            mime,
+            updating: false,
+            appended: [],
+            addEventListener(type, fn) {
+              if (!listeners.has(type)) listeners.set(type, new Set());
+              listeners.get(type).add(fn);
+            },
+            removeEventListener(type, fn) {
+              listeners.get(type)?.delete(fn);
+            },
+            appendBuffer(bytes) {
+              this.updating = true;
+              this.appended.push(bytes);
+              queueMicrotask(() => {
+                this.updating = false;
+                for (const fn of [...(listeners.get("updateend") || [])]) fn();
+              });
+            },
+            abort() {
+              this.updating = false;
+            },
+          };
+          sourceBuffers.push(sb);
+          return sb;
+        },
+      };
+    };
+
+    const msFlush = makeMs();
+    const appenderFlush = createTsSegmentAppender({
+      mediaSource: msFlush,
+      Ctor: { isTypeSupported: () => true },
+      maxPendingSegments: 3,
+    });
+    await appenderFlush.appendSegment({
+      avcC,
+      asc: null,
+      sampleRate: 48000,
+      channels: 2,
+      videoSamples: [
+        { dts: 900000, pts: 900000, cts: 0, duration: 3000, isKeyframe: true, data: new Uint8Array([0, 0, 0, 2, 0x65, 0x88]) },
+      ],
+      audioSamples: [],
+    });
+    assert.equal(msFlush.sourceBuffers.length, 0);
+    await appenderFlush.flush();
+    assert.equal(msFlush.sourceBuffers.length, 1);
+    assert.equal(msFlush.sourceBuffers[0].appended.length, 2);
+
+    const msUnsupported = makeMs();
+    const appenderUnsupported = createTsSegmentAppender({
+      mediaSource: msUnsupported,
+      Ctor: { isTypeSupported: (mime) => mime.startsWith("video/") },
+    });
+    await assert.rejects(
+      () =>
+        appenderUnsupported.appendSegment({
+          avcC,
+          asc,
+          sampleRate: 48000,
+          channels: 2,
+          videoSamples: [
+            { dts: 900000, pts: 900000, cts: 0, duration: 3000, isKeyframe: true, data: new Uint8Array([0, 0, 0, 2, 0x65, 0x88]) },
+          ],
+          audioSamples: [
+            { dts: 480000, dts90k: 900000, duration: 1024, data: new Uint8Array([0x21, 0x10]) },
+          ],
+        }),
+      /Unsupported TS audio/,
+    );
+    assert.equal(msUnsupported.sourceBuffers.length, 0);
+  });
+
+  it("demuxMpegTsPackets inherits previous frame duration for the final 60fps video PES", () => {
+    const makeTsPacket = (pid, pusi, payload) => {
+      const pkt = new Uint8Array(188);
+      pkt.fill(0xff);
+      pkt[0] = 0x47;
+      pkt[1] = (pusi ? 0x40 : 0) | ((pid >> 8) & 0x1f);
+      pkt[2] = pid & 0xff;
+      pkt[3] = 0x10;
+      pkt.set(payload.subarray(0, Math.min(184, payload.byteLength)), 4);
+      return pkt;
+    };
+    const patSection = new Uint8Array([
+      0x00,
+      0x00, 0xb0, 0x11, 0x00, 0x01, 0xc1, 0x00, 0x00,
+      0x00, 0x00, 0xe0, 0x10,
+      0x00, 0x01, 0xe1, 0x00,
+      0, 0, 0, 0,
+    ]);
+    const pmtSection = new Uint8Array([
+      0x00,
+      0x02, 0xb0, 0x12, 0x00, 0x01, 0xc1, 0x00, 0x00, 0xe1, 0x01, 0xf0, 0x00,
+      0x1b, 0xe1, 0x01, 0xf0, 0x00,
+      0, 0, 0, 0,
+    ]);
+    const encodePts = (pts) =>
+      new Uint8Array([
+        0x21 | ((Math.floor(pts / 1073741824) & 0x07) << 1),
+        (pts >>> 22) & 0xff,
+        0x01 | (((pts >>> 15) & 0x7f) << 1),
+        (pts >>> 7) & 0xff,
+        0x01 | ((pts & 0x7f) << 1),
+      ]);
+    const keyframeNalu = new Uint8Array([
+      0, 0, 0, 1, 0x67, 0x64, 0x00, 0x28,
+      0, 0, 0, 1, 0x68, 0xee, 0x3c, 0x80,
+      0, 0, 0, 1, 0x65, 0x88, 0x84, 0x01,
+    ]);
+    const interNalu = new Uint8Array([0, 0, 0, 1, 0x41, 0x9a, 0x24, 0x01]);
+    const makeVideoPes = (pts, nalu) =>
+      concatBytes([
+        new Uint8Array([0, 0, 1, 0xe0, 0, 0, 0x80, 0x80, 5]),
+        encodePts(pts),
+        nalu,
+      ]);
+
+    const tsBytes = concatBytes([
+      makeTsPacket(0x0000, true, patSection),
+      makeTsPacket(0x0100, true, pmtSection),
+      makeTsPacket(0x0101, true, makeVideoPes(90000, keyframeNalu)),
+      makeTsPacket(0x0101, true, makeVideoPes(91500, interNalu)),
+      makeTsPacket(0x0101, true, makeVideoPes(93000, interNalu)),
+    ]);
+
+    const demuxed = demuxMpegTsPackets(tsBytes);
+    assert.equal(demuxed.videoSamples.length, 3);
+    assert.deepEqual(
+      demuxed.videoSamples.map((s) => s.duration),
+      [1500, 1500, 1500],
+    );
   });
 });

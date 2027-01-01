@@ -72,11 +72,12 @@ pub mod width;
 pub mod tick_slider;
 pub mod toolbar;
 pub use auth_gate::AuthGateEmptyState;
-pub use feed_cover::{FeedCoverFrame, begin_feed_cover_frame, feed_cover, release_home_covers};
+pub use feed_cover::{FeedCoverFrame, begin_feed_cover_frame, release_home_covers};
+pub(crate) use feed_cover::feed_cover;
 #[cfg(feature = "memory-soak")]
 pub use feed_cover::take_painted_covers;
 use image_cache::{ImageCache, ImageKey, PageImage};
-pub use image_cache::{ImageClaimScope, begin_image_cache_frame, release_visit_images};
+pub use image_cache::{begin_image_cache_frame, release_visit_images};
 pub use theme::Palette;
 
 const BASE_REM_PX: f32 = 14.;
@@ -477,7 +478,7 @@ impl Asset for LocalImage {
 struct CoverImage;
 
 #[derive(Clone, Hash, PartialEq, Eq)]
-pub struct CoverSource {
+pub(crate) struct CoverSource {
     url: Arc<str>,
     variant: CoverVariant,
 }
@@ -837,7 +838,7 @@ fn load_sized_cover(
     feed_cover::load(url.into(), size, image_policy::Visibility::Visible, window, cx)
 }
 
-pub fn load_contained_image(
+pub(in crate::ui) fn load_contained_image(
     url: &str,
     size: gpui_kit::Size<Pixels>,
     window: &mut Window,
@@ -1435,7 +1436,7 @@ mod tests {
 
         impl Render for LocalHost {
             fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-                begin_image_cache_frame(window, self.visit, ImageClaimScope::Visit, cx);
+                begin_image_cache_frame(window, self.visit, cx);
                 div().size_full().children(self.path.clone().map(|path| {
                     div().w(px(64.)).h(px(64.)).child(local_cover(
                         Some(path),

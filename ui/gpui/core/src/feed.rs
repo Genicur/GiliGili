@@ -534,10 +534,6 @@ impl LocalBlocks {
     }
 }
 
-pub fn platform_blocks(api: &Application) -> Result<HashSet<NonZeroU64>, RequestError> {
-    Reader::selected(api, Purpose::Main)?.blocked_creators(api)
-}
-
 #[cfg(test)]
 mod tests {
     use app_core::accounts::{Account, Buvid, Cookies, LoginMethod, Session};

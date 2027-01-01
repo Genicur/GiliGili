@@ -7,4 +7,4 @@ mod filter;
 pub mod motion;
 pub mod preferences;
 pub mod subjects;
-pub use filter::{Filter, Group, MERGE_WINDOW, RuleError, allows_style, group_rows};
+pub use filter::{Filter, Group, RuleError, allows_style, group_rows};

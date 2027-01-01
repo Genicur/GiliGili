@@ -137,27 +137,47 @@ struct PqLut {
 }
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
-impl PqLut {
-    fn new(peak_nits: u16) -> Self {
-        let peak_linear = f32::from(peak_nits) / REFERENCE_WHITE;
+#[derive(Clone, Copy)]
+struct Bt2390 {
+    peak_pq: f32,
+    target: f32,
+    knee: f32,
+}
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+impl Bt2390 {
+    fn new(peak_linear: f32) -> Self {
         let peak_pq = linear_to_pq(peak_linear);
         let target = linear_to_pq(1.) / peak_pq;
         let knee = 1.5 * target - 0.5;
+        Self { peak_pq, target, knee }
+    }
+
+    fn map_pq(self, value: f32) -> f32 {
+        let relative = value.min(self.peak_pq) / self.peak_pq;
+        let mapped = if relative > self.knee && self.knee < 1. {
+            let t = (relative - self.knee) / (1. - self.knee);
+            let t2 = t * t;
+            let t3 = t2 * t;
+            (2. * t3 - 3. * t2 + 1.) * self.knee
+                + (t3 - 2. * t2 + t) * (1. - self.knee)
+                + (-2. * t3 + 3. * t2) * self.target
+        } else {
+            relative
+        };
+        pq_to_linear(mapped * self.peak_pq)
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+impl PqLut {
+    fn new(peak_nits: u16) -> Self {
+        let peak_linear = f32::from(peak_nits) / REFERENCE_WHITE;
+        let curve = Bt2390::new(peak_linear);
         let pq = std::array::from_fn(|index| {
             let value = index as f32 / (PQ_LUT_LEN - 1) as f32;
             let signal = pq_to_linear(value).min(peak_linear);
-            let relative = value.min(peak_pq) / peak_pq;
-            let mapped = if relative > knee && knee < 1. {
-                let t = (relative - knee) / (1. - knee);
-                let t2 = t * t;
-                let t3 = t2 * t;
-                (2. * t3 - 3. * t2 + 1.) * knee
-                    + (t3 - 2. * t2 + t) * (1. - knee)
-                    + (-2. * t3 + 3. * t2) * target
-            } else {
-                relative
-            };
-            (signal, pq_to_linear(mapped * peak_pq))
+            (signal, curve.map_pq(value))
         });
         let peak = std::array::from_fn(|index| {
             let (unmapped_peak, mapped_peak) = pq[index];
@@ -410,25 +430,11 @@ static HLG_LUT: LazyLock<HlgLut> = LazyLock::new(|| {
         }
     });
     let peak_linear = 1000. / REFERENCE_WHITE;
-    let peak_pq = linear_to_pq(peak_linear);
-    let target = linear_to_pq(1.) / peak_pq;
-    let knee = 1.5 * target - 0.5;
+    let curve = Bt2390::new(peak_linear);
     let tone_mapped = std::array::from_fn(|index| {
         let root = index as f32 / CURVE_LUT_STEPS as f32;
         let linear = (root * root) * peak_linear;
-        let value = linear_to_pq(linear);
-        let relative = value.min(peak_pq) / peak_pq;
-        let mapped = if relative > knee && knee < 1. {
-            let t = (relative - knee) / (1. - knee);
-            let t2 = t * t;
-            let t3 = t2 * t;
-            (2. * t3 - 3. * t2 + 1.) * knee
-                + (t3 - 2. * t2 + t) * (1. - knee)
-                + (-2. * t3 + 3. * t2) * target
-        } else {
-            relative
-        };
-        pq_to_linear(mapped * peak_pq)
+        curve.map_pq(linear_to_pq(linear))
     });
     HlgLut { inv_oetf, ootf_gain, tone_mapped }
 });

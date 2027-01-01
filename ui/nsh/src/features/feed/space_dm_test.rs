@@ -1235,11 +1235,14 @@ fn CreatorBannerLightPortraitFixture() -> impl IntoElement {
                     .test_id("portrait-follow"),
                 )
                 .child(
-                    ui_nsh_widgets::space::outlined_icon_button(
+                    ui_nsh_widgets::controls::button(
                         ctx,
-                        MORE_HORIZ,
+                        Some(MORE_HORIZ),
                         "空间操作",
+                        ui_nsh_widgets::controls::ButtonVariant::Outlined,
                         || false,
+                        || false,
+                        || true,
                         || {},
                     )
                     .test_id("portrait-more"),

@@ -429,7 +429,7 @@ impl DetailView {
         if fullscreen && self.is_player_fullscreen(window) {
             let hint = match shortcut {
                 Shortcut::RateDown | Shortcut::RateUp | Shortcut::RateNormal => {
-                    Some(format!("倍速 {}", super::options::rate_label(self.video_options().rate)))
+                    Some(format!("倍速 {}", ui_kit::ui::player::rate_label(self.video_options().rate)))
                 }
                 Shortcut::SeekBackward => Some(format!("后退 {} 秒", self.settings.seek_seconds)),
                 _ => None,
@@ -712,7 +712,7 @@ impl DetailView {
         Some(super::SidebarRow::Related(self.related_cards().first()?.bvid.clone()))
     }
 
-    pub fn can_move_keyboard_pane(
+    pub(super) fn can_move_keyboard_pane(
         &self,
         direction: MovePlayerPane,
         window: &Window,
@@ -733,7 +733,7 @@ impl DetailView {
                 .any(|pane| self.keyboard_pane_available(pane, window, cx))
     }
 
-    pub fn can_seek_from_list(&self, window: &Window, cx: &gpui_kit::App) -> bool {
+    pub(super) fn can_seek_from_list(&self, window: &Window, cx: &gpui_kit::App) -> bool {
         matches!(
             self.keyboard_pane(window, cx),
             Some(PlayerPane::Comments | PlayerPane::Sidebar)

@@ -260,23 +260,7 @@ impl StreamsPort for Api {
                 },
             };
             return Ok(LiveRoom {
-                info: LiveRoomInfo {
-                    id: room,
-                    title: "海岸观测站 · 镜头调试".into(),
-                    anchor: if matches!(replay, super::soak::Replay::Offline) {
-                        Some(room)
-                    } else {
-                        None
-                    },
-                    area: if matches!(replay, super::soak::Replay::Offline) {
-                        live_area(Some(1), Some(1))
-                    } else {
-                        None
-                    },
-                    area_name: Some("自然".into()),
-                    popularity: Some(1234),
-                    cover: Some("https://i0.hdslb.com/bfs/archive/1.jpg".into()),
-                },
+                info: soak_live_room_info(room, replay),
                 stream: Some(LiveStream::new(10000, vec![(10000, "原画".into())], media)),
             });
         }
@@ -344,23 +328,7 @@ impl StreamsPort for Api {
         if let Some(replay @ (super::soak::Replay::Screenshots | super::soak::Replay::Offline)) =
             self.transport.replay
         {
-            return Ok(LiveRoomInfo {
-                id: room,
-                title: "海岸观测站 · 镜头调试".into(),
-                anchor: if matches!(replay, super::soak::Replay::Offline) {
-                    Some(room)
-                } else {
-                    None
-                },
-                area: if matches!(replay, super::soak::Replay::Offline) {
-                    live_area(Some(1), Some(1))
-                } else {
-                    None
-                },
-                area_name: Some("自然".into()),
-                popularity: Some(1234),
-                cover: Some("https://i0.hdslb.com/bfs/archive/1.jpg".into()),
-            });
+            return Ok(soak_live_room_info(room, replay));
         }
         let referer = format!("{LIVE_SITE}/{room}");
         let info: WireRoomInfo = self.authenticated_get(
@@ -670,6 +638,20 @@ fn live_area(parent: Option<u64>, id: Option<u64>) -> Option<LiveArea> {
         parent_id: NonZeroU64::new(parent?)?,
         id: NonZeroU64::new(id?)?,
     })
+}
+
+#[cfg(feature = "memory-soak")]
+fn soak_live_room_info(room: NonZeroU64, replay: super::soak::Replay) -> LiveRoomInfo {
+    let offline = matches!(replay, super::soak::Replay::Offline);
+    LiveRoomInfo {
+        id: room,
+        title: "海岸观测站 · 镜头调试".into(),
+        anchor: offline.then_some(room),
+        area: offline.then(|| live_area(Some(1), Some(1))).flatten(),
+        area_name: Some("自然".into()),
+        popularity: Some(1234),
+        cover: Some("https://i0.hdslb.com/bfs/archive/1.jpg".into()),
+    }
 }
 
 #[derive(Deserialize)]

@@ -1,7 +1,6 @@
 mod list;
 mod overlay;
 pub(crate) use overlay::SubtitleOverlay;
-pub use ui_kit::ui::player::subtitles::caption;
 mod panel;
 
 use ui_core::network::{Priority, ReadExecutor};

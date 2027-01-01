@@ -2464,7 +2464,6 @@ dependencies = [
  "adapter",
  "app-core",
  "async-channel",
- "chrono",
  "cosmic-text",
  "danmaku-core",
  "futures-channel",
@@ -2578,7 +2577,6 @@ dependencies = [
 name = "native-overlay"
 version = "0.1.0"
 dependencies = [
- "app-core",
  "danmaku-core",
  "jni 0.21.1",
  "media-core",

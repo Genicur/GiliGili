@@ -805,48 +805,7 @@ pub(super) fn personal_tabs(b: Browser) -> View {
         }))
 }
 
-fn chip(name: String, selected: bool, press: impl Fn() + 'static) -> View {
-    view()
-        .flex_none()
-        .h(px(44.))
-        .justify_center()
-        .role(AccessibilityRole::Button)
-        .accessibility_state(move || selection(selected))
-        .label(name.clone())
-        .on_press(press)
-        .active(|v| v.opacity(0.6))
-        .child(
-            view()
-                .rounded(px(tokens::radius::SM))
-                .px(px(9.))
-                .py(px(5.))
-                .bg(move || {
-                    if selected {
-                        tokens::active_fill_rgba()
-                    } else {
-                        tokens::transparent()
-                    }
-                })
-                .child(label(
-                    name,
-                    14.,
-                    if selected {
-                        tokens::ACCENT
-                    } else {
-                        tokens::MUTED
-                    },
-                )),
-        )
-}
-
-fn icon_action(
-    b: Browser,
-    glyph: &'static str,
-    name: &'static str,
-    press: impl Fn() + 'static,
-) -> View {
-    kit::icon_button(b.shell.ui_ctx, glyph, name, || false, || false, press).opacity(0.7)
-}
+use modular::{chip, icon_action};
 
 fn shortcuts(b: Browser) -> View {
     let home = b.live_home;
@@ -1117,17 +1076,7 @@ fn notice(b: Browser, source: Option<Source>) -> View {
         });
         if status == Some(Status::Pending) || status.is_none() && b.load.with(FeedLoad::is_loading)
         {
-            let geo = b.geometry.get();
-            let paged = b.in_home_pager();
-            return view()
-                .flex_row()
-                .gap(px(geo.spacing))
-                .pb(px(geo.spacing))
-                .children((0..geo.columns).map(|_| {
-                    view()
-                        .w(px(geo.width))
-                        .child(geo.metrics.skeleton(false, paged))
-                }));
+            return modular::skeleton_row(b);
         }
         if status.is_none() && b.rows.with(|r| r.discovery.is_none()) {
             let error = b.load.with(|l| l.error().map(str::to_owned));
@@ -1199,22 +1148,7 @@ pub(super) fn line(b: Browser, at: Position, lines: Memo<Vec<Line>>, preview: bo
             Line::Following => view().child(b.live_following.header(b, !preview)),
             Line::Heading(s) => heading(b, s),
             Line::Notice(s, _) => notice(b, s),
-            Line::Cards(start, n) => {
-                let geo = b.geometry.get();
-                view()
-                    .w_full()
-                    .flex_row()
-                    .gap(px(geo.spacing))
-                    .pb(px(geo.spacing))
-                    .children((start..start + n).map(|idx| {
-                        view().w(px(geo.width)).child(b.video_card(
-                            move || idx,
-                            None,
-                            false,
-                            preview,
-                        ))
-                    }))
-            }
+            Line::Cards(start, n) => modular::cards_row(b, start, n, preview),
         })
     }))
 }

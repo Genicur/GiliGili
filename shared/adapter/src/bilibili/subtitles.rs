@@ -1,10 +1,8 @@
-mod bcc;
-
 use std::{num::NonZeroU64, sync::Arc, time::Duration};
 
 use app_core::{
     network::NetworkFailure,
-    subtitles::{OnlineTrack, SubtitleFormat, Subtitles},
+    subtitles::{OnlineTrack, SubtitleFormat, Subtitles, bcc},
 };
 use http::{HeaderValue, header};
 use prost::Message;
@@ -273,11 +271,6 @@ impl Subtitles for Api {
     ) -> Result<String, RequestError> {
         let json = self.subtitle_body(track, &format!("{SITE}video/{bvid}/"))?;
         bcc::export_bilibili(&json, format).map_err(|error| RequestError::Retryable(error.to_string()))
-    }
-
-    fn import_bcc(&self, source: &str) -> Result<String, String> {
-        bcc::export_bilibili(source.trim_start_matches('\u{feff}'), SubtitleFormat::WebVtt)
-            .map_err(|error| error.to_string())
     }
 }
 

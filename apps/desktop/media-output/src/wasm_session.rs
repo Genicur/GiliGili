@@ -69,61 +69,35 @@ impl<F> Default for Update<F> {
     }
 }
 
-struct PendingUpdate<F> {
-    update: Update<F>,
-    attempt: Option<Instant>,
-}
-
-impl<F> Default for PendingUpdate<F> {
-    fn default() -> Self {
-        Self { update: Update::default(), attempt: None }
-    }
-}
-
 pub struct Updates<F> {
-    changed: Option<async_channel::Receiver<()>>,
-    latest: Arc<Mutex<PendingUpdate<F>>>,
+    changed: async_channel::Receiver<()>,
+    latest: Arc<Mutex<Update<F>>>,
 }
 
 pub struct Reporter<F> {
     changed: async_channel::Sender<()>,
-    latest: Arc<Mutex<PendingUpdate<F>>>,
-}
-
-impl<F> Clone for Reporter<F> {
-    fn clone(&self) -> Self {
-        Self {
-            changed: self.changed.clone(),
-            latest: self.latest.clone(),
-        }
-    }
+    latest: Arc<Mutex<Update<F>>>,
 }
 
 impl<F> Updates<F> {
     pub fn channel() -> (Self, Reporter<F>) {
         let (sender, changed) = async_channel::bounded(1);
-        let latest = Arc::new(Mutex::new(PendingUpdate::default()));
+        let latest = Arc::new(Mutex::new(Update::default()));
         let reporter = Reporter { changed: sender, latest: latest.clone() };
-        (Self { changed: Some(changed), latest }, reporter)
+        (Self { changed, latest }, reporter)
     }
 
     pub fn limit_recovery(&mut self, _deadline: Instant) {}
 
     pub async fn next(&mut self) -> Option<Update<F>> {
         loop {
-            self.changed.as_ref()?.recv().await.ok()?;
-            let PendingUpdate { update, .. } =
+            self.changed.recv().await.ok()?;
+            let update =
                 std::mem::take(&mut *self.latest.lock().unwrap_or_else(PoisonError::into_inner));
             if update.status.is_some() || update.frame.is_some() {
                 return Some(update);
             }
         }
-    }
-}
-
-impl<F> Drop for Updates<F> {
-    fn drop(&mut self) {
-        self.changed = None;
     }
 }
 
@@ -136,35 +110,6 @@ impl<F> Reporter<F> {
         self.changed.close();
     }
 
-    pub fn discard(&self) {
-        let pending = {
-            let mut latest = self.latest.lock().unwrap_or_else(PoisonError::into_inner);
-            self.close();
-            std::mem::take(&mut *latest)
-        };
-        drop(pending);
-    }
-
-    pub fn begin_attempt(&self) {
-        let mut latest = self.latest.lock().unwrap_or_else(PoisonError::into_inner);
-        if self.is_closed() {
-            return;
-        }
-        latest.attempt = Some(Instant::now());
-        let _ = self.changed.try_send(());
-    }
-
-    pub fn discard_frame(&self) {
-        let frame = self
-            .latest
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .update
-            .frame
-            .take();
-        drop(frame);
-    }
-
     pub fn publish(&self, status: Option<Status>, frame: Option<F>) {
         if status.is_none() && frame.is_none() {
             return;
@@ -175,9 +120,9 @@ impl<F> Reporter<F> {
                 return;
             }
             if status.is_some() {
-                latest.update.status = status;
+                latest.status = status;
             }
-            frame.and_then(|frame| latest.update.frame.replace(frame))
+            frame.and_then(|frame| latest.frame.replace(frame))
         };
         let _ = self.changed.try_send(());
         drop(previous_frame);

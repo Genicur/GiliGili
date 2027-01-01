@@ -256,5 +256,3 @@ impl DetailView {
             )
     }
 }
-
-pub(super) use ui_kit::ui::player::rate_label;

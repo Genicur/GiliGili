@@ -93,11 +93,11 @@ impl LiveView {
         self.messages.cleared_at = Some(Instant::now());
     }
 
-    pub(super) fn start_messages_eager(
+    fn start_messages_with(
         &mut self,
         room: NonZeroU64,
-        window: &Window,
         cx: &mut Context<Self>,
+        spawn: impl FnOnce(&mut Context<Self>) -> gpui_kit::Task<()>,
     ) {
         self.messages.set_room(room);
         if self.messages.listener.is_some() {
@@ -105,18 +105,29 @@ impl LiveView {
         }
         self.messages.overlay = Some(cx.new(|_| Overlay::default()));
         self.messages.error = None;
-        let api = ui_core::services::application(cx);
-        self.messages.listener = Some(cx.spawn_in(window, async move |view, cx| {
-            let account_api = api.clone();
-            let (uid, cookie) = cx
-                .background_executor()
-                .spawn_read(Priority::Interactive, async move { account_api.playback_account() })
-                .await
-                .ok()
-                .map_or((None, None), |account| (account.uid, account.cookie));
-            let events = api.live_events().live_events(room, uid, cookie);
-            run_message_loop(view, room, events, cx).await;
-        }));
+        self.messages.listener = Some(spawn(cx));
+    }
+
+    pub(super) fn start_messages_eager(
+        &mut self,
+        room: NonZeroU64,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.start_messages_with(room, cx, |cx| {
+            let api = ui_core::services::application(cx);
+            cx.spawn_in(window, async move |view, cx| {
+                let account_api = api.clone();
+                let (uid, cookie) = cx
+                    .background_executor()
+                    .spawn_read(Priority::Interactive, async move { account_api.playback_account() })
+                    .await
+                    .ok()
+                    .map_or((None, None), |account| (account.uid, account.cookie));
+                let events = api.live_events().live_events(room, uid, cookie);
+                run_message_loop(view, room, events, cx).await;
+            })
+        });
     }
 
     pub(super) fn start_messages(
@@ -126,20 +137,16 @@ impl LiveView {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        self.messages.set_room(room);
-        if self.messages.listener.is_some() {
-            return;
-        }
-        self.messages.overlay = Some(cx.new(|_| Overlay::default()));
-        self.messages.error = None;
-        let events = ui_core::services::application(cx).live_events().live_events(
-            room,
-            account.uid,
-            account.cookie,
-        );
-        self.messages.listener = Some(cx.spawn_in(window, async move |view, cx| {
-            run_message_loop(view, room, events, cx).await;
-        }));
+        self.start_messages_with(room, cx, |cx| {
+            let events = ui_core::services::application(cx).live_events().live_events(
+                room,
+                account.uid,
+                account.cookie,
+            );
+            cx.spawn_in(window, async move |view, cx| {
+                run_message_loop(view, room, events, cx).await;
+            })
+        });
     }
 
     fn apply_message_batch(&mut self, batch: Vec<(Instant, Events)>, cx: &mut Context<Self>) {

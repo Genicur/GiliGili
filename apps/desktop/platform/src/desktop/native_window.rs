@@ -97,10 +97,8 @@ fn appkit_bounds(rect: objc2_foundation::NSRect) -> Bounds<Pixels> {
 pub fn minimize_without_activation(window: &Window) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{SW_SHOWMINNOACTIVE, ShowWindowAsync};
 
-    if let Ok(handle) = HasWindowHandle::window_handle(window)
-        && let RawWindowHandle::Win32(handle) = handle.as_raw()
-    {
-        unsafe { ShowWindowAsync(handle.hwnd.get() as _, SW_SHOWMINNOACTIVE) };
+    if let Some(hwnd) = hwnd(window) {
+        unsafe { ShowWindowAsync(hwnd, SW_SHOWMINNOACTIVE) };
     }
 }
 

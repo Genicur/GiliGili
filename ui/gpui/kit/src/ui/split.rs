@@ -15,7 +15,7 @@ use super::Palette;
 
 pub use gpui_kit::base::HandleEdge;
 
-pub fn resize_rail(
+pub(in crate::ui) fn resize_rail(
     axis: Axis,
     edge: Option<HandleEdge>,
     palette: Palette,

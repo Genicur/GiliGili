@@ -365,7 +365,6 @@ let __giligiliDrainScheduled = false;
 let __giligiliDrainTimer = false;
 let __giligiliResumeScheduled = false;
 let __giligiliFallbackReply = new Uint8Array(0);
-let __giligiliHostHooks = null;
 
 function __giligiliEncodeReply(obj) {
     return __giligiliTextEncoder.encode(JSON.stringify(obj));
@@ -653,15 +652,6 @@ const __giligiliHost = {
         const dest = new Uint8Array(wasm.memory.buffer, outPtr >>> 0, outLen >>> 0);
         dest.set(reply.subarray(0, Math.min(outLen >>> 0, reply.byteLength)));
     },
-    setHooks(hooks) {
-        __giligiliHostHooks = hooks && typeof hooks === "object" ? hooks : null;
-    },
-    getHooks() {
-        return __giligiliHostHooks;
-    },
-    getWasm() {
-        return wasm;
-    },
 };
 """
 
@@ -678,7 +668,7 @@ for line in src.splitlines():
     else:
         out_lines.append(line)
 
-out_lines.append("export { __wbg_get_imports as __nsh_imports, __wbg_finalize_init as __nsh_finalize, __giligiliHost };")
+out_lines.append("export { __wbg_get_imports as __nsh_imports, __wbg_finalize_init as __nsh_finalize };")
 pathlib.Path(sys.argv[2]).write_text("\n".join(out_lines) + "\n", encoding="utf-8")
 PY
 

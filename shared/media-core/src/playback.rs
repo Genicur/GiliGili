@@ -134,13 +134,24 @@ impl SubtitleDelay {
 pub enum SubtitleFile {
     Local(PathBuf),
     Vtt(Arc<dyn AsRef<Path> + Send + Sync>),
+    MemoryVtt {
+        path: Arc<dyn AsRef<Path> + Send + Sync>,
+        text: Arc<str>,
+    },
 }
 
 impl SubtitleFile {
     pub fn path(&self) -> &Path {
         match self {
             Self::Local(path) => path,
-            Self::Vtt(path) => path.as_ref().as_ref(),
+            Self::Vtt(path) | Self::MemoryVtt { path, .. } => path.as_ref().as_ref(),
+        }
+    }
+
+    pub fn text(&self) -> Option<&str> {
+        match self {
+            Self::MemoryVtt { text, .. } => Some(text.as_ref()),
+            Self::Local(_) | Self::Vtt(_) => None,
         }
     }
 }
@@ -626,6 +637,7 @@ pub fn parse_rate(value: &str) -> Result<u16, &'static str> {
         .ok_or("请输入 0.25 到 4 之间的倍速")
 }
 
+#[cfg(test)]
 pub fn parse_rates(value: &str) -> Result<Vec<u16>, &'static str> {
     if value.trim().is_empty() {
         return Ok(DEFAULT_RATES.to_vec());
@@ -872,5 +884,29 @@ mod audio_delay_tests {
         assert_eq!(format_audio_delay_ms(200), "+200 ms");
         assert_eq!(format_audio_delay_ms(3000), "+2000 ms");
         assert_eq!(format_audio_delay_ms(-3000), "-2000 ms");
+    }
+
+    #[test]
+    fn subtitle_file_exposes_path_and_in_memory_text() {
+        use std::{
+            path::{Path, PathBuf},
+            sync::Arc,
+        };
+        use super::SubtitleFile;
+
+        let local = SubtitleFile::Local(PathBuf::from("/tmp/local.srt"));
+        assert_eq!(local.path(), Path::new("/tmp/local.srt"));
+        assert_eq!(local.text(), None);
+
+        let vtt = SubtitleFile::Vtt(Arc::new(PathBuf::from("/tmp/temp.vtt")));
+        assert_eq!(vtt.path(), Path::new("/tmp/temp.vtt"));
+        assert_eq!(vtt.text(), None);
+
+        let memory = SubtitleFile::MemoryVtt {
+            path: Arc::new(PathBuf::from("/browser-vtt-1.vtt")),
+            text: Arc::from("WEBVTT\n\n00:00.000 --> 00:01.000\nhi"),
+        };
+        assert_eq!(memory.path(), Path::new("/browser-vtt-1.vtt"));
+        assert_eq!(memory.text(), Some("WEBVTT\n\n00:00.000 --> 00:01.000\nhi"));
     }
 }

@@ -74,6 +74,18 @@ pub(crate) fn failure() -> RequestError {
     RequestError::Retryable("任务暂时无法执行，请重试。".to_owned())
 }
 
+pub(crate) fn recommendations_reader(app: &Application) -> Option<std::num::NonZeroU64> {
+    match app
+        .accounts()
+        .ok()?
+        .selected(app_core::accounts::Purpose::Recommendations)
+        .ok()?
+    {
+        app_core::accounts::Identity::Saved(uid) => Some(uid),
+        app_core::accounts::Identity::Guest => None,
+    }
+}
+
 #[cfg(any(test, feature = "test-fixtures"))]
 pub fn reset_transient_state_for_test() {
     history::set_remember(true);
@@ -275,18 +287,22 @@ impl Client {
         .map_err(|_| "未能保存本机规则，请重试")?
     }
 
+    pub fn enqueue_write<T, F>(
+        &self,
+        write: F,
+    ) -> impl std::future::Future<Output = Result<T, RequestError>> + Send + use<T, F>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Application) -> Result<T, RequestError> + Send + 'static,
+    {
+        enqueue_on_executor(self.executor.as_ref(), write)
+    }
+
     pub async fn write<T: Send + 'static>(
         &self,
         write: impl FnOnce(&Application) -> Result<T, RequestError> + Send + 'static,
     ) -> Result<T, RequestError> {
-        let (tx, rx) = oneshot::channel();
-        self.executor.submit(
-            Queue::Write,
-            Box::new(move |app| {
-                let _ = tx.send(write(app));
-            }),
-        )?;
-        rx.await.map_err(|_| failure())?
+        self.enqueue_write(write).await
     }
 
     pub fn start_downloads(&self) {
@@ -540,6 +556,27 @@ impl Client {
     }
 }
 
+fn enqueue_on_executor<T, F>(
+    executor: &dyn Executor,
+    write: F,
+) -> impl std::future::Future<Output = Result<T, RequestError>> + Send + use<T, F>
+where
+    T: Send + 'static,
+    F: FnOnce(&Application) -> Result<T, RequestError> + Send + 'static,
+{
+    let (tx, rx) = oneshot::channel();
+    let submitted = executor.submit(
+        Queue::Write,
+        Box::new(move |app| {
+            let _ = tx.send(write(app));
+        }),
+    );
+    async move {
+        submitted?;
+        rx.await.map_err(|_| failure())?
+    }
+}
+
 fn apply_layout_patch(
     state: &Mutex<Preferences>,
     update: impl FnOnce(&mut preferences::LayoutPrefs),
@@ -730,5 +767,98 @@ mod tests {
                 .theater_sidebar_open
         );
         Ok(())
+    }
+
+    #[test]
+    fn enqueue_write_submits_synchronously_before_polling_and_surfaces_submit_errors() {
+        use std::{
+            collections::VecDeque,
+            pin::pin,
+            task::{Context, Poll, Waker},
+        };
+
+        struct RecordingExecutor {
+            queues: Mutex<Vec<Queue>>,
+            jobs: Mutex<VecDeque<Job>>,
+            reject: bool,
+        }
+
+        impl Executor for RecordingExecutor {
+            fn submit(&self, queue: Queue, job: Job) -> Result<(), RequestError> {
+                self.queues
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(queue);
+                if self.reject {
+                    Err(RequestError::Retryable("queue closed".into()))
+                } else {
+                    self.jobs
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push_back(job);
+                    Ok(())
+                }
+            }
+        }
+
+        let recording = RecordingExecutor {
+            queues: Mutex::new(Vec::new()),
+            jobs: Mutex::new(VecDeque::new()),
+            reject: false,
+        };
+        let mut first = pin!(enqueue_on_executor(&recording, |_| Ok(1u32)));
+        let mut second = pin!(enqueue_on_executor(&recording, |_| Ok(2u32)));
+        assert_eq!(
+            *recording.queues.lock().unwrap_or_else(|e| e.into_inner()),
+            vec![Queue::Write, Queue::Write]
+        );
+        assert_eq!(
+            recording
+                .jobs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .len(),
+            2
+        );
+        let mut cx = Context::from_waker(Waker::noop());
+        assert!(matches!(first.as_mut().poll(&mut cx), Poll::Pending));
+        assert!(matches!(second.as_mut().poll(&mut cx), Poll::Pending));
+
+        let dropped_first = recording
+            .jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pop_front();
+        drop(dropped_first);
+        assert!(matches!(
+            first.as_mut().poll(&mut cx),
+            Poll::Ready(Err(RequestError::Retryable(_)))
+        ));
+        assert!(matches!(second.as_mut().poll(&mut cx), Poll::Pending));
+        let dropped_second = recording
+            .jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pop_front();
+        drop(dropped_second);
+        assert!(matches!(
+            second.as_mut().poll(&mut cx),
+            Poll::Ready(Err(RequestError::Retryable(_)))
+        ));
+
+        let rejecting = RecordingExecutor {
+            queues: Mutex::new(Vec::new()),
+            jobs: Mutex::new(VecDeque::new()),
+            reject: true,
+        };
+        let mut failed = pin!(enqueue_on_executor(&rejecting, |_| Ok(())));
+        assert_eq!(
+            *rejecting.queues.lock().unwrap_or_else(|e| e.into_inner()),
+            vec![Queue::Write]
+        );
+        assert!(matches!(
+            failed.as_mut().poll(&mut cx),
+            Poll::Ready(Err(RequestError::Retryable(_)))
+        ));
     }
 }

@@ -106,9 +106,19 @@ jobs:
               success) break ;;
               "") sleep 10 ;;
               missing)
-                previous_commit=$(git log -1 --first-parent --format=%H -- . ':(exclude,top,glob)*.md' ':!docs/**' ':!website/**' ':!.github/workflows/website.yml')
-                [[ "$previous_commit" != "$commit" ]]
-                commit=$previous_commit ;;
+                parent=$(git rev-parse --verify --quiet "$commit^1" || true)
+                if [[ -z "$parent" ]]; then
+                  echo "Missing CI run for $commit"
+                  exit 1
+                fi
+                changed=$(git diff --no-renames --name-only "$parent" "$commit" -- . \
+                  ':(exclude,top,glob)*.md' ':!docs/**' ':!website/**' ':!apps/web/**' \
+                  ':!scripts/web/**' ':!.github/workflows/website.yml')
+                if [[ -n "$changed" ]]; then
+                  echo "Missing CI run for $commit"
+                  exit 1
+                fi
+                commit=$parent ;;
               *) echo "CI for $commit ended with $result"; exit 1 ;;
             esac
           done

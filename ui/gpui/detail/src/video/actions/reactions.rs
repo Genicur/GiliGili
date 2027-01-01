@@ -546,43 +546,25 @@ impl DetailView {
                 }
             }));
         let folders_trigger = self.video_prefs.quick_favorite.then(|| {
-            SurfaceButton::new("sidebar-choose-folders")
-                .absolute()
-                .top(px(4.))
-                .right(px(2.))
-                .size(px(14.))
-                .rounded(px(4.))
-                .text_color(rgb(palette.muted))
-                .opacity(if folders_open { 1. } else { 0.72 })
-                .when(folders_open, |arrow| arrow.text_color(accent))
-                .hover(move |style| style.opacity(1.).bg(hover))
-                .active(move |style| style.opacity(1.).bg(pressed))
-                .focus_visible(move |style| style.opacity(1.).bg(pressed).text_color(accent))
-                .child(video_icon(
-                    if folders_open {
-                        "chevron-up"
-                    } else {
-                        "chevron-down"
-                    },
-                    10.,
-                ))
-                .accessibility_label("选择收藏夹")
-                .aria_expanded(folders_open)
-                .when(!folders_open, |arrow| {
-                    arrow.managed_tooltip(|window, cx| Tooltip::new("选择收藏夹").build(window, cx))
-                })
-                .disabled(self.video_busy())
-                .track_focus(&buttons.folders)
-                .on_click(cx.listener(move |view, event, window, cx| {
-                    if matches!(view.video_panel_at(site), Some(Panel::Folders(_))) {
-                        view.dismiss_video_panel(window, cx);
-                    } else {
-                        view.open_video_folders(PanelOrigin::new(site), window, cx);
-                        if !view.tools.panel_open() {
-                            focus_after_pointer(event, &view.focus, window, cx);
-                        }
-                    }
-                }))
+            self.configure_folders_trigger(
+                SurfaceButton::new("sidebar-choose-folders")
+                    .absolute()
+                    .top(px(4.))
+                    .right(px(2.))
+                    .size(px(14.))
+                    .rounded(px(4.))
+                    .text_color(rgb(palette.muted))
+                    .opacity(if folders_open { 1. } else { 0.72 })
+                    .when(folders_open, |arrow| arrow.text_color(accent))
+                    .hover(move |style| style.opacity(1.).bg(hover))
+                    .active(move |style| style.opacity(1.).bg(pressed))
+                    .focus_visible(move |style| style.opacity(1.).bg(pressed).text_color(accent)),
+                site,
+                folders_open,
+                10.,
+                &buttons.folders,
+                cx,
+            )
         });
         let fav_tile = div()
             .id("sidebar-favorite-tile")
@@ -728,6 +710,36 @@ impl DetailView {
         })
     }
 
+    fn configure_folders_trigger(
+        &self,
+        button: SurfaceButton,
+        site: ActionSite,
+        open: bool,
+        icon_size: f32,
+        focus: &FocusHandle,
+        cx: &Context<Self>,
+    ) -> SurfaceButton {
+        button
+            .child(video_icon(if open { "chevron-up" } else { "chevron-down" }, icon_size))
+            .accessibility_label("选择收藏夹")
+            .aria_expanded(open)
+            .when(!open, |arrow| {
+                arrow.managed_tooltip(|window, cx| Tooltip::new("选择收藏夹").build(window, cx))
+            })
+            .disabled(self.video_busy())
+            .track_focus(focus)
+            .on_click(cx.listener(move |view, event, window, cx| {
+                if matches!(view.video_panel_at(site), Some(Panel::Folders(_))) {
+                    view.dismiss_video_panel(window, cx);
+                } else {
+                    view.open_video_folders(PanelOrigin::new(site), window, cx);
+                    if !view.tools.panel_open() {
+                        focus_after_pointer(event, &view.focus, window, cx);
+                    }
+                }
+            }))
+    }
+
     fn favorite_buttons(
         &self,
         site: ActionSite,
@@ -770,36 +782,25 @@ impl DetailView {
                 .child(favorite)
                 .children(self.folders_popover(site, cx));
         }
-        let arrow = SurfaceButton::new("choose-folders")
-            .h(px(BUTTON_HEIGHT))
-            .w(px(24.))
-            .rounded_tr(px(RADIUS))
-            .rounded_br(px(RADIUS))
-            .flex_none()
-            .text_color(cx.theme().secondary_foreground)
-            .when(visual.selected, |arrow| arrow.bg(accent.opacity(0.12)).text_color(accent))
-            .when(open, |arrow| arrow.bg(hover))
-            .hover(move |style| style.bg(hover))
-            .active(move |style| style.bg(pressed))
-            .focus_visible(move |style| style.bg(pressed).text_color(accent))
-            .child(video_icon(if open { "chevron-up" } else { "chevron-down" }, 14.))
-            .accessibility_label("选择收藏夹")
-            .aria_expanded(open)
-            .when(!open, |arrow| {
-                arrow.managed_tooltip(|window, cx| Tooltip::new("选择收藏夹").build(window, cx))
-            })
-            .disabled(self.video_busy())
-            .track_focus(&buttons.folders)
-            .on_click(cx.listener(move |view, event, window, cx| {
-                if matches!(view.video_panel_at(site), Some(Panel::Folders(_))) {
-                    view.dismiss_video_panel(window, cx);
-                } else {
-                    view.open_video_folders(PanelOrigin::new(site), window, cx);
-                    if !view.tools.panel_open() {
-                        focus_after_pointer(event, &view.focus, window, cx);
-                    }
-                }
-            }));
+        let arrow = self.configure_folders_trigger(
+            SurfaceButton::new("choose-folders")
+                .h(px(BUTTON_HEIGHT))
+                .w(px(24.))
+                .rounded_tr(px(RADIUS))
+                .rounded_br(px(RADIUS))
+                .flex_none()
+                .text_color(cx.theme().secondary_foreground)
+                .when(visual.selected, |arrow| arrow.bg(accent.opacity(0.12)).text_color(accent))
+                .when(open, |arrow| arrow.bg(hover))
+                .hover(move |style| style.bg(hover))
+                .active(move |style| style.bg(pressed))
+                .focus_visible(move |style| style.bg(pressed).text_color(accent)),
+            site,
+            open,
+            14.,
+            &buttons.folders,
+            cx,
+        );
         div()
             .id("video-favorite-split")
             .relative()

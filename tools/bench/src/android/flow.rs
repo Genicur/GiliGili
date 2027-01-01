@@ -1,5 +1,5 @@
 use super::{
-    ACTIVITY, Device, PACKAGE, Target, parse_bitmap_memory, parse_display_size, parse_gpu_image_bytes,
+    Device, PACKAGE, Target, focused, parse_bitmap_memory, parse_display_size, parse_gpu_image_bytes,
     parse_memory,
 };
 use crate::{
@@ -94,17 +94,6 @@ fn bytes_to_mb(bytes: u64) -> f64 {
 
 fn round2(value: f64) -> f64 {
     (value * 100.0).round_ties_even() / 100.0
-}
-
-fn focused(raw: &str) -> bool {
-    raw.lines().any(|line| {
-        line.trim()
-            .strip_prefix("mCurrentFocus=Window{")
-            .and_then(|s| s.strip_suffix('}'))
-            .filter(|s| !s.contains(['{', '}']))
-            .and_then(|s| s.rsplit_once(char::is_whitespace))
-            .is_some_and(|(_, activity)| activity == ACTIVITY)
-    })
 }
 
 fn parse_controls(raw: &str) -> Result<HashMap<String, Rect>> {

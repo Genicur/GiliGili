@@ -1,7 +1,4 @@
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::{Arc, atomic::AtomicBool};
 
 use app_core::{Application, accounts::Identity};
 #[cfg(not(target_arch = "wasm32"))]
@@ -13,26 +10,22 @@ pub const MAX_FIBERS: usize = 4;
 
 pub struct WebFiberExecutor {
     app: Application,
+    #[cfg(target_arch = "wasm32")]
     guest_ready: Arc<AtomicBool>,
 }
 
 impl WebFiberExecutor {
-    pub fn new(app: Application) -> Self {
-        Self::with_guest_ready(app, Arc::new(AtomicBool::new(true)))
-    }
-
     pub fn with_guest_ready(app: Application, guest_ready: Arc<AtomicBool>) -> Self {
         #[cfg(target_arch = "wasm32")]
-        wasm_rt::install(app.clone(), guest_ready.clone());
-        Self { app, guest_ready }
-    }
-
-    pub fn set_single_flight(&self, single_flight: bool) {
-        self.guest_ready.store(!single_flight, Ordering::Release);
-    }
-
-    pub fn is_single_flight(&self) -> bool {
-        !self.guest_ready.load(Ordering::Acquire)
+        {
+            wasm_rt::install(app.clone(), guest_ready.clone());
+            Self { app, guest_ready }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = guest_ready;
+            Self { app }
+        }
     }
 }
 

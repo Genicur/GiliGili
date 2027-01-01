@@ -279,18 +279,13 @@ impl Editor {
         );
     }
 
-    pub(super) fn app_update_row(self, focused: impl Fn() -> bool + Copy + 'static) -> View {
-        let ctx = self.shell.ui_ctx;
-        let shell = self.shell;
-        let brand = Brand::reveal();
-        let install_supported = shell.caps.app_update;
-        let can_open_url = !shell.tv;
+    fn focus_row_frame(
+        ctx: Memo<crate::policy::UiContext>,
+        focused: impl Fn() -> bool + Copy + 'static,
+    ) -> View {
         let focus_visible = move || shows_focus(ctx.get(), focused());
-        let single_line =
-            computed(move || !shell.tv && self.row_usable_width() >= SINGLE_LINE_MIN_WIDTH);
         view()
             .w_full()
-            .flex_col()
             .py(px(tokens::space::XS))
             .rounded(px(tokens::radius::SM))
             .border(move || px(focus_border_width(ctx.get())))
@@ -303,11 +298,23 @@ impl Editor {
             })
             .bg(move || {
                 if focus_visible() {
-                    tokens::FOCUS_FILL.rgba()
+                    tokens::FOCUS_SURFACE.rgba()
                 } else {
                     tokens::transparent()
                 }
             })
+    }
+
+    pub(super) fn app_update_row(self, focused: impl Fn() -> bool + Copy + 'static) -> View {
+        let ctx = self.shell.ui_ctx;
+        let shell = self.shell;
+        let brand = Brand::reveal();
+        let install_supported = shell.caps.app_update;
+        let can_open_url = !shell.tv;
+        let single_line =
+            computed(move || !shell.tv && self.row_usable_width() >= SINGLE_LINE_MIN_WIDTH);
+        Self::focus_row_frame(ctx, focused)
+            .flex_col()
             .child(dynamic(move || {
                 let card = shell.updates.snapshot(install_supported, can_open_url);
                 let wide = single_line.get();
@@ -343,31 +350,12 @@ impl Editor {
     pub(super) fn support_links_row(self, focused: impl Fn() -> bool + Copy + 'static) -> View {
         let ctx = self.shell.ui_ctx;
         let shell = self.shell;
-        let focus_visible = move || shows_focus(ctx.get(), focused());
-        view()
-            .w_full()
+        Self::focus_row_frame(ctx, focused)
             .flex_row()
             .flex_wrap()
             .items_center()
             .justify_between()
             .gap(px(tokens::space::SM))
-            .py(px(tokens::space::XS))
-            .rounded(px(tokens::radius::SM))
-            .border(move || px(focus_border_width(ctx.get())))
-            .border_color(move || {
-                if focus_visible() {
-                    tokens::FOCUS_RING.rgba()
-                } else {
-                    tokens::transparent()
-                }
-            })
-            .bg(move || {
-                if focus_visible() {
-                    tokens::FOCUS_FILL.rgba()
-                } else {
-                    tokens::transparent()
-                }
-            })
             .child(
                 text(SUPPORT_TEXT)
                     .flex_1()

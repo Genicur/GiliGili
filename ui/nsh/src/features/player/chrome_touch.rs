@@ -1,6 +1,6 @@
 use super::*;
 use crate::kit::player_chrome::{
-    floating_pill_button, hud_bar_container, hud_icon_button, status_overlay, top_scrim,
+    floating_pill_button, hud_bar_container, hud_icon_button, top_scrim,
 };
 use crate::tokens::TypeScale;
 
@@ -122,15 +122,7 @@ impl Player {
             )
             .child(self.buffering_message())
             .child(self.partial_ending())
-            .child(dynamic(move || {
-                let (message, cta) = self.error_snapshot()?.notice();
-                Some(status_overlay(
-                    ctx,
-                    message,
-                    Some(cta),
-                    Some(Rc::new(move || self.command("play", Value::Null))),
-                ))
-            }))
+            .child(self.error_overlay())
             .child(when(visible, move || {
                 let portrait = computed(move || self.portrait_fullscreen());
                 dynamic(move || {

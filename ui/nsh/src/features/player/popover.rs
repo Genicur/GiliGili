@@ -320,20 +320,12 @@ impl Player {
     }
 
     pub(super) fn set_audio_delay(self, ms: i32) {
-        let next = media_core::playback::normalize_audio_delay_ms(ms);
-        if self.shell.preferences.with_untracked(|p| p.audio_delay_ms) == next {
-            return;
-        }
-        self.shell.preferences.update(|p| p.audio_delay_ms = next);
-        self.audio_delay_dirty.replace(Some(next));
-        let client = self.shell.client.get();
-        self.audio_delay_save.start(async move {
-            timer(Duration::from_millis(250)).await;
-            if self.audio_delay_dirty.get() == Some(next) {
-                self.audio_delay_dirty.replace(None);
-                let _ = client.set_audio_delay_ms(next).await;
-            }
-        });
+        output::set_audio_delay(
+            self.shell,
+            self.audio_delay_save,
+            self.audio_delay_dirty,
+            ms,
+        );
     }
 
     fn reset_audio_delay(self) {
@@ -342,15 +334,7 @@ impl Player {
     }
 
     pub(super) fn flush_audio_delay(self) {
-        self.audio_delay_save.cancel();
-        if let Some(ms) = self.audio_delay_dirty.replace(None) {
-            let client = self.shell.client.get();
-            self.shell.owner.run(|| {
-                spawn(async move {
-                    let _ = client.set_audio_delay_ms(ms).await;
-                });
-            });
-        }
+        output::flush_audio_delay(self.shell, self.audio_delay_save, self.audio_delay_dirty);
     }
 
     pub(super) fn audio_delay_controls(self) -> View {

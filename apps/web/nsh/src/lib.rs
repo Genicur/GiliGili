@@ -19,8 +19,6 @@ use crate::{
     executor::WebFiberExecutor, live::build_live_application_with_guest_ready, store::BrowserLocalStore,
 };
 
-pub use giligili_demo;
-
 struct AppRepositories(Application);
 
 impl Repositories for AppRepositories {

@@ -140,28 +140,6 @@ pub fn category_bar(
         .max_w(px(max_width * count + 12.))
 }
 
-pub fn category_tab(
-    ctx: Memo<impl ControlContext>,
-    index: usize,
-    title: String,
-    selected: bool,
-    focused: impl Fn() -> bool + Copy + 'static,
-    press: impl Fn() + 'static,
-) -> View {
-    crate::controls::pill_button(ctx, None, title, focused, move || selected, press)
-        .role(AccessibilityRole::Tab)
-        .test_id(&format!("social-tab-{index}"))
-        .flex_1()
-        .min_w_0()
-        .px(px(0.))
-        .max_w(move || {
-            px(if ctx.get().controls().layout == ControlLayout::Tv {
-                140.
-            } else {
-                120.
-            })
-        })
-}
 pub fn category(index: usize, label: impl Into<SharedString>) -> crate::tabs::TabItem {
     crate::tabs::TabItem::new(label).with_test_id(format!("social-tab-{index}"))
 }
@@ -894,78 +872,20 @@ impl<A: Clone + 'static> Card<A> {
                 v.on_press(move || send(a.clone()))
             });
         if quoted {
-            let avatar_size = if font > 17. { 22. } else { 18. };
-            let name_size = if font > 17. { 17. } else { 13. };
-            let meta_size = if font > 17. { 15. } else { 12. };
-            let author_part = if let Some((name, avatar, a)) = &self.author {
-                let a = a.clone();
-                view()
-                    .flex_1()
-                    .min_w_0()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(UserCard::avatar(avatar.clone(), avatar_size))
-                    .child(
-                        view()
-                            .test_id(&format!("social-author-{id}"))
-                            .min_w_0()
-                            .flex_shrink(1.)
-                            .role(AccessibilityRole::Button)
-                            .label(format!("查看{name}的空间"))
-                            .when_some(menu, with_card_menu)
-                            .on_press(move || send(a.clone()))
-                            .child(
-                                text(name.clone())
-                                    .text_size(px(name_size))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(INK)
-                                    .number_of_lines(1),
-                            ),
-                    )
-                    .child((!self.byline.is_empty()).then(|| {
-                        text(format!("· {}", self.byline))
-                            .text_size(px(meta_size))
-                            .text_color(MUTED)
-                            .number_of_lines(1)
-                            .flex_shrink(1.)
-                            .min_w_0()
-                    }))
-            } else {
-                view().flex_1().min_w_0().child(
-                    text(if self.byline.is_empty() {
-                        "原动态".into()
-                    } else {
-                        self.byline.clone()
-                    })
-                    .text_size(px(meta_size))
-                    .text_color(MUTED)
-                    .number_of_lines(1),
-                )
-            };
-            body = body.child(
-                view()
-                    .w_full()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(8.))
-                    .child(author_part)
-                    .child(
-                        view()
-                            .flex_none()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(2.))
-                            .child(
-                                text("原动态")
-                                    .text_size(px(meta_size))
-                                    .text_color(MUTED)
-                                    .number_of_lines(1),
-                            )
-                            .child(icon(CHEVRON_RIGHT, meta_size, || MUTED.rgba())),
-                    ),
-            );
+            body = body.child(repost_header(
+                font > 17.,
+                self.author.as_ref().map(|(name, avatar, a)| {
+                    let a = a.clone();
+                    RepostAuthor {
+                        name: name.clone(),
+                        avatar: avatar.clone(),
+                        test_id: format!("social-author-{id}"),
+                        press: Some(move || send(a.clone())),
+                        menu,
+                    }
+                }),
+                (!self.byline.is_empty()).then(|| self.byline.clone()),
+            ));
         } else if let Some((name, avatar, a)) = &self.author {
             let a = a.clone();
             let size = if layout.desktop || font <= 17. {
@@ -1311,4 +1231,91 @@ impl<A: Clone + 'static> Card<A> {
         }
         body
     }
+}
+
+pub(crate) struct RepostAuthor<F, M> {
+    pub name: String,
+    pub avatar: Option<String>,
+    pub test_id: String,
+    pub press: Option<F>,
+    pub menu: Option<M>,
+}
+
+pub(crate) fn repost_header<F, M>(
+    large: bool,
+    author: Option<RepostAuthor<F, M>>,
+    byline: Option<String>,
+) -> View
+where
+    F: Fn() + 'static,
+    M: Fn() + Copy + 'static,
+{
+    let avatar_size = if large { 22. } else { 18. };
+    let name_size = if large { 17. } else { 13. };
+    let meta_size = if large { 15. } else { 12. };
+    let author_part = if let Some(author) = author {
+        let label = format!("查看{}的空间", author.name);
+        view()
+            .flex_1()
+            .min_w_0()
+            .flex_row()
+            .items_center()
+            .gap(px(6.))
+            .child(UserCard::avatar(author.avatar, avatar_size))
+            .child(
+                view()
+                    .test_id(&author.test_id)
+                    .min_w_0()
+                    .flex_shrink(1.)
+                    .when_some(author.menu, with_card_menu)
+                    .when_some(author.press, |v, press| {
+                        v.role(AccessibilityRole::Button)
+                            .label(label)
+                            .on_press(press)
+                    })
+                    .child(
+                        text(author.name)
+                            .text_size(px(name_size))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(INK)
+                            .number_of_lines(1),
+                    ),
+            )
+            .child(byline.map(|when| {
+                text(format!("· {when}"))
+                    .text_size(px(meta_size))
+                    .text_color(MUTED)
+                    .number_of_lines(1)
+                    .flex_shrink(1.)
+                    .min_w_0()
+            }))
+    } else {
+        view().flex_1().min_w_0().child(
+            text(byline.unwrap_or_else(|| "原动态".into()))
+                .text_size(px(meta_size))
+                .text_color(MUTED)
+                .number_of_lines(1),
+        )
+    };
+    view()
+        .w_full()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(px(8.))
+        .child(author_part)
+        .child(
+            view()
+                .flex_none()
+                .flex_row()
+                .items_center()
+                .gap(px(2.))
+                .child(
+                    text("原动态")
+                        .text_size(px(meta_size))
+                        .text_color(MUTED)
+                        .number_of_lines(1),
+                )
+                .child(icon(CHEVRON_RIGHT, meta_size, || MUTED.rgba())),
+        )
 }

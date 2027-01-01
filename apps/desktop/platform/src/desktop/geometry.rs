@@ -1,9 +1,9 @@
 #[cfg(not(target_arch = "wasm32"))]
-use std::fs;
 use std::{
-    io,
+    fs,
     path::{Path, PathBuf},
 };
+use std::io;
 
 #[cfg(target_os = "linux")]
 use gpui_kit::size;
@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(not(target_arch = "wasm32"))]
 const MAIN_WINDOW_STATE: &str = "window.json";
+#[cfg(not(target_arch = "wasm32"))]
 const PIP_WINDOW_STATE: &str = "pip-window.json";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,13 +88,27 @@ impl PipZoom {
     }
 
     pub fn load() -> Self {
-        state_path(PIP_WINDOW_STATE)
-            .as_deref()
-            .map_or_else(Self::default, Self::read)
+        #[cfg(target_arch = "wasm32")]
+        {
+            Self::default()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            state_path(PIP_WINDOW_STATE)
+                .as_deref()
+                .map_or_else(Self::default, Self::read)
+        }
     }
 
     pub fn save(self) -> io::Result<()> {
-        state_path(PIP_WINDOW_STATE).map_or(Ok(()), |path| self.write(&path))
+        #[cfg(target_arch = "wasm32")]
+        {
+            Ok(())
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            state_path(PIP_WINDOW_STATE).map_or(Ok(()), |path| self.write(&path))
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -103,19 +118,9 @@ impl PipZoom {
             .unwrap_or_default()
     }
 
-    #[cfg(target_arch = "wasm32")]
-    fn read(_path: &Path) -> Self {
-        Self::default()
-    }
-
     #[cfg(not(target_arch = "wasm32"))]
     fn write(self, path: &Path) -> io::Result<()> {
         write_state(path, &SavedPipSize { zoom: self.0 })
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    fn write(self, _path: &Path) -> io::Result<()> {
-        Ok(())
     }
 }
 
@@ -243,11 +248,6 @@ fn state_path(file: &str) -> Option<PathBuf> {
     Some(dirs::config_dir()?.join(crate::APP_ID).join(file))
 }
 
-#[cfg(target_arch = "wasm32")]
-fn state_path(_file: &str) -> Option<PathBuf> {
-    None
-}
-
 #[cfg(not(target_arch = "wasm32"))]
 fn read_state<T: DeserializeOwned>(path: &Path) -> Option<T> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -297,17 +297,13 @@ pub(super) fn configure_x11(
     size: Option<Size<Pixels>>,
     cx: &App,
 ) -> Option<()> {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use x11rb::{
         connection::Connection as _,
         properties::{WmSizeHints, WmSizeHintsSpecification},
         protocol::xproto::{ClientMessageEvent, ConnectionExt as _, EventMask, Gravity},
     };
 
-    let RawWindowHandle::Xcb(handle) = HasWindowHandle::window_handle(window).ok()?.as_raw() else {
-        return None;
-    };
-    let (connection, index) = x11_connection(cx)?;
+    let (connection, index, id) = super::native_window::x11_window(window, cx)?;
     let root = connection.setup().roots.get(index)?.root;
     let atom = connection
         .intern_atom(true, b"_NET_MOVERESIZE_WINDOW")
@@ -323,18 +319,14 @@ pub(super) fn configure_x11(
         flags |= (1 << 10) | (1 << 11);
         [size.width, size.height].map(|side| (f32::from(side) * scale).round() as u32)
     } else {
-        let mut hints = WmSizeHints::get_normal_hints(&connection, handle.window.get())
+        let mut hints = WmSizeHints::get_normal_hints(&connection, id)
             .ok()?
             .reply()
             .ok()?
             .unwrap_or_default();
         hints.win_gravity = Some(Gravity::STATIC);
         hints.position = Some((WmSizeHintsSpecification::UserSpecified, x, y));
-        hints
-            .set_normal_hints(&connection, handle.window.get())
-            .ok()?
-            .check()
-            .ok()?;
+        hints.set_normal_hints(&connection, id).ok()?.check().ok()?;
         [0, 0]
     };
     connection
@@ -342,12 +334,7 @@ pub(super) fn configure_x11(
             false,
             root,
             EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
-            ClientMessageEvent::new(
-                32,
-                handle.window.get(),
-                atom,
-                [flags, x as u32, y as u32, width, height],
-            ),
+            ClientMessageEvent::new(32, id, atom, [flags, x as u32, y as u32, width, height]),
         )
         .ok()?
         .check()

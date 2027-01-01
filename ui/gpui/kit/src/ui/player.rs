@@ -20,7 +20,8 @@ use std::{f32::consts::TAU, time::Duration};
 use ui_core::time::FrameInstant as Instant;
 
 use gpui_kit::{
-    App, Context, Div, ElementId, PathBuilder, Pixels, SharedString, Stateful, Task, Window,
+    App, Context, Div, ElementId, EventEmitter, PathBuilder, Pixels, SharedString, Stateful, Task,
+    Window,
     assets::IconName,
     base::motion::{Presence, PresenceSample, Transition},
     base::slider::{SliderEvent, SliderState},
@@ -36,12 +37,30 @@ use gpui_kit::{
     px, relative, rgb, rgba, white,
 };
 use media_core::playback::Phase;
-use ui_core::{services::CurrentSettings, shortcuts::Shortcut};
+use ui_core::{preferences::media::MediaChange, services::CurrentSettings, shortcuts::Shortcut};
 
 use super::{Palette, numeric, rem, theme::player as color};
 
 pub use panel::CachedPanel;
 pub use fullscreen::{FULLSCREEN_HEADER_HEIGHT, FullscreenHeader};
+
+pub fn apply_audio_delay<V: EventEmitter<MediaChange> + 'static>(
+    current_ms: &mut i32,
+    requested_ms: i32,
+    player: Option<&dyn media_output::Player>,
+    cx: &mut Context<V>,
+) {
+    let next = media_core::playback::normalize_audio_delay_ms(requested_ms);
+    if *current_ms == next {
+        return;
+    }
+    *current_ms = next;
+    if let Some(player) = player {
+        player.send(media_output::Command::SetAudioDelay(next));
+    }
+    cx.emit(MediaChange::AudioDelay(next));
+    cx.notify();
+}
 
 pub struct MiniPlayerContent {
     pub stage: Div,
@@ -691,13 +710,13 @@ pub fn danmaku_hint(enabled: bool) -> &'static str {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VolumeHint {
-    pub level: u16,
-    pub limit: u16,
-    pub muted: bool,
+    pub(in crate::ui::player) level: u16,
+    pub(in crate::ui::player) limit: u16,
+    pub(in crate::ui::player) muted: bool,
 }
 
 impl VolumeHint {
-    pub fn new(effective: media_core::playback::Volume, muted: bool) -> Self {
+    pub(in crate::ui::player) fn new(effective: media_core::playback::Volume, muted: bool) -> Self {
         Self {
             level: if muted { 0 } else { effective.level },
             limit: effective.limit.max(1),
@@ -705,7 +724,7 @@ impl VolumeHint {
         }
     }
 
-    pub fn icon(self) -> &'static str {
+    fn icon(self) -> &'static str {
         if self.muted || self.level == 0 {
             "sound-off"
         } else {
@@ -713,7 +732,7 @@ impl VolumeHint {
         }
     }
 
-    pub fn label(self) -> String {
+    fn label(self) -> String {
         if self.muted {
             "静音".into()
         } else {
@@ -721,11 +740,11 @@ impl VolumeHint {
         }
     }
 
-    pub fn fraction(self) -> f32 {
+    fn fraction(self) -> f32 {
         (f32::from(self.level) / f32::from(self.limit.max(1))).clamp(0., 1.)
     }
 
-    pub fn unity_marker(self) -> Option<f32> {
+    fn unity_marker(self) -> Option<f32> {
         (self.limit > 100).then(|| 100. / f32::from(self.limit))
     }
 }
@@ -757,7 +776,8 @@ impl Hint {
         }
     }
 
-    pub fn active_volume(&self) -> Option<VolumeHint> {
+    #[cfg(test)]
+    pub(crate) fn active_volume(&self) -> Option<VolumeHint> {
         if !self.visible {
             return None;
         }
@@ -796,7 +816,7 @@ impl Hint {
         Self::present(get, HintContent::Text(text.into()), window, cx)
     }
 
-    pub fn show_volume<T: 'static>(
+    pub(in crate::ui::player) fn show_volume<T: 'static>(
         get: fn(&mut T) -> &mut Hint,
         volume: VolumeHint,
         window: &Window,
@@ -924,7 +944,7 @@ impl Hint {
         )
     }
 
-    pub fn render_centered(
+    pub(in crate::ui::player) fn render_centered(
         &self,
         available_width: f32,
         accent: u32,

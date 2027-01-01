@@ -1,5 +1,5 @@
 use crate::{
-    browse, search, space,
+    browse, controls, search, space,
     test_support::{find as control, has_text as contains, node},
     tokens::ControlStyle,
 };
@@ -70,9 +70,14 @@ fn Browser() -> impl IntoElement {
             .view(view().child(text("UID 99"))),
         )
         .child(tab("投稿", false))
-        .child(space::whisper_button(
+        .child(controls::button(
             ctx,
+            None,
+            "私信",
+            controls::ButtonVariant::Ghost,
             || false,
+            || false,
+            || true,
             move || emit("whisper"),
         ))
         .child(text(move || result.get()))

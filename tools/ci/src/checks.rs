@@ -2,7 +2,7 @@ use crate::{
     output, run,
     scope::{self, Jobs},
 };
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use std::{
     collections::BTreeMap,
     env, fs, io,
@@ -16,6 +16,182 @@ pub struct Snapshot<'a> {
     cache: &'a Path,
     toolchain: &'a Path,
     git_vars: &'a str,
+}
+
+fn pre_push_groups(jobs: &Jobs) -> Vec<&'static str> {
+    let mut groups = Vec::new();
+    if scope::DESKTOP.iter().any(|name| jobs.contains(name)) {
+        groups.push("desktop");
+    }
+    if jobs.contains("mobile") {
+        groups.push("mobile");
+    }
+    if jobs.contains("tui") {
+        groups.push("tui");
+    }
+    if scope::BENCH.iter().any(|name| jobs.contains(name)) {
+        groups.push("bench");
+    }
+    groups
+}
+
+#[derive(Clone, Copy)]
+struct CheckEnv {
+    has_tools_ci: bool,
+    has_tui: bool,
+    has_android_target: bool,
+}
+
+fn check_args(group: &str, mode: &str, env: CheckEnv) -> Result<Vec<Vec<&'static str>>> {
+    let fmt = match mode {
+        "fmt" => true,
+        "clippy" => false,
+        other => bail!("Unknown check mode {other}"),
+    };
+    let mut invocations = Vec::new();
+    match group {
+        "bench" => {
+            if fmt {
+                invocations.push(vec!["--manifest-path", "tools/bench/Cargo.toml", "--check"]);
+            } else {
+                invocations.push(vec![
+                    "--profile",
+                    "ci",
+                    "--manifest-path",
+                    "tools/bench/Cargo.toml",
+                    "--locked",
+                    "--all-targets",
+                    "--",
+                    "-D",
+                    "warnings",
+                ]);
+            }
+        }
+        "tui" => {
+            if env.has_tui {
+                if fmt {
+                    invocations.push(vec!["--manifest-path", "apps/tui/Cargo.toml", "--check"]);
+                } else {
+                    invocations.push(vec![
+                        "--manifest-path",
+                        "apps/tui/Cargo.toml",
+                        "--locked",
+                        "--all-targets",
+                        "--no-deps",
+                        "--",
+                        "-D",
+                        "warnings",
+                    ]);
+                }
+            }
+        }
+        "desktop" => {
+            if fmt {
+                invocations.push(vec!["--all", "--check"]);
+            } else {
+                invocations.push(vec![
+                    "--profile",
+                    "ci",
+                    "--locked",
+                    "--workspace",
+                    "--all-targets",
+                    "--",
+                    "-D",
+                    "warnings",
+                ]);
+            }
+            if env.has_tools_ci {
+                if fmt {
+                    invocations.push(vec!["--manifest-path", "tools/ci/Cargo.toml", "--check"]);
+                } else {
+                    invocations.push(vec![
+                        "--manifest-path",
+                        "tools/ci/Cargo.toml",
+                        "--locked",
+                        "--all-targets",
+                        "--",
+                        "-D",
+                        "warnings",
+                    ]);
+                }
+            }
+        }
+        "mobile" => {
+            let mpv = "apps/mobile/mpv/Cargo.toml";
+            let mobile = "apps/mobile/Cargo.toml";
+            if fmt {
+                invocations.push(vec!["--manifest-path", mpv, "--check"]);
+                invocations.push(vec!["--manifest-path", "ui/nsh/widgets/Cargo.toml", "--check"]);
+                invocations.push(vec![
+                    "--manifest-path",
+                    mobile,
+                    "--check",
+                    "-p",
+                    "nsh-client",
+                    "-p",
+                    "mobile-client",
+                    "-p",
+                    "ui-nsh",
+                    "-p",
+                    "giligili-android",
+                    "-p",
+                    "giligili-tvos",
+                    "-p",
+                    "native-overlay",
+                ]);
+            } else {
+                for args in [
+                    &[mpv][..],
+                    &[mobile, "-p", "ui-nsh-widgets"],
+                    &[mobile, "--workspace"],
+                    &[mobile, "-p", "ui-nsh", "--features", "screenshots"],
+                ] {
+                    invocations.push(
+                        [
+                            &["--manifest-path"][..],
+                            args,
+                            &["--locked", "--all-targets", "--no-deps", "--", "-D", "warnings"],
+                        ]
+                        .concat(),
+                    );
+                }
+                if env.has_android_target {
+                    for args in [
+                        &[mpv, "--target", "aarch64-linux-android"][..],
+                        &[
+                            mobile,
+                            "-p",
+                            "giligili-android",
+                            "-p",
+                            "native-overlay",
+                            "--target",
+                            "aarch64-linux-android",
+                        ],
+                        &[
+                            mobile,
+                            "-p",
+                            "giligili-android",
+                            "--features",
+                            "screenshots",
+                            "--target",
+                            "aarch64-linux-android",
+                        ],
+                    ] {
+                        invocations.push(
+                            [
+                                &["--manifest-path"][..],
+                                args,
+                                &["--locked", "--no-deps", "--", "-D", "warnings"],
+                            ]
+                            .concat(),
+                        );
+                    }
+                }
+            }
+        }
+        other => bail!("Unknown check group {other}"),
+    }
+    Ok(invocations)
 }
 
 pub fn check(group: &str, mode: &str, snapshot: Option<&Snapshot<'_>>) -> Result<()> {
@@ -45,126 +221,15 @@ pub fn check(group: &str, mode: &str, snapshot: Option<&Snapshot<'_>>) -> Result
         }
         run(command.arg(mode).args(args))
     };
-    if group == "bench" {
-        if mode == "fmt" {
-            cargo(&["--manifest-path", "tools/bench/Cargo.toml", "--check"])?;
-        } else {
-            cargo(&[
-                "--profile",
-                "ci",
-                "--manifest-path",
-                "tools/bench/Cargo.toml",
-                "--locked",
-                "--all-targets",
-                "--",
-                "-D",
-                "warnings",
-            ])?;
-        }
-        return Ok(());
-    }
-    if group == "desktop" {
-        if mode == "fmt" {
-            cargo(&["--all", "--check"])?;
-        } else {
-            cargo(&[
-                "--profile",
-                "ci",
-                "--locked",
-                "--workspace",
-                "--all-targets",
-                "--",
-                "-D",
-                "warnings",
-            ])?;
-        }
-    } else {
-        let mpv = "apps/mobile/mpv/Cargo.toml";
-        let mobile = "apps/mobile/Cargo.toml";
-        if mode == "fmt" {
-            cargo(&["--manifest-path", mpv, "--check"])?;
-            cargo(&["--manifest-path", "ui/nsh/widgets/Cargo.toml", "--check"])?;
-            cargo(&[
-                "--manifest-path",
-                mobile,
-                "--check",
-                "-p",
-                "nsh-client",
-                "-p",
-                "mobile-client",
-                "-p",
-                "ui-nsh",
-                "-p",
-                "giligili-android",
-                "-p",
-                "giligili-tvos",
-                "-p",
-                "native-overlay",
-            ])?;
-        } else {
-            for args in [
-                &[mpv][..],
-                &[mobile, "-p", "ui-nsh-widgets"],
-                &[mobile, "--workspace"],
-                &[mobile, "-p", "ui-nsh", "--features", "screenshots"],
-            ] {
-                cargo(
-                    &[
-                        &["--manifest-path"][..],
-                        args,
-                        &["--locked", "--all-targets", "--no-deps", "--", "-D", "warnings"],
-                    ]
-                    .concat(),
-                )?;
-            }
-            if has_target("aarch64-linux-android", snapshot) {
-                for args in [
-                    &[mpv, "--target", "aarch64-linux-android"][..],
-                    &[
-                        mobile,
-                        "-p",
-                        "giligili-android",
-                        "-p",
-                        "native-overlay",
-                        "--target",
-                        "aarch64-linux-android",
-                    ],
-                    &[
-                        mobile,
-                        "-p",
-                        "giligili-android",
-                        "--features",
-                        "screenshots",
-                        "--target",
-                        "aarch64-linux-android",
-                    ],
-                ] {
-                    cargo(
-                        &[
-                            &["--manifest-path"][..],
-                            args,
-                            &["--locked", "--no-deps", "--", "-D", "warnings"],
-                        ]
-                        .concat(),
-                    )?;
-                }
-            }
-        }
-    }
-    if group == "desktop" && snapshot.is_none_or(|s| s.work.join("tools/ci/Cargo.toml").is_file()) {
-        if mode == "fmt" {
-            cargo(&["--manifest-path", "tools/ci/Cargo.toml", "--check"])?;
-        } else {
-            cargo(&[
-                "--manifest-path",
-                "tools/ci/Cargo.toml",
-                "--locked",
-                "--all-targets",
-                "--",
-                "-D",
-                "warnings",
-            ])?;
-        }
+    let check_env = CheckEnv {
+        has_tools_ci: snapshot.is_none_or(|s| s.work.join("tools/ci/Cargo.toml").is_file()),
+        has_tui: snapshot.is_none_or(|s| s.work.join("apps/tui/Cargo.toml").is_file()),
+        has_android_target: group == "mobile"
+            && mode == "clippy"
+            && has_target("aarch64-linux-android", snapshot),
+    };
+    for args in check_args(group, mode, check_env)? {
+        cargo(&args)?;
     }
     Ok(())
 }
@@ -242,16 +307,7 @@ pub fn pre_push() -> Result<()> {
     let root = common.parent().context("Missing repository root")?;
     let git_vars = git(&["rev-parse", "--local-env-vars"])?;
     for (head, jobs) in pending {
-        let mut groups = Vec::new();
-        if scope::DESKTOP.iter().any(|name| jobs.contains(name)) {
-            groups.push("desktop");
-        }
-        if jobs.contains("mobile") {
-            groups.push("mobile");
-        }
-        if scope::BENCH.iter().any(|name| jobs.contains(name)) {
-            groups.push("bench");
-        }
+        let groups = pre_push_groups(&jobs);
         if groups.is_empty() {
             continue;
         }
@@ -293,4 +349,78 @@ pub fn pre_push() -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pre_push_groups_include_tui_alongside_other_affected_groups() {
+        assert_eq!(pre_push_groups(&Jobs::new()), Vec::<&str>::new());
+        assert_eq!(pre_push_groups(&Jobs::from(["apple"])), Vec::<&str>::new());
+        assert_eq!(pre_push_groups(&Jobs::from(["tui"])), vec!["tui"]);
+        assert_eq!(pre_push_groups(&Jobs::from(["mobile", "tui"])), vec!["mobile", "tui"]);
+        assert_eq!(
+            pre_push_groups(&Jobs::from(["linux", "mobile", "tui", "bench_linux"])),
+            vec!["desktop", "mobile", "tui", "bench"]
+        );
+    }
+
+    #[test]
+    fn check_args_route_tui_explicitly_and_reject_unknown_groups() -> Result<()> {
+        let full = CheckEnv {
+            has_tools_ci: true,
+            has_tui: true,
+            has_android_target: false,
+        };
+        assert_eq!(
+            check_args("tui", "fmt", full)?,
+            vec![vec!["--manifest-path", "apps/tui/Cargo.toml", "--check"]]
+        );
+        assert_eq!(
+            check_args("tui", "clippy", full)?,
+            vec![vec![
+                "--manifest-path",
+                "apps/tui/Cargo.toml",
+                "--locked",
+                "--all-targets",
+                "--no-deps",
+                "--",
+                "-D",
+                "warnings",
+            ]]
+        );
+        let without_tui = CheckEnv { has_tui: false, ..full };
+        assert!(check_args("tui", "fmt", without_tui)?.is_empty());
+        assert!(check_args("tui", "clippy", without_tui)?.is_empty());
+        assert!(check_args("unknown", "fmt", full).is_err());
+        assert!(check_args("apple", "clippy", full).is_err());
+        assert!(check_args("tui", "test", full).is_err());
+        assert_eq!(
+            check_args("desktop", "fmt", CheckEnv { has_tools_ci: false, ..full })?.len(),
+            1
+        );
+        assert_eq!(check_args("desktop", "fmt", full)?.len(), 2);
+        assert_eq!(check_args("mobile", "clippy", full)?.len(), 4);
+        assert_eq!(
+            check_args("mobile", "clippy", CheckEnv { has_android_target: true, ..full })?.len(),
+            7
+        );
+        assert_eq!(
+            check_args("bench", "fmt", full)?,
+            vec![vec!["--manifest-path", "tools/bench/Cargo.toml", "--check"]]
+        );
+        let temp = tempfile::tempdir()?;
+        let snapshot = Snapshot {
+            root: temp.path(),
+            work: temp.path(),
+            cache: temp.path(),
+            toolchain: temp.path(),
+            git_vars: "",
+        };
+        check("tui", "fmt", Some(&snapshot))?;
+        check("tui", "clippy", Some(&snapshot))?;
+        Ok(())
+    }
 }

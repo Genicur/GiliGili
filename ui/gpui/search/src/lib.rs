@@ -983,7 +983,7 @@ impl SearchView {
         }
     }
 
-    pub fn refresh_local_blocks(&mut self, cx: &mut Context<Self>) {
+    fn refresh_local_blocks(&mut self, cx: &mut Context<Self>) {
         self.history = History::read(cx);
         cx.notify();
     }

@@ -501,6 +501,13 @@ impl Player {
             .replace(Some(Rc::new(on_complete)));
     }
 
+    #[cfg(test)]
+    pub(in crate::features) fn trigger_watch_later_complete_for_test(self, show_hint: bool) {
+        if let Some(cb) = self.watch_later_complete.get() {
+            cb(show_hint);
+        }
+    }
+
     pub(super) fn trigger_exit_detail(self) {
         if let Some(cb) = self.exit_detail.get() {
             cb();

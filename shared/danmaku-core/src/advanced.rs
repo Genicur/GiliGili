@@ -39,6 +39,7 @@ impl Item {
         self.start_ms + self.motion.duration * 1000.
     }
 
+    #[cfg(test)]
     pub fn next_change_ms(&self, now_ms: f64) -> Option<f64> {
         if self.motion.horizontal_scale.abs() < f32::EPSILON
             || (self.motion.alpha.0 <= 0. && self.motion.alpha.1 <= 0.)

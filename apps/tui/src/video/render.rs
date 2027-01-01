@@ -388,13 +388,8 @@ impl VideoOutput for Renderer<'_> {
     type Frame = Frame;
     type Capture = Infallible;
 
-    fn command(&mut self, command: VideoCommand, _: &Phase, _: &mut Measurements) -> Changes {
-        match command {
-            VideoCommand::Resize(size) => self.viewport = viewport(size, self.limit),
-            VideoCommand::SetMirror(mirror) => self.picture.set_mirrored(mirror),
-            _ => return Changes::default(),
-        }
-        Changes { redraw: true, ..Default::default() }
+    fn command(&mut self, _: VideoCommand, _: &Phase, _: &mut Measurements) -> Changes {
+        Changes::default()
     }
 
     fn capture(&self, request: Infallible) {

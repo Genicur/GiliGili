@@ -305,16 +305,12 @@ impl DetailView {
     }
 
     pub(super) fn set_audio_delay(&mut self, ms: i32, cx: &mut Context<Self>) {
-        let next = media_core::playback::normalize_audio_delay_ms(ms);
-        if self.media_prefs.audio_delay_ms == next {
-            return;
-        }
-        self.media_prefs.audio_delay_ms = next;
-        if let Some(active) = self.playback.active() {
-            active.player.send(Command::SetAudioDelay(next));
-        }
-        cx.emit(MediaChange::AudioDelay(next));
-        cx.notify();
+        ui_kit::ui::player::apply_audio_delay(
+            &mut self.media_prefs.audio_delay_ms,
+            ms,
+            self.playback.active().map(|active| active.player.as_ref()),
+            cx,
+        );
     }
 
     pub(super) fn bangumi_episode(&self) -> Option<NonZeroU64> {

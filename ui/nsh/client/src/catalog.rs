@@ -543,22 +543,6 @@ pub async fn load_with_priority(
         .await
 }
 
-pub async fn load_history(
-    client: &crate::Client,
-    route: Browse,
-    cursor: Option<Cursor>,
-    previous: Option<Arc<library::HistoryPage>>,
-) -> Result<Loaded, RequestError> {
-    load_history_with_mode(
-        client,
-        route,
-        cursor,
-        previous,
-        app_core::snapshots::SnapshotLoad::Open,
-    )
-    .await
-}
-
 pub async fn load_history_with_mode(
     client: &crate::Client,
     route: Browse,

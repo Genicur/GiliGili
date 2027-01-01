@@ -508,12 +508,24 @@ fn history_danmaku(item: &Value) -> Option<LiveDanmaku> {
             kind: number(&item["dm_type"]).unwrap_or(0),
         })
     })();
-    let reply_to = positive(&item["reply_mid"]).map(|uid| DanmakuSender {
+    build_live_danmaku(text, sender, medal, id, report, item, &item["emoticon"])
+}
+
+fn build_live_danmaku(
+    text: String,
+    sender: Option<DanmakuSender>,
+    medal: Option<DanmakuMedal>,
+    id: Option<String>,
+    report: Option<DanmakuReport>,
+    meta: &Value,
+    emoticon: &Value,
+) -> Option<LiveDanmaku> {
+    let reply_to = positive(&meta["reply_mid"]).map(|uid| DanmakuSender {
         uid,
-        name: nonempty(&item["reply_uname"]).unwrap_or_default().into(),
+        name: nonempty(&meta["reply_uname"]).unwrap_or_default().into(),
     });
-    let image = super::comments::emote_sources(&item["emoticon"]).find_map(picture_url);
-    let emotes = item["emots"]
+    let image = super::comments::emote_sources(emoticon).find_map(picture_url);
+    let emotes = meta["emots"]
         .as_object()
         .into_iter()
         .flatten()
@@ -655,33 +667,7 @@ fn danmaku(info: &[&RawValue]) -> Option<LiveDanmaku> {
             kind: number(&extra["dm_type"])?,
         })
     })();
-    let reply_to = positive(&extra["reply_mid"]).map(|uid| DanmakuSender {
-        uid,
-        name: nonempty(&extra["reply_uname"]).unwrap_or_default().into(),
-    });
-    let image = super::comments::emote_sources(&header[13]).find_map(picture_url);
-    let emotes = extra["emots"]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .filter_map(|(label, value)| {
-            (!label.is_empty()).then_some(())?;
-            Some((label.clone(), super::comments::emote_sources(value).find_map(picture_url)?))
-        })
-        .collect::<Vec<_>>();
-    if text.trim().is_empty() && image.is_none() {
-        return None;
-    }
-    Some(LiveDanmaku {
-        text,
-        sender,
-        medal,
-        image,
-        emotes,
-        id,
-        reply_to,
-        report,
-    })
+    build_live_danmaku(text, sender, medal, id, report, &extra, &header[13])
 }
 
 fn packet(operation: u32, body: &[u8]) -> Message {

@@ -66,36 +66,35 @@ pub fn is_packaged() -> io::Result<bool> {
     }
 }
 
-pub(crate) fn full_name() -> io::Result<Option<windows::core::HSTRING>> {
+fn query_appmodel_string(
+    missing_error: u32,
+    query: impl Fn(*mut u32, *mut u16) -> u32,
+) -> io::Result<Option<windows::core::HSTRING>> {
     let mut length = 0;
-    match unsafe { GetCurrentPackageFullName(&mut length, ptr::null_mut()) } {
+    match query(&mut length, ptr::null_mut()) {
         ERROR_INSUFFICIENT_BUFFER => {}
-        APPMODEL_ERROR_NO_PACKAGE => return Ok(None),
-        error => return Err(io::Error::from_raw_os_error(error as i32)),
+        status if status == missing_error => return Ok(None),
+        status => return Err(io::Error::from_raw_os_error(status as i32)),
     }
-    let mut name = vec![0; length as usize];
-    let status = unsafe { GetCurrentPackageFullName(&mut length, name.as_mut_ptr()) };
+    let mut buffer = vec![0; length as usize];
+    let status = query(&mut length, buffer.as_mut_ptr());
     if status != ERROR_SUCCESS {
         return Err(io::Error::from_raw_os_error(status as i32));
     }
-    name.truncate(length.saturating_sub(1) as usize);
-    Ok(Some(windows::core::HSTRING::from_wide(&name)))
+    buffer.truncate(length.saturating_sub(1) as usize);
+    Ok(Some(windows::core::HSTRING::from_wide(&buffer)))
+}
+
+pub(crate) fn full_name() -> io::Result<Option<windows::core::HSTRING>> {
+    query_appmodel_string(APPMODEL_ERROR_NO_PACKAGE, |len, buf| unsafe {
+        GetCurrentPackageFullName(len, buf)
+    })
 }
 
 pub(crate) fn application_user_model_id() -> io::Result<Option<windows::core::HSTRING>> {
-    let mut length = 0;
-    match unsafe { GetCurrentApplicationUserModelId(&mut length, ptr::null_mut()) } {
-        APPMODEL_ERROR_NO_APPLICATION => return Ok(None),
-        ERROR_INSUFFICIENT_BUFFER => {}
-        status => return Err(io::Error::from_raw_os_error(status as i32)),
-    }
-    let mut id = vec![0; length as usize];
-    let status = unsafe { GetCurrentApplicationUserModelId(&mut length, id.as_mut_ptr()) };
-    if status != ERROR_SUCCESS {
-        return Err(io::Error::from_raw_os_error(status as i32));
-    }
-    id.truncate(length.saturating_sub(1) as usize);
-    Ok(Some(windows::core::HSTRING::from_wide(&id)))
+    query_appmodel_string(APPMODEL_ERROR_NO_APPLICATION, |len, buf| unsafe {
+        GetCurrentApplicationUserModelId(len, buf)
+    })
 }
 
 pub fn default_apps_settings_url() -> Result<url::Url, url::ParseError> {

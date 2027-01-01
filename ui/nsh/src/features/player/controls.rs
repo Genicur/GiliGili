@@ -293,6 +293,19 @@ impl Player {
         self.command("play", Value::Null);
     }
 
+    pub(super) fn error_overlay(self) -> impl IntoElement {
+        let ctx = self.shell.ui_ctx;
+        dynamic(move || {
+            let (message, cta) = self.error_snapshot()?.notice();
+            Some(crate::kit::player_chrome::status_overlay(
+                ctx,
+                message,
+                Some(cta),
+                Some(Rc::new(move || self.command("play", Value::Null))),
+            ))
+        })
+    }
+
     pub(super) fn buffering_message(self) -> impl IntoElement {
         const WAIT_DELAY: Duration = Duration::from_millis(200);
         const VIDEO_DELAY: Duration = Duration::from_millis(500);

@@ -1,4 +1,4 @@
-use std::num::NonZeroU64;
+use std::{io::Read, num::NonZeroU64, path::Path};
 
 use app_core::{
     Application,
@@ -115,7 +115,7 @@ pub(super) fn open(
                     if let Some(path) = prompt.await {
                         let _ = cx.update(|window, cx| {
                             dialog_view.update(cx, |this, cx| {
-                                this.decode_image(move || std::fs::read(path).ok(), cx)
+                                this.decode_image(move || read_image_file(&path), cx)
                             });
                             show(dialog_view, window, cx);
                         });
@@ -274,7 +274,7 @@ impl AuthorizeDevice {
     fn drop_image(&mut self, paths: &ExternalPaths, cx: &mut Context<Self>) {
         if let [path] = paths.paths() {
             let path = path.clone();
-            self.decode_image(move || std::fs::read(path).ok(), cx);
+            self.decode_image(move || read_image_file(&path), cx);
         } else {
             self.error = Some("请一次选择一张图片".into());
             cx.notify();
@@ -289,7 +289,7 @@ impl AuthorizeDevice {
         self.work = Some(cx.spawn_in(window, async move |view, cx| {
             let Some(path) = prompt.await else { return };
             let _ = view.update(cx, |this, cx| {
-                this.decode_image(move || std::fs::read(path).ok(), cx);
+                this.decode_image(move || read_image_file(&path), cx);
             });
         }));
     }
@@ -667,6 +667,21 @@ impl Render for AuthorizeDevice {
     }
 }
 
+fn read_image_file(path: &Path) -> Option<Vec<u8>> {
+    read_bounded_file(path, qr::MAX_IMAGE_BYTES)
+}
+
+fn read_bounded_file(path: &Path, max_bytes: usize) -> Option<Vec<u8>> {
+    let file = std::fs::File::open(path).ok()?;
+    let limit = max_bytes as u64;
+    if file.metadata().is_ok_and(|meta| meta.is_file() && meta.len() > limit) {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(limit.saturating_add(1)).read_to_end(&mut bytes).ok()?;
+    (bytes.len() <= max_bytes).then_some(bytes)
+}
+
 fn inspect_device_login(
     api: &Application,
     mid: NonZeroU64,
@@ -804,5 +819,29 @@ mod tests {
         cx.run_until_parked();
         assert!(!cx.update(|window, cx| window.has_active_dialog(cx)));
         Ok(())
+    }
+
+    #[test]
+    fn read_bounded_file_rejects_files_larger_than_limit() {
+        let dir = std::env::temp_dir().join(format!("giligili-authorize-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let exact = dir.join("exact.bin");
+        let over = dir.join("over.bin");
+        std::fs::write(&exact, vec![7u8; 16]).unwrap();
+        std::fs::write(&over, vec![7u8; 17]).unwrap();
+
+        assert_eq!(read_bounded_file(&exact, 16).unwrap().len(), 16);
+        assert!(read_bounded_file(&over, 16).is_none());
+        assert_eq!(read_image_file(&exact).unwrap().len(), 16);
+        assert!(read_image_file(&dir.join("missing.bin")).is_none());
+
+        let too_large = dir.join("too_large.bin");
+        let file = std::fs::File::create(&too_large).unwrap();
+        file.set_len((qr::MAX_IMAGE_BYTES as u64) + 1).unwrap();
+        drop(file);
+        assert!(read_image_file(&too_large).is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

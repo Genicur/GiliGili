@@ -52,6 +52,22 @@ pub struct AppTarget {
     pub kind: TargetKind,
 }
 
+#[cfg(any(target_os = "linux", windows))]
+impl AppTarget {
+    pub fn executable(name: TargetName, executable: PathBuf, bundle_id: Option<&str>) -> Self {
+        Self {
+            name,
+            path: executable.clone(),
+            executable,
+            bundle_id: bundle_id.map(str::to_owned),
+            version: None,
+            build: None,
+            architectures: vec![std::env::consts::ARCH.into()],
+            kind: TargetKind::Executable,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TargetKind {

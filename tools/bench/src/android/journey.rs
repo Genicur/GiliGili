@@ -1,5 +1,5 @@
 use super::{
-    ACTIVITY, Device, Logs, PACKAGE, Target, allocate, distribution, parse_log_line, parse_memory,
+    Device, Logs, PACKAGE, Target, allocate, distribution, focused, parse_log_line, parse_memory,
     parse_proc, parse_refresh, parse_thermal, private_file,
 };
 use crate::core::process;
@@ -21,17 +21,6 @@ pub(super) struct Options {
     height: u32,
     #[arg(long,default_value_t=50,value_parser=clap::value_parser!(u32).range(10..=600))]
     seconds: u32,
-}
-
-fn focused(raw: &str) -> bool {
-    raw.lines().any(|line| {
-        line.trim()
-            .strip_prefix("mCurrentFocus=Window{")
-            .and_then(|s| s.strip_suffix('}'))
-            .filter(|s| !s.contains(['{', '}']))
-            .and_then(|s| s.rsplit_once(char::is_whitespace))
-            .is_some_and(|(_, activity)| activity == ACTIVITY)
-    })
 }
 
 fn controls(raw: &str) -> Result<HashMap<String, (u32, u32)>> {
@@ -360,6 +349,7 @@ pub(super) fn run(options: Options) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::ACTIVITY;
     use super::*;
 
     #[test]

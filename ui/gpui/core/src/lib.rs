@@ -2,7 +2,7 @@ pub mod accounts;
 pub mod actions;
 pub mod browser;
 pub mod card_follow;
-pub use platform::{PlatformCapabilities, capabilities};
+pub use platform::capabilities;
 pub use ui_model::messages as message_settings;
 pub use ui_model::{
     content_links, design, detail, device_login, dynamics, export, format, gallery, motion, notes,

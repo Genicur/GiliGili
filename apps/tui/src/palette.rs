@@ -571,7 +571,9 @@ fn category(command: &Command, playback: Playback) -> &'static str {
         Action::Key("palette" | "help") => "应用",
         Action::Press(KeyCode::Char('S'), _) => "播放",
         Action::Press(..) if matches!(playback, Playback::File { .. }) => "播放",
+        Action::Press(KeyCode::Char('d' | 'u'), KeyModifiers::CONTROL) => "页面",
         Action::Press(..) | Action::Key("left" | "right" | "down" | "up") => "导航",
+        Action::Key("forward" | "rewind") if playback == Playback::Live => "导航",
         Action::Key("ok") if playback != Playback::Gallery => "导航",
         Action::Settings(_) => "设置",
         Action::Search(_)
@@ -593,8 +595,8 @@ fn category(command: &Command, playback: Playback) -> &'static str {
         | Action::Speed(_) => "播放",
         Action::Navigate("refresh" | "first" | "last" | "previousTab" | "nextTab") => "页面",
         Action::Navigate(_) | Action::Shortcut("secondary-b") => "导航",
-        Action::Key("pageUp" | "pageDown") if command.2.starts_with("Ctrl+") => "页面",
         Action::Key(_) if playback == Playback::Gallery => "图片",
+        Action::Key("sort") => "页面",
         Action::Key("menu") if !matches!(playback, Playback::Video | Playback::Live) => "页面",
         Action::Shortcut(_)
             if matches!(command.1, "like" | "coin" | "favorite" | "follow" | "send" | "copy link") =>
@@ -2648,5 +2650,172 @@ mod tests {
             panel.handle(ctrl('u'));
         }
         assert_eq!(panel.selected, 0);
+    }
+
+    #[test]
+    fn command_categories_match_each_playback_mode() {
+        let find_category = |rows: &[Command], action: Action, playback: Playback| {
+            rows.iter()
+                .find(|row| row.3 == action)
+                .map(|row| category(row, playback))
+        };
+
+        for mode in [
+            Playback::Idle,
+            Playback::Video,
+            Playback::Live,
+            Playback::Mini,
+            Playback::MiniLive,
+            Playback::Gallery,
+            Playback::Reading,
+        ] {
+            let rows = commands(mode, &[]);
+            assert_eq!(
+                find_category(&rows, Action::Press(KeyCode::Char('d'), KeyModifiers::CONTROL), mode),
+                Some("页面"),
+                "{mode:?} page down"
+            );
+            assert_eq!(
+                find_category(&rows, Action::Press(KeyCode::Char('u'), KeyModifiers::CONTROL), mode),
+                Some("页面"),
+                "{mode:?} page up"
+            );
+            if mode != Playback::Gallery {
+                assert_eq!(
+                    find_category(&rows, Action::Press(KeyCode::Tab, KeyModifiers::NONE), mode),
+                    Some("导航"),
+                    "{mode:?} tab"
+                );
+                assert_eq!(
+                    find_category(&rows, Action::Press(KeyCode::BackTab, KeyModifiers::SHIFT), mode),
+                    Some("导航"),
+                    "{mode:?} backtab"
+                );
+            }
+        }
+
+        let reading = commands(Playback::Reading, &[]);
+        assert_eq!(find_category(&reading, Action::Key("sort"), Playback::Reading), Some("页面"));
+        assert_eq!(find_category(&reading, Action::Key("menu"), Playback::Reading), Some("页面"));
+        assert!(
+            reading.iter().all(|row| category(row, Playback::Reading) != "播放"),
+            "reading mode should not classify any command as 播放"
+        );
+        let mut reading_panel = Palette::commands(Playback::Reading, false, &[]);
+        reading_panel.handle(Event::Paste("页面".into()));
+        assert!(reading_panel.results.iter().any(|row| row.3 == Action::Key("sort")));
+        assert!(
+            reading_panel
+                .results
+                .iter()
+                .any(|row| row.3 == Action::Press(KeyCode::Char('d'), KeyModifiers::CONTROL))
+        );
+
+        for mode in [Playback::Mini, Playback::MiniLive] {
+            let mini_reading = Palette::commands(mode, false, &[]).with_reading(true);
+            assert_eq!(find_category(&mini_reading.commands, Action::Key("sort"), mode), Some("页面"));
+            assert_eq!(
+                find_category(&mini_reading.commands, Action::Navigate("mini"), mode),
+                Some("播放")
+            );
+        }
+
+        let file_mode = Playback::File { subtitles: true };
+        let file_rows = commands(file_mode, &[]);
+        for row in &file_rows {
+            let expected = match row.3 {
+                Action::Press(..) => Some("播放"),
+                Action::Key("palette" | "help") | Action::Quit => Some("应用"),
+                _ => None,
+            };
+            assert_eq!(Some(category(row, file_mode)), expected, "{}", row.0);
+        }
+
+        let video = commands(Playback::Video, &[]);
+        assert_eq!(find_category(&video, STORYBOARD, Playback::Video), Some("播放"));
+        assert_eq!(find_category(&video, Action::Key("menu"), Playback::Video), Some("播放"));
+        assert_eq!(find_category(&video, Action::Key("forward"), Playback::Video), Some("播放"));
+        assert_eq!(find_category(&video, Action::Key("rewind"), Playback::Video), Some("播放"));
+        assert_eq!(
+            find_category(&video, Action::Navigate("locate"), Playback::Video),
+            Some("搜索")
+        );
+        assert_eq!(
+            find_category(&video, Action::Navigate("screenshot"), Playback::Video),
+            Some("播放")
+        );
+        assert_eq!(
+            video
+                .iter()
+                .find(|row| row.1 == "like")
+                .map(|row| category(row, Playback::Video)),
+            Some("互动")
+        );
+
+        let live = commands(Playback::Live, &[]);
+        assert_eq!(find_category(&live, Action::Key("toggle"), Playback::Live), Some("播放"));
+        assert_eq!(find_category(&live, Action::Key("menu"), Playback::Live), Some("播放"));
+        assert_eq!(find_category(&live, Action::Key("forward"), Playback::Live), Some("导航"));
+        assert_eq!(find_category(&live, Action::Key("rewind"), Playback::Live), Some("导航"));
+
+        let gallery = commands(Playback::Gallery, &[]);
+        for key_name in ["pageUp", "pageDown", "+", "-", "r", "ok"] {
+            assert_eq!(
+                find_category(&gallery, Action::Key(key_name), Playback::Gallery),
+                Some("图片")
+            );
+        }
+
+        let preview = commands(Playback::Preview, &[]);
+        assert_eq!(
+            find_category(&preview, Action::Key("toggle"), Playback::Preview),
+            Some("速览")
+        );
+        assert_eq!(
+            find_category(&preview, Action::Navigate("back"), Playback::Preview),
+            Some("导航")
+        );
+
+        let history = commands(Playback::HistoryBatch, &[]);
+        assert_eq!(
+            find_category(&history, Action::Key("menu"), Playback::HistoryBatch),
+            Some("历史")
+        );
+        assert_eq!(
+            find_category(&history, Action::Navigate("back"), Playback::HistoryBatch),
+            Some("导航")
+        );
+
+        let card = Card {
+            id: "1".into(),
+            copy: true,
+            creator: true,
+            preview: true,
+            later: Some(false),
+        };
+        let idle = Palette::commands(Playback::Idle, false, &[])
+            .with_card(Some(&card))
+            .with_find(true, true);
+        assert_eq!(
+            find_category(&idle.commands, Action::Key("menu"), Playback::Idle),
+            Some("页面")
+        );
+        assert_eq!(
+            find_category(&idle.commands, Action::Card("copy", "1".into()), Playback::Idle),
+            Some("卡片")
+        );
+        assert_eq!(
+            find_category(&idle.commands, Action::Find(String::new()), Playback::Idle),
+            Some("搜索")
+        );
+        assert_eq!(
+            find_category(&idle.commands, Action::RepeatFind(false), Playback::Idle),
+            Some("搜索")
+        );
+        assert_eq!(
+            find_category(&idle.commands, Action::Navigate("jump"), Playback::Idle),
+            Some("导航")
+        );
+        assert!(idle.commands.iter().all(|row| category(row, Playback::Idle) != "播放"));
     }
 }

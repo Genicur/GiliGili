@@ -272,7 +272,6 @@ dependencies = [
  "chrono",
  "http",
  "media-core",
- "serde",
  "serde_json",
  "url",
 ]

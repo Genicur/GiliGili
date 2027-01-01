@@ -51,13 +51,9 @@ use http::HeaderValue;
 use serde_json::{Value, json};
 
 use crate::live::{
-    call_bili_json_opts, parse_duration_text, parse_dynamic_feed_for_source, parse_u64_field,
-    proxy_image_url, strip_html_tags,
+    call_bili_json_opts, encode_form_pairs, parse_duration_text, parse_dynamic_feed_for_source,
+    parse_u64_field, proxy_image_url, strip_html_tags, unsupported,
 };
-
-fn browser_unsupported(feature: &str) -> RequestError {
-    RequestError::Unavailable(format!("浏览器端暂不支持{feature}。"))
-}
 
 fn require_cookie_and_csrf(
     session: Option<&Session>,
@@ -119,11 +115,19 @@ impl LiveSpaceSession {
         page: u64,
     ) -> Result<ContentPage, RequestError> {
         let pn = page.max(1);
-        let kw: String = url::form_urlencoded::byte_serialize(keyword.trim().as_bytes()).collect();
-        let path = format!("/x/space/wbi/arc/search?mid={uid}&ps=30&pn={pn}&order=pubdate&keyword={kw}");
+        let uid_str = uid.to_string();
+        let pn_str = pn.to_string();
+        let query = encode_form_pairs([
+            ("mid", uid_str.as_str()),
+            ("ps", "30"),
+            ("pn", pn_str.as_str()),
+            ("order", "pubdate"),
+            ("keyword", keyword.trim()),
+        ]);
+        let path = format!("/x/space/wbi/arc/search?{query}");
         let referer = Self::space_referer(uid);
         let cookie = self.cookie();
-        let (data, _) = call_bili_json_opts(
+        let data = call_bili_json_opts(
             &self.api_base,
             "api",
             "GET",
@@ -202,7 +206,7 @@ impl SpaceSession for LiveSpaceSession {
         }
         let cookie = self.cookie();
         let path = format!("/x/relation?fid={target}");
-        let (data, _) = call_bili_json_opts(
+        let data = call_bili_json_opts(
             &self.api_base,
             "api",
             "GET",
@@ -229,7 +233,7 @@ impl SpaceSession for LiveSpaceSession {
         for chunk in targets.chunks(20) {
             let fids = chunk.iter().map(ToString::to_string).collect::<Vec<_>>().join(",");
             let path = format!("/x/relation/relations?fids={fids}");
-            if let Ok((data, _)) = call_bili_json_opts(
+            if let Ok(data) = call_bili_json_opts(
                 &self.api_base,
                 "api",
                 "GET",
@@ -282,14 +286,18 @@ impl SpaceSession for LiveSpaceSession {
             RelationList::Blacklist => (format!("/x/relation/blacks?pn={page}&ps=20"), "list"),
             RelationList::QuietFollowing(_) => (format!("/x/relation/whispers?pn={page}&ps=20"), "list"),
             RelationList::SearchFollowing { owner, name } => {
-                let kw: String = url::form_urlencoded::byte_serialize(name.trim().as_bytes()).collect();
-                (
-                    format!("/x/relation/followings/search?vmid={owner}&pn={page}&ps=20&name={kw}"),
-                    "list",
-                )
+                let owner_str = owner.to_string();
+                let page_str = page.to_string();
+                let query = encode_form_pairs([
+                    ("vmid", owner_str.as_str()),
+                    ("pn", page_str.as_str()),
+                    ("ps", "20"),
+                    ("name", name.trim()),
+                ]);
+                (format!("/x/relation/followings/search?{query}"), "list")
             }
         };
-        let (data, _) = call_bili_json_opts(
+        let data = call_bili_json_opts(
             &self.api_base,
             "api",
             "GET",
@@ -344,7 +352,7 @@ impl SpaceSession for LiveSpaceSession {
     fn relationship_counts(&self, uid: NonZeroU64) -> Result<(u64, u64), RequestError> {
         let cookie = self.cookie();
         let path = format!("/x/relation/stat?vmid={uid}");
-        let (data, _) = call_bili_json_opts(
+        let data = call_bili_json_opts(
             &self.api_base,
             "api",
             "GET",
@@ -365,7 +373,7 @@ impl SpaceSession for LiveSpaceSession {
             return Ok(Vec::new());
         }
         let cookie = self.cookie();
-        let (data, _) = call_bili_json_opts(
+        let data = call_bili_json_opts(
             &self.api_base,
             "api",
             "GET",
@@ -438,8 +446,7 @@ impl SpaceSession for LiveSpaceSession {
                 .map(|_| ())
             }
             RelationEdit::CreateGroup(name) => {
-                let encoded: String = url::form_urlencoded::byte_serialize(name.as_bytes()).collect();
-                let body = format!("tag={encoded}&csrf={csrf}");
+                let body = encode_form_pairs([("tag", name.as_str()), ("csrf", csrf.as_str())]);
                 call_bili_json_opts(
                     &self.api_base,
                     "api",
@@ -454,8 +461,12 @@ impl SpaceSession for LiveSpaceSession {
                 .map(|_| ())
             }
             RelationEdit::RenameGroup(group, name) => {
-                let encoded: String = url::form_urlencoded::byte_serialize(name.as_bytes()).collect();
-                let body = format!("tagid={}&name={encoded}&csrf={csrf}", group.0);
+                let tagid = group.0.to_string();
+                let body = encode_form_pairs([
+                    ("tagid", tagid.as_str()),
+                    ("name", name.as_str()),
+                    ("csrf", csrf.as_str()),
+                ]);
                 call_bili_json_opts(
                     &self.api_base,
                     "api",
@@ -501,7 +512,7 @@ impl SpaceSession for LiveSpaceSession {
                 .map(|_| ())
             }
             RelationEdit::SortGroups(_) | RelationEdit::Report { .. } => {
-                Err(browser_unsupported("该关系管理操作"))
+                Err(unsupported("该关系管理操作"))
             }
         }
     }
@@ -531,23 +542,25 @@ impl SpaceSession for LiveSpaceSession {
         let cookie = self.cookie();
         let referer = format!("https://space.bilibili.com/{uid}/dynamic");
         let path = if !keyword.trim().is_empty() {
-            let kw: String = url::form_urlencoded::byte_serialize(keyword.trim().as_bytes()).collect();
-            format!(
-                "/x/polymer/web-dynamic/v1/feed/space/search?host_mid={uid}&keyword={kw}&page={}",
-                page.max(1)
-            )
+            let uid_str = uid.to_string();
+            let page_str = page.max(1).to_string();
+            let query = encode_form_pairs([
+                ("host_mid", uid_str.as_str()),
+                ("keyword", keyword.trim()),
+                ("page", page_str.as_str()),
+            ]);
+            format!("/x/polymer/web-dynamic/v1/feed/space/search?{query}")
         } else {
             let mut p = format!(
                 "/x/polymer/web-dynamic/v1/feed/space?host_mid={uid}&timezone_offset=-480&features=itemOpusStyle,listOnlyfans,opusBigCover,onlyfansVote,decorationCard,onlyfansAssetsV2,forwardListHidden,ugcDelete,onlyfansQaCard,commentsNewVersion,avatarAutoTheme,sunflowerStyle,cardsEnhance,eva3CardOpus,eva3CardVideo,eva3CardComment,eva3CardVote,eva3CardUser"
             );
             if let Some(off) = offset.filter(|s| !s.is_empty()) {
-                let encoded: String = url::form_urlencoded::byte_serialize(off.as_bytes()).collect();
-                p.push_str("&offset=");
-                p.push_str(&encoded);
+                p.push('&');
+                p.push_str(&encode_form_pairs([("offset", off)]));
             }
             p
         };
-        let (data, _) = call_bili_json_opts(
+        let data = call_bili_json_opts(
             &self.api_base,
             "api",
             "GET",
@@ -592,7 +605,7 @@ impl SpaceSession for LiveSpaceSession {
             }
             _ => return Ok(ContentPage::done(Vec::new())),
         };
-        let (data, _) = call_bili_json_opts(
+        let data = call_bili_json_opts(
             &self.api_base,
             "api",
             "GET",
@@ -661,7 +674,7 @@ impl SpaceSession for LiveSpaceSession {
         let pn = page.max(1);
         let cookie = self.cookie();
         let path = format!("/x/space/fav/season/list?season_id={id}&pn={pn}&ps=20");
-        let (data, _) = call_bili_json_opts(
+        let data = call_bili_json_opts(
             &self.api_base,
             "api",
             "GET",
@@ -734,7 +747,7 @@ impl SpaceSession for LiveSpaceSession {
         let cookie = self.cookie();
         let referer = Self::space_referer(uid);
         let path = format!("/x/space/wbi/acc/info?mid={uid}");
-        let (data, _) = call_bili_json_opts(
+        let data = call_bili_json_opts(
             &self.api_base,
             "api",
             "GET",
@@ -824,7 +837,7 @@ impl SpaceSession for LiveSpaceSession {
 
     fn mine_dynamic_count(&self) -> Result<u64, RequestError> {
         let cookie = self.cookie();
-        let (data, _) = call_bili_json_opts(
+        let data = call_bili_json_opts(
             &self.api_base,
             "api",
             "GET",
@@ -841,7 +854,7 @@ impl SpaceSession for LiveSpaceSession {
     fn medals(&self, uid: NonZeroU64) -> Result<Vec<SpaceMedal>, RequestError> {
         let cookie = self.cookie();
         let path = format!("/xlive/web-ucenter/user/MedalWall?target_id={uid}");
-        if let Ok((data, _)) = call_bili_json_opts(
+        if let Ok(data) = call_bili_json_opts(
             &self.api_base,
             "live",
             "GET",
@@ -905,7 +918,7 @@ impl LiveOwnSpaceSession {
 impl OwnSpaceSession for LiveOwnSpaceSession {
     fn summary(&self) -> Result<ProfileSummary, RequestError> {
         let cookie = self.cookie();
-        let (nav, _) = call_bili_json_opts(
+        let nav = call_bili_json_opts(
             &self.api_base,
             "api",
             "GET",
@@ -963,7 +976,7 @@ impl OwnSpaceSession for LiveOwnSpaceSession {
 
     fn profile(&self) -> Result<AccountProfile, RequestError> {
         let cookie = self.cookie();
-        let (data, _) = call_bili_json_opts(
+        let data = call_bili_json_opts(
             &self.api_base,
             "api",
             "GET",
@@ -996,21 +1009,18 @@ impl OwnSpaceSession for LiveOwnSpaceSession {
 
     fn save_profile(&self, fields: &ProfileFields) -> Result<(), RequestError> {
         let (cookie, csrf) = require_cookie_and_csrf(Some(&self.session), self.buvid.as_ref())?;
-        let uname: String = url::form_urlencoded::byte_serialize(fields.uname.as_bytes()).collect();
-        let sign: String =
-            url::form_urlencoded::byte_serialize(fields.sign.as_deref().unwrap_or("").as_bytes())
-                .collect();
-        let birthday: String =
-            url::form_urlencoded::byte_serialize(fields.birthday.as_deref().unwrap_or("").as_bytes())
-                .collect();
         let sex = match fields.sex {
             Sex::Male => "男",
             Sex::Female => "女",
             Sex::Private => "保密",
         };
-        let sex_enc: String = url::form_urlencoded::byte_serialize(sex.as_bytes()).collect();
-        let body =
-            format!("uname={uname}&usersign={sign}&sex={sex_enc}&birthday={birthday}&csrf={csrf}");
+        let body = encode_form_pairs([
+            ("uname", fields.uname.as_str()),
+            ("usersign", fields.sign.as_deref().unwrap_or("")),
+            ("sex", sex),
+            ("birthday", fields.birthday.as_deref().unwrap_or("")),
+            ("csrf", csrf.as_str()),
+        ]);
         call_bili_json_opts(
             &self.api_base,
             "api",
@@ -1026,17 +1036,17 @@ impl OwnSpaceSession for LiveOwnSpaceSession {
     }
 
     fn upload_avatar(&self, _path: &Path) -> Result<(), RequestError> {
-        Err(browser_unsupported("从本地文件路径上传头像"))
+        Err(unsupported("从本地文件路径上传头像"))
     }
 
     fn upload_avatar_bytes(&self, _bytes: &[u8]) -> Result<(), RequestError> {
-        Err(browser_unsupported("在浏览器中上传头像"))
+        Err(unsupported("上传头像"))
     }
 
     fn privacy(&self) -> Result<Vec<PrivacySetting>, RequestError> {
         let cookie = self.cookie();
         let path = format!("/x/space/setting/app?mid={}", self.session.account().mid);
-        let (data, _) = call_bili_json_opts(
+        let data = call_bili_json_opts(
             &self.api_base,
             "api",
             "GET",
@@ -1088,7 +1098,7 @@ impl OwnSpaceSession for LiveOwnSpaceSession {
 
     fn devices(&self) -> Result<Vec<LoginDevice>, RequestError> {
         let cookie = self.cookie();
-        let (data, _) = call_bili_json_opts(
+        let data = call_bili_json_opts(
             &self.api_base,
             "passport",
             "GET",
@@ -1120,7 +1130,7 @@ impl OwnSpaceSession for LiveOwnSpaceSession {
 
     fn login_history(&self) -> Result<Vec<LoginRecord>, RequestError> {
         let cookie = self.cookie();
-        let (data, _) = call_bili_json_opts(
+        let data = call_bili_json_opts(
             &self.api_base,
             "api",
             "GET",
@@ -1148,7 +1158,7 @@ impl OwnSpaceSession for LiveOwnSpaceSession {
 
     fn coin_history(&self) -> Result<Vec<BalanceRecord>, RequestError> {
         let cookie = self.cookie();
-        let (data, _) = call_bili_json_opts(
+        let data = call_bili_json_opts(
             &self.api_base,
             "api",
             "GET",
@@ -1179,7 +1189,7 @@ impl OwnSpaceSession for LiveOwnSpaceSession {
 
     fn experience_history(&self) -> Result<Vec<BalanceRecord>, RequestError> {
         let cookie = self.cookie();
-        let (data, _) = call_bili_json_opts(
+        let data = call_bili_json_opts(
             &self.api_base,
             "api",
             "GET",
@@ -1218,7 +1228,72 @@ pub(crate) struct LiveInteractionSession {
 struct UnsupportedTrace;
 impl TraceSession for UnsupportedTrace {
     fn prepare(self: Box<Self>) -> Result<PendingTrace, RequestError> {
-        Err(browser_unsupported("直播心跳上报"))
+        Err(unsupported("直播心跳上报"))
+    }
+}
+
+struct LiveSendRequest {
+    path: &'static str,
+    referer: String,
+    body: String,
+    wbi: bool,
+}
+
+fn build_live_danmaku_send_request(
+    room: NonZeroU64,
+    outgoing: OutgoingDanmaku<'_>,
+    csrf: &str,
+    rnd: u64,
+) -> LiveSendRequest {
+    let rnd_str = rnd.to_string();
+    let room_str = room.to_string();
+    let mut fields: Vec<(&str, String)> = vec![
+        ("csrf", csrf.to_owned()),
+        ("csrf_token", csrf.to_owned()),
+        ("bubble", "0".to_owned()),
+        ("color", "16777215".to_owned()),
+        ("mode", "1".to_owned()),
+        ("fontsize", "25".to_owned()),
+        ("rnd", rnd_str),
+        ("roomid", room_str),
+    ];
+    match outgoing {
+        OutgoingDanmaku::Text { message, reply } => {
+            fields.extend([
+                ("msg", message.to_owned()),
+                ("room_type", "0".to_owned()),
+                ("jumpfrom", "0".to_owned()),
+                (
+                    "reply_mid",
+                    reply.map_or_else(|| "0".to_owned(), |reply| reply.uid.to_string()),
+                ),
+                ("reply_attr", "0".to_owned()),
+                (
+                    "replay_dmid",
+                    reply
+                        .and_then(|reply| reply.id.as_deref())
+                        .unwrap_or_default()
+                        .to_owned(),
+                ),
+                ("statistics", r#"{"appId":100,"platform":5}"#.to_owned()),
+                ("reply_type", "0".to_owned()),
+                ("reply_uname", String::new()),
+            ]);
+        }
+        OutgoingDanmaku::Emote(unique) => {
+            fields.extend([
+                ("msg", unique.to_owned()),
+                ("dm_type", "1".to_owned()),
+                ("emoticonOptions", "[object Object]".to_owned()),
+            ]);
+        }
+    }
+    let body = encode_form_pairs(fields.iter().map(|(k, v)| (*k, v.as_str())));
+    LiveSendRequest {
+        path: "/msg/send?web_location=444.8",
+        referer: format!("https://live.bilibili.com/{room}"),
+        body,
+        wbi: true,
     }
 }
 
@@ -1236,25 +1311,18 @@ impl LiveInteraction for LiveInteractionSession {
 
     fn send(&self, room: NonZeroU64, outgoing: OutgoingDanmaku<'_>) -> Result<(), RequestError> {
         let (cookie, csrf) = require_cookie_and_csrf(self.session.as_ref(), self.buvid.as_ref())?;
-        let text = match outgoing {
-            OutgoingDanmaku::Text { message, .. } => message,
-            OutgoingDanmaku::Emote(unique) => unique,
-        };
-        let encoded: String = url::form_urlencoded::byte_serialize(text.as_bytes()).collect();
         let rnd = (media_core::time::unix_ms() / 1000.0) as u64;
-        let body = format!(
-            "bubble=0&msg={encoded}&color=16777215&mode=1&room_type=0&jumpfrom=0&fontsize=25&rnd={rnd}&roomid={room}&csrf={csrf}&csrf_token={csrf}"
-        );
+        let request = build_live_danmaku_send_request(room, outgoing, &csrf, rnd);
         call_bili_json_opts(
             &self.api_base,
             "live",
             "POST",
-            "/msg/send",
+            request.path,
             Some(&cookie),
-            Some(&body),
+            Some(&request.body),
+            request.wbi,
             false,
-            false,
-            Some("https://live.bilibili.com/"),
+            Some(&request.referer),
         )
         .map(|_| ())
     }
@@ -1268,7 +1336,7 @@ impl LiveInteraction for LiveInteractionSession {
         _room: NonZeroU64,
         _edit: &ShieldEdit,
     ) -> Result<Option<ShieldUser>, RequestError> {
-        Err(browser_unsupported("直播间屏蔽规则同步"))
+        Err(unsupported("直播间屏蔽规则同步"))
     }
 
     fn report(
@@ -1277,7 +1345,7 @@ impl LiveInteraction for LiveInteractionSession {
         _message: &LiveDanmaku,
         _reason: LiveReportReason,
     ) -> Result<(), RequestError> {
-        Err(browser_unsupported("直播弹幕举报"))
+        Err(unsupported("直播弹幕举报"))
     }
 
     fn medals(
@@ -1290,7 +1358,7 @@ impl LiveInteraction for LiveInteractionSession {
     }
 
     fn wear(&self, _room: NonZeroU64, _medal: Option<NonZeroU64>) -> Result<(), RequestError> {
-        Err(browser_unsupported("粉丝勋章佩戴切换"))
+        Err(unsupported("粉丝勋章佩戴切换"))
     }
 
     fn medal_display(&self, _room: NonZeroU64) -> Result<MedalDisplay, RequestError> {
@@ -1303,7 +1371,7 @@ impl LiveInteraction for LiveInteractionSession {
         _option: MedalDisplayOption,
         _value: bool,
     ) -> Result<(), RequestError> {
-        Err(browser_unsupported("粉丝勋章显示设置"))
+        Err(unsupported("粉丝勋章显示设置"))
     }
 
     fn ranking(
@@ -1323,7 +1391,7 @@ impl LiveInteraction for LiveInteractionSession {
     ) -> Result<LiveLike, RequestError> {
         let (cookie, csrf) = require_cookie_and_csrf(self.session.as_ref(), self.buvid.as_ref())?;
         let Some(anchor_id) = anchor else {
-            return Err(browser_unsupported("直播间点赞"));
+            return Err(unsupported("直播间点赞"));
         };
         let uid = self.session.as_ref().map(|s| s.account().mid.get()).unwrap_or(0);
         let body = format!(
@@ -1393,7 +1461,7 @@ impl MessagesSession for LiveMessagesSession {
             "/svr_sync/v1/svr_sync/fetch_session_msgs?talker_id={}&session_type={session_type}&size=30&sender_device_id=1",
             id.uid()
         );
-        let (data, _) = call_bili_json_opts(
+        let data = call_bili_json_opts(
             &self.api_base,
             "vc",
             "GET",
@@ -1443,17 +1511,26 @@ impl MessagesSession for LiveMessagesSession {
         let (cookie, csrf) = require_cookie_and_csrf(Some(&self.session), self.buvid.as_ref())?;
         let text = match message {
             OutgoingMessage::Text(t) => t,
-            _ => return Err(browser_unsupported("发送图片或分享卡片私信")),
+            _ => return Err(unsupported("发送图片或分享卡片私信")),
         };
         let content = json!({ "content": text }).to_string();
-        let encoded_content: String = url::form_urlencoded::byte_serialize(content.as_bytes()).collect();
-        let receiver_type = if id.is_direct() { 1 } else { 2 };
-        let ts = (media_core::time::unix_ms() / 1000.0) as u64;
-        let body = format!(
-            "msg[sender_uid]={}&msg[receiver_id]={}&msg[receiver_type]={receiver_type}&msg[msg_type]=1&msg[msg_status]=0&msg[content]={encoded_content}&msg[timestamp]={ts}&msg[new_face_version]=0&msg[dev_id]=GILIGILI-WEB&csrf={csrf}&csrf_token={csrf}",
-            self.owner(),
-            id.uid()
-        );
+        let sender_uid = self.owner().to_string();
+        let receiver_id = id.uid().to_string();
+        let receiver_type = if id.is_direct() { "1" } else { "2" };
+        let ts = ((media_core::time::unix_ms() / 1000.0) as u64).to_string();
+        let body = encode_form_pairs([
+            ("msg[sender_uid]", sender_uid.as_str()),
+            ("msg[receiver_id]", receiver_id.as_str()),
+            ("msg[receiver_type]", receiver_type),
+            ("msg[msg_type]", "1"),
+            ("msg[msg_status]", "0"),
+            ("msg[content]", content.as_str()),
+            ("msg[timestamp]", ts.as_str()),
+            ("msg[new_face_version]", "0"),
+            ("msg[dev_id]", "GILIGILI-WEB"),
+            ("csrf", csrf.as_str()),
+            ("csrf_token", csrf.as_str()),
+        ]);
         call_bili_json_opts(
             &self.api_base,
             "vc",
@@ -1469,7 +1546,7 @@ impl MessagesSession for LiveMessagesSession {
     }
 
     fn recall(&self, _id: ConversationId, _message: &Message) -> Result<(), RequestError> {
-        Err(browser_unsupported("撤回私信"))
+        Err(unsupported("撤回私信"))
     }
 
     fn assistant_messages(
@@ -1482,7 +1559,7 @@ impl MessagesSession for LiveMessagesSession {
     fn unread(&self) -> Result<UnreadCounts, RequestError> {
         let cookie = self.cookie();
         let mut counts = UnreadCounts::default();
-        if let Ok((data, _)) = call_bili_json_opts(
+        if let Ok(data) = call_bili_json_opts(
             &self.api_base,
             "api",
             "GET",
@@ -1498,7 +1575,7 @@ impl MessagesSession for LiveMessagesSession {
             counts.like = data.get("like").and_then(Value::as_u64).unwrap_or(0);
             counts.system = data.get("sys_msg").and_then(Value::as_u64).unwrap_or(0);
         }
-        if let Ok((data, _)) = call_bili_json_opts(
+        if let Ok(data) = call_bili_json_opts(
             &self.api_base,
             "vc",
             "GET",
@@ -1529,7 +1606,7 @@ impl MessagesSession for LiveMessagesSession {
                 if let Some(c) = cursor {
                     path.push_str(&format!("&cursor={}", c.id));
                 }
-                let (data, _) = call_bili_json_opts(
+                let data = call_bili_json_opts(
                     &self.api_base,
                     "vc",
                     "GET",
@@ -1599,7 +1676,7 @@ impl MessagesSession for LiveMessagesSession {
                         path.push_str(&format!("&{time_key}={t}"));
                     }
                 }
-                let (data, _) = call_bili_json_opts(
+                let data = call_bili_json_opts(
                     &self.api_base,
                     "api",
                     "GET",
@@ -1718,11 +1795,11 @@ impl MessagesSession for LiveMessagesSession {
     }
 
     fn delete_notification(&self, _notice: &Notification) -> Result<(), RequestError> {
-        Err(browser_unsupported("删除通知消息"))
+        Err(unsupported("删除通知消息"))
     }
 
     fn set_like_muted(&self, _notice: &Notification, _muted: bool) -> Result<(), RequestError> {
-        Err(browser_unsupported("点赞免打扰设置"))
+        Err(unsupported("点赞免打扰设置"))
     }
 
     fn like_details(
@@ -1743,15 +1820,15 @@ impl MessagesSession for LiveMessagesSession {
     }
 
     fn set_muted(&self, _id: ConversationId, _muted: bool) -> Result<(), RequestError> {
-        Err(browser_unsupported("会话免打扰设置"))
+        Err(unsupported("会话免打扰设置"))
     }
 
     fn set_push(&self, _id: ConversationId, _enabled: bool) -> Result<(), RequestError> {
-        Err(browser_unsupported("会话推送设置"))
+        Err(unsupported("会话推送设置"))
     }
 
     fn set_blocked(&self, _id: ConversationId, _blocked: bool) -> Result<(), RequestError> {
-        Err(browser_unsupported("私信拉黑设置"))
+        Err(unsupported("私信拉黑设置"))
     }
 
     fn report(
@@ -1761,7 +1838,7 @@ impl MessagesSession for LiveMessagesSession {
         _reason: MessageReportReason,
         _description: &str,
     ) -> Result<(), RequestError> {
-        Err(browser_unsupported("举报私信"))
+        Err(unsupported("举报私信"))
     }
 
     fn settings(&self) -> Result<Vec<MessagePreference>, RequestError> {
@@ -1769,7 +1846,7 @@ impl MessagesSession for LiveMessagesSession {
     }
 
     fn set_setting(&self, _preference: MessagePreference) -> Result<(), RequestError> {
-        Err(browser_unsupported("修改消息偏好设置"))
+        Err(unsupported("修改消息偏好设置"))
     }
 
     fn keywords(&self) -> Result<MessageKeywords, RequestError> {
@@ -1777,11 +1854,11 @@ impl MessagesSession for LiveMessagesSession {
     }
 
     fn add_keyword(&self, _keyword: &str) -> Result<(), RequestError> {
-        Err(browser_unsupported("新增消息屏蔽词"))
+        Err(unsupported("新增消息屏蔽词"))
     }
 
     fn delete_keyword(&self, _keyword: &str) -> Result<(), RequestError> {
-        Err(browser_unsupported("删除消息屏蔽词"))
+        Err(unsupported("删除消息屏蔽词"))
     }
 
     fn inbox(&self, group: SessionGroup, cursor: Option<&InboxCursor>) -> Result<Inbox, RequestError> {
@@ -1803,7 +1880,7 @@ impl MessagesSession for LiveMessagesSession {
         if let Some(end) = end_ts {
             path.push_str(&format!("&end_ts={end}"));
         }
-        let (data, _) = call_bili_json_opts(
+        let data = call_bili_json_opts(
             &self.api_base,
             "vc",
             "GET",
@@ -1860,7 +1937,6 @@ impl MessagesSession for LiveMessagesSession {
                 false,
                 Some("https://message.bilibili.com/"),
             )
-            .map(|(cards, _)| cards)
             .unwrap_or(Value::Null)
         };
 
@@ -1891,15 +1967,15 @@ impl MessagesSession for LiveMessagesSession {
     }
 
     fn clear_inbox(&self, _group: SessionGroup) -> Result<(), RequestError> {
-        Err(browser_unsupported("清空私信列表"))
+        Err(unsupported("清空私信列表"))
     }
 
     fn set_pinned(&self, _id: ConversationId, _pinned: bool) -> Result<(), RequestError> {
-        Err(browser_unsupported("置顶私信会话"))
+        Err(unsupported("置顶私信会话"))
     }
 
     fn delete_conversation(&self, _id: ConversationId) -> Result<(), RequestError> {
-        Err(browser_unsupported("删除私信会话"))
+        Err(unsupported("删除私信会话"))
     }
 }
 
@@ -2304,5 +2380,105 @@ mod tests {
             Some("/bili-media/i0.hdslb.com/bfs/face/official.png")
         );
         assert_eq!(second.preview, "登录操作通知");
+    }
+
+    #[test]
+    fn build_live_danmaku_send_request_covers_text_reply_emote_and_wbi() {
+        let room = NonZeroU64::new(21452505).unwrap();
+        let parse_form = |body: &str| -> std::collections::BTreeMap<String, String> {
+            url::form_urlencoded::parse(body.as_bytes()).into_owned().collect()
+        };
+
+        let plain = build_live_danmaku_send_request(
+            room,
+            OutgoingDanmaku::Text { message: "你好直播间", reply: None },
+            "csrf_abc",
+            1700000000,
+        );
+        assert_eq!(plain.path, "/msg/send?web_location=444.8");
+        assert_eq!(plain.referer, "https://live.bilibili.com/21452505");
+        assert!(plain.wbi);
+        let plain_fields = parse_form(&plain.body);
+        assert_eq!(plain_fields.get("csrf").map(String::as_str), Some("csrf_abc"));
+        assert_eq!(plain_fields.get("csrf_token").map(String::as_str), Some("csrf_abc"));
+        assert_eq!(plain_fields.get("bubble").map(String::as_str), Some("0"));
+        assert_eq!(plain_fields.get("color").map(String::as_str), Some("16777215"));
+        assert_eq!(plain_fields.get("mode").map(String::as_str), Some("1"));
+        assert_eq!(plain_fields.get("fontsize").map(String::as_str), Some("25"));
+        assert_eq!(plain_fields.get("roomid").map(String::as_str), Some("21452505"));
+        assert_eq!(plain_fields.get("rnd").map(String::as_str), Some("1700000000"));
+        assert_eq!(plain_fields.get("msg").map(String::as_str), Some("你好直播间"));
+        assert_eq!(plain_fields.get("room_type").map(String::as_str), Some("0"));
+        assert_eq!(plain_fields.get("jumpfrom").map(String::as_str), Some("0"));
+        assert_eq!(plain_fields.get("reply_mid").map(String::as_str), Some("0"));
+        assert_eq!(plain_fields.get("reply_attr").map(String::as_str), Some("0"));
+        assert_eq!(plain_fields.get("replay_dmid").map(String::as_str), Some(""));
+        assert_eq!(
+            plain_fields.get("statistics").map(String::as_str),
+            Some(r#"{"appId":100,"platform":5}"#)
+        );
+        assert_eq!(plain_fields.get("reply_type").map(String::as_str), Some("0"));
+        assert_eq!(plain_fields.get("reply_uname").map(String::as_str), Some(""));
+        assert!(!plain_fields.contains_key("dm_type"));
+
+        let reply_target = app_core::live_interaction::ReplyTo {
+            uid: NonZeroU64::new(987654).unwrap(),
+            id: Some(String::from("dm-id-42")),
+        };
+        let reply = build_live_danmaku_send_request(
+            room,
+            OutgoingDanmaku::Text {
+                message: "回复一下", reply: Some(&reply_target)
+            },
+            "csrf_abc",
+            1700000001,
+        );
+        assert_eq!(reply.path, "/msg/send?web_location=444.8");
+        assert_eq!(reply.referer, "https://live.bilibili.com/21452505");
+        assert!(reply.wbi);
+        let reply_fields = parse_form(&reply.body);
+        assert_eq!(reply_fields.get("msg").map(String::as_str), Some("回复一下"));
+        assert_eq!(reply_fields.get("reply_mid").map(String::as_str), Some("987654"));
+        assert_eq!(reply_fields.get("reply_attr").map(String::as_str), Some("0"));
+        assert_eq!(reply_fields.get("replay_dmid").map(String::as_str), Some("dm-id-42"));
+
+        let reply_no_id =
+            app_core::live_interaction::ReplyTo { uid: NonZeroU64::new(123456).unwrap(), id: None };
+        let reply_without_dmid = build_live_danmaku_send_request(
+            room,
+            OutgoingDanmaku::Text {
+                message: "无dmid回复", reply: Some(&reply_no_id)
+            },
+            "csrf_abc",
+            1700000003,
+        );
+        assert_eq!(reply_without_dmid.path, "/msg/send?web_location=444.8");
+        assert!(reply_without_dmid.wbi);
+        let reply_without_dmid_fields = parse_form(&reply_without_dmid.body);
+        assert_eq!(reply_without_dmid_fields.get("reply_mid").map(String::as_str), Some("123456"));
+        assert_eq!(reply_without_dmid_fields.get("replay_dmid").map(String::as_str), Some(""));
+
+        let emote = build_live_danmaku_send_request(
+            room,
+            OutgoingDanmaku::Emote("room_21452505_123"),
+            "csrf_abc",
+            1700000002,
+        );
+        assert_eq!(emote.path, "/msg/send?web_location=444.8");
+        assert_eq!(emote.referer, "https://live.bilibili.com/21452505");
+        assert!(emote.wbi);
+        let emote_fields = parse_form(&emote.body);
+        assert_eq!(emote_fields.get("bubble").map(String::as_str), Some("0"));
+        assert_eq!(emote_fields.get("color").map(String::as_str), Some("16777215"));
+        assert_eq!(emote_fields.get("mode").map(String::as_str), Some("1"));
+        assert_eq!(emote_fields.get("fontsize").map(String::as_str), Some("25"));
+        assert_eq!(emote_fields.get("msg").map(String::as_str), Some("room_21452505_123"));
+        assert_eq!(emote_fields.get("dm_type").map(String::as_str), Some("1"));
+        assert_eq!(
+            emote_fields.get("emoticonOptions").map(String::as_str),
+            Some("[object Object]")
+        );
+        assert!(!emote_fields.contains_key("reply_mid"));
+        assert!(!emote_fields.contains_key("room_type"));
     }
 }

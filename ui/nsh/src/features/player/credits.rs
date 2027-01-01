@@ -1854,7 +1854,7 @@ impl Player {
                     .rounded(px(tokens::radius::MD))
                     .border(move || px(kit::focus::focus_border_width(ctx.get())))
                     .border_color(tokens::FOCUS_RING)
-                    .bg(rgb(tokens::player::SCRIM).opacity(tokens::player::DRAWER_ALPHA))
+                    .bg(rgb(tokens::player::SCRIM).opacity(tokens::player::TV_DRAWER_ALPHA))
                     .px(px(tokens::space::MD + 2.))
                     .h(move || {
                         px(tokens::ControlScale::for_distance(ctx.get().distance).pill_height)

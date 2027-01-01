@@ -27,13 +27,12 @@ base64 = "0.22.1"
 chrono = { version = "0.4.45", features = ["serde"] }
 giligili-demo = { path = "../demo" }
 http = "1"
-log = "0.4"
 media-core = { path = "../../../shared/media-core" }
 nsh-base = { path = "../../../outputs/mobile/build/sources/nsh-runtime/crates/nsh-base", default-features = false }
 nsh-client = { path = "../../../ui/nsh/client" }
 nsh-core = { path = "../../../outputs/mobile/build/sources/nsh-runtime/crates/nsh-core", features = ["svg"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["raw_value"] }
+serde_json = "1"
 ui-nsh = { path = "../../../ui/nsh" }
 url = { version = "2", features = ["serde"] }
 

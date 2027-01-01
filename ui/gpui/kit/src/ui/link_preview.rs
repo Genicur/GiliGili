@@ -480,7 +480,7 @@ mod tests {
         app.update(gpui_kit::init);
         let url = Url::parse("https://example.org/article")?;
         let (_, cx) = app.add_window_view(|window, cx| {
-            crate::ui::begin_image_cache_frame(window, 1, crate::ui::ImageClaimScope::Visit, cx);
+            crate::ui::begin_image_cache_frame(window, 1, cx);
             Link(url.clone())
         });
         let open = cx.update(|_, cx| {

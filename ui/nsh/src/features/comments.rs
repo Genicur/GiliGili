@@ -638,6 +638,44 @@ impl Discussion {
         (self.links.prose(&body, font), has_large_emote)
     }
 
+    pub(super) fn expandable_body(self, row: &Comment, font: f32, lines: u32) -> View {
+        let id = row.id;
+        let expanded = signal(self.is_expanded(id));
+        let toggle = move || {
+            let next = self.toggle_expanded(id);
+            expanded.set(next);
+        };
+        if row.folded {
+            let row_for_fold = row.clone();
+            view().min_w_0().child(dynamic(move || {
+                let is_open = expanded.get();
+                let (rendered, large) = self.comment_body(&row_for_fold, font, is_open);
+                let lh = ui_nsh_widgets::rich_text::line_height_for(font, large);
+                ui_nsh_widgets::rich_text::expandable(
+                    rendered,
+                    id.to_string(),
+                    lines,
+                    lh,
+                    expanded,
+                    true,
+                    toggle,
+                )
+            }))
+        } else {
+            let (comment_text, has_large_emote) = self.comment_body(row, font, false);
+            let line_height = ui_nsh_widgets::rich_text::line_height_for(font, has_large_emote);
+            ui_nsh_widgets::rich_text::expandable(
+                comment_text,
+                id.to_string(),
+                lines,
+                line_height,
+                expanded,
+                false,
+                toggle,
+            )
+        }
+    }
+
     pub(super) fn is_expanded(self, id: NonZeroU64) -> bool {
         self.expanded.with_untracked(|set| set.contains(&id))
     }

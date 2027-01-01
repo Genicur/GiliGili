@@ -6,7 +6,6 @@ mod feed;
 mod render;
 mod snapshot;
 pub use render::upload_title;
-pub use snapshot::{has_emote_token, topic_ranges};
 mod viewport;
 
 use std::{

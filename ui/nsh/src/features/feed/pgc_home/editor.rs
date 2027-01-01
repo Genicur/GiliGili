@@ -31,70 +31,18 @@ pub(in crate::features::feed) struct Editor {
     modal: Signal<Option<Modal>>,
 }
 
-fn title(s: impl Into<String>) -> View {
-    view()
-        .h(px(42.))
-        .justify_center()
-        .child(label(s.into(), 15., tokens::INK).font_weight(tokens::TITLE_WEIGHT))
-}
-
-fn row() -> View {
-    view()
-        .flex_row()
-        .items_center()
-        .h(px(54.))
-        .border_b_1()
-        .border_color(tokens::hairline)
-}
-
-fn reorder<T>(rows: &mut Vec<T>, i: usize, distance: isize) {
-    if i < rows.len() {
-        let entry = rows.remove(i);
-        rows.insert(i.saturating_add_signed(distance).min(rows.len()), entry);
-    }
-}
+use super::super::modular::{editor_drag_row, editor_row as row, editor_title as title, reorder};
 
 fn drag(i: usize, pins: bool, draft: Signal<PgcHomeLayout>, content: View) -> View {
-    let y = animated_value(0.);
-    let moving = signal(false);
-    let handle = view()
-        .w(px(42.))
-        .h_full()
-        .items_center()
-        .justify_center()
-        .role(AccessibilityRole::Button)
-        .label("拖动排序")
-        .test_id(&format!("pgc-drag-{i}"))
-        .claim_touches(TouchClaim::on_start())
-        .on_responder_grant(move |_: &ResponderEvent| moving.set(true))
-        .on_responder_move(move |e: &ResponderEvent| y.set(e.gesture.delta.y.0))
-        .on_responder_terminate(move |_: &ResponderEvent| {
-            moving.set(false);
-            y.set(0.);
-        })
-        .on_responder_release(move |e: &ResponderEvent| {
-            moving.set(false);
-            y.set(0.);
-            let distance = (e.gesture.delta.y.0 / 54.).round() as isize;
-            if distance != 0 {
-                draft.update(|d| {
-                    if pins {
-                        reorder(&mut d.pins, i, distance);
-                    } else {
-                        reorder(&mut d.blocks, i, distance);
-                    }
-                });
+    editor_drag_row(&format!("pgc-drag-{i}"), pins, content, move |distance| {
+        draft.update(|d| {
+            if pins {
+                reorder(&mut d.pins, i, distance);
+            } else {
+                reorder(&mut d.blocks, i, distance);
             }
-        })
-        .child(icon(icons::MENU, 18., || tokens::MUTED.rgba()));
-    let line = row()
-        .bind_translate_y(&y)
-        .style_when(moving, |v| v.bg(tokens::SELECTION).z_index(2));
-    if pins {
-        line.child(content).child(handle)
-    } else {
-        line.child(handle).child(content)
-    }
+        });
+    })
 }
 
 fn amount(rows: u8) -> &'static str {

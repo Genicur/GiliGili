@@ -493,7 +493,7 @@ function sameStringList(a, b) {
   return true;
 }
 
-function createVideoStage(ctx, resolveUrl, hooks) {
+export function createVideoStage(ctx, resolveUrl, hooks) {
   const root = document.createElement("div");
   root.dataset.giligiliStage = "video";
   Object.assign(root.style, {
@@ -563,6 +563,7 @@ function createVideoStage(ctx, resolveUrl, hooks) {
   let statusTimer = 0;
 
   let activeVodMse = null;
+  let activeVodInitController = null;
   let activeFallbackSync = null;
   let activeLivePlayer = null;
   let activeSnapshot = null;
@@ -589,6 +590,10 @@ function createVideoStage(ctx, resolveUrl, hooks) {
   }
 
   function teardownEngines() {
+    if (activeVodInitController) {
+      activeVodInitController.abort();
+      activeVodInitController = null;
+    }
     if (activeVodMse) {
       activeVodMse.destroy();
       activeVodMse = null;
@@ -901,7 +906,7 @@ function createVideoStage(ctx, resolveUrl, hooks) {
   }
 
   function handleVodFallbackFailure(reason) {
-    if (destroyed || activeLivePlayer || activeVodMse) return;
+    if (destroyed || activeLivePlayer || activeVodMse || activeVodInitController) return;
     if (candidateIndex + 1 < candidates.length) {
       candidateIndex += 1;
       retryCount += 1;
@@ -984,12 +989,18 @@ function createVideoStage(ctx, resolveUrl, hooks) {
     emitStatus("loading");
 
     if (wantMse) {
+      if (activeVodInitController) {
+        activeVodInitController.abort();
+      }
+      const vodInitController = new AbortController();
+      activeVodInitController = vodInitController;
       const mseResult = await createVodMsePlayer({
         video,
         videoCandidates: isAudioOnly ? [] : resolvedVideo,
         audioCandidates: resolvedAudio,
         initialPositionSec: initialPositionMs / 1000,
         audioDelayMs,
+        signal: vodInitController.signal,
         onStats(stats) {
           if (destroyed || token !== loadToken) return;
           engineStats = { ...engineStats, ...stats };
@@ -1008,8 +1019,11 @@ function createVideoStage(ctx, resolveUrl, hooks) {
           emitStatus("error");
         },
       });
+      if (activeVodInitController === vodInitController) {
+        activeVodInitController = null;
+      }
 
-      if (destroyed || token !== loadToken) {
+      if (destroyed || token !== loadToken || vodInitController.signal.aborted) {
         if (mseResult?.ok) mseResult.destroy();
         return;
       }
@@ -1184,7 +1198,7 @@ function createVideoStage(ctx, resolveUrl, hooks) {
   });
 
   video.addEventListener("error", () => {
-    if (activeLivePlayer || activeVodMse) return;
+    if (activeLivePlayer || activeVodMse || activeVodInitController) return;
     const code = video.error ? video.error.code : 0;
     handleVodFallbackFailure(`视频解码或网络读取错误 (code ${code})`);
   });
@@ -1418,6 +1432,7 @@ function createVideoStage(ctx, resolveUrl, hooks) {
           }
           break;
         case "stop":
+          loadToken += 1;
           requestedPlaying = false;
           released = true;
           clearSnapshot();

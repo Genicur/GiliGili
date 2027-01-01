@@ -38,15 +38,11 @@ custom_icons! {
     "aspect" => "aspect",
     "captions" => "danmaku-on",
     "coin-double" => "coin-double",
-    "coin-double-solid" => "coin-double-solid",
     "coin-single" => "coin-single",
     "coin-single-solid" => "coin-single-solid",
-    "danmaku-bottom" => "danmaku-bottom",
     "danmaku-off" => "danmaku-off",
     "danmaku-on" => "danmaku-on",
-    "danmaku-scroll" => "danmaku-scroll",
     "danmaku-settings" => "danmaku-settings",
-    "danmaku-top" => "danmaku-top",
     "image-down" => "image-down",
     "lock" => "lock",
     "lock-open" => "unlock",
@@ -55,10 +51,8 @@ custom_icons! {
     "restart" => "restart",
     "rotate-ccw" => "restart",
     "rotate-ccw-clock" => "history",
-    "rotate-screen" => "rotate-screen",
     "speed" => "speed",
     "square-play" => "watch-later",
-    "unlock" => "unlock",
 }
 
 icons! {
@@ -74,19 +68,10 @@ icons! {
     "asterisk" => "asterisk",
     "at-sign" => "at-sign",
     "ban" => "prohibition",
-    "battery" => "battery-empty",
-    "battery-charging" => "battery-charging",
-    "battery-full" => "battery-full",
-    "battery-low" => "battery-25",
-    "battery-medium" => "battery-50",
-    "battery-warning" => "battery-warning",
     "bell" => "bell",
     "bell-off" => "bell-off",
-    "book-open" => "open-book",
     "bookmark" => "bookmark",
     "bookmark-solid" => "bookmark-solid",
-    "bot" => "info-circle",
-    "building-2" => "building",
     "calendar" => "calendar",
     "camera" => "camera",
     "case-sensitive" => "text",
@@ -104,7 +89,6 @@ icons! {
     "circle" => "circle",
     "circle-alert" => "warning-circle",
     "circle-check" => "check-circle",
-    "circle-help" => "help-circle",
     "circle-play" => "play",
     "circle-user" => "user-circle",
     "circle-x" => "xmark-circle",
@@ -114,79 +98,57 @@ icons! {
     "clock-rotate-right" => "clock-rotate-right",
     "close" => "xmark",
     "closed-captions-tag" => "closed-captions-tag",
-    "coins" => "coins",
-    "coins-solid" => "coins-solid",
     "collapse" => "collapse",
     "copy" => "copy",
-    "cpu" => "cpu",
-    "dash" => "minus",
-    "delete" => "erase",
     "download" => "download",
     "download-solid" => "download-solid",
     "ellipsis" => "more-horiz",
-    "ellipsis-vertical" => "more-vert",
     "emoji-satisfied" => "emoji-satisfied",
     "expand" => "expand",
     "external-link" => "open-new-window",
     "eye" => "eye",
     "eye-off" => "eye-closed",
     "face-slightly-smiling" => "emoji-satisfied",
-    "file" => "page",
     "file-text" => "page-edit",
     "fire-flame" => "fire-flame",
     "flag" => "white-flag",
     "flash" => "flash",
     "folder" => "folder",
-    "folder-closed" => "folder",
     "folder-cog" => "folder-settings",
     "folder-open" => "folder",
-    "frame" => "frame",
     "funnel" => "filter",
-    "gallery-vertical-end" => "view-structure-down",
-    "github" => "github",
     "globe" => "globe",
     "hard-drive" => "hard-drive",
     "hash" => "hashtag",
     "hd-display" => "hd-display",
     "headset" => "headset",
     "heart" => "heart",
-    "heart-off" => "heart",
     "heart-solid" => "heart-solid",
-    "home-simple" => "home-simple",
     "house" => "home-simple",
     "image" => "media-image",
     "inbox" => "mail-in",
     "info" => "info-circle",
     "info-circle" => "info-circle",
     "inspector" => "developer",
-    "key-command" => "key-command",
     "layout-dashboard" => "view-grid",
     "link" => "link",
     "link-2" => "link",
     "list" => "list",
     "list-video" => "playlist-play",
     "loader" => "refresh",
-    "loader-circle" => "refresh",
     "log-in" => "log-in",
-    "map" => "map",
     "maximize" => "expand",
-    "maximize-2" => "expand",
     "medal" => "medal",
     "media-video" => "media-video",
-    "memory-stick" => "cpu-warning",
     "menu" => "menu",
-    "menu-scale" => "menu-scale",
     "message-circle" => "chat-bubble-empty",
     "message-square" => "chat-lines",
     "messages-square" => "chat-bubble",
     "mic" => "microphone",
     "minimize" => "collapse",
     "minus" => "minus",
-    "moon" => "half-moon",
     "more-horiz" => "more-horiz",
-    "nav-arrow-down" => "nav-arrow-down",
     "network" => "network-right",
-    "palette" => "palette",
     "panel-bottom" => "view-structure-down",
     "panel-bottom-open" => "view-structure-down",
     "panel-left" => "layout-left",
@@ -198,25 +160,21 @@ icons! {
     "pause" => "pause-solid",
     "pencil" => "edit-pencil",
     "pin" => "pin",
-    "pin-off" => "pin-slash",
     "play" => "play-solid",
     "play-outline" => "play",
     "plus" => "plus",
     "qr-code" => "qr-code",
     "radio" => "antenna-signal",
     "redo" => "redo-action",
-    "redo-2" => "redo-action",
     "refresh" => "refresh",
     "refresh-cw" => "refresh",
     "repeat" => "repeat",
     "replace" => "switch-off",
-    "resize-corner" => "expand",
     "rotate-cw" => "refresh",
     "scan-line" => "scan-qr-code",
     "search" => "search",
     "send" => "send-diagonal",
     "settings" => "settings",
-    "settings-2" => "settings",
     "share-ios" => "share-ios",
     "share-ios-solid" => "share-ios-solid",
     "shield" => "shield",
@@ -231,16 +189,10 @@ icons! {
     "sound-off" => "sound-off",
     "square" => "square",
     "square-check-big" => "check-square",
-    "square-pen" => "edit-pencil",
-    "square-terminal" => "terminal",
     "star" => "star",
     "star-fill" => "star-solid",
-    "star-off" => "star",
-    "step-back" => "skip-prev",
-    "step-forward" => "skip-next",
     "sticky-note" => "notes",
     "subtitles" => "closed-captions-tag",
-    "sun" => "sun-light",
     "thumbs-down" => "thumbs-down",
     "thumbs-down-solid" => "thumbs-down-solid",
     "thumbs-up" => "thumbs-up",
@@ -254,9 +206,6 @@ icons! {
     "user" => "user",
     "user-circle" => "user-circle",
     "users" => "group",
-    "video-camera" => "video-camera",
-    "volume-2" => "sound-high",
-    "volume-x" => "sound-off",
     "warning-circle" => "warning-circle",
     "window-close" => "xmark",
     "window-maximize" => "square",
@@ -432,59 +381,23 @@ impl RenderOnce for RotatingChevron {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum IconEffect {
-    None,
-    Pulse,
-    ConfirmPop,
-    RejectShake,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum MotionRule {
-    PulseOnChange,
-    ConfirmOnTrue,
-    Toggle { reject_when: bool },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct IconTransition {
-    key: u64,
-    effect: IconEffect,
+struct ConfirmTransition {
+    confirmed: bool,
+    pop: bool,
     generation: u64,
 }
 
-impl IconTransition {
-    fn new(key: u64) -> Self {
-        Self { key, effect: IconEffect::None, generation: 0 }
+impl ConfirmTransition {
+    fn new(confirmed: bool) -> Self {
+        Self { confirmed, pop: false, generation: 0 }
     }
 
-    fn advance(&mut self, key: u64, rule: MotionRule, reduce_motion: bool) -> Self {
-        if self.key != key {
-            let previous = self.key;
-            self.key = key;
-            let effect = if reduce_motion {
-                IconEffect::None
-            } else {
-                match rule {
-                    MotionRule::PulseOnChange => IconEffect::Pulse,
-                    MotionRule::ConfirmOnTrue => {
-                        if previous == 0 && key == 1 {
-                            IconEffect::ConfirmPop
-                        } else {
-                            IconEffect::None
-                        }
-                    }
-                    MotionRule::Toggle { reject_when } => {
-                        if (key == 1) == reject_when {
-                            IconEffect::RejectShake
-                        } else {
-                            IconEffect::Pulse
-                        }
-                    }
-                }
-            };
-            self.effect = effect;
-            if effect != IconEffect::None {
+    fn advance(&mut self, confirmed: bool, reduce_motion: bool) -> Self {
+        if self.confirmed != confirmed {
+            let previous = self.confirmed;
+            self.confirmed = confirmed;
+            self.pop = !reduce_motion && !previous && confirmed;
+            if self.pop {
                 self.generation = self.generation.wrapping_add(1).max(1);
             }
         }
@@ -495,82 +408,32 @@ impl IconTransition {
 #[derive(IntoElement)]
 pub struct AnimatedIcon {
     id: ElementId,
-    key: u64,
-    rule: MotionRule,
+    confirmed: bool,
     icon: Icon,
-}
-
-pub fn pulse_on_change(id: impl Into<ElementId>, key: u64, icon: Icon) -> AnimatedIcon {
-    AnimatedIcon {
-        id: id.into(),
-        key,
-        rule: MotionRule::PulseOnChange,
-        icon,
-    }
 }
 
 pub fn confirm_pop(id: impl Into<ElementId>, confirmed: bool, icon: Icon) -> AnimatedIcon {
-    AnimatedIcon {
-        id: id.into(),
-        key: u64::from(confirmed),
-        rule: MotionRule::ConfirmOnTrue,
-        icon,
-    }
-}
-
-pub fn toggle_motion(
-    id: impl Into<ElementId>,
-    state: bool,
-    reject_when: bool,
-    icon: Icon,
-) -> AnimatedIcon {
-    AnimatedIcon {
-        id: id.into(),
-        key: u64::from(state),
-        rule: MotionRule::Toggle { reject_when },
-        icon,
-    }
+    AnimatedIcon { id: id.into(), confirmed, icon }
 }
 
 impl RenderOnce for AnimatedIcon {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let key = self.key;
-        let rule = self.rule;
-        let state = window
-            .use_keyed_state((self.id.clone(), "icon-motion"), cx, |_, _| IconTransition::new(key));
+        let confirmed = self.confirmed;
+        let state = window.use_keyed_state((self.id.clone(), "icon-motion"), cx, |_, _| {
+            ConfirmTransition::new(confirmed)
+        });
         let reduce = cx.reduce_motion();
-        let transition = state.update(cx, |state, _| state.advance(key, rule, reduce));
-        if reduce || transition.generation == 0 || transition.effect == IconEffect::None {
+        let transition = state.update(cx, |state, _| state.advance(confirmed, reduce));
+        if reduce || transition.generation == 0 || !transition.pop {
             return self.icon.into_any_element();
         }
-        let effect = transition.effect;
-        let duration = Duration::from_millis(match effect {
-            IconEffect::None => 0,
-            IconEffect::Pulse => ui_core::motion::TOGGLE_PULSE_MS,
-            IconEffect::ConfirmPop => ui_core::motion::CONFIRM_POP_MS,
-            IconEffect::RejectShake => ui_core::motion::REJECT_SHAKE_MS,
-        });
         self.icon
             .with_animation(
                 (self.id, format!("icon-motion-{}", transition.generation)),
-                Animation::new(duration),
+                Animation::new(Duration::from_millis(ui_core::motion::CONFIRM_POP_MS)),
                 move |icon, t| {
-                    let transform = match effect {
-                        IconEffect::None => Transformation::default(),
-                        IconEffect::Pulse => {
-                            let s = ui_core::motion::toggle_pulse_scale(t);
-                            Transformation::default().with_scaling(size(s, s))
-                        }
-                        IconEffect::ConfirmPop => {
-                            let s = ui_core::motion::confirm_pop_scale(t);
-                            Transformation::default().with_scaling(size(s, s))
-                        }
-                        IconEffect::RejectShake => {
-                            let x = ui_core::motion::reject_shake_px(t);
-                            Transformation::default().with_translation(point(px(x), px(0.)))
-                        }
-                    };
-                    icon.transform(transform)
+                    let s = ui_core::motion::confirm_pop_scale(t);
+                    icon.transform(Transformation::default().with_scaling(size(s, s)))
                 },
             )
             .into_any_element()
@@ -615,11 +478,9 @@ mod tests {
             IconName::Link2,
             IconName::Lock,
             IconName::LockOpen,
-            IconName::Maximize2,
             IconName::Medal,
             IconName::MessageCircle,
             IconName::Pin,
-            IconName::PinOff,
             IconName::QrCode,
             IconName::Repeat2,
             IconName::RotateCcw,
@@ -652,24 +513,15 @@ mod tests {
             ChevronTransition { from: true, open: false, generation: 0 }
         );
 
-        let mut confirm = IconTransition::new(0);
-        assert_eq!(confirm.advance(0, MotionRule::ConfirmOnTrue, false).generation, 0);
-        assert_eq!(
-            confirm.advance(1, MotionRule::ConfirmOnTrue, false).effect,
-            IconEffect::ConfirmPop
-        );
-        assert_eq!(confirm.advance(0, MotionRule::ConfirmOnTrue, false).effect, IconEffect::None);
-
-        let mut mute = IconTransition::new(0);
-        let rule = MotionRule::Toggle { reject_when: true };
-        assert_eq!(mute.advance(1, rule, false).effect, IconEffect::RejectShake);
-        assert_eq!(mute.advance(0, rule, false).effect, IconEffect::Pulse);
-        assert_eq!(mute.advance(1, rule, true).effect, IconEffect::None);
+        let mut confirm = ConfirmTransition::new(false);
+        assert_eq!(confirm.advance(false, false).generation, 0);
+        assert!(confirm.advance(true, false).pop);
+        assert!(!confirm.advance(false, false).pop);
+        assert!(!confirm.advance(true, true).pop);
 
         struct Fixture {
             open: bool,
             confirmed: bool,
-            muted: bool,
         }
 
         impl Render for Fixture {
@@ -677,23 +529,12 @@ mod tests {
                 div()
                     .child(rotating_chevron("test-chevron", self.open, px(14.)))
                     .child(confirm_pop("test-confirm", self.confirmed, Icon::new(IconName::Check)))
-                    .child(toggle_motion(
-                        "test-mute",
-                        self.muted,
-                        true,
-                        Icon::new(if self.muted {
-                            IconName::VolumeX
-                        } else {
-                            IconName::Volume2
-                        }),
-                    ))
             }
         }
 
         let mut app = TestAppContext::build(TestDispatcher::new(0), None);
         app.update(gpui_kit::init);
-        let (view, cx) =
-            app.add_window_view(|_, _| Fixture { open: false, confirmed: false, muted: false });
+        let (view, cx) = app.add_window_view(|_, _| Fixture { open: false, confirmed: false });
         let draw = |cx: &mut gpui_kit::VisualTestContext| {
             cx.update(|window, cx| {
                 window.draw(cx).clear(cx);
@@ -704,7 +545,6 @@ mod tests {
             view.update(cx, |v, cx| {
                 v.open = true;
                 v.confirmed = true;
-                v.muted = true;
                 cx.notify();
             });
         });
@@ -713,7 +553,7 @@ mod tests {
             cx.set_reduce_motion(true);
             view.update(cx, |v, cx| {
                 v.open = false;
-                v.muted = false;
+                v.confirmed = false;
                 cx.notify();
             });
         });

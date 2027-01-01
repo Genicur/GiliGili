@@ -249,13 +249,6 @@ pub enum SecondaryModifier {
     Command,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum KeyMatch {
-    Current,
-    Default,
-    Partial,
-}
-
 pub struct ShortcutQuery {
     name: String,
     key: String,
@@ -274,37 +267,16 @@ impl ShortcutQuery {
     pub fn matches<'a>(
         &self,
         label: &str,
-        keys: impl Iterator<Item = &'a str>,
+        mut keys: impl Iterator<Item = &'a str>,
         caps: &[Vec<String>],
     ) -> bool {
         self.name.is_empty()
             || label.to_lowercase().contains(&self.name)
-            || self.key_match(keys, &[]).is_some()
             || (!self.key.is_empty()
-                && caps
-                    .iter()
-                    .any(|group| searchable_key(&group.join(""), self.secondary).contains(&self.key)))
-    }
-
-    pub fn key_match<'a>(
-        &self,
-        keys: impl Iterator<Item = &'a str>,
-        defaults: &[&str],
-    ) -> Option<KeyMatch> {
-        if self.key.is_empty() {
-            return None;
-        }
-        keys.map(|key| (key, KeyMatch::Current))
-            .chain(defaults.iter().map(|&key| (key, KeyMatch::Default)))
-            .filter_map(|(key, kind)| {
-                let key = searchable_key(key, self.secondary);
-                if key == self.key {
-                    Some(kind)
-                } else {
-                    key.contains(&self.key).then_some(KeyMatch::Partial)
-                }
-            })
-            .min()
+                && (keys.any(|key| searchable_key(key, self.secondary).contains(&self.key))
+                    || caps.iter().any(|group| {
+                        searchable_key(&group.join(""), self.secondary).contains(&self.key)
+                    })))
     }
 }
 
@@ -373,30 +345,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn shortcut_search_resolves_secondary_by_platform_and_distinguishes_rebindings() {
+    fn shortcut_search_resolves_secondary_by_platform() {
         use SecondaryModifier::{Command, Control};
         let query = ShortcutQuery::new("Control + F", Control);
-        assert_eq!(query.key_match([SEARCH].into_iter(), &[]), Some(KeyMatch::Current));
-        assert_eq!(query.key_match(["shift-x"].into_iter(), &[SEARCH]), Some(KeyMatch::Default));
-        assert_eq!(query.key_match(std::iter::empty(), &[SEARCH]), Some(KeyMatch::Default));
-        assert_eq!(
-            ShortcutQuery::new("Ctrl+F", Command).key_match([SEARCH].into_iter(), &[]),
-            None
-        );
+        assert!(query.matches("", [SEARCH].into_iter(), &[]));
+        assert!(!query.matches("", ["shift-x"].into_iter(), &[]));
+        assert!(query.matches("", ["shift-x", SEARCH].into_iter(), &[]));
+        assert!(!ShortcutQuery::new("Ctrl+F", Command).matches("", [SEARCH].into_iter(), &[]));
         for term in ["⌘F", "Command+F", "Mod-F"] {
             let q = ShortcutQuery::new(term, Command);
-            assert_eq!(q.key_match([SEARCH].into_iter(), &[]), Some(KeyMatch::Current));
+            assert!(q.matches("", [SEARCH].into_iter(), &[]));
         }
         for term in ["Shift + →", "⇧→", "Shift-Right"] {
             let q = ShortcutQuery::new(term, Control);
-            assert_eq!(q.key_match(["shift-right"].into_iter(), &[]), Some(KeyMatch::Current));
+            assert!(q.matches("", ["shift-right"].into_iter(), &[]));
         }
         let q = ShortcutQuery::new("Shift+Cmd+F", Command);
-        assert_eq!(q.key_match(["secondary-shift-f"].into_iter(), &[]), Some(KeyMatch::Current));
-        assert_eq!(
-            ShortcutQuery::new("g g", Control).key_match(["g g"].into_iter(), &[]),
-            Some(KeyMatch::Current)
-        );
+        assert!(q.matches("", ["secondary-shift-f"].into_iter(), &[]));
+        assert!(ShortcutQuery::new("g g", Control).matches("", ["g g"].into_iter(), &[]));
     }
 
     #[test]

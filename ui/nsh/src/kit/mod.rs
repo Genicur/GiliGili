@@ -76,14 +76,14 @@ pub(crate) mod transition;
 
 pub use controls::{
     FilterItem, FilterStrip, SegmentedControl, SegmentedItem, action_pill, cover_scrim, divider,
-    grouped_row, grouped_surface, icon_button, inset_divider, pill_button, section_header,
+    grouped_row, grouped_surface, icon_button, inset_divider, pill_button,
 };
 pub use focus::{
     focus_border_width, focus_card_chrome, focus_chrome, focus_ring_only, shows_focus,
 };
 pub use player_chrome::{
-    QuickActionTile, ToolEntry, ToolEntryKind, bottom_scrim, floating_back_button,
-    floating_pill_button, hud_bar_container, hud_chip, hud_icon_button, more_tools_key,
+    QuickActionTile, ToolEntry, ToolEntryKind, bottom_scrim, floating_pill_button,
+    hud_bar_container, hud_chip, hud_icon_button, more_tools_key,
     more_tools_sheet_with_quick_actions, status_overlay, top_scrim,
 };
 pub use sheet::{SheetConfig, SheetPresentation, adaptive_sheet, sheet_key, sheet_row};

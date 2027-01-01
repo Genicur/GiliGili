@@ -1,9 +1,10 @@
 use std::fmt;
 
-use app_core::subtitles::SubtitleFormat;
 use media_core::subtitles::{Cue, CueTimingError, TextFormat, render};
 use serde::Deserialize;
 use serde_json::value::RawValue;
+
+use super::SubtitleFormat;
 
 #[derive(Debug)]
 pub enum ExportError {
@@ -48,7 +49,7 @@ struct BilibiliCue {
     content: String,
 }
 
-pub(super) fn export_bilibili(json: &str, format: SubtitleFormat) -> Result<String, ExportError> {
+pub fn export_bilibili(json: &str, format: SubtitleFormat) -> Result<String, ExportError> {
     let text_format = match format {
         SubtitleFormat::WebVtt => Some(TextFormat::WebVtt),
         SubtitleFormat::Srt => Some(TextFormat::Srt),
@@ -61,11 +62,36 @@ pub(super) fn export_bilibili(json: &str, format: SubtitleFormat) -> Result<Stri
     })
 }
 
-pub(super) fn timed(json: &str, limit: usize) -> Result<Vec<Cue>, ExportError> {
+pub fn import_webvtt(source: &str) -> Result<String, ExportError> {
+    export_bilibili(source.trim_start_matches('\u{feff}'), SubtitleFormat::WebVtt)
+}
+
+pub fn export_cues(cues: Vec<Cue>, format: SubtitleFormat) -> String {
+    match format {
+        SubtitleFormat::WebVtt => render(cues, TextFormat::WebVtt),
+        SubtitleFormat::Srt => render(cues, TextFormat::Srt),
+        SubtitleFormat::Json => {
+            let body: Vec<serde_json::Value> = media_core::subtitles::ordered(cues)
+                .into_iter()
+                .map(|cue| {
+                    let (start, end, content) = cue.into_parts();
+                    serde_json::json!({
+                        "from": (start as f64) / 1000.0,
+                        "to": (end as f64) / 1000.0,
+                        "content": content,
+                    })
+                })
+                .collect();
+            serde_json::json!({ "body": body }).to_string()
+        }
+    }
+}
+
+pub fn timed(json: &str, limit: usize) -> Result<Vec<Cue>, ExportError> {
     parse(json, true, limit).map(media_core::subtitles::ordered)
 }
 
-pub(super) fn cached(json: &str, limit: usize) -> Result<String, ExportError> {
+pub fn cached(json: &str, limit: usize) -> Result<String, ExportError> {
     let cues = parse(json, true, limit)?;
     let body = render(cues, TextFormat::WebVtt);
     if body == "WEBVTT\n\n" {
@@ -178,6 +204,33 @@ mod tests {
     }
 
     #[test]
+    fn export_cues_json_and_import_webvtt_round_trip_with_bom_and_reject_invalid() {
+        let cues = vec![
+            Cue::new(2.5, 4.0, "第二句".into()).unwrap(),
+            Cue::new(0.5, 1.5, "第一句".into()).unwrap(),
+        ];
+        let exported = export_cues(cues, SubtitleFormat::Json);
+        let parsed: serde_json::Value = serde_json::from_str(&exported).unwrap();
+        let body = parsed["body"].as_array().unwrap();
+        assert_eq!(body.len(), 2);
+        assert_eq!(body[0]["from"], 0.5);
+        assert_eq!(body[0]["to"], 1.5);
+        assert_eq!(body[0]["content"], "第一句");
+        assert_eq!(body[1]["from"], 2.5);
+        assert_eq!(body[1]["to"], 4.0);
+        assert_eq!(body[1]["content"], "第二句");
+
+        let with_bom = format!("\u{feff}{exported}");
+        let vtt = import_webvtt(&with_bom).unwrap();
+        assert_eq!(
+            vtt,
+            "WEBVTT\n\n00:00:00.500 --> 00:00:01.500\n第一句\n\n00:00:02.500 --> 00:00:04.000\n第二句\n\n"
+        );
+        assert!(import_webvtt("not json").is_err());
+        assert!(import_webvtt(r#"{"body":[{"from":2,"to":1,"content":"bad"}]}"#).is_err());
+    }
+
+    #[test]
     fn rejects_invalid_objects_and_reports_original_index_for_bad_cues() {
         for input in ["[]", "[[]]", "{}", r#"{"body":null}"#, r#"{"body":[]"#] {
             assert!(export_bilibili(input, SubtitleFormat::Json).is_err(), "{input}");
@@ -223,7 +276,7 @@ mod tests {
         let empty = "{\"body\":[]}";
         let blank = r#"{"body":[{"from":0,"to":1,"content":" \n\t\r"}]}"#;
         for input in [empty, blank] {
-            assert!(cached(input, app_core::subtitles::MAX_CUES).is_err());
+            assert!(cached(input, super::super::MAX_CUES).is_err());
             assert_eq!(export_bilibili(input, SubtitleFormat::WebVtt).unwrap(), "WEBVTT\n\n");
             assert_eq!(export_bilibili(input, SubtitleFormat::Srt).unwrap(), "");
             assert_eq!(export_bilibili(input, SubtitleFormat::Json).unwrap(), input);

@@ -1,4 +1,9 @@
-import { detectCodecFromMoov, getMediaSourceConstructor } from "./vod-mse.js";
+import {
+  concatBytes,
+  createBufferQueue,
+  detectCodecFromMoov,
+  getMediaSourceConstructor,
+} from "./vod-mse.js";
 
 const AAC_SAMPLE_RATES = [
   96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350,
@@ -218,7 +223,7 @@ function u32be(v) {
 function u64be(v) {
   const hi = Math.floor(v / 4294967296) >>> 0;
   const lo = v >>> 0;
-  return concatU8([u32be(hi), u32be(lo)]);
+  return concatBytes([u32be(hi), u32be(lo)]);
 }
 
 function asciiBytes(str) {
@@ -227,21 +232,9 @@ function asciiBytes(str) {
   return out;
 }
 
-function concatU8(parts) {
-  let total = 0;
-  for (const p of parts) total += p.byteLength;
-  const out = new Uint8Array(total);
-  let off = 0;
-  for (const p of parts) {
-    out.set(p, off);
-    off += p.byteLength;
-  }
-  return out;
-}
-
 function mp4Box(type, ...parts) {
-  const payload = concatU8(parts);
-  return concatU8([u32be(payload.byteLength + 8), asciiBytes(type), payload]);
+  const payload = concatBytes(parts);
+  return concatBytes([u32be(payload.byteLength + 8), asciiBytes(type), payload]);
 }
 
 function mp4FullBox(type, version, flags, ...parts) {
@@ -283,15 +276,15 @@ export function parseAudioSpecificConfig(asc) {
 
 function buildEsds(asc) {
   const ascLen = asc.byteLength;
-  const decSpecific = concatU8([new Uint8Array([0x05, ascLen]), asc]);
-  const decConfigBody = concatU8([
+  const decSpecific = concatBytes([new Uint8Array([0x05, ascLen]), asc]);
+  const decConfigBody = concatBytes([
     new Uint8Array([0x40, 0x15, 0x00, 0x00, 0x00, 0x00, 0x01, 0xf4, 0x00, 0x00, 0x01, 0xf4, 0x00]),
     decSpecific,
   ]);
-  const decConfig = concatU8([new Uint8Array([0x04, decConfigBody.byteLength]), decConfigBody]);
+  const decConfig = concatBytes([new Uint8Array([0x04, decConfigBody.byteLength]), decConfigBody]);
   const slConfig = new Uint8Array([0x06, 0x01, 0x02]);
-  const esBody = concatU8([new Uint8Array([0x00, 0x02, 0x00]), decConfig, slConfig]);
-  const esDesc = concatU8([new Uint8Array([0x03, esBody.byteLength]), esBody]);
+  const esBody = concatBytes([new Uint8Array([0x00, 0x02, 0x00]), decConfig, slConfig]);
+  const esDesc = concatBytes([new Uint8Array([0x03, esBody.byteLength]), esBody]);
   return mp4FullBox("esds", 0, 0, esDesc);
 }
 
@@ -495,7 +488,7 @@ export function buildFmp4InitSegment({ video = null, audio = null }) {
 
   moovParts.push(mp4Box("mvex", ...trexParts));
   const moov = mp4Box("moov", ...moovParts);
-  return concatU8([ftyp, moov]);
+  return concatBytes([ftyp, moov]);
 }
 
 export function buildFmp4MediaSegment({
@@ -537,7 +530,7 @@ export function buildFmp4MediaSegment({
   const traf = mp4Box("traf", tfhd, tfdt, trun);
   const moof = mp4Box("moof", mfhd, traf);
   const mdat = mp4Box("mdat", ...dataParts);
-  return concatU8([moof, mdat]);
+  return concatBytes([moof, mdat]);
 }
 
 export function parseFlvHeader(bytes) {
@@ -634,6 +627,165 @@ function parsePesTimestamp(bytes, offset) {
   return hi * 1073741824 + mid * 32768 + lo;
 }
 
+const TS_PTS_MOD = 8589934592;
+const TS_PTS_HALF = 4294967296;
+
+function unwrapTs90k(raw90k, reference90k) {
+  const raw = ((raw90k % TS_PTS_MOD) + TS_PTS_MOD) % TS_PTS_MOD;
+  if (reference90k === null || reference90k === undefined) return raw;
+  const refMod = ((reference90k % TS_PTS_MOD) + TS_PTS_MOD) % TS_PTS_MOD;
+  let diff = raw - refMod;
+  if (diff > TS_PTS_HALF) diff -= TS_PTS_MOD;
+  else if (diff < -TS_PTS_HALF) diff += TS_PTS_MOD;
+  return reference90k + diff;
+}
+
+export function createTsTimeline() {
+  let anchor90k = null;
+  let lastVideoRef90k = null;
+  let lastAudioRef90k = null;
+  let lastVideoFrameDur = null;
+  let nextVideoTfdt = null;
+  let nextAudioTfdt = null;
+
+  return {
+    reset() {
+      anchor90k = null;
+      lastVideoRef90k = null;
+      lastAudioRef90k = null;
+      lastVideoFrameDur = null;
+      nextVideoTfdt = null;
+      nextAudioTfdt = null;
+    },
+    establishAnchor({ videoSamples = [], audioSamples = [], sampleRate = 48000 } = {}) {
+      if (anchor90k !== null) return anchor90k;
+      const rate = sampleRate > 0 ? sampleRate : 48000;
+      let v90k = null;
+      let a90k = null;
+      if (videoSamples.length > 0) {
+        v90k = unwrapTs90k(videoSamples[0].dts, null);
+      }
+      if (audioSamples.length > 0) {
+        const firstAudio = audioSamples[0];
+        const rawAudio90k =
+          typeof firstAudio.dts90k === "number"
+            ? firstAudio.dts90k
+            : Math.round((firstAudio.dts * 90000) / rate);
+        a90k = unwrapTs90k(rawAudio90k, v90k);
+      }
+      if (v90k !== null && a90k !== null) {
+        anchor90k = Math.min(v90k, a90k);
+      } else if (v90k !== null) {
+        anchor90k = v90k;
+      } else if (a90k !== null) {
+        anchor90k = a90k;
+      }
+      return anchor90k;
+    },
+    resolveSegment({ videoSamples = [], audioSamples = [], sampleRate = 48000 } = {}) {
+      const rate = sampleRate > 0 ? sampleRate : 48000;
+      let videoUnwrapped90k = null;
+      let audioUnwrapped90k = null;
+
+      if (videoSamples.length > 0) {
+        const videoRef = lastVideoRef90k ?? lastAudioRef90k ?? anchor90k;
+        videoUnwrapped90k = unwrapTs90k(videoSamples[0].dts, videoRef);
+      }
+      if (audioSamples.length > 0) {
+        const firstAudio = audioSamples[0];
+        const rawAudio90k =
+          typeof firstAudio.dts90k === "number"
+            ? firstAudio.dts90k
+            : Math.round((firstAudio.dts * 90000) / rate);
+        const audioRef = lastAudioRef90k ?? videoUnwrapped90k ?? lastVideoRef90k ?? anchor90k;
+        audioUnwrapped90k = unwrapTs90k(rawAudio90k, audioRef);
+      }
+
+      if (anchor90k === null) {
+        if (videoUnwrapped90k !== null && audioUnwrapped90k !== null) {
+          anchor90k = Math.min(videoUnwrapped90k, audioUnwrapped90k);
+        } else if (videoUnwrapped90k !== null) {
+          anchor90k = videoUnwrapped90k;
+        } else if (audioUnwrapped90k !== null) {
+          anchor90k = audioUnwrapped90k;
+        }
+      }
+
+      let videoBaseDecodeTime = null;
+      if (videoUnwrapped90k !== null && anchor90k !== null) {
+        const rawRel = Math.max(0, Math.round(videoUnwrapped90k - anchor90k));
+        const currentFrameDur = Math.max(
+          900,
+          Math.min(18000, Math.round(videoSamples[0].duration || 3000)),
+        );
+        const prevFrameDur =
+          lastVideoFrameDur !== null
+            ? Math.max(900, Math.min(18000, lastVideoFrameDur))
+            : currentFrameDur;
+        const frameTolerance = Math.max(prevFrameDur, currentFrameDur);
+        const isBackward =
+          nextVideoTfdt !== null &&
+          ((lastVideoRef90k !== null && videoUnwrapped90k < lastVideoRef90k) ||
+            rawRel < nextVideoTfdt - frameTolerance);
+        videoBaseDecodeTime = isBackward ? nextVideoTfdt : rawRel;
+        lastVideoRef90k = videoUnwrapped90k;
+        let totalDur = 0;
+        for (let i = 0; i < videoSamples.length; i += 1) {
+          totalDur += Math.max(1, Math.round(videoSamples[i].duration || 1));
+        }
+        lastVideoFrameDur = Math.max(
+          1,
+          Math.round(videoSamples[videoSamples.length - 1].duration || 3000),
+        );
+        nextVideoTfdt = videoBaseDecodeTime + totalDur;
+      }
+
+      let audioBaseDecodeTime = null;
+      let audioDropCount = 0;
+      if (audioUnwrapped90k !== null && anchor90k !== null) {
+        let effectiveAudio90k = audioUnwrapped90k;
+        if (nextAudioTfdt === null) {
+          while (audioDropCount < audioSamples.length && effectiveAudio90k < anchor90k) {
+            audioDropCount += 1;
+            if (audioDropCount < audioSamples.length) {
+              const sample = audioSamples[audioDropCount];
+              const raw90k =
+                typeof sample.dts90k === "number"
+                  ? sample.dts90k
+                  : Math.round((sample.dts * 90000) / rate);
+              effectiveAudio90k = unwrapTs90k(raw90k, effectiveAudio90k);
+            }
+          }
+        }
+        if (audioDropCount < audioSamples.length) {
+          const expected = Math.max(
+            0,
+            Math.round(((effectiveAudio90k - anchor90k) / 90000) * rate),
+          );
+          if (nextAudioTfdt === null) {
+            audioBaseDecodeTime = expected;
+          } else {
+            const driftTolerance = Math.round(rate * 0.05);
+            if (expected > nextAudioTfdt + driftTolerance) {
+              audioBaseDecodeTime = expected;
+            } else {
+              audioBaseDecodeTime = nextAudioTfdt;
+            }
+          }
+          lastAudioRef90k = effectiveAudio90k;
+          let totalDur = 0;
+          for (let i = audioDropCount; i < audioSamples.length; i += 1) {
+            totalDur += Math.max(1, Math.round(audioSamples[i].duration || 1024));
+          }
+          nextAudioTfdt = audioBaseDecodeTime + totalDur;
+        }
+      }
+
+      return { videoBaseDecodeTime, audioBaseDecodeTime, anchor90k, audioDropCount };
+    },
+  };
+}
+
 export function demuxMpegTsPackets(input) {
   const bytes = input instanceof Uint8Array ? input : new Uint8Array(input || 0);
   const len = bytes.byteLength;
@@ -650,7 +802,7 @@ export function demuxMpegTsPackets(input) {
 
   const flushPes = (pes, target) => {
     if (!pes || pes.chunks.length === 0) return;
-    const raw = concatU8(pes.chunks);
+    const raw = concatBytes(pes.chunks);
     if (raw.byteLength < 9 || raw[0] !== 0 || raw[1] !== 0 || raw[2] !== 1) return;
     const ptsDtsFlags = (raw[7] >> 6) & 0x03;
     const headerLen = raw[8];
@@ -753,15 +905,20 @@ export function demuxMpegTsPackets(input) {
       }
     }
     if (avccParts.length === 0) continue;
-    const nextDts = i + 1 < videoPesList.length ? videoPesList[i + 1].dts : pes.dts + 3000;
-    const duration = Math.max(900, Math.min(18000, nextDts - pes.dts || 3000));
+    const fallbackDuration =
+      videoSamples.length > 0 ? videoSamples[videoSamples.length - 1].duration : 3000;
+    const nextDts =
+      i + 1 < videoPesList.length
+        ? unwrapTs90k(videoPesList[i + 1].dts, pes.dts)
+        : pes.dts + fallbackDuration;
+    const duration = Math.max(900, Math.min(18000, nextDts - pes.dts || fallbackDuration));
     videoSamples.push({
       dts: pes.dts,
       pts: pes.pts,
-      cts: pes.pts - pes.dts,
+      cts: unwrapTs90k(pes.pts, pes.dts) - pes.dts,
       duration,
       isKeyframe,
-      data: concatU8(avccParts),
+      data: concatBytes(avccParts),
     });
   }
 
@@ -797,9 +954,11 @@ export function demuxMpegTsPackets(input) {
         ]);
       }
 
+      const dts90k = (pes.pts + Math.round((frameIndex * 1024 * 90000) / sampleRate)) % TS_PTS_MOD;
       const dts = Math.round((pes.pts / 90000) * sampleRate) + frameIndex * 1024;
       audioSamples.push({
         dts,
+        dts90k,
         duration: 1024,
         data: buf.subarray(p + headerLen, p + frameLen),
       });
@@ -815,72 +974,6 @@ export function demuxMpegTsPackets(input) {
     channels,
     videoSamples,
     audioSamples,
-  };
-}
-
-function createLiveBufferQueue(mediaSource, sb) {
-  const queue = [];
-  let running = false;
-  let closed = false;
-
-  const waitEnd = () =>
-    new Promise((resolve) => {
-      if (!sb.updating) {
-        resolve();
-        return;
-      }
-      const done = () => {
-        sb.removeEventListener("updateend", done);
-        sb.removeEventListener("error", done);
-        resolve();
-      };
-      sb.addEventListener("updateend", done);
-      sb.addEventListener("error", done);
-    });
-
-  const drain = async () => {
-    if (running) return;
-    running = true;
-    try {
-      while (queue.length > 0 && !closed) {
-        const job = queue.shift();
-        if (mediaSource.readyState !== "open") {
-          job.resolve(false);
-          continue;
-        }
-        await waitEnd();
-        if (closed || mediaSource.readyState !== "open") {
-          job.resolve(false);
-          continue;
-        }
-        try {
-          const r = await job.fn(sb);
-          await waitEnd();
-          job.resolve(r);
-        } catch (err) {
-          job.reject(err);
-        }
-      }
-    } finally {
-      running = false;
-    }
-  };
-
-  return {
-    enqueue(fn) {
-      return new Promise((resolve, reject) => {
-        if (closed) {
-          resolve(false);
-          return;
-        }
-        queue.push({ fn, resolve, reject });
-        drain();
-      });
-    },
-    destroy() {
-      closed = true;
-      while (queue.length > 0) queue.shift().resolve(false);
-    },
   };
 }
 
@@ -920,6 +1013,278 @@ function adjustLiveLatency(video) {
       video.playbackRate = 1.0;
     }
   } catch {}
+}
+
+export function createTsSegmentAppender({
+  mediaSource,
+  Ctor,
+  audioOnly = false,
+  tsTimeline = createTsTimeline(),
+  updateStats,
+  isDead = () => false,
+  onBuffers,
+  maxPendingSegments = 3,
+}) {
+  let videoSb = null;
+  let audioSb = null;
+  let videoQueue = null;
+  let audioQueue = null;
+  let lateVideoSkipped = false;
+  let lateAudioSkipped = false;
+  let tsSeqNum = 1;
+  let pendingDemuxed = [];
+
+  const canAppend = () => !isDead() && mediaSource.readyState === "open";
+
+  const initTracks = async ({ videoMeta, audioMeta, allowLateDegrade }) => {
+    if (!canAppend()) return false;
+    const wantVideo = !audioOnly && !videoSb && !lateVideoSkipped && Boolean(videoMeta);
+    const wantAudio = !audioSb && !lateAudioSkipped && Boolean(audioMeta);
+    if (!wantVideo && !wantAudio) return true;
+
+    const statsPatch = { decoder: "Live HLS-TS-MSE" };
+    let vInit = null;
+    let aInit = null;
+    let vSpec = null;
+    let aSpec = null;
+
+    if (wantVideo) {
+      const vInfo = parseAvcDecoderConfig(videoMeta.avcC);
+      const vMime = `video/mp4; codecs="${vInfo.codec}"`;
+      if (!Ctor.isTypeSupported(vMime)) {
+        if (allowLateDegrade) {
+          lateVideoSkipped = true;
+        } else {
+          throw new Error(`Unsupported TS video ${vMime}`);
+        }
+      } else {
+        vSpec = { vInfo, vMime };
+      }
+    }
+
+    if (wantAudio) {
+      const aInfo = parseAudioSpecificConfig(audioMeta.asc);
+      const aMime = `audio/mp4; codecs="${aInfo.codec}"`;
+      if (!Ctor.isTypeSupported(aMime)) {
+        if (allowLateDegrade) {
+          lateAudioSkipped = true;
+        } else {
+          throw new Error(`Unsupported TS audio ${aMime}`);
+        }
+      } else {
+        aSpec = { aInfo, aMime };
+      }
+    } else if (!audioSb) {
+      statsPatch.audioDecoder = "None";
+    }
+
+    try {
+      if (vSpec) {
+        try {
+          videoSb = mediaSource.addSourceBuffer(vSpec.vMime);
+          videoQueue = createBufferQueue(mediaSource, videoSb);
+          vInit = buildFmp4InitSegment({
+            video: {
+              trackId: 1,
+              width: vSpec.vInfo.width,
+              height: vSpec.vInfo.height,
+              avcC: videoMeta.avcC,
+            },
+          });
+          statsPatch.videoCodec = vSpec.vInfo.codec;
+        } catch (err) {
+          if (allowLateDegrade && err && err.name === "QuotaExceededError") {
+            lateVideoSkipped = true;
+            videoSb = null;
+            videoQueue = null;
+            vInit = null;
+          } else {
+            throw err;
+          }
+        }
+      }
+
+      if (aSpec) {
+        try {
+          audioSb = mediaSource.addSourceBuffer(aSpec.aMime);
+          audioQueue = createBufferQueue(mediaSource, audioSb);
+          aInit = buildFmp4InitSegment({
+            audio: {
+              trackId: 2,
+              sampleRate: aSpec.aInfo.sampleRate,
+              channels: aSpec.aInfo.channels,
+              asc: audioMeta.asc,
+            },
+          });
+          statsPatch.audioDecoder = "MSE AAC Audio";
+          statsPatch.audioCodec = aSpec.aInfo.codec;
+          statsPatch.sampleRate = aSpec.aInfo.sampleRate;
+          statsPatch.channels = aSpec.aInfo.channels;
+        } catch (err) {
+          if (allowLateDegrade && err && err.name === "QuotaExceededError") {
+            lateAudioSkipped = true;
+            audioSb = null;
+            audioQueue = null;
+            aInit = null;
+          } else {
+            throw err;
+          }
+        }
+      }
+    } finally {
+      onBuffers?.({ videoSb, videoQueue, audioSb, audioQueue });
+    }
+
+    if (vInit) {
+      if (!canAppend()) return false;
+      await videoQueue.enqueue((sb) => sb.appendBuffer(vInit));
+      if (!canAppend()) return false;
+    }
+    if (aInit) {
+      if (!canAppend()) return false;
+      await audioQueue.enqueue((sb) => sb.appendBuffer(aInit));
+      if (!canAppend()) return false;
+    }
+
+    updateStats?.(statsPatch);
+    return true;
+  };
+
+  const appendDemuxed = async (demuxed) => {
+    if (!canAppend()) return;
+    if (!videoQueue && !audioQueue) return;
+
+    const hasVideoSamples = Boolean(videoQueue && demuxed.videoSamples.length > 0);
+    const hasAudioSamples = Boolean(audioQueue && demuxed.audioSamples.length > 0);
+    const timing = tsTimeline.resolveSegment({
+      videoSamples: hasVideoSamples ? demuxed.videoSamples : [],
+      audioSamples: hasAudioSamples ? demuxed.audioSamples : [],
+      sampleRate: demuxed.sampleRate,
+    });
+
+    if (hasVideoSamples && timing.videoBaseDecodeTime !== null) {
+      if (!canAppend()) return;
+      const frag = buildFmp4MediaSegment({
+        trackId: 1,
+        sequenceNumber: tsSeqNum++,
+        baseDecodeTime: timing.videoBaseDecodeTime,
+        samples: demuxed.videoSamples,
+        isVideo: true,
+      });
+      await videoQueue.enqueue((sb) => sb.appendBuffer(frag));
+      if (!canAppend()) return;
+    }
+    if (hasAudioSamples && timing.audioBaseDecodeTime !== null) {
+      const audioSamples =
+        timing.audioDropCount > 0
+          ? demuxed.audioSamples.slice(timing.audioDropCount)
+          : demuxed.audioSamples;
+      if (audioSamples.length > 0) {
+        if (!canAppend()) return;
+        const frag = buildFmp4MediaSegment({
+          trackId: 2,
+          sequenceNumber: tsSeqNum++,
+          baseDecodeTime: timing.audioBaseDecodeTime,
+          samples: audioSamples,
+          isVideo: false,
+        });
+        await audioQueue.enqueue((sb) => sb.appendBuffer(frag));
+        if (!canAppend()) return;
+      }
+    }
+  };
+
+  const flushPending = async (force) => {
+    if (!canAppend() || videoSb || audioSb || pendingDemuxed.length === 0) return;
+    const videoSeg = !audioOnly
+      ? pendingDemuxed.find((seg) => Boolean(seg.avcC && seg.videoSamples.length > 0))
+      : null;
+    const audioSeg = pendingDemuxed.find((seg) => Boolean(seg.asc && seg.audioSamples.length > 0));
+    if (!videoSeg && !audioSeg) {
+      if (force || pendingDemuxed.length >= maxPendingSegments) {
+        pendingDemuxed = [];
+      }
+      return;
+    }
+    if (
+      !force &&
+      !audioOnly &&
+      (!videoSeg || !audioSeg) &&
+      pendingDemuxed.length < maxPendingSegments
+    ) {
+      return;
+    }
+
+    const batch = pendingDemuxed;
+    pendingDemuxed = [];
+    tsTimeline.establishAnchor({
+      videoSamples: videoSeg ? videoSeg.videoSamples : [],
+      audioSamples: audioSeg ? audioSeg.audioSamples : [],
+      sampleRate: audioSeg?.sampleRate || videoSeg?.sampleRate || 48000,
+    });
+    const ok = await initTracks({
+      videoMeta: videoSeg,
+      audioMeta: audioSeg,
+      allowLateDegrade: false,
+    });
+    if (!ok) return;
+    for (const item of batch) {
+      if (!canAppend()) return;
+      await appendDemuxed(item);
+    }
+  };
+
+  return {
+    async appendSegment(segBytesOrDemuxed) {
+      if (!canAppend()) return;
+      const demuxed =
+        segBytesOrDemuxed instanceof Uint8Array ||
+        ArrayBuffer.isView(segBytesOrDemuxed) ||
+        segBytesOrDemuxed instanceof ArrayBuffer
+          ? demuxMpegTsPackets(segBytesOrDemuxed)
+          : segBytesOrDemuxed;
+
+      if (!videoSb && !audioSb) {
+        pendingDemuxed.push(demuxed);
+        await flushPending(false);
+        return;
+      }
+
+      const lateVideo =
+        !audioOnly &&
+        !videoSb &&
+        !lateVideoSkipped &&
+        demuxed.avcC &&
+        demuxed.videoSamples.length > 0
+          ? demuxed
+          : null;
+      const lateAudio =
+        !audioSb && !lateAudioSkipped && demuxed.asc && demuxed.audioSamples.length > 0
+          ? demuxed
+          : null;
+      if (lateVideo || lateAudio) {
+        const ok = await initTracks({
+          videoMeta: lateVideo,
+          audioMeta: lateAudio,
+          allowLateDegrade: true,
+        });
+        if (!ok) return;
+      }
+      await appendDemuxed(demuxed);
+    },
+    async flush() {
+      await flushPending(true);
+    },
+    getBuffers() {
+      return { videoSb, videoQueue, audioSb, audioQueue };
+    },
+    reset() {
+      pendingDemuxed = [];
+      lateVideoSkipped = false;
+      lateAudioSkipped = false;
+      tsTimeline.reset();
+    },
+  };
 }
 
 export function createLivePlayer({
@@ -1129,11 +1494,21 @@ export function createLivePlayer({
 
       const seenSeq = new Set();
       let initUriLoaded = "";
-      let tsMuxInitialized = false;
-      let tsSeqNum = 1;
-      let tsVideoDtsOffset = null;
-      let tsAudioDtsOffset = null;
-      let tsNextAudioDts = 0;
+      const tsTimeline = createTsTimeline();
+      const tsAppender = createTsSegmentAppender({
+        mediaSource,
+        Ctor,
+        audioOnly,
+        tsTimeline,
+        updateStats,
+        isDead: () => localDead || destroyed,
+        onBuffers(buffers) {
+          videoSb = buffers.videoSb;
+          videoQueue = buffers.videoQueue;
+          audioSb = buffers.audioSb;
+          audioQueue = buffers.audioQueue;
+        },
+      });
 
       const ensureFmp4Init = async (mapInfo, forceReload = false) => {
         if (!mapInfo || !mapInfo.uri || (!forceReload && mapInfo.uri === initUriLoaded)) return;
@@ -1153,7 +1528,7 @@ export function createLivePlayer({
             throw new Error(`Unsupported live fMP4 MIME ${mime}`);
           }
           videoSb = mediaSource.addSourceBuffer(mime);
-          videoQueue = createLiveBufferQueue(mediaSource, videoSb);
+          videoQueue = createBufferQueue(mediaSource, videoSb);
           const vTrack = info?.tracks?.find((t) => t.kind === "video") || info;
           const aTrack = info?.tracks?.find((t) => t.kind === "audio");
           updateStats({
@@ -1169,79 +1544,7 @@ export function createLivePlayer({
         initUriLoaded = mapInfo.uri;
       };
 
-      const appendTsSegment = async (segBytes) => {
-        const demuxed = demuxMpegTsPackets(segBytes);
-        if (!tsMuxInitialized) {
-          const wantVideo = !audioOnly && demuxed.avcC && demuxed.videoSamples.length > 0;
-          const wantAudio = Boolean(demuxed.asc && demuxed.audioSamples.length > 0);
-          if (!wantVideo && !wantAudio) return;
-
-          const vInfo = wantVideo ? parseAvcDecoderConfig(demuxed.avcC) : null;
-          const aInfo = wantAudio ? parseAudioSpecificConfig(demuxed.asc) : null;
-          if (wantVideo) {
-            const vMime = `video/mp4; codecs="${vInfo.codec}"`;
-            if (!Ctor.isTypeSupported(vMime)) throw new Error(`Unsupported TS video ${vMime}`);
-            videoSb = mediaSource.addSourceBuffer(vMime);
-            videoQueue = createLiveBufferQueue(mediaSource, videoSb);
-            const vInit = buildFmp4InitSegment({
-              video: { trackId: 1, width: vInfo.width, height: vInfo.height, avcC: demuxed.avcC },
-            });
-            await videoQueue.enqueue((sb) => sb.appendBuffer(vInit));
-          }
-          if (wantAudio) {
-            const aMime = `audio/mp4; codecs="${aInfo.codec}"`;
-            if (!Ctor.isTypeSupported(aMime)) throw new Error(`Unsupported TS audio ${aMime}`);
-            audioSb = mediaSource.addSourceBuffer(aMime);
-            audioQueue = createLiveBufferQueue(mediaSource, audioSb);
-            const aInit = buildFmp4InitSegment({
-              audio: {
-                trackId: 2,
-                sampleRate: aInfo.sampleRate,
-                channels: aInfo.channels,
-                asc: demuxed.asc,
-              },
-            });
-            await audioQueue.enqueue((sb) => sb.appendBuffer(aInit));
-          }
-          tsMuxInitialized = true;
-          updateStats({
-            decoder: "Live HLS-TS-MSE",
-            audioDecoder: wantAudio ? "MSE AAC Audio" : "None",
-            videoCodec: vInfo?.codec || "",
-            audioCodec: aInfo?.codec || "",
-            sampleRate: aInfo?.sampleRate || 0,
-            channels: aInfo?.channels || 0,
-          });
-        }
-
-        if (videoQueue && demuxed.videoSamples.length > 0) {
-          if (tsVideoDtsOffset === null) tsVideoDtsOffset = demuxed.videoSamples[0].dts;
-          const baseDts = Math.max(0, demuxed.videoSamples[0].dts - tsVideoDtsOffset);
-          const frag = buildFmp4MediaSegment({
-            trackId: 1,
-            sequenceNumber: tsSeqNum++,
-            baseDecodeTime: baseDts,
-            samples: demuxed.videoSamples,
-            isVideo: true,
-          });
-          await videoQueue.enqueue((sb) => sb.appendBuffer(frag));
-        }
-        if (audioQueue && demuxed.audioSamples.length > 0) {
-          if (tsAudioDtsOffset === null) {
-            tsAudioDtsOffset = demuxed.audioSamples[0].dts;
-            tsNextAudioDts = 0;
-          }
-          const frag = buildFmp4MediaSegment({
-            trackId: 2,
-            sequenceNumber: tsSeqNum++,
-            baseDecodeTime: tsNextAudioDts,
-            samples: demuxed.audioSamples,
-            isVideo: false,
-          });
-          tsNextAudioDts += demuxed.audioSamples.length * 1024;
-          await audioQueue.enqueue((sb) => sb.appendBuffer(frag));
-        }
-      };
+      const appendTsSegment = (segBytes) => tsAppender.appendSegment(segBytes);
 
       const processPlaylist = async (pl, firstBatch) => {
         const segs = pl.segments;
@@ -1287,6 +1590,11 @@ export function createLivePlayer({
               } catch {}
             }
           }
+        }
+        if (!pl.isFmp4 && pl.endList) {
+          await tsAppender.flush();
+          await trimLiveBuffer(videoSb, videoQueue, video.currentTime || 0);
+          await trimLiveBuffer(audioSb, audioQueue, video.currentTime || 0);
         }
         onReadyToPlay?.();
       };
@@ -1458,7 +1766,7 @@ export function createLivePlayer({
           buffer = buffer.subarray(cursor);
           cursor = 0;
         }
-        buffer = buffer.byteLength === 0 ? value : concatU8([buffer, value]);
+        buffer = buffer.byteLength === 0 ? value : concatBytes([buffer, value]);
 
         if (!headerParsed) {
           if (buffer.byteLength < 13) continue;
@@ -1487,7 +1795,7 @@ export function createLivePlayer({
                   const vMime = `video/mp4; codecs="${videoInfo.codec}"`;
                   if (!Ctor.isTypeSupported(vMime)) throw new Error(`Unsupported FLV video ${vMime}`);
                   videoSb = mediaSource.addSourceBuffer(vMime);
-                  videoQueue = createLiveBufferQueue(mediaSource, videoSb);
+                  videoQueue = createBufferQueue(mediaSource, videoSb);
                   const initBytes = buildFmp4InitSegment({
                     video: {
                       trackId: 1,
@@ -1535,7 +1843,7 @@ export function createLivePlayer({
                   const aMime = `audio/mp4; codecs="${audioInfo.codec}"`;
                   if (!Ctor.isTypeSupported(aMime)) throw new Error(`Unsupported FLV audio ${aMime}`);
                   audioSb = mediaSource.addSourceBuffer(aMime);
-                  audioQueue = createLiveBufferQueue(mediaSource, audioSb);
+                  audioQueue = createBufferQueue(mediaSource, audioSb);
                   const initBytes = buildFmp4InitSegment({
                     audio: {
                       trackId: 2,

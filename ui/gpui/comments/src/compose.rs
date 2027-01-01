@@ -17,7 +17,8 @@ use gpui_kit::{
     component::WindowExt,
 };
 
-use super::{CommentCountChange, CommentsView, Id, Panel, ThreadTarget, format, scroll_to};
+use ui_model::comments as format;
+use super::{CommentCountChange, CommentsView, Id, Panel, ThreadTarget, scroll_to};
 use ui_core::{services::LocalHistory, snapshot::Load};
 use ui_kit::ui::{
     ConfirmAction, confirm,

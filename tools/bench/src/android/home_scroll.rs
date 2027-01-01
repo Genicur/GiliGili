@@ -1,4 +1,4 @@
-use super::{ACTIVITY, Device, Info, PACKAGE, Target, cool_down, distribution, frames::Frames, parse};
+use super::{Device, Info, PACKAGE, Target, cool_down, distribution, focused, frames::Frames, parse};
 use crate::{
     core::{app_version, cli_profile, git_commit, metrics::median, nonnegative, process},
     report::android::{
@@ -193,17 +193,6 @@ fn has_run_as(device: &Device) -> bool {
     device
         .shell_script(&format!("run-as {PACKAGE} id"), Duration::from_secs(5))
         .is_ok_and(|out| out.contains("uid="))
-}
-
-fn focused(raw: &str) -> bool {
-    raw.lines().any(|line| {
-        line.trim()
-            .strip_prefix("mCurrentFocus=Window{")
-            .and_then(|s| s.strip_suffix('}'))
-            .filter(|s| !s.contains(['{', '}']))
-            .and_then(|s| s.rsplit_once(char::is_whitespace))
-            .is_some_and(|(_, activity)| activity == ACTIVITY)
-    })
 }
 
 fn parse_wm_size(raw: &str) -> Result<(u32, u32)> {

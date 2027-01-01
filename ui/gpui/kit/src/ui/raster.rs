@@ -10,6 +10,7 @@ use image::{
 use smallvec::{SmallVec, smallvec};
 
 const MAX_PIXELS: u64 = 64 * 1024 * 1024;
+const MAX_DECODE_BYTES: u64 = MAX_PIXELS * 4;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Fit {
@@ -114,12 +115,27 @@ pub(crate) fn decode_checked(
     layout: impl FnOnce((u32, u32)) -> Option<(CoverSize, Fit)>,
 ) -> Option<Decoded> {
     let format = image::guess_format(bytes).ok()?;
-    let mut decoder = ImageReader::with_format(Cursor::new(bytes), format)
-        .into_decoder()
-        .ok()?;
-    let (w, h) = decoder.dimensions();
-    if w.min(h) == 0 || u64::from(w) * u64::from(h) > MAX_PIXELS {
+    if !ui_core::export::is_local_image_format(format) {
         return None;
+    }
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(MAX_DECODE_BYTES);
+    let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
+    reader.limits(limits);
+    let mut decoder = reader.into_decoder().ok()?;
+    let (w, h) = decoder.dimensions();
+    if w.min(h) == 0
+        || u64::from(w) * u64::from(h) > MAX_PIXELS
+        || decoder.total_bytes() > MAX_DECODE_BYTES
+    {
+        return None;
+    }
+    if format == ImageFormat::Gif {
+        let mut gif_limits = image::Limits::default();
+        gif_limits.max_image_width = Some(w);
+        gif_limits.max_image_height = Some(h);
+        gif_limits.max_alloc = Some((u64::from(w) * u64::from(h) * 4).min(MAX_DECODE_BYTES));
+        decoder.set_limits(gif_limits).ok()?;
     }
     let orientation = decoder.orientation().ok()?;
     let dimensions = match orientation {
@@ -170,7 +186,7 @@ fn scaled_jpeg(bytes: &[u8], (w, h): (u32, u32), region: Region) -> Option<Dynam
     }
     let edge = (f64::from(w.max(h)) * scale).ceil() as u16;
     let mut decoder = jpeg_decoder::Decoder::new(bytes);
-    decoder.set_max_decoding_buffer_size((MAX_PIXELS * 4) as usize);
+    decoder.set_max_decoding_buffer_size(MAX_DECODE_BYTES as usize);
     let (width, height) = decoder.scale(edge, edge).ok()?;
     let (width, height) = (u32::from(width), u32::from(height));
     match decoder.info()?.pixel_format {
@@ -245,7 +261,11 @@ fn webp_bgra(bytes: &[u8], region: Region) -> Option<RgbaImage> {
 
 #[cfg(target_arch = "wasm32")]
 fn webp_bgra(bytes: &[u8], region: Region) -> Option<RgbaImage> {
-    let image = image::load_from_memory_with_format(bytes, ImageFormat::WebP).ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(MAX_DECODE_BYTES);
+    let mut reader = ImageReader::with_format(Cursor::new(bytes), ImageFormat::WebP);
+    reader.limits(limits);
+    let image = reader.decode().ok()?;
     let (input_width, input_height) = image.dimensions();
     if region.left.saturating_add(region.width) > input_width
         || region.top.saturating_add(region.height) > input_height
@@ -424,5 +444,57 @@ mod tests {
         });
         let reduced = reduce_bgra(&pixels, 384, 216, 192, 108).unwrap();
         assert!(reduced.pixels().all(|p| (127..=128).contains(&p[0]) && p[3] == 255));
+    }
+
+    #[test]
+    fn decode_rejects_disallowed_formats_oversized_buffers_and_gif_subframes_while_keeping_long_images()
+    {
+        let size = cover_size(px(64.), px(64.), 1.);
+        let ico_header = [0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x10, 0x10];
+        let exr_header = [0x76, 0x2f, 0x31, 0x01, 0x02, 0x00, 0x00, 0x00];
+        assert!(decode(&ico_header, |_| (size, Fit::Inside)).is_none());
+        assert!(decode(&exr_header, |_| (size, Fit::Inside)).is_none());
+
+        let mut ihdr = Vec::with_capacity(13);
+        ihdr.extend_from_slice(&8192u32.to_be_bytes());
+        ihdr.extend_from_slice(&8192u32.to_be_bytes());
+        ihdr.extend_from_slice(&[16, 6, 0, 0, 0]);
+        let chunk = |kind: &[u8; 4], payload: &[u8]| {
+            let mut out = Vec::with_capacity(12 + payload.len());
+            out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+            out.extend_from_slice(kind);
+            out.extend_from_slice(payload);
+            let mut crc = 0xffff_ffff_u32;
+            for &byte in kind.iter().chain(payload.iter()) {
+                crc ^= u32::from(byte);
+                for _ in 0..8 {
+                    let mask = (crc & 1).wrapping_neg();
+                    crc = (crc >> 1) ^ (0xedb8_8320 & mask);
+                }
+            }
+            out.extend_from_slice(&(!crc).to_be_bytes());
+            out
+        };
+        let mut rgba16_64m = vec![137, 80, 78, 71, 13, 10, 26, 10];
+        rgba16_64m.extend_from_slice(&chunk(b"IHDR", &ihdr));
+        rgba16_64m.extend_from_slice(&chunk(b"IDAT", &[0]));
+        rgba16_64m.extend_from_slice(&chunk(b"IEND", &[]));
+        assert!(decode(&rgba16_64m, |_| (size, Fit::Inside)).is_none());
+
+        let mut gif_subframe = b"GIF89a".to_vec();
+        gif_subframe.extend_from_slice(&16u16.to_le_bytes());
+        gif_subframe.extend_from_slice(&16u16.to_le_bytes());
+        gif_subframe.extend_from_slice(&[0x80, 0x00, 0x00, 0, 0, 0, 255, 255, 255]);
+        gif_subframe.push(0x2c);
+        gif_subframe.extend_from_slice(&0u16.to_le_bytes());
+        gif_subframe.extend_from_slice(&0u16.to_le_bytes());
+        gif_subframe.extend_from_slice(&u16::MAX.to_le_bytes());
+        gif_subframe.extend_from_slice(&u16::MAX.to_le_bytes());
+        gif_subframe.extend_from_slice(&[0x00, 0x02, 0x02, 0x4c, 0x01, 0x00, 0x3b]);
+        assert!(decode(&gif_subframe, |_| (size, Fit::Inside)).is_none());
+
+        let long_png = encoded(&DynamicImage::new_rgb8(16, 9000), ImageFormat::Png);
+        let decoded = decode(&long_png, |_| (size, Fit::Top)).unwrap();
+        assert_eq!(decoded.dimensions, (16, 9000));
     }
 }

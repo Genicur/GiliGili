@@ -84,7 +84,7 @@ use app_core::{
         QualityAvailability, StreamCatalog, StreamOptions, StreamsPort, VideoFormat, VideoManifest,
         VideoQuality, VideoSource,
     },
-    subtitles::{OnlineTrack, SubtitleFormat, Subtitles},
+    subtitles::{OnlineTrack, SubtitleFormat, Subtitles, bcc},
     timeline::{Chapter, Heatmap, Storyboard, Timeline},
     updates::{
         DownloadOutcome, DownloadProgress, Package, PackageKind, Release, UpdateChannel, UpdatePlatform,
@@ -100,13 +100,13 @@ use chrono::NaiveDate;
 use http::HeaderValue;
 use media_core::{
     source::{Media, MediaCandidate},
-    subtitles::{Cue, TextFormat},
+    subtitles::Cue,
     time::Instant,
 };
 use url::Url;
 
 use crate::{
-    CoverLoader, DEMO_USER_MID, DEMO_USER_NAME,
+    DEMO_USER_MID, DEMO_USER_NAME,
     fixtures::{
         CommentThread, DemoState, RemoteHistoryEntry, cover_dimensions, cover_path, fixed_https_url,
         now_system, now_unix_secs, nz32, nz64, utc_at, video_path,
@@ -118,7 +118,6 @@ use crate::{
 pub(crate) struct CoverRegistry {
     pub by_key: HashMap<String, Arc<[u8]>>,
     pub by_index: [Option<Arc<[u8]>>; 16],
-    pub fallback_loader: Option<CoverLoader>,
 }
 
 impl CoverRegistry {
@@ -139,17 +138,10 @@ impl CoverRegistry {
         if let Some(bytes) = self.by_key.get(stripped) {
             return Some(bytes.clone());
         }
-        if let Some(idx) = parse_cover_index(stripped) {
-            if let Some(bytes) = &self.by_index[idx] {
-                return Some(bytes.clone());
-            }
-            #[cfg(feature = "embedded-covers")]
-            if let Some(raw) = embedded_cover_bytes(idx) {
-                return Some(Arc::from(raw));
-            }
-        }
-        if let Some(loader) = &self.fallback_loader {
-            return loader(url).or_else(|| loader(stripped));
+        if let Some(idx) = parse_cover_index(stripped)
+            && let Some(bytes) = &self.by_index[idx]
+        {
+            return Some(bytes.clone());
         }
         None
     }
@@ -171,29 +163,6 @@ pub(crate) fn parse_cover_index(url: &str) -> Option<usize> {
     (idx < 16).then_some(idx)
 }
 
-#[cfg(feature = "embedded-covers")]
-fn embedded_cover_bytes(index: usize) -> Option<&'static [u8]> {
-    match index {
-        0 => Some(include_bytes!("../../../../website/media/covers/0.webp")),
-        1 => Some(include_bytes!("../../../../website/media/covers/1.webp")),
-        2 => Some(include_bytes!("../../../../website/media/covers/2.webp")),
-        3 => Some(include_bytes!("../../../../website/media/covers/3.webp")),
-        4 => Some(include_bytes!("../../../../website/media/covers/4.webp")),
-        5 => Some(include_bytes!("../../../../website/media/covers/5.webp")),
-        6 => Some(include_bytes!("../../../../website/media/covers/6.webp")),
-        7 => Some(include_bytes!("../../../../website/media/covers/7.webp")),
-        8 => Some(include_bytes!("../../../../website/media/covers/8.webp")),
-        9 => Some(include_bytes!("../../../../website/media/covers/9.webp")),
-        10 => Some(include_bytes!("../../../../website/media/covers/10.webp")),
-        11 => Some(include_bytes!("../../../../website/media/covers/11.webp")),
-        12 => Some(include_bytes!("../../../../website/media/covers/12.webp")),
-        13 => Some(include_bytes!("../../../../website/media/covers/13.webp")),
-        14 => Some(include_bytes!("../../../../website/media/covers/14.webp")),
-        15 => Some(include_bytes!("../../../../website/media/covers/15.webp")),
-        _ => None,
-    }
-}
-
 #[derive(Clone)]
 pub(crate) struct DemoRemote {
     pub state: Arc<Mutex<DemoState>>,
@@ -201,6 +170,17 @@ pub(crate) struct DemoRemote {
 }
 
 impl DemoRemote {
+    fn demo_picture(&self, index: usize) -> Picture {
+        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let (width, height) = cover_dimensions(index);
+        Picture {
+            url: cover_path(&guard.media_base_url, index),
+            width,
+            height,
+            motion: None,
+        }
+    }
+
     fn resolve_cover(&self, url: &str) -> Result<Arc<[u8]>, RequestError> {
         let guard = self.covers.lock().unwrap_or_else(|e| e.into_inner());
         guard
@@ -1255,28 +1235,7 @@ impl Subtitles for DemoRemote {
         format: SubtitleFormat,
     ) -> Result<String, RequestError> {
         let cues = self.subtitle_cues(bvid, track, 256)?;
-        Ok(match format {
-            SubtitleFormat::WebVtt => media_core::subtitles::render(cues, TextFormat::WebVtt),
-            SubtitleFormat::Srt => media_core::subtitles::render(cues, TextFormat::Srt),
-            SubtitleFormat::Json => {
-                let body: Vec<serde_json::Value> = cues
-                    .into_iter()
-                    .map(|c| {
-                        let (s, e, content) = c.into_parts();
-                        serde_json::json!({
-                            "from": (s as f64) / 1000.0,
-                            "to": (e as f64) / 1000.0,
-                            "content": content,
-                        })
-                    })
-                    .collect();
-                serde_json::json!({ "body": body }).to_string()
-            }
-        })
-    }
-
-    fn import_bcc(&self, source: &str) -> Result<String, String> {
-        Ok(source.to_owned())
+        Ok(bcc::export_cues(cues, format))
     }
 }
 
@@ -1778,14 +1737,7 @@ impl Comments for DemoRemote {
         _path: &Path,
         _account: &CommentAccount,
     ) -> Result<Picture, RequestError> {
-        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let (width, height) = cover_dimensions(0);
-        Ok(Picture {
-            url: cover_path(&guard.media_base_url, 0),
-            width,
-            height,
-            motion: None,
-        })
+        Ok(self.demo_picture(0))
     }
 
     fn upload_comment_picture_bytes(
@@ -1794,14 +1746,7 @@ impl Comments for DemoRemote {
         _bytes: &[u8],
         _account: &CommentAccount,
     ) -> Result<Picture, RequestError> {
-        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let (width, height) = cover_dimensions(0);
-        Ok(Picture {
-            url: cover_path(&guard.media_base_url, 0),
-            width,
-            height,
-            motion: None,
-        })
+        Ok(self.demo_picture(0))
     }
 
     fn comment_action(
@@ -2173,14 +2118,7 @@ impl DynamicWrite for DemoRemote {
         _cookie: &HeaderValue,
         _path: &Path,
     ) -> Result<Picture, RequestError> {
-        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let (width, height) = cover_dimensions(2);
-        Ok(Picture {
-            url: cover_path(&guard.media_base_url, 2),
-            width,
-            height,
-            motion: None,
-        })
+        Ok(self.demo_picture(2))
     }
 
     fn upload_dynamic_picture_bytes(
@@ -2190,14 +2128,7 @@ impl DynamicWrite for DemoRemote {
         _filename: &str,
         _bytes: &[u8],
     ) -> Result<Picture, RequestError> {
-        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let (width, height) = cover_dimensions(2);
-        Ok(Picture {
-            url: cover_path(&guard.media_base_url, 2),
-            width,
-            height,
-            motion: None,
-        })
+        Ok(self.demo_picture(2))
     }
 
     fn dynamic_action(

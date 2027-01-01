@@ -201,34 +201,14 @@ impl MessagesClient {
     }
 
     fn upload(&self, path: &Path) -> Result<Value, RequestError> {
-        let kind = match image::ImageFormat::from_path(path) {
-            Ok(image::ImageFormat::Png) => "png",
-            Ok(image::ImageFormat::Jpeg) => "jpeg",
-            Ok(image::ImageFormat::WebP) => "webp",
-            Ok(image::ImageFormat::Gif) => "gif",
-            _ => return Err(unavailable("请选择 PNG、JPEG、WebP 或 GIF 图片。")),
-        };
-        let part = Part::file(path)
-            .map_err(|_| unavailable("无法打开要发送的图片。"))?
-            .file_name(format!("image.{kind}"))
-            .mime_str(&format!("image/{kind}"))
-            .map_err(|error| http_error(error.into()))?;
+        let kind = image_kind(image::ImageFormat::from_path(path))?;
+        let part = Part::file(path).map_err(|_| unavailable("无法打开要发送的图片。"))?;
         self.upload_part(part, kind)
     }
 
     fn upload_bytes(&self, bytes: &[u8]) -> Result<Value, RequestError> {
-        let kind = match image::guess_format(bytes) {
-            Ok(image::ImageFormat::Png) => "png",
-            Ok(image::ImageFormat::Jpeg) => "jpeg",
-            Ok(image::ImageFormat::WebP) => "webp",
-            Ok(image::ImageFormat::Gif) => "gif",
-            _ => return Err(unavailable("请选择 PNG、JPEG、WebP 或 GIF 图片。")),
-        };
-        let part = Part::bytes(bytes.to_vec())
-            .file_name(format!("image.{kind}"))
-            .mime_str(&format!("image/{kind}"))
-            .map_err(|error| http_error(error.into()))?;
-        self.upload_part(part, kind)
+        let kind = image_kind(image::guess_format(bytes))?;
+        self.upload_part(Part::bytes(bytes.to_vec()), kind)
     }
 
     fn upload_part(&self, part: Part, kind: &str) -> Result<Value, RequestError> {
@@ -239,6 +219,10 @@ impl MessagesClient {
             image_height: u32,
             img_size: Option<f64>,
         }
+        let part = part
+            .file_name(format!("image.{kind}"))
+            .mime_str(&format!("image/{kind}"))
+            .map_err(|error| http_error(error.into()))?;
         let body = Form::new()
             .text("biz", "im")
             .text("csrf", self.csrf()?.to_owned())
@@ -258,6 +242,16 @@ impl MessagesClient {
             "url": img.image_url, "width": img.image_width, "height": img.image_height,
             "size": img.img_size, "imageType": kind, "original": 1,
         }))
+    }
+}
+
+fn image_kind(format: image::ImageResult<image::ImageFormat>) -> Result<&'static str, RequestError> {
+    match format {
+        Ok(image::ImageFormat::Png) => Ok("png"),
+        Ok(image::ImageFormat::Jpeg) => Ok("jpeg"),
+        Ok(image::ImageFormat::WebP) => Ok("webp"),
+        Ok(image::ImageFormat::Gif) => Ok("gif"),
+        _ => Err(unavailable("请选择 PNG、JPEG、WebP 或 GIF 图片。")),
     }
 }
 

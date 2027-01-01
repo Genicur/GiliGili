@@ -48,7 +48,6 @@ func credential(_ seal: Bool, _ context: UnsafePointer<CChar>,
     }
 }
 
-@_cdecl("giligili_clear_credentials")
 func clearCredentials() -> Bool {
     let query: [String: Any] = [
         kSecClass as String: kSecClassGenericPassword,

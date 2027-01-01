@@ -379,7 +379,7 @@ impl MessagesView {
             .map_or(0, |unread| shown_count(unread, prefs))
     }
 
-    pub fn set_feedback(&mut self, feedback: Option<String>, cx: &mut Context<Self>) {
+    fn set_feedback(&mut self, feedback: Option<String>, cx: &mut Context<Self>) {
         self.feedback = feedback;
         cx.notify();
     }
