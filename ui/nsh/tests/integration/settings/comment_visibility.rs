@@ -1,6 +1,5 @@
 use crate::common::*;
 use nsh_core::Checked;
-use std::time::Duration;
 
 #[test]
 fn visitor_check_is_opt_in_and_independent_of_recording_sent_comments() -> Result<(), String> {
@@ -18,16 +17,14 @@ fn visitor_check_is_opt_in_and_independent_of_recording_sent_comments() -> Resul
         Some(Checked::False)
     );
     ui.press(check)?;
-    ui.wait_until("saved visibility check", Duration::from_secs(4), |s| {
-        s.accessibility_state(check)
-            .is_ok_and(|state| state.checked == Some(Checked::True))
-    })?;
+    wait_checked(&mut ui, check, Checked::True)?;
     let saved = mobile_client::load_preferences().map_err(|_| "preferences")?;
     assert!(saved.interactions.check_visibility && saved.comments.record_sent);
     let data = mobile_client::backup::export(&saved).map_err(|_| "export")?;
     assert!(!data.contains("check_visibility"));
-    ui.press("id:settings-record-sent")?;
-    ui.wait_for("text:已保存")?;
+    let record = "id:settings-record-sent";
+    ui.press(record)?;
+    wait_checked(&mut ui, record, Checked::False)?;
     let saved = mobile_client::load_preferences().map_err(|_| "preferences")?;
     assert!(saved.interactions.check_visibility && !saved.comments.record_sent);
     Ok(())

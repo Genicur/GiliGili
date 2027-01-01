@@ -1333,6 +1333,10 @@ mod tests {
                         .test_id("pgc-window")
                         .child(text(format!("pgc-window:{window}")))
                 }))
+                .child(when(
+                    move || b.pgc_home.saving.get(),
+                    || view().test_id("pgc-saving"),
+                ))
                 .child(b.phone_workspace())
                 .child(dynamic(move || {
                     b.sheet.get().map(|sheet| match sheet {
@@ -1441,6 +1445,7 @@ mod tests {
                     .is_some_and(|n| n.bounds.size.height.0 > 130. && n.bounds.size.width.0 < 140.)
             },
         )?;
+        ui.wait_for_gone("id:pgc-saving", std::time::Duration::from_secs(2))?;
         ui.press("id:continue-style-toggle")?;
         ui.wait_until(
             "compact mode restored",

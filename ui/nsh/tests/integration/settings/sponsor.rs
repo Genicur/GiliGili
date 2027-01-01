@@ -48,7 +48,7 @@ fn tablet_segment_rules_are_scoped_by_action_and_service_is_opt_in() -> Result<(
     ui.clear(input)?;
     ui.type_text(input, &url)?;
     ui.submit(input)?;
-    ui.wait_for("text:已保存")?;
+    ui.wait_for_gone(input, std::time::Duration::from_secs(4))?;
     for width in [320., 390., 840.] {
         use nsh_core::prelude::{Size, px};
         ui.set_viewport(Size {
@@ -61,8 +61,9 @@ fn tablet_segment_rules_are_scoped_by_action_and_service_is_opt_in() -> Result<(
             .ok_or("server address")?;
         assert!(!address.clipped && address.bounds.size.width.0 < width);
     }
-    ui.press("id:settings-sponsor-enabled")?;
-    ui.wait_for("text:已保存")?;
+    let enabled = "id:settings-sponsor-enabled";
+    ui.press(enabled)?;
+    wait_checked(&mut ui, enabled, nsh_core::Checked::True)?;
     let saved = mobile_client::load_preferences().map_err(|_| "load")?;
     let prefs = saved.segments();
     assert!(prefs.enabled);

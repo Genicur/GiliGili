@@ -1,4 +1,5 @@
 use nsh_testing::Headless;
+use std::time::Duration;
 
 pub const INPUT: &str = "id:settings-width-input";
 pub const BROWSE: &str = "id:settings-browse-width";
@@ -20,6 +21,5 @@ pub fn change(ui: &mut Headless, id: &str, text: &str) -> Result<(), String> {
         ui.type_text(INPUT, text)?;
     }
     ui.submit(INPUT)?;
-    ui.wait_for("text:已保存")?;
-    Ok(())
+    ui.wait_for_gone(INPUT, Duration::from_secs(4))
 }
