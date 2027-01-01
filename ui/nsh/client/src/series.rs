@@ -702,6 +702,8 @@ mod tests {
                 authenticated: true,
                 uid: Some(NonZeroU64::MIN),
                 cookie: None,
+                access_key: None,
+                buvid: None,
             },
         )?;
         assert!(
