@@ -1,8 +1,10 @@
 use gpui_kit::{
-    App, Context, Div, Entity, Render, StyleRefinement, Subscription, Task, Window, Bounds, canvas, div,
-    fill, point, prelude::*, px, rgb, size,
+    App, Bounds, Context, Corners, Div, Entity, Hsla, Render, Rgba, StyleRefinement, Subscription, Task,
+    Window, canvas, div, fill, linear_color_stop, linear_gradient, point, prelude::*, px, size,
 };
 use media_output::OutputGate;
+
+use super::Palette;
 
 const SPREAD_SPEED: f32 = 1.5;
 const MAX_HEIGHT: f32 = 26.;
@@ -12,7 +14,8 @@ const SAMPLES: usize = EDGE_SAMPLE as usize + 3;
 struct Spectrum {
     gate: Option<OutputGate>,
     samples: [f32; SAMPLES],
-    accent: u32,
+    colors: [Rgba; 3],
+    dark: bool,
     stream: Option<(async_channel::Receiver<f32>, Task<()>)>,
     _visibility: Subscription,
 }
@@ -82,22 +85,49 @@ fn wave_height(samples: &[f32; SAMPLES], distance: f32) -> f32 {
     height * (1. - distance.powi(4))
 }
 
+fn wave_color([center, middle, edge]: [Rgba; 3], distance: f32) -> Rgba {
+    const MIDDLE: f32 = 0.48;
+    const EDGE: f32 = 0.90;
+    if distance < MIDDLE {
+        center.blend(middle.opacity(distance / MIDDLE))
+    } else {
+        middle.blend(edge.opacity((distance - MIDDLE) / (EDGE - MIDDLE)))
+    }
+}
+
 impl Render for Spectrum {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let samples = self.samples;
-        let color = rgb(self.accent).opacity(0.25);
+        let colors = self.colors;
+        let (base_alpha, peak_alpha) = if self.dark { (0.22, 0.48) } else { (0.18, 0.46) };
         canvas(
             |_, _, _| (),
             move |bounds, _, window, _| {
                 let count = (f32::from(bounds.size.width) / 4.).clamp(2., 480.) as usize;
                 let pitch = bounds.size.width / count as f32;
+                let width = pitch * 0.5;
                 for i in 0..count {
-                    let x = ((i as f32 + 0.5) / count as f32 * 2. - 1.).abs();
-                    let height = bounds.size.height * wave_height(&samples, x);
-                    if height >= px(0.5) {
-                        let origin = point(bounds.left() + pitch * i as f32, bounds.bottom() - height);
-                        window.paint_quad(fill(Bounds::new(origin, size(pitch * 0.55, height)), color));
+                    let center = i as f32 + 0.5;
+                    let distance = (center / count as f32 * 2. - 1.).abs();
+                    let level = wave_height(&samples, distance);
+                    let height = bounds.size.height * level;
+                    if height < px(0.5) {
+                        continue;
                     }
+                    let left = bounds.left() + pitch * center - width * 0.5;
+                    let origin = point(left, bounds.bottom() - height);
+                    let color = Hsla::from(wave_color(colors, distance));
+                    let base = linear_color_stop(color.alpha(base_alpha), 1.);
+                    let tip = linear_color_stop(color.alpha(0.30 + (peak_alpha - 0.30) * level), 0.);
+                    let gradient = linear_gradient(180., tip, base);
+                    let radius = px(1.).min(height).min(width * 0.5);
+                    let corners = Corners {
+                        top_left: radius,
+                        top_right: radius,
+                        ..Default::default()
+                    };
+                    let bar = Bounds::new(origin, size(width, height));
+                    window.paint_quad(fill(bar, gradient).corner_radii(corners));
                 }
             },
         )
@@ -107,7 +137,7 @@ impl Render for Spectrum {
 
 pub fn spectrum(
     gate: Option<OutputGate>,
-    accent: u32,
+    palette: Palette,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<Div> {
@@ -122,12 +152,15 @@ pub fn spectrum(
         }
         return None;
     };
+    let colors = palette.spectrum_colors();
+    let dark = palette.is_dark();
     let child = if let Some(child) = slot.read(cx).clone() {
         child
     } else {
         let child = cx.new(|cx| Spectrum {
             gate: Some(gate.clone()),
-            accent,
+            colors,
+            dark,
             samples: [0.; SAMPLES],
             stream: None,
             _visibility: cx.observe_window_visibility(
@@ -147,8 +180,9 @@ pub fn spectrum(
             view.gate = Some(gate);
             cx.notify();
         }
-        if view.accent != accent {
-            view.accent = accent;
+        if view.colors != colors || view.dark != dark {
+            view.colors = colors;
+            view.dark = dark;
             cx.notify();
         }
         view.listen(window.is_visible(), cx);
@@ -167,6 +201,20 @@ pub fn spectrum(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gradient_reaches_the_edge_color_before_the_wave_fades_out() {
+        for palette in [Palette::LIGHT, Palette::DARK] {
+            let colors = palette.spectrum_colors();
+            let [center, middle, edge] = colors;
+            assert_eq!(wave_color(colors, 0.), center);
+            assert_eq!(wave_color(colors, 0.48), middle);
+            assert_eq!(wave_color(colors, 0.9), edge);
+            assert_eq!(wave_color(colors, 1.), edge);
+            assert!(center.g > middle.g && edge.g > edge.b);
+            assert!(wave_color(colors, 0.7).g > middle.g);
+        }
+    }
 
     #[test]
     fn pulses_spread_from_the_center_and_fade_out_in_silence() {
@@ -239,7 +287,7 @@ mod tests {
 
         impl Render for Host {
             fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-                div().children(spectrum(self.gate.clone(), 0x00ff00, window, cx))
+                div().children(spectrum(self.gate.clone(), Palette::DARK, window, cx))
             }
         }
 
