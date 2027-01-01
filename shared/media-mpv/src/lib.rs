@@ -1276,6 +1276,15 @@ fn play_url<V: VideoOutput>(
                 Event::PlaybackRestart => {
                     measurements.invalidate_sample();
                     stream.observe(StreamEvent::Restarted);
+                    if active
+                        && video
+                        && stream.ready()
+                        && playback.pause.is_paused()
+                        && playback.output.video_visible()
+                    {
+                        playback.video.redraw();
+                        redraw = true;
+                    }
                     status_changed = true;
                 }
                 Event::PropertyChange { name, change, .. } => properties.observe(name, change),
