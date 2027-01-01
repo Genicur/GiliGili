@@ -132,6 +132,8 @@ pub struct Entry {
     pub state: State,
     pub position_ms: u64,
     root: PathBuf,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    uses_default_root: bool,
     #[serde(default, skip_serializing_if = "is_empty_progress")]
     pub progress: Progress,
 }
@@ -201,7 +203,16 @@ impl Entry {
             state: State::Queued,
             position_ms: 0,
             root,
+            uses_default_root: false,
             progress: Progress::default(),
+        }
+    }
+
+    pub fn resolve_default_root(&mut self, default: &Path) {
+        if self.uses_default_root {
+            self.root = default.to_owned();
+        } else {
+            self.uses_default_root = self.root == default;
         }
     }
 

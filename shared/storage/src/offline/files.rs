@@ -864,6 +864,49 @@ mod tests {
     }
 
     #[test]
+    fn moving_the_queue_relocates_merged_media_but_keeps_external_downloads() {
+        use crate::offline::batch_tests::sample_episode;
+        use app_core::{accounts::Identity, offline::State};
+
+        let temp = tempfile::tempdir().unwrap();
+        let original = temp.path().join("original");
+        let moved = temp.path().join("新位置");
+        let external = temp.path().join("external");
+        fs::create_dir(&original).unwrap();
+        let mut queue = Queue::open(&original).unwrap();
+        let options = Options::Video { video: 16, audio: Some(80), play_info: false };
+        for (id, root) in [(1, default_path(&original)), (2, external)] {
+            queue
+                .enqueue(vec![sample_episode(id)], options, Identity::Guest, &root)
+                .unwrap();
+        }
+        let old = queue.entries()[0].directory();
+        let custom = queue.entries()[1].directory();
+        fs::create_dir_all(&old).unwrap();
+        downloaded(&old)
+            .publish(&old, &mut Metadata::default(), &AtomicBool::new(false))
+            .unwrap();
+        drop(queue);
+
+        fs::rename(&original, &moved).unwrap();
+        fs::create_dir_all(&old).unwrap();
+        let queue = Queue::open(&moved).unwrap();
+        let entry = &queue.entries()[0];
+        assert_eq!(entry.state, State::Complete);
+        let local = entry.directory();
+        assert!(local.starts_with(default_path(&moved)));
+        let media = LocalFiles.media(entry).unwrap();
+        assert!(matches!(media.tracks, LocalTracks::Video { parts, audio: None }
+            if parts == [(video_path(&local, 0), 1000)]));
+        assert_eq!(queue.entries()[1].directory(), custom);
+        drop(queue);
+
+        assert!(Queue::reset_downloads(&moved).unwrap().error.is_none());
+        assert!(!local.exists());
+        assert!(old.exists());
+    }
+
+    #[test]
     fn recovery_distinguishes_interrupted_merge_from_pending_cleanup() {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
