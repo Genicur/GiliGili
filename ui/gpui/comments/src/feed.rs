@@ -522,7 +522,8 @@ fn estimate_row_height(
     let scale = (f32::from(rem_size) / 16.0).max(0.5);
     let chrome = if in_sidebar { 72.0 } else { 84.0 };
     let line_height = if in_sidebar { 20.0 } else { 22.0 };
-    let text_width = (f32::from(width) - if in_sidebar { 38.0 } else { 44.0 }).clamp(120.0, 720.0);
+    let indent = super::render::comment_indent(in_sidebar).to_pixels(rem_size);
+    let text_width = f32::from(width - indent).max(120.0);
     let char_width = (if in_sidebar { 13.0 } else { 15.0 }) * scale;
     let chars_per_line = (text_width / char_width).max(8.0);
     let mut lines = 0usize;
@@ -829,7 +830,7 @@ impl CommentsView {
                 thread_root_row: RowSource::Thread.get(self),
                 selected: self.selected,
                 thread_root: self.inline_thread().map(|thread| thread.root),
-                width: px(self.width.max(1.)),
+                width: self.content_width(rem_size),
                 rem_size,
                 in_sidebar: self.scroll.presentation == CommentsPresentation::PlayerSidebar,
                 fold_lines: self.prefs.fold_lines,
@@ -853,7 +854,7 @@ impl CommentsView {
             state: self.feed_layout.state.clone(),
             relayout_pending: self.feed_layout.relayout_pending.clone(),
             scroll_presentation: self.scroll.presentation,
-            content_width: self.content_width(window),
+            content_width: self.content_width(window.rem_size()),
             palette: self.palette,
             busy: self.work.is_some() || self.request_in_flight() || self.thread_request.is_some(),
             work_busy: self.work.is_some(),
@@ -2030,6 +2031,14 @@ mod tests {
                 assert_eq!(state.entries[0].id, Id::new(1).unwrap());
             }
         }
+    }
+
+    #[test]
+    fn wide_comments_use_the_full_column_for_height_estimates() {
+        let mut row = test_comment(1, None);
+        row.message = "这是一条较长评论".repeat(8);
+        let height = |width| estimate_row_height(&row, px(width), px(16.), false, 6, false, false);
+        assert!(height(1200.) < height(800.));
     }
 
     #[test]
