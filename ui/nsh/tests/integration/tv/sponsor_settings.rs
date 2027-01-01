@@ -1,15 +1,18 @@
 use crate::common::*;
 use app_core::segments::{Category, Policy};
+use nsh_core::Checked;
+use std::time::Duration;
 
 #[test]
 fn tv_exposes_only_sponsor_toggle_and_preserves_synced_config_until_webdav_restore()
 -> Result<(), String> {
+    let enabled = "id:settings-sponsor-enabled";
     let dir = mobile_client::IsolatedProcessGuard::new().map_err(|e| e.to_string())?;
     {
         let mut ui = guest_in(dir.path(), true, false, false, false, None)?;
         ui.wait_for("id:rail-settings")?;
         ui.press("id:rail-settings")?;
-        ui.wait_for("id:settings-sponsor-enabled")?;
+        ui.wait_for(enabled)?;
         assert!(ui.shows(
             "开启后使用默认社区服务器与跳过策略；细项策略与自定义服务器可通过 WebDAV 同步。"
         ));
@@ -52,8 +55,8 @@ fn tv_exposes_only_sponsor_toggle_and_preserves_synced_config_until_webdav_resto
                 .sponsor
                 .enabled()
         );
-        ui.press("id:settings-sponsor-enabled")?;
-        ui.wait_for("text:已保存")?;
+        ui.press(enabled)?;
+        wait_checked(&mut ui, enabled, Checked::True)?;
         let saved = mobile_client::load_preferences().map_err(|_| "load")?;
         let prefs = saved.segments();
         assert!(prefs.enabled);
@@ -74,7 +77,7 @@ fn tv_exposes_only_sponsor_toggle_and_preserves_synced_config_until_webdav_resto
         tablet.press("id:settings-segment-sponsor")?;
         tablet.wait_for("id:setting-choice >> nth=2")?;
         tablet.press("id:setting-choice >> nth=2")?;
-        tablet.wait_for("text:已保存")?;
+        tablet.wait_for_gone("id:setting-choice >> nth=2", Duration::from_secs(4))?;
         tablet.press("id:settings-sponsor-minimum")?;
         let min_input = "id:settings-sponsor-minimum-input";
         tablet.clear(min_input)?;
@@ -86,16 +89,16 @@ fn tv_exposes_only_sponsor_toggle_and_preserves_synced_config_until_webdav_resto
         tablet.clear(addr_input)?;
         tablet.type_text(addr_input, "https://custom-sponsor.example")?;
         tablet.submit(addr_input)?;
-        tablet.wait_for("text:已保存")?;
+        tablet.wait_for_gone(addr_input, Duration::from_secs(4))?;
     }
 
     {
         let mut ui = guest_in(dir.path(), true, false, false, false, None)?;
         ui.wait_for("id:rail-settings")?;
         ui.press("id:rail-settings")?;
-        ui.wait_for("id:settings-sponsor-enabled")?;
-        ui.press("id:settings-sponsor-enabled")?;
-        ui.wait_for("text:已保存")?;
+        ui.wait_for(enabled)?;
+        ui.press(enabled)?;
+        wait_checked(&mut ui, enabled, Checked::False)?;
         let disabled = mobile_client::load_preferences().map_err(|_| "load")?;
         assert!(!disabled.sponsor.enabled());
         assert_eq!(disabled.sponsor.address(), "https://custom-sponsor.example");
@@ -105,8 +108,8 @@ fn tv_exposes_only_sponsor_toggle_and_preserves_synced_config_until_webdav_resto
             Policy::Manual
         );
 
-        ui.press("id:settings-sponsor-enabled")?;
-        ui.wait_for("text:已保存")?;
+        ui.press(enabled)?;
+        wait_checked(&mut ui, enabled, Checked::True)?;
         let reenabled = mobile_client::load_preferences().map_err(|_| "load")?;
         assert!(reenabled.sponsor.enabled());
         assert_eq!(
