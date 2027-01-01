@@ -60,6 +60,18 @@ impl PageLayout {
     fn comment_width(self) -> f32 {
         self.player.stage()[0]
     }
+
+    fn columns(self, main: impl IntoElement + Styled, sidebar: Option<Div>) -> Div {
+        let inset = px(self.shell.inset());
+        let width = px(self.player.stage()[0]);
+        let row = div().size_full().py(inset).when_else(
+            sidebar.is_some(),
+            |row| row.pl(inset),
+            |row| row.justify_center(),
+        );
+        self.shell
+            .columns(row, main.flex_none().w(width), sidebar.map(|rail| rail.flex_grow_1()))
+    }
 }
 
 impl WidthHost for DetailView {
@@ -250,14 +262,13 @@ impl DetailView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let [stage_width, _] = layout.player.stage();
-        let inset = px(layout.shell.inset());
-        let root = root.size_full().min_h_0().min_w_0().px(inset).py(inset);
+        let root = root.size_full().min_h_0().min_w_0();
         if let Some(path) = self.mode.file_path() {
             let summary = self
                 .summary_column()
                 .children(self.page_playback_title())
                 .children(self.file_information(path, cx));
-            return self.local_page(root, summary, layout, window, cx);
+            return self.local_page(root.p(px(layout.shell.inset())), summary, layout, window, cx);
         }
 
         let has_related = self.has_page_related();
@@ -300,8 +311,6 @@ impl DetailView {
                     .children(below_player)
                     .children(lower_content),
             );
-        let columns_width =
-            stage_width + layout.sidebar_width.map_or(0., |width| width + layout.shell.inset());
         let left = page_scroll_frame
             .scroll_area(&self.scroll, div().id("video-main-scroll").child(main), false)
             .id("video-main-viewport")
@@ -313,12 +322,7 @@ impl DetailView {
                     })
                     .flatten(),
             );
-        let columns = layout.shell.columns(
-            div().w(px(columns_width)).max_w_full().h_full().mx_auto(),
-            left,
-            beside_player,
-        );
-        root.child(columns).into_any_element()
+        root.child(layout.columns(left, beside_player)).into_any_element()
     }
 
     fn detail_error(&self, palette: ui::Palette, error: &RequestError, cx: &Context<Self>) -> Div {
@@ -559,11 +563,16 @@ impl DetailView {
     pub(super) fn page_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let frame = self.sidebar_scroll_latch.frame();
         let rail = self.page_episode_rail(true, self.has_page_related(), &frame, window, cx);
-        div().size_full().flex().flex_col().child(frame.scroll_area(
-            &self.sidebar_scroll,
-            div().id("video-sidebar-scroll").pr_2().children(rail),
-            true,
-        ))
+        div().size_full().flex().flex_col().child(
+            frame.scroll_area(
+                &self.sidebar_scroll,
+                div()
+                    .id("video-sidebar-scroll")
+                    .pr(px(ui::theme::SCROLLBAR_TRACK_WIDTH))
+                    .children(rail),
+                true,
+            ),
+        )
     }
 
     fn page_side_column(
@@ -727,5 +736,51 @@ impl DetailView {
                     focus_revealed_controls(action.0, window, cx);
                 }))
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::{Bounds, Pixels, TestAppContext, TestDispatcher, canvas, point, size};
+    use std::{cell::Cell, rc::Rc};
+
+    #[test]
+    fn sidebar_reaches_the_window_edge_and_stacked_video_stays_centered() {
+        let mut app = TestAppContext::build(TestDispatcher::new(0), None);
+        let cx = app.add_empty_window();
+        for (scale, width, requested, limit) in [
+            (1., 1654., None, 1300.),
+            (1.25, 1440., Some(360.), 900.),
+            (1., 860., None, 760.),
+        ] {
+            let shell = PlaybackShell::new(scale);
+            let ColumnWidths { main, sidebar } =
+                shell.fitted_column_widths(width, Some(InlineSidebar::Video), requested, limit);
+            let layout = PageLayout {
+                player: PlayerLayout::Inline([main, 400.]),
+                sidebar_width: sidebar,
+                shell,
+            };
+            let player = Rc::new(Cell::new(Bounds::default()));
+            let rail = Rc::new(Cell::new(Bounds::default()));
+            let measure = |target: Rc<Cell<Bounds<Pixels>>>| {
+                canvas(|_, _, _| (), move |bounds, _, _, _| target.set(bounds)).size_full()
+            };
+            cx.draw(point(px(0.), px(0.)), size(px(width), px(800.)), |_, _| {
+                layout.columns(
+                    div().flex_1().child(measure(player.clone())),
+                    sidebar.map(|width| div().flex_none().w(px(width)).child(measure(rail.clone()))),
+                )
+            });
+            assert_eq!(player.get().size.width, px(main));
+            if sidebar.is_some() {
+                assert_eq!(player.get().left(), px(shell.inset()));
+                assert_eq!(rail.get().left(), player.get().right() + px(shell.inset()));
+                assert_eq!(rail.get().right(), px(width));
+            } else {
+                assert_eq!(player.get().center().x, px(width / 2.));
+            }
+        }
     }
 }

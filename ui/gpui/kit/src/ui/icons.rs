@@ -221,6 +221,7 @@ icons! {
     "share-ios-solid" => "share-ios-solid",
     "shield" => "shield",
     "shield-off" => "shield-xmark",
+    "shuffle" => "shuffle",
     "skip-next" => "skip-next",
     "skip-prev" => "skip-prev",
     "sliders-horizontal" => "filter-list",

@@ -231,6 +231,89 @@ fn season_metadata_text(
     }
 }
 
+fn season_picker(title: &str, count: usize, palette: Palette) -> Button {
+    let title = title.to_owned();
+    let label = gpui_kit::SharedString::from(format!("{title}（共 {count} 季）"));
+    ui::chip("season-picker", "", false, palette)
+        .h(ui::CONTROL_HEIGHT)
+        .w_full()
+        .min_w_0()
+        .bg(palette.control_fill())
+        .debug_selector(|| "season-picker".into())
+        .accessibility_label(label.clone())
+        .tooltip(label.clone())
+        .child(
+            ui::deferred_content(move |bounds, window, _| {
+                let style = window.text_style();
+                let size = style.font_size.to_pixels(window.rem_size());
+                let run = style.to_run(label.len());
+                let width = window
+                    .text_system()
+                    .layout_line(label.clone(), size, &[run], None)
+                    .width;
+                let text = if width <= bounds.size.width {
+                    label
+                } else {
+                    title.into()
+                };
+                div()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .child(div().w_full().truncate().child(text))
+            })
+            .min_w_0()
+            .flex_1(),
+        )
+        .child(Icon::new(IconName::ChevronDown).size(ui::rem(14.)))
+}
+
+fn season_order_button(label: &'static str, icon: &'static str, palette: Palette) -> Button {
+    ui::chip("season-order", "", false, palette)
+        .h(ui::CONTROL_HEIGHT)
+        .text_color(rgb(palette.muted))
+        .flex_none()
+        .debug_selector(|| "season-order".into())
+        .accessibility_label(label)
+        .tooltip(format!("播放顺序：{label}"))
+        .child(Icon::empty().path(icon).size(ui::rem(14.)))
+}
+
+fn season_controls(
+    picker: Option<impl IntoElement + 'static>,
+    groups: Div,
+    history: Option<Button>,
+    order: Button,
+    label: &'static str,
+) -> Div {
+    let history_width = if history.is_some() { 32. } else { 0. };
+    let row = move |leading: Div, order: Button| {
+        div()
+            .flex()
+            .min_w_0()
+            .items_center()
+            .gap_1()
+            .child(leading.flex().flex_1().min_w_0())
+            .children(history)
+            .child(order)
+    };
+    let Some(picker) = picker else {
+        return row(groups.items_center().gap_1().flex_wrap(), order.label(label)).flex_1();
+    };
+    ui::deferred_content(move |bounds, window, _| {
+        let compact = bounds.size.width < ui::rem(164. + history_width).to_pixels(window.rem_size());
+        let order = if compact {
+            order.size(ui::CONTROL_HEIGHT).px_0()
+        } else {
+            order.label(label)
+        };
+        row(div().flex_col().child(picker), order).w_full()
+    })
+    .flex_1()
+    .min_w_0()
+    .h(ui::CONTROL_HEIGHT)
+}
+
 impl DetailView {
     pub(super) fn ensure_season_recommendations(&mut self, cx: &mut Context<Self>) {
         if self.mode.season().is_some_and(|season| {
@@ -750,11 +833,11 @@ impl DetailView {
         let season = self.mode.season()?;
         let work = &season.work;
         let section = &work.sections[season.shown_section];
-        let reverse = season.queue.order() == Order::Reverse;
-        let (order_label, order) = match season.queue.order() {
-            Order::Forward => ("正序", Order::Reverse),
-            Order::Reverse => ("倒序", Order::Shuffle),
-            Order::Shuffle => ("随机", Order::Forward),
+        let direction = season.queue.order();
+        let (order_label, icon, next_order) = match direction {
+            Order::Forward => ("正序", "iconoir/sort-ascending.svg", Order::Reverse),
+            Order::Reverse => ("倒序", "iconoir/sort-descending.svg", Order::Shuffle),
+            Order::Shuffle => ("随机", "iconoir/shuffle.svg", Order::Forward),
         };
         let palette = layout.palette(self);
         let group = season.shown_section;
@@ -765,7 +848,6 @@ impl DetailView {
             _ => None,
         };
         let owner = cx.weak_entity();
-        let direction = season.queue.order();
         let len = section.episodes.len();
         let popup = matches!(layout, EpisodeListLayout::Popover(_));
         let columns = layout.columns(self);
@@ -904,15 +986,9 @@ impl DetailView {
             let remote = self.episode_queue.remote_history();
             let choices = work.clone();
             let view = cx.weak_entity();
-            let label = format!("{}（共 {} 季）", work.title, choices.seasons.len());
-            ui::chip("season-picker", "", false, palette)
-                .h(ui::CONTROL_HEIGHT)
-                .w_full()
-                .bg(palette.control_fill())
-                .accessibility_label(label.clone())
-                .child(div().min_w_0().flex_1().truncate().child(label))
-                .child(Icon::new(IconName::ChevronDown).size(px(14.)))
-                .dropdown_menu_with_anchor(Anchor::TopCenter, move |mut menu, _, _| {
+            season_picker(&work.title, choices.seasons.len(), palette).dropdown_menu_with_anchor(
+                Anchor::TopCenter,
+                move |mut menu, _, _| {
                     for choice in &choices.seasons {
                         let id = choice.id;
                         let summary = if id == current {
@@ -948,10 +1024,47 @@ impl DetailView {
                         ));
                     }
                     menu.max_h(px(360.)).scrollable(true)
-                })
+                },
+            )
         });
         let multiple_sections = work.sections.len() > 1;
         let inline_picker = if multiple_sections { None } else { picker.take() };
+        let groups = div().when(multiple_sections, |groups| {
+            groups.children(work.sections.iter().enumerate().map(|(index, section)| {
+                ui::chip(("season-group", index), &section.title, group == index, palette)
+                    .h(ui::rem(24.))
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        if let Some(season) = view.mode.season_mut() {
+                            season.shown_section = index;
+                            season.scroll = UniformListScrollHandle::new();
+                            cx.notify();
+                        }
+                    }))
+            }))
+        });
+        let history = latest.map(|(section, index)| {
+            let scroll = match layout {
+                EpisodeListLayout::Popover(handle) => handle,
+                _ => &season.scroll,
+            }
+            .clone();
+            let row =
+                episode_scroll_row(index, work.sections[section].episodes.len(), direction, columns);
+            ui::player::sidebar_tool_button("season-last-watched", "clock", "定位到上次观看").on_click(
+                cx.listener(move |view, _, _, cx| {
+                    if let Some(season) = view.mode.season_mut() {
+                        season.shown_section = section;
+                        scroll.scroll_to_item(row, gpui_kit::ScrollStrategy::Nearest);
+                        cx.notify();
+                    }
+                }),
+            )
+        });
+        let order = season_order_button(order_label, icon, palette).on_click(cx.listener(
+            move |view, _, _, cx| {
+                view.set_queue_order(next_order, cx);
+            },
+        ));
         Some(
             div()
                 .w_full()
@@ -961,90 +1074,17 @@ impl DetailView {
                 .flex_col()
                 .gap_1()
                 .when(layout.in_player_sidebar(), |list| list.flex_1())
-                .children(picker)
+                .children(picker.map(|picker| div().pr(layout.right_inset()).child(picker)))
                 .child(
                     div()
+                        .mr(layout.right_inset())
                         .flex()
                         .items_center()
                         .gap_1()
                         .pb_1()
                         .border_b_1()
                         .border_color(palette.panel_border())
-                        .child(
-                            div()
-                                .flex()
-                                .flex_1()
-                                .min_w_0()
-                                .items_center()
-                                .gap_1()
-                                .flex_wrap()
-                                .children(inline_picker)
-                                .when(multiple_sections, |groups| {
-                                    groups.children(work.sections.iter().enumerate().map(
-                                        |(index, section)| {
-                                            ui::chip(
-                                                ("season-group", index),
-                                                &section.title,
-                                                group == index,
-                                                palette,
-                                            )
-                                            .h(ui::rem(24.))
-                                            .on_click(
-                                                cx.listener(move |view, _, _, cx| {
-                                                    if let Some(season) = view.mode.season_mut() {
-                                                        season.shown_section = index;
-                                                        season.scroll = UniformListScrollHandle::new();
-                                                        cx.notify();
-                                                    }
-                                                }),
-                                            )
-                                        },
-                                    ))
-                                }),
-                        )
-                        .children(latest.map(|(section, index)| {
-                            let scroll = match layout {
-                                EpisodeListLayout::Popover(handle) => handle,
-                                _ => &season.scroll,
-                            }
-                            .clone();
-                            let row = episode_scroll_row(
-                                index,
-                                work.sections[section].episodes.len(),
-                                direction,
-                                columns,
-                            );
-                            ui::player::sidebar_tool_button(
-                                "season-last-watched",
-                                "clock",
-                                "定位到上次观看",
-                            )
-                            .on_click(cx.listener(move |view, _, _, cx| {
-                                if let Some(season) = view.mode.season_mut() {
-                                    season.shown_section = section;
-                                    scroll.scroll_to_item(row, gpui_kit::ScrollStrategy::Nearest);
-                                    cx.notify();
-                                }
-                            }))
-                        }))
-                        .child(
-                            ui::chip("season-order", order_label, false, palette)
-                                .h(ui::CONTROL_HEIGHT)
-                                .text_color(rgb(palette.muted))
-                                .flex_none()
-                                .child(
-                                    Icon::empty()
-                                        .path(if reverse {
-                                            "iconoir/sort-descending.svg"
-                                        } else {
-                                            "iconoir/sort-ascending.svg"
-                                        })
-                                        .size(px(14.)),
-                                )
-                                .on_click(cx.listener(move |view, _, _, cx| {
-                                    view.set_queue_order(order, cx);
-                                })),
-                        )
+                        .child(season_controls(inline_picker, groups, history, order, order_label))
                         .children(layout.display_switch(self, cx)),
                 )
                 .child(layout.rows(
@@ -1061,6 +1101,62 @@ impl DetailView {
 mod tests {
     use super::*;
     use app_core::{links::Bvid, pgc::EpisodeSection};
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn season_picker_leaves_room_for_episode_actions() {
+        use gpui_kit::{TestAppContext, TestDispatcher};
+
+        struct Row(f32, f32);
+        impl Render for Row {
+            fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                window.set_rem_size(ui::BASE_REM_SIZE * self.1);
+                let picker = season_picker("翼·年代记 鸟笼国的公主", 5, Palette::DARK)
+                    .dropdown_menu(|menu, _, _| menu.item(PopupMenuItem::new("第一季")));
+                let history = ui::player::sidebar_tool_button("history", "clock", "定位到上次观看")
+                    .debug_selector(|| "history".into());
+                let order = season_order_button("正序", "iconoir/sort-ascending.svg", Palette::DARK);
+                div().child(
+                    div()
+                        .flex()
+                        .w(ui::rem(self.0))
+                        .items_center()
+                        .gap_1()
+                        .child(season_controls(Some(picker), div(), Some(history), order, "正序"))
+                        .child(
+                            div()
+                                .flex_none()
+                                .w(ui::rem(60.))
+                                .h(ui::CONTROL_HEIGHT)
+                                .debug_selector(|| "display".into()),
+                        ),
+                )
+            }
+        }
+
+        let mut app = TestAppContext::build(TestDispatcher::new(0), None);
+        app.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(Palette::DARK);
+        });
+        for (width, scale, compact) in [(304., 1., false), (222., 1.25, true), (400., 1., false)] {
+            let (_, cx) = app.add_window_view(|_, _| Row(width, scale));
+            cx.run_until_parked();
+            let picker = cx.debug_bounds("season-picker").unwrap();
+            let history = cx.debug_bounds("history").unwrap();
+            let order = cx.debug_bounds("season-order").unwrap();
+            let display = cx.debug_bounds("display").unwrap();
+            assert!(picker.right() <= history.left(), "{picker:?} {history:?}");
+            assert!(history.right() <= order.left() && order.right() <= display.left());
+            assert!(picker.size.width >= px(90. * scale));
+            assert_eq!(order.size.width == history.size.width, compact);
+            cx.simulate_click(picker.center(), Default::default());
+            cx.run_until_parked();
+            cx.update(|window, _| {
+                assert!(gpui_kit::base::test_support::find(window, &[], &"popup-menu".into()).is_some());
+            });
+        }
+    }
 
     fn season(selected: Option<(usize, usize)>) -> Season {
         Season {

@@ -238,6 +238,13 @@ impl EpisodeListLayout<'_> {
         matches!(self, Self::PlayerSidebar(_) | Self::Popover(_))
     }
 
+    pub(super) fn right_inset(self) -> gpui_kit::Pixels {
+        match self {
+            Self::PlayerSidebar(_) => px(super::player_sidebar::INSET),
+            _ => px(0.),
+        }
+    }
+
     pub(super) fn columns(self, view: &DetailView) -> usize {
         match self {
             Self::PlayerSidebar(columns) => columns,
@@ -309,6 +316,7 @@ impl EpisodeListLayout<'_> {
                 )
                 .into_any_element(),
             Self::PlayerSidebar(_) | Self::Popover(_) => rows
+                .pr(self.right_inset())
                 .min_h_0()
                 .flex_1()
                 .on_scroll(ui::stop_vertical_scroll_propagation)
@@ -2758,6 +2766,7 @@ impl DetailView {
             .when(layout.in_player_sidebar(), |list| list.min_h_0().flex_1())
             .children(heading.map(|title| {
                 div()
+                    .mr(layout.right_inset())
                     .px_2()
                     .text_sm()
                     .font_weight(FontWeight::MEDIUM)
@@ -2770,6 +2779,7 @@ impl DetailView {
                 count,
                 title,
                 div()
+                    .mr(layout.right_inset())
                     .children(
                         [
                             ("previous", "skip-prev", "上一集", previous),
@@ -3265,6 +3275,43 @@ fn episode_index(episodes: &[Episode], detail: &VideoDetail, number: NonZeroU32)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn episode_rows_keep_the_right_inset_scrollable() {
+        use gpui_kit::{
+            ScrollDelta, ScrollEvent, ScrollSource, TestAppContext, TestDispatcher,
+            UniformListScrollHandle, point,
+        };
+
+        struct Episodes(UniformListScrollHandle);
+
+        impl Render for Episodes {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let rows = uniform_list("episodes", 50, |range, _, _| {
+                    range.map(|_| div().h(px(32.)).w_full()).collect()
+                });
+                div()
+                    .size(px(320.))
+                    .flex()
+                    .flex_col()
+                    .child(EpisodeListLayout::PlayerSidebar(1).rows(rows, &self.0, 1600.))
+            }
+        }
+
+        let mut app = TestAppContext::build(TestDispatcher::new(0), None);
+        let handle = UniformListScrollHandle::new();
+        let (_, cx) = app.add_window_view(|_, _| Episodes(handle.clone()));
+        cx.run_until_parked();
+        cx.simulate_event(ScrollEvent {
+            position: point(px(319.), px(80.)),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-32.))),
+            source: ScrollSource::Wheel,
+            ..Default::default()
+        });
+        let state = handle.0.borrow();
+        assert_eq!(state.last_item_size.unwrap().item.width, px(310.));
+        assert!(state.base_handle.offset().y < px(0.));
+    }
 
     #[test]
     fn switching_episode_layout_keeps_the_same_item_in_view_after_reordering() {
