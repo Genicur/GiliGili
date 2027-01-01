@@ -557,8 +557,23 @@ mod tests {
         Ok(path)
     }
 
-    fn stalled_uploads() -> io::Result<(Graphics, [std::path::PathBuf; 3])> {
-        reset_uploads();
+    struct UploadGuard;
+
+    impl UploadGuard {
+        fn new() -> Self {
+            reset_uploads();
+            Self
+        }
+    }
+
+    impl Drop for UploadGuard {
+        fn drop(&mut self) {
+            reset_uploads();
+        }
+    }
+
+    fn stalled_uploads() -> io::Result<(UploadGuard, Graphics, [std::path::PathBuf; 3])> {
+        let guard = UploadGuard::new();
         let mut graphics = Graphics::new(true);
         graphics.local = true;
         assert!(present(&mut graphics, 1)?.contains(",t=d,"));
@@ -570,12 +585,12 @@ mod tests {
         let before = Instant::now();
         assert!(present(&mut graphics, 5)?.is_empty());
         assert!(graphics.retry_deadline().is_some_and(|at| at > before));
-        Ok((graphics, files))
+        Ok((guard, graphics, files))
     }
 
     #[test]
     fn a_freed_slot_retries_the_pending_frame_and_file_transfer_survives_clear() -> io::Result<()> {
-        let (mut graphics, files) = stalled_uploads()?;
+        let (_uploads, mut graphics, files) = stalled_uploads()?;
         std::fs::remove_file(&files[1])?;
         upload(&mut graphics, 5)?;
         assert!(graphics.retry_deadline().is_none());
@@ -586,13 +601,12 @@ mod tests {
         assert!(graphics.retry_deadline().is_none());
         std::fs::remove_file(&files[0])?;
         upload(&mut graphics, 6)?;
-        reset_uploads();
         Ok(())
     }
 
     #[test]
     fn a_confirmed_reader_stall_only_falls_back_until_a_slot_is_free() -> io::Result<()> {
-        let (mut graphics, files) = stalled_uploads()?;
+        let (_uploads, mut graphics, files) = stalled_uploads()?;
         std::fs::remove_file(&files[0])?;
         upload(&mut graphics, 5)?;
         assert!(present(&mut graphics, 6)?.is_empty());
@@ -602,20 +616,20 @@ mod tests {
         assert!(graphics.retry_deadline().is_none());
         std::fs::remove_file(&files[1])?;
         upload(&mut graphics, 7)?;
-        reset_uploads();
         Ok(())
     }
 
     #[test]
     fn unconfirmed_reader_retries_then_removes_files_and_stays_on_direct_transfer() -> io::Result<()> {
-        let (mut graphics, files) = stalled_uploads()?;
-        let now = Instant::now();
-        graphics.stalled = Some((now, now));
+        let (_uploads, mut graphics, files) = stalled_uploads()?;
+        let before = Instant::now();
+        let since = before + Duration::from_secs(5);
+        graphics.stalled = Some((since, before));
         assert!(present(&mut graphics, 5)?.is_empty());
         assert!(
             graphics
                 .retry_deadline()
-                .is_some_and(|at| at > now && at <= now + Duration::from_millis(300))
+                .is_some_and(|at| at > before && at <= since + Duration::from_millis(300))
         );
         let past = Instant::now() - Duration::from_secs(1);
         graphics.stalled = Some((past, past));
@@ -623,7 +637,6 @@ mod tests {
         assert!(graphics.retry_deadline().is_none());
         assert!(files.iter().all(|file| !file.exists()));
         assert!(present(&mut graphics, 6)?.contains(",t=d,"));
-        reset_uploads();
         Ok(())
     }
 

@@ -983,8 +983,8 @@ mod tests {
         wake.wait_for_notification(Duration::ZERO)?;
         waiter.clear();
         assert_eq!(
-            wake.wait_for_notification(Duration::ZERO).unwrap_err().kind(),
-            io::ErrorKind::TimedOut
+            wake.wait_for_notification(Duration::ZERO).err().map(|e| e.kind()),
+            Some(io::ErrorKind::TimedOut)
         );
         Ok(())
     }

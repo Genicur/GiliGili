@@ -1020,10 +1020,13 @@ mod tests {
         assert!(picker.active() && rx.try_recv().is_err());
         assert!(picker.handle(&Event::Paste(" 中文搜索 🐈\r\n".into())));
         wait(&mut picker)?;
-        assert_eq!(rx.try_recv().ok(), Some(serde_json::json!("中文搜索 🐈")));
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(2)).ok(),
+            Some(serde_json::json!("中文搜索 🐈"))
+        );
         assert!(picker.handle(&key(KeyCode::Esc)));
         wait(&mut picker)?;
-        assert_eq!(rx.try_recv().ok(), Some(serde_json::Value::Null));
+        assert_eq!(rx.recv_timeout(Duration::from_secs(2)).ok(), Some(serde_json::Value::Null));
         let synthetic = "https://example.invalid/fixture";
         assert!(picker.handle(&Event::Paste(synthetic.into())));
         assert_eq!(
@@ -1033,6 +1036,7 @@ mod tests {
         assert!(!picker.active());
         assert!(!picker.handle(&Event::Paste("忽略".into())));
         view.stop();
+        picker.shutdown(&host);
         Ok(())
     }
 
@@ -1176,7 +1180,7 @@ mod tests {
             }
         }
         wait(&mut picker, Picker::active)?;
-        assert_eq!(rx.try_recv().ok(), Some(serde_json::Value::Null));
+        assert_eq!(rx.recv_timeout(Duration::from_secs(2)).ok(), Some(serde_json::Value::Null));
         for name in ["测试A.json", "测试B.json"] {
             std::fs::write(tmp.path().join(name), b"{}")?;
         }
@@ -1227,6 +1231,7 @@ mod tests {
             Some(serde_json::json!([12, 1024]))
         );
         view.stop();
+        picker.shutdown(&host);
         Ok(())
     }
 }

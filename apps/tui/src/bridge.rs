@@ -467,9 +467,9 @@ mod tests {
         let (done, completed) = mpsc::sync_channel(1);
         assert!(lazy.try_send(Box::new(move |run| {
             assert!(run);
-            started.send(()).unwrap();
-            paused.recv_timeout(Duration::from_secs(5)).unwrap();
-            done.send(()).unwrap();
+            assert_eq!(started.send(()), Ok(()));
+            assert_eq!(paused.recv_timeout(Duration::from_secs(5)), Ok(()));
+            assert_eq!(done.send(()), Ok(()));
         })));
         let media_worker = lazy.clone();
         host.handle("giligili.exportSettings", move |call| {
@@ -485,10 +485,10 @@ mod tests {
             req.decline();
         });
 
-        running.recv_timeout(Duration::from_secs(5)).unwrap();
+        running.recv_timeout(Duration::from_secs(5)).map_err(io::Error::other)?;
         view.stop();
         shutdown(&host);
-        resume.send(()).unwrap();
+        resume.send(()).map_err(io::Error::other)?;
 
         let (tx, rx) = mpsc::sync_channel(1);
         thread::spawn(move || {
@@ -504,23 +504,28 @@ mod tests {
     }
 
     #[test]
-    fn full_lazy_worker_rejects_inline_instead_of_dropping() {
+    fn full_lazy_worker_rejects_inline_instead_of_dropping() -> io::Result<()> {
         let worker = LazyWorker::new("tui-full-test", 1, false);
         let timeout = std::time::Duration::from_secs(5);
         let (started, running) = mpsc::sync_channel(1);
         let (resume, paused) = mpsc::sync_channel(1);
         assert!(worker.try_send(Box::new(move |run| {
             assert!(run);
-            started.send(()).unwrap();
-            paused.recv_timeout(timeout).unwrap();
+            assert_eq!(started.send(()), Ok(()));
+            assert_eq!(paused.recv_timeout(timeout), Ok(()));
         })));
-        running.recv_timeout(timeout).unwrap();
+        running.recv_timeout(timeout).map_err(io::Error::other)?;
         let (tx, rx) = mpsc::channel();
         let queued = tx.clone();
-        assert!(worker.try_send(Box::new(move |run| queued.send(("queued", run)).unwrap())));
-        assert!(!worker.try_send(Box::new(move |run| tx.send(("overflow", run)).unwrap())));
+        assert!(worker.try_send(Box::new(move |run| {
+            assert_eq!(queued.send(("queued", run)), Ok(()));
+        })));
+        assert!(!worker.try_send(Box::new(move |run| {
+            assert_eq!(tx.send(("overflow", run)), Ok(()));
+        })));
         assert_eq!(rx.try_recv(), Ok(("overflow", false)));
-        resume.send(()).unwrap();
+        resume.send(()).map_err(io::Error::other)?;
         assert_eq!(rx.recv_timeout(timeout), Ok(("queued", true)));
+        Ok(())
     }
 }

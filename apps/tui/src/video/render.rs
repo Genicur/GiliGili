@@ -554,6 +554,10 @@ mod tests {
                 }
             }
         }
+
+        let mut cropped = vec![0xAA_u8; 3 * 3];
+        copy_fitted_rgb24(&raw, w, h, &mut cropped, 3, 1);
+        assert_eq!(&cropped[..], &raw[(w + 1) * 3..(w + 4) * 3]);
     }
 
     #[test]

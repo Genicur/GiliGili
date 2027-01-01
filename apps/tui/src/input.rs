@@ -1304,10 +1304,11 @@ mod keyboard_tests {
             ('\x1b', "cancel"),
         ] {
             let hints = [(1..3, binding)];
-            let Some(Event::Key(key)) = hint_key(&hints, 1) else {
-                panic!()
+            let mapped = match hint_key(&hints, 1) {
+                Some(Event::Key(key)) => scan_command(key),
+                _ => None,
             };
-            assert_eq!(scan_command(key), Some(action));
+            assert_eq!(mapped, Some(action));
             assert_eq!(hint_key(&hints, 3), None);
         }
     }
@@ -1431,49 +1432,84 @@ mod keyboard_tests {
         assert_eq!(controls.page.label, "番剧");
     }
 
-    #[test]
-    fn navigation_playback_and_gallery_keys_reach_the_correct_host_channel() -> io::Result<()> {
-        use nsh_core::prelude::{IntoElement, component, host_post, on_host_event, view};
-        use crate::tests::Screen;
+    struct EchoHost {
+        view: nsh_platform_tui::AppView,
+        screen: crate::tests::Screen,
+        controls: Controls,
+        rx: std::sync::mpsc::Receiver<Value>,
+    }
 
-        #[component]
-        fn EchoFixture() -> impl IntoElement {
-            for channel in ["giligili.terminal", "giligili.shortcut", "giligili.key"] {
-                on_host_event(channel, move |value| {
-                    host_post("test.echo", json!([channel, value]));
-                });
+    impl EchoHost {
+        fn new() -> io::Result<Self> {
+            use nsh_core::prelude::{IntoElement, component, host_post, on_host_event, view};
+
+            #[component]
+            fn EchoFixture() -> impl IntoElement {
+                for channel in ["giligili.terminal", "giligili.shortcut", "giligili.key"] {
+                    on_host_event(channel, move |value| {
+                        host_post("test.echo", json!([channel, value]));
+                    });
+                }
+                view()
             }
-            view()
+
+            let mut view = nsh_platform_tui::AppView::new(nsh_platform_tui::AppOptions::default());
+            let host = view.host();
+            let (tx, rx) = std::sync::mpsc::channel();
+            host.handle("test.echo", move |call| {
+                let _ = tx.send(call.data().clone());
+                call.resolve(Value::Null);
+            });
+            view.load(nsh_platform_tui::Root::of::<EchoFixture>().capabilities_json(
+                r#"{"host":["giligili.terminal","giligili.shortcut","giligili.key","giligili.keyUp","test.echo"]}"#,
+            ))?;
+            let mut screen = crate::tests::Screen::new(&mut view, 80, 24);
+            screen.draw(&mut view);
+            let quit = Arc::new(AtomicBool::new(false));
+            let controls = Controls::new(&host, quit, String::new(), crate::output::Wake::default());
+            Ok(Self { view, screen, controls, rx })
         }
 
-        let mut view = nsh_platform_tui::AppView::new(nsh_platform_tui::AppOptions::default());
-        let host = view.host();
-        let (tx, rx) = std::sync::mpsc::channel();
-        host.handle("test.echo", move |call| {
-            tx.send(call.data().clone()).unwrap();
-            call.resolve(Value::Null);
-        });
-        view.load(nsh_platform_tui::Root::of::<EchoFixture>().capabilities_json(
-            r#"{"host":["giligili.terminal","giligili.shortcut","giligili.key","giligili.keyUp","test.echo"]}"#,
-        ))?;
-        let mut screen = Screen::new(&mut view, 80, 24);
-        screen.draw(&mut view);
-        let quit = Arc::new(AtomicBool::new(false));
-        let mut controls = Controls::new(&host, quit, String::new(), crate::output::Wake::default());
-        controls.playing = true;
-        controls.page.detail = true;
-        controls.page.back = true;
+        fn press(&mut self, code: K, mods: Mod) -> io::Result<bool> {
+            self.controls
+                .handle(&mut self.view, Event::Key(KeyEvent::new(code, mods)), 30)
+        }
 
-        let press = |code, mods| Event::Key(KeyEvent::new(code, mods));
-        controls.handle(&mut view, press(K::Char('H'), Mod::SHIFT), 30)?;
-        controls.handle(&mut view, press(K::Char('o'), Mod::CONTROL), 30)?;
-        controls.handle(&mut view, press(K::Char('L'), Mod::SHIFT), 30)?;
-        controls.handle(&mut view, press(K::Char('g'), Mod::NONE), 30)?;
-        controls.handle(&mut view, press(K::Home, Mod::NONE), 30)?;
-        controls.handle(&mut view, press(K::Char('G'), Mod::SHIFT), 30)?;
-        controls.page.gallery = true;
-        controls.handle(&mut view, press(K::Char('['), Mod::NONE), 30)?;
-        controls.handle(&mut view, press(K::Char(']'), Mod::NONE), 30)?;
+        fn collect(mut self, expected: usize) -> Vec<Value> {
+            let mut events = Vec::new();
+            self.screen
+                .until(&mut self.view, "keyboard events echoed by the host", |_| {
+                    events.extend(self.rx.try_iter());
+                    events.len() >= expected
+                });
+            self.view.stop();
+            events.extend(self.rx.try_iter());
+            events
+        }
+    }
+
+    impl Drop for EchoHost {
+        fn drop(&mut self) {
+            self.view.stop();
+        }
+    }
+
+    #[test]
+    fn navigation_playback_and_gallery_keys_reach_the_correct_host_channel() -> io::Result<()> {
+        let mut harness = EchoHost::new()?;
+        harness.controls.playing = true;
+        harness.controls.page.detail = true;
+        harness.controls.page.back = true;
+
+        harness.press(K::Char('H'), Mod::SHIFT)?;
+        harness.press(K::Char('o'), Mod::CONTROL)?;
+        harness.press(K::Char('L'), Mod::SHIFT)?;
+        harness.press(K::Char('g'), Mod::NONE)?;
+        harness.press(K::Home, Mod::NONE)?;
+        harness.press(K::Char('G'), Mod::SHIFT)?;
+        harness.controls.page.gallery = true;
+        harness.press(K::Char('['), Mod::NONE)?;
+        harness.press(K::Char(']'), Mod::NONE)?;
 
         let expected = [
             json!(["giligili.terminal", "historyBack"]),
@@ -1485,14 +1521,7 @@ mod keyboard_tests {
             json!(["giligili.key", "pageUp"]),
             json!(["giligili.key", "pageDown"]),
         ];
-        let mut events = Vec::new();
-        screen.until(&mut view, "keyboard events echoed by the host", |_| {
-            events.extend(rx.try_iter());
-            events.len() >= expected.len()
-        });
-        view.stop();
-        events.extend(rx.try_iter());
-        assert_eq!(events, expected);
+        assert_eq!(harness.collect(expected.len()), expected);
         Ok(())
     }
 
@@ -1559,23 +1588,26 @@ mod keyboard_tests {
 
     #[test]
     fn search_is_blocked_during_preview_and_history_batch() -> io::Result<()> {
-        let mut view = nsh_platform_tui::AppView::new(nsh_platform_tui::AppOptions::default());
-        let host = view.host();
-        let quit = Arc::new(AtomicBool::new(false));
-        let mut controls = Controls::new(&host, quit, String::new(), crate::output::Wake::default());
+        let mut harness = EchoHost::new()?;
 
-        controls.page.preview = true;
-        controls.handle(&mut view, Event::Key(KeyEvent::new(K::Char('/'), Mod::NONE)), 30)?;
-        assert!(controls.palette.is_none());
-        controls.handle(&mut view, Event::Key(KeyEvent::new(K::Char('f'), Mod::CONTROL)), 30)?;
-        assert!(controls.palette.is_none());
+        harness.controls.page.preview = true;
+        harness.press(K::Char('/'), Mod::NONE)?;
+        assert!(harness.controls.palette.is_none());
+        harness.press(K::Char('f'), Mod::CONTROL)?;
+        assert!(harness.controls.palette.is_none());
 
-        controls.page.preview = false;
-        controls.page.history_batch = true;
-        controls.handle(&mut view, Event::Key(KeyEvent::new(K::Char('/'), Mod::NONE)), 30)?;
-        assert!(controls.palette.is_none());
-        controls.handle(&mut view, Event::Key(KeyEvent::new(K::Char('f'), Mod::CONTROL)), 30)?;
-        assert!(controls.palette.is_none());
+        harness.controls.page.preview = false;
+        harness.controls.page.history_batch = true;
+        harness.press(K::Char('/'), Mod::NONE)?;
+        assert!(harness.controls.palette.is_none());
+        harness.press(K::Char('f'), Mod::CONTROL)?;
+        assert!(harness.controls.palette.is_none());
+
+        harness.controls.page.history_batch = false;
+        harness.press(K::Char('f'), Mod::CONTROL)?;
+        harness.press(K::Char('/'), Mod::NONE)?;
+        assert!(harness.controls.palette.is_some());
+        assert_eq!(harness.collect(1), [json!(["giligili.terminal", "fullSearch"])]);
         Ok(())
     }
 

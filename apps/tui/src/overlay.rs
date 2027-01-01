@@ -93,6 +93,13 @@ pub(crate) struct CaptionLayout {
     draggable: bool,
 }
 
+impl CaptionLayout {
+    fn is_top(self) -> bool {
+        matches!(self.position, CaptionPosition::Top)
+            || self.custom.or(self.position.fraction()).is_some_and(|c| c < 0.3)
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, PartialEq)]
 pub(crate) struct CaptionBounds {
     id: i64,
@@ -450,9 +457,7 @@ impl Overlay {
         if self.layout == layout && self.subjects == subjects {
             return false;
         }
-        let prev_top = self.layout.custom.is_some_and(|c| c < 0.3);
-        let next_top = layout.custom.is_some_and(|c| c < 0.3);
-        if self.layout.position != layout.position || prev_top != next_top {
+        if self.layout.position != layout.position || self.layout.is_top() != layout.is_top() {
             self.stage = None;
         }
         self.layout = layout;
@@ -553,10 +558,7 @@ fn usable_danmaku_height(
     bottom_margin_pct: u16,
 ) -> f32 {
     let area = height * f32::from(area_pct) / 100.;
-    let usable = if !captions
-        || matches!(layout.position, CaptionPosition::Top)
-        || layout.custom.is_some_and(|c| c < 0.3)
-    {
+    let usable = if !captions || layout.is_top() {
         area
     } else {
         let margin = height * f32::from(bottom_margin_pct) / 100.;
@@ -1414,14 +1416,58 @@ mod tests {
         }
         let spans = raster::compute_spans(&src);
         assert_eq!(&*spans, &[(1, 4), (0, 0), (1, 4)]);
-        let clip = VideoRect { x: 1, y: 1, width: 4, height: 3 };
-        for opacity in [0_u32, 128, 255] {
-            let mut full = vec![120u8; 8 * 5 * 3];
-            let mut sparse = vec![120u8; 8 * 5 * 3];
-            blit_premul_rgb24(&mut full, 8, 5, clip, src.as_ref(), None, 0, 1, opacity);
-            blit_premul_rgb24(&mut sparse, 8, 5, clip, src.as_ref(), Some(&spans), 0, 1, opacity);
-            assert_eq!(full, sparse, "sparse mismatch at opacity={opacity}");
+        let pixel = |buf: &[u8], x: u32, y: u32| -> [u8; 3] {
+            let off = (y as usize * 8 + x as usize) * 3;
+            [buf[off], buf[off + 1], buf[off + 2]]
+        };
+        let baseline = vec![120u8; 8 * 5 * 3];
+        let right_clip = VideoRect { x: 1, y: 1, width: 2, height: 3 };
+        let top_left_clip = VideoRect { x: 2, y: 2, width: 2, height: 2 };
+        for clip in [right_clip, top_left_clip] {
+            for opacity in [0_u32, 128, 255] {
+                let mut full = baseline.clone();
+                let mut sparse = baseline.clone();
+                blit_premul_rgb24(&mut full, 8, 5, clip, src.as_ref(), None, 0, 1, opacity);
+                blit_premul_rgb24(&mut sparse, 8, 5, clip, src.as_ref(), Some(&spans), 0, 1, opacity);
+                assert_eq!(full, sparse, "sparse mismatch at clip={clip:?} opacity={opacity}");
+                if opacity == 0 {
+                    assert_eq!(full, baseline);
+                    continue;
+                }
+                for y in 0..5u32 {
+                    for x in 0..8u32 {
+                        let inside = x >= clip.x
+                            && x < clip.x + clip.width
+                            && y >= clip.y
+                            && y < clip.y + clip.height;
+                        if !inside {
+                            assert_eq!(
+                                pixel(&full, x, y),
+                                [120, 120, 120],
+                                "painted outside {clip:?} at ({x}, {y})"
+                            );
+                        }
+                    }
+                }
+            }
         }
+        let mut opaque = baseline.clone();
+        blit_premul_rgb24(&mut opaque, 8, 5, right_clip, src.as_ref(), Some(&spans), 0, 1, 255);
+        assert_eq!(pixel(&opaque, 1, 1), [200, 100, 50]);
+        assert_eq!(pixel(&opaque, 2, 1), [160, 120, 90]);
+        assert_eq!(pixel(&opaque, 1, 2), [120, 120, 120]);
+        assert_eq!(pixel(&opaque, 3, 3), [120, 120, 120]);
+
+        let mut half = baseline.clone();
+        blit_premul_rgb24(&mut half, 8, 5, right_clip, src.as_ref(), Some(&spans), 0, 1, 128);
+        assert_eq!(pixel(&half, 1, 1), [160, 110, 85]);
+        assert_eq!(pixel(&half, 2, 1), [140, 120, 105]);
+
+        let mut clipped = baseline;
+        blit_premul_rgb24(&mut clipped, 8, 5, top_left_clip, src.as_ref(), Some(&spans), 0, 1, 255);
+        assert_eq!(pixel(&clipped, 3, 3), [255, 0, 0]);
+        assert_eq!(pixel(&clipped, 1, 1), [120, 120, 120]);
+        assert_eq!(pixel(&clipped, 1, 3), [120, 120, 120]);
     }
 
     #[test]

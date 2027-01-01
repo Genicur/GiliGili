@@ -924,14 +924,23 @@ mod tests {
             let row = self.terminal.backend().buffer().area.height / 2;
             let deadline = Instant::now() + Duration::from_secs(5);
             loop {
+                self.draw(view);
                 for col in from..to {
-                    view.handle(mouse_move(col, row));
+                    while self.wake.try_recv().is_ok() {}
+                    if view.handle(mouse_move(col, row)) == nsh_platform_tui::Handled::Ignored {
+                        continue;
+                    }
+                    let _ = self.wake.try_recv();
+                    if let Some(x) = rail(self.draw(view)).filter(|x| (from..to).contains(x)) {
+                        return x;
+                    }
                     self.wait(view, Instant::now() + Duration::from_millis(16));
                     if let Some(x) = rail(self.draw(view)).filter(|x| (from..to).contains(x)) {
                         return x;
                     }
                 }
                 assert!(Instant::now() < deadline, "no resize handle in columns {from}..{to}");
+                self.wait(view, deadline.min(Instant::now() + Duration::from_millis(16)));
             }
         }
     }
@@ -1185,26 +1194,13 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn drain_input_batch_coalesces_motion_and_preserves_order() -> io::Result<()> {
-        use crossterm::event::{KeyModifiers, MouseButton, MouseEvent};
+    fn run_batch(
+        events: impl IntoIterator<Item = Event>,
+        flow: ControlFlow<bool>,
+    ) -> io::Result<(bool, Vec<BatchEvent>, Vec<bool>, usize)> {
         use std::{cell::RefCell, collections::VecDeque};
 
-        let mouse = |kind: MouseEventKind, column: u16, modifiers: KeyModifiers| {
-            Event::Mouse(MouseEvent { kind, column, row: 10, modifiers })
-        };
-
-        let queue = RefCell::new(VecDeque::from([
-            mouse(MouseEventKind::Moved, 1, KeyModifiers::NONE),
-            mouse(MouseEventKind::Moved, 2, KeyModifiers::NONE),
-            mouse(MouseEventKind::Drag(MouseButton::Left), 3, KeyModifiers::NONE),
-            mouse(MouseEventKind::Drag(MouseButton::Left), 4, KeyModifiers::NONE),
-            mouse(MouseEventKind::Drag(MouseButton::Left), 5, KeyModifiers::NONE),
-            mouse(MouseEventKind::Drag(MouseButton::Left), 6, KeyModifiers::SHIFT),
-            mouse(MouseEventKind::Drag(MouseButton::Left), 7, KeyModifiers::SHIFT),
-            mouse(MouseEventKind::Drag(MouseButton::Right), 8, KeyModifiers::SHIFT),
-            mouse(MouseEventKind::Up(MouseButton::Left), 8, KeyModifiers::NONE),
-        ]));
+        let queue = RefCell::new(events.into_iter().collect::<VecDeque<_>>());
         let mut polls = Vec::new();
         let mut processed = Vec::new();
         let stop = drain_input_batch(
@@ -1216,11 +1212,37 @@ mod tests {
             || queue.borrow_mut().pop_front().ok_or_else(|| io::Error::other("empty")),
             |event| {
                 processed.push(event);
-                Ok(ControlFlow::Continue(()))
+                Ok(flow)
             },
             || true,
         )?;
+        Ok((stop, processed, polls, queue.borrow().len()))
+    }
+
+    #[test]
+    fn drain_input_batch_coalesces_motion_and_preserves_order() -> io::Result<()> {
+        use crossterm::event::{KeyModifiers, MouseButton, MouseEvent};
+
+        let mouse = |kind: MouseEventKind, column: u16, modifiers: KeyModifiers| {
+            Event::Mouse(MouseEvent { kind, column, row: 10, modifiers })
+        };
+
+        let (stop, processed, polls, remaining) = run_batch(
+            [
+                mouse(MouseEventKind::Moved, 1, KeyModifiers::NONE),
+                mouse(MouseEventKind::Moved, 2, KeyModifiers::NONE),
+                mouse(MouseEventKind::Drag(MouseButton::Left), 3, KeyModifiers::NONE),
+                mouse(MouseEventKind::Drag(MouseButton::Left), 4, KeyModifiers::NONE),
+                mouse(MouseEventKind::Drag(MouseButton::Left), 5, KeyModifiers::NONE),
+                mouse(MouseEventKind::Drag(MouseButton::Left), 6, KeyModifiers::SHIFT),
+                mouse(MouseEventKind::Drag(MouseButton::Left), 7, KeyModifiers::SHIFT),
+                mouse(MouseEventKind::Drag(MouseButton::Right), 8, KeyModifiers::SHIFT),
+                mouse(MouseEventKind::Up(MouseButton::Left), 8, KeyModifiers::NONE),
+            ],
+            ControlFlow::Continue(()),
+        )?;
         assert!(!stop);
+        assert_eq!(remaining, 0);
         assert_eq!(polls, vec![true, true, true, true, true, true, true, true, false]);
         assert_eq!(
             processed,
@@ -1241,21 +1263,13 @@ mod tests {
             ]
         );
 
-        let queue = RefCell::new(VecDeque::from([
-            mouse(MouseEventKind::Drag(MouseButton::Left), 10, KeyModifiers::NONE),
-            mouse(MouseEventKind::Drag(MouseButton::Right), 11, KeyModifiers::NONE),
-            mouse(MouseEventKind::Moved, 12, KeyModifiers::NONE),
-        ]));
-        let mut processed = Vec::new();
-        let stop = drain_input_batch(
-            16,
-            |_| Ok(!queue.borrow().is_empty()),
-            || queue.borrow_mut().pop_front().ok_or_else(|| io::Error::other("empty")),
-            |event| {
-                processed.push(event);
-                Ok(ControlFlow::Break(false))
-            },
-            || true,
+        let (stop, processed, _, remaining) = run_batch(
+            [
+                mouse(MouseEventKind::Drag(MouseButton::Left), 10, KeyModifiers::NONE),
+                mouse(MouseEventKind::Drag(MouseButton::Right), 11, KeyModifiers::NONE),
+                mouse(MouseEventKind::Moved, 12, KeyModifiers::NONE),
+            ],
+            ControlFlow::Break(false),
         )?;
         assert!(!stop);
         assert_eq!(
@@ -1273,23 +1287,15 @@ mod tests {
                 )),
             ]
         );
-        assert_eq!(queue.borrow().len(), 1);
+        assert_eq!(remaining, 1);
 
-        let queue = RefCell::new(VecDeque::from([
-            mouse(MouseEventKind::Drag(MouseButton::Left), 20, KeyModifiers::NONE),
-            Event::FocusLost,
-            mouse(MouseEventKind::Moved, 21, KeyModifiers::NONE),
-        ]));
-        let mut processed = Vec::new();
-        let stop = drain_input_batch(
-            16,
-            |_| Ok(!queue.borrow().is_empty()),
-            || queue.borrow_mut().pop_front().ok_or_else(|| io::Error::other("empty")),
-            |event| {
-                processed.push(event);
-                Ok(ControlFlow::Break(false))
-            },
-            || true,
+        let (stop, processed, _, remaining) = run_batch(
+            [
+                mouse(MouseEventKind::Drag(MouseButton::Left), 20, KeyModifiers::NONE),
+                Event::FocusLost,
+                mouse(MouseEventKind::Moved, 21, KeyModifiers::NONE),
+            ],
+            ControlFlow::Break(false),
         )?;
         assert!(!stop);
         assert_eq!(
@@ -1303,7 +1309,7 @@ mod tests {
                 BatchEvent::Event(Event::FocusLost),
             ]
         );
-        assert_eq!(queue.borrow().len(), 1);
+        assert_eq!(remaining, 1);
 
         Ok(())
     }
@@ -1311,37 +1317,29 @@ mod tests {
     #[test]
     fn drain_input_batch_coalesces_wheel_bursts_and_flushes_on_boundaries() -> io::Result<()> {
         use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent};
-        use std::{cell::RefCell, collections::VecDeque};
 
         let wheel = |kind: MouseEventKind, column: u16, row: u16, modifiers: KeyModifiers| {
             Event::Mouse(MouseEvent { kind, column, row, modifiers })
         };
         let key_a = Event::Key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
 
-        let queue = RefCell::new(VecDeque::from([
-            wheel(MouseEventKind::ScrollDown, 5, 10, KeyModifiers::NONE),
-            wheel(MouseEventKind::ScrollDown, 5, 10, KeyModifiers::NONE),
-            wheel(MouseEventKind::ScrollUp, 5, 10, KeyModifiers::NONE),
-            wheel(MouseEventKind::ScrollDown, 5, 10, KeyModifiers::NONE),
-            wheel(MouseEventKind::ScrollUp, 6, 10, KeyModifiers::NONE),
-            wheel(MouseEventKind::ScrollDown, 6, 10, KeyModifiers::NONE),
-            wheel(MouseEventKind::ScrollUp, 6, 10, KeyModifiers::SHIFT),
-            wheel(MouseEventKind::ScrollUp, 6, 10, KeyModifiers::SHIFT),
-            key_a.clone(),
-            wheel(MouseEventKind::ScrollDown, 1, 2, KeyModifiers::NONE),
-        ]));
-        let mut processed = Vec::new();
-        let stop = drain_input_batch(
-            16,
-            |_| Ok(!queue.borrow().is_empty()),
-            || queue.borrow_mut().pop_front().ok_or_else(|| io::Error::other("empty")),
-            |event| {
-                processed.push(event);
-                Ok(ControlFlow::Continue(()))
-            },
-            || true,
+        let (stop, processed, _, remaining) = run_batch(
+            [
+                wheel(MouseEventKind::ScrollDown, 5, 10, KeyModifiers::NONE),
+                wheel(MouseEventKind::ScrollDown, 5, 10, KeyModifiers::NONE),
+                wheel(MouseEventKind::ScrollUp, 5, 10, KeyModifiers::NONE),
+                wheel(MouseEventKind::ScrollDown, 5, 10, KeyModifiers::NONE),
+                wheel(MouseEventKind::ScrollUp, 6, 10, KeyModifiers::NONE),
+                wheel(MouseEventKind::ScrollDown, 6, 10, KeyModifiers::NONE),
+                wheel(MouseEventKind::ScrollUp, 6, 10, KeyModifiers::SHIFT),
+                wheel(MouseEventKind::ScrollUp, 6, 10, KeyModifiers::SHIFT),
+                key_a.clone(),
+                wheel(MouseEventKind::ScrollDown, 1, 2, KeyModifiers::NONE),
+            ],
+            ControlFlow::Continue(()),
         )?;
         assert!(!stop);
+        assert_eq!(remaining, 0);
         assert_eq!(
             processed,
             vec![
@@ -1367,22 +1365,14 @@ mod tests {
             ]
         );
 
-        let queue = RefCell::new(VecDeque::from([
-            wheel(MouseEventKind::ScrollDown, 3, 4, KeyModifiers::NONE),
-            wheel(MouseEventKind::ScrollDown, 3, 4, KeyModifiers::NONE),
-            wheel(MouseEventKind::ScrollUp, 3, 5, KeyModifiers::NONE),
-            wheel(MouseEventKind::ScrollUp, 3, 5, KeyModifiers::NONE),
-        ]));
-        let mut processed = Vec::new();
-        let stop = drain_input_batch(
-            16,
-            |_| Ok(!queue.borrow().is_empty()),
-            || queue.borrow_mut().pop_front().ok_or_else(|| io::Error::other("empty")),
-            |event| {
-                processed.push(event);
-                Ok(ControlFlow::Break(false))
-            },
-            || true,
+        let (stop, processed, _, remaining) = run_batch(
+            [
+                wheel(MouseEventKind::ScrollDown, 3, 4, KeyModifiers::NONE),
+                wheel(MouseEventKind::ScrollDown, 3, 4, KeyModifiers::NONE),
+                wheel(MouseEventKind::ScrollUp, 3, 5, KeyModifiers::NONE),
+                wheel(MouseEventKind::ScrollUp, 3, 5, KeyModifiers::NONE),
+            ],
+            ControlFlow::Break(false),
         )?;
         assert!(!stop);
         assert_eq!(
@@ -1402,7 +1392,7 @@ mod tests {
                 },
             ]
         );
-        assert_eq!(queue.borrow().len(), 1);
+        assert_eq!(remaining, 1);
         Ok(())
     }
 
