@@ -1,4 +1,5 @@
 mod files;
+mod mp4;
 
 use std::{
     collections::HashMap,
@@ -321,7 +322,7 @@ impl Queue {
                     let kind = entry.options.kind();
                     let mut completed_bytes = None;
                     let changed = entry.recover(|| {
-                        files::completed(&directory, kind)
+                        files::recover(&directory, kind)
                             .map(|files| {
                                 files.map(|files| {
                                     completed_bytes = Some(files.total_bytes());

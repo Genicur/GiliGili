@@ -65,6 +65,7 @@ md-5 = "0.10.6"
 media-core = { path = "shared/media-core" }
 media-mpv = { path = "shared/media-mpv" }
 media-mpv-desktop = { path = "apps/desktop/media-mpv" }
+mp4-track = "0.1"
 media-output = { path = "apps/desktop/media-output" }
 memory-allocator = { path = "apps/desktop/memory-allocator" }
 mpris-server = "0.11"

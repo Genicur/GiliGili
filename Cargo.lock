@@ -5181,6 +5181,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "mp4-atom"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f3d7433df407a636db7047600422af07145adf6ee25e0622745b0131516dbc3c"
+dependencies = [
+ "derive_more",
+ "num",
+ "pastey 0.2.3",
+ "thiserror 1.0.69",
+ "tracing",
+]
+
+[[package]]
+name = "mp4-track"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cea6f982e5cd76cb57f3ba968b5079446e3eaf5b0239533e0f1854b015a24700"
+dependencies = [
+ "mp4-atom",
+]
+
+[[package]]
 name = "mpris-server"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8036,6 +8058,7 @@ dependencies = [
  "dirs 5.0.1",
  "http",
  "media-core",
+ "mp4-track",
  "proptest",
  "reqwest 0.13.5",
  "roxmltree 0.21.2",
