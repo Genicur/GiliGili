@@ -522,27 +522,19 @@ mod tests {
     #[test]
     fn red_text_gets_dark_outline_while_black_text_gets_white_halo() {
         let mut fonts = Fonts::default();
-        let red = fonts.raster_text("红", &sample_style(0xff0000)).unwrap();
-        let black = fonts.raster_text("黑", &sample_style(0x000000)).unwrap();
-        let has_dark_edge = |img: &RasterImage| {
-            img.pixmap
-                .data()
-                .as_chunks::<4>()
-                .0
+        let red = fonts.raster_text("M", &sample_style(0xff0000)).unwrap();
+        let black = fonts.raster_text("M", &sample_style(0x000000)).unwrap();
+        let red_pixels = red.pixmap.data().as_chunks::<4>().0;
+        let black_pixels = black.pixmap.data().as_chunks::<4>().0;
+        assert!(red_pixels.iter().any(|p| p[0] > 160 && p[1] == 0 && p[2] == 0));
+        assert!(black_pixels.iter().any(|p| p[3] > 160 && p[0] < 30));
+        assert!(
+            red_pixels
                 .iter()
-                .any(|p| p[3] > 60 && p[0] < 30 && p[1] < 30 && p[2] < 30)
-        };
-        let has_white_halo = |img: &RasterImage| {
-            img.pixmap
-                .data()
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .any(|p| p[3] > 60 && p[0] > 80 && p[1] > 80 && p[2] > 80)
-        };
-        assert!(has_dark_edge(&red));
-        assert!(!has_white_halo(&red));
-        assert!(has_white_halo(&black));
+                .zip(black_pixels)
+                .any(|(r, b)| { r[3] > 60 && r[..3] == [0; 3] && b[3] > 60 && b[..3] == [b[3]; 3] }),
+            "expected contrasting outlines around the same glyph"
+        );
     }
 
     #[test]
@@ -550,20 +542,18 @@ mod tests {
         let mut fonts = Fonts::default();
         let mut own_style = sample_style(0xffffff);
         own_style.own = true;
-        let own = fonts.raster_text("我发的", &own_style).unwrap();
-        let green_pixels = own
-            .pixmap
-            .data()
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .filter(|p| p[3] > 80 && p[1] > p[0] && p[1] > p[2])
-            .count();
-        assert!(green_pixels > 20, "expected green own border pixels, got {green_pixels}");
+        let own = fonts.raster_text("Mine", &own_style).unwrap();
+        let width = own.pixmap.width() as usize;
+        let height = own.pixmap.height() as usize;
+        let pixels = own.pixmap.data().as_chunks::<4>().0;
+        let green = |p: &[u8; 4]| p[3] > 80 && p[1] > p[0] && p[1] > p[2];
+        let middle = &pixels[height / 2 * width..][..width];
+        assert!(green(&middle[0]) && green(&middle[width - 1]));
+        assert!(green(&pixels[width / 2]) && green(&pixels[(height - 1) * width + width / 2]));
 
         let mut cap_style = sample_style(0xffffff);
         cap_style.caption = Some(50);
-        let cap = fonts.raster_text("圆角字幕", &cap_style).unwrap();
+        let cap = fonts.raster_text("Caption", &cap_style).unwrap();
         let w = cap.pixmap.width() as usize;
         let h = cap.pixmap.height() as usize;
         let data = cap.pixmap.data();

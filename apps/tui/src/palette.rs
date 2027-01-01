@@ -1844,7 +1844,7 @@ mod tests {
     }
 
     #[test]
-    fn highlight_matches_ascii_case_insensitively_across_cjk_without_rescanning() {
+    fn highlight_matches_ascii_case_insensitively_across_cjk() {
         let row = Rect::new(0, 0, 24, 1);
         let text = "中文 Abc 与 ABC 测试";
         let mut buf = Buffer::empty(row);
@@ -1985,10 +1985,6 @@ mod tests {
             panel.handle(key(KeyCode::Enter)),
             Some(Action::Seek { seconds: 66., relative: false })
         );
-        let share = "2026：视频 https://www.bilibili.com/video/BV1xx411c7mD?t=12";
-        panel.handle(ctrl('u'));
-        panel.handle(Event::Paste(share.into()));
-        assert_eq!(panel.handle(key(KeyCode::Enter)), Some(Action::Search(share.into())));
     }
 
     #[test]
@@ -2407,15 +2403,6 @@ mod tests {
     }
 
     #[test]
-    fn pasted_links_keep_their_timestamp_and_bypass_fuzzy_actions() {
-        let mut panel = Palette::new(Playback::Video, false);
-        let url = "https://www.bilibili.com/video/BV1xx411c7mD?t=240";
-        panel.handle(Event::Paste(url.into()));
-        assert_eq!(panel.results.len(), 1);
-        assert_eq!(panel.handle(key(KeyCode::Enter)), Some(Action::Search(url.into())));
-    }
-
-    #[test]
     fn help_searches_key_names_and_activates_the_same_shortcuts() {
         let mut panel = Palette::new(Playback::Idle, false);
         panel.handle(Event::Paste("help".into()));
@@ -2454,35 +2441,24 @@ mod tests {
     }
 
     #[test]
-    fn explicit_commands_take_priority_over_fuzzy_playback_matches() {
-        for (query, expected) in [
-            ("q", Action::Quit),
-            ("open BV1xx411c7mD", Action::Search("BV1xx411c7mD".into())),
-            ("search  终端  视频", Action::Search("终端  视频".into())),
+    fn command_submission_respects_explicit_actions_links_and_playback_context() {
+        let url = "https://www.bilibili.com/video/BV1xx411c7mD?t=240";
+        let share = "2026：视频 https://www.bilibili.com/video/BV1xx411c7mD?t=12";
+        for (mode, query, expected) in [
+            (Playback::Video, "q", Action::Quit),
+            (Playback::Video, "open BV1xx411c7mD", Action::Search("BV1xx411c7mD".into())),
+            (Playback::Video, "search  终端  视频", Action::Search("终端  视频".into())),
+            (Playback::Video, url, Action::Search(url.into())),
+            (Playback::Video, share, Action::Search(share.into())),
+            (Playback::Video, "QLTY", Action::Shortcut("shift-q")),
+            (Playback::Idle, "QLTY", Action::Search("QLTY".into())),
+            (Playback::Gallery, "previous", Action::Key("pageUp")),
+            (Playback::Gallery, "next", Action::Key("pageDown")),
         ] {
-            let mut panel = Palette::new(Playback::Video, false);
+            let mut panel = Palette::new(mode, false);
             panel.handle(Event::Paste(query.into()));
-            assert_eq!(panel.handle(key(KeyCode::Enter)), Some(expected));
+            assert_eq!(panel.handle(key(KeyCode::Enter)), Some(expected), "{query}");
         }
-    }
-
-    #[test]
-    fn playback_commands_only_match_during_playback() {
-        for (playing, expected) in [
-            (Playback::Video, Action::Shortcut("shift-q")),
-            (Playback::Idle, Action::Search("QLTY".into())),
-        ] {
-            let mut panel = Palette::new(playing, false);
-            panel.handle(Event::Paste("QLTY".into()));
-            assert_eq!(panel.handle(key(KeyCode::Enter)), Some(expected));
-        }
-    }
-
-    #[test]
-    fn gallery_page_keys_do_not_control_background_media() {
-        let rows = commands(Playback::Gallery, &[]);
-        assert!(rows.iter().any(|row| row.2 == "[" && row.3 == Action::Key("pageUp")));
-        assert!(rows.iter().any(|row| row.2 == "]" && row.3 == Action::Key("pageDown")));
     }
 
     #[test]

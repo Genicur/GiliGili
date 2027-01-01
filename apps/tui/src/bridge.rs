@@ -462,12 +462,14 @@ mod tests {
         let lazy = LazyWorker::new("tui-export-test", 2, true);
         assert!(idle.sender.lock().unwrap_or_else(|e| e.into_inner()).is_none());
         assert!(lazy.sender.lock().unwrap_or_else(|e| e.into_inner()).is_none());
-        let completed = Arc::new(AtomicBool::new(false));
-        let done = completed.clone();
+        let (started, running) = mpsc::sync_channel(1);
+        let (resume, paused) = mpsc::sync_channel(1);
+        let (done, completed) = mpsc::sync_channel(1);
         assert!(lazy.try_send(Box::new(move |run| {
             assert!(run);
-            thread::sleep(Duration::from_millis(20));
-            done.store(true, Ordering::Release);
+            started.send(()).unwrap();
+            paused.recv_timeout(Duration::from_secs(5)).unwrap();
+            done.send(()).unwrap();
         })));
         let media_worker = lazy.clone();
         host.handle("giligili.exportSettings", move |call| {
@@ -483,8 +485,10 @@ mod tests {
             req.decline();
         });
 
+        running.recv_timeout(Duration::from_secs(5)).unwrap();
         view.stop();
         shutdown(&host);
+        resume.send(()).unwrap();
 
         let (tx, rx) = mpsc::sync_channel(1);
         thread::spawn(move || {
@@ -495,32 +499,28 @@ mod tests {
             rx.recv_timeout(Duration::from_secs(2)).is_ok(),
             "bridge::join_workers hung after bridge::shutdown"
         );
-        assert!(completed.load(Ordering::Acquire));
+        assert_eq!(completed.try_recv(), Ok(()));
         Ok(())
     }
 
     #[test]
     fn full_lazy_worker_rejects_inline_instead_of_dropping() {
         let worker = LazyWorker::new("tui-full-test", 1, false);
-        let (started_tx, started_rx) = mpsc::sync_channel(1);
-        let (release_tx, release_rx) = mpsc::sync_channel(1);
+        let timeout = std::time::Duration::from_secs(5);
+        let (started, running) = mpsc::sync_channel(1);
+        let (resume, paused) = mpsc::sync_channel(1);
         assert!(worker.try_send(Box::new(move |run| {
             assert!(run);
-            let _ = started_tx.send(());
-            let _ = release_rx.recv();
+            started.send(()).unwrap();
+            paused.recv_timeout(timeout).unwrap();
         })));
-        let _ = started_rx.recv();
-        assert!(worker.try_send(Box::new(|run| {
-            assert!(run);
-        })));
-        let rejected = Arc::new(AtomicBool::new(false));
-        let flag = rejected.clone();
-        assert!(!worker.try_send(Box::new(move |run| {
-            if !run {
-                flag.store(true, Ordering::Release);
-            }
-        })));
-        assert!(rejected.load(Ordering::Acquire));
-        let _ = release_tx.send(());
+        running.recv_timeout(timeout).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let queued = tx.clone();
+        assert!(worker.try_send(Box::new(move |run| queued.send(("queued", run)).unwrap())));
+        assert!(!worker.try_send(Box::new(move |run| tx.send(("overflow", run)).unwrap())));
+        assert_eq!(rx.try_recv(), Ok(("overflow", false)));
+        resume.send(()).unwrap();
+        assert_eq!(rx.recv_timeout(timeout), Ok(("queued", true)));
     }
 }

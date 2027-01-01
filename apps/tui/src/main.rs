@@ -877,13 +877,68 @@ mod tests {
     };
     use ui_nsh::policy::{DeviceKind, InputMode, Inset, UiContext};
 
-    fn render_settled(view: &mut AppView, area: Rect, frames: usize) -> Buffer {
-        let Ok(mut terminal) = Terminal::new(TestBackend::new(area.width, area.height));
-        for _ in 0..frames {
-            std::thread::sleep(Duration::from_millis(15));
-            let Ok(_) = terminal.draw(|frame| view.render(frame, area));
+    pub(super) struct Screen {
+        terminal: Terminal<TestBackend>,
+        wake: std::sync::mpsc::Receiver<()>,
+    }
+
+    impl Screen {
+        pub(super) fn new(view: &mut AppView, width: u16, height: u16) -> Self {
+            let (tx, wake) = std::sync::mpsc::sync_channel(1);
+            view.set_wake_callback(Some(Arc::new(move || {
+                let _ = tx.try_send(());
+            })));
+            let Ok(terminal) = Terminal::new(TestBackend::new(width, height));
+            Self { terminal, wake }
         }
-        terminal.backend().buffer().clone()
+
+        pub(super) fn draw(&mut self, view: &mut AppView) -> &Buffer {
+            let Ok(_) = self.terminal.draw(|frame| view.render(frame, frame.area()));
+            self.terminal.backend().buffer()
+        }
+
+        fn wait(&self, view: &AppView, until: Instant) {
+            let due = view.next_frame_deadline().unwrap_or(until).min(until);
+            let _ = self.wake.recv_timeout(due.saturating_duration_since(Instant::now()));
+        }
+
+        #[track_caller]
+        pub(super) fn until(
+            &mut self,
+            view: &mut AppView,
+            expected: &str,
+            mut ready: impl FnMut(&Buffer) -> bool,
+        ) -> &Buffer {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let frame = self.draw(view);
+                if ready(frame) {
+                    return self.terminal.backend().buffer();
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "waiting for {expected}: {}",
+                    contents(frame, frame.area.width)
+                );
+                self.wait(view, deadline);
+            }
+        }
+
+        fn hover_rail(&mut self, view: &mut AppView, from: u16, to: u16) -> u16 {
+            assert!(from < to);
+            let row = self.terminal.backend().buffer().area.height / 2;
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                for col in from..to {
+                    view.handle(mouse_move(col, row));
+                    self.wait(view, Instant::now() + Duration::from_millis(16));
+                    if let Some(x) = rail(self.draw(view)).filter(|x| (from..to).contains(x)) {
+                        return x;
+                    }
+                }
+                assert!(Instant::now() < deadline, "no resize handle in columns {from}..{to}");
+            }
+        }
     }
 
     fn mouse_move(column: u16, row: u16) -> Input {
@@ -894,31 +949,26 @@ mod tests {
         Input::Mouse(input)
     }
 
-    fn row_text(buffer: &Buffer, y: u16, x_start: u16, x_end: u16) -> String {
+    fn contents(buffer: &Buffer, width: u16) -> String {
         use unicode_width::UnicodeWidthStr;
         let mut out = String::new();
-        let mut x = x_start;
-        let limit = x_end.min(buffer.area.width);
-        while x < limit {
-            let sym = buffer[(x, y)].symbol();
-            out.push_str(sym);
-            x += sym.width().max(1) as u16;
+        for y in 0..buffer.area.height {
+            let mut x = 0;
+            while x < width.min(buffer.area.width) {
+                let sym = buffer[(x, y)].symbol();
+                out.push_str(sym);
+                x += sym.width().max(1) as u16;
+            }
+            out.push('\n');
         }
         out
     }
 
-    fn find_rail_glyphs(buffer: &Buffer) -> Vec<(u16, usize, usize)> {
-        (0..buffer.area.width.saturating_sub(1))
-            .filter_map(|x| {
-                let thin = (0..buffer.area.height)
-                    .filter(|&y| buffer[(x, y)].symbol() == "│")
-                    .count();
-                let thick = (0..buffer.area.height)
-                    .filter(|&y| buffer[(x, y)].symbol() == "┃")
-                    .count();
-                (thin > 0 && (1..=5).contains(&thick)).then_some((x, thin, thick))
-            })
-            .collect()
+    fn rail(buffer: &Buffer) -> Option<u16> {
+        (0..buffer.area.width / 2).find(|&x| {
+            let column = || (0..buffer.area.height).map(|y| buffer[(x, y)].symbol());
+            column().any(|s| s == "┃") && column().any(|s| s == "│")
+        })
     }
 
     #[component]
@@ -995,49 +1045,20 @@ mod tests {
         let mut view = AppView::new(options);
         let host = view.host();
         view.load(Root::of::<RailFixture>().capabilities_json(r#"{"host":["test.toggle"]}"#))?;
-        let area = Rect::new(0, 0, 120, 30);
-
-        let collapsed = render_settled(&mut view, area, 4);
-        let left_collapsed: String = (0..area.height)
-            .map(|y| row_text(&collapsed, y, 0, 8))
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert!(
-            left_collapsed.contains("首页"),
-            "collapsed text rail keeps labels:\n{left_collapsed}"
-        );
-        assert!(
-            !left_collapsed.contains('1'),
-            "collapsed rail hides shortcut 1:\n{left_collapsed}"
-        );
-        assert!(
-            !left_collapsed.contains('2'),
-            "collapsed rail hides shortcut 2:\n{left_collapsed}"
-        );
-        assert!(
-            left_collapsed.contains('3'),
-            "collapsed rail keeps unread badge:\n{left_collapsed}"
-        );
+        let mut screen = Screen::new(&mut view, 120, 30);
+        let collapsed = screen.until(&mut view, "collapsed navigation with unread count", |frame| {
+            let text = contents(frame, 8);
+            text.contains("首页") && text.contains('3')
+        });
+        let text = contents(collapsed, 8);
+        assert!(!text.contains(['1', '2']), "unexpected shortcuts: {text}");
 
         host.send("test.toggle", serde_json::Value::Bool(true))
             .map_err(io::Error::other)?;
-        let expanded = render_settled(&mut view, area, 4);
-        let left_expanded: String = (0..area.height)
-            .map(|y| row_text(&expanded, y, 0, 14))
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert!(
-            left_expanded.contains('1'),
-            "expanded rail shows shortcut 1:\n{left_expanded}"
-        );
-        assert!(
-            left_expanded.contains('2'),
-            "expanded rail shows shortcut 2:\n{left_expanded}"
-        );
-        assert!(
-            left_expanded.contains('3'),
-            "expanded rail shows unread badge:\n{left_expanded}"
-        );
+        screen.until(&mut view, "expanded shortcuts and unread count", |frame| {
+            let text = contents(frame, 14);
+            text.contains('1') && text.contains('2') && text.contains('3')
+        });
         view.stop();
         Ok(())
     }
@@ -1065,93 +1086,42 @@ mod tests {
                 .capabilities_json(&bridge::capabilities()),
         )?;
 
-        let area = Rect::new(0, 0, 160, 40);
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let idle = loop {
-            let frame = render_settled(&mut view, area, 2);
-            if (0..area.height).any(|y| row_text(&frame, y, 0, 14).contains("首页")) {
-                break frame;
-            }
-            assert!(Instant::now() < deadline, "home navigation rail did not appear");
-        };
-        assert!(find_rail_glyphs(&idle).is_empty(), "resize rails must be hidden at rest");
-
-        let mut sidebar_seen = false;
-        let mut grid = None;
-        for col in 0..=45_u16 {
-            view.handle(mouse_move(col, 20));
-            let hovered = render_settled(&mut view, area, 2);
-            for (x, ..) in find_rail_glyphs(&hovered) {
-                if x <= 13 {
-                    sidebar_seen = true;
-                } else {
-                    grid = Some(x);
-                }
-            }
-            if sidebar_seen && grid.is_some() {
-                break;
-            }
-        }
-        assert!(sidebar_seen, "hovering navigation rail edge should reveal resize rail");
-        let start = grid.expect("hovering grid left edge should reveal resize rail");
-        let wait_for_rail = |view: &mut AppView, column: Option<u16>| {
-            let deadline = Instant::now() + Duration::from_secs(2);
-            loop {
-                let frame = render_settled(view, area, 1);
-                let rails = find_rail_glyphs(&frame);
-                let matched = match column {
-                    Some(x) => rails.iter().any(|r| r.0 == x),
-                    None => rails.is_empty(),
-                };
-                if matched {
-                    break;
-                }
-                assert!(Instant::now() < deadline, "expected rail {column:?}, got {rails:?}");
-            }
-        };
-        let edge = 13;
+        let mut screen = Screen::new(&mut view, 160, 40);
+        let idle =
+            screen.until(&mut view, "home navigation", |frame| contents(frame, 14).contains("首页"));
+        assert_eq!(rail(idle), None, "resize handles must be hidden at rest");
+        let middle = idle.area.width / 2;
+        let row = idle.area.height / 2;
+        let sidebar = screen.hover_rail(&mut view, 0, middle);
+        let start = screen.hover_rail(&mut view, sidebar + 1, middle);
+        let edge = sidebar + 2;
+        assert!(start > edge, "the grid needs room to expand");
+        view.handle(mouse_move(start, row));
+        screen.until(&mut view, "grid hover", |frame| rail(frame) == Some(start));
         let mut drag = MouseInput::default();
         drag.column = start;
-        drag.row = 20;
+        drag.row = row;
         drag.kind = MouseKind::Down(nsh_platform_tui::MouseButton::Left);
-        view.handle(mouse_move(start, drag.row));
         view.handle(Input::Mouse(drag));
-        render_settled(&mut view, area, 3);
-        view.handle(mouse_move(edge, drag.row));
-        wait_for_rail(&mut view, Some(edge));
+        view.handle(mouse_move(edge, row));
+        screen.until(&mut view, "full-width preview", |frame| rail(frame) == Some(edge));
         drag.column = edge;
         drag.kind = MouseKind::Up(nsh_platform_tui::MouseButton::Left);
         view.handle(Input::Mouse(drag));
-        view.handle(mouse_move(80, drag.row));
-        wait_for_rail(&mut view, None);
-        view.handle(mouse_move(edge, drag.row));
-        wait_for_rail(&mut view, Some(edge));
-        view.handle(mouse_move(80, 20));
-        wait_for_rail(&mut view, None);
+        view.handle(mouse_move(middle, row));
+        screen.until(&mut view, "hidden after release", |frame| rail(frame).is_none());
+        view.handle(mouse_move(edge, row));
+        screen.until(&mut view, "committed grid width", |frame| rail(frame) == Some(edge));
+        view.handle(mouse_move(middle, row));
+        screen.until(&mut view, "hidden after leaving", |frame| rail(frame).is_none());
 
         host.send("giligili.shortcut", serde_json::json!("secondary-b"))
             .map_err(io::Error::other)?;
-        let collapsed = render_settled(&mut view, area, 5);
-        let collapsed_rail: String = (2..area.height)
-            .map(|y| row_text(&collapsed, y, 0, 8))
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert!(
-            !collapsed_rail.contains('1') && !collapsed_rail.contains('2'),
-            "collapsed app rail must hide shortcuts:\n{collapsed_rail}"
-        );
-        let mut collapsed_divider = false;
-        for col in 4..=6_u16 {
-            view.handle(mouse_move(col, 20));
-            let hovered = render_settled(&mut view, area, 2);
-            if !find_rail_glyphs(&hovered).is_empty() {
-                collapsed_divider = true;
-            }
-        }
-        assert!(
-            collapsed_divider,
-            "collapsed navigation rail divider should still reveal on hover"
-        );
+        screen.until(&mut view, "collapsed navigation", |frame| {
+            let text = contents(frame, 8);
+            text.contains("首页") && !text.contains(['1', '2'])
+        });
+        screen.hover_rail(&mut view, 0, sidebar);
         view.stop();
         bridge::shutdown(&host);
         Ok(())
@@ -1208,16 +1178,12 @@ mod tests {
         ui_nsh::set_terminal_graphics(false);
         let mut view = AppView::new(options);
         view.load(Root::of::<ControlsFixture>())?;
-        let area = Rect::new(0, 0, 80, 10);
-        let rendered = render_settled(&mut view, area, 4);
-        let text: String = (0..area.height)
-            .map(|y| row_text(&rendered, y, 0, area.width))
-            .collect::<Vec<_>>()
-            .join("\n");
+        let mut screen = Screen::new(&mut view, 80, 10);
+        let frame = screen.until(&mut view, "slider value", |frame| contents(frame, 80).contains("75%"));
+        let text = contents(frame, 80);
         assert!(text.contains("长按"), "expected concise hold-speed caption:\n{text}");
         assert!(!text.contains("设置长按倍速"), "long accessibility label leaked:\n{text}");
         assert!(text.contains("↺"), "expected concise undo caption:\n{text}");
-        assert!(text.contains("75%"), "expected numeric slider readout:\n{text}");
         view.stop();
         Ok(())
     }

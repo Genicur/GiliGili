@@ -1406,25 +1406,18 @@ mod keyboard_tests {
     }
 
     #[test]
-    fn fullscreen_toggle_marks_frame_dirty_immediately() {
+    fn fullscreen_changes_wake_immediately_and_take_priority_over_status() {
         let view = nsh_platform_tui::AppView::new(nsh_platform_tui::AppOptions::default());
         let host = view.host();
         let quit = Arc::new(AtomicBool::new(false));
         let mut controls = Controls::new(&host, quit, String::new(), crate::output::Wake::default());
         assert_eq!(controls.receive(), Receive::None);
-        controls.fullscreen.store(true, Ordering::Release);
-        assert_eq!(controls.receive(), Receive::Immediate);
-        assert_eq!(controls.receive(), Receive::None);
-        controls.fullscreen.store(false, Ordering::Release);
-        assert_eq!(controls.receive(), Receive::Immediate);
-    }
-
-    #[test]
-    fn terminal_state_receive_classifies_status_vs_immediate() {
-        let view = nsh_platform_tui::AppView::new(nsh_platform_tui::AppOptions::default());
-        let host = view.host();
-        let quit = Arc::new(AtomicBool::new(false));
-        let mut controls = Controls::new(&host, quit, String::new(), crate::output::Wake::default());
+        for fullscreen in [true, false] {
+            controls.fullscreen.store(fullscreen, Ordering::Release);
+            assert_eq!(controls.receive(), Receive::Immediate);
+            controls.fullscreen.store(fullscreen, Ordering::Release);
+            assert_eq!(controls.receive(), Receive::None);
+        }
         *controls.state.lock().unwrap_or_else(|e| e.into_inner()) =
             Some(Page { label: "直播".to_owned(), ..Page::default() });
         assert_eq!(controls.receive(), Receive::Status);
@@ -1439,15 +1432,15 @@ mod keyboard_tests {
     }
 
     #[test]
-    fn history_back_and_playback_keys_route_cleanly() -> io::Result<()> {
+    fn navigation_playback_and_gallery_keys_reach_the_correct_host_channel() -> io::Result<()> {
         use nsh_core::prelude::{IntoElement, component, host_post, on_host_event, view};
-        use ratatui_core::{backend::TestBackend, layout::Rect, terminal::Terminal};
+        use crate::tests::Screen;
 
         #[component]
         fn EchoFixture() -> impl IntoElement {
             for channel in ["giligili.terminal", "giligili.shortcut", "giligili.key"] {
                 on_host_event(channel, move |value| {
-                    host_post("test.echo", json!({"channel": channel, "value": value}));
+                    host_post("test.echo", json!([channel, value]));
                 });
             }
             view()
@@ -1455,24 +1448,16 @@ mod keyboard_tests {
 
         let mut view = nsh_platform_tui::AppView::new(nsh_platform_tui::AppOptions::default());
         let host = view.host();
-        let seen = Arc::new(Mutex::new(Vec::<(String, Value)>::new()));
-        let log = seen.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
         host.handle("test.echo", move |call| {
-            let data = call.data();
-            if let Some(channel) = data.get("channel").and_then(Value::as_str) {
-                log.lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .push((channel.to_owned(), data["value"].clone()));
-            }
+            tx.send(call.data().clone()).unwrap();
             call.resolve(Value::Null);
         });
         view.load(nsh_platform_tui::Root::of::<EchoFixture>().capabilities_json(
             r#"{"host":["giligili.terminal","giligili.shortcut","giligili.key","giligili.keyUp","test.echo"]}"#,
         ))?;
-        let area = Rect::new(0, 0, 80, 24);
-        let Ok(mut terminal) = Terminal::new(TestBackend::new(area.width, area.height));
-        let Ok(_) = terminal.draw(|frame| view.render(frame, area));
-
+        let mut screen = Screen::new(&mut view, 80, 24);
+        screen.draw(&mut view);
         let quit = Arc::new(AtomicBool::new(false));
         let mut controls = Controls::new(&host, quit, String::new(), crate::output::Wake::default());
         controls.playing = true;
@@ -1486,23 +1471,28 @@ mod keyboard_tests {
         controls.handle(&mut view, press(K::Char('g'), Mod::NONE), 30)?;
         controls.handle(&mut view, press(K::Home, Mod::NONE), 30)?;
         controls.handle(&mut view, press(K::Char('G'), Mod::SHIFT), 30)?;
-        for _ in 0..3 {
-            std::thread::sleep(Duration::from_millis(15));
-            let Ok(_) = terminal.draw(|frame| view.render(frame, area));
-        }
-        view.stop();
+        controls.page.gallery = true;
+        controls.handle(&mut view, press(K::Char('['), Mod::NONE), 30)?;
+        controls.handle(&mut view, press(K::Char(']'), Mod::NONE), 30)?;
 
-        assert_eq!(
-            *seen.lock().unwrap_or_else(|e| e.into_inner()),
-            vec![
-                ("giligili.terminal".to_owned(), json!("historyBack")),
-                ("giligili.terminal".to_owned(), json!("historyBack")),
-                ("giligili.terminal".to_owned(), json!("forward")),
-                ("giligili.shortcut".to_owned(), json!("g")),
-                ("giligili.key".to_owned(), json!("first")),
-                ("giligili.key".to_owned(), json!("last")),
-            ]
-        );
+        let expected = [
+            json!(["giligili.terminal", "historyBack"]),
+            json!(["giligili.terminal", "historyBack"]),
+            json!(["giligili.terminal", "forward"]),
+            json!(["giligili.shortcut", "g"]),
+            json!(["giligili.key", "first"]),
+            json!(["giligili.key", "last"]),
+            json!(["giligili.key", "pageUp"]),
+            json!(["giligili.key", "pageDown"]),
+        ];
+        let mut events = Vec::new();
+        screen.until(&mut view, "keyboard events echoed by the host", |_| {
+            events.extend(rx.try_iter());
+            events.len() >= expected.len()
+        });
+        view.stop();
+        events.extend(rx.try_iter());
+        assert_eq!(events, expected);
         Ok(())
     }
 

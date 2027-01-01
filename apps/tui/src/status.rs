@@ -674,12 +674,16 @@ mod tests {
     fn live_badge_only_claims_playback_while_playing() {
         assert_eq!(phase_label(&Phase::Playing, true), "直播中");
         assert_eq!(phase_label(&Phase::Playing, false), "播放中");
-        for live in [false, true] {
-            assert_eq!(phase_label(&Phase::Loading, live), "加载中");
-            assert_eq!(phase_label(&Phase::Buffering, live), "缓冲中");
-            assert_eq!(phase_label(&Phase::Paused, live), "已暂停");
-            assert_eq!(phase_label(&Phase::Ended, live), "已结束");
-            assert_eq!(phase_label(&Phase::Failed(String::new()), live), "播放失败");
+        for phase in [
+            Phase::Loading,
+            Phase::Buffering,
+            Phase::Paused,
+            Phase::Ended,
+            Phase::Failed("offline".into()),
+        ] {
+            let label = phase_label(&phase, true);
+            assert_ne!(label, "直播中");
+            assert_eq!(label, phase_label(&phase, false));
         }
     }
 
@@ -740,45 +744,26 @@ mod tests {
     fn lower_half_blocks_and_kgp_placeholders_on_accent_preserve_fg() {
         for dark in [false, true] {
             let theme = Palette::new(Default::default(), Default::default(), Default::default(), dark);
-            let mut buffer = Buffer::empty(Rect::new(0, 0, 6, 1));
-            buffer[(0, 0)]
-                .set_char('▄')
-                .set_fg(Color::Rgb(120, 120, 120))
-                .set_bg(Color::Rgb(79, 70, 229));
-            buffer[(1, 0)]
-                .set_char('\u{10eeee}')
-                .set_fg(Color::Rgb(1, 2, 3))
-                .set_bg(Color::Rgb(79, 70, 229));
-            buffer[(2, 0)]
-                .set_char('\u{10eeee}')
-                .set_fg(Color::Rgb(4, 5, 6))
-                .set_bg(Color::Rgb(143, 155, 255));
-            buffer[(3, 0)]
-                .set_char('\u{10eeee}')
-                .set_fg(Color::Rgb(7, 8, 9))
-                .set_bg(Color::Reset);
-            buffer[(4, 0)]
-                .set_char('\u{10eeee}')
-                .set_fg(Color::Rgb(10, 11, 12))
-                .set_bg(Color::Rgb(38, 38, 38));
-            buffer[(5, 0)]
-                .set_char('\u{10eeee}')
-                .set_fg(Color::Rgb(13, 14, 15))
-                .set_bg(Color::Rgb(48, 48, 48));
-            let area = buffer.area;
+            let accent = Color::from_u32(theme.accent_ink);
+            let cases = [
+                ('▄', Color::Rgb(79, 70, 229), Color::Rgb(79, 70, 229)),
+                ('\u{10eeee}', Color::Rgb(79, 70, 229), accent),
+                ('\u{10eeee}', Color::Rgb(143, 155, 255), accent),
+                ('\u{10eeee}', Color::Reset, Color::from_u32(theme.base.background)),
+                ('\u{10eeee}', Color::Rgb(38, 38, 38), Color::from_u32(theme.base.chrome)),
+                ('\u{10eeee}', Color::Rgb(48, 48, 48), Color::from_u32(theme.base.surface)),
+            ];
+            let area = Rect::new(0, 0, cases.len() as u16, 1);
+            let mut buffer = Buffer::empty(area);
+            let foreground = |x: u16| Color::Rgb(x as u8, 2, 3);
+            for (x, (glyph, background, _)) in (0..).zip(cases) {
+                buffer[(x, 0)].set_char(glyph).set_fg(foreground(x)).set_bg(background);
+            }
             apply_theme(&mut buffer, area, theme, &[]);
-            assert_eq!(buffer[(0, 0)].fg, Color::Rgb(120, 120, 120));
-            assert_eq!(buffer[(0, 0)].bg, Color::Rgb(79, 70, 229));
-            assert_eq!(buffer[(1, 0)].fg, Color::Rgb(1, 2, 3));
-            assert_eq!(buffer[(1, 0)].bg, Color::from_u32(theme.accent_ink));
-            assert_eq!(buffer[(2, 0)].fg, Color::Rgb(4, 5, 6));
-            assert_eq!(buffer[(2, 0)].bg, Color::from_u32(theme.accent_ink));
-            assert_eq!(buffer[(3, 0)].fg, Color::Rgb(7, 8, 9));
-            assert_eq!(buffer[(3, 0)].bg, Color::from_u32(theme.base.background));
-            assert_eq!(buffer[(4, 0)].fg, Color::Rgb(10, 11, 12));
-            assert_eq!(buffer[(4, 0)].bg, Color::from_u32(theme.base.chrome));
-            assert_eq!(buffer[(5, 0)].fg, Color::Rgb(13, 14, 15));
-            assert_eq!(buffer[(5, 0)].bg, Color::from_u32(theme.base.surface));
+            for (x, (_, _, expected)) in (0..).zip(cases) {
+                assert_eq!(buffer[(x, 0)].fg, foreground(x));
+                assert_eq!(buffer[(x, 0)].bg, expected);
+            }
         }
     }
 

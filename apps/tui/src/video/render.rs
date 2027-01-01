@@ -527,9 +527,7 @@ mod tests {
         for i in 0..(w * h) {
             raw.extend_from_slice(&[(i * 11) as u8, (i * 23 + 5) as u8, (i * 37 + 9) as u8]);
         }
-        let Some(ref_img) = RgbImage::from_raw(w as u32, h as u32, raw.clone()) else {
-            return;
-        };
+        let ref_img = RgbImage::from_raw(w as u32, h as u32, raw.clone()).unwrap();
         for angle in [0_i64, 90, 180, 270] {
             let mut buf = pool.acquire(raw.len());
             buf.copy_from_slice(&raw);

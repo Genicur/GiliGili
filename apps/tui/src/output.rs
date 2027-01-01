@@ -963,7 +963,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn wake_coalesces_notifications_until_cleared() -> io::Result<()> {
-        let waiter = Waiter::new(&[signal_hook::consts::SIGUSR1, signal_hook::consts::SIGUSR2])?;
+        let waiter = Waiter::new(&[])?;
         let wake = waiter.wake();
         let pipe = waiter
             .wake
@@ -976,11 +976,15 @@ mod tests {
         let mut buf = [0u8; 8];
         let first = rustix::io::read(&pipe.read, &mut buf)?;
         assert_eq!(first, 1);
-        assert!(rustix::io::read(&pipe.read, &mut buf).is_err());
+        assert_eq!(rustix::io::read(&pipe.read, &mut buf), Err(rustix::io::Errno::AGAIN));
         waiter.clear();
         wake.notify();
-        let second = rustix::io::read(&pipe.read, &mut buf)?;
-        assert_eq!(second, 1);
+        wake.wait_for_notification(Duration::ZERO)?;
+        waiter.clear();
+        assert_eq!(
+            wake.wait_for_notification(Duration::ZERO).unwrap_err().kind(),
+            io::ErrorKind::TimedOut
+        );
         Ok(())
     }
 

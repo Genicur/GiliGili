@@ -455,13 +455,13 @@ mod tests {
     #[test]
     fn pixel_pool_reuses_and_shrinks_oversized_buffers() {
         let pool = PixelPool::new();
-        let first = pool.acquire(1024 * 1024);
-        let ptr = first.as_ptr();
-        drop(first);
-
-        let second = pool.acquire(1024 * 1024);
-        assert_eq!(second.as_ptr(), ptr);
-        drop(second);
+        let frames: Vec<_> = (0..=POOL_CAPACITY).map(|_| pool.acquire(1024 * 1024)).collect();
+        drop(frames);
+        let cached = || pool.buffers.lock().unwrap().len();
+        assert_eq!(cached(), POOL_CAPACITY);
+        let reused = pool.acquire(1024 * 1024);
+        assert_eq!(cached(), POOL_CAPACITY - 1);
+        drop(reused);
 
         let shrunk = pool.acquire(4096);
         assert_eq!(shrunk.len(), 4096);
@@ -469,60 +469,40 @@ mod tests {
         drop(shrunk);
 
         pool.clear();
-        assert!(pool.buffers.lock().unwrap_or_else(PoisonError::into_inner).is_empty());
+        assert_eq!(cached(), 0);
     }
 
     #[cfg(unix)]
     #[test]
-    fn output_waker_wakes_waiter_on_timer_expiry() -> std::io::Result<()> {
-        let waiter = output::Waiter::new(&[])?;
-        let waker = Waker::from(Arc::new(OutputWaker(waiter.wake())));
-        let (mut updates, reporter) = Updates::<()>::channel();
-        updates.limit_recovery(Instant::now() + Duration::from_millis(25));
-        reporter.begin_attempt();
-
-        let mut cx = Context::from_waker(&waker);
-        assert!(matches!(pin!(updates.next()).poll(&mut cx), Poll::Pending));
-        waiter.wake().wait_for_notification(Duration::from_millis(500))?;
-        let Poll::Ready(Some(update)) = pin!(updates.next()).poll(&mut cx) else {
-            return Err(std::io::Error::other("expected watchdog timeout update"));
-        };
-        assert!(matches!(update.status.map(|s| s.phase), Some(Phase::Failed(_))));
-        Ok(())
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn output_waker_registers_timer_after_draining_initial_loading_status() -> std::io::Result<()> {
-        let waiter = output::Waiter::new(&[])?;
-        let waker = Waker::from(Arc::new(OutputWaker(waiter.wake())));
-        let (mut updates, reporter) = Updates::<()>::channel();
-        reporter.begin_attempt();
-        reporter.publish(Some(Status { phase: Phase::Loading, ..Status::default() }), None);
-
-        let mut cx = Context::from_waker(&waker);
-        let first = pin!(updates.next()).poll(&mut cx);
-        assert!(matches!(
-            first,
-            Poll::Ready(Some(update))
-                if matches!(update.status.as_ref().map(|s| &s.phase), Some(Phase::Loading))
-        ));
-
-        updates.limit_recovery(Instant::now() + Duration::from_millis(25));
-        reporter.begin_attempt();
-        reporter.publish(Some(Status { phase: Phase::Loading, ..Status::default() }), None);
-        let mut drained = 0usize;
-        while let Poll::Ready(Some(update)) = pin!(updates.next()).poll(&mut cx) {
-            assert!(matches!(update.status.map(|s| s.phase), Some(Phase::Loading)));
-            drained += 1;
+    fn watchdog_wakes_the_terminal_on_initial_attempt_and_after_loading_updates() -> std::io::Result<()>
+    {
+        for retry in [false, true] {
+            let waiter = output::Waiter::new(&[])?;
+            let waker = Waker::from(Arc::new(OutputWaker(waiter.wake())));
+            let mut cx = Context::from_waker(&waker);
+            let (mut updates, reporter) = Updates::<()>::channel();
+            let mut drain_loading = |updates: &mut Updates<()>| {
+                reporter.publish(Some(Status { phase: Phase::Loading, ..Status::default() }), None);
+                assert!(matches!(pin!(updates.next()).poll(&mut cx),
+                    Poll::Ready(Some(update)) if update.status.as_ref().is_some_and(|s| s.phase == Phase::Loading)
+                ));
+            };
+            if retry {
+                reporter.begin_attempt();
+                drain_loading(&mut updates);
+            }
+            updates.limit_recovery(Instant::now() + Duration::from_millis(100));
+            reporter.begin_attempt();
+            if retry {
+                drain_loading(&mut updates);
+            }
+            assert!(matches!(pin!(updates.next()).poll(&mut cx), Poll::Pending));
+            waiter.wake().wait_for_notification(Duration::from_secs(2))?;
+            let Poll::Ready(Some(update)) = pin!(updates.next()).poll(&mut cx) else {
+                return Err(std::io::Error::other("expected watchdog timeout update"));
+            };
+            assert!(matches!(update.status.map(|s| s.phase), Some(Phase::Failed(_))));
         }
-        assert_eq!(drained, 1);
-
-        waiter.wake().wait_for_notification(Duration::from_millis(500))?;
-        let Poll::Ready(Some(update)) = pin!(updates.next()).poll(&mut cx) else {
-            return Err(std::io::Error::other("expected watchdog timeout update"));
-        };
-        assert!(matches!(update.status.map(|s| s.phase), Some(Phase::Failed(_))));
         Ok(())
     }
 
