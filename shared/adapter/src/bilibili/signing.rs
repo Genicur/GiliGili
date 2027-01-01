@@ -108,16 +108,60 @@ struct Images {
     sub_url: String,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct AppSigningKey {
+    app_key: &'static str,
+    secret: &'static str,
+}
+
+const HD_APP_KEY: AppSigningKey = AppSigningKey {
+    app_key: "dfca71928277209b",
+    secret: "b5475a8825547a4fc26c7d518eaaa02e",
+};
+const PHONE_APP_KEY: AppSigningKey = AppSigningKey {
+    app_key: "1d8b6e7d45233436",
+    secret: "560c52ccd288fed045859ed18bffd973",
+};
+const PHONE_QR_KEY: AppSigningKey = AppSigningKey {
+    app_key: "783bbb7264451d82",
+    secret: "2653583c8873dea268ab9386918b1d65",
+};
+
 pub(super) fn sign_app_query<'a, S: Into<String>>(
     params: impl IntoIterator<Item = (&'a str, S)>,
 ) -> Result<BTreeMap<&'a str, String>, RequestError> {
-    const KEY: &str = "dfca71928277209b";
-    const SECRET: &str = "b5475a8825547a4fc26c7d518eaaa02e";
+    sign_app_query_with(params, HD_APP_KEY)
+}
+
+pub(super) fn sign_phone_app_query<'a, S: Into<String>>(
+    params: impl IntoIterator<Item = (&'a str, S)>,
+) -> Result<BTreeMap<&'a str, String>, RequestError> {
+    sign_app_query_with(params, PHONE_APP_KEY)
+}
+
+pub(super) fn sign_phone_qr_query<'a, S: Into<String>>(
+    params: impl IntoIterator<Item = (&'a str, S)>,
+) -> Result<BTreeMap<&'a str, String>, RequestError> {
+    sign_app_query_with(params, PHONE_QR_KEY)
+}
+
+fn sign_app_query_with<'a, S: Into<String>>(
+    params: impl IntoIterator<Item = (&'a str, S)>,
+    key: AppSigningKey,
+) -> Result<BTreeMap<&'a str, String>, RequestError> {
+    Ok(sign_app_query_at(params, key, unix_time()?))
+}
+
+fn sign_app_query_at<'a, S: Into<String>>(
+    params: impl IntoIterator<Item = (&'a str, S)>,
+    key: AppSigningKey,
+    timestamp: u64,
+) -> BTreeMap<&'a str, String> {
     let mut params: BTreeMap<_, _> =
         params.into_iter().map(|(key, value)| (key, value.into())).collect();
     params.remove("sign");
-    params.insert("appkey", KEY.into());
-    params.insert("ts", unix_time()?.to_string());
+    params.insert("appkey", key.app_key.into());
+    params.insert("ts", timestamp.to_string());
     let query = form_urlencoded::Serializer::new(String::new())
         .extend_pairs(&params)
         .finish()
@@ -127,8 +171,8 @@ pub(super) fn sign_app_query<'a, S: Into<String>>(
         .replace("%28", "(")
         .replace("%29", ")")
         .replace("%7E", "~");
-    params.insert("sign", format!("{:x}", Md5::digest(query + SECRET)));
-    Ok(params)
+    params.insert("sign", format!("{:x}", Md5::digest(query + key.secret)));
+    params
 }
 
 fn unix_time() -> Result<u64, RequestError> {
@@ -145,6 +189,21 @@ mod tests {
     use crate::bilibili::cache::CookieReads;
 
     use super::*;
+
+    #[test]
+    fn app_signing_profiles_keep_distinct_keys_and_salts() {
+        let params = [("local_id", "0"), ("platform", "android"), ("mobi_app", "android")];
+        for (key, expected) in [
+            (HD_APP_KEY, "4985c5847141fe07b92e1650854775e8"),
+            (PHONE_APP_KEY, "0f7f324c6538a050d6786095370b2ea8"),
+            (PHONE_QR_KEY, "477fb9b0b26bd5b22f3d87487c1f38be"),
+        ] {
+            let signed = sign_app_query_at(params, key, 1_700_000_000);
+            assert_eq!(signed["appkey"], key.app_key);
+            assert_eq!(signed["ts"], "1700000000");
+            assert_eq!(signed["sign"], expected);
+        }
+    }
 
     #[test]
     fn wbi_keys_are_reused_within_each_credential_scope() {

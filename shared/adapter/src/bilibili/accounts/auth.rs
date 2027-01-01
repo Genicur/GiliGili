@@ -6,19 +6,23 @@ mod native;
 
 use std::{
     num::NonZeroU64,
+    sync::OnceLock,
     time::{Duration, Instant},
 };
 
 use app_core::accounts::auth::{AuthError, Authentication, QrChallenge, QrPoll};
+use chrono::{Datelike, Timelike};
 use reqwest::{
     blocking::Response,
     header::{self, HeaderValue},
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::value::RawValue;
+use uuid::Uuid;
 
-use crate::bilibili::network::{HttpError, NetworkFailure, ResponseRead};
-use crate::bilibili::{API, Api, Envelope, SITE, https_url, signing::sign_app_query};
+pub(super) use crate::bilibili::signing::sign_app_query;
+use crate::bilibili::network::{HttpError, NetworkFailure, Request, ResponseRead};
+use crate::bilibili::{API, Api, Envelope, SITE, https_url, signing::sign_phone_qr_query};
 
 use super::{Account, Buvid, Cookies, LoginMethod, Session};
 
@@ -26,6 +30,69 @@ const QR_GENERATE: &str = "https://passport.bilibili.com/x/passport-tv-login/qrc
 const QR_POLL: &str = "https://passport.bilibili.com/x/passport-tv-login/qrcode/poll";
 const LOGOUT: &str = "https://passport.bilibili.com/login/exit/v2";
 const QR_VALIDITY: Duration = Duration::from_secs(180);
+pub(super) const PHONE_BUILD: &str = "9210300";
+pub(super) const PHONE_MOBI_APP: &str = "android";
+pub(super) const PHONE_APP_KEY_HEADER: &str = "android64";
+pub(super) const PHONE_USER_AGENT: &str = "Mozilla/5.0 BiliDroid/9.21.0 (bbcallen@gmail.com) os/android model/android mobi_app/android build/9210300 channel/master innerVer/9210300 osVer/15 network/2";
+pub(super) const PHONE_STATISTICS: &str = r#"{"appId":1,"platform":3,"version":"9.21.0","abtest":""}"#;
+
+pub(super) struct AppDevice {
+    pub(super) id: String,
+    pub(super) buvid: String,
+}
+
+pub(super) fn app_device() -> &'static AppDevice {
+    static DEVICE: OnceLock<AppDevice> = OnceLock::new();
+    DEVICE.get_or_init(|| {
+        let random = Uuid::new_v4().simple().to_string();
+        let buvid = format!("XY{}{}{}{}", &random[2..3], &random[12..13], &random[22..23], random)
+            .to_ascii_uppercase();
+        let device = Uuid::new_v4();
+        let now = chrono::Local::now();
+        let bcd = |number: u32| (((number / 10) << 4) | (number % 10)) as u8;
+        let date = [
+            bcd(now.year().div_euclid(100) as u32),
+            bcd(now.year().rem_euclid(100) as u32),
+            bcd(now.month()),
+            bcd(now.day()),
+            bcd(now.hour()),
+            bcd(now.minute()),
+            bcd(now.second()),
+        ];
+        let tail = Uuid::new_v4();
+        let check = device
+            .as_bytes()
+            .iter()
+            .copied()
+            .chain(date)
+            .chain(tail.as_bytes()[..8].iter().copied())
+            .fold(0, u8::wrapping_add);
+        let id = format!(
+            "{}{}{}{check:02x}",
+            device.simple(),
+            now.format("%Y%m%d%H%M%S"),
+            &tail.simple().to_string()[..16],
+        );
+        AppDevice { id, buvid }
+    })
+}
+
+pub(super) fn phone_headers<'a>(request: Request<'a>) -> Request<'a> {
+    request
+        .header(header::ACCEPT, "application/json")
+        .header(header::USER_AGENT, PHONE_USER_AGENT)
+        .header("buvid", &app_device().buvid)
+        .header("app-key", PHONE_APP_KEY_HEADER)
+        .header("env", "prod")
+}
+
+pub(super) fn phone_passport_headers<'a>(request: Request<'a>) -> Request<'a> {
+    let random = Uuid::new_v4().simple().to_string();
+    phone_headers(request)
+        .header("x-bili-trace-id", format!("{random}:{}:0:0", &random[..16]))
+        .header("x-bili-aurora-eid", "")
+        .header("x-bili-aurora-zone", "")
+}
 
 impl Authentication for Api {
     #[cfg(feature = "native-login")]
@@ -52,7 +119,7 @@ impl Authentication for Api {
         let started_at = Instant::now();
         let mut response = self.qr_request(
             QR_GENERATE,
-            [("local_id", "0"), ("platform", "android"), ("mobi_app", "android_hd")],
+            [("local_id", "0"), ("platform", "android"), ("mobi_app", PHONE_MOBI_APP)],
         )?;
         let qr: QrData = read_data(&mut response)?;
         let url = https_url(&qr.url)
@@ -75,15 +142,21 @@ impl Authentication for Api {
         if Instant::now() >= challenge.expires_at() {
             return Ok(QrPoll::Expired);
         }
-        let mut response =
-            self.qr_request(QR_POLL, [("auth_code", challenge.key()), ("local_id", "0")])?;
+        let mut response = self.qr_request(
+            QR_POLL,
+            [
+                ("auth_code", challenge.key()),
+                ("local_id", "0"),
+                ("platform", "android"),
+                ("mobi_app", PHONE_MOBI_APP),
+            ],
+        )?;
         let poll = auth_envelope(&mut response)?;
         if let Some(status) = qr_pending(poll.code)? {
             return Ok(status);
         }
-        let login: QrLogin = decode_data(poll.data.as_deref())?;
-        self.verify_app_login(login.token, login.cookie_info)
-            .map(QrPoll::Confirmed)
+        let login = decode_app_login(poll.data.as_deref())?;
+        self.verify_app_login(login.token, login.cookies).map(QrPoll::Confirmed)
     }
 
     fn import_cookie(&self, cookie: &str) -> Result<Session, AuthError> {
@@ -220,14 +293,8 @@ impl Api {
         url: &str,
         params: impl IntoIterator<Item = (&'static str, &'a str)>,
     ) -> Result<Response, AuthError> {
-        let params = sign_app_query(params).map_err(|_| AuthError::InvalidResponse)?;
-        checked_response(
-            self.transport
-                .post(url)
-                .query_pairs(params)
-                .header(header::ACCEPT, "application/json")
-                .send_form([] as [(&str, &str); 0]),
-        )
+        let params = sign_phone_qr_query(params).map_err(|_| AuthError::InvalidResponse)?;
+        checked_response(phone_headers(self.transport.post(url)).send_form(params))
     }
 }
 
@@ -237,15 +304,33 @@ struct QrData {
     auth_code: String,
 }
 
-#[derive(Deserialize)]
-struct QrLogin {
-    #[serde(flatten)]
-    token: AppToken,
-    cookie_info: AppCookies,
+pub(super) struct AppLogin {
+    pub(super) token: AppToken,
+    pub(super) cookies: AppCookies,
+}
+
+fn decode_app_login(data: Option<&RawValue>) -> Result<AppLogin, AuthError> {
+    let data = data.ok_or(AuthError::InvalidResponse)?;
+    let value: serde_json::Value =
+        serde_json::from_str(data.get()).map_err(|_| AuthError::InvalidResponse)?;
+    let object = value.as_object().ok_or(AuthError::InvalidResponse)?;
+    let token = object
+        .get("token_info")
+        .filter(|token| !token.is_null())
+        .unwrap_or(&value);
+    let token = serde_json::from_value(token.clone()).map_err(|_| AuthError::InvalidResponse)?;
+    let cookies = object
+        .get("cookie_info")
+        .filter(|cookies| !cookies.is_null())
+        .map(|cookies| serde_json::from_value(cookies.clone()))
+        .transpose()
+        .map_err(|_| AuthError::InvalidResponse)?
+        .unwrap_or_default();
+    Ok(AppLogin { token, cookies })
 }
 
 #[derive(Deserialize)]
-struct AppToken {
+pub(super) struct AppToken {
     #[serde(deserialize_with = "app_mid")]
     mid: NonZeroU64,
     access_token: String,
@@ -264,9 +349,26 @@ fn app_mid<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<NonZeroU
     }
 }
 
-#[derive(Deserialize)]
-struct AppCookies {
+#[derive(Default, Deserialize)]
+#[serde(from = "CookieInfo")]
+pub(super) struct AppCookies {
     cookies: Vec<AppCookie>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum CookieInfo {
+    Wrapped { cookies: Vec<AppCookie> },
+    List(Vec<AppCookie>),
+}
+
+impl From<CookieInfo> for AppCookies {
+    fn from(info: CookieInfo) -> Self {
+        let cookies = match info {
+            CookieInfo::Wrapped { cookies } | CookieInfo::List(cookies) => cookies,
+        };
+        Self { cookies }
+    }
 }
 
 #[derive(Deserialize)]

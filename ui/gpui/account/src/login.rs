@@ -17,7 +17,7 @@ use gpui_kit::{
     assets::IconName,
     base::input::InputState,
     component::{
-        ActiveTheme, Disableable, Icon, Sizable, WindowExt,
+        ActiveTheme, Icon, Sizable, WindowExt,
         alert::Alert,
         button::{Button, ButtonCustomVariant, ButtonVariants},
         checkbox::Checkbox,
@@ -41,7 +41,7 @@ use ui_kit::ui::{self, DialogSize, Palette};
 
 use super::{Resume, button, muted};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Method {
     Qr,
     Phone,
@@ -49,19 +49,21 @@ enum Method {
 }
 
 impl Method {
-    fn next(self) -> Self {
+    const ALL: [Self; 3] = [Self::Phone, Self::Qr, Self::Cookie];
+
+    fn label(self) -> &'static str {
         match self {
-            Self::Qr => Self::Phone,
-            Self::Phone => Self::Cookie,
-            Self::Cookie => Self::Qr,
+            Self::Phone => "手机验证码",
+            Self::Qr => "扫码登录",
+            Self::Cookie => "Cookie",
         }
     }
 
-    fn action(self) -> &'static str {
+    fn id(self) -> &'static str {
         match self {
-            Self::Qr => "使用手机验证码登录",
-            Self::Phone => "导入 Cookie",
-            Self::Cookie => "返回扫码登录",
+            Self::Phone => "login-method-phone",
+            Self::Qr => "login-method-qr",
+            Self::Cookie => "login-method-cookie",
         }
     }
 }
@@ -136,7 +138,7 @@ impl Login {
     fn new(intent: LoginIntent, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut login = Self {
             intent: Some(intent),
-            method: Method::Qr,
+            method: Method::Phone,
             cookie: cx
                 .new(|cx| InputState::new(window, cx).placeholder("粘贴 B 站 Cookie").masked(true)),
             phone: cx.new(|cx| InputState::new(window, cx).placeholder("中国大陆手机号")),
@@ -157,8 +159,36 @@ impl Login {
                 cx.observe_global::<CurrentSettings>(Self::clear_stale_watch_sync_offer),
             ],
         };
-        login.start_qr(window, cx);
+        login.watch_sync_choice = login.offers_watch_sync(cx).then_some(true);
+        login.phone.update(cx, |input, cx| input.focus(window, cx));
         login
+    }
+
+    fn select_method(&mut self, method: Method, window: &mut Window, cx: &mut Context<Self>) {
+        if self.method == method {
+            return;
+        }
+        self.method = method;
+        self.notice = None;
+        match method {
+            Method::Qr => {
+                self.cookie.update(cx, |input, cx| input.set_value("", window, cx));
+                self.start_qr(window, cx);
+            }
+            Method::Phone => {
+                self.cancel_qr();
+                self.watch_sync_choice = self
+                    .offers_watch_sync(cx)
+                    .then_some(self.watch_sync_choice.unwrap_or(true));
+                self.phone.update(cx, |input, cx| input.focus(window, cx));
+            }
+            Method::Cookie => {
+                self.cancel_qr();
+                self.watch_sync_choice = None;
+                self.cookie.update(cx, |input, cx| input.focus(window, cx));
+            }
+        }
+        cx.notify();
     }
 
     fn offers_watch_sync(&self, cx: &App) -> bool {
@@ -397,7 +427,7 @@ impl Login {
             .child(
                 muted(
                     palette,
-                    "使用短信验证码登录，并将手机端令牌保存在本机，用于 APP 通道高画质取流。",
+                    "手机端登录 · 解锁高画质。使用短信验证码登录并保存手机端令牌，用于 APP 通道的高画质取流。",
                 )
                 .text_center(),
             )
@@ -592,8 +622,6 @@ impl Render for Login {
             palette.accent = qr::BLUE;
         }
         let busy = self.importing_cookie.is_some() || self.phone_busy.is_some();
-        let other_method = self.method.next();
-        let other_label = other_method.action();
         let content = match self.method {
             Method::Qr => self.qr_form(palette, cx),
             Method::Phone => self.phone_form(palette, cx),
@@ -663,6 +691,15 @@ impl Render for Login {
                     ))
                 }
             }))
+            .child(div().flex().items_center().gap(px(6.)).flex_none().children(
+                Method::ALL.into_iter().map(|method| {
+                    button(method.id(), method.label(), self.method == method, busy)
+                        .small()
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            view.select_method(method, window, cx);
+                        }))
+                }),
+            ))
             .child(div().id("login-form").min_h_0().overflow_y_scroll().child(content))
             .children(watch_sync_choice.map(|enabled| {
                 div()
@@ -689,7 +726,7 @@ impl Render for Login {
                 div()
                     .flex()
                     .items_center()
-                    .justify_between()
+                    .justify_end()
                     .mx(px(-24.))
                     .mt(px(8.))
                     .px(px(16.))
@@ -703,47 +740,6 @@ impl Render for Login {
                     } else {
                         palette.chrome
                     }))
-                    .child(
-                        Button::new("other-login-method")
-                            .small()
-                            .icon(match self.method {
-                                Method::Qr => IconName::Repeat2,
-                                Method::Phone | Method::Cookie => IconName::ArrowLeft,
-                            })
-                            .custom(ghost(palette, cx))
-                            .px_0()
-                            .accessibility_label(other_label)
-                            .child(div().text_size(ui::rem(12.)).child(other_label))
-                            .when(matches!(self.method, Method::Qr), |button| {
-                                button.child(Icon::new(IconName::ChevronRight).size(ui::rem(12.)))
-                            })
-                            .disabled(busy)
-                            .on_click(cx.listener(move |view, _, window, cx| {
-                                view.method = other_method;
-                                view.notice = None;
-                                match other_method {
-                                    Method::Qr => {
-                                        view.cookie
-                                            .update(cx, |input, cx| input.set_value("", window, cx));
-                                        view.start_qr(window, cx);
-                                    }
-                                    Method::Phone => {
-                                        view.cancel_qr();
-                                        view.watch_sync_choice = view
-                                            .offers_watch_sync(cx)
-                                            .then_some(view.watch_sync_choice.unwrap_or(true));
-                                        view.phone.update(cx, |input, cx| {
-                                            input.focus(window, cx);
-                                        });
-                                    }
-                                    Method::Cookie => {
-                                        view.cancel_qr();
-                                        view.cookie.update(cx, |input, cx| input.focus(window, cx));
-                                    }
-                                }
-                                cx.notify();
-                            })),
-                    )
                     .child(
                         div()
                             .text_size(ui::rem(11.))
@@ -804,12 +800,13 @@ impl Login {
                 .bg(rgba(0x18191cd9))
                 .text_color(rgb(0xf3f4f6))
         };
-        let form = div()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(16.))
-            .child(muted(palette, "扫码后可使用 Web、桌面端与 App 个性推荐").text_center());
+        let form = div().flex().flex_col().items_center().gap(px(16.)).child(
+            muted(
+                palette,
+                "手机端扫码 · 解锁高画质。扫码登录同样会保存手机端令牌，用于 APP 通道的高画质取流。",
+            )
+            .text_center(),
+        );
         let now = Instant::now();
         let mut details = None;
         let card = match &self.qr {

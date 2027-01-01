@@ -569,6 +569,14 @@ impl AccountPage {
                                 ))
                                 .child((!self.shell.tv).then(|| self.tabs()))
                                 .child(
+                                    view().w_full().max_w(px(420.)).items_center().justify_center()
+                                        .px(px(12.)).py(px(8.)).rounded(px(tokens::radius::MD))
+                                        .bg(tokens::SURFACE).child(
+                                            text("手机验证码或扫码登录可保存手机端令牌，解锁点播高画质；Cookie 仅用于网页接口。")
+                                                .text_size(px(13.)).text_color(tokens::INK),
+                                        ),
+                                )
+                                .child(
                                     view()
                                         .flex_row()
                                         .w_full()

@@ -1,10 +1,11 @@
-use std::{num::NonZeroU64, sync::OnceLock};
+use std::num::NonZeroU64;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use chrono::{Datelike, Timelike};
+use md5::{Digest, Md5};
 use reqwest::{blocking::Response, header};
 use rsa::{PublicKey, pkcs8::DecodePublicKey, traits::PublicKeyParts};
 use serde::Deserialize;
+use serde_json::value::RawValue;
 use url::{Url, form_urlencoded};
 use uuid::Uuid;
 
@@ -13,14 +14,12 @@ use app_core::accounts::auth::native::{
     PhoneVerification, SmsCode, SmsRequest, Step, Ticket,
 };
 use super::{
-    Api, AppCookies, AppToken, AuthError, Session, auth_envelope, checked_response, decode_data,
-    https_url, platform_error, read_data, sign_app_query,
+    Api, AuthError, Session, app_device, auth_envelope, checked_response, decode_app_login, https_url,
+    phone_passport_headers, platform_error, read_data, PHONE_BUILD, PHONE_MOBI_APP, PHONE_STATISTICS,
 };
+use crate::bilibili::signing::sign_phone_app_query;
 
 const PASSPORT: &str = "https://passport.bilibili.com";
-const ANDROID_HD: &str = "android_hd";
-const BUILD: &str = "2001100";
-const USER_AGENT: &str = "Mozilla/5.0 BiliDroid/2.0.1 (bbcallen@gmail.com) os/android model/android_hd mobi_app/android_hd build/2001100 channel/master innerVer/2001100 osVer/15 network/2";
 const PHONE_CHECK: &str = "loginTelCheck";
 
 impl NativeLogin for Api {
@@ -45,50 +44,128 @@ impl NativeLogin for Api {
         match ticket {
             Ticket::Confirm(ticket) => self.verify_password_login_code(ticket, code),
             Ticket::Sms { request, key } => {
-                let mut response = self.passport_post(
-                    "/x/passport-login/login/sms",
-                    sms_fields(request).chain([("captcha_key", key.as_str()), ("code", code.as_str())]),
-                    None,
-                )?;
-                let login: LoginResponse = read_data(&mut response)?;
-                self.verify_app_login(login.token_info, login.cookie_info)
+                let login_key: WebKey = self.passport_get("/x/passport-login/web/key", &[])?;
+                if !valid_token(&login_key.hash) {
+                    return Err(AuthError::InvalidResponse);
+                }
+                let device = encrypt_device(&login_key.key)?;
+                let fields = login_fields(&app_device().buvid)
+                    .into_iter()
+                    .chain([("cid", request.country()), ("tel", request.number())])
+                    .chain(device.fields())
+                    .chain([
+                        ("captcha_key", key.as_str()),
+                        ("code", code.as_str()),
+                        ("from_pv", "main.my-information.my-login.0.click"),
+                        ("from_url", "bilibili%3A%2F%2Fuser_center%2Fmine"),
+                    ]);
+                let mut response = self.passport_post("/x/passport-login/login/sms", fields, None)?;
+                let envelope = auth_envelope(&mut response)?;
+                self.finish_app_login(envelope.code, envelope.data.as_deref())
             }
         }
     }
 }
 
-fn sms_fields(request: &SmsRequest) -> impl Iterator<Item = (&'static str, &str)> {
-    [
-        ("cid", request.country()),
-        ("tel", request.number()),
-        ("login_session_id", request.id()),
-        ("channel", "bili"),
-        ("build", BUILD),
-        ("buvid", &app_device().buvid),
-        ("mobi_app", ANDROID_HD),
+fn passport_fields(buvid: &str) -> Vec<(&'static str, &str)> {
+    vec![
+        ("build", PHONE_BUILD),
+        ("buvid", buvid),
+        ("disable_rcmd", "0"),
+        ("local_id", buvid),
+        ("mobi_app", PHONE_MOBI_APP),
         ("platform", "android"),
-        ("statistics", STATISTICS),
     ]
-    .into_iter()
 }
 
-const STATISTICS: &str = r#"{"appId":5,"platform":3,"version":"2.0.1","abtest":""}"#;
+fn login_fields(buvid: &str) -> Vec<(&'static str, &str)> {
+    passport_fields(buvid)
+        .into_iter()
+        .chain([
+            ("c_locale", "zh_CN"),
+            ("channel", "master"),
+            ("s_locale", "zh_CN"),
+            ("statistics", PHONE_STATISTICS),
+        ])
+        .collect()
+}
+
+struct DeviceFields {
+    id: &'static str,
+    token: String,
+}
+
+impl DeviceFields {
+    fn fields(&self) -> [(&'static str, &str); 6] {
+        [
+            ("bili_local_id", self.id),
+            ("device", "phone"),
+            ("device_id", self.id),
+            ("device_name", "android"),
+            ("device_platform", "Android15android"),
+            ("dt", &self.token),
+        ]
+    }
+}
+
+fn encrypt_device(public_key: &str) -> Result<DeviceFields, AuthError> {
+    let key = PublicKey::from_public_key_pem(public_key).map_err(|_| AuthError::InvalidResponse)?;
+    let random = Uuid::new_v4();
+    let token: String = random.as_bytes()[..16]
+        .iter()
+        .map(|byte| b"0123456789abcdefghijklmnopqrstuvwxyz"[usize::from(*byte % 36)] as char)
+        .collect();
+    let token = encrypt(&key, &token)?;
+    let token = form_urlencoded::byte_serialize(token.as_bytes()).collect();
+    Ok(DeviceFields { id: &app_device().id, token })
+}
 
 impl Api {
     fn send_sms(&self, request: SmsRequest, captcha: Option<&CaptchaProof>) -> Result<Step, AuthError> {
+        let device = app_device();
+        let millis = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| AuthError::InvalidResponse)?
+            .as_millis();
+        let session = format!("{:x}", Md5::digest(format!("{}{millis}", device.buvid)));
+        let fields = login_fields(&device.buvid).into_iter().chain([
+            ("cid", request.country()),
+            ("tel", request.number()),
+            ("login_session_id", session.as_str()),
+        ]);
         let mut response = self.passport_post(
             "/x/passport-login/sms/send",
-            sms_fields(&request).chain(captcha.into_iter().flat_map(captcha_fields)),
+            fields.chain(captcha.into_iter().flat_map(captcha_fields)),
             None,
         )?;
         let envelope = auth_envelope(&mut response)?;
         match envelope.code {
-            0 | -105 => {
-                let data: SmsReply = decode_data(envelope.data.as_deref())?;
-                data.into_step(request, envelope.code)
-            }
+            0 | -105 => self.sms_step(request, envelope.code, envelope.data.as_deref()),
             code => Err(platform_error(code)),
         }
+    }
+
+    fn sms_step(
+        &self,
+        request: SmsRequest,
+        code: i32,
+        data: Option<&RawValue>,
+    ) -> Result<Step, AuthError> {
+        let value = data.and_then(|data| serde_json::from_str::<serde_json::Value>(data.get()).ok());
+        if let Some(challenge) = value.as_ref().map(captcha_from_value).transpose()?.flatten() {
+            return Ok(Step::Captcha(challenge, Attempt::Sms(request)));
+        }
+        if code == 0
+            && let Some(key) = value
+                .as_ref()
+                .and_then(|value| value.get("captcha_key"))
+                .and_then(serde_json::Value::as_str)
+                .filter(|key| valid_token(key))
+        {
+            return Ok(Step::Sent(Ticket::Sms { request, key: key.to_owned() }));
+        }
+        self.register_phone_captcha()
+            .map(|challenge| Step::Captcha(challenge, Attempt::Sms(request)))
     }
 
     fn password_login(
@@ -110,56 +187,60 @@ impl Api {
         }
         let encrypted_password =
             encrypt(&public_key, &format!("{}{}", key.hash, credentials.password()))?;
-        let random = Uuid::new_v4().simple().to_string();
-        let device_token = encrypt(&public_key, &random[..16])?;
-        let device_token: String = form_urlencoded::byte_serialize(device_token.as_bytes()).collect();
-        let device = app_device();
-        let fields = [
-            ("bili_local_id", device.id.as_str()),
-            ("build", BUILD),
-            ("buvid", &device.buvid),
-            ("c_locale", "zh_CN"),
-            ("channel", "master"),
-            ("device", "phone"),
-            ("device_id", &device.id),
-            ("disable_rcmd", "0"),
-            ("dt", &device_token),
-            ("from_pv", "main.homepage.avatar-nologin.all.click"),
-            ("from_url", "bilibili%3A%2F%2Fpegasus%2Fpromo"),
-            ("local_id", &device.buvid),
-            ("mobi_app", ANDROID_HD),
-            ("password", &encrypted_password),
-            ("permission", "ALL"),
-            ("platform", "android"),
-            ("s_locale", "zh_CN"),
-            ("statistics", STATISTICS),
-            ("username", credentials.account()),
-        ];
+        let device = encrypt_device(&key.key)?;
+        let fields = login_fields(&app_device().buvid)
+            .into_iter()
+            .chain(device.fields())
+            .chain([
+                ("from_pv", "main.homepage.avatar-nologin.all.click"),
+                ("from_url", "bilibili%3A%2F%2Fpegasus%2Fpromo"),
+                ("password", encrypted_password.as_str()),
+                ("permission", "ALL"),
+                ("username", credentials.account()),
+            ]);
         let mut response = self.passport_post(
             "/x/passport-login/oauth2/login",
-            fields.into_iter().chain(captcha.into_iter().flat_map(captcha_fields)),
+            fields.chain(captcha.into_iter().flat_map(captcha_fields)),
             None,
         )?;
         let envelope = auth_envelope(&mut response)?;
-        let data = envelope.data.as_deref();
         match envelope.code {
-            0 => match decode_data::<LoginStatus>(data)?.status {
-                0 => {
-                    let login: LoginResponse = decode_data(data)?;
-                    self.verify_app_login(login.token_info, login.cookie_info)
-                        .map(Step::SignedIn)
-                }
-                2 => self
-                    .phone_challenge(passport_url(decode_data::<ChallengeUrl>(data)?.url.as_str())?)
-                    .map(Step::Phone),
-                _ => Err(AuthError::InvalidResponse),
-            },
-            -105 => {
-                let challenge: ChallengeUrl = decode_data(data)?;
-                Ok(Step::Captcha(challenge.parse()?, Attempt::Password(credentials)))
-            }
+            0 | -105 => self.password_reply(credentials, envelope.code, envelope.data.as_deref()),
             -629 => Err(AuthError::IncorrectCredentials),
             code => Err(platform_error(code)),
+        }
+    }
+
+    fn password_reply(
+        &self,
+        credentials: PasswordCredentials,
+        code: i32,
+        data: Option<&RawValue>,
+    ) -> Result<Step, AuthError> {
+        let data = data.ok_or(AuthError::InvalidResponse)?;
+        let value: serde_json::Value =
+            serde_json::from_str(data.get()).map_err(|_| AuthError::InvalidResponse)?;
+        let status = value.get("status").and_then(serde_json::Value::as_i64);
+        if code == -105 || (code == 0 && status == Some(1)) {
+            let challenge = captcha_from_value(&value)?.ok_or(AuthError::RiskControl)?;
+            return Ok(Step::Captcha(challenge, Attempt::Password(credentials)));
+        }
+        if code != 0 {
+            return Err(platform_error(code));
+        }
+        match status {
+            Some(2) => {
+                let url = value
+                    .get("url")
+                    .and_then(serde_json::Value::as_str)
+                    .ok_or(AuthError::InvalidResponse)?;
+                self.phone_challenge(passport_url(url)?).map(Step::Phone)
+            }
+            None | Some(0) => {
+                let login = decode_app_login(Some(data))?;
+                self.verify_app_login(login.token, login.cookies).map(Step::SignedIn)
+            }
+            Some(_) => Err(AuthError::InvalidResponse),
         }
     }
 
@@ -198,8 +279,15 @@ impl Api {
             .transport
             .post(format!("{PASSPORT}/x/safecenter/captcha/pre"))
             .header(header::ACCEPT, "application/json")
+            .header(
+                header::USER_AGENT,
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            )
             .send_form([] as [(&str, &str); 0]);
         let data: CaptchaRegistration = read_data(&mut checked_response(response)?)?;
+        if data.recaptcha_type.as_deref().is_some_and(|kind| kind != "geetest") {
+            return Err(AuthError::RiskControl);
+        }
         CaptchaChallenge::parse(data.gee_gt, data.gee_challenge, data.recaptcha_token)
     }
 
@@ -213,15 +301,29 @@ impl Api {
             ("sms_type", PHONE_CHECK),
             ("tmp_code", phone.temporary_token.as_str()),
         ];
-        let data: SentCode = read_data(&mut self.passport_post(
+        let mut response = self.passport_post(
             "/x/safecenter/common/sms/send",
             fields.into_iter().chain(captcha_fields(captcha)),
             Some(&phone.url),
-        )?)?;
-        if !valid_token(&data.captcha_key) {
-            return Err(AuthError::InvalidResponse);
+        )?;
+        let envelope = auth_envelope(&mut response)?;
+        if envelope.code != 0 {
+            return Err(platform_error(envelope.code));
         }
-        Ok(PhoneVerification { phone, captcha_key: data.captcha_key })
+        let value: serde_json::Value = envelope
+            .data
+            .as_deref()
+            .and_then(|data| serde_json::from_str(data.get()).ok())
+            .ok_or(AuthError::InvalidResponse)?;
+        if captcha_from_value(&value)?.is_some() {
+            return Err(AuthError::RiskControl);
+        }
+        let captcha_key = value
+            .get("captcha_key")
+            .and_then(serde_json::Value::as_str)
+            .filter(|key| valid_token(key))
+            .ok_or(AuthError::InvalidResponse)?;
+        Ok(PhoneVerification { phone, captcha_key: captcha_key.to_owned() })
     }
 
     fn verify_password_login_code(
@@ -246,24 +348,27 @@ impl Api {
             return Err(AuthError::InvalidResponse);
         }
         let device = app_device();
-        let data: LoginResponse = read_data(&mut self.passport_post(
-            "/x/passport-login/oauth2/access_token",
-            [
-                ("build", BUILD),
-                ("buvid", &device.buvid),
-                ("code", &data.code),
-                ("disable_rcmd", "0"),
-                ("grant_type", "authorization_code"),
-                ("local_id", &device.buvid),
-                ("mobi_app", ANDROID_HD),
-                ("platform", "android"),
-            ],
-            None,
-        )?)?;
-        if data.token_info.mid != phone.uid {
+        let fields = passport_fields(&device.buvid)
+            .into_iter()
+            .chain([("code", data.code.as_str()), ("grant_type", "authorization_code")]);
+        let mut response = self.passport_post("/x/passport-login/oauth2/access_token", fields, None)?;
+        let envelope = auth_envelope(&mut response)?;
+        if envelope.code != 0 {
+            return Err(platform_error(envelope.code));
+        }
+        let login = decode_app_login(envelope.data.as_deref())?;
+        if login.token.mid != phone.uid {
             return Err(AuthError::AccountChanged);
         }
-        self.verify_app_login(data.token_info, data.cookie_info)
+        self.verify_app_login(login.token, login.cookies)
+    }
+
+    fn finish_app_login(&self, code: i32, data: Option<&RawValue>) -> Result<Session, AuthError> {
+        if code != 0 {
+            return Err(platform_error(code));
+        }
+        let login = decode_app_login(data)?;
+        self.verify_app_login(login.token, login.cookies)
     }
 
     fn passport_get<T: serde::de::DeserializeOwned>(
@@ -271,15 +376,14 @@ impl Api {
         path: &str,
         query: &[(&str, &str)],
     ) -> Result<T, AuthError> {
-        let response = self
+        let request = self
             .transport
             .get(format!("{PASSPORT}{path}"))
             .no_redirect()
             .independent()
             .no_retry()
-            .query_pairs(query.iter().copied())
-            .header(header::ACCEPT, "application/json")
-            .call();
+            .query_pairs(query.iter().copied());
+        let response = phone_passport_headers(request).call();
         read_data(&mut checked_response(response)?)
     }
 
@@ -289,22 +393,13 @@ impl Api {
         fields: impl IntoIterator<Item = (&'static str, &'a str)>,
         referer: Option<&Url>,
     ) -> Result<Response, AuthError> {
-        let params = sign_app_query(fields).map_err(|_| AuthError::InvalidResponse)?;
-        let mut request = self
-            .transport
-            .post(format!("{PASSPORT}{path}"))
-            .header(header::ACCEPT, "application/json");
+        let params = sign_phone_app_query(fields).map_err(|_| AuthError::InvalidResponse)?;
+        let mut request = phone_passport_headers(self.transport.post(format!("{PASSPORT}{path}")));
         if let Some(referer) = referer {
             let mut referer = header::HeaderValue::from_str(referer.as_str())
                 .map_err(|_| AuthError::InvalidResponse)?;
             referer.set_sensitive(true);
             request = request.header(header::REFERER, referer);
-        } else {
-            request = request
-                .header(header::USER_AGENT, USER_AGENT)
-                .header("app-key", ANDROID_HD)
-                .header("env", "prod")
-                .header("buvid", &app_device().buvid);
         }
         checked_response(request.send_form(params))
     }
@@ -355,111 +450,42 @@ fn valid_token(value: &str) -> bool {
     (1..=1024).contains(&value.len()) && value.bytes().all(|byte| byte.is_ascii_graphic())
 }
 
-struct AppDevice {
-    id: String,
-    buvid: String,
-}
-
-fn app_device() -> &'static AppDevice {
-    static DEVICE: OnceLock<AppDevice> = OnceLock::new();
-    DEVICE.get_or_init(|| {
-        let random = Uuid::new_v4().simple().to_string();
-        let buvid = format!("XY{}{}{}{}", &random[2..3], &random[12..13], &random[22..23], random)
-            .to_ascii_uppercase();
-        let device = Uuid::new_v4();
-        let now = chrono::Local::now();
-        let bcd = |number: u32| (((number / 10) << 4) | (number % 10)) as u8;
-        let date = [
-            bcd(now.year().div_euclid(100) as u32),
-            bcd(now.year().rem_euclid(100) as u32),
-            bcd(now.month()),
-            bcd(now.day()),
-            bcd(now.hour()),
-            bcd(now.minute()),
-            bcd(now.second()),
-        ];
-        let tail = Uuid::new_v4();
-        let check = device
-            .as_bytes()
-            .iter()
-            .copied()
-            .chain(date)
-            .chain(tail.as_bytes()[..8].iter().copied())
-            .fold(0, u8::wrapping_add);
-        let id = format!(
-            "{}{}{}{check:02x}",
-            device.simple(),
-            now.format("%Y%m%d%H%M%S"),
-            &tail.simple().to_string()[..16],
-        );
-        AppDevice { id, buvid }
-    })
-}
-
 #[derive(Deserialize)]
 struct WebKey {
     hash: String,
     key: String,
 }
 
-#[derive(Deserialize)]
-struct LoginStatus {
-    status: i32,
-}
-
-#[derive(Deserialize)]
-struct LoginResponse {
-    token_info: AppToken,
-    #[serde(deserialize_with = "login_cookies")]
-    cookie_info: AppCookies,
-}
-
-fn login_cookies<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<AppCookies, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Wire {
-        Info(AppCookies),
-        List(Vec<super::AppCookie>),
-    }
-    Ok(match Wire::deserialize(deserializer)? {
-        Wire::Info(info) => info,
-        Wire::List(cookies) => AppCookies { cookies },
-    })
-}
-
-#[derive(Deserialize)]
-struct ChallengeUrl {
-    #[serde(alias = "recaptcha_url")]
-    url: String,
-}
-
-impl ChallengeUrl {
-    fn parse(self) -> Result<CaptchaChallenge, AuthError> {
-        let url = passport_url(&self.url)?;
-        let [gt, challenge, token] =
-            required_query(&url, ["gee_gt", "gee_challenge", "recaptcha_token"])?;
-        CaptchaChallenge::parse(gt, challenge, token)
-    }
-}
-
-#[derive(Deserialize)]
-struct SmsReply {
-    captcha_key: Option<String>,
-    #[serde(alias = "url")]
-    recaptcha_url: Option<String>,
-}
-
-impl SmsReply {
-    fn into_step(self, request: SmsRequest, code: i32) -> Result<Step, AuthError> {
-        if let Some(url) = self.recaptcha_url.filter(|url| !url.is_empty()) {
-            return Ok(Step::Captcha(ChallengeUrl { url }.parse()?, Attempt::Sms(request)));
+fn captcha_from_value(value: &serde_json::Value) -> Result<Option<CaptchaChallenge>, AuthError> {
+    for key in ["url", "recaptcha_url"] {
+        if let Some(url) = value
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .filter(|url| !url.is_empty())
+        {
+            return captcha_from_url(url).map(Some);
         }
-        let key = self
-            .captcha_key
-            .filter(|key| code == 0 && valid_token(key))
-            .ok_or(AuthError::InvalidResponse)?;
-        Ok(Step::Sent(Ticket::Sms { request, key }))
     }
+    let field = |key: &str| value.get(key).and_then(serde_json::Value::as_str).map(str::to_owned);
+    let (Some(gt), Some(challenge), Some(token)) =
+        (field("gee_gt"), field("gee_challenge"), field("recaptcha_token"))
+    else {
+        return Ok(None);
+    };
+    CaptchaChallenge::parse(gt, challenge, token).map(Some)
+}
+
+fn captcha_from_url(value: &str) -> Result<CaptchaChallenge, AuthError> {
+    let url = https_url(value)
+        .filter(|url| {
+            matches!(url.host_str(), Some("passport.bilibili.com" | "www.bilibili.com"))
+                && url.port().is_none()
+                && url.username().is_empty()
+                && url.password().is_none()
+        })
+        .ok_or(AuthError::InvalidResponse)?;
+    let [gt, challenge, token] = required_query(&url, ["gee_gt", "gee_challenge", "recaptcha_token"])?;
+    CaptchaChallenge::parse(gt, challenge, token)
 }
 
 #[derive(Deserialize)]
@@ -479,11 +505,7 @@ struct CaptchaRegistration {
     gee_gt: String,
     gee_challenge: String,
     recaptcha_token: String,
-}
-
-#[derive(Deserialize)]
-struct SentCode {
-    captcha_key: String,
+    recaptcha_type: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -496,34 +518,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sms_challenge_and_ticket_keep_the_original_login_session() {
-        let request = SmsRequest::new("86", "13600000000").unwrap();
-        let original = request.clone();
-        let reply: SmsReply = serde_json::from_str(r#"{"recaptcha_url":"https://passport.bilibili.com/verify?gee_gt=g&gee_challenge=c&recaptcha_token=t","captcha_key":""}"#).unwrap();
-        let Step::Captcha(captcha, Attempt::Sms(request)) = reply.into_step(request, -105).unwrap()
-        else {
-            unreachable!()
-        };
+    fn captcha_decoding_accepts_url_and_inline_challenge_fields() {
+        let url: serde_json::Value = serde_json::from_str(
+            r#"{"recaptcha_url":"https://passport.bilibili.com/verify?gee_gt=g&gee_challenge=c&recaptcha_token=t","captcha_key":""}"#,
+        )
+        .unwrap();
+        let captcha = captcha_from_value(&url).unwrap().unwrap();
         assert_eq!(captcha.gt(), "g");
-        let reply: SmsReply =
+        let inline: serde_json::Value = serde_json::from_str(
+            r#"{"gee_gt":"g","gee_challenge":"c","recaptcha_token":"t","captcha_key":""}"#,
+        )
+        .unwrap();
+        assert_eq!(captcha_from_value(&inline).unwrap().unwrap().gt(), "g");
+        let key: serde_json::Value =
             serde_json::from_str(r#"{"captcha_key":"example","recaptcha_url":""}"#).unwrap();
-        let Step::Sent(Ticket::Sms { request, key }) = reply.into_step(request, 0).unwrap() else {
-            unreachable!()
-        };
-        assert_eq!(key, "example");
-        assert!(sms_fields(&request).eq(sms_fields(&original)));
+        assert!(captcha_from_value(&key).unwrap().is_none());
     }
 
     #[test]
-    fn native_login_accepts_both_cookie_envelopes_and_checks_identity_shape() {
+    fn native_login_accepts_cookie_envelopes_and_checks_identity_shape() {
         for body in [
             r#"{"token_info":{"mid":"42","access_token":"test"},"cookie_info":[{"name":"SESSDATA","value":"test"}]}"#,
             r#"{"token_info":{"mid":42,"access_token":"test"},"cookie_info":{"cookies":[{"name":"SESSDATA","value":"test"}]}}"#,
+            r#"{"mid":42,"access_token":"test","cookie_info":[{"name":"SESSDATA","value":"test"}]}"#,
         ] {
-            let reply: LoginResponse = serde_json::from_str(body).unwrap();
-            assert_eq!(reply.token_info.mid.get(), 42);
-            assert_eq!(reply.cookie_info.cookies.len(), 1);
-            assert!(serde_json::from_str::<LoginResponse>(&body.replace("42", "0")).is_err());
+            let raw: Box<RawValue> = serde_json::from_str(body).unwrap();
+            let reply = decode_app_login(Some(&raw)).unwrap();
+            assert_eq!(reply.token.mid.get(), 42);
+            assert_eq!(reply.cookies.cookies.len(), 1);
+            let invalid: Box<RawValue> = serde_json::from_str(&body.replace("42", "0")).unwrap();
+            assert!(decode_app_login(Some(&invalid)).is_err());
         }
     }
 
@@ -534,7 +558,7 @@ mod tests {
             "https://passport.bilibili.com/?gee_gt=g&gee_challenge=c&recaptcha_token=t&gee_gt=d",
             "https://passport.bilibili.com/?gee_gt=g&gee_challenge=%22&recaptcha_token=t",
         ] {
-            assert!(ChallengeUrl { url: url.into() }.parse().is_err());
+            assert!(captcha_from_url(url).is_err());
         }
     }
 }
