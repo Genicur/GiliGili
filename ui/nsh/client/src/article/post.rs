@@ -2,9 +2,9 @@
 //! of the outer post's discussion while showing the original text and media.
 use app_core::{
     article::ArticleImage,
-    dynamics::{Media, MediaKind, Post, Segment, Topic as DynamicTopic},
+    dynamics::{Media, MediaKind, Post, Segment, Topic as DynamicTopic, plain_text},
 };
-use ui_model::dynamics::{PlainAction, plain_actions};
+use ui_model::dynamics::{PlainAction, card_body, plain_actions};
 
 use super::*;
 use crate::social::{PostMedia, PostPreview};
@@ -599,10 +599,27 @@ fn append_preview_spans(
     }
 }
 
+fn preview_caption<'a>(post: &'a Post, spans: &[ArticleSpan]) -> Option<&'a str> {
+    let caption = post.caption.as_deref().filter(|s| !s.is_empty())?;
+    if caption
+        .chars()
+        .eq(spans.iter().flat_map(|span| span.text.chars()))
+    {
+        return None;
+    }
+    if let Some(media) = &post.media
+        && matches!(media.kind, MediaKind::Video { .. })
+        && (caption.trim() == media.label.trim() || caption.trim() == plain_text(post).trim())
+    {
+        return None;
+    }
+    Some(caption)
+}
+
 fn preview_spans(post: &Post) -> Vec<ArticleSpan> {
     let mut remaining = CHARS_PER_BLOCK;
     let mut spans = Vec::new();
-    for part in post.body.iter().take(MAX_PREVIEW_SPANS) {
+    for part in card_body(post).iter().take(MAX_PREVIEW_SPANS) {
         if remaining == 0 || spans.len() >= MAX_PREVIEW_SPANS {
             break;
         }
@@ -612,9 +629,7 @@ fn preview_spans(post: &Post) -> Vec<ArticleSpan> {
     }
     if remaining > 0
         && spans.len() < MAX_PREVIEW_SPANS
-        && let Some(caption) = post.caption.as_deref().filter(|s| {
-            !s.is_empty() && *s != spans.iter().map(|s| s.text.as_str()).collect::<String>()
-        })
+        && let Some(caption) = preview_caption(post, &spans)
     {
         let mut expanded = Vec::new();
         if !spans.is_empty() {
@@ -1119,6 +1134,19 @@ mod tests {
             .unwrap();
         assert_eq!(span.emoji.as_deref(), Some(url));
         assert_eq!(span.emoji_size, EmoteSize::Large);
+    }
+
+    #[test]
+    fn video_preview_keeps_the_topic_and_commentary_around_a_repeated_title() {
+        let mut entry = post(9);
+        let body = "#动态#\n演示视频\n一起看演示视频吧";
+        entry.caption = Some(body.into());
+        entry.body = vec![Segment::Text(body.into())];
+        let preview = preview(&entry, false, Identity::Guest);
+        assert_eq!(preview.text, "#动态#\n一起看演示视频吧");
+        assert!(preview.spans[0].link.is_some());
+        assert_eq!(preview.media.as_ref().unwrap().label, "演示视频");
+        assert_eq!(preview.post.unwrap().body[0].text(), body);
     }
 
     #[test]

@@ -2,18 +2,21 @@ use std::{ops::Range, rc::Rc};
 
 use app_core::{comments::EmoteSize, dynamics::DynamicId};
 use gpui_kit::{
-    AnyElement, App, Context, HighlightStyle, Pixels, SharedString, WeakEntity, Window, div, prelude::*,
-    rgb,
+    AnyElement, App, Div, Context, HighlightStyle, Pixels, SharedString, WeakEntity, Window, div,
+    prelude::*, rgb,
 };
 
 use crate::{
     DynamicsEvent, DynamicsView, Screen,
     snapshot::{BodyPlan, SpanKind, TextAction},
 };
+use ui_core::dynamics::preview::{self, LINE_HEIGHT};
 use ui_kit::ui::{
     self, Palette,
     inline_text::{ImageSource, InlineImage, InlineText},
 };
+
+use super::{card::preview_slot, photos::CaptionPhoto};
 
 const EMOJI_SIZE: gpui_kit::Rems = ui::rem(20.);
 const EMOJI_PADDING: gpui_kit::Rems = ui::rem(1.);
@@ -30,13 +33,14 @@ pub(super) struct BodyText {
 struct Preview {
     width: Pixels,
     scale: f32,
+    full_text_in_opus: bool,
     expand: AnyElement,
+    photo: Option<Box<CaptionPhoto>>,
 }
 
 const MIN_LINES: usize = 5;
 const MAX_LINES: usize = 12;
 pub(super) const FONT_SIZE: f32 = 14.;
-pub(super) const LINE_HEIGHT: f32 = 22.;
 const EXPAND_HEIGHT: f32 = 32.;
 
 fn preview_lines(height: f32, scale: f32) -> (usize, usize) {
@@ -47,8 +51,35 @@ fn preview_lines(height: f32, scale: f32) -> (usize, usize) {
 }
 
 impl BodyText {
-    pub(super) fn preview(mut self, width: Pixels, scale: f32, expand: impl IntoElement) -> Self {
-        self.preview = Some(Preview { width, scale, expand: expand.into_any_element() });
+    pub(super) fn quoted_preview(self, scale: f32) -> Div {
+        let line = LINE_HEIGHT * scale;
+        preview_slot(3. * line, move |_, height| {
+            let lines = preview::quote_lines((height + 0.5) / scale);
+            div()
+                .text_base()
+                .line_height(gpui_kit::px(line))
+                .line_clamp(lines)
+                .text_ellipsis()
+                .overflow_hidden()
+                .child(self)
+        })
+    }
+
+    pub(super) fn preview(
+        mut self,
+        width: Pixels,
+        scale: f32,
+        full_text_in_opus: bool,
+        expand: impl IntoElement,
+        photo: Option<CaptionPhoto>,
+    ) -> Self {
+        self.preview = Some(Preview {
+            width,
+            scale,
+            full_text_in_opus,
+            expand: expand.into_any_element(),
+            photo: photo.map(Box::new),
+        });
         self
     }
 }
@@ -125,8 +156,8 @@ fn resolve_body<T>(
 }
 
 #[derive(IntoElement)]
-struct UploadTitle {
-    plan: BodyPlan,
+struct RichTitle {
+    plan: Rc<BodyPlan>,
     palette: Palette,
 }
 
@@ -138,13 +169,24 @@ pub fn upload_title(
     if !title.contains(['#', '[']) {
         return title.to_owned().into_any_element();
     }
-    UploadTitle { plan: BodyPlan::upload(title, emotes), palette }.into_any_element()
+    RichTitle {
+        plan: Rc::new(BodyPlan::upload(title, emotes)),
+        palette,
+    }
+    .into_any_element()
 }
 
-impl RenderOnce for UploadTitle {
+pub(super) fn video_title(title: &str, plan: Option<&Rc<BodyPlan>>, palette: Palette) -> AnyElement {
+    match plan {
+        Some(plan) => RichTitle { plan: plan.clone(), palette }.into_any_element(),
+        None => title.to_owned().into_any_element(),
+    }
+}
+
+impl RenderOnce for RichTitle {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (text, _, _) =
-            inline_body("upload-title", &self.plan, self.palette, ui::rem(16.), true, window, cx);
+            inline_body("video-title", &self.plan, self.palette, ui::rem(16.), true, window, cx);
         text.build()
     }
 }
@@ -230,17 +272,27 @@ impl RenderOnce for BodyText {
 }
 
 impl Preview {
-    fn render(self, text: InlineText, window: &Window) -> AnyElement {
-        let minimum = (MIN_LINES as f32 * LINE_HEIGHT + EXPAND_HEIGHT) * self.scale;
+    fn render(mut self, text: InlineText, window: &Window) -> AnyElement {
         let total =
             text.line_count(gpui_kit::px(FONT_SIZE * self.scale), self.width, MAX_LINES + 1, window);
-        let body = text.build();
-        if total <= preview_lines(minimum, self.scale).0 {
+        let photo = self.photo.take();
+        let scale = self.scale;
+        let body = self.render_text(text.build(), total);
+        match photo {
+            Some(photo) => photo.compose(body, total, scale).into_any_element(),
+            None => body,
+        }
+    }
+
+    fn render_text(self, body: AnyElement, total: usize) -> AnyElement {
+        let minimum = (total.min(MIN_LINES) as f32 * LINE_HEIGHT + EXPAND_HEIGHT) * self.scale;
+        let fits = move |lines| !self.full_text_in_opus && total <= lines;
+        if fits(MIN_LINES) {
             return body;
         }
-        super::card::preview_slot(minimum, move |_, height| {
+        preview_slot(minimum, move |_, height| {
             let (full, collapsed) = preview_lines(height, self.scale);
-            if total <= full {
+            if fits(full) {
                 return div().child(body);
             }
             div()
@@ -282,14 +334,17 @@ mod tests {
         use gpui_kit::{TestAppContext, TestDispatcher, px};
         struct Panel {
             height: f32,
+            full_text_in_opus: bool,
             opened: bool,
         }
         impl Render for Panel {
             fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
                 window.set_rem_size(ui::BASE_REM_SIZE);
                 let preview = Preview {
+                    photo: None,
                     width: px(300.),
                     scale: 1.,
+                    full_text_in_opus: self.full_text_in_opus,
                     expand: div()
                         .id("more")
                         .debug_selector(|| "more".into())
@@ -316,20 +371,30 @@ mod tests {
         }
         let mut app = TestAppContext::build(TestDispatcher::new(0), None);
         app.update(gpui_kit::init);
-        let (panel, cx) = app.add_window_view(|_, _| Panel { height: 164., opened: false });
+        let (panel, cx) = app.add_window_view(|_, _| Panel {
+            height: 164.,
+            full_text_in_opus: false,
+            opened: false,
+        });
         cx.run_until_parked();
-        for height in [164., 176., 200., 164.] {
+        for (height, full_text_in_opus, visible) in [
+            (164., false, Some(6.)),
+            (176., false, None),
+            (260., true, Some(8.)),
+            (164., true, Some(6.)),
+        ] {
             cx.update(|_, cx| {
                 panel.update(cx, |panel, cx| {
                     panel.height = height;
+                    panel.full_text_in_opus = full_text_in_opus;
                     cx.notify();
                 })
             });
             cx.run_until_parked();
             let more = cx.debug_bounds("more");
-            assert_eq!(more.is_some(), height < 176.);
-            if let Some(bounds) = more {
-                assert!((bounds.top() - px(6. * LINE_HEIGHT + 7.)).abs() <= px(1.), "{bounds:?}");
+            assert_eq!(more.is_some(), visible.is_some(), "{height}");
+            if let Some((bounds, lines)) = more.zip(visible) {
+                assert!((bounds.top() - px(lines * LINE_HEIGHT + 7.)).abs() <= px(1.), "{bounds:?}");
                 assert!(bounds.bottom() <= px(height));
             }
         }

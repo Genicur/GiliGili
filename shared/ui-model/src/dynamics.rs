@@ -1,17 +1,67 @@
 use std::{
+    borrow::Cow,
     collections::{HashMap, hash_map::Entry},
     ops::Range,
     sync::LazyLock,
 };
 
 use app_core::{
-    dynamics::{FollowedAuthor, Person, Topic},
+    dynamics::{FollowedAuthor, MediaKind, Person, Post, Segment, Topic},
     live_browse::LiveRoomCard,
 };
 use regex::Regex;
 use url::Url;
 
 use crate::content_links;
+
+pub mod preview;
+
+pub fn card_body(post: &Post) -> Cow<'_, [Segment]> {
+    let body = post.body.as_slice();
+    let Some(video) = post
+        .media
+        .as_ref()
+        .filter(|m| matches!(m.kind, MediaKind::Video { .. }))
+    else {
+        return Cow::Borrowed(body);
+    };
+    let label = video.label.trim();
+    if post.full_text_in_opus || label.is_empty() || label.contains('\n') {
+        return Cow::Borrowed(body);
+    }
+    for (index, segment) in body.iter().enumerate() {
+        let Segment::Text(text) = segment else { continue };
+        if !text.contains('\n') || (body.len() == 1 && text.trim() == label) {
+            continue;
+        }
+        let last = index + 1 == body.len();
+        let mut offset = 0;
+        for line in text.split_inclusive('\n') {
+            let start = offset;
+            offset += line.len();
+            let whole_line = (start > 0 || index == 0) && (line.ends_with('\n') || last);
+            if !whole_line || line.trim() != label {
+                continue;
+            }
+            if !plain_actions(label, post.topic.as_ref()).is_empty() {
+                return Cow::Borrowed(body);
+            }
+            let mut rest = text.clone();
+            rest.replace_range(start..offset, "");
+            if last {
+                rest.truncate(rest.trim_end().len());
+            }
+            let mut segments = Vec::with_capacity(body.len());
+            segments.extend_from_slice(&body[..index]);
+            if !rest.is_empty() {
+                segments.push(Segment::Text(rest));
+            }
+            segments.extend_from_slice(&body[index + 1..]);
+            return Cow::Owned(segments);
+        }
+    }
+    Cow::Borrowed(body)
+}
 
 pub fn merge_followed(authors: &mut Vec<FollowedAuthor>, rooms: &[LiveRoomCard]) {
     let mut positions = HashMap::with_capacity(authors.len());
