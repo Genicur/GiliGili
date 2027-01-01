@@ -292,6 +292,11 @@ final class MpvPlayback {
         giligili_mpv_control(handle, 2, target)
     }
 
+    func audioLevel(_ enabled: Bool) -> Float {
+        guard case .running(let handle, _, _, _, _) = lifecycle else { return -1 }
+        return giligili_mpv_audio_level(handle, enabled)
+    }
+
     func setVideoHidden(_ hidden: Bool) {
         guard !audioOnly, case .running(let handle, _, _, _, _) = lifecycle else { return }
         giligili_mpv_control(handle, 7, hidden ? 1 : 0)

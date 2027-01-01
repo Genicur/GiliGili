@@ -496,24 +496,14 @@ impl Palette {
         highlight.blend(shadow.alpha(0.5))
     }
 
-    pub(in crate::ui) fn spectrum_colors(self) -> [Rgba; 3] {
-        if self.family == Accent::Blue && !self.has_generated_colors() {
-            return if self.is_dark() {
-                [0x38c2db, 0x54acff, 0x43edb4]
-            } else {
-                [0x009bb4, 0x0987eb, 0x00a17a]
-            }
-            .map(rgb);
-        }
-        let accent = rgb(self.accent);
-        let color = Hsla::from(accent);
-        let shifted = |degrees: f32| {
-            Rgba::from(Hsla {
+    pub(in crate::ui) fn spectrum_style(self) -> design::spectrum::Style {
+        let color = Hsla::from(rgb(self.accent));
+        design::spectrum::Style::new(self.is_dark(), self.accent, |degrees| {
+            u32::from(Rgba::from(Hsla {
                 h: (color.h - degrees / 360.).rem_euclid(1.),
                 ..color
-            })
-        };
-        [shifted(16.), accent, shifted(42.)]
+            })) >> 8
+        })
     }
 
     pub fn audio_material(self) -> Background {

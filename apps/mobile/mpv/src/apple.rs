@@ -107,6 +107,11 @@ unsafe extern "C" fn giligili_mpv_open(layer: i64, request: *const c_char) -> i6
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn giligili_mpv_audio_level(id: i64, enabled: bool) -> f32 {
+    audio_level(id, enabled).unwrap_or(-1.)
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn giligili_mpv_control(id: i64, command: i32, value: i64) {
     control(id, command, value);
 }

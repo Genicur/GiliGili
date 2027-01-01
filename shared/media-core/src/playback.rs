@@ -38,6 +38,12 @@ pub const AUDIO_DELAY_MAX_MS: i32 = 2000;
 pub const AUDIO_DELAY_STEP_MS: i32 = 25;
 pub const AUDIO_DELAY_COARSE_STEP_MS: i32 = 100;
 
+pub fn smooth_audio_level(previous: f32, db: f32) -> f32 {
+    let target = ((db + 60.) / 48.).clamp(0., 1.);
+    let next = previous + (target - previous) * if target > previous { 0.72 } else { 0.32 };
+    if next < 0.005 { 0. } else { next }
+}
+
 pub fn clamp_audio_delay_ms(ms: i32) -> i32 {
     ms.clamp(AUDIO_DELAY_MIN_MS, AUDIO_DELAY_MAX_MS)
 }

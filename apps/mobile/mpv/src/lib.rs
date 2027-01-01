@@ -33,7 +33,7 @@ use media_core::{
         MobileDecodePath, MobileEnhancementProfile, MobilePerformanceGuard, MobilePlatform,
         MobileVideoContext, Mode, Options, OutputOptions, OverloadSeverity, Phase, Start, Status,
         SuperResolution, VideoCommand, VideoOptions, Volume, clamp_audio_delay_ms,
-        session::{Reporter, Updates},
+        session::{OutputGate, Reporter, Updates},
     },
     source::{AudioCandidates, LocalMedia, LocalTracks, Media, MediaCandidate, Source},
 };
@@ -779,6 +779,7 @@ impl VideoOutput for Direct<'_> {
 }
 
 struct Work {
+    gate: OutputGate,
     target: platform::Target,
     request: Request,
     commands: mpsc::Receiver<Command>,
@@ -814,6 +815,7 @@ static IDLE: Mutex<Option<IdleWorker>> = Mutex::new(None);
 
 impl Worker {
     fn start(
+        gate: OutputGate,
         target: platform::Target,
         request: Request,
         commands: mpsc::Receiver<Command>,
@@ -827,6 +829,7 @@ impl Worker {
             })
             .unwrap_or_default();
         let work = Box::new(Work {
+            gate,
             target,
             request,
             commands,
@@ -928,6 +931,7 @@ fn run(work: Box<Work>) -> Result<(), String> {
         job.request,
         job.commands,
         job.reporter,
+        job.gate,
     );
     #[cfg(target_os = "android")]
     loop {
@@ -938,6 +942,7 @@ fn run(work: Box<Work>) -> Result<(), String> {
             job.request,
             job.commands,
             job.reporter.clone(),
+            job.gate,
         ) {
             failed(&job.reporter, reason);
             return Ok(());
@@ -973,6 +978,7 @@ fn play<'a>(
     request: Request,
     commands: mpsc::Receiver<Command>,
     reporter: Arc<Reporter<()>>,
+    gate: OutputGate,
 ) -> Result<(), String> {
     let (output, gain) = request.output();
     session.set_gain(gain);
@@ -1013,7 +1019,7 @@ fn play<'a>(
         title: "GiliGili".into(),
         initial_read_ahead: None,
         relay: None,
-        gate: Default::default(),
+        gate,
     };
     let enhancement = MobileEnhancement::new(
         mpv,
@@ -1034,6 +1040,8 @@ fn play<'a>(
 }
 
 struct Player {
+    gate: OutputGate,
+    levels: Option<async_channel::Receiver<f32>>,
     commands: mpsc::Sender<Command>,
     worker: Worker,
     updates: Updates<()>,
@@ -1050,14 +1058,18 @@ fn open(target: platform::Target, request: Request) -> i64 {
     let (mut updates, reporter) = Updates::channel();
     let reporter = Arc::new(reporter);
     reporter.begin_attempt();
-    let Some(worker) = Worker::start(target, request, receiver, reporter) else {
+    let gate = OutputGate::default();
+    let Some(worker) = Worker::start(gate.clone(), target, request, receiver, reporter) else {
         return 0;
     };
+    gate.wake_worker_on_change(worker.handle.thread().clone());
     updates.wake_worker_on_close(worker.handle.thread().clone());
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     PLAYERS.lock().unwrap_or_else(|e| e.into_inner()).insert(
         id,
         Player {
+            gate,
+            levels: None,
             commands,
             worker,
             updates,
@@ -1067,6 +1079,22 @@ fn open(target: platform::Target, request: Request) -> i64 {
         },
     );
     id
+}
+
+fn audio_level(id: i64, enabled: bool) -> Option<f32> {
+    let mut players = PLAYERS.lock().unwrap_or_else(|e| e.into_inner());
+    let player = players.get_mut(&id)?;
+    if !enabled {
+        if player.levels.take().is_some() {
+            player.worker.handle.thread().unpark();
+        }
+        return None;
+    }
+    player
+        .levels
+        .get_or_insert_with(|| player.gate.subscribe_levels())
+        .try_recv()
+        .ok()
 }
 
 fn control(id: i64, op: i32, value: i64) {

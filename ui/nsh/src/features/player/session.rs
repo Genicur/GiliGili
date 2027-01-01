@@ -114,6 +114,7 @@ impl Player {
             ),
             session,
             has_session,
+            waveform: stored(None),
             stopped_at_end: signal(false),
             startup_cover: signal(
                 if !crate::terminal() && !listen && detail.get().is_upload() {
@@ -888,6 +889,10 @@ impl Player {
     }
 
     pub(super) fn status(self, event: &NativeEvent) {
+        if event.name.as_ref() == "audioLevel" {
+            self.receive_level(&event.data);
+            return;
+        }
         if event.name.as_ref() == "systemBrightness" {
             self.levels.follow_system_light();
             return;
@@ -1538,6 +1543,7 @@ impl Player {
         native.state = NativeState::Playing;
         native.foreground = true;
         native.first_frame = !mode.audio_only();
+        native.audio_ready = mode.audio_only();
         native.duration_ms = 300_000;
         native.width = 1920;
         native.height = 1080;

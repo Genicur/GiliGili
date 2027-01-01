@@ -2195,6 +2195,10 @@ fn AudioBrowser() -> impl IntoElement {
                             watch_later: false,
                         },
                     );
+                    on_host_event("test.active", move |_| {
+                        d.player
+                            .set_active_for_test(media_core::playback::Mode::Audio);
+                    });
                     d.render()
                         .absolute()
                         .inset_0()
@@ -2203,6 +2207,35 @@ fn AudioBrowser() -> impl IntoElement {
             }))
             .child(nav.audio_queue(shell))
     })
+}
+
+#[test]
+fn audio_strip_only_meters_visible_playback_with_motion_enabled() -> Result<(), String> {
+    let (_dir, mut ui) = start_fixture::<AudioBrowser>(390., 844., 390)?;
+    let issued = |screen: &nsh_testing::Screen, command: &str| {
+        screen.commands().iter().any(|(_, cmd)| {
+            matches!(cmd, Command::Native { name, args }
+                if name.as_ref() == command && args.as_i64() == Some(1))
+        })
+    };
+    ui.wait_for("id:audio-strip")?;
+    assert!(!issued(ui.screen(), "audioMeter"));
+    ui.send_host_event("test.active", json!(true))?;
+    ui.wait_for("id:audio-waveform")?;
+    assert!(issued(ui.screen(), "audioMeter"));
+    ui.clear_commands();
+    ui.set_environment("reduce motion", |env| env.reduce_motion = true)?;
+    ui.wait_for_gone("id:audio-waveform", Duration::from_secs(2))?;
+    assert!(issued(ui.screen(), "stopAudioMeter"));
+    ui.clear_commands();
+    ui.set_environment("restore motion", |env| env.reduce_motion = false)?;
+    ui.wait_for("id:audio-waveform")?;
+    assert!(issued(ui.screen(), "audioMeter"));
+    ui.clear_commands();
+    ui.press("id:audio-strip-resume")?;
+    ui.wait_for_gone("id:audio-waveform", Duration::from_secs(2))?;
+    assert!(issued(ui.screen(), "stopAudioMeter"));
+    Ok(())
 }
 
 #[test]

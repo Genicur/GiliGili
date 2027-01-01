@@ -341,6 +341,16 @@ extern "system" fn Java_io_github_giligili_MpvPlayer_open(
 }
 
 #[unsafe(no_mangle)]
+extern "system" fn Java_io_github_giligili_MpvPlayer_audioLevel(
+    _: JNIEnv,
+    _: JClass,
+    id: jlong,
+    enabled: jni::sys::jboolean,
+) -> f32 {
+    audio_level(id, enabled != 0).unwrap_or(-1.)
+}
+
+#[unsafe(no_mangle)]
 extern "system" fn Java_io_github_giligili_MpvPlayer_control(
     _: JNIEnv,
     _: JClass,

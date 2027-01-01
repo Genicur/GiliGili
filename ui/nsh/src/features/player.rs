@@ -1222,6 +1222,7 @@ pub(super) struct Player {
     mode: Signal<Mode>,
     session: Signal<SessionState>,
     has_session: Memo<bool>,
+    waveform: Stored<Option<Signal<audio::Meter>>>,
     stopped_at_end: Signal<bool>,
     startup_cover: Signal<Option<String>>,
     presentation: Signal<Presentation>,
