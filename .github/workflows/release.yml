@@ -795,7 +795,9 @@ jobs:
 
   flatpak:
     needs: [plan, linux]
-    if: &stable-linux inputs.preview_version == '' && needs.plan.outputs.linux == 'true'
+    if: >-
+      !cancelled() && needs.linux.result == 'success' &&
+      inputs.preview_version == '' && needs.plan.outputs.linux == 'true'
     name: Flatpak Linux x64
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -1153,7 +1155,7 @@ jobs:
 
   arch:
     needs: plan
-    if: *stable-linux
+    if: inputs.preview_version == '' && needs.plan.outputs.linux == 'true'
     name: Arch Linux x86_64
     runs-on: ubuntu-24.04
     container: archlinux:base-devel

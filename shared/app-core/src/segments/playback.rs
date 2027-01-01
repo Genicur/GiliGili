@@ -148,6 +148,10 @@ impl SegmentRun {
         self.last_skip = None;
     }
 
+    pub fn muted(&self) -> bool {
+        self.muted
+    }
+
     pub fn set_muted(&mut self, muted: bool) -> bool {
         std::mem::replace(&mut self.muted, muted) != muted
     }

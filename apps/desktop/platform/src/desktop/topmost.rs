@@ -4,6 +4,21 @@ pub fn set_topmost(window: &Window, pinned: bool, cx: &App) -> Result<(), String
     change_level(window, pinned, cx).ok_or_else(|| "窗口管理器无法更改置顶状态。".into())
 }
 
+#[cfg(target_os = "macos")]
+pub fn set_pip_topmost(window: &Window, pinned: bool, cx: &App) -> Result<(), String> {
+    use objc2_app_kit::NSWindowCollectionBehavior as Behavior;
+
+    set_topmost(window, pinned, cx)?;
+    if let Some(native) = super::native_window::ns_window(window) {
+        native.setCollectionBehavior(if pinned {
+            Behavior::CanJoinAllSpaces | Behavior::FullScreenAuxiliary | Behavior::Stationary
+        } else {
+            Behavior::Default
+        });
+    }
+    Ok(())
+}
+
 #[cfg(target_os = "linux")]
 fn change_level(window: &Window, pinned: bool, cx: &App) -> Option<()> {
     use x11rb::{

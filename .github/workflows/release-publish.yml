@@ -327,6 +327,8 @@ jobs:
           done
 
   publish_flatpak:
+    permissions:
+      contents: write
     needs: publish
     if: needs.publish.outputs.flatpak == 'true'
     uses: ./.github/workflows/flatpak.yml

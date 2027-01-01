@@ -1,3 +1,4 @@
+mod adaptive;
 mod entitlement;
 mod quality_select;
 mod translation;
@@ -570,10 +571,11 @@ impl DetailView {
         let Some(streams) = &mut self.media.streams else {
             return;
         };
-        if streams.selection == selection {
+        let adapted = self.playback.active().and_then(|active| active.adapted_video);
+        if streams.selection == selection && adapted.is_none() {
             return;
         }
-        let previous = &streams.catalog.video[streams.selection.video];
+        let previous = &streams.catalog.video[adapted.unwrap_or(streams.selection.video)];
         let next = &streams.catalog.video[selection.video];
         let quality_switch = (!self.media.audio_only && next.quality != previous.quality)
             .then(|| video_label(next.quality, &next.label).into());
@@ -835,7 +837,7 @@ impl DetailView {
             return None;
         }
         let streams = self.media.streams.as_ref()?;
-        let track = streams.catalog.video.get(streams.selection.video)?;
+        let track = streams.catalog.video.get(self.displayed_selection(streams).video)?;
         let Load::Ready(video) = &self.detail else {
             return None;
         };
@@ -891,7 +893,7 @@ impl DetailView {
                     audio.map(quality_select::audio_short_label),
                 )
             } else {
-                let track = &streams.catalog.video[streams.selection.video];
+                let track = &streams.catalog.video[self.displayed_selection(streams).video];
                 let short = (track.quality == VideoQuality::P1080p60.code()).then_some("1080+");
                 (Some(video_label(track.quality, &track.label)), short)
             }
@@ -1033,7 +1035,7 @@ impl DetailView {
     }
 
     fn quality_options(&self, streams: &SelectedStreams, cx: &Context<Self>) -> Div {
-        let selection = streams.selection;
+        let selection = self.displayed_selection(streams);
         let current = &streams.catalog.video[selection.video];
         let cdn_hosts = streams.catalog.cdn_hosts(selection);
         let palette = self.palette.player();

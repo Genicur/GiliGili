@@ -112,6 +112,7 @@ impl RenderedFrame {
 
 #[derive(Default)]
 pub struct VideoFrame {
+    viewport: Cell<[u32; 2]>,
     pub current: Option<RenderedFrame>,
     held: Option<(RenderedFrame, Option<[u32; 2]>)>,
     first_paint: Option<Rc<FirstPaint>>,
@@ -307,6 +308,10 @@ impl VideoFrame {
     #[cfg(feature = "memory-soak")]
     pub fn received_frame_count(&self) -> u64 {
         self.received_frames
+    }
+
+    pub fn viewport(&self) -> [u32; 2] {
+        self.viewport.get()
     }
 
     pub fn visible(&self) -> bool {
@@ -517,7 +522,12 @@ pub fn render_frame(
     if matches!(output, FrameOutput::Window(_)) {
         VideoFrame::bind_display(frame, player, window, cx);
         if !window.is_fullscreen_transitioning() {
-            player.resize(width.min(available[0]), height.min(available[1]), scale);
+            let viewport = [width.min(available[0]), height.min(available[1])];
+            frame
+                .read(cx)
+                .viewport
+                .set(viewport.map(|px| (px * scale).ceil() as u32));
+            player.resize(viewport[0], viewport[1], scale);
         }
     }
     let picture = size(px(width), px(height));
@@ -871,6 +881,18 @@ mod tests {
         };
         cx.update(|window, cx| {
             draw(FrameOutput::Window(window), cx);
+            let physical = [640., 360.].map(|side| (side * window.scale_factor()).ceil() as u32);
+            assert_eq!(frame.read(cx).viewport(), physical);
+            render_frame(
+                &player,
+                PictureFit::Auto,
+                None,
+                &frame,
+                [1280., 720.],
+                FrameOutput::Preserve(window),
+                cx,
+            );
+            assert_eq!(frame.read(cx).viewport(), physical);
             draw(FrameOutput::Window(window), cx);
         });
         let interval = Duration::from_secs(1) / 120;

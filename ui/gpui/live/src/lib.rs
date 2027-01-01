@@ -1,3 +1,4 @@
+mod adaptive;
 mod anchor;
 mod chat;
 mod info;
@@ -72,6 +73,8 @@ struct Active {
     status: Status,
     paused: bool,
     startup_frames: StartupFrames,
+    adaptive: ui_core::playback::adaptive::Adaptive,
+    original_quality: u32,
     _updates: Task<()>,
 }
 
@@ -976,6 +979,50 @@ impl LiveView {
         cx.notify();
     }
 
+    fn player_updates(
+        mut updates: media_output::Updates,
+        track_id: u64,
+        retry: u8,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
+        let mut owner = PlaybackWindow::new(window, cx);
+        cx.spawn_in(window, async move |view, cx| {
+            while let Some(update) = updates.next().await {
+                owner.reattach(cx).await;
+                let advanced = update_in_owner_window(&view, cx, |view, window, cx| {
+                    view.update_playback(update, retry, window, cx)
+                });
+                if !matches!(advanced, Ok(true)) {
+                    return;
+                }
+            }
+            owner.reattach(cx).await;
+            let _ = update_in_owner_window(&view, cx, |view, _, _| {
+                if let State::Active(active) = &mut view.state
+                    && active.media_track.id() == track_id
+                {
+                    active.media_track.release_resources();
+                }
+            });
+        })
+    }
+
+    fn player_options(&self, paused: bool, window: &Window) -> media_output::Options {
+        let mut output = self.prefs.output(true, self.prefs.enhancement.resolve(None, None));
+        output.volume = self.player_volume();
+        media_output::Options {
+            start: media_core::playback::Start { position: None, paused },
+            mode: media_core::playback::Mode::Live { audio_only: self.audio_only },
+            video: VideoOptions::default(),
+            output,
+            target: window.video_target(),
+            window_id: window.window_handle().window_id().as_u64(),
+            mode_switch: false,
+            startup_trace: None,
+        }
+    }
+
     fn start(
         &mut self,
         room: LiveRoom,
@@ -1014,22 +1061,12 @@ impl LiveView {
         if self.control_menu.active() == Some(Panel::Lines) {
             self.start_cdn_probe(cx);
         }
-        let mut output = self.prefs.output(true, self.prefs.enhancement.resolve(None, None));
-        output.volume = self.player_volume();
-        let options = media_output::Options {
-            start: media_core::playback::Start { position: None, paused },
-            mode: media_core::playback::Mode::Live { audio_only: self.audio_only },
-            video: VideoOptions::default(),
-            output,
-            target: window.video_target(),
-            window_id: window.window_handle().window_id().as_u64(),
-            mode_switch: false,
-            startup_trace: None,
-        };
+        let original_quality = stream.quality;
+        let options = self.player_options(paused, window);
         let mode = options.mode;
         let title = self.title();
         let backend = playback_backend(cx);
-        let (player, mut updates) = backend
+        let (player, updates) = backend
             .start(
                 media_core::source::Source::Online(
                     stream.into_media(self.cdn.host(self.preferred_cdn(cx))),
@@ -1064,7 +1101,6 @@ impl LiveView {
             Self::media_command,
         )
         .with_online_playback(true, cx);
-        let mut owner = PlaybackWindow::new(window, cx);
         let track_id = media_track.id();
         self.state = State::Active(Box::new(Active {
             player,
@@ -1072,25 +1108,9 @@ impl LiveView {
             status: Status::default(),
             paused,
             startup_frames: StartupFrames::new(),
-            _updates: cx.spawn_in(window, async move |view, cx| {
-                while let Some(update) = updates.next().await {
-                    owner.reattach(cx).await;
-                    let advanced = update_in_owner_window(&view, cx, |view, window, cx| {
-                        view.update_playback(update, retry, window, cx)
-                    });
-                    if !matches!(advanced, Ok(true)) {
-                        return;
-                    }
-                }
-                owner.reattach(cx).await;
-                let _ = update_in_owner_window(&view, cx, |view, _, _| {
-                    if let State::Active(active) = &mut view.state
-                        && active.media_track.id() == track_id
-                    {
-                        active.media_track.release_resources();
-                    }
-                });
-            }),
+            original_quality,
+            adaptive: Default::default(),
+            _updates: Self::player_updates(updates, track_id, retry, window, cx),
         }));
         self.start_messages(id, account, window, cx);
         Ok(())
@@ -1270,6 +1290,7 @@ impl LiveView {
                 }
             });
         }
+        self.adapt_quality(retry, window, cx);
         if changed {
             cx.notify();
         }

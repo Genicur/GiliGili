@@ -1,3 +1,4 @@
+pub mod adaptive;
 use app_core::{Episode, VideoCard, links::CommentAnchor};
 use gpui_kit::{AsyncWindowContext, Context, WeakEntity, Window};
 use media_core::playlist::Playlist;

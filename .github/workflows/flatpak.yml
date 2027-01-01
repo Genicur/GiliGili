@@ -14,12 +14,102 @@ on:
       R2_SECRET_ACCESS_KEY:
         required: true
   workflow_dispatch:
+    inputs:
+      draft_id:
+        description: Optional draft release ID for a missing stable Flatpak
+        type: string
+      sha256:
+        description: Tested bundle SHA-256 (required with draft ID)
+        type: string
 
 permissions:
   contents: read
 
 jobs:
+  backfill:
+    if: inputs.draft_id != '' || inputs.sha256 != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: cloudflare-r2
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.fetch.outputs.tag }}
+    env:
+      BUNDLE: giligili-linux-x64.flatpak
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check draft against the current desktop release
+        id: fetch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRAFT: ${{ inputs.draft_id }}
+          SHA256: ${{ inputs.sha256 }}
+        run: |
+          [[ "$GITHUB_REF" == refs/heads/main && "$DRAFT" =~ ^[0-9]+$ && "$SHA256" =~ ^[a-f0-9]{64}$ ]]
+          tag=$(curl -fsS --retry 3 https://download.giligili.wenmou.top/updates/desktop/stable.json | jq -er .tag)
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          api="repos/$GITHUB_REPOSITORY/releases"
+          gh api "$api/tags/$tag" | jq -e --arg name "$BUNDLE" '
+            .draft == false and .prerelease == false and all(.assets[]; .name != $name)'
+          asset=$(gh api "$api/$DRAFT" | jq -er --arg tag "flatpak-staging-$tag" --arg name "$BUNDLE" '
+            select(.draft and .tag_name == $tag) | .assets[] | select(.name == $name) | .id')
+          gh api "$api/assets/$asset" -H 'Accept: application/octet-stream' > "$BUNDLE"
+          echo "$SHA256  $BUNDLE" | sha256sum --check
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Check application, architecture and version
+        env:
+          TAG: ${{ steps.fetch.outputs.tag }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends flatpak ostree
+          ostree init --repo=input --mode=archive
+          flatpak build-import-bundle --no-update-summary input "$BUNDLE"
+          ref=app/top.wenmou.giligili/x86_64/stable
+          ostree --repo=input cat "$ref" /files/share/metainfo/top.wenmou.giligili.metainfo.xml > metadata.xml
+          grep -F '<release version="'"${TAG#v}"'"' metadata.xml
+          echo "REF=$ref" >> "$GITHUB_ENV"
+
+      - name: Sign Flatpak bundle and repository
+        env:
+          FLATPAK_GPG_PRIVATE_KEY: ${{ secrets.FLATPAK_GPG_PRIVATE_KEY }}
+        run: bash scripts/desktop/linux/sign-flatpak "$BUNDLE" "$PWD/repo"
+
+      - name: Verify signed bundle against the published key
+        run: |
+          curl -fsS --retry 3 https://download.giligili.wenmou.top/flatpak/top.wenmou.giligili.flatpakref > stable.flatpakref
+          cmp stable.flatpakref repo/top.wenmou.giligili.flatpakref
+          sed -n 's/^GPGKey=//p' stable.flatpakref | base64 -d > public.gpg
+          ostree init --repo=check --mode=archive
+          flatpak build-import-bundle --no-update-summary check "$BUNDLE"
+          test "$(ostree --repo=check rev-parse "$REF")" = "$(ostree --repo=input rev-parse "$REF")"
+          ostree --repo=check remote add --gpg-import=public.gpg stable https://download.giligili.wenmou.top/flatpak
+          LC_ALL=C ostree --repo=check show --gpg-verify-remote=stable "$REF" | grep -F 'Good signature'
+          tar -C repo -cf flatpak.tar --exclude=tmp --exclude=state --exclude=.lock .
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: flatpak-repo
+          path: flatpak.tar
+          overwrite: true
+          if-no-files-found: error
+
+      - name: Append signed Flatpak to the stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.fetch.outputs.tag }}
+        run: gh release upload "$TAG" "$BUNDLE#Linux · x64 · Flatpak"
+
   deploy:
+    needs: backfill
+    if: >-
+      !cancelled() && (needs.backfill.result == 'success' ||
+      (needs.backfill.result == 'skipped' && inputs.draft_id == '' && inputs.sha256 == ''))
+    env:
+      CALLER_TAG: ${{ inputs.tag || needs.backfill.outputs.tag }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: cloudflare-r2
@@ -27,7 +117,7 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        if: inputs.tag == ''
+        if: env.CALLER_TAG == ''
         with:
           persist-credentials: false
 
@@ -37,7 +127,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends flatpak ostree
 
       - name: Fetch latest stable Flatpak
-        if: inputs.tag == ''
+        if: env.CALLER_TAG == ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -57,12 +147,12 @@ jobs:
           echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
 
       - name: Rebuild repository from release
-        if: inputs.tag == ''
+        if: env.CALLER_TAG == ''
         env:
           FLATPAK_GPG_PRIVATE_KEY: ${{ secrets.FLATPAK_GPG_PRIVATE_KEY }}
         run: bash scripts/desktop/linux/sign-flatpak giligili-linux-x64.flatpak "$PWD/repo"
 
-      - if: inputs.tag != ''
+      - if: env.CALLER_TAG != ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: flatpak-repo
@@ -70,7 +160,6 @@ jobs:
       - name: Upload signed repository to R2
         id: deploy
         env:
-          CALLER_TAG: ${{ inputs.tag }}
           R2_BUCKET: ${{ vars.R2_BUCKET }}
           AWS_ENDPOINT_URL_S3: ${{ vars.R2_ENDPOINT }}
           AWS_REGION: auto

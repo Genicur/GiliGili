@@ -1538,6 +1538,7 @@ fn play_url<V: VideoOutput>(
             }
         };
         if stream.ready() && (reconfigured || became_ready || info.is_none()) {
+            status.demux_start = mpv.get_property::<f64>("demuxer-start-time").ok();
             let mut updated = playback_info(mpv, online.then_some(candidate));
             if video_decoding_disabled && let Some(previous) = &info {
                 updated.video = previous.video.clone();

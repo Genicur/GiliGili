@@ -59,6 +59,7 @@ enum WorkerActivity {
 }
 
 struct Session {
+    gate: Option<media_output::OutputGate>,
     config: WorkerConfig,
     activity: WorkerActivity,
     worker: JoinHandle<()>,
@@ -114,6 +115,7 @@ impl Session {
         let mode_switch = job.options.mode_switch;
         let was_running = matches!(self.activity, WorkerActivity::Running { .. });
         self.cancel();
+        self.gate = Some(job.gate.clone());
         self.activity = if was_running && mode_switch {
             let reporter = job.reporter.clone();
             WorkerActivity::Running { reporter, next: Some(job) }
@@ -210,6 +212,15 @@ impl SessionSlot {
         self.lock().last_gain.take()
     }
 
+    pub(super) fn owns_gate(&self, gate: &media_output::OutputGate) -> bool {
+        self.lock()
+            .active
+            .as_ref()
+            .filter(|session| session.is_busy())
+            .and_then(|session| session.gate.as_ref())
+            .is_some_and(|active| active.same_player(gate))
+    }
+
     pub(super) fn dispatch(
         self: &Arc<Self>,
         config: WorkerConfig,
@@ -248,6 +259,7 @@ impl SessionSlot {
         let thread = worker.thread().clone();
         state.retire();
         state.active = Some(Session {
+            gate: job.as_ref().map(|job| job.gate.clone()),
             config,
             activity: job.map_or(WorkerActivity::IdleWarm, WorkerActivity::Queued),
             worker,
