@@ -1,5 +1,5 @@
 use crate::network::{Priority, ReadExecutor};
-use crate::time::Instant;
+use crate::time::{FrameInstant, Instant};
 use std::{
     collections::{BTreeMap, VecDeque},
     num::NonZeroU64,
@@ -10,12 +10,8 @@ use std::{
     time::Duration,
 };
 
-use app_core::{
-    Application, RequestError,
-    accounts::Purpose,
-    history::WatchPoint,
-    watch_sync::{WatchReport, same_checkpoint},
-};
+use app_core::{Application, RequestError, accounts::Purpose, history::WatchPoint, watch_sync::WatchReport};
+use futures_util::future::Either;
 use gpui_kit::{App, Context, Entity, Global, Subscription, Task, prelude::*};
 
 use crate::{
@@ -27,6 +23,8 @@ use crate::{
 const SHADOW_TTL: Duration = Duration::from_secs(45);
 const RECENT_HISTORY_TTL: Duration = Duration::from_secs(15);
 const REPORT_RETRY_DELAY: Duration = Duration::from_secs(2);
+const FIRST_CHECK_DELAY: Duration = Duration::from_secs(2);
+const FINAL_CHECK_DELAY: Duration = Duration::from_secs(5);
 const MAX_PENDING: usize = 32;
 
 type MutationResult = Result<(), RequestError>;
@@ -117,7 +115,7 @@ pub fn init(cx: &mut App) {
         pending: Pending::default(),
         shadow: ShadowState::Unknown,
         recent: RecentWatchState::Idle,
-        report_error: None,
+        failed_report: None,
         runner: Runner::Idle,
         sequence: 0,
         mutation: None,
@@ -277,12 +275,15 @@ pub fn enqueue(scope: Scope, uid: NonZeroU64, report: WatchReport, cx: &mut App)
             return;
         }
         sync.sequence = sync.sequence.wrapping_add(1);
+        if sync.failed_report.take().is_some() {
+            cx.notify();
+        }
         sync.cancel_retry();
         sync.pending.push(Queued {
             uid,
             report,
             sequence: sync.sequence,
-            retried: false,
+            attempt: Attempt::Post,
         });
         sync.advance(cx);
     });
@@ -320,9 +321,31 @@ pub fn history_paused(uid: NonZeroU64, cx: &App) -> Option<Result<bool, &Request
     }
 }
 
-pub fn report_error(cx: &App) -> Option<&RequestError> {
+pub enum ReportError {
+    Upload(RequestError),
+    Confirmation(Option<RequestError>),
+}
+
+struct FailedReport {
+    queued: Queued,
+    error: ReportError,
+}
+
+pub fn report_error(uid: NonZeroU64, cx: &App) -> Option<(&ReportError, bool)> {
     scope(cx)?;
-    global(cx).read(cx).report_error.as_ref()
+    let sync = global(cx).read(cx);
+    let failure = sync.failure_for(uid)?;
+    Some((&failure.error, sync.retrying()))
+}
+
+pub fn retry_failed_report(uid: NonZeroU64, cx: &mut App) {
+    global(cx).clone().update(cx, |sync, cx| {
+        sync.policy_changed(cx);
+        if sync.queue_retry(uid) {
+            sync.advance(cx);
+            cx.notify();
+        }
+    });
 }
 
 pub fn set_history_paused(
@@ -347,6 +370,7 @@ pub fn mutate_history<F: FnOnce(Application) -> MutationResult + Send + 'static>
         let (reply, response) = async_channel::bounded(1);
         sync.cancel_retry();
         sync.pending.0.retain(|entry| entry.uid != uid);
+        sync.failed_report = None;
         sync.mutation = Some(Mutation {
             uid,
             account_revision: sync.policy.account_revision,
@@ -366,11 +390,26 @@ pub fn mutate_history<F: FnOnce(Application) -> MutationResult + Send + 'static>
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Attempt {
+    Post,
+    RetryPost,
+    FirstCheck { final_at: FrameInstant },
+    FinalCheck,
+}
+
+impl Attempt {
+    fn is_check(self) -> bool {
+        matches!(self, Self::FirstCheck { .. } | Self::FinalCheck)
+    }
+}
+
+#[derive(Clone)]
 struct Queued {
     uid: NonZeroU64,
     report: WatchReport,
     sequence: u64,
-    retried: bool,
+    attempt: Attempt,
 }
 
 #[derive(Default)]
@@ -508,6 +547,7 @@ struct Mutation {
 enum Phase {
     Shadow(Scope),
     Report,
+    Confirm,
     Mutation,
 }
 
@@ -539,34 +579,59 @@ enum Finished {
 enum ReportResult {
     Canceled,
     Failed(RequestError),
-    Posted(Option<Result<WatchPoint, RequestError>>),
+    Posted(Result<Option<WatchPoint>, RequestError>),
+}
+
+impl ReportResult {
+    fn retry(&self, attempt: Attempt, now: FrameInstant) -> Option<(Attempt, FrameInstant)> {
+        match self {
+            Self::Failed(RequestError::Network(_) | RequestError::Retryable(_))
+                if attempt == Attempt::Post =>
+            {
+                return Some((Attempt::RetryPost, now + REPORT_RETRY_DELAY));
+            }
+            Self::Posted(Ok(None)) => {}
+            Self::Posted(Err(error)) if error.can_auto_retry() => {}
+            _ => return None,
+        }
+        match attempt {
+            Attempt::Post | Attempt::RetryPost => Some((
+                Attempt::FirstCheck { final_at: now + FINAL_CHECK_DELAY },
+                now + FIRST_CHECK_DELAY,
+            )),
+            Attempt::FirstCheck { final_at } => Some((Attempt::FinalCheck, final_at)),
+            Attempt::FinalCheck => None,
+        }
+    }
 }
 
 impl Queued {
-    fn post(&self, api: &Application, permit: &AtomicBool) -> ReportResult {
+    fn run(&self, api: &Application, permit: &AtomicBool) -> ReportResult {
         if !permit.load(Ordering::Acquire) {
             return ReportResult::Canceled;
+        }
+        if self.attempt.is_check() {
+            return ReportResult::Posted(
+                api.latest_watches(self.uid)
+                    .map(|history| history.confirmed_point(&self.report)),
+            );
         }
         if let Err(error) = api.report_watch(self.uid, &self.report) {
             return ReportResult::Failed(error);
         }
         if !permit.load(Ordering::Acquire) {
-            return ReportResult::Posted(None);
+            return ReportResult::Posted(Ok(None));
         }
         let point = self.report.point;
-        ReportResult::Posted(Some(
+        ReportResult::Posted(
             api.read_watch_point(
                 self.uid,
                 &self.report.bvid,
                 point.cid,
                 self.report.season.map(|beat| beat.target),
             )
-            .and_then(|remote| {
-                remote
-                    .filter(|remote| same_checkpoint(point, *remote))
-                    .ok_or_else(|| RequestError::Unavailable("云端暂未返回本次进度。".into()))
-            }),
-        ))
+            .map(|remote| remote.and_then(|point| self.report.confirmed_by(point))),
+        )
     }
 }
 
@@ -574,6 +639,7 @@ impl Work {
     fn phase(&self) -> Phase {
         match self {
             Self::Shadow(scope) => Phase::Shadow(*scope),
+            Self::Report(_, queued) if queued.attempt.is_check() => Phase::Confirm,
             Self::Report(..) => Phase::Report,
             Self::Mutation(_) => Phase::Mutation,
         }
@@ -590,7 +656,7 @@ impl Work {
                 })),
             ),
             Self::Report(scope, queued) => {
-                let result = queued.post(&api, permit);
+                let result = queued.run(&api, permit);
                 Finished::Report(scope, queued, result)
             }
             Self::Mutation(Mutation {
@@ -617,7 +683,7 @@ pub struct WatchSync {
     pending: Pending,
     shadow: ShadowState,
     recent: RecentWatchState,
-    report_error: Option<RequestError>,
+    failed_report: Option<FailedReport>,
     runner: Runner,
     sequence: u64,
     mutation: Option<Mutation>,
@@ -644,10 +710,47 @@ impl WatchSync {
         }
     }
 
+    fn failure_for(&self, uid: NonZeroU64) -> Option<&FailedReport> {
+        self.failed_report.as_ref().filter(|failed| {
+            failed.queued.uid == uid
+                && failed.queued.sequence == self.sequence
+                && self.policy.allows_sync()
+                && self.shadow.cached().is_some_and(|shadow| shadow.allows(uid))
+                && !self.mutating()
+        })
+    }
+
+    fn retrying(&self) -> bool {
+        !self.pending.0.is_empty()
+            || matches!(
+                self.runner,
+                Runner::RetryWait { .. } | Runner::Running { phase: Phase::Report | Phase::Confirm, .. }
+            )
+    }
+
+    fn queue_retry(&mut self, uid: NonZeroU64) -> bool {
+        let Some(failure) = self.failure_for(uid) else {
+            return false;
+        };
+        if self.retrying() {
+            return false;
+        }
+        let attempt = match failure.error {
+            ReportError::Upload(_) => Attempt::RetryPost,
+            ReportError::Confirmation(_) => Attempt::FinalCheck,
+        };
+        self.pending.push(Queued { attempt, ..failure.queued.clone() });
+        true
+    }
+
     fn cancel_retry(&mut self) {
-        if matches!(self.runner, Runner::RetryWait { .. }) {
+        if matches!(
+            self.runner,
+            Runner::RetryWait { .. } | Runner::Running { phase: Phase::Confirm, .. }
+        ) {
             self.runner = Runner::Idle;
         }
+        self.pending.0.retain(|entry| !entry.attempt.is_check());
     }
 
     fn policy_changed(&mut self, cx: &mut Context<Self>) {
@@ -676,7 +779,7 @@ impl WatchSync {
         self.permit = Arc::new(AtomicBool::new(true));
         self.pending.0.clear();
         self.cancel_retry();
-        self.report_error = None;
+        self.failed_report = None;
         true
     }
 
@@ -685,7 +788,10 @@ impl WatchSync {
             || match &self.runner {
                 Runner::Running { phase: Phase::Mutation, .. } => true,
                 Runner::Idle
-                | Runner::Running { phase: Phase::Shadow(_) | Phase::Report, .. }
+                | Runner::Running {
+                    phase: Phase::Shadow(_) | Phase::Report | Phase::Confirm,
+                    ..
+                }
                 | Runner::RetryWait { .. } => false,
             }
     }
@@ -725,7 +831,12 @@ impl WatchSync {
         let phase = work.phase();
         let api = application(cx);
         let permit = self.permit.clone();
-        let request = cx.background_executor().spawn(async move { work.run(api, &permit) });
+        let work = async move { work.run(api, &permit) };
+        let request = if phase == Phase::Confirm {
+            Either::Left(cx.background_executor().spawn_read(Priority::Background, work))
+        } else {
+            Either::Right(cx.background_executor().spawn(work))
+        };
         let task = cx.spawn(async move |sync, cx| {
             let finished = request.await;
             let _ = sync.update(cx, |sync, cx| sync.finish(finished, cx));
@@ -742,10 +853,18 @@ impl WatchSync {
                 if self.scope() == scope {
                     let cached = self.shadow.record(value);
                     self.pending.0.retain(|queued| cached.allows(queued.uid));
+                    if matches!(
+                        cached.value,
+                        ShadowValue::Active { paused: true, .. }
+                            | ShadowValue::SignedOut
+                            | ShadowValue::SignInRequired(_)
+                    ) {
+                        self.failed_report = None;
+                    }
                 }
             }
             Finished::Report(scope, queued, result) => {
-                if matches!(result, ReportResult::Posted(_)) {
+                if !queued.attempt.is_check() && matches!(result, ReportResult::Posted(_)) {
                     self.bump_data_revision(queued.uid);
                 }
                 if self.scope() == scope {
@@ -784,8 +903,18 @@ impl WatchSync {
         result: ReportResult,
         cx: &mut Context<Self>,
     ) {
+        let current = queued.sequence == self.sequence && !self.mutating();
+        if queued.attempt.is_check() && !current {
+            return;
+        }
+        if current
+            && let Some((attempt, due)) = result.retry(queued.attempt, cx.background_executor().now())
+        {
+            self.retry_report(scope, Queued { attempt, ..queued }, due, cx);
+            return;
+        }
         match result {
-            ReportResult::Posted(Some(Ok(point))) => {
+            ReportResult::Posted(Ok(Some(point))) => {
                 let uid = queued.uid;
                 let bvid = queued.report.bvid.clone();
                 let local = local_data(cx);
@@ -800,30 +929,42 @@ impl WatchSync {
                     }
                 })
                 .detach();
-                self.report_error = None;
+                self.failed_report = None;
             }
             ReportResult::Failed(error) if error.needs_sign_in() => {
                 self.pending.0.clear();
                 self.shadow.record(ShadowValue::SignInRequired(error));
-                self.report_error = None;
+                self.failed_report = None;
             }
-            ReportResult::Failed(error @ (RequestError::Network(_) | RequestError::Retryable(_))) => {
-                self.report_error = Some(error);
-                if !queued.retried && queued.sequence == self.sequence && !self.mutating() {
-                    self.retry_report(scope, queued, cx);
-                }
+            ReportResult::Failed(error) if current => {
+                self.set_report_error(queued, ReportError::Upload(error), cx);
             }
-            ReportResult::Posted(Some(Err(error))) | ReportResult::Failed(error) => {
-                self.report_error = Some(error);
+            ReportResult::Posted(result) if current => {
+                self.set_report_error(queued, ReportError::Confirmation(result.err()), cx);
             }
-            ReportResult::Posted(None) | ReportResult::Canceled => {}
+            ReportResult::Posted(_) | ReportResult::Failed(_) | ReportResult::Canceled => {}
         }
     }
 
-    fn retry_report(&mut self, scope: Scope, mut queued: Queued, cx: &mut Context<Self>) {
-        queued.retried = true;
+    fn set_report_error(&mut self, queued: Queued, error: ReportError, cx: &App) {
+        let (event, detail) = match &error {
+            ReportError::Upload(error) => ("观看进度上报失败", error.diagnostic()),
+            ReportError::Confirmation(error) => (
+                "云端观看进度未确认",
+                error.as_ref().map_or("未找到匹配的进度", RequestError::diagnostic),
+            ),
+        };
+        let local = local_data(cx);
+        cx.background_executor()
+            .spawn(async move { local.record_error(event, detail) })
+            .detach();
+        self.failed_report = Some(FailedReport { queued, error });
+    }
+
+    fn retry_report(&mut self, scope: Scope, queued: Queued, due: FrameInstant, cx: &mut Context<Self>) {
         let task = cx.spawn(async move |sync, cx| {
-            cx.background_executor().timer(REPORT_RETRY_DELAY).await;
+            let executor = cx.background_executor();
+            executor.timer(due.saturating_duration_since(executor.now())).await;
             let _ = sync.update(cx, |sync, cx| {
                 if matches!(sync.runner, Runner::RetryWait { .. }) {
                     sync.runner = Runner::Idle;
@@ -858,7 +999,7 @@ mod tests {
         Queued {
             uid: id(uid),
             sequence: 0,
-            retried: false,
+            attempt: Attempt::Post,
             report: WatchReport {
                 season: None,
                 bvid: Bvid::from_aid(aid).unwrap(),
@@ -869,6 +1010,112 @@ mod tests {
                 },
             },
         }
+    }
+
+    #[test]
+    fn delayed_confirmation_checks_at_two_and_five_seconds_without_reposting() {
+        let now = FrameInstant::now();
+        let timeout = RequestError::Network(app_core::network::NetworkFailure::Timeout);
+        let failed = ReportResult::Failed(timeout.clone());
+        assert_eq!(
+            failed.retry(Attempt::Post, now),
+            Some((Attempt::RetryPost, now + REPORT_RETRY_DELAY))
+        );
+        assert_eq!(failed.retry(Attempt::RetryPost, now), None);
+
+        let confirmed = ReportResult::Posted(Ok(Some(queued(10, 1, 101).report.point)));
+        let denied = ReportResult::Posted(Err(RequestError::PermissionDenied));
+        for result in [ReportResult::Posted(Ok(None)), ReportResult::Posted(Err(timeout))] {
+            let (first, due) = result.retry(Attempt::Post, now).unwrap();
+            assert!(first.is_check());
+            assert_eq!(due, now + Duration::from_secs(2));
+            assert_eq!(result.retry(Attempt::RetryPost, now), Some((first, due)));
+            let response_at = due + Duration::from_millis(700);
+            let (last, due) = result.retry(first, response_at).unwrap();
+            assert!(last.is_check());
+            assert_eq!(due, now + Duration::from_secs(5));
+            assert_eq!(result.retry(last, due), None);
+            for attempt in [Attempt::Post, first, last] {
+                assert_eq!(denied.retry(attempt, now), None);
+                assert_eq!(confirmed.retry(attempt, now), None);
+            }
+        }
+    }
+
+    #[test]
+    fn manual_retry_preserves_the_failed_report_and_only_reposts_failed_uploads() {
+        use gpui_kit::{TestAppContext, TestDispatcher};
+
+        let app = TestAppContext::build(TestDispatcher::new(0), None);
+        app.update(|cx| {
+            cx.set_global(CurrentSettings(crate::preferences::Settings {
+                watch_sync_enabled: Some(true),
+                ..Default::default()
+            }));
+            cx.set_global(Incognito::Off);
+            init(cx);
+            global(cx).clone().update(cx, |sync, _| {
+                let uid = id(10);
+                sync.shadow.record(ShadowValue::Active { uid, paused: false });
+                for (error, expected) in [
+                    (
+                        ReportError::Upload(RequestError::Retryable("请求失败".into())),
+                        Attempt::RetryPost,
+                    ),
+                    (ReportError::Confirmation(None), Attempt::FinalCheck),
+                ] {
+                    let entry = queued(10, 1, 101);
+                    let report = entry.report.clone();
+                    sync.failed_report = Some(FailedReport { queued: entry, error });
+                    assert!(!sync.queue_retry(id(20)));
+                    assert!(sync.queue_retry(uid));
+                    assert!(!sync.queue_retry(uid));
+                    let Some(Work::Report(_, retry)) = sync.next() else {
+                        unreachable!()
+                    };
+                    assert_eq!(retry.report, report);
+                    assert_eq!(retry.attempt, expected);
+                }
+                sync.shadow.record(ShadowValue::Active { uid, paused: true });
+                assert!(!sync.queue_retry(uid));
+                sync.shadow.record(ShadowValue::Active { uid, paused: false });
+                sync.sequence += 1;
+                assert!(!sync.queue_retry(uid));
+            });
+        });
+    }
+
+    #[test]
+    fn switching_to_incognito_cancels_a_pending_confirmation_without_showing_failure() {
+        use gpui_kit::{TestAppContext, TestDispatcher};
+
+        let app = TestAppContext::build(TestDispatcher::new(0), None);
+        app.update(|cx| {
+            cx.set_global(CurrentSettings(crate::preferences::Settings {
+                watch_sync_enabled: Some(true),
+                ..Default::default()
+            }));
+            cx.set_global(Incognito::Off);
+            init(cx);
+            global(cx).clone().update(cx, |sync, cx| {
+                sync.finish(
+                    Finished::Report(sync.scope(), queued(10, 1, 101), ReportResult::Posted(Ok(None))),
+                    cx,
+                );
+                assert!(matches!(sync.runner, Runner::RetryWait { .. }));
+                assert!(sync.failed_report.is_none());
+            });
+        });
+        app.run_until_parked();
+        app.update(|cx| cx.set_global(Incognito::Temporary));
+        app.dispatcher.advance_clock(FINAL_CHECK_DELAY);
+        app.run_until_parked();
+        app.update(|cx| {
+            let sync = global(cx).read(cx);
+            assert!(matches!(sync.runner, Runner::Idle));
+            assert!(sync.pending.0.is_empty());
+            assert!(sync.failed_report.is_none());
+        });
     }
 
     #[test]

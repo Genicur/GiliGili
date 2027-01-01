@@ -7,7 +7,7 @@ use gpui_kit::{
     accesskit::Role,
     assets::IconName,
     component::{
-        Disableable, Sizable,
+        Disableable, Icon, Sizable,
         button::{Button, ButtonVariants},
         menu::{DropdownMenu, PopupMenuItem},
         tab::Tab,
@@ -86,7 +86,14 @@ impl LibraryView {
         let row = FilterBar::wrapping();
         match self.list {
             LibraryList::History => {
-                let row = row.filter(self.history_source(cx));
+                let row = row.filter(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .child(self.history_source(cx))
+                        .children(self.sync_button(cx)),
+                );
                 if self.history_filter.source == HistorySource::Local
                     || (self.history_categories.is_empty() && self.history_filter.category.is_none())
                 {
@@ -283,15 +290,41 @@ impl LibraryView {
                     .on_click(|_, _, cx| watch_sync::refresh(true, cx))
                     .into_any_element(),
             ),
-            Ok(false) => watch_sync::report_error(cx).map(|error| {
-                let message = error.to_string();
-                ui::caption(self.palette)
-                    .child("进度同步失败")
-                    .id("history-sync-error")
-                    .managed_tooltip(move |window, cx| Tooltip::new(message.clone()).build(window, cx))
-                    .into_any_element()
-            }),
+            Ok(false) => None,
         }
+    }
+
+    fn sync_button(&self, cx: &Context<Self>) -> Option<Button> {
+        let uid = self.account.as_ref()?.uid;
+        let (error, retrying) = watch_sync::report_error(uid, cx)?;
+        let (icon, color, label, message) = match error {
+            watch_sync::ReportError::Upload(error) => (
+                "iconoir/cloud-xmark.svg",
+                self.palette.warning.ink,
+                "重新上报观看进度",
+                format!("进度上报失败，{error}"),
+            ),
+            watch_sync::ReportError::Confirmation(error) => (
+                "iconoir/cloud.svg",
+                self.palette.muted,
+                "重新查询云端进度",
+                error.as_ref().map_or_else(
+                    || "进度已上报，云端暂未返回匹配的记录。".to_owned(),
+                    |error| format!("进度已上报，查询云端记录失败。{error}"),
+                ),
+            ),
+        };
+        Some(
+            Button::new("history-sync-error")
+                .size(CONTROL_HEIGHT)
+                .ghost()
+                .icon(Icon::empty().path(icon).text_color(rgb(color)))
+                .accessibility_label(label)
+                .tooltip(format!("{message}\n点击{label}"))
+                .loading(retrying)
+                .disabled(self.actions.working() || self.selection.is_some())
+                .on_click(move |_, _, cx| watch_sync::retry_failed_report(uid, cx)),
+        )
     }
 
     fn selection_bar(&self, cx: &Context<Self>) -> Option<BatchBar> {

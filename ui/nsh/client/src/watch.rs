@@ -18,7 +18,6 @@ use app_core::{
     network::Priority,
     watch_sync::{
         ResumeMerge, SeasonWatch, WatchReport, WatchSession, merge_resume, resolve_resume,
-        same_checkpoint,
     },
 };
 use media_core::{playback::Phase, time::Instant};
@@ -303,7 +302,7 @@ fn post(
         report.point.cid,
         report.season.map(|s| s.target),
     )?;
-    if let Some(point) = remote.filter(|p| same_checkpoint(*p, report.point)) {
+    if let Some(point) = remote.and_then(|point| report.confirmed_by(point)) {
         client.save(move |app| {
             if scope.current(app)? {
                 app.history()

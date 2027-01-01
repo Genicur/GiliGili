@@ -114,6 +114,8 @@ icons! {
     "clock-rotate-right" => "clock-rotate-right",
     "close" => "xmark",
     "closed-captions-tag" => "closed-captions-tag",
+    "cloud" => "cloud",
+    "cloud-xmark" => "cloud-xmark",
     "coins" => "coins",
     "coins-solid" => "coins-solid",
     "collapse" => "collapse",
