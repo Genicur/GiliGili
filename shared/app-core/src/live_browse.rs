@@ -28,6 +28,7 @@ pub struct LiveRoomCard {
     pub title: String,
     pub streamer_id: Option<NonZeroU64>,
     pub streamer: Option<String>,
+    pub streamer_avatar: Option<String>,
     pub area: Option<String>,
     pub cover: Option<String>,
     pub first_frame: Option<String>,

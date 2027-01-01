@@ -6276,6 +6276,10 @@ impl LiveDirectory for LiveRemote {
                                     .and_then(Value::as_u64)
                                     .and_then(NonZeroU64::new),
                                 streamer: r.get("uname").and_then(Value::as_str).map(str::to_owned),
+                                streamer_avatar: r
+                                    .get("face")
+                                    .and_then(Value::as_str)
+                                    .and_then(|u| proxy_image_url(&self.media_base, u)),
                                 area: r.get("area_name").and_then(Value::as_str).map(str::to_owned),
                                 cover: r
                                     .get("cover")
@@ -6355,6 +6359,10 @@ impl LiveDirectory for LiveRemote {
                             title: r.get("title")?.as_str()?.to_owned(),
                             streamer_id: r.get("uid").and_then(Value::as_u64).and_then(NonZeroU64::new),
                             streamer: r.get("uname").and_then(Value::as_str).map(str::to_owned),
+                            streamer_avatar: r
+                                .get("face")
+                                .and_then(Value::as_str)
+                                .and_then(|u| proxy_image_url(&self.media_base, u)),
                             area: r
                                 .get("area_name_v2")
                                 .or_else(|| r.get("area_name"))
@@ -6454,6 +6462,10 @@ impl LiveDirectory for LiveRemote {
                             title: r.get("title")?.as_str()?.to_owned(),
                             streamer_id: r.get("uid").and_then(Value::as_u64).and_then(NonZeroU64::new),
                             streamer: r.get("uname").and_then(Value::as_str).map(str::to_owned),
+                            streamer_avatar: r
+                                .get("face")
+                                .and_then(Value::as_str)
+                                .and_then(|u| proxy_image_url(&self.media_base, u)),
                             area: r.get("area_name").and_then(Value::as_str).map(str::to_owned),
                             cover: r
                                 .get("cover")

@@ -427,6 +427,7 @@ mod tests {
             title: id.to_string(),
             streamer_id: None,
             streamer: None,
+            streamer_avatar: None,
             area: None,
             cover: None,
             first_frame: None,

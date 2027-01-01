@@ -654,6 +654,25 @@ mod tests {
     }
 
     #[test]
+    fn followed_page_fills_missing_avatar_without_replacing_live_state() {
+        let mut feed = Feed::new(FeedTab::All, Some(NonZeroU64::MIN));
+        let mut live = FollowedAuthor {
+            room: NonZeroU64::new(13),
+            has_update: false,
+            ..followed_author(3)
+        };
+        feed.replace_followed_head(Page {
+            items: vec![live.clone()],
+            next: Some("more".into()),
+        });
+        let mut later = followed_author(3);
+        later.person.avatar = Some("https://i0.hdslb.com/bfs/face/3.jpg".into());
+        live.person.avatar = later.person.avatar.clone();
+        feed.receive_followed(Ok(Page { items: vec![later], next: None }), Some("more"));
+        assert_eq!(feed.followed.rows, [live]);
+    }
+
+    #[test]
     fn followed_author_filter_keeps_the_all_tab_and_both_all_controls_reset_it() {
         let mut feed = Feed::new(FeedTab::All, Some(NonZeroU64::MIN));
         assert!(feed.shows_followed());

@@ -1311,6 +1311,7 @@ mod tests {
             live: true,
             streamer_id: None,
             streamer: None,
+            streamer_avatar: None,
             cover: None,
             first_frame: None,
             online: Some(id),

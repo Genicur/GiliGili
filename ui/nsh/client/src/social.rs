@@ -1071,7 +1071,11 @@ mod tests {
             person: Person {
                 id: NonZeroU64::new(uid).unwrap(),
                 name: "同名".into(),
-                avatar: Some("https://example.invalid/avatar.jpg".into()),
+                avatar: match uid {
+                    1 => Some("https://example.invalid/avatar.jpg".into()),
+                    3 => None,
+                    _ => Some(format!("https://i0.hdslb.com/bfs/face/up-{uid}.jpg")),
+                },
             },
             has_update: uid == 2 || uid == 99,
             room: None,
@@ -1081,6 +1085,7 @@ mod tests {
             title: String::new(),
             streamer_id: NonZeroU64::new(uid),
             streamer: Some("同名".into()),
+            streamer_avatar: Some(format!("https://i0.hdslb.com/bfs/face/live-{uid}.jpg")),
             area: None,
             cover: None,
             first_frame: None,
@@ -1095,10 +1100,15 @@ mod tests {
         assert!(!strip.has_more);
         let authors = strip.authors;
         assert_eq!(authors.len(), 3);
-        assert!(authors.iter().all(|author| author.avatar.is_none()));
+        let avatar = |name: &str| {
+            crate::rich::thumbnail(&format!("https://i0.hdslb.com/bfs/face/{name}.jpg"), 128)
+                .unwrap()
+        };
+        assert_eq!(authors[0].avatar, Some(avatar("live-3")));
         assert_eq!(authors[0].room, NonZeroU64::new(13));
         assert!(authors[1].has_update && authors[1].room.is_none());
         assert_eq!(authors[2].id, NonZeroU64::MIN);
+        assert!(authors[2].avatar.is_none());
 
         let rooms = app_core::live_browse::followed_rooms(|number| {
             let rooms = match number.get() {
@@ -1115,7 +1125,9 @@ mod tests {
         assert!(strip.has_more);
         assert_eq!(strip.authors.len(), 32);
         assert_eq!(strip.authors[0].room, NonZeroU64::new(110));
+        assert_eq!(strip.authors[0].avatar, Some(avatar("up-100")));
         assert_eq!(strip.authors[1].room, NonZeroU64::new(111));
+        assert_eq!(strip.authors[1].avatar, Some(avatar("live-101")));
         assert_eq!(strip.authors[2].id.get(), 2);
         assert_eq!(strip.authors[3].id.get(), 99);
         assert_eq!(strip.authors[4].id.get(), 1);

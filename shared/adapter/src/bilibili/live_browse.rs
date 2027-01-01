@@ -250,6 +250,7 @@ struct Room {
     roomid: Option<u64>,
     title: Option<String>,
     uname: Option<String>,
+    face: Option<String>,
     area_name: Option<String>,
     cover: Option<String>,
     system_cover: Option<String>,
@@ -275,6 +276,7 @@ impl Room {
                 .and_then(NonZeroU64::new)
                 .or_else(|| self.uid.as_str()?.parse().ok()),
             streamer: self.uname.filter(|name| !name.trim().is_empty()),
+            streamer_avatar: self.face.as_deref().and_then(image_url).map(Into::into),
             area: self.area_name.filter(|area| !area.trim().is_empty()),
             cover: self
                 .cover
@@ -291,6 +293,18 @@ impl Room {
 mod tests {
     use super::*;
     use app_core::accounts::{Account, Cookies, LoginMethod};
+
+    #[test]
+    fn followed_room_keeps_the_streamer_avatar_separate_from_the_cover() {
+        let room: Room = serde_json::from_value(serde_json::json!({
+            "roomid": 8, "uid": 42, "uname": "示例", "live_status": 1,
+            "face": "//i0.hdslb.com/bfs/face/42.jpg",
+            "room_cover": "https://i0.hdslb.com/bfs/live/8.jpg"
+        }))
+        .unwrap();
+        let card = room.into_card().unwrap();
+        assert_eq!(card.streamer_avatar.as_deref(), Some("https://i0.hdslb.com/bfs/face/42.jpg"));
+    }
 
     #[test]
     fn streamers_are_identified_only_by_valid_user_ids() {

@@ -178,6 +178,7 @@ mod tests {
             title: String::new(),
             streamer_id: None,
             streamer: None,
+            streamer_avatar: None,
             area: None,
             cover: None,
             first_frame: None,

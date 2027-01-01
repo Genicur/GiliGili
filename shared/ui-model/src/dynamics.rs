@@ -14,23 +14,39 @@ use url::Url;
 use crate::content_links;
 
 pub fn merge_followed(authors: &mut Vec<FollowedAuthor>, rooms: &[LiveRoomCard]) {
-    let mut positions = HashMap::new();
-    authors.retain(|author| {
-        let index = positions.len();
-        let Entry::Vacant(entry) = positions.entry(author.person.id) else {
-            return false;
-        };
-        entry.insert(index);
-        true
-    });
+    let mut positions = HashMap::with_capacity(authors.len());
+    for index in 0..authors.len() {
+        let next = positions.len();
+        match positions.entry(authors[index].person.id) {
+            Entry::Vacant(entry) => {
+                entry.insert(next);
+                authors.swap(next, index);
+            }
+            Entry::Occupied(entry) => {
+                let first = *entry.get();
+                if authors[first].person.avatar.is_none() {
+                    authors[first].person.avatar = authors[index].person.avatar.take();
+                }
+            }
+        }
+    }
+    authors.truncate(positions.len());
     for room in rooms.iter().filter(|room| room.live) {
         let Some(id) = room.streamer_id else { continue };
         if let Some(&index) = positions.get(&id) {
-            authors[index].room.get_or_insert(room.room);
+            let author = &mut authors[index];
+            author.room.get_or_insert(room.room);
+            if author.person.avatar.is_none() {
+                author.person.avatar.clone_from(&room.streamer_avatar);
+            }
         } else if let Some(name) = &room.streamer {
             positions.insert(id, authors.len());
             authors.push(FollowedAuthor {
-                person: Person { id, name: name.clone(), avatar: None },
+                person: Person {
+                    id,
+                    name: name.clone(),
+                    avatar: room.streamer_avatar.clone(),
+                },
                 has_update: false,
                 room: Some(room.room),
             });
