@@ -187,6 +187,8 @@ jobs:
             [giligili-macos-x64.dmg]='macOS · Intel 芯片 · DMG'
             [giligili-windows-x64.exe]='Windows · x64 · EXE'
             [giligili-windows-arm64.exe]='Windows · ARM64 · EXE'
+            [giligili-windows-x64.portable.zip]='Windows · x64 · 便携版 ZIP'
+            [giligili-windows-arm64.portable.zip]='Windows · ARM64 · 便携版 ZIP'
             [giligili-linux-x64.AppImage]='Linux · x64 · AppImage'
             [giligili-linux-arm64.AppImage]='Linux · ARM64 · AppImage'
             [giligili-linux-x64.flatpak]='Linux · x64 · Flatpak'

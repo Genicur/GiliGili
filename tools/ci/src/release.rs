@@ -87,6 +87,8 @@ fn package_key(platform: Platform, name: &str) -> Option<&'static str> {
             "giligili-macos-x64.dmg" => Some("macos-x64-dmg"),
             "giligili-windows-x64.exe" => Some("windows-x64-exe"),
             "giligili-windows-arm64.exe" => Some("windows-arm64-exe"),
+            "giligili-windows-x64.portable.zip" => Some("windows-x64-portable"),
+            "giligili-windows-arm64.portable.zip" => Some("windows-arm64-portable"),
             _ => None,
         },
         Platform::Android => match name {
@@ -106,15 +108,6 @@ fn package_key(platform: Platform, name: &str) -> Option<&'static str> {
         },
     }
 }
-
-const REQUIRED_DESKTOP_KEYS: [&str; 6] = [
-    "linux-x64-appimage",
-    "linux-arm64-appimage",
-    "macos-arm64-dmg",
-    "macos-x64-dmg",
-    "windows-x64-exe",
-    "windows-arm64-exe",
-];
 
 fn sha256_file(path: &Path) -> Result<(u64, String)> {
     let mut file = fs::File::open(path).with_context(|| format!("Opening {}", path.display()))?;
@@ -205,19 +198,20 @@ pub fn build_manifest(args: &ManifestArgs<'_>) -> Result<Value> {
         args.platform.as_str(),
         args.assets_dir.display()
     );
-    if args.platform == Platform::Android {
-        for file in include_str!("../../../.github/android-installers").lines() {
-            let key = package_key(Platform::Android, file).context("Unknown Android installer")?;
-            ensure!(packages.contains_key(key), "Missing required Android package {file}");
-        }
-    }
-    if args.platform == Platform::Desktop {
-        for key in REQUIRED_DESKTOP_KEYS {
-            ensure!(
-                packages.contains_key(key),
-                "Missing required desktop package {key} in {}",
-                args.assets_dir.display()
-            );
+    let required = match args.platform {
+        Platform::Android => include_str!("../../../.github/android-installers"),
+        Platform::Desktop => include_str!("../../../.github/desktop-installers"),
+        Platform::Ios | Platform::Tvos => "",
+    };
+    let require = |name: &str| -> Result<()> {
+        let key = package_key(args.platform, name).with_context(|| format!("Unknown package {name}"))?;
+        ensure!(packages.contains_key(key), "Missing required package {name}");
+        Ok(())
+    };
+    for file in required.lines() {
+        require(file)?;
+        if let Some(stem) = file.strip_suffix(".exe") {
+            require(&format!("{stem}.portable.zip"))?;
         }
     }
 
@@ -394,6 +388,7 @@ pub fn render_release_notes(
                 let link_text = match ext {
                     "dmg" => "下载安装包 (.dmg)",
                     "exe" => "独立安装包 (.exe)",
+                    "portable.zip" => "便携版 (.zip)",
                     "flatpak" => "Flatpak",
                     "pkg.tar.zst" => "二进制包",
                     other => other,
@@ -792,18 +787,49 @@ mod tests {
         });
         assert!(downgrade.is_err());
 
-        let incomplete_desktop = build_manifest(&ManifestArgs {
+        Ok(())
+    }
+
+    #[test]
+    fn windows_portable_packages_have_separate_updates_and_download_links() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        for installer in include_str!("../../../.github/desktop-installers").lines() {
+            fs::write(dir.path().join(installer), b"installer")?;
+        }
+        let args = ManifestArgs {
             platform: Platform::Desktop,
             channel: Channel::Stable,
             version: "0.2.0",
             tag: "v0.2.0",
-            build: 1,
+            build: 3,
             repo: "mengdehong/GiliGili",
             published_at: "2026-12-27T00:00:00Z",
             assets_dir: dir.path(),
             existing: None,
-        });
-        assert!(incomplete_desktop.is_err());
+        };
+        assert!(build_manifest(&args).is_err());
+        for arch in ["x64", "arm64"] {
+            fs::write(dir.path().join(format!("giligili-windows-{arch}.portable.zip")), b"zip")?;
+        }
+        let manifest = build_manifest(&args)?;
+        let notes = render_release_notes(
+            args.tag,
+            args.repo,
+            &BTreeSet::from([Platform::Desktop]),
+            dir.path(),
+            &[],
+            None,
+        )?;
+        for arch in ["x64", "arm64"] {
+            let packages = &manifest["packages"];
+            assert_eq!(
+                packages[format!("windows-{arch}-exe")]["name"],
+                format!("giligili-windows-{arch}.exe")
+            );
+            let name = format!("giligili-windows-{arch}.portable.zip");
+            assert_eq!(packages[format!("windows-{arch}-portable")]["name"], name);
+            assert!(notes.contains(&format!("v0.2.0/{name})")));
+        }
         Ok(())
     }
 

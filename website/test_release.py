@@ -54,6 +54,8 @@ class PublishTests(unittest.TestCase):
         self.assertNotIn("@SOURCES@", html)
         self.assertNotIn("@MIRROR@", html)
         self.assertNotIn("giligili-linux-x64.flatpak", html)
+        self.assertNotIn(".portable.zip", html)
+        self.assertNotIn("userdata", html)
         self.assertIn(
             '<button data-source="https://orange.giligili.wenmou.top:8443/releases/v1.2.3/" aria-pressed="true">直连</button>',
             html,
@@ -70,6 +72,19 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(sums, "".join("a" * 64 + f"  {name}\n" for name in sorted(self.required)))
         for name in self.required:
             self.assertIn(f"https://orange.giligili.wenmou.top:8443/releases/v1.2.3/{name}", html)
+
+    def test_portable_downloads_follow_available_architectures_and_have_checksums(self):
+        for arch in ("x64", "arm64"):
+            name = f"giligili-windows-{arch}.portable.zip"
+            self.assets.append({"name": name, "size": 1048576, "digest": "sha256:" + "b" * 64})
+        self.publish()
+        html = self.index.read_text()
+        sums = (self.site / "releases/v1.2.3/SHA256SUMS").read_text()
+        self.assertIn("userdata", html)
+        for arch in ("x64", "arm64"):
+            name = f"giligili-windows-{arch}.portable.zip"
+            self.assertIn(f"/releases/v1.2.3/{name}", html)
+            self.assertIn("b" * 64 + f"  {name}", sums)
 
     def test_fallback_to_cloudflare_when_direct_mirror_unavailable(self):
         self.fail_hosts.add("orange.giligili.wenmou.top")

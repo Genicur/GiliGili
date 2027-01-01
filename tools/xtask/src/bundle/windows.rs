@@ -78,6 +78,32 @@ fn output(path: &Path, extension: &str) -> Result<PathBuf> {
     Ok(absolute)
 }
 
+fn portable_zip(payload: &Path, output: &Path) -> Result<()> {
+    use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
+
+    let mut zip = ZipWriter::new(fs::File::create(output)?);
+    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    zip.start_file("portable.flag", options)?;
+    let mut files = vec![PathBuf::from("giligili.exe")];
+    for entry in fs::read_dir(payload)? {
+        let name = PathBuf::from(entry?.file_name());
+        if name.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("dll")) {
+            files.push(name);
+        }
+    }
+    files.sort();
+    for name in files {
+        zip.start_file(name.to_str().context("Invalid DLL name")?, options)?;
+        std::io::copy(&mut fs::File::open(payload.join(name))?, &mut zip)?;
+    }
+    for name in ["bin/gili.exe", "bin/giligili.exe"] {
+        zip.start_file(name, options)?;
+        std::io::copy(&mut fs::File::open(payload.join("launcher.exe"))?, &mut zip)?;
+    }
+    zip.finish()?;
+    Ok(())
+}
+
 pub(super) fn bundle(bundle: Bundle<'_>, mpv: &Path, mingw: &Path, msix: Option<&Path>) -> Result<()> {
     let name = product(bundle.binary, &bundle.version)?;
     let version = &bundle.version;
@@ -107,6 +133,7 @@ pub(super) fn bundle(bundle: Bundle<'_>, mpv: &Path, mingw: &Path, msix: Option<
             .args(["--edition=2024", "-Copt-level=z", "-Cstrip=symbols", "-o"])
             .arg(&launcher),
     )?;
+    portable_zip(payload, &installer.with_extension("portable.zip"))?;
     execute(
         Command::new(tool("ISCC.exe")?)
             .args([

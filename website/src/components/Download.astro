@@ -23,6 +23,8 @@ const desktopPlatforms = [
     packages: [
       ['安装程序', 'x64 · EXE', 'giligili-windows-x64.exe'],
       ['安装程序', 'ARM64 · EXE', 'giligili-windows-arm64.exe'],
+      ['便携版', 'x64 · ZIP', 'giligili-windows-x64.portable.zip'],
+      ['便携版', 'ARM64 · ZIP', 'giligili-windows-arm64.portable.zip'],
     ],
     command: ['winget 安装命令', 'winget install 9NWJWFPPWDZQ'] as const,
   },
@@ -146,6 +148,13 @@ const tvPlatforms = [
             ))}
           </div>
 
+          {id === 'windows' && (
+            <>
+              {publish && '@OPTIONAL:giligili-windows-x64.portable.zip@'}
+              <p class="dl-portable">便携版请完整解压后运行。升级时保留 userdata，其中含登录凭据，请勿分享。</p>
+              {publish && '@END@'}
+            </>
+          )}
           <div class="dl-col-foot">
             <Command label={command[0]} command={command[1]} />
           </div>

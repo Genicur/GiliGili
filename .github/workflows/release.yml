@@ -856,17 +856,18 @@ jobs:
         include:
           - runner: windows-2025
             target: x86_64-pc-windows-gnu
-            package: windows-x64.exe
+            cpu: x64
             msystem: UCRT64
             msix: giligili-windows-x64.msix
           - runner: windows-11-arm
             target: aarch64-pc-windows-msvc
-            package: windows-arm64.exe
+            cpu: arm64
             msystem: CLANGARM64
     env:
       BUILD_SYSTEM: ${{ matrix.runner }}-${{ matrix.msystem }}
       RUST_TARGET: ${{ matrix.target }}
-      ARTIFACT_NAME: giligili-${{ matrix.package }}
+      ARTIFACT_NAME: giligili-windows-${{ matrix.cpu }}.exe
+      PORTABLE_NAME: giligili-windows-${{ matrix.cpu }}.portable.zip
       WINDOWS_MSIX_NAME: ${{ inputs.preview_version == '' && matrix.msix || '' }}
       RELEASE_PROFILE: dist
 
@@ -928,9 +929,32 @@ jobs:
           if ($env:WINDOWS_MSIX_NAME) { $msix += "dist/$env:WINDOWS_MSIX_NAME" }
           cargo run --profile ci --locked -p xtask -- bundle windows "$env:RELEASE_BINARY" "dist/$env:ARTIFACT_NAME" "$env:RELEASE_RESOURCES" "$env:MPV_DIR" "$env:MINGW_BIN" @msix
 
+      - name: Verify portable storage and upgrade
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $zip = "dist/$env:PORTABLE_NAME"
+          $app = Join-Path $env:RUNNER_TEMP 'GiliGili 便携版'
+          Expand-Archive -LiteralPath $zip -DestinationPath $app
+          & "$app/bin/gili.exe" default gui
+          $moved = "$app moved"
+          Move-Item -LiteralPath $app -Destination $moved
+          Expand-Archive -LiteralPath $zip -DestinationPath $moved -Force
+          $settings = "$moved/userdata/settings/cli.json"
+          if ((Get-Content -LiteralPath $settings -Raw | ConvertFrom-Json).default_mode -ne 'gui') {
+            throw 'Portable upgrade lost terminal settings'
+          }
+          & "$moved/bin/giligili.exe" default web
+          if ((Get-Content -LiteralPath $settings -Raw | ConvertFrom-Json).default_mode -ne 'web') {
+            throw 'Moved portable app wrote to the wrong directory'
+          }
+
       - *upload-tui
       - *upload-web
       - *upload-desktop
+      - uses: ./.github/actions/upload-release-file
+        with:
+          name: ${{ env.PORTABLE_NAME }}
       - if: env.WINDOWS_MSIX_NAME != ''
         uses: ./.github/actions/upload-release-file
         with:

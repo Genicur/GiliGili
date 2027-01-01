@@ -288,9 +288,10 @@ fn has_platform_installers(platform: StagePlatform, artifacts: &[Artifact]) -> b
                 contains(name)
                     && (platform != StagePlatform::Desktop
                         || name.rsplit_once('.').is_some_and(|(stem, _)| {
-                            ["tui", "web"]
-                                .iter()
-                                .all(|mode| contains(&format!("{stem}-{mode}.ggf")))
+                            (!name.ends_with(".exe") || contains(&format!("{stem}.portable.zip")))
+                                && ["tui", "web"]
+                                    .iter()
+                                    .all(|mode| contains(&format!("{stem}-{mode}.ggf")))
                         }))
             })
         }
@@ -515,7 +516,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn desktop_release_requires_components_for_every_installer() -> Result<()> {
+    fn desktop_release_requires_components_and_both_portable_builds() -> Result<()> {
         let mut assets = Vec::new();
         for installer in include_str!("../../../.github/desktop-installers").lines() {
             let (stem, _) = installer.rsplit_once('.').context("Missing installer extension")?;
@@ -528,8 +529,14 @@ mod tests {
                 assets.push(serde_json::from_value(serde_json::json!({"name": name}))?);
             }
         }
+        for arch in ["x64", "arm64"] {
+            assert!(!has_platform_installers(StagePlatform::Desktop, &assets));
+            let name = format!("giligili-windows-{arch}.portable.zip");
+            assert_eq!(artifact_directory(StagePlatform::Desktop, &name), Some("release"));
+            assets.push(serde_json::from_value(serde_json::json!({"name": name}))?);
+        }
         assert!(has_platform_installers(StagePlatform::Desktop, &assets));
-        assets.pop();
+        assets.retain(|asset| asset.name != "giligili-windows-x64-tui.ggf");
         assert!(!has_platform_installers(StagePlatform::Desktop, &assets));
         Ok(())
     }
