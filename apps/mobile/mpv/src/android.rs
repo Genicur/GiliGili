@@ -136,7 +136,7 @@ pub(super) fn resize(mpv: &Mpv, runtime: &Runtime, width: u32, height: u32) {
     }
 }
 
-#[cfg(any(target_os = "android", test))]
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
 #[derive(PartialEq, Eq)]
 pub(super) struct ReuseKey {
     buffer: Buffer,
@@ -145,7 +145,7 @@ pub(super) struct ReuseKey {
     resume: bool,
 }
 
-#[cfg(any(target_os = "android", test))]
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
 impl ReuseKey {
     pub(super) fn new(request: &Request) -> Option<Self> {
         if request.live
