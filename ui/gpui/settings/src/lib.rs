@@ -581,6 +581,18 @@ impl SettingsView {
                     .into_iter()
                     .any(|title| matches(Card::AboutAndUpdates, title)))
             .then(|| (Card::AboutAndUpdates, self.update_card(cx).id("app-update-card"))),
+            #[cfg(windows)]
+            platform::package::portable_root().and_then(|root| {
+                row(
+                    Card::AboutAndUpdates,
+                    "便携版数据",
+                    "移动或升级前请退出应用，保留 userdata 文件夹。它包含登录凭据，请勿分享。",
+                    crate::controls::secondary_button("portable-userdata")
+                        .label("在资源管理器中显示")
+                        .on_click(move |_, _, cx| cx.reveal_path(root))
+                        .into_any_element(),
+                )
+            }),
             (matches(Card::AboutAndUpdates, updates::CHANNEL) && updates::supports_channels()).then(
                 || {
                     let help = match settings.update_channel {

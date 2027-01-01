@@ -323,8 +323,10 @@ jobs:
       - *install-rust
       - *cache-rust
 
-      - name: Check desktop client and packaging tools
-        run: cargo check --profile ci --locked -p giligili -p xtask
+      - name: Check packaging tools
+        run: cargo check --profile ci --locked -p xtask
+      - name: Test portable desktop instances
+        run: cargo test --profile ci --locked -p giligili --test portable
 
   macos-arm64:
     needs: scope

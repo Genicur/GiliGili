@@ -81,6 +81,8 @@ pub enum PackageKind {
     DmgX64,
     WindowsX64,
     WindowsArm64,
+    WindowsPortableX64,
+    WindowsPortableArm64,
     AndroidUniversalApk,
     AndroidArm64Apk,
     AndroidTvArm64Apk,
@@ -98,6 +100,8 @@ impl PackageKind {
             Self::DmgX64 => "giligili-macos-x64.dmg",
             Self::WindowsArm64 => "giligili-windows-arm64.exe",
             Self::WindowsX64 => "giligili-windows-x64.exe",
+            Self::WindowsPortableX64 => "giligili-windows-x64.portable.zip",
+            Self::WindowsPortableArm64 => "giligili-windows-arm64.portable.zip",
             Self::AndroidUniversalApk => "giligili-android-universal.apk",
             Self::AndroidArm64Apk => "giligili-android.apk",
             Self::AndroidTvArm64Apk => "giligili-android-tv.apk",
@@ -115,6 +119,8 @@ impl PackageKind {
             Self::DmgX64 => "macos-x64-dmg",
             Self::WindowsArm64 => "windows-arm64-exe",
             Self::WindowsX64 => "windows-x64-exe",
+            Self::WindowsPortableX64 => "windows-x64-portable",
+            Self::WindowsPortableArm64 => "windows-arm64-portable",
             Self::AndroidUniversalApk => "android-universal-apk",
             Self::AndroidArm64Apk => "android-arm64-v8a-apk",
             Self::AndroidTvArm64Apk => "android-tv-arm64-v8a-apk",
@@ -131,7 +137,9 @@ impl PackageKind {
             | Self::DmgArm64
             | Self::DmgX64
             | Self::WindowsX64
-            | Self::WindowsArm64 => UpdatePlatform::Desktop,
+            | Self::WindowsArm64
+            | Self::WindowsPortableX64
+            | Self::WindowsPortableArm64 => UpdatePlatform::Desktop,
             Self::AndroidUniversalApk
             | Self::AndroidArm64Apk
             | Self::AndroidTvArm64Apk

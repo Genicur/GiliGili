@@ -18,7 +18,7 @@ use gpui_kit::{
     prelude::*,
     rems,
 };
-use platform::updates::{Handoff, StagedUpdate, UpdateTarget};
+use platform::updates::{Handoff, StagedUpdate, UpdateTarget, available_package};
 
 use crate::{
     SettingsView, application, local_data,
@@ -62,7 +62,7 @@ pub(super) fn supports_channels() -> bool {
         return false;
     }
     static SUPPORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *SUPPORTED.get_or_init(|| UpdateTarget::detect().is_some())
+    *SUPPORTED.get_or_init(|| available_package().is_some())
 }
 
 pub fn check_on_startup(cx: &mut App) {
@@ -220,8 +220,19 @@ impl Card {
             }
             State::Checked { result: Check::Available(release), .. }
             | State::Cancelled(Retry::Download(release)) => {
-                let (detail, action) = if release.package.is_some() {
-                    (
+                let (detail, action) = match release.package.as_deref() {
+                    #[cfg(windows)]
+                    Some(package) if platform::package::portable_root().is_some() => {
+                        let url = package.url.clone();
+                        (
+                            "退出后解压覆盖程序文件，保留 userdata 文件夹",
+                            update_button()
+                                .primary()
+                                .label("下载便携版 ZIP")
+                                .on_click(move |_, _, cx| cx.open_url(url.as_str())),
+                        )
+                    }
+                    Some(_) => (
                         if matches!(state, State::Cancelled(_)) {
                             "已取消更新"
                         } else {
@@ -231,18 +242,19 @@ impl Card {
                             .primary()
                             .label("下载更新")
                             .on_click(|_, _, cx| download_update(cx)),
-                    )
-                } else {
-                    let detail = if UpdateTarget::detect().is_some() {
-                        "该版本尚未提供适用的安装包"
-                    } else if platform::flatpak_id().is_some() {
-                        "请通过 Flatpak 更新，或从发布说明下载新版安装包"
-                    } else if cfg!(target_os = "linux") {
-                        "请通过系统包管理器更新，或安装 AppImage"
-                    } else {
-                        "请通过正式发布的安装包更新"
-                    };
-                    (detail, check_button())
+                    ),
+                    None => {
+                        let detail = if available_package().is_some() {
+                            "该版本尚未提供适用的安装包"
+                        } else if platform::flatpak_id().is_some() {
+                            "请通过 Flatpak 更新，或从发布说明下载新版安装包"
+                        } else if cfg!(target_os = "linux") {
+                            "请通过系统包管理器更新，或安装 AppImage"
+                        } else {
+                            "请通过正式发布的安装包更新"
+                        };
+                        (detail, check_button())
+                    }
                 };
                 let url = release.notes_url.clone();
                 Self {
@@ -479,7 +491,7 @@ fn start_check(cx: &mut App) {
         let result = cx
             .background_executor()
             .spawn(async move {
-                let kind = UpdateTarget::detect().map(|target| target.package_kind());
+                let kind = available_package();
                 let channel = if kind.is_some() {
                     channel
                 } else {

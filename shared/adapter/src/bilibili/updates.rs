@@ -84,6 +84,9 @@ impl UpdateManifest {
                     .packages
                     .remove(kind.manifest_key())
                     .or_else(|| self.packages.into_values().find(|item| item.name == kind.asset_name()));
+                if entry.as_ref().is_some_and(|item| item.name != kind.asset_name()) {
+                    return Err("更新包与当前平台或架构不匹配。".into());
+                }
                 entry
                     .map(|item| parse_package(&self.tag, &item.name, &item.url, item.size, &item.sha256))
                     .transpose()?
@@ -677,6 +680,8 @@ mod tests {
             (PackageKind::AppImageX64, "giligili-linux-x64.AppImage"),
             (PackageKind::WindowsArm64, "giligili-windows-arm64.exe"),
             (PackageKind::WindowsX64, "giligili-windows-x64.exe"),
+            (PackageKind::WindowsPortableX64, "giligili-windows-x64.portable.zip"),
+            (PackageKind::WindowsPortableArm64, "giligili-windows-arm64.portable.zip"),
             (PackageKind::AndroidArm64Apk, "giligili-android.apk"),
             (PackageKind::AndroidTvArm64Apk, "giligili-android-tv.apk"),
         ];
@@ -907,6 +912,37 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn a_portable_update_never_selects_an_installer() {
+        let portable = PackageKind::WindowsPortableX64;
+        let installer = PackageKind::WindowsX64.asset_name();
+        let check = |key: &str| {
+            UpdateManifest {
+                schema: MANIFEST_SCHEMA,
+                platform: UpdatePlatform::Desktop,
+                channel: UpdateChannel::Stable,
+                version: "1.0.0".into(),
+                tag: "v1.0.0".into(),
+                build: None,
+                notes_url: format!("https://github.com/{REPOSITORY}/releases/tag/v1.0.0"),
+                packages: BTreeMap::from([(
+                    key.into(),
+                    ManifestPackage {
+                        name: installer.into(),
+                        url: format!(
+                            "https://github.com/{REPOSITORY}/releases/download/v1.0.0/{installer}"
+                        ),
+                        size: 1,
+                        sha256: "00".repeat(32),
+                    },
+                )]),
+            }
+            .into_release(UpdatePlatform::Desktop, UpdateChannel::Stable, Some(portable))
+        };
+        assert!(check(PackageKind::WindowsX64.manifest_key()).unwrap().package.is_none());
+        assert!(check(portable.manifest_key()).is_err());
     }
 
     #[test]

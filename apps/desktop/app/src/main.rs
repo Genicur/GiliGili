@@ -11,6 +11,12 @@ fn main() {
     #[cfg(target_os = "linux")]
     memory_allocator::initialize_linux();
 
+    #[cfg(windows)]
+    if let Err(error) = initialize_storage() {
+        platform::package::report_startup_error(&error);
+        std::process::exit(1);
+    }
+
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     if let Some(status) = platform::uninstall::run_helper(storage::uninstall::clear) {
         std::process::exit(status);
@@ -45,4 +51,13 @@ fn main() {
         },
         target,
     );
+}
+
+#[cfg(windows)]
+fn initialize_storage() -> std::io::Result<()> {
+    if let Some(root) = platform::package::initialize_portable()? {
+        storage::set_roots(root.to_owned(), root.join("cache"))?;
+        media_mpv_desktop::set_interpolation_directory(root.join("data/interpolation"))?;
+    }
+    Ok(())
 }

@@ -252,7 +252,12 @@ fn verify_peer(stream: &Stream) -> io::Result<()> {
 #[cfg(windows)]
 fn socket_name() -> io::Result<String> {
     let session = session_id(std::process::id())?;
-    Ok(if crate::package::is_packaged()? {
+    Ok(if let Some(root) = crate::package::portable_root() {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hash = DefaultHasher::new();
+        root.canonicalize()?.hash(&mut hash);
+        format!("giligili.{session}.portable.{:016x}.links", hash.finish())
+    } else if crate::package::is_packaged()? {
         format!("giligili.{session}.package.links")
     } else {
         format!("giligili.{session}.links")

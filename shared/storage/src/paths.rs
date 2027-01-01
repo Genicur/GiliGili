@@ -65,11 +65,43 @@ pub fn set_roots(files: PathBuf, cache: PathBuf) -> io::Result<()> {
     bind(Roots::private(files, cache))
 }
 
+#[cfg(windows)]
+pub const COMPONENT_PORTABLE_ROOT: &str = "GILIGILI_COMPONENT_PORTABLE_ROOT";
+
+#[cfg(not(any(target_os = "android", target_os = "ios", target_os = "tvos")))]
+fn component_portable_root() -> Option<PathBuf> {
+    #[cfg(windows)]
+    return std::env::var_os(COMPONENT_PORTABLE_ROOT).map(PathBuf::from);
+    #[cfg(not(windows))]
+    None
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios", target_os = "tvos")))]
+pub fn terminal_directories() -> io::Result<(PathBuf, PathBuf)> {
+    if let Some(root) = component_portable_root() {
+        if !root.is_absolute() {
+            return Err(io::Error::other("无效的便携目录"));
+        }
+        return Ok((root.join("tui"), root.join("cache/tui")));
+    }
+    let private = |base: Option<PathBuf>| {
+        base.map(|path| path.join("giligili-tui"))
+            .ok_or_else(|| io::Error::other("找不到用户数据目录"))
+    };
+    let data = private(dirs::data_local_dir())?;
+    let mut cache = private(dirs::cache_dir())?;
+    if cache == data {
+        cache.push("cache");
+    }
+    Ok((data, cache))
+}
+
 #[cfg(not(any(target_os = "android", target_os = "ios", target_os = "tvos")))]
 pub fn set_terminal_roots(files: PathBuf, cache: PathBuf) -> io::Result<()> {
     let base = files.parent().ok_or_else(|| io::Error::other("找不到用户数据目录"))?;
     bind(Roots {
-        accounts: base.join(APPLICATION_DIRECTORY),
+        accounts: component_portable_root()
+            .map_or_else(|| base.join(APPLICATION_DIRECTORY), |root| root.join("data")),
         files: files.join(APPLICATION_DIRECTORY),
         cache: cache.join(APPLICATION_DIRECTORY),
     })

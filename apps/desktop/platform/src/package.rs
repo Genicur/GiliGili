@@ -1,4 +1,9 @@
-use std::{env, io, path::PathBuf, ptr};
+use std::{
+    env, fs, io,
+    path::{Path, PathBuf},
+    ptr,
+    sync::OnceLock,
+};
 
 use windows_sys::Win32::{
     Foundation::{
@@ -8,6 +13,49 @@ use windows_sys::Win32::{
     Storage::Packaging::Appx::{GetCurrentApplicationUserModelId, GetCurrentPackageFullName},
 };
 use winreg::{RegKey, enums::HKEY_CURRENT_USER};
+
+static PORTABLE_ROOT: OnceLock<PathBuf> = OnceLock::new();
+
+pub fn portable_root() -> Option<&'static Path> {
+    PORTABLE_ROOT.get().map(PathBuf::as_path)
+}
+
+pub fn initialize_portable() -> io::Result<Option<&'static Path>> {
+    let exe = env::current_exe()?;
+    let marker = exe.with_file_name("portable.flag");
+    if !marker.try_exists()? || is_packaged()? {
+        return Ok(None);
+    }
+    if !marker.is_file() || registered_exe().is_some() {
+        return Err(io::Error::other("请将便携版解压到独立目录，保留 portable.flag 文件。"));
+    }
+    let root = exe.with_file_name("userdata");
+    for dir in ["settings", "data", "cache"] {
+        let path = root.join(dir);
+        fs::create_dir_all(&path)?;
+        tempfile::NamedTempFile::new_in(path)?;
+    }
+    tempfile::env::override_temp_dir(&root.join("cache"))
+        .map_err(|_| io::Error::other("临时目录已初始化"))?;
+    PORTABLE_ROOT
+        .set(root)
+        .map_err(|_| io::Error::other("便携目录已初始化"))?;
+    Ok(portable_root())
+}
+
+pub fn report_startup_error(error: &io::Error) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+    let message = format!("无法初始化便携版。请完整解压到可写目录后再试。\n{error}");
+    if crate::attach_parent_console() || env::var_os("GILIGILI_TERMINAL").is_some() {
+        eprintln!("{message}");
+        return;
+    }
+    let message = windows::core::HSTRING::from(message);
+    let title = windows::core::HSTRING::from(crate::APP_NAME);
+    unsafe {
+        MessageBoxW(ptr::null_mut(), message.as_ptr(), title.as_ptr(), MB_ICONERROR | MB_OK);
+    }
+}
 
 pub fn is_packaged() -> io::Result<bool> {
     let mut length = 0;
@@ -60,6 +108,9 @@ pub fn default_apps_settings_url() -> Result<url::Url, url::ParseError> {
 }
 
 pub(crate) fn registered_exe() -> Option<(RegKey, PathBuf)> {
+    if portable_root().is_some() {
+        return None;
+    }
     let uninstall = RegKey::predef(HKEY_CURRENT_USER)
         .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Uninstall")
         .ok()?;
@@ -72,8 +123,10 @@ pub(crate) fn registered_exe() -> Option<(RegKey, PathBuf)> {
     })
 }
 
-pub(crate) fn require_unpacked() -> io::Result<()> {
-    if is_packaged()? {
+pub fn require_system_integration() -> io::Result<()> {
+    if portable_root().is_some() {
+        Err(io::Error::new(io::ErrorKind::Unsupported, "便携版不修改系统注册信息。"))
+    } else if is_packaged()? {
         Err(io::Error::new(io::ErrorKind::Unsupported, "此操作由 Windows 应用包管理。"))
     } else {
         Ok(())

@@ -240,12 +240,12 @@ fn main() -> io::Result<()> {
     crossterm::style::force_color_output(true);
     let _players = video::JoinOnExit;
     let mut session = Session::enter()?;
-    let data = private_root(dirs::data_local_dir())?;
-    let mut cache = private_root(dirs::cache_dir())?;
-    if cache == data {
-        cache.push("cache");
-    }
+    let (data, cache) = storage::terminal_directories()?;
     bridge::prepare(&data, &cache)?;
+    #[cfg(windows)]
+    if env::var_os(storage::COMPONENT_PORTABLE_ROOT).is_some() {
+        tempfile::env::override_temp_dir(&cache).map_err(|_| io::Error::other("临时目录已初始化"))?;
+    }
     if query.len() == 1 && PathBuf::from(&query[0]).is_file() {
         return local::play(
             PathBuf::from(&query[0]).canonicalize()?,
@@ -270,11 +270,6 @@ fn main() -> io::Result<()> {
     );
     bridge::join_workers();
     result
-}
-
-fn private_root(base: Option<PathBuf>) -> io::Result<PathBuf> {
-    base.map(|path| path.join("giligili-tui"))
-        .ok_or_else(|| io::Error::other("找不到用户数据目录"))
 }
 
 fn rgb(value: u32) -> [u8; 3] {

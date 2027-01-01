@@ -7,11 +7,13 @@ pub mod history;
 pub mod offline;
 mod paths;
 pub use paths::cache_dir;
+#[cfg(windows)]
+pub use paths::COMPONENT_PORTABLE_ROOT;
 #[cfg(feature = "test-roots")]
 pub use paths::reset_roots_for_test;
 pub use paths::set_roots;
 #[cfg(not(any(target_os = "android", target_os = "ios", target_os = "tvos")))]
-pub use paths::set_terminal_roots;
+pub use paths::{set_terminal_roots, terminal_directories};
 pub mod reset;
 pub mod settings;
 pub mod snapshots;

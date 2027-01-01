@@ -236,6 +236,10 @@ fn overlap(a: Bounds<Pixels>, b: Bounds<Pixels>) -> u64 {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn state_path(file: &str) -> Option<PathBuf> {
+    #[cfg(windows)]
+    if let Some(root) = crate::package::portable_root() {
+        return Some(root.join("settings").join(file));
+    }
     Some(dirs::config_dir()?.join(crate::APP_ID).join(file))
 }
 

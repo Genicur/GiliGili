@@ -40,6 +40,8 @@ zh_cn.SelectTasksLabel2=请选择要执行的附加任务，然后点击“安�
 [CustomMessages]
 en.Terminal=Add gili and giligili to the user PATH before Microsoft Store aliases
 zh_cn.Terminal=将 gili 和 giligili 添加到当前用户的 PATH，优先于商店版
+en.PortableDirectory=This folder contains a portable copy of {#APP_NAME}. Choose a different folder.
+zh_cn.PortableDirectory=此目录包含 {#APP_NAME} 便携版，请选择其他安装目录。
 en.TerminalConflict=The command directory contains conflicting files or its path contains a semicolon. Change the installation folder or deselect the PATH option.
 zh_cn.TerminalConflict=命令目录包含同名文件或路径含分号，请更换安装位置或取消添加到 PATH。
 en.TerminalFailed=Could not update the user PATH.
@@ -409,6 +411,11 @@ var
   Directory: String;
 begin
   Result := '';
+  if FileExists(AddBackslash(WizardDirValue) + 'portable.flag') then
+  begin
+    Result := CustomMessage('PortableDirectory');
+    Exit;
+  end;
   Directory := AddBackslash(WizardDirValue) + 'bin';
   SkipLaunchers := WizardIsTaskSelected('terminal') and
     ((Pos(';', Directory) > 0) or LauncherConflict(Directory + '\gili.exe') or

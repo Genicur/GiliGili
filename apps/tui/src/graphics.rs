@@ -435,7 +435,7 @@ fn create_temp_file() -> io::Result<tempfile::NamedTempFile> {
     if let Ok(file) = builder.tempfile_in("/dev/shm") {
         return Ok(file);
     }
-    builder.tempfile_in(env::temp_dir())
+    builder.tempfile()
 }
 
 impl Drop for Uploads {
