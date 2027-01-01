@@ -287,10 +287,6 @@ fn encoded_header(value: &impl Message) -> Result<HeaderValue, RequestError> {
     HeaderValue::from_str(&STANDARD.encode(value.encode_to_vec())).map_err(|_| invalid_response())
 }
 
-fn is_hdr_quality(quality: u32) -> bool {
-    matches!(quality, 125 | 126 | 129)
-}
-
 fn positive_u64(value: i64) -> Option<u64> {
     u64::try_from(value).ok().filter(|value| *value > 0)
 }
@@ -470,9 +466,6 @@ fn playback_catalog(reply: PlayViewReply) -> Option<StreamCatalog> {
         let Some(quality) = positive_u32(stream_info.quality) else {
             continue;
         };
-        if is_hdr_quality(quality) {
-            continue;
-        }
         let Some(video) = stream.dash_video else {
             continue;
         };
@@ -666,15 +659,22 @@ mod tests {
     #[test]
     fn app_reply_keeps_measured_high_quality_and_app_audio_only() {
         let catalog = playback_catalog(reply()).unwrap();
-        assert_eq!(catalog.video.len(), 1);
-        assert_eq!(catalog.video[0].quality, 120);
-        assert_eq!(catalog.video[0].codec, Some(Codec::Hevc));
-        assert_eq!(catalog.video[0].label, "4K 超清");
-        let manifest = catalog.video[0].manifest_for("https://upos.example/video.m4s?sign=app");
+        assert_eq!(
+            catalog.video.iter().map(|track| track.quality).collect::<Vec<_>>(),
+            [125, 120]
+        );
+        let hdr = &catalog.video[0];
+        assert_eq!(hdr.codec, Some(Codec::Hevc));
+        assert_eq!(hdr.label, "HDR 真彩");
+        assert_eq!(hdr.mirrors("https://upos.example/hdr.m4s"), ["https://upos.example/hdr.m4s"]);
+        let track = &catalog.video[1];
+        assert_eq!(track.codec, Some(Codec::Hevc));
+        assert_eq!(track.label, "4K 超清");
+        let manifest = track.manifest_for("https://upos.example/video.m4s?sign=app");
         assert_eq!(manifest.bitrate_bps, NonZeroU64::new(8_000_000));
         assert_eq!(manifest.frame_rate, Some(60.0));
         assert_eq!(
-            catalog.video[0].mirrors("https://upos.example/video.m4s?sign=app"),
+            track.mirrors("https://upos.example/video.m4s?sign=app"),
             [
                 "https://upos.example/video.m4s?sign=app",
                 "https://mirror.example/video.m4s?sign=app"
