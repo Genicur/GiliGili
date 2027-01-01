@@ -297,9 +297,12 @@ fn render_fixture(shell: Shell, detail: Arc<Detail>) -> View {
             d.player.set_full(full);
         }
     });
-    on_host_event("test.active", move |_| {
+    on_host_event("test.active", move |value| {
         d.player
             .set_active_for_test(media_core::playback::Mode::Video);
+        if let Some(seconds) = value.get("resume").and_then(|v| v.as_u64()) {
+            d.player.show_resume_for_test(seconds);
+        }
     });
     d.render()
 }
@@ -3083,6 +3086,42 @@ fn player_remembers_volume_across_reopen_and_unmutes_from_zero() -> Result<(), S
         wait_saved(&mut ui, 100)?;
     }
 
+    Ok(())
+}
+
+#[test]
+fn restart_from_resume_seeks_to_zero_and_plays_when_paused() -> Result<(), String> {
+    let (_dir, mut ui) = start_fixture::<PhoneWithOwner>(390., 844., 390)?;
+    ui.wait_for("id:player-more")?;
+    ui.send_host_event("test.active", json!({"resume": 40}))?;
+    ui.native_event(
+        "id:native-player",
+        "status",
+        json!({
+            "id": 1, "phase": "ready", "foreground": true, "firstFrame": true,
+            "durationMs": 120000, "positionMs": 40000, "playing": false
+        }),
+    )?;
+    ui.clear_commands();
+    ui.press("id:resume-restart")?;
+    let commands: Vec<_> = ui
+        .screen()
+        .commands()
+        .iter()
+        .filter_map(|(_, cmd)| match cmd {
+            Command::Native { name, args }
+                if matches!(name.as_ref(), "seek" | "play" | "pause" | "toggle") =>
+            {
+                Some((name.to_string(), args.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        commands,
+        [("seek".into(), json!(0)), ("play".into(), json!(null))]
+    );
+    assert!(ui.screen().id("id:resume-restart").is_err());
     Ok(())
 }
 

@@ -559,6 +559,31 @@ fn hide_video_and_wait(player: &dyn Player, updates: &mut Updates) -> (OutputGat
 }
 
 #[test]
+fn replay_from_pause_starts_playing_at_the_beginning() {
+    let backend = MpvBackend::default();
+    let video = video();
+    let (player, mut updates) = start(&backend, video.path(), true);
+    next_matching(&mut updates, |update| update.frame.is_some());
+    player.send(Command::SeekTo { position: 4., revision: 1 });
+    next_matching(&mut updates, |update| {
+        update.status.as_ref().is_some_and(|status| {
+            status.phase == Phase::Paused && status.seek_revision == 1 && status.position >= 4.
+        })
+    });
+    player.send(Command::Replay { revision: 2 });
+    next_matching(&mut updates, |update| {
+        update.status.as_ref().is_some_and(|status| {
+            status.phase == Phase::Playing
+                && status.seek_revision == 2
+                && status.position > 0.
+                && status.position < 1.
+        })
+    });
+    drop(player);
+    backend.wait_for_stopped_players();
+}
+
+#[test]
 fn hidden_video_advances_without_frames_and_repaints_a_paused_seek_on_return() {
     let backend = MpvBackend::default();
     let video = video();

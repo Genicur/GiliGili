@@ -103,6 +103,7 @@ fn resume_chip(
     let bottom = strip.height + 8. + if fullscreen { DOCK_BOTTOM } else { 0. };
     div()
         .id("resume-prompt")
+        .block_mouse_except_scroll()
         .absolute()
         .left(px(left))
         .bottom(px(bottom))
@@ -382,8 +383,8 @@ impl DetailView {
         }
         let restart = Button::new("restart-resume").on_click(cx.listener(|view, _, window, cx| {
             view.resume_notice = None;
-            view.seek_to_time(Duration::ZERO, window, cx);
-            cx.notify();
+            view.pending_stage_click = None;
+            view.replay(Some(window), cx);
         }));
         Some(
             resume_chip(
@@ -604,7 +605,7 @@ mod tests {
     }
 
     #[test]
-    fn resume_chip_stays_above_the_strip_and_aligns_with_the_fullscreen_dock() {
+    fn resume_chip_aligns_with_controls_and_keeps_clicks_off_the_video() {
         use gpui_kit::{TestAppContext, TestDispatcher, size};
 
         let mut app = TestAppContext::build(TestDispatcher::new(0), None);
@@ -615,7 +616,10 @@ mod tests {
             fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
                 window.set_rem_size(ui::BASE_REM_SIZE);
                 let [width, height] = self.0.stage();
-                div().relative().w(px(width)).h(px(height)).child(
+                let video = div().id("video-stage").absolute().inset_0().on_click(|_, _, _| {
+                    panic!("restart click reached the video");
+                });
+                div().relative().w(px(width)).h(px(height)).child(video).child(
                     resume_chip(
                         Duration::from_secs(36001),
                         self.0,

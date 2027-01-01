@@ -283,9 +283,14 @@ impl Player {
         })
     }
 
+    #[cfg(test)]
+    pub(in crate::features) fn show_resume_for_test(self, seconds: u64) {
+        self.resume_notice.set(Some(seconds));
+    }
+
     pub(super) fn restart_resume(self) {
-        self.resume_notice.set(None);
         self.seek_to(0.);
+        self.command("play", Value::Null);
     }
 
     pub(super) fn buffering_message(self) -> impl IntoElement {
