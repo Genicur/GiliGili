@@ -232,6 +232,9 @@ impl PlaybackRelay for Relay {
 }
 
 pub fn playback_relay(media: &Media) -> Option<Box<dyn PlaybackRelay>> {
+    if media.user_agent.is_some() {
+        return None;
+    }
     let first = media.candidates.first()?;
     if media
         .candidates
@@ -910,6 +913,7 @@ mod tests {
                 })
                 .collect(),
             referer: "https://www.bilibili.com/".into(),
+            user_agent: None,
         };
         let relay =
             start(&media, Client::builder().no_proxy().build().unwrap(), &Default::default()).unwrap();
@@ -984,8 +988,24 @@ mod tests {
             volume: None,
             candidates: vec![candidate],
             referer: "https://www.bilibili.com/".into(),
+            user_agent: None,
         };
         start(&media, Client::builder().no_proxy().build().unwrap(), slot).unwrap()
+    }
+
+    #[test]
+    fn app_media_bypasses_relay() {
+        let media = Media {
+            audio_key: None,
+            volume: None,
+            candidates: vec![MediaCandidate {
+                url: "https://media.invalid/video.mp4".into(),
+                audio: None,
+            }],
+            referer: String::new(),
+            user_agent: Some("Mozilla/5.0".into()),
+        };
+        assert!(playback_relay(&media).is_none());
     }
 
     #[test]
@@ -1474,6 +1494,7 @@ mod tests {
             volume: None,
             candidates: vec![MediaCandidate { url: format!("{base}/audio?fresh"), audio: None }],
             referer: "https://www.bilibili.com/".into(),
+            user_agent: None,
         };
         let fresh = start(&media, Client::builder().no_proxy().build().unwrap(), &slot).unwrap();
         assert_eq!(get(&fresh.main.local, "bytes=0-").text().unwrap(), "0123456789");

@@ -130,6 +130,7 @@ impl Properties {
                 .map(|url| MediaCandidate { url, audio: audio.clone() })
                 .collect(),
             referer: std::mem::take(&mut self.referer),
+            user_agent: self.user_agent.clone(),
         }))
     }
 }

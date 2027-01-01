@@ -138,6 +138,7 @@ impl app_core::cast::Casting for Api {
                 .map(|url| MediaCandidate { url, audio: None })
                 .collect(),
             referer: playback_referer(bvid, episode),
+            user_agent: None,
         })
     }
 }

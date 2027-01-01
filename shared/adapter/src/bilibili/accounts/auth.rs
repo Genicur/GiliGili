@@ -1,5 +1,7 @@
 mod authorize;
 #[cfg(feature = "native-login")]
+mod browser_captcha;
+#[cfg(feature = "native-login")]
 mod native;
 
 use std::{

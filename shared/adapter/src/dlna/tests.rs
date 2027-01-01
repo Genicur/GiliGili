@@ -68,6 +68,7 @@ fn renderer_discovers_and_plays_media_through_the_session_relay() {
         audio_key: None,
         volume: None,
         referer: REFERER.into(),
+        user_agent: None,
         candidates: ["unavailable", "encoded", "redirect-loop", "redirect"]
             .into_iter()
             .map(|path| MediaCandidate {
@@ -207,6 +208,7 @@ fn closing_relay_closes_an_in_flight_media_body() {
             audio_key: None,
             volume: None,
             referer: REFERER.into(),
+            user_agent: None,
             candidates: vec![MediaCandidate { url, audio: None }],
         },
         reqwest::Client::builder().no_proxy().build().unwrap(),
@@ -222,6 +224,52 @@ fn closing_relay_closes_an_in_flight_media_body() {
     let mut first = [0];
     response.read_exact(&mut first).unwrap();
     assert_eq!(&first, b"b");
+    assert!(relay.close());
+    origin.join().unwrap();
+}
+
+#[test]
+fn cast_relay_applies_app_user_agent_without_referer() {
+    let listener = TcpListener::bind((LOOPBACK, 0)).unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let origin = thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let mut reader = BufReader::new(&socket);
+        let mut headers = String::new();
+        loop {
+            let mut line = String::new();
+            if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                break;
+            }
+            headers.push_str(&line);
+        }
+        let headers = headers.to_ascii_lowercase();
+        assert!(headers.contains("\r\nuser-agent: mozilla/5.0\r\n"), "{headers}");
+        assert!(!headers.contains("\r\nreferer:"), "{headers}");
+        write!(
+            socket,
+            "HTTP/1.1 206 Partial Content\r\nContent-Length: 1\r\nContent-Range: bytes 0-0/5\r\nConnection: close\r\n\r\na"
+        )
+        .unwrap();
+    });
+    let relay = Relay::start(
+        LOOPBACK.into(),
+        LOOPBACK.into(),
+        Media {
+            audio_key: None,
+            volume: None,
+            referer: String::new(),
+            user_agent: Some("Mozilla/5.0".into()),
+            candidates: vec![MediaCandidate { url, audio: None }],
+        },
+        reqwest::Client::builder()
+            .no_proxy()
+            .user_agent(USER_AGENT)
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
     assert!(relay.close());
     origin.join().unwrap();
 }

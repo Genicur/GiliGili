@@ -286,6 +286,7 @@ impl Request {
                 audio,
             }],
             referer: self.referer,
+            user_agent: Some(self.agent.clone()),
         }))
     }
 }
@@ -919,7 +920,7 @@ fn run(work: Box<Work>) -> Result<(), String> {
     configured.map_err(|e| e.to_string())?;
     let core = media_mpv::PlaybackCore::new(mpv)?;
     let mpv = core.client();
-    let mut session = Session::new(mpv, gain)?;
+    let mut session = Session::new(mpv, gain, &request.agent)?;
     #[cfg(not(target_os = "android"))]
     return play(
         mpv,

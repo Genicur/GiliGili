@@ -4474,6 +4474,7 @@ fn parse_live_stream_from_playinfo(
         audio_key: None,
         volume: None,
         referer: format!("https://live.bilibili.com/{room}"),
+        user_agent: None,
         candidates,
     };
     Ok(LiveStream::new(quality, qualities, media).with_metadata(metadata))

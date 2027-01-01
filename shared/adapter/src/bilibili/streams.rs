@@ -32,7 +32,21 @@ impl StreamsPort for Api {
         episode: Option<PlaybackEpisode>,
         options: StreamOptions<'_>,
     ) -> Result<StreamCatalog, RequestError> {
-        let StreamOptions { guest_1080, authenticated, cookie, translation } = options;
+        let StreamOptions {
+            guest_1080,
+            authenticated,
+            cookie,
+            access_key,
+            buvid,
+            translation,
+        } = options;
+        if episode.is_none()
+            && translation.is_none()
+            && let Some(access_key) = access_key
+            && let Ok(Some(catalog)) = self.app_playback_catalog(bvid, cid, access_key, buvid)
+        {
+            return Ok(catalog);
+        }
         let id = PlaybackId { bvid, cid, episode, translation };
         let guest_ugc = !authenticated && episode.is_none();
         let try_look = !authenticated && guest_1080;
@@ -258,6 +272,7 @@ impl StreamsPort for Api {
                 } else {
                     String::new()
                 },
+                user_agent: None,
             };
             return Ok(LiveRoom {
                 info: LiveRoomInfo {
@@ -832,7 +847,13 @@ impl LivePlayback {
         Ok(LiveStream::new(
             quality,
             qualities,
-            Media { audio_key: None, volume: None, candidates, referer },
+            Media {
+                audio_key: None,
+                volume: None,
+                candidates,
+                referer,
+                user_agent: None,
+            },
         )
         .with_metadata(metadata))
     }

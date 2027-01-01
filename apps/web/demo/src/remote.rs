@@ -1446,6 +1446,7 @@ impl StreamsPort for DemoRemote {
             audio_key: None,
             volume: None,
             referer: String::new(),
+            user_agent: None,
             candidates: vec![MediaCandidate { url: mp4, audio: None }],
         };
         let stream =
@@ -3989,6 +3990,7 @@ impl Casting for DemoRemote {
             audio_key: None,
             volume: None,
             referer: String::new(),
+            user_agent: None,
             candidates: vec![MediaCandidate {
                 url: video_path(&guard.media_base_url),
                 audio: None,

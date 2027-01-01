@@ -198,6 +198,7 @@ fn play(url: String, check: impl FnOnce(&dyn Player, &mut Updates)) {
         volume: None,
         candidates: vec![MediaCandidate { url, audio: None }],
         referer: REFERER.into(),
+        user_agent: None,
     };
     let (player, mut updates) = backend
         .start(Source::Online(media), String::new(), options, AGENT)
@@ -349,6 +350,7 @@ fn slow_seek_uses_backup_at_last_target_and_preserves_pause() {
                 })
                 .into(),
             referer: REFERER.into(),
+            user_agent: None,
         };
         let (player, mut updates) = backend
             .start(Source::Online(media), String::new(), options, AGENT)
@@ -409,6 +411,7 @@ fn split_switches_preserve_worker_and_request_only_the_active_tracks() {
                         target_tp: -1.,
                     }),
                     referer: REFERER.into(),
+                    user_agent: None,
                 };
                 let (player, mut updates) = backend
                     .start(Source::Online(media), String::new(), options, AGENT)
@@ -521,6 +524,7 @@ fn recovers_external_audio_without_reloading_the_paused_video() -> io::Result<()
                     })),
                 }],
                 referer: url,
+                user_agent: None,
             }),
             String::new(),
             Options {

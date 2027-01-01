@@ -333,6 +333,7 @@ mod tests {
                     audio_key: None,
                     volume: None,
                     referer: "https://live.bilibili.com/1".into(),
+                    user_agent: None,
                     candidates: ["https://primary.example/live", "https://mirror.example/live"]
                         .map(|url| MediaCandidate { url: url.into(), audio: None })
                         .into(),

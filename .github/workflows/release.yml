@@ -27,6 +27,9 @@ on:
       android_abi:
         type: string
         default: arm64-v8a
+      sign_android:
+        type: boolean
+        default: true
   workflow_dispatch:
     inputs:
       runner:
@@ -48,6 +51,10 @@ on:
         description: Optional build number override (single-platform rebuilds)
         type: string
         default: ''
+      sign_android:
+        description: Sign Android APKs with the release keystore on main
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -411,7 +418,7 @@ jobs:
 
   sign_android:
     needs: android
-    if: "!cancelled() && needs.android.result == 'success' && github.ref == 'refs/heads/main'"
+    if: "!cancelled() && needs.android.result == 'success' && github.ref == 'refs/heads/main' && inputs.sign_android"
     name: Sign ${{ matrix.platform }} APK
     strategy:
       matrix:

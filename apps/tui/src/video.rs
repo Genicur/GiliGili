@@ -431,7 +431,7 @@ fn run(
     let core = media_mpv::PlaybackCore::new(mpv)?;
     configured.map_err(|e| format!("播放器设置失败（{e}）"))?;
     let mpv = core.client();
-    let mut session = Session::new(mpv, gain)?;
+    let mut session = Session::new(mpv, gain, &agent)?;
     let job = Job::<(), Frame, Infallible> {
         relay: (!live && online).then_some(adapter::playback_relay),
         media,

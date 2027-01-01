@@ -176,6 +176,8 @@ pub struct Preload {
     #[serde(skip_serializing_if = "Option::is_none")]
     audio: Option<String>,
     referer: String,
+    #[serde(skip)]
+    pub user_agent: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     startup: Option<StartupVideo>,
     position_ms: u64,
@@ -225,6 +227,7 @@ impl Preload {
         Self::from_candidate(
             first,
             media.referer,
+            media.user_agent,
             startup,
             resume,
             !catalog.audio.is_empty(),
@@ -234,6 +237,7 @@ impl Preload {
     fn from_candidate(
         first: media_core::source::MediaCandidate,
         referer: String,
+        user_agent: Option<String>,
         startup: Option<StartupVideo>,
         resume: Option<Duration>,
         has_audio_tracks: bool,
@@ -258,6 +262,7 @@ impl Preload {
             video: first.url,
             audio,
             referer,
+            user_agent,
             startup,
             position_ms,
             read_ahead_seconds: media_core::playback::Buffer::STARTUP_READ_AHEAD.as_secs(),
@@ -272,6 +277,7 @@ pub struct Source {
     pub video: Vec<String>,
     pub audio: Vec<String>,
     pub referer: String,
+    pub user_agent: Option<String>,
     pub quality: String,
     volume: Option<TrackVolume>,
     pub access: PlaybackAccess,
@@ -338,6 +344,7 @@ impl Source {
             audio: audio.map(uri).transpose()?.into_iter().collect(),
             quality: if audio_only { "仅音频" } else { "离线" }.into(),
             referer: String::new(),
+            user_agent: None,
             volume,
             access: PlaybackAccess::Full,
             position,
@@ -819,6 +826,7 @@ impl Playback {
             audio,
             quality,
             referer: media.referer,
+            user_agent: media.user_agent,
             volume: media.volume,
             access: self.catalog.access,
             position: self
@@ -902,6 +910,7 @@ mod tests {
                     audio,
                 },
                 String::new(),
+                None,
                 Some(startup.clone()),
                 Some(Duration::from_millis(101_784)),
                 has_audio_tracks,
@@ -923,6 +932,7 @@ mod tests {
         let plan = plan(false, None).unwrap();
         let wire = serde_json::to_value(&plan).unwrap();
         assert!(wire.get("audio").is_none());
+        assert!(wire.get("userAgent").is_none());
         assert_eq!(wire["positionMs"], 101_784);
         assert_eq!(wire["readAheadSeconds"], 3);
         assert_eq!(wire["startup"]["initial"]["width"], 720);

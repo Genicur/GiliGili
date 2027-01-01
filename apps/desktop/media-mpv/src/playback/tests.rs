@@ -769,6 +769,7 @@ fn split_audio_recovery_keeps_the_first_frame_paused_until_audio_is_selected() {
             })),
         }],
         referer: "https://example.org/".into(),
+        user_agent: None,
     });
     let (player, mut updates) = backend
         .start(source, String::new(), video_options(true), "GiliGili test")
@@ -935,6 +936,7 @@ pub(super) fn online(path: &Path) -> Source {
             audio: None,
         }],
         referer: "https://example.org/".into(),
+        user_agent: None,
     })
 }
 
@@ -1185,6 +1187,7 @@ fn live_worker_reuses_across_rooms_and_audio_only_without_leaking_state() {
                 audio: None,
             }],
             referer: referer.into(),
+            user_agent: None,
         })
     };
 
@@ -1753,6 +1756,7 @@ fn prepared_worker_is_reused_for_non_zero_gain_and_consecutive_gain_changes() {
                 })),
             }],
             referer: "https://example.org/".into(),
+            user_agent: None,
         })
     };
 

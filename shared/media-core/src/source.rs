@@ -53,6 +53,7 @@ pub struct Media {
     pub volume: Option<TrackVolume>,
     pub candidates: Vec<MediaCandidate>,
     pub referer: String,
+    pub user_agent: Option<String>,
 }
 
 #[derive(Clone)]

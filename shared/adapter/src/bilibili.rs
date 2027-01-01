@@ -21,6 +21,7 @@ pub(crate) mod soak;
 pub mod pgc;
 pub mod pgc_browse;
 pub mod pgc_reviews;
+mod playview;
 pub mod search;
 pub mod segments;
 mod signing;

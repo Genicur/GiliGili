@@ -368,7 +368,7 @@ fn run(slot: &SessionSlot, config: WorkerConfig) -> Result<(), String> {
     if let Some(trace) = startup_trace {
         trace.mark(StartupStage::MpvConfigured);
     }
-    let mut session = media_mpv::Session::new(&mpv, 0.)?;
+    let mut session = media_mpv::Session::new(&mpv, 0., user_agent)?;
     #[cfg(test)]
     if let Some(delay) = hidden_disable_delay {
         session.set_hidden_disable_delay(delay);

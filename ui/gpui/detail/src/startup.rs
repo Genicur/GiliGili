@@ -205,6 +205,8 @@ mod tests {
                 uid: Some(NonZeroU64::MIN),
                 authenticated: true,
                 cookie: Some(HeaderValue::from_static("test=original")),
+                access_key: None,
+                buvid: None,
             },
             translation: None,
         }

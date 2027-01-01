@@ -489,14 +489,27 @@ pub struct PlaybackAccount {
     pub authenticated: bool,
     pub uid: Option<NonZeroU64>,
     pub cookie: Option<HeaderValue>,
+    pub access_key: Option<String>,
+    pub buvid: Option<String>,
 }
 
 impl PlaybackAccount {
     pub fn from_session(session: Option<Session>, buvid: Option<Buvid>) -> Self {
+        let cookie = account_cookie(session.as_ref(), buvid.as_ref());
+        let access_key = session
+            .as_ref()
+            .and_then(|session| session.access_key().map(str::to_owned));
+        let buvid = buvid.map(|buvid| buvid.as_str().to_owned()).or_else(|| {
+            session
+                .as_ref()
+                .and_then(|session| session.cookies().get("buvid3").map(str::to_owned))
+        });
         Self {
             authenticated: session.is_some(),
             uid: session.as_ref().map(|session| session.account().mid),
-            cookie: account_cookie(session.as_ref(), buvid.as_ref()),
+            cookie,
+            access_key,
+            buvid,
         }
     }
 }

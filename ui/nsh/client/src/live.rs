@@ -1146,6 +1146,7 @@ mod tests {
                         })
                         .collect(),
                     referer: "https://live.bilibili.com/42".into(),
+                    user_agent: None,
                 },
             ),
             &[Codec::Avc, Codec::Hevc, Codec::Av1],
@@ -1183,6 +1184,7 @@ mod tests {
                 })
                 .collect(),
             referer: "https://live.bilibili.com/42".into(),
+            user_agent: None,
         };
         let metadata = sources
             .iter()

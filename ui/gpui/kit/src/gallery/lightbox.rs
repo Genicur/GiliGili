@@ -351,6 +351,7 @@ impl Lightbox {
             volume: None,
             candidates: vec![MediaCandidate { url: url.into(), audio: None }],
             referer: SITE.into(),
+            user_agent: None,
         });
         let mut output = MediaPrefs::default().output(false, SuperResolution::Off);
         output.volume.level = 0;

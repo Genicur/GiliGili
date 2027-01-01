@@ -24,6 +24,10 @@ const USER_AGENT: &str = "Mozilla/5.0 BiliDroid/2.0.1 (bbcallen@gmail.com) os/an
 const PHONE_CHECK: &str = "loginTelCheck";
 
 impl NativeLogin for Api {
+    fn solve_captcha(&self, challenge: &CaptchaChallenge) -> Result<Option<CaptchaProof>, AuthError> {
+        super::browser_captcha::solve(challenge)
+    }
+
     fn start(&self, attempt: Attempt, proof: Option<CaptchaProof>) -> Result<Step, AuthError> {
         match attempt {
             Attempt::Password(credentials) => self.password_login(credentials, proof.as_ref()),

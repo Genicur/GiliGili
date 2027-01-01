@@ -5,8 +5,11 @@ use std::{io::Cursor, num::NonZeroU64, sync::Arc, time::Duration};
 use ui_core::time::Instant;
 
 use app_core::accounts::{
-    Identity, LoginRequest, LoginTarget, Purpose, QrChallenge, Session,
-    auth::{QrProgress, QrState},
+    AuthError, Identity, LoginRequest, LoginTarget, Purpose, QrChallenge, Session,
+    auth::{
+        QrProgress, QrState,
+        native::{Attempt, NativeLogin, SmsCode, SmsRequest, Step, Ticket},
+    },
 };
 use gpui_kit::{
     App, ClipboardItem, FocusHandle, FontWeight, Context, Div, Entity, Image, ImageFormat, RenderImage,
@@ -41,7 +44,26 @@ use super::{Resume, button, muted};
 #[derive(Clone, Copy)]
 enum Method {
     Qr,
+    Phone,
     Cookie,
+}
+
+impl Method {
+    fn next(self) -> Self {
+        match self {
+            Self::Qr => Self::Phone,
+            Self::Phone => Self::Cookie,
+            Self::Cookie => Self::Qr,
+        }
+    }
+
+    fn action(self) -> &'static str {
+        match self {
+            Self::Qr => "使用手机验证码登录",
+            Self::Phone => "导入 Cookie",
+            Self::Cookie => "返回扫码登录",
+        }
+    }
 }
 
 pub(super) enum LoginIntent {
@@ -89,6 +111,10 @@ pub(super) struct Login {
     intent: Option<LoginIntent>,
     method: Method,
     cookie: Entity<InputState>,
+    phone: Entity<InputState>,
+    sms_code: Entity<InputState>,
+    phone_ticket: Option<Ticket>,
+    phone_busy: Option<Task<()>>,
     form_focus: FocusHandle,
     qr_focus: FocusHandle,
     qr: QrState<Entity<QrImage>>,
@@ -113,6 +139,11 @@ impl Login {
             method: Method::Qr,
             cookie: cx
                 .new(|cx| InputState::new(window, cx).placeholder("粘贴 B 站 Cookie").masked(true)),
+            phone: cx.new(|cx| InputState::new(window, cx).placeholder("中国大陆手机号")),
+            sms_code: cx
+                .new(|cx| InputState::new(window, cx).placeholder("六位短信验证码").masked(true)),
+            phone_ticket: None,
+            phone_busy: None,
             form_focus: cx.focus_handle(),
             qr_focus: cx.focus_handle().tab_stop(true),
             qr: QrState::Idle,
@@ -156,9 +187,13 @@ impl Login {
         self.intent = None;
         self.cancel_qr();
         self.importing_cookie = None;
+        self.phone_busy = None;
+        self.phone_ticket = None;
         self.saving_qr = None;
         self.watch_sync_choice = None;
         self.cookie.update(cx, |input, cx| input.set_value("", window, cx));
+        self.phone.update(cx, |input, cx| input.set_value("", window, cx));
+        self.sms_code.update(cx, |input, cx| input.set_value("", window, cx));
     }
 }
 
@@ -298,6 +333,108 @@ impl Login {
         });
         self.importing_cookie = Some(task);
         cx.notify();
+    }
+
+    fn run_phone(&mut self, send: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.phone_busy.is_some() {
+            return;
+        }
+        self.notice = Some(
+            if send {
+                "正在发送验证码；如浏览器打开安全验证，请完成后返回。"
+            } else {
+                "正在登录；如浏览器打开安全验证，请完成后返回。"
+            }
+            .into(),
+        );
+        let number = self.phone.read(cx).value().trim().to_string();
+        let code = self.sms_code.read(cx).value().to_string();
+        let ticket = self.phone_ticket.clone();
+        let app = application(cx);
+        let task = cx.spawn_in(window, async move |view, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let auth = app.authentication();
+                    let native = auth.native_login().ok_or(AuthError::RiskControl)?;
+                    if send {
+                        drive_phone_login(native, Attempt::Sms(SmsRequest::new("86", &number)?))
+                    } else {
+                        let ticket = ticket.ok_or(AuthError::InvalidSmsCode)?;
+                        let code = SmsCode::parse(&code)?;
+                        native.verify(&ticket, &code).map(PhoneOutcome::SignedIn)
+                    }
+                })
+                .await;
+            let _ = view.update_in(cx, |view, window, cx| {
+                view.phone_busy = None;
+                match result {
+                    Ok(PhoneOutcome::Sent(ticket)) => {
+                        view.phone_ticket = Some(ticket);
+                        view.notice = Some("短信验证码已发送，请查收并输入。".into());
+                    }
+                    Ok(PhoneOutcome::SignedIn(session)) => {
+                        view.phone_ticket = None;
+                        let watch_sync_choice = view.watch_sync_choice;
+                        view.store_session(&session, watch_sync_choice, window, cx);
+                    }
+                    Err(error) => view.notice = Some(error.to_string()),
+                }
+                cx.notify();
+            });
+        });
+        self.phone_busy = Some(task);
+        cx.notify();
+    }
+
+    fn phone_form(&self, palette: Palette, cx: &Context<Self>) -> Div {
+        let busy = self.phone_busy.is_some();
+        let sent = self.phone_ticket.is_some();
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                muted(
+                    palette,
+                    "使用短信验证码登录，并将手机端令牌保存在本机，用于 APP 通道高画质取流。",
+                )
+                .text_center(),
+            )
+            .child(
+                Input::new(&self.phone)
+                    .disabled(busy)
+                    .accessibility_id("bilibili-phone"),
+            )
+            .child(
+                Input::new(&self.sms_code)
+                    .disabled(busy || !sent)
+                    .accessibility_id("bilibili-sms-code"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap_2()
+                    .child(
+                        button(
+                            "send-login-code",
+                            if sent {
+                                "重新获取验证码"
+                            } else {
+                                "获取验证码"
+                            },
+                            !sent,
+                            busy,
+                        )
+                        .on_click(cx.listener(|view, _, window, cx| view.run_phone(true, window, cx))),
+                    )
+                    .child(
+                        button("phone-login", "登录", sent, busy || !sent).on_click(
+                            cx.listener(|view, _, window, cx| view.run_phone(false, window, cx)),
+                        ),
+                    ),
+            )
     }
 
     fn start_qr(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -454,13 +591,12 @@ impl Render for Login {
             palette.border = 0x26282e;
             palette.accent = qr::BLUE;
         }
-        let busy = self.importing_cookie.is_some();
-        let (other_method, other_label) = match self.method {
-            Method::Qr => (Method::Cookie, "更多登录方式"),
-            Method::Cookie => (Method::Qr, "返回扫码登录"),
-        };
+        let busy = self.importing_cookie.is_some() || self.phone_busy.is_some();
+        let other_method = self.method.next();
+        let other_label = other_method.action();
         let content = match self.method {
             Method::Qr => self.qr_form(palette, cx),
+            Method::Phone => self.phone_form(palette, cx),
             Method::Cookie => div()
                 .flex()
                 .flex_col()
@@ -468,7 +604,7 @@ impl Render for Login {
                 .child(
                     Alert::warning(
                         "cookie-login-warning",
-                        "导入 Cookie 后可按账号获取 Web 和桌面端推荐。要使用账号的 App 端推荐，请扫码登录。",
+                        "导入 Cookie 仅用于网页接口，无法获取手机端令牌。要解锁 APP 通道高画质，请使用手机验证码登录。",
                     )
                     .banner()
                     .bg(rgb(palette.warning.tint))
@@ -493,9 +629,9 @@ impl Render for Login {
                     ),
                 )),
         };
-        let watch_sync_choice = self
-            .watch_sync_choice
-            .filter(|_| matches!(self.method, Method::Qr) && watch_sync::onboarding_pending(cx));
+        let watch_sync_choice = self.watch_sync_choice.filter(|_| {
+            matches!(self.method, Method::Qr | Method::Phone) && watch_sync::onboarding_pending(cx)
+        });
         div()
             .flex()
             .flex_col()
@@ -545,7 +681,9 @@ impl Render for Login {
                     )
                     .child(muted(palette, "从下次播放生效，不补传旧记录，可随时关闭"))
             }))
-            .when(busy, |form| form.child(muted(palette, "正在验证 Cookie…")))
+            .when(self.importing_cookie.is_some(), |form| {
+                form.child(muted(palette, "正在验证 Cookie…"))
+            })
             .children(self.notice.as_ref().map(|status| muted(palette, status.clone())))
             .child(
                 div()
@@ -570,7 +708,7 @@ impl Render for Login {
                             .small()
                             .icon(match self.method {
                                 Method::Qr => IconName::Repeat2,
-                                Method::Cookie => IconName::ArrowLeft,
+                                Method::Phone | Method::Cookie => IconName::ArrowLeft,
                             })
                             .custom(ghost(palette, cx))
                             .px_0()
@@ -588,6 +726,15 @@ impl Render for Login {
                                         view.cookie
                                             .update(cx, |input, cx| input.set_value("", window, cx));
                                         view.start_qr(window, cx);
+                                    }
+                                    Method::Phone => {
+                                        view.cancel_qr();
+                                        view.watch_sync_choice = view
+                                            .offers_watch_sync(cx)
+                                            .then_some(view.watch_sync_choice.unwrap_or(true));
+                                        view.phone.update(cx, |input, cx| {
+                                            input.focus(window, cx);
+                                        });
                                     }
                                     Method::Cookie => {
                                         view.cancel_qr();
@@ -814,4 +961,27 @@ enum QrAction {
     CopyImage,
     Save,
     CopyLink,
+}
+
+enum PhoneOutcome {
+    Sent(Ticket),
+    SignedIn(Session),
+}
+
+fn drive_phone_login(native: &dyn NativeLogin, mut attempt: Attempt) -> Result<PhoneOutcome, AuthError> {
+    let mut proof = None;
+    loop {
+        match native.start(attempt, proof.take())? {
+            Step::SignedIn(session) => return Ok(PhoneOutcome::SignedIn(session)),
+            Step::Sent(ticket) => return Ok(PhoneOutcome::Sent(ticket)),
+            Step::Phone(phone) => attempt = Attempt::Confirm(phone),
+            Step::Captcha(challenge, next) => {
+                let Some(solved) = native.solve_captcha(&challenge)? else {
+                    return Err(AuthError::RiskControl);
+                };
+                attempt = next;
+                proof = Some(solved);
+            }
+        }
+    }
 }

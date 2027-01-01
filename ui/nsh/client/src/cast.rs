@@ -239,6 +239,7 @@ mod tests {
                     volume: None,
                     candidates: vec![],
                     referer: String::new(),
+                    user_agent: None,
                 },
                 "测试",
                 0.,

@@ -865,7 +865,11 @@ impl Player {
             );
         } else {
             props["referer"] = json!(source.referer);
-            props["userAgent"] = json!(self.shell.client.get().user_agent());
+            let user_agent = source
+                .user_agent
+                .clone()
+                .unwrap_or_else(|| self.shell.client.get().user_agent().to_owned());
+            props["userAgent"] = json!(user_agent);
         }
         self.source.set(props);
         if self.shell.family == UiFamily::Phone && self.active_menu_untracked() == Some(Menu::Video)

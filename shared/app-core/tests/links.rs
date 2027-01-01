@@ -12,6 +12,20 @@ use app_core::{
 use url::Url;
 
 #[test]
+fn bvid_recovers_the_aid_used_by_app_playback() {
+    assert_eq!(Bvid::parse("BV1xx411c7mD").unwrap().aid(), NonZeroU64::new(2));
+    assert_eq!(Bvid::parse("BV1GJ411x7h7").unwrap().aid(), NonZeroU64::new(80_433_022));
+    assert_eq!(
+        Bvid::parse("BV1j5nj68E48").unwrap().aid(),
+        NonZeroU64::new(117_465_090_622_706)
+    );
+    let arbitrary = Bvid::parse("BV1gciBYWE8H").unwrap();
+    if let Some(aid) = arbitrary.aid() {
+        assert_eq!(Bvid::from_aid(aid), Some(arbitrary));
+    }
+}
+
+#[test]
 fn desktop_activation_accepts_only_one_bilibili_app_url() {
     let link = VideoLink::parse("https://www.bilibili.com/video/av123?t=3").unwrap();
     assert_eq!(
@@ -577,6 +591,8 @@ mod property_tests {
                 prop_assert_eq!(Bvid::parse(&format!("{prefix}{suffix}")), Some(bv_a.clone()));
             }
             prop_assert_eq!(a == b, bv_a == bv_b);
+            prop_assert_eq!(bv_a.aid(), NonZeroU64::new(a));
+            prop_assert_eq!(bv_b.aid(), NonZeroU64::new(b));
             prop_assert_eq!(Bvid::from_aid(NonZeroU64::new(overflow).unwrap()), None);
         }
 

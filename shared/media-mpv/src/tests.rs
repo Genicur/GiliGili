@@ -297,7 +297,7 @@ fn seek_during_opening_defers_until_file_loaded_without_failing() {
     };
 
     let worker = std::thread::spawn(move || {
-        let mut session = Session::new(&mpv, 0.0)?;
+        let mut session = Session::new(&mpv, 0.0, "GiliGili")?;
         session.play(job, |_, _| Ok(NullOutput))
     });
     updates.wake_worker_on_close(worker.thread().clone());
@@ -398,7 +398,7 @@ fn session_reuses_mpv_across_jobs_with_different_gains_and_supports_labeled_af()
     mpv.command("af", &["remove", options::GAIN_FILTER_LABEL]).unwrap();
     assert!(!mpv.get_property::<String>("af").unwrap().contains("gili-gain"));
 
-    let mut session = Session::new(&mpv, 0.0).unwrap();
+    let mut session = Session::new(&mpv, 0.0, "GiliGili").unwrap();
     for expected_gain in [-4.5, 1.5, 0.0] {
         let (mut updates, reporter) = Updates::channel();
         let reporter = Arc::new(reporter);
@@ -637,7 +637,7 @@ fn hidden_video_transitions_cover_grace_pause_seek_audio_only_and_suspend() {
 
     let worker_trace = trace.clone();
     let worker = std::thread::spawn(move || {
-        let mut session = Session::new(&mpv, 0.0)?;
+        let mut session = Session::new(&mpv, 0.0, "GiliGili")?;
         session.set_hidden_disable_delay(Duration::from_secs(5));
         session.play(grace_job, |_, _| {
             Ok(RecordingOutput {
@@ -907,7 +907,7 @@ fn audio_delay_applies_at_start_and_updates_in_real_time() {
         worker_thread.unpark();
     });
 
-    let mut session = Session::new(&mpv, 0.0).unwrap();
+    let mut session = Session::new(&mpv, 0.0, "GiliGili").unwrap();
     let result = session.play(job, |_, _| Ok(DelayProbeOutput(&mpv)));
     driver.join().unwrap();
     assert!(result.is_ok(), "unexpected error: {result:?}");
@@ -941,7 +941,7 @@ fn non_error_and_early_play_exits_restore_capped_cache_limits() {
         Ok(())
     })
     .unwrap();
-    let mut session = Session::new(&mpv, 0.0).unwrap();
+    let mut session = Session::new(&mpv, 0.0, "GiliGili").unwrap();
 
     let make_options = |paused| Options {
         window_id: 0,
@@ -1049,6 +1049,7 @@ fn non_error_and_early_play_exits_restore_capped_cache_limits() {
                 volume: None,
                 candidates: Vec::new(),
                 referer: "https://www.bilibili.com/".into(),
+                user_agent: None,
             }),
             options: make_options(true),
             initial_read_ahead: Some(Duration::from_secs(3)),
@@ -1060,6 +1061,79 @@ fn non_error_and_early_play_exits_restore_capped_cache_limits() {
         session.play(job, |_, _| Ok(NullOutput)).unwrap();
         assert_eq!(read_cache(), (37.0, 15.0));
     }
+}
+
+#[test]
+fn online_user_agent_overrides_and_restores_session_default() {
+    use std::sync::Arc;
+    use media_core::{
+        playback::{Buffer, OutputOptions, Start, VideoOptions, Volume, session::Updates},
+        source::Media,
+    };
+
+    load_test_libmpv();
+    let mpv = Mpv::with_initializer(|init| {
+        init.set_option("vo", "null")?;
+        init.set_option("ao", "null")?;
+        init.set_option("vid", "no")?;
+        init.set_option("config", "no")?;
+        init.set_option("terminal", "no")?;
+        Ok(())
+    })
+    .unwrap();
+    let mut session = Session::new(&mpv, 0.0, "GiliGili/Web").unwrap();
+    let make_options = || Options {
+        window_id: 0,
+        target: None::<()>,
+        mode: Mode::vod(true),
+        output: OutputOptions {
+            hardware: Default::default(),
+            hardware_frames: Default::default(),
+            render_precision: Default::default(),
+            super_resolution: Default::default(),
+            hdr: Default::default(),
+            interpolation: Default::default(),
+            buffer: Buffer::VOD,
+            volume: Volume::default(),
+            audio_delay_ms: 0,
+        },
+        mode_switch: false,
+        startup_trace: None,
+        start: Start { position: None, paused: true },
+        video: VideoOptions::default(),
+    };
+    let mut play = |referer: &str, user_agent: Option<&str>| {
+        let (_updates, reporter) = Updates::channel();
+        let (tx, rx) = mpsc::channel();
+        drop(tx);
+        let job = Job {
+            relay: None,
+            media: Source::Online(Media {
+                audio_key: None,
+                volume: None,
+                candidates: Vec::new(),
+                referer: referer.into(),
+                user_agent: user_agent.map(str::to_owned),
+            }),
+            options: make_options(),
+            initial_read_ahead: Some(Duration::from_secs(3)),
+            title: "user-agent".into(),
+            reporter: Arc::new(reporter),
+            commands: rx,
+            gate: OutputGate::default(),
+        };
+        session.play(job, |_, _| Ok(NullOutput)).unwrap();
+        (
+            mpv.get_property::<String>("options/user-agent").unwrap(),
+            mpv.get_property::<String>("options/referrer").unwrap(),
+        )
+    };
+    assert_eq!(play("", Some("Mozilla/5.0")), ("Mozilla/5.0".into(), String::new()));
+    assert_eq!(
+        play("https://www.bilibili.com/", None),
+        ("GiliGili/Web".into(), "https://www.bilibili.com/".into())
+    );
+    while mpv.wait_event(0.).is_some() {}
 }
 
 #[test]
@@ -1155,7 +1229,7 @@ fn rapid_local_seeks_coalesce_without_relay_and_land_on_final_target() {
     };
 
     let worker = std::thread::spawn(move || {
-        let mut session = Session::new(&mpv, 0.0)?;
+        let mut session = Session::new(&mpv, 0.0, "GiliGili")?;
         session.play(job, |_, _| Ok(CountingSeekOutput(worker_seeks)))
     });
     updates.wake_worker_on_close(worker.thread().clone());

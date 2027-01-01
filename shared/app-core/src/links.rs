@@ -60,6 +60,26 @@ impl Bvid {
         String::from_utf8(bytes.to_vec()).ok().map(Self)
     }
 
+    pub fn aid(&self) -> Option<NonZeroU64> {
+        const LIMIT: u64 = 1 << 51;
+        const ALPHABET: &[u8] = b"FcwAPNKTMug3GV5Lj7EJnHpWsx4tb8haYeviqBz6rkCy12mUSDQX9RdoZf";
+        let mut bytes: [u8; 12] = self.0.as_bytes().try_into().ok()?;
+        if bytes[..3] != *b"BV1" {
+            return None;
+        }
+        bytes.swap(3, 9);
+        bytes.swap(4, 7);
+        let base = ALPHABET.len() as u64;
+        let mut encoded = 0u64;
+        for &digit in &bytes[3..] {
+            let value = ALPHABET.iter().position(|&item| item == digit)? as u64;
+            encoded = encoded.checked_mul(base)?.checked_add(value)?;
+        }
+        let aid = (encoded & (LIMIT - 1)) ^ 23_442_827_791_579;
+        let aid = NonZeroU64::new(aid)?;
+        (Self::from_aid(aid).as_ref() == Some(self)).then_some(aid)
+    }
+
     pub fn parse(input: &str) -> Option<Self> {
         let (prefix, suffix) = input.split_at_checked(2)?;
         if !prefix.eq_ignore_ascii_case("BV")

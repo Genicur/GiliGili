@@ -98,6 +98,7 @@ mod tests {
             audio_key: None,
             volume: None,
             referer: "https://live.bilibili.com/42".into(),
+            user_agent: None,
             candidates: vec![
                 MediaCandidate {
                     url: "https://primary.example/live.m3u8?sign=first".into(),

@@ -181,6 +181,7 @@ struct Upstream {
     client: Client,
     urls: Vec<String>,
     referer: String,
+    user_agent: Option<String>,
 }
 
 impl Upstream {
@@ -194,6 +195,7 @@ impl Upstream {
                 .map(|candidate| candidate.url)
                 .collect(),
             referer: media.referer,
+            user_agent: media.user_agent,
         };
         for (index, url) in upstream.urls.iter().enumerate() {
             if upstream
@@ -270,8 +272,13 @@ impl Upstream {
             let mut request = self
                 .client
                 .request(method.clone(), url)
-                .header(header::REFERER, &self.referer)
                 .header(header::ACCEPT_ENCODING, "identity");
+            if let Some(user_agent) = &self.user_agent {
+                request = request.header(header::USER_AGENT, user_agent);
+            }
+            if !self.referer.is_empty() {
+                request = request.header(header::REFERER, &self.referer);
+            }
             if let Some(range) = range {
                 request = request.header(header::RANGE, range);
             }

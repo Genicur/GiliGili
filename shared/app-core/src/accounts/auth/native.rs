@@ -45,6 +45,10 @@ impl PasswordCredentials {
 pub trait NativeLogin {
     fn start(&self, attempt: Attempt, proof: Option<CaptchaProof>) -> Result<Step, AuthError>;
     fn verify(&self, ticket: &Ticket, code: &SmsCode) -> Result<Session, AuthError>;
+    fn solve_captcha(&self, challenge: &CaptchaChallenge) -> Result<Option<CaptchaProof>, AuthError> {
+        let _ = challenge;
+        Ok(None)
+    }
 }
 
 pub enum Attempt {
@@ -129,7 +133,7 @@ impl CaptchaChallenge {
     }
 
     pub fn solve(
-        self,
+        &self,
         challenge: String,
         validate: String,
         seccode: String,
@@ -137,7 +141,12 @@ impl CaptchaChallenge {
         if !geetest_parameter(&challenge) || !proof_value(&validate) || !proof_value(&seccode) {
             return Err(AuthError::InvalidResponse);
         }
-        Ok(CaptchaProof { challenge, validate, seccode, token: self.token })
+        Ok(CaptchaProof {
+            challenge,
+            validate,
+            seccode,
+            token: self.token.clone(),
+        })
     }
 }
 

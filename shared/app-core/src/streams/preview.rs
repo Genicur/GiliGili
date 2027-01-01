@@ -152,6 +152,8 @@ impl Application {
                 guest_1080: false,
                 authenticated: account.authenticated,
                 cookie: account.cookie.as_ref(),
+                access_key: account.access_key.as_deref(),
+                buvid: account.buvid.as_deref(),
                 translation: None,
             },
         )

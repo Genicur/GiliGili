@@ -225,13 +225,17 @@ impl Player {
                         && eligible.get_untracked() == candidate
                         && let Ok(Some((prepared, plan))) = result
                     {
+                        let user_agent = plan
+                            .as_ref()
+                            .and_then(|plan| plan.user_agent.clone())
+                            .unwrap_or_else(|| self.shell.client.get().user_agent().to_owned());
                         let sent_media = plan.is_some();
                         if let Some(plan) = plan {
                             crate::host::post(
                                 crate::host::PRELOAD_MEDIA,
                                 json!({
                                     "cellularNext": true, "media": plan,
-                                    "userAgent": self.shell.client.get().user_agent(),
+                                    "userAgent": user_agent,
                                 }),
                             );
                         }

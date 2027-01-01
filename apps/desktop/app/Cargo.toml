@@ -31,7 +31,7 @@ harness = false
 required-features = ["memory-soak"]
 
 [dependencies]
-adapter.workspace = true
+adapter = { workspace = true, features = ["native-login"] }
 desktop-components.workspace = true
 serde.workspace = true
 app-core.workspace = true

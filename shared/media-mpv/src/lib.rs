@@ -384,11 +384,12 @@ pub struct Session<'a> {
     _client: ClientWake<'a>,
     output: OutputMode,
     gain: f64,
+    user_agent: String,
     hidden_disable_delay: Duration,
 }
 
 impl<'a> Session<'a> {
-    pub fn new(mpv: &'a Mpv, gain: f64) -> Result<Self, String> {
+    pub fn new(mpv: &'a Mpv, gain: f64, user_agent: &str) -> Result<Self, String> {
         let wake = Wake::new();
         let client = ClientWake::new(mpv, wake.clone());
         for (id, &(name, format)) in STATUS_PROPERTIES.iter().enumerate() {
@@ -402,6 +403,7 @@ impl<'a> Session<'a> {
             _client: client,
             output: OutputMode::Video(VideoVisibility::Visible { restoring_until: None }),
             gain,
+            user_agent: user_agent.to_owned(),
             hidden_disable_delay: HIDDEN_VIDEO_DISABLE_DELAY,
         })
     }
@@ -454,6 +456,7 @@ impl<'a> Session<'a> {
             job,
             relay.as_deref(),
             self.gain,
+            &self.user_agent,
             self.hidden_disable_delay,
             &mut self.output,
         );
@@ -473,6 +476,7 @@ fn play<T, V: VideoOutput>(
     job: Job<T, V::Frame, V::Capture>,
     relay: Option<&dyn PlaybackRelay>,
     gain: f64,
+    default_user_agent: &str,
     hidden_disable_delay: Duration,
     output_mode: &mut OutputMode,
 ) -> Result<(), String> {
@@ -488,8 +492,8 @@ fn play<T, V: VideoOutput>(
     } = job;
     let reporter = reporter.as_ref();
     let Options { start, video, output, startup_trace, .. } = options;
-    let (candidates, referer) = match media {
-        Source::Online(media) => (media.candidates, Some(media.referer)),
+    let (candidates, referer, user_agent) = match media {
+        Source::Online(media) => (media.candidates, Some(media.referer), media.user_agent),
         Source::Local(media) => {
             let (url, audio) = match media.tracks {
                 LocalTracks::Video { audio: Some(path), .. } if options.mode == Mode::Audio => {
@@ -503,11 +507,11 @@ fn play<T, V: VideoOutput>(
                 }
                 LocalTracks::Audio(path) => (local_path(&path)?.to_owned(), None),
             };
-            (vec![MediaCandidate { url, audio }], None)
+            (vec![MediaCandidate { url, audio }], None, None)
         }
         Source::File(path) => {
             let url = local_path(&path)?.to_owned();
-            (vec![MediaCandidate { url, audio: None }], None)
+            (vec![MediaCandidate { url, audio: None }], None, None)
         }
     };
     if reporter.is_closed() {
@@ -528,6 +532,7 @@ fn play<T, V: VideoOutput>(
         let _ = mpv.set_property("secondary-sid", "no");
         let _ = mpv.set_property("sub-delay", 0_f64);
         let _ = mpv.set_property("secondary-sub-delay", 0_f64);
+        mpv.set_property("options/user-agent", user_agent.as_deref().unwrap_or(default_user_agent))?;
         if let Some(referer) = &referer {
             mpv.set_property("options/referrer", referer.as_str())?;
         } else {

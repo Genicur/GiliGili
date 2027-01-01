@@ -247,6 +247,8 @@ mod tests {
                     guest_1080: true,
                     authenticated: true,
                     cookie: None,
+                    access_key: None,
+                    buvid: None,
                     translation: None,
                 },
             )

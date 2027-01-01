@@ -291,6 +291,8 @@ pub struct StreamOptions<'a> {
     pub guest_1080: bool,
     pub authenticated: bool,
     pub cookie: Option<&'a HeaderValue>,
+    pub access_key: Option<&'a str>,
+    pub buvid: Option<&'a str>,
     pub translation: Option<&'a AudioTranslation>,
 }
 
@@ -314,6 +316,8 @@ impl CatalogRequest {
                 guest_1080: true,
                 authenticated: self.account.authenticated,
                 cookie: self.account.cookie.as_ref(),
+                access_key: self.account.access_key.as_deref(),
+                buvid: self.account.buvid.as_deref(),
                 translation: self.translation.as_ref(),
             },
         )?;
@@ -636,6 +640,7 @@ impl StreamCatalog {
             volume: self.volume.clone(),
             candidates,
             referer: self.referer.clone(),
+            user_agent: self.referer.is_empty().then(|| "Mozilla/5.0".to_owned()),
         }
     }
 
