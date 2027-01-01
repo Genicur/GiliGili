@@ -35,28 +35,12 @@ impl Channel {
     }
 }
 
-pub struct PreviewPlan {
-    pub version: ReleaseVersion,
-    pub tag: String,
-}
-
-pub fn plan_preview(
-    stable_tag: &str,
-    target_base: Option<&str>,
-    run_number: u64,
-    previous_preview: u64,
-) -> Result<PreviewPlan> {
+fn preview_base(stable_tag: &str, target_base: Option<&str>) -> Result<ReleaseVersion> {
     let stable_str = stable_tag
         .strip_prefix('v')
         .with_context(|| format!("Stable tag must start with v: {stable_tag}"))?;
     let stable = ReleaseVersion::parse(stable_str)?;
     ensure!(!stable.is_preview(), "Stable tag must not be a preview: {stable_tag}");
-    ensure!(run_number > 0, "Run number must be positive");
-    ensure!(
-        run_number > previous_preview,
-        "Run number {run_number} must exceed previous preview {previous_preview}"
-    );
-
     let target = target_base.map(str::trim).filter(|s| !s.is_empty()).unwrap_or("0.2.0");
     let target = ReleaseVersion::parse(target.strip_prefix('v').unwrap_or(target))?;
     ensure!(
@@ -71,9 +55,51 @@ pub fn plan_preview(
             ..stable
         }
     };
-    let version = ReleaseVersion { preview: Some(run_number), ..base };
-    let tag = format!("v{version}");
-    Ok(PreviewPlan { version, tag })
+    Ok(base)
+}
+
+fn preview_version(tag: &str) -> Option<ReleaseVersion> {
+    let version = ReleaseVersion::parse(tag.strip_prefix('v')?).ok()?;
+    version.is_preview().then_some(version)
+}
+
+fn plan_preview(
+    mut base: ReleaseVersion,
+    releases: &[Value],
+    tags: &str,
+    head_tags: &str,
+) -> Result<Option<ReleaseVersion>> {
+    let prefix = format!("v{base}-preview.");
+    let at_head = |tag: &str| head_tags.lines().any(|t| t == tag);
+    let mut previous = 0;
+    for (version, _) in published_previews(releases) {
+        if version > base {
+            eprintln!("Skipping previews for {base}: v{version} is already published.");
+            return Ok(None);
+        }
+        let tag = format!("v{version}");
+        if tag.starts_with(&prefix) {
+            if at_head(&tag) {
+                eprintln!("Already published {tag} for this commit.");
+                return Ok(None);
+            }
+            previous = previous.max(version.preview.context("Missing preview number")?);
+        }
+    }
+    let pinned = tags
+        .lines()
+        .filter(|tag| tag.starts_with(&prefix))
+        .filter_map(|tag| Some((preview_version(tag)?.preview?, tag)))
+        .max();
+    let number = match pinned {
+        Some((n, tag)) if n > previous && at_head(tag) => n,
+        _ => previous
+            .max(pinned.map_or(0, |(n, _)| n))
+            .checked_add(1)
+            .context("Preview number overflow")?,
+    };
+    base.preview = Some(number);
+    Ok(Some(base))
 }
 
 fn package_key(platform: Platform, name: &str) -> Option<&'static str> {
@@ -463,15 +489,38 @@ pub fn render_release_notes(
     Ok(out.trim_end().to_owned())
 }
 
-fn published_previews(releases: &[Value]) -> impl Iterator<Item = (&str, u64)> {
+fn published_previews(releases: &[Value]) -> impl Iterator<Item = (ReleaseVersion, &Value)> {
     releases.iter().filter_map(|release| {
         if release["prerelease"] != true || release["draft"] != false {
             return None;
         }
-        let tag = release["tag_name"].as_str()?;
-        let version = ReleaseVersion::parse(tag.strip_prefix('v')?).ok()?;
-        Some((tag, version.preview?))
+        Some((preview_version(release["tag_name"].as_str()?)?, release))
     })
+}
+
+fn preview_tags(releases: &[Value]) -> BTreeMap<&'static str, String> {
+    let previews: BTreeMap<_, _> = published_previews(releases).collect();
+    let mut tags = BTreeMap::new();
+    for platform in Platform::ALL {
+        let name = format!("giligili-build-{}.json", platform.as_str());
+        let latest = previews.iter().rev().find(|(_, release)| {
+            release["assets"].as_array().is_some_and(|assets| {
+                assets
+                    .iter()
+                    .any(|asset| asset["state"] == "uploaded" && asset["name"] == name)
+            })
+        });
+        if let Some((version, _)) = latest {
+            tags.insert(platform.as_str(), format!("v{version}"));
+        }
+    }
+    tags
+}
+
+pub fn run_preview_tags() -> Result<()> {
+    let releases: Vec<Value> = serde_json::from_reader(io::stdin().lock())?;
+    println!("{}", serde_json::to_string(&preview_tags(&releases))?);
+    Ok(())
 }
 
 fn preview_platforms(requested: &str) -> Result<String> {
@@ -489,8 +538,6 @@ fn preview_platforms(requested: &str) -> Result<String> {
 pub fn run_preview_plan(args: &[&str]) -> Result<()> {
     let mut stable = None;
     let mut target = None;
-    let mut run_number = None;
-    let mut previous = 0u64;
     let mut releases = Vec::new();
     let mut platforms = "";
     let mut i = 0;
@@ -504,10 +551,6 @@ pub fn run_preview_plan(args: &[&str]) -> Result<()> {
                 i += 1;
                 target = Some(*args.get(i).context("Missing --target value")?);
             }
-            "--run" => {
-                i += 1;
-                run_number = Some(args.get(i).context("Missing --run value")?.parse()?);
-            }
             "--platforms" => {
                 i += 1;
                 platforms = args.get(i).context("Missing --platforms")?;
@@ -515,34 +558,23 @@ pub fn run_preview_plan(args: &[&str]) -> Result<()> {
             "--releases" => {
                 releases = serde_json::from_reader(io::stdin().lock())?;
             }
-            "--previous" => {
-                i += 1;
-                previous = args.get(i).context("Missing --previous value")?.parse()?;
-            }
             other => bail!("Unknown preview-plan argument: {other}"),
         }
         i += 1;
     }
-    if !releases.is_empty() {
-        let tags = output(Command::new("git").args(["tag", "--points-at", "HEAD"]))?;
-        let tags = std::str::from_utf8(&tags)?;
-        for (tag, run) in published_previews(&releases) {
-            if tags.lines().any(|t| t == tag) {
-                eprintln!("Already published {tag} for this commit.");
-                return Ok(());
-            }
-            previous = previous.max(run);
-        }
-    }
-    let plan = plan_preview(
-        stable.context("Missing --stable")?,
-        target,
-        run_number.context("Missing --run")?,
-        previous,
-    )?;
+    let base = preview_base(stable.context("Missing --stable")?, target)?;
+    let pattern = format!("v{base}-preview.*");
+    let tags = output(Command::new("git").args(["tag", "--list", &pattern]))?;
+    let head_tags =
+        output(Command::new("git").args(["tag", "--points-at", "HEAD", "--list", &pattern]))?;
+    let Some(version) =
+        plan_preview(base, &releases, std::str::from_utf8(&tags)?, std::str::from_utf8(&head_tags)?)?
+    else {
+        return Ok(());
+    };
     println!("platforms={}", preview_platforms(platforms)?);
-    println!("version={}", plan.version);
-    println!("tag={}", plan.tag);
+    println!("version={version}");
+    println!("tag=v{version}");
     Ok(())
 }
 
@@ -709,16 +741,20 @@ pub fn run_release_notes(args: &[&str]) -> Result<()> {
     Ok(())
 }
 
-pub fn run_stale_previews(args: &[&str]) -> Result<()> {
-    let ["--current-run", run] = args else {
-        bail!("Expected --current-run NUMBER");
-    };
-    let current_run: u64 = run.parse()?;
+fn stale_previews(releases: &[Value], current: &ReleaseVersion) -> Vec<String> {
+    let keep = preview_tags(releases);
+    published_previews(releases)
+        .filter(|(version, _)| version < current)
+        .map(|(version, _)| format!("v{version}"))
+        .filter(|tag| !keep.values().any(|latest| latest == tag))
+        .collect()
+}
+
+pub fn run_stale_previews(tag: &str) -> Result<()> {
+    let current = preview_version(tag).context("Invalid current preview tag")?;
     let releases: Vec<Value> = serde_json::from_reader(io::stdin().lock())?;
-    for (tag, run) in published_previews(&releases) {
-        if run < current_run {
-            println!("{tag}");
-        }
+    for tag in stale_previews(&releases, &current) {
+        println!("{tag}");
     }
     Ok(())
 }
@@ -727,14 +763,51 @@ pub fn run_stale_previews(args: &[&str]) -> Result<()> {
 mod tests {
     use super::*;
 
+    fn preview(tag: &str, platforms: &[&str]) -> Value {
+        let assets: Vec<_> = platforms.iter().map(|platform| {
+            json!({"name": format!("giligili-build-{platform}.json"), "state": "uploaded"})
+        }).collect();
+        json!({"tag_name": tag, "prerelease": true, "draft": false, "assets": assets})
+    }
+
     #[test]
-    fn scheduled_and_manual_previews_share_the_migration_target() -> Result<()> {
-        let scheduled = plan_preview("v0.1.25", None, 28, 27)?;
-        assert_eq!(scheduled.tag, "v0.2.0-preview.28");
-        assert_eq!(plan_preview("v0.1.25", Some("0.2.0"), 28, 27)?.tag, scheduled.tag);
-        assert!(plan_preview("v0.1.25", Some("0.1.26"), 28, 27).is_err());
-        assert_eq!(plan_preview("v0.2.0", None, 29, 28)?.tag, "v0.2.1-preview.29");
-        assert!(plan_preview("v0.2.0", None, 5, 5).is_err());
+    fn preview_numbers_start_at_one_for_each_target() -> Result<()> {
+        let old = "v0.2.0-preview.30";
+        let releases = [preview(old, &[])];
+        let target = preview_base("v0.1.25", None)?;
+        assert_eq!(target, preview_base("v0.1.25", Some("0.2.0"))?);
+        assert!(preview_base("v0.1.25", Some("0.1.26")).is_err());
+        assert_eq!(plan_preview(target, &releases, "", "")?, preview_version("v0.2.0-preview.31"));
+        for (target, expected) in [
+            (None, "v0.2.1-preview.1"),
+            (Some("0.3.0"), "v0.3.0-preview.1"),
+            (Some("1.0.0"), "v1.0.0-preview.1"),
+        ] {
+            let base = preview_base("v0.2.0", target)?;
+            assert_eq!(plan_preview(base, &releases, old, old)?, preview_version(expected));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn scheduled_preview_does_not_publish_below_a_newer_manual_target() -> Result<()> {
+        let base = preview_base("v0.2.0", None)?;
+        let releases = [preview("v0.3.0-preview.1", &["desktop", "android"])];
+        assert_eq!(plan_preview(base, &releases, "", "")?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn preview_retries_reuse_only_the_latest_unpublished_tag_on_the_same_commit() -> Result<()> {
+        let base = preview_base("v0.2.0", None)?;
+        let published = "v0.2.1-preview.9";
+        let pinned = "v0.2.1-preview.10";
+        let tags = format!("{pinned}\n{published}");
+        let releases = [preview(published, &[])];
+        let plan = |head| plan_preview(base.clone(), &releases, &tags, head);
+        assert_eq!(plan(published)?, None);
+        assert_eq!(plan(pinned)?, preview_version(pinned));
+        assert_eq!(plan("")?, preview_version("v0.2.1-preview.11"));
         Ok(())
     }
 
@@ -866,19 +939,26 @@ mod tests {
     }
 
     #[test]
-    fn preview_history_only_includes_published_previews_across_version_lines() {
-        let release = |tag| json!({"tag_name": tag, "prerelease": true, "draft": false});
+    fn preview_cleanup_preserves_the_latest_build_for_each_platform() -> Result<()> {
+        let mut pending = preview("v0.2.1-preview.11", &["android"]);
+        pending["assets"][0]["state"] = json!("starter");
         let releases = [
-            release("v0.2.0-preview.23"),
-            release("v0.1.26-preview.28"),
-            release("v0.2.0-rc.1"),
-            release("v0.2.0-preview.01"),
-            json!({"tag_name":"v0.2.0-preview.30","prerelease":true,"draft":true}),
-            json!({"tag_name":"v0.1.25","prerelease":false,"draft":false}),
+            preview("v0.2.1-preview.1", &["desktop", "android"]),
+            preview("v0.2.0-preview.30", &["desktop", "android"]),
+            preview("v0.2.1-preview.10", &["desktop", "android"]),
+            preview("v0.2.1-preview.9", &["desktop", "android", "ios"]),
+            preview("v0.2.0-rc.1", &["desktop"]),
+            preview("v0.2.1-preview.01", &["desktop"]),
+            json!({"tag_name":"v0.2.1-preview.31","prerelease":true,"draft":true}),
+            json!({"tag_name":"v0.2.0","prerelease":false,"draft":false}),
+            pending,
         ];
-        assert_eq!(
-            published_previews(&releases).collect::<Vec<_>>(),
-            [("v0.2.0-preview.23", 23), ("v0.1.26-preview.28", 28)]
-        );
+        let tags = preview_tags(&releases);
+        assert_eq!(tags["desktop"], "v0.2.1-preview.10");
+        assert_eq!(tags["android"], "v0.2.1-preview.10");
+        assert_eq!(tags["ios"], "v0.2.1-preview.9");
+        let current = ReleaseVersion::parse("0.2.1-preview.10")?;
+        assert_eq!(stale_previews(&releases, &current), ["v0.2.1-preview.1", "v0.2.0-preview.30"]);
+        Ok(())
     }
 }

@@ -32,7 +32,6 @@ fn affected(path: &str) -> Jobs {
                 | "LICENSE"
                 | ".github/publish-release"
                 | ".github/test-release"
-                | ".github/preview-tags.jq"
                 | ".github/android-installers"
                 | ".github/desktop-installers"
                 | ".github/select-runners"

@@ -9,7 +9,7 @@ on:
         options: [auto, local, hosted]
         default: auto
       target_version:
-        description: Preview base version (defaults to 0.2.0)
+        description: Preview base version (defaults to the next patch)
         type: string
         default: ''
       platforms:
@@ -69,11 +69,11 @@ jobs:
             exit 0
           fi
           releases=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq 'add')
-          plan=$(scripts/ci preview-plan --stable "$stable" --run "$GITHUB_RUN_NUMBER" \
+          plan=$(scripts/ci preview-plan --stable "$stable" \
             --target "$TARGET_VERSION" --platforms "$PLATFORMS_OVERRIDE" --releases <<< "$releases")
           if [[ -z "$plan" ]]; then exit 0; fi
 
-          preview_tags=$(jq -c -f .github/preview-tags.jq <<< "$releases")
+          preview_tags=$(scripts/ci preview-tags <<< "$releases")
           base_tag=$stable
           changed=false
           for platform in desktop android; do
@@ -240,14 +240,14 @@ jobs:
             --preview-commit "$GITHUB_SHA")
           bash .github/publish-release "$TAG" "$GITHUB_SHA" "$STABLE" "$notes" "${files[@]}"
 
-      - name: Keep only the newly published preview
+      - name: Keep the latest preview for each platform
         shell: bash
         run: |
           releases=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq 'add')
-          tags=$(jq -c -f .github/preview-tags.jq <<< "$releases")
+          tags=$(scripts/ci preview-tags <<< "$releases")
           jq -e --arg tag "$TAG" --arg platforms "$PLATFORMS" '
             . as $tags | all($platforms | split(",")[]; $tags[.] == $tag)' <<< "$tags" >/dev/null
-          older=$(scripts/ci stale-previews --current-run "$GITHUB_RUN_NUMBER" <<< "$releases")
+          older=$(scripts/ci stale-previews --current-tag "$TAG" <<< "$releases")
           while read -r tag; do
             if [[ -n "$tag" ]]; then
               gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes

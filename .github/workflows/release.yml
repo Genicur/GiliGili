@@ -131,7 +131,7 @@ jobs:
 
           version=${PREVIEW_VERSION:-$(scripts/ci version)}
           preview_tags=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
-            jq 'add' | jq -c -f .github/preview-tags.jq)
+            jq 'add' | scripts/ci preview-tags)
           resolve_build() {
             local platform=$1 stable_build preview_tag preview_build
             local args=("$platform" --attempt "$GITHUB_RUN_ATTEMPT")

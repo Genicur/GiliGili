@@ -82,7 +82,8 @@ fn main() -> Result<()> {
         ["preview-plan", rest @ ..] => release::run_preview_plan(rest),
         ["manifest", rest @ ..] => release::run_manifest(rest),
         ["release-notes", rest @ ..] => release::run_release_notes(rest),
-        ["stale-previews", rest @ ..] => release::run_stale_previews(rest),
+        ["preview-tags"] => release::run_preview_tags(),
+        ["stale-previews", "--current-tag", tag] => release::run_stale_previews(tag),
         ["pre-push"] => checks::pre_push(),
         [
             group @ ("desktop" | "mobile" | "tui" | "bench"),
@@ -90,7 +91,7 @@ fn main() -> Result<()> {
         ] => checks::check(group, mode, None),
         ["mobile", args @ ..] => mobile::run(args),
         _ => bail!(
-            "Usage: scripts/ci scope | version [check [--strict] | sync [VERSION]] | preview-version VERSION | build-number PLATFORM ... | preview-plan ... | manifest ... | release-notes ... | stale-previews ... | {{desktop|mobile|tui|bench}} {{fmt|clippy}} | pre-push"
+            "Usage: scripts/ci scope | version [check [--strict] | sync [VERSION]] | preview-version VERSION | build-number PLATFORM ... | preview-plan ... | manifest ... | release-notes ... | preview-tags | stale-previews --current-tag TAG | {{desktop|mobile|tui|bench}} {{fmt|clippy}} | pre-push"
         ),
     }
 }
