@@ -98,6 +98,47 @@ enum EpisodeDisplay {
     Grid,
 }
 
+impl EpisodeDisplay {
+    fn switch<V: 'static>(
+        self,
+        covers: Option<bool>,
+        palette: Palette,
+        cx: &Context<V>,
+        set: impl Fn(&mut V, Self, Option<bool>, &mut Context<V>) + Copy + 'static,
+    ) -> Div {
+        let choices = if covers.is_some() {
+            &[
+                (Self::Horizontal, Some(true), "image", "图文列表"),
+                (Self::Horizontal, Some(false), "list", "纯文字列表"),
+                (Self::Grid, None, "layout-dashboard", "网格选集"),
+            ][..]
+        } else {
+            &[
+                (Self::Horizontal, None, "list", "横版选集"),
+                (Self::Grid, None, "layout-dashboard", "网格选集"),
+            ][..]
+        };
+        div().flex().flex_none().gap(px(2.)).children(choices.iter().map(
+            |&(mode, show, icon, label)| {
+                let selected = mode == self && (show.is_none() || show == covers);
+                sidebar_tool_button(label, icon, label)
+                    .debug_selector(move || label.into())
+                    .selected(selected)
+                    .when(selected, |button| {
+                        button
+                            .bg(palette.soft_fill(0.15))
+                            .text_color(rgb(palette.selection_ink()))
+                    })
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        if !selected {
+                            set(view, mode, show, cx);
+                        }
+                    }))
+            },
+        ))
+    }
+}
+
 pub(super) fn grid_height(len: usize, columns: usize) -> f32 {
     len.div_ceil(columns) as f32 * GRID_ROW_PITCH
 }
@@ -258,42 +299,26 @@ impl EpisodeListLayout<'_> {
             return None;
         };
         let display = view.episode_display(tab)?;
-        let palette = view.palette;
-        let choices = [
-            (EpisodeDisplay::Horizontal, "list", "横版选集"),
-            (EpisodeDisplay::Grid, "layout-dashboard", "网格选集"),
-        ];
-        Some(
-            div()
-                .flex()
-                .flex_none()
-                .gap(px(2.))
-                .border_1()
-                .border_color(palette.panel_border())
-                .rounded(ui::rem(5.))
-                .children(choices.map(|(mode, icon, label)| {
-                    sidebar_tool_button(label, icon, label)
-                        .selected(mode == display)
-                        .when(mode == display, |button| {
-                            button
-                                .bg(palette.selection_fill())
-                                .text_color(rgb(palette.selection_ink()))
-                        })
-                        .on_click(cx.listener(move |view, _, _, cx| {
-                            if mode == display {
-                                return;
-                            }
-                            view.episode_queue.page_display = Some(mode);
-                            if let Some(season) = view.mode.season_mut() {
-                                season.scroll = Default::default();
-                            } else {
-                                view.episode_scroll = Default::default();
-                            }
-                            view.episode_queue.reveal_current.set(true);
-                            cx.notify();
-                        }))
-                })),
-        )
+        let source = match tab {
+            SidebarTab::Episodes(source) if view.episode_queue.has_covers(source) => Some(source),
+            _ => None,
+        };
+        let covers = source.map(|_| view.media_prefs.playlist_covers);
+        Some(display.switch(covers, view.palette, cx, move |view, mode, show, cx| {
+            if let Some((source, show)) = source.zip(show) {
+                view.set_playlist_covers(source, show, false, &view.episode_scroll_handle(), cx);
+            }
+            if mode != display {
+                view.episode_queue.page_display = Some(mode);
+                if let Some(season) = view.mode.season_mut() {
+                    season.scroll = Default::default();
+                } else {
+                    view.episode_scroll = Default::default();
+                }
+                view.episode_queue.reveal_current.set(true);
+            }
+            cx.notify();
+        }))
     }
 
     pub(super) fn rows(
@@ -2383,6 +2408,27 @@ impl DetailView {
         }
     }
 
+    fn set_playlist_covers(
+        &mut self,
+        source: EpisodeList,
+        show: bool,
+        in_player: bool,
+        scroll: &ScrollHandle,
+        cx: &mut Context<Self>,
+    ) {
+        if self.media_prefs.playlist_covers == show {
+            return;
+        }
+        let source = QueueSource::Online(source);
+        let before = self.row_style(source, in_player).height();
+        self.media_prefs.playlist_covers = show;
+        let after = self.row_style(source, in_player).height();
+        let mut offset = scroll.offset();
+        offset.y *= (after + EPISODE_ROW_GAP) / (before + EPISODE_ROW_GAP);
+        scroll.set_offset(offset);
+        cx.emit(MediaChange::PlaylistCovers(show));
+    }
+
     pub(super) fn episode_lists(
         &mut self,
         in_column: bool,
@@ -2756,6 +2802,9 @@ impl DetailView {
         } else {
             format!("共 {len} 集")
         };
+        let display_switch = layout.display_switch(self, cx);
+        let toggle_covers =
+            display_switch.is_none() && columns == 1 && self.episode_queue.has_covers(source);
         let collection_link = collection
             .and_then(|collection| Some((collection.id?, collection.owner, collection.title.clone())));
         div()
@@ -2870,8 +2919,8 @@ impl DetailView {
                             }),
                         )
                     }))
-                    .children(layout.display_switch(self, cx))
-                    .when(columns == 1 && self.episode_queue.has_covers(source), |actions| {
+                    .children(display_switch)
+                    .when(toggle_covers, |actions| {
                         let show = self.media_prefs.playlist_covers;
                         let (icon, label) = if show {
                             ("menu", "切换为纯文字列表")
@@ -2889,14 +2938,7 @@ impl DetailView {
                         let in_player = layout.in_player_sidebar();
                         actions.child(sidebar_tool_button("playlist-view", icon, label).on_click(
                             cx.listener(move |view, _, _, cx| {
-                                let source = QueueSource::Online(source);
-                                let before = view.row_style(source, in_player).height();
-                                view.media_prefs.playlist_covers = !show;
-                                let after = view.row_style(source, in_player).height();
-                                let mut offset = scroll.offset();
-                                offset.y *= (after + EPISODE_ROW_GAP) / (before + EPISODE_ROW_GAP);
-                                scroll.set_offset(offset);
-                                cx.emit(MediaChange::PlaylistCovers(!show));
+                                view.set_playlist_covers(source, !show, in_player, &scroll, cx);
                                 cx.notify();
                             }),
                         ))
@@ -3311,6 +3353,60 @@ mod tests {
         let state = handle.0.borrow();
         assert_eq!(state.last_item_size.unwrap().item.width, px(310.));
         assert!(state.base_handle.offset().y < px(0.));
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn collection_views_stay_in_place_and_can_be_selected_directly() {
+        use gpui_kit::{TestAppContext, TestDispatcher};
+
+        struct Toolbar(EpisodeDisplay, Option<bool>);
+        impl Render for Toolbar {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let switch = self.0.switch(self.1, Palette::DARK, cx, |view, mode, covers, cx| {
+                    view.0 = mode;
+                    view.1 = covers.or(view.1);
+                    cx.notify();
+                });
+                div().w(px(220.)).child(episode_toolbar(
+                    "7/7".into(),
+                    Some("合集标题"),
+                    div().child(switch),
+                    Palette::DARK,
+                ))
+            }
+        }
+
+        let mut app = TestAppContext::build(TestDispatcher::new(0), None);
+        app.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(Palette::DARK);
+        });
+        let (view, cx) = app.add_window_view(|_, _| Toolbar(EpisodeDisplay::Horizontal, Some(true)));
+        cx.run_until_parked();
+        let labels = ["图文列表", "纯文字列表", "网格选集"];
+        let bounds = labels.map(|label| cx.debug_bounds(label).unwrap());
+        assert!(bounds.windows(2).all(|pair| pair[0].right() <= pair[1].left()));
+        assert!(bounds[2].right() <= px(220.));
+        for (index, mode, covers) in [
+            (2, EpisodeDisplay::Grid, true),
+            (1, EpisodeDisplay::Horizontal, false),
+            (0, EpisodeDisplay::Horizontal, true),
+        ] {
+            cx.simulate_click(bounds[index].center(), Default::default());
+            cx.run_until_parked();
+            assert_eq!(bounds, labels.map(|label| cx.debug_bounds(label).unwrap()));
+            view.read_with(cx, |view, _| {
+                assert!(view.0 == mode);
+                assert_eq!(view.1, Some(covers));
+            });
+        }
+        let (_, cx) = app.add_window_view(|_, _| Toolbar(EpisodeDisplay::Grid, None));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("图文列表").is_none());
+        assert!(
+            cx.debug_bounds("横版选集").unwrap().right() <= cx.debug_bounds("网格选集").unwrap().left()
+        );
     }
 
     #[test]
