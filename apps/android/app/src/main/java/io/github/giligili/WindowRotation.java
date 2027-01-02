@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.view.OrientationEventListener;
@@ -59,7 +60,9 @@ public final class WindowRotation {
             return Settings.System.getInt(activity.getContentResolver(), Settings.System.ACCELEROMETER_ROTATION, 0) != 0;
         }
         @Override public boolean naturalLandscape() {
-            int rotation = activity.getDisplay().getRotation();
+            int rotation = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                    ? activity.getDisplay().getRotation()
+                    : activity.getWindowManager().getDefaultDisplay().getRotation();
             boolean sideways = rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270;
             return (configuration().orientation == Configuration.ORIENTATION_LANDSCAPE) != sideways;
         }

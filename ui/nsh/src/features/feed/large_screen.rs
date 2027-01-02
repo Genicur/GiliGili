@@ -37,6 +37,14 @@ enum LargeContentKind {
 
 impl Browser {
     pub(super) fn large_workspace(self) -> View {
+        let content = self
+            .with_mine(move || self.large_content())
+            .child(self.detail.audio_strip(self.shell));
+        chrome::workspace(self.workspace_toolbar(), self.browse_rail(), content)
+            .test_id("large-workspace")
+    }
+
+    fn large_content(self) -> View {
         let ctx = self.shell.ui_ctx;
         let route = self.route;
         let header = computed(move || {
@@ -73,96 +81,87 @@ impl Browser {
         });
         let favorites = move || route.with(|r| library::favorites::active(ctx.get(), r));
         let wide = move || library::favorites::width(ctx.get()) > 0.;
-        let content =
-            view()
-                .map(crate::kit::transition::changes_when(
-                    ctx,
-                    move || route.get(),
-                    |old, new| {
-                        if let Some(delta) = subpage_slide(old, new) {
-                            return Some(delta);
-                        }
-                        match (old, new) {
-                            (Browse::Creator(a), Browse::Creator(b))
-                                if a.mine == b.mine && a.at.uid == b.at.uid =>
-                            {
-                                None
-                            }
-                            (_, Browse::Creator(_)) => Some(12.),
-                            (Browse::Creator(_), _) => Some(-10.),
-                            _ => None,
-                        }
-                    },
-                ))
-                .flex_1()
-                .min_w_0()
-                .child(when(
-                    move || matches!(route.get(), Browse::Search(_)),
-                    move || filters::search_toolbar(self, self.search_tabs),
-                ))
-                .child(when(favorites, move || self.favorites.bar(self)))
-                .child(when(
-                    move || !favorites() && route.with(|r| library::keyword(r).is_some()),
-                    move || library::large_bar(self),
-                ))
-                .child(self.sections.bar(self))
-                .child(when(
-                    move || matches!(route.get(), Browse::Creator(_)),
-                    move || {
-                        when(
-                            move || self.route.with(mine::space::own),
-                            move || self.space.header(self),
-                        )
-                        .otherwise(move || self.creator.view(self))
-                    },
-                ))
-                .child(when(
-                    move || matches!(route.get(), Browse::Social(_)),
-                    move || self.large_social_header(),
-                ))
-                .child(self.refresh_failure())
-                .child(
-                    view()
-                        .flex_1()
-                        .min_w_0()
-                        .min_h_0()
-                        .pr(move || px(ctx.get().overscan_padding().right))
-                        .child(
-                            when(move || route.get() == Browse::Mine, move || self.mine())
-                                .otherwise(move || {
-                                    swipe_from(self.shell, move |swipe, x| self.swipe(swipe, x))
-                                        .flex_1()
-                                        .min_w_0()
-                                        .min_h_0()
-                                        .child(
-                                            when(
-                                                move || matches!(route.get(), Browse::Social(_)),
-                                                move || self.large_social_body(),
-                                            )
-                                            .otherwise(move || {
-                                                dynamic(move || match content_kind.get() {
-                                                    LargeContentKind::SpaceAccount(
-                                                        uid,
-                                                        section,
-                                                    ) => untracked(|| {
-                                                        self.space.account(self, uid, section)
-                                                    }),
-                                                    LargeContentKind::Grid {
-                                                        directory,
-                                                        posts,
-                                                        header,
-                                                    } => self
-                                                        .grid_with_header(directory, posts, header),
-                                                })
-                                            }),
-                                        )
-                                }),
-                        )
-                        .child(self.grid_width.overlay(self)),
-                )
-                .pb(move || px(ctx.get().overscan_padding().bottom))
-                .child(self.detail.audio_strip(self.shell));
         let content = view()
+            .map(crate::kit::transition::changes_when(
+                ctx,
+                move || route.get(),
+                |old, new| {
+                    if let Some(delta) = subpage_slide(old, new) {
+                        return Some(delta);
+                    }
+                    match (old, new) {
+                        (Browse::Creator(a), Browse::Creator(b))
+                            if a.mine == b.mine && a.at.uid == b.at.uid =>
+                        {
+                            None
+                        }
+                        (_, Browse::Creator(_)) => Some(12.),
+                        (Browse::Creator(_), _) => Some(-10.),
+                        _ => None,
+                    }
+                },
+            ))
+            .flex_1()
+            .min_w_0()
+            .child(when(
+                move || matches!(route.get(), Browse::Search(_)),
+                move || filters::search_toolbar(self, self.search_tabs),
+            ))
+            .child(when(favorites, move || self.favorites.bar(self)))
+            .child(when(
+                move || !favorites() && route.with(|r| library::keyword(r).is_some()),
+                move || library::large_bar(self),
+            ))
+            .child(self.sections.bar(self))
+            .child(when(
+                move || matches!(route.get(), Browse::Creator(_)),
+                move || {
+                    when(
+                        move || self.route.with(mine::space::own),
+                        move || self.space.header(self),
+                    )
+                    .otherwise(move || self.creator.view(self))
+                },
+            ))
+            .child(when(
+                move || matches!(route.get(), Browse::Social(_)),
+                move || self.large_social_header(),
+            ))
+            .child(self.refresh_failure())
+            .child(
+                view()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .pr(move || px(ctx.get().overscan_padding().right))
+                    .child(
+                        swipe_from(self.shell, move |swipe, x| self.swipe(swipe, x))
+                            .flex_1()
+                            .min_w_0()
+                            .min_h_0()
+                            .child(
+                                when(
+                                    move || matches!(route.get(), Browse::Social(_)),
+                                    move || self.large_social_body(),
+                                )
+                                .otherwise(move || {
+                                    dynamic(move || match content_kind.get() {
+                                        LargeContentKind::SpaceAccount(uid, section) => {
+                                            untracked(|| self.space.account(self, uid, section))
+                                        }
+                                        LargeContentKind::Grid {
+                                            directory,
+                                            posts,
+                                            header,
+                                        } => self.grid_with_header(directory, posts, header),
+                                    })
+                                }),
+                            ),
+                    )
+                    .child(self.grid_width.overlay(self)),
+            )
+            .pb(move || px(ctx.get().overscan_padding().bottom));
+        view()
             .flex_row()
             .flex_1()
             .min_w_0()
@@ -175,9 +174,7 @@ impl Browser {
             .child(when(
                 move || favorites() && !wide() && self.favorites.expanded.get(),
                 move || self.favorites.view(self),
-            ));
-        let toolbar = self.workspace_toolbar();
-        chrome::workspace(toolbar, self.browse_rail(), content).test_id("large-workspace")
+            ))
     }
 
     fn history_arrow(self, forward: bool) -> View {

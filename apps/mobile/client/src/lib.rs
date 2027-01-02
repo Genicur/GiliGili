@@ -20,13 +20,14 @@ pub use nsh_client::{
 };
 
 use std::{
+    collections::VecDeque,
     path::PathBuf,
     sync::{Arc, Condvar, Mutex},
     thread,
+    time::Duration,
 };
 
 use app_core::{Application, RequestError};
-use async_channel::{Sender, bounded};
 use futures_channel::oneshot;
 use preferences::{
     Preferences,
@@ -50,6 +51,8 @@ const LOCAL_WORKERS: usize = 4;
 const LOCAL_WORKERS: usize = 2;
 const LOCAL_QUEUE_CAPACITY: usize = 32;
 const PLAYBACK_QUEUE_CAPACITY: usize = 16;
+const WORKER_IDLE_TIMEOUT: Duration = Duration::from_secs(15);
+const SYNC_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
 
 fn failure() -> RequestError {
     RequestError::Retryable("任务暂时无法执行，请重试。".to_owned())
@@ -165,10 +168,9 @@ pub(crate) struct WorkerJoiner(Mutex<Vec<thread::JoinHandle<()>>>);
 #[cfg(any(test, feature = "test-fixtures"))]
 impl WorkerJoiner {
     fn push(&self, handle: thread::JoinHandle<()>) {
-        self.0
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(handle);
+        let mut handles = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        handles.retain(|worker| !worker.is_finished());
+        handles.push(handle);
     }
 }
 
@@ -187,12 +189,19 @@ impl Drop for WorkerJoiner {
 
 type BackgroundObserver = Arc<dyn Fn(BackgroundProgress) + Send + Sync>;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DownloadStart {
+    Deferred,
+    Checking,
+    Required,
+}
+
 struct PendingDownloads {
     wifi_only: bool,
     background_supported: bool,
     observer: Option<BackgroundObserver>,
     observer_generation: u64,
-    started: bool,
+    start: DownloadStart,
 }
 
 enum DownloadsState {
@@ -226,7 +235,7 @@ impl DownloadsSlot {
                 background_supported: false,
                 observer: None,
                 observer_generation: 0,
-                started: false,
+                start: DownloadStart::Deferred,
             })),
             ready: Condvar::new(),
         }
@@ -403,25 +412,27 @@ impl DownloadsHandle {
             lifecycle: WorkerJoiner::default(),
         }
     }
-}
 
-impl OfflineService for DownloadsHandle {
-    fn start(&self) {
+    fn launch(&self, request: DownloadStart) {
         {
             let mut state = self.slot.state.lock().unwrap_or_else(|e| e.into_inner());
-            match &mut *state {
-                DownloadsState::Opening(pending) if !pending.started => {
-                    pending.started = true;
+            let DownloadsState::Opening(pending) = &mut *state else {
+                return;
+            };
+            if pending.start != DownloadStart::Deferred {
+                if request == DownloadStart::Required {
+                    pending.start = request;
                 }
-                _ => return,
+                return;
             }
+            pending.start = request;
         }
         let slot = self.slot.clone();
         let app = self.app.clone();
         let control = self.control.0.clone();
         match thread::Builder::new()
             .name("giligili-lifecycle".into())
-            .spawn(move || run_downloads_lifecycle(slot, app, control))
+            .spawn(move || run_downloads_lifecycle(slot, app, control, request))
         {
             #[cfg(any(test, feature = "test-fixtures"))]
             Ok(worker) => self.lifecycle.push(worker),
@@ -436,9 +447,15 @@ impl OfflineService for DownloadsHandle {
             }
         }
     }
+}
+
+impl OfflineService for DownloadsHandle {
+    fn start(&self) {
+        self.launch(DownloadStart::Checking);
+    }
 
     fn get(&self) -> Option<downloads::Downloads> {
-        self.start();
+        self.launch(DownloadStart::Required);
         self.slot.wait()
     }
 
@@ -513,7 +530,22 @@ fn apply_queue_control(
     }
 }
 
-fn run_downloads_lifecycle(slot: Arc<DownloadsSlot>, app: Application, control: Arc<QueueControl>) {
+fn run_downloads_lifecycle(
+    slot: Arc<DownloadsSlot>,
+    app: Application,
+    control: Arc<QueueControl>,
+    request: DownloadStart,
+) {
+    if request == DownloadStart::Checking && !storage::offline::Queue::has_entries() {
+        let mut state = slot.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let DownloadsState::Opening(pending) = &mut *state
+            && pending.start == DownloadStart::Checking
+        {
+            pending.start = DownloadStart::Deferred;
+            slot.ready.notify_all();
+            return;
+        }
+    }
     let _guard = DownloadsFinishGuard(&slot);
     if control.is_closed() {
         return;
@@ -537,103 +569,214 @@ fn run_downloads_lifecycle(slot: Arc<DownloadsSlot>, app: Application, control: 
     }
 }
 
-pub struct NativeExecutor {
-    foreground: Sender<Job>,
-    local: Sender<Job>,
-    playback: Sender<Job>,
-    background: Sender<Job>,
-    writes: Sender<Job>,
-    watch: Sender<Job>,
-    #[cfg(any(test, feature = "test-fixtures"))]
-    _workers: Arc<WorkerJoiner>,
+struct PoolState {
+    queue: VecDeque<Job>,
+    spawned: usize,
+    idle: usize,
+    closed: bool,
 }
 
-fn workers(
-    app: &Application,
-    name: &str,
-    count: usize,
+struct WorkerPool {
+    state: Arc<(Mutex<PoolState>, Condvar)>,
+    app: Application,
+    name: &'static str,
+    max_workers: usize,
     capacity: usize,
-    #[cfg(any(test, feature = "test-fixtures"))] joiner: &WorkerJoiner,
-) -> Result<Sender<Job>, RequestError> {
-    let (tx, rx) = bounded::<Job>(capacity);
-    for _ in 0..count {
-        let rx = rx.clone();
-        let app = app.clone();
-        let handle = thread::Builder::new()
-            .name(name.to_owned())
-            .spawn(move || {
-                while let Ok(job) = rx.recv_blocking() {
-                    job(&app);
-                }
-            })
-            .map_err(|_| failure())?;
-        #[cfg(any(test, feature = "test-fixtures"))]
-        joiner.push(handle);
-        #[cfg(not(any(test, feature = "test-fixtures")))]
-        let _ = handle;
+    idle_timeout: Duration,
+    #[cfg(any(test, feature = "test-fixtures"))]
+    joiner: Arc<WorkerJoiner>,
+}
+
+impl WorkerPool {
+    fn new(
+        app: &Application,
+        name: &'static str,
+        workers: std::ops::RangeInclusive<usize>,
+        capacity: usize,
+        idle_timeout: Duration,
+        #[cfg(any(test, feature = "test-fixtures"))] joiner: Arc<WorkerJoiner>,
+    ) -> Result<Self, RequestError> {
+        let pool = Self {
+            state: Arc::new((
+                Mutex::new(PoolState {
+                    queue: VecDeque::new(),
+                    spawned: 0,
+                    idle: 0,
+                    closed: false,
+                }),
+                Condvar::new(),
+            )),
+            app: app.clone(),
+            name,
+            max_workers: *workers.end(),
+            capacity,
+            idle_timeout,
+            #[cfg(any(test, feature = "test-fixtures"))]
+            joiner,
+        };
+        {
+            let mut state = pool.state.0.lock().unwrap_or_else(|e| e.into_inner());
+            for _ in 0..*workers.start() {
+                pool.spawn_worker_locked(&mut state, true)?;
+            }
+        }
+        Ok(pool)
     }
-    Ok(tx)
+
+    fn spawn_worker_locked(
+        &self,
+        state: &mut PoolState,
+        permanent: bool,
+    ) -> Result<(), RequestError> {
+        let shared = self.state.clone();
+        let app = self.app.clone();
+        let idle_timeout = self.idle_timeout;
+        match thread::Builder::new()
+            .name(self.name.to_owned())
+            .spawn(move || {
+                let (lock, wake) = &*shared;
+                let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                guard.idle -= 1;
+                loop {
+                    if let Some(job) = guard.queue.pop_front() {
+                        drop(guard);
+                        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&app)))
+                            .is_err()
+                        {
+                            log::error!("mobile worker task panicked");
+                        }
+                        guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                        continue;
+                    }
+                    if guard.closed {
+                        guard.spawned -= 1;
+                        return;
+                    }
+                    guard.idle += 1;
+                    if permanent {
+                        guard = wake.wait(guard).unwrap_or_else(|e| e.into_inner());
+                        guard.idle -= 1;
+                        continue;
+                    }
+                    let (mut next, result) = wake
+                        .wait_timeout(guard, idle_timeout)
+                        .unwrap_or_else(|e| e.into_inner());
+                    next.idle -= 1;
+                    guard = next;
+                    if result.timed_out() && guard.queue.is_empty() {
+                        guard.spawned -= 1;
+                        return;
+                    }
+                }
+            }) {
+            Ok(handle) => {
+                state.spawned += 1;
+                state.idle += 1;
+                #[cfg(any(test, feature = "test-fixtures"))]
+                self.joiner.push(handle);
+                #[cfg(not(any(test, feature = "test-fixtures")))]
+                let _ = handle;
+                Ok(())
+            }
+            Err(_) => Err(failure()),
+        }
+    }
+
+    fn enqueue(&self, job: Job, force: bool) -> Result<bool, RequestError> {
+        let (lock, wake) = &*self.state;
+        let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
+        if state.closed {
+            return Err(failure());
+        }
+        let evicted = if state.queue.len() >= self.capacity {
+            if !force {
+                return Err(failure());
+            }
+            state.queue.pop_front()
+        } else {
+            None
+        };
+        state.queue.push_back(job);
+        if state.idle < state.queue.len()
+            && state.spawned < self.max_workers
+            && let Err(error) = self.spawn_worker_locked(&mut state, false)
+            && state.spawned == 0
+        {
+            let _ = state.queue.pop_back();
+            return Err(error);
+        }
+        drop(state);
+        wake.notify_one();
+        Ok(evicted.is_some())
+    }
+
+    fn submit(&self, job: Job) -> Result<(), RequestError> {
+        self.enqueue(job, false).map(|_| ())
+    }
+
+    fn force_submit(&self, job: Job) -> Result<bool, RequestError> {
+        self.enqueue(job, true)
+    }
+}
+
+impl Drop for WorkerPool {
+    fn drop(&mut self) {
+        let (lock, wake) = &*self.state;
+        lock.lock().unwrap_or_else(|e| e.into_inner()).closed = true;
+        wake.notify_all();
+    }
+}
+
+pub struct NativeExecutor {
+    foreground: WorkerPool,
+    local: WorkerPool,
+    playback: WorkerPool,
+    background: WorkerPool,
+    writes: WorkerPool,
+    watch: WorkerPool,
 }
 
 impl NativeExecutor {
     pub fn new(app: &Application) -> Result<Self, RequestError> {
         #[cfg(any(test, feature = "test-fixtures"))]
         let joiner = Arc::new(WorkerJoiner::default());
+        let pool = |name, workers, capacity, timeout| {
+            WorkerPool::new(
+                app,
+                name,
+                workers,
+                capacity,
+                timeout,
+                #[cfg(any(test, feature = "test-fixtures"))]
+                joiner.clone(),
+            )
+        };
         Ok(Self {
-            foreground: workers(
-                app,
+            foreground: pool(
                 "giligili-browse",
-                FOREGROUND_WORKERS,
+                1..=FOREGROUND_WORKERS,
                 FOREGROUND_QUEUE_CAPACITY,
-                #[cfg(any(test, feature = "test-fixtures"))]
-                &joiner,
+                WORKER_IDLE_TIMEOUT,
             )?,
-            playback: workers(
-                app,
+            playback: pool(
                 "giligili-playback",
-                1,
+                1..=1,
                 PLAYBACK_QUEUE_CAPACITY,
-                #[cfg(any(test, feature = "test-fixtures"))]
-                &joiner,
+                WORKER_IDLE_TIMEOUT,
             )?,
-            background: workers(
-                app,
-                "giligili-prefetch",
-                2,
-                16,
-                #[cfg(any(test, feature = "test-fixtures"))]
-                &joiner,
-            )?,
-            writes: workers(
-                app,
-                "giligili-save",
-                1,
-                32,
-                #[cfg(any(test, feature = "test-fixtures"))]
-                &joiner,
-            )?,
-            local: workers(
-                app,
+            background: pool("giligili-prefetch", 0..=2, 16, WORKER_IDLE_TIMEOUT)?,
+            writes: pool("giligili-save", 0..=1, 32, SYNC_IDLE_TIMEOUT)?,
+            local: pool(
                 "giligili-local",
-                LOCAL_WORKERS,
+                1..=LOCAL_WORKERS,
                 LOCAL_QUEUE_CAPACITY,
-                #[cfg(any(test, feature = "test-fixtures"))]
-                &joiner,
+                WORKER_IDLE_TIMEOUT,
             )?,
-            watch: workers(
-                app,
-                "giligili-watch",
-                1,
-                12,
-                #[cfg(any(test, feature = "test-fixtures"))]
-                &joiner,
-            )?,
-            #[cfg(any(test, feature = "test-fixtures"))]
-            _workers: joiner,
+            watch: pool("giligili-watch", 0..=1, 12, SYNC_IDLE_TIMEOUT)?,
         })
     }
 
-    fn queue(&self, queue: Queue) -> &Sender<Job> {
+    fn queue(&self, queue: Queue) -> &WorkerPool {
         match queue {
             Queue::Interactive => &self.foreground,
             Queue::Playback => &self.playback,
@@ -647,14 +790,11 @@ impl NativeExecutor {
 
 impl Executor for NativeExecutor {
     fn submit(&self, queue: Queue, job: Job) -> Result<(), RequestError> {
-        self.queue(queue).try_send(job).map_err(|_| failure())
+        self.queue(queue).submit(job)
     }
 
     fn force_submit(&self, queue: Queue, job: Job) -> Result<bool, RequestError> {
-        self.queue(queue)
-            .force_send(job)
-            .map(|evicted| evicted.is_some())
-            .map_err(|_| failure())
+        self.queue(queue).force_submit(job)
     }
 }
 
@@ -988,18 +1128,17 @@ mod tests {
 
         const TIMEOUT: Duration = Duration::from_secs(5);
 
-        fn hold_workers(queue: &Sender<Job>, count: usize) -> Sender<()> {
-            let (release, wait) = bounded(1);
+        fn hold_workers(pool: &WorkerPool, count: usize) -> async_channel::Sender<()> {
+            let (release, wait) = async_channel::bounded(1);
             let (started, ready) = mpsc::channel();
             for _ in 0..count {
                 let started = started.clone();
                 let wait = wait.clone();
-                queue
-                    .try_send(Box::new(move |_| {
-                        let _ = started.send(());
-                        let _ = wait.recv_blocking();
-                    }))
-                    .unwrap();
+                pool.submit(Box::new(move |_| {
+                    let _ = started.send(());
+                    let _ = wait.recv_blocking();
+                }))
+                .unwrap();
             }
             for _ in 0..count {
                 ready.recv_timeout(TIMEOUT).unwrap();
@@ -1008,21 +1147,24 @@ mod tests {
         }
 
         let (_dir, base_client) = client();
-        let mut native_exec = NativeExecutor::new(base_client.app()).unwrap();
-        let (background, pending) = bounded(1);
-        native_exec.background = background;
-        let exec = Arc::new(native_exec);
+        let exec = Arc::new(NativeExecutor::new(base_client.app()).unwrap());
         let client = base_client.with_executor(exec.clone());
 
         let mut cx = Context::from_waker(Waker::noop());
-        let mut update = pin!(client.check_update(
-            "0.1.0".into(),
-            UpdatePlatform::Android,
-            UpdateChannel::Stable,
-            Some(PackageKind::AndroidArm64Apk),
-        ));
-        assert!(update.as_mut().poll(&mut cx).is_pending());
-        let _update_job = pending.try_recv().unwrap();
+        let _background = hold_workers(&exec.background, 2);
+        {
+            let mut update = pin!(client.check_update(
+                "0.1.0".into(),
+                UpdatePlatform::Android,
+                UpdateChannel::Stable,
+                Some(PackageKind::AndroidArm64Apk),
+            ));
+            assert!(update.as_mut().poll(&mut cx).is_pending());
+            let state = exec.background.state.0.lock().unwrap();
+            assert_eq!(state.queue.len(), 1);
+            assert!(exec.foreground.state.0.lock().unwrap().queue.is_empty());
+        }
+        drop(_background);
 
         let _foreground = hold_workers(&exec.foreground, FOREGROUND_WORKERS);
         let (finished, result) = mpsc::channel();
@@ -1155,5 +1297,146 @@ mod tests {
         assert_eq!(handle.control.0.try_take(), None);
         assert_eq!(emit_count.load(Ordering::Relaxed), emits_before_suspend + 1);
         Ok(())
+    }
+
+    #[test]
+    fn empty_downloads_defer_until_requested() {
+        let (_dir, client) = client();
+        let handle = DownloadsHandle::new(client.app().clone(), false);
+        handle.start();
+        let state = handle.slot.state.lock().unwrap();
+        let (state, _) = handle.slot.ready.wait_timeout_while(state, Duration::from_secs(3), |state| {
+            matches!(state, DownloadsState::Opening(pending) if pending.start == DownloadStart::Checking)
+        }).unwrap();
+        assert!(
+            matches!(&*state, DownloadsState::Opening(pending) if pending.start == DownloadStart::Deferred)
+        );
+        drop(state);
+        assert!(handle.get().unwrap().snapshot("").unwrap().rows.is_empty());
+    }
+
+    #[test]
+    fn worker_pool_scales_for_concurrent_bursts_and_retires_idle_workers() {
+        use std::sync::mpsc;
+
+        const TIMEOUT: Duration = Duration::from_secs(2);
+        let (_dir, client) = client();
+        let joiner = Arc::new(WorkerJoiner::default());
+        let pool = WorkerPool::new(
+            client.app(),
+            "giligili-test-burst",
+            1..=2,
+            8,
+            Duration::from_millis(120),
+            joiner,
+        )
+        .unwrap();
+        assert_eq!(pool.state.0.lock().unwrap().spawned, 1);
+
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release, wait) = async_channel::bounded::<()>(1);
+        for _ in 0..2 {
+            let started = started_tx.clone();
+            let wait = wait.clone();
+            pool.submit(Box::new(move |_| {
+                let _ = started.send(());
+                let _ = wait.recv_blocking();
+            }))
+            .unwrap();
+        }
+        started_rx.recv_timeout(TIMEOUT).unwrap();
+        started_rx.recv_timeout(TIMEOUT).unwrap();
+        assert_eq!(pool.state.0.lock().unwrap().spawned, 2);
+        drop(release);
+
+        let deadline = std::time::Instant::now() + TIMEOUT;
+        while pool.state.0.lock().unwrap().spawned != 1 && std::time::Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(pool.state.0.lock().unwrap().spawned, 1);
+
+        let (done_tx, done_rx) = mpsc::channel();
+        pool.submit(Box::new(move |_| {
+            let _ = done_tx.send(2);
+        }))
+        .unwrap();
+        assert_eq!(done_rx.recv_timeout(TIMEOUT).unwrap(), 2);
+    }
+
+    #[test]
+    fn background_pool_restarts_after_retiring_its_last_worker() {
+        let (_dir, client) = client();
+        let pool = WorkerPool::new(
+            client.app(),
+            "giligili-test-idle",
+            0..=1,
+            1,
+            Duration::from_millis(30),
+            Arc::new(WorkerJoiner::default()),
+        )
+        .unwrap();
+        let run = || {
+            let (tx, rx) = std::sync::mpsc::channel();
+            pool.submit(Box::new(move |_| {
+                let _ = tx.send(thread::current().id());
+            }))
+            .unwrap();
+            rx.recv_timeout(Duration::from_secs(2)).unwrap()
+        };
+        let first = run();
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while pool.state.0.lock().unwrap().spawned != 0 && std::time::Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_ne!(first, run());
+    }
+
+    #[test]
+    fn worker_pool_enforces_capacity_and_evicts_oldest_on_force_submit() {
+        use std::sync::mpsc;
+
+        const TIMEOUT: Duration = Duration::from_secs(2);
+        let (_dir, client) = client();
+        let joiner = Arc::new(WorkerJoiner::default());
+        let pool = WorkerPool::new(
+            client.app(),
+            "giligili-test-cap",
+            0..=1,
+            2,
+            WORKER_IDLE_TIMEOUT,
+            joiner,
+        )
+        .unwrap();
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release, wait) = async_channel::bounded::<()>(1);
+        pool.submit(Box::new(move |_| {
+            let _ = started_tx.send(());
+            let _ = wait.recv_blocking();
+        }))
+        .unwrap();
+        started_rx.recv_timeout(TIMEOUT).unwrap();
+
+        let order = Arc::new(Mutex::new(Vec::new()));
+        for id in [1, 2] {
+            let order = order.clone();
+            pool.submit(Box::new(move |_| {
+                order.lock().unwrap().push(id);
+            }))
+            .unwrap();
+        }
+        assert!(pool.submit(Box::new(|_| {})).is_err());
+
+        let order_3 = order.clone();
+        let (done_tx, done_rx) = mpsc::channel();
+        assert!(
+            pool.force_submit(Box::new(move |_| {
+                order_3.lock().unwrap().push(3);
+                let _ = done_tx.send(());
+            }))
+            .unwrap()
+        );
+        drop(release);
+        done_rx.recv_timeout(TIMEOUT).unwrap();
+        assert_eq!(*order.lock().unwrap(), vec![2, 3]);
     }
 }

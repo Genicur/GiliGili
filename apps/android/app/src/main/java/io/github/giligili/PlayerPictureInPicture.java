@@ -211,8 +211,8 @@ public final class PlayerPictureInPicture {
         double ratio = video == null ? 16.0 / 9 : video.pipRatio();
         if (!Double.isFinite(ratio) || ratio <= 0) ratio = 16.0 / 9;
         ratio = Math.max(.42, Math.min(2.38, ratio));
-        return new PictureInPictureParams.Builder().setAutoEnterEnabled(false)
-                .setSeamlessResizeEnabled(true).setAspectRatio(new Rational((int) Math.round(ratio * 10000), 10000))
+        return new PictureInPictureParams.Builder()
+                .setAspectRatio(new Rational((int) Math.round(ratio * 10000), 10000))
                 .setSourceRectHint(bounds).build();
     }
 

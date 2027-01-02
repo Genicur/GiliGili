@@ -31,6 +31,7 @@ import java.io.OutputStream;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import androidx.media3.common.AudioAttributes;
@@ -78,6 +79,7 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
     private final Events events;
     private final Context context;
     private final Application application;
+    private final CompletableFuture<Boolean> mpvLibrary;
     private final PlaybackLifecycle lifecycle;
     private SystemPlayback systemPlayback;
     private final Stage stage;
@@ -247,7 +249,7 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
 
     public static void install(Application application) { PlaybackLifecycle.install(application); }
 
-    public static void warmUp(Application application) { MpvPlayer.warmUp(application); }
+    public static void warmUp(Application application) { MpvPlayer.warmUp(application, false); }
 
     public static void onMultiWindowChanged(Activity activity, boolean multiWindow) {
         if (activity == null || multiWindow || activity.isInPictureInPictureMode()) return;
@@ -287,6 +289,7 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
         });
         application.registerActivityLifecycleCallbacks(this);
         application.registerComponentCallbacks(this);
+        mpvLibrary = MpvPlayer.warmUp(application, true);
     }
 
     @Override public View view() { return stage; }
@@ -861,8 +864,14 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
         Player current = activePlayer();
         if (current instanceof MpvPlayer mpv) mpv.setAudioDelayMs(audioDelayMs);
         else if (current instanceof ExoPlayer && next != 0 && media != null && media.usingStartup
-                && !media.compatibility && MpvPlayer.available()) {
-            openDirect(current);
+                && !media.compatibility) {
+            if (!mpvLibrary.isDone()) {
+                mpvLibrary.thenAcceptAsync(available -> {
+                    if (available && audioDelayMs != 0 && activePlayer() == current) openDirect(current);
+                }, handler::post);
+            } else if (mpvLibrary.getNow(false)) {
+                openDirect(current);
+            }
         }
     }
 
@@ -1028,18 +1037,25 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
         final long token = ++generation;
         final long deadline = source.live && liveDeadline == 0
                 ? SystemClock.elapsedRealtime() + LIVE_TRANSPORT_MS : liveDeadline;
-        session.beginAttempt(SystemClock.elapsedRealtime());
         boolean startup = !session.startupAttempted && !session.compatibility
                 && session.candidate == 0 && session.desiredPlaying && audioDelayMs == 0
                 && "auto".equals(source.output.hardwareDecode()) && "off".equals(source.output.superResolution())
                 && source.canStartFromCacheOrDash(session.positionMs);
+        boolean useMpv = !startup && !session.compatibility && source.limitMs == 0
+                && source.video.stream().allMatch(VideoSurface::supportedUri)
+                && source.audio.stream().allMatch(VideoSurface::supportedUri);
+        if (useMpv && !mpvLibrary.isDone()) {
+            mpvLibrary.thenRunAsync(() -> {
+                if (generation == token && media == session) open(deadline);
+            }, handler::post);
+            return;
+        }
+        boolean nativePlayback = useMpv && mpvLibrary.getNow(false);
+        session.beginAttempt(SystemClock.elapsedRealtime());
         boolean dashStartup = startup && source.startup != null && source.startup.requiresDash(session.positionMs);
         var routes = startup ? new StartupRoutes(source.startup, source.video, source.audio) : null;
         session.usingStartup = startup;
         session.startupAttempted = true;
-        boolean nativePlayback = !startup && !session.compatibility && source.limitMs == 0
-                && source.video.stream().allMatch(VideoSurface::supportedUri)
-                && source.audio.stream().allMatch(VideoSurface::supportedUri) && MpvPlayer.available();
         int bufferMs = source.output().customBuffer() ? source.output().seconds() * 1000 : 16000;
         int startBufferMs = !startup ? 700 : session.positionMs > 0 ? 400 : dashStartup ? 150 : 350;
         pcmMeter = !nativePlayback && source.audioOnly() ? new PcmMeter() : null;

@@ -48,7 +48,7 @@ final class ScenarioTest {
         AtomicBoolean staleAfterFinal = new AtomicBoolean();
         VideoSurface[] holder = new VideoSurface[1];
         try {
-            for (Path file : files) copyAsset(runner, file.getFileName().toString(), file);
+            for (Path file : files) DeviceTest.copyAsset(runner, file.getFileName().toString(), file);
             String videoUri = Uri.fromFile(videoFile.toFile()).toString();
             String audioUri = Uri.fromFile(audioFile.toFile()).toString();
             List<Map<String, Object>> segments = List.of(
@@ -174,8 +174,8 @@ final class ScenarioTest {
         VideoSurface[] holder = new VideoSurface[1];
         Bundle metrics = new Bundle();
         try {
-            copyAsset(runner, "orientation.mp4", orientationFile);
-            copyAsset(runner, "audio.m4a", audioFile);
+            DeviceTest.copyAsset(runner, "orientation.mp4", orientationFile);
+            DeviceTest.copyAsset(runner, "audio.m4a", audioFile);
             String videoUri = Uri.fromFile(orientationFile.toFile()).toString();
             String audioUri = Uri.fromFile(audioFile.toFile()).toString();
             runner.runOnMainSync(() -> {
@@ -394,7 +394,7 @@ final class ScenarioTest {
         AtomicReference<Map<String, Object>> state = new AtomicReference<>(Map.of());
         VideoSurface[] holder = new VideoSurface[1];
         try (RejectingServer server = new RejectingServer()) {
-            copyAsset(runner, "video.mp4", videoFile);
+            DeviceTest.copyAsset(runner, "video.mp4", videoFile);
             String localVideoUri = Uri.fromFile(videoFile.toFile()).toString();
             List<String> urls = List.of(server.url("/c1"), server.url("/c2"), server.url("/c3"));
             List<String> urls2 = List.of(server.url("/c1"), server.url("/c2"));
@@ -563,13 +563,6 @@ final class ScenarioTest {
             closed = true;
             socket.close();
             try { worker.join(2000); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
-        }
-    }
-
-    private static void copyAsset(Instrumentation runner, String name, Path target) throws Exception {
-        try (var input = runner.getContext().getAssets().open("media/" + name);
-             var output = Files.newOutputStream(target)) {
-            input.transferTo(output);
         }
     }
 

@@ -14,7 +14,7 @@ android {
     packaging.jniLibs.useLegacyPackaging = true
     defaultConfig {
         applicationId = 'io.github.gili'
-        minSdk = 31
+        minSdk = providers.gradleProperty('androidMinSdk').get().toInteger()
         targetSdk = 36
         testInstrumentationRunner = 'io.github.giligili.DeviceTest'
         def defaultVersionCode = 2

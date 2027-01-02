@@ -349,7 +349,11 @@ impl State {
             following.cancel();
             self.queue.cancel();
             self.pending.set(0);
-            if b.covered() || lifecycle() == Lifecycle::Background || !account_ready {
+            if b.route.get() != Browse::Mine
+                || b.covered()
+                || lifecycle() == Lifecycle::Background
+                || !account_ready
+            {
                 return;
             }
             let forced = last_refresh.replace(refresh) != refresh;

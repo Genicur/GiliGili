@@ -33,13 +33,6 @@ final class MpvTest {
         this.host = host;
     }
 
-    private void copy(String name, Path target) throws Exception {
-        try (var input = runner.getContext().getAssets().open("media/" + name);
-             var output = Files.newOutputStream(target)) {
-            input.transferTo(output);
-        }
-    }
-
     private static String uri(Path file) {
         return Uri.fromFile(file.toFile()).toString();
     }
@@ -131,7 +124,7 @@ final class MpvTest {
         var second = directory.resolve("segment2.mp4");
         var files = List.of(picture, audio, first, second);
         try {
-            for (var file : files) copy(file.getFileName().toString(), file);
+            for (var file : files) DeviceTest.copyAsset(runner, file.getFileName().toString(), file);
             runner.runOnMainSync(() -> {
                 video = new VideoSurface(host, (name, data) -> {
                     if ("status".equals(name)) state = data;

@@ -181,7 +181,7 @@ public final class DownloadService extends Service {
             case IDLE -> "下载已停止";
         };
         String detail = snapshot.active() ? state + " · 剩余 " + snapshot.remaining() + " 项" : state;
-        Notification.Builder builder = new Notification.Builder(this, CHANNEL)
+        Notification.Builder builder = slot.builder()
                 .setSmallIcon(R.drawable.mark)
                 .setContentTitle(heading)
                 .setContentText(detail)
@@ -190,7 +190,6 @@ public final class DownloadService extends Service {
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setOnlyAlertOnce(true)
                 .setOngoing(snapshot.active())
-                .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
                 .addAction(new Notification.Action.Builder(
                         android.graphics.drawable.Icon.createWithResource(
                                 this, android.R.drawable.ic_media_pause),

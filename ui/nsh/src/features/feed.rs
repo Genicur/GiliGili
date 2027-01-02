@@ -1129,7 +1129,7 @@ pub(crate) fn page(shell: Shell) -> View {
             || b.away.get()
             || (shell.tv && matches!(b.focus.get(), Focus::Rail(_)))
             || (shell.family == UiFamily::Phone && b.route.with(chart))
-            || (shell.family == UiFamily::LargeScreen && b.can_travel(false))
+            || b.can_travel(false)
             || !matches!(b.route.get(), Browse::Home(_))
     });
     if shell.caps.system_menu {
@@ -1222,14 +1222,16 @@ pub(crate) fn page(shell: Shell) -> View {
     // preserved while preventing uiautomator node bleed-through. Keep Browse
     // visible behind translucent sheets and dialogs.
     let index_opaque = signal(false);
+    let search_overlay =
+        move || shell.family == UiFamily::LargeScreen && !shell.tv && b.search.get();
+    let workspace_covered = move || search_overlay() || b.page_open();
     let opaque_covered = move || {
         shell.web.visible()
             || (b.detail.is_open() && !shell.terminal_mini.get())
             || b.reading.is_open()
             || b.gallery.visible()
-            || b.page_open()
+            || workspace_covered()
             || matches!(b.sheet.get(), Some(Sheet::Preview(_)))
-            || (shell.family == UiFamily::LargeScreen && !shell.tv && b.search.get())
     };
     let wallpaper_covered = move || {
         shell.web.visible() || b.detail.is_open() || b.reading.is_open() || b.gallery.visible()
@@ -1370,7 +1372,7 @@ pub(crate) fn page(shell: Shell) -> View {
                     },
                 ))
                 .pointer_events(move || {
-                    if matches!(b.sheet.get(), Some(Sheet::Index(_))) {
+                    if workspace_covered() {
                         PointerEvents::None
                     } else {
                         PointerEvents::Auto
@@ -1379,6 +1381,7 @@ pub(crate) fn page(shell: Shell) -> View {
                 .style_when(
                     move || {
                         opaque_covered()
+                            && !(workspace_covered() && kit::back::previewing_page())
                             && !b.detail.opening_card()
                             && (!matches!(b.sheet.get(), Some(Sheet::Index(_)))
                                 || index_opaque.get())
@@ -1704,13 +1707,23 @@ impl Browser {
         let shell = self.shell;
         let ctx = shell.ui_ctx;
         let close = move || b.sheet.set(None);
-        let surface = if matches!(sheet, Sheet::Index(_)) {
-            kit::back::page(index::surface(index_opaque))
-        } else if Browser::is_page_sheet(Some(sheet))
+        let surface = if Browser::is_page_sheet(Some(sheet))
             && !rail_page()
             && !matches!(sheet, Sheet::Account | Sheet::AccountFor(_))
         {
-            kit::back::page(kit::transition::page(ctx).bg(tokens::BG))
+            let page = if matches!(sheet, Sheet::Index(_)) {
+                index::surface(index_opaque)
+            } else {
+                kit::transition::page(ctx).bg(tokens::BG)
+            };
+            kit::back::sliding_page(page, move || {
+                b.sheet.get() == Some(sheet)
+                    && !b.search.get()
+                    && !b.detail.is_open()
+                    && !b.reading.is_open()
+                    && !b.detail.audio_queue_open.get()
+                    && b.departed.with(|path| path.is_none())
+            })
         } else {
             view()
         };
@@ -4118,7 +4131,7 @@ impl Browser {
                 self.go(Browse::Search(query));
             }
         };
-        if self.shell.family == UiFamily::Phone {
+        let page = if self.shell.family == UiFamily::Phone {
             search::global_embedded(self.shell, query, self.search_focus, finish)
         } else {
             search::global(
@@ -4129,7 +4142,11 @@ impl Browser {
                     .then(|| PageRail::new(Some(self), Primary::Search, || false)),
                 finish,
             )
+        };
+        if self.departed.with(|path| path.is_some()) {
+            kit::back::stationary(|| true);
         }
+        page
     }
 
     fn find(self) -> View {

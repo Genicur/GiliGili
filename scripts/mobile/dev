@@ -10,6 +10,7 @@ NSH_DIR="${GILIGILI_NSH_SOURCE:-$MOBILE/build/sources/nsh}"
 RUNTIME="$MOBILE/build/sources/nsh-runtime"
 RUST=1.100.0
 NDK=30.0.16248370
+ANDROID_API=$(sed -n 's/^androidMinSdk=//p' apps/android/gradle.properties)
 GRADLE=9.6.0
 TOOLS=36.0.0
 PACKAGE=io.github.gili
@@ -36,8 +37,8 @@ export JAVA_HOME="${JAVA_HOME:-/usr/lib/jvm/java-21-openjdk}"
 export JAVA_OPTS="-Duser.home=$HOME ${JAVA_OPTS:-}"
 RUST_BIN="$RUSTUP_HOME/toolchains/$RUST-x86_64-unknown-linux-gnu/bin"
 export PATH="$RUST_BIN:$JAVA_HOME/bin:$TOOLCHAINS/gradle-$GRADLE/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/build-tools/$TOOLS:$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
-export CC_aarch64_linux_android=aarch64-linux-android31-clang CC_x86_64_linux_android=x86_64-linux-android31-clang
-export CXX_aarch64_linux_android=aarch64-linux-android31-clang++ CXX_x86_64_linux_android=x86_64-linux-android31-clang++
+export CC_aarch64_linux_android=aarch64-linux-android${ANDROID_API}-clang CC_x86_64_linux_android=x86_64-linux-android${ANDROID_API}-clang
+export CXX_aarch64_linux_android=aarch64-linux-android${ANDROID_API}-clang++ CXX_x86_64_linux_android=x86_64-linux-android${ANDROID_API}-clang++
 export AR_aarch64_linux_android=llvm-ar AR_x86_64_linux_android=llvm-ar
 export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$CC_x86_64_linux_android" CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"
 mkdir -p "$MOBILE"/{toolchains,build/sources,tmp/downloads,tmp/logs} "$HOME" "$ANDROID_USER_HOME/avd"
@@ -142,6 +143,7 @@ stage_runtime() {
     verify_nsh
     local -a patches=(
         "$ROOT/patches/nsh/android-bridge-diagnostics.patch"
+        "$ROOT/patches/nsh/android-relr.patch"
     )
     # Hold a shared lock through Cargo and Gradle. Switching to the
     # comparison build waits for users of the currently selected tree.
@@ -293,7 +295,7 @@ publish_apk() (
 mpv_cache_key() {
     local abi=$1
     {
-        printf 'ndk=%s\napi=31\nabi=%s\n' "$NDK" "$abi"
+        printf 'ndk=%s\napi=%s\nabi=%s\n' "$NDK" "$ANDROID_API" "$abi"
         cat "$ROOT/scripts/mobile/build-libmpv" "$ROOT/scripts/libmpv-sources" "$ROOT/scripts/desktop/fetch-source"
     } | sha256sum | cut -d' ' -f1
 }
@@ -312,7 +314,7 @@ ensure_libmpv() {
         exec 4>"$dest.lock"
         flock 4
         if [[ ! -f "$dest/libmpv.so" ]]; then
-            "$ROOT/scripts/mobile/build-libmpv" "$abi" "$dest" >&2
+            ANDROID_API="$ANDROID_API" "$ROOT/scripts/mobile/build-libmpv" "$abi" "$dest" >&2
         fi
         exec 4>&-
     fi
@@ -442,7 +444,7 @@ instrument() {
     for serial in "$@"; do
         [[ $serial =~ ^emulator-[0-9]+$ ]] || fail 'Instrumentation is limited to the GiliGili emulators'
         avd=$(avd_name "$serial")
-        [[ $avd =~ ^GiliGili(Tablet|TV|Phone)$ ]] || fail "Unexpected emulator $avd"
+        [[ $avd =~ ^GiliGili(Tablet|TV|Phone)$ || $avd == "GiliGiliPhone$ANDROID_API" ]] || fail "Unexpected emulator $avd"
     done
     exec 5>"$MOBILE/build/instrument.lock"
     flock 5
@@ -463,7 +465,7 @@ instrument() {
 }
 
 avd() {
-    local device=$1 name profile port tag=default
+    local device=$1 name profile port tag=default api=36
     local -a options=()
     case "${GILIGILI_AVD_WINDOW:-0}" in
         0) options+=(-no-window);;
@@ -480,7 +482,8 @@ avd() {
         tablet) name=GiliGiliTablet; profile=medium_tablet; port=5588;;
         tv) name=GiliGiliTV; profile=tv_1080p; port=5586; tag=android-tv;;
         phone) name=GiliGiliPhone; profile=pixel_8; port=5584;;
-        *) fail 'Choose tablet, tv or phone';;
+        phone-min) api=$ANDROID_API; name=GiliGiliPhone$api; profile=pixel_8; port=5592;;
+        *) fail 'Choose tablet, tv, phone or phone-min';;
     esac
     if [[ ${2:-} == readonly ]]; then
         [[ -e "$ANDROID_AVD_HOME/$name.ini" ]] || fail "Missing $name"
@@ -488,9 +491,9 @@ avd() {
         port=5590
     fi
     sdk_install emulator
-    sdk_install "system-images/android-36/$tag/x86_64"
+    sdk_install "system-images/android-$api/$tag/x86_64"
     if [[ ! -e "$ANDROID_AVD_HOME/$name.ini" ]]; then
-        avdmanager create avd -n "$name" -k "system-images;android-36;$tag;x86_64" -d "$profile" <<<no
+        avdmanager create avd -n "$name" -k "system-images;android-$api;$tag;x86_64" -d "$profile" <<<no
     fi
     adb start-server
     unset http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY
@@ -502,10 +505,10 @@ wait_boot() {
     local serial=${1:-} deadline=${2:-120} end booted
     [[ -n $serial ]] || fail 'Specify a serial, for example emulator-5588'
     [[ $deadline =~ ^[0-9]+$ && $deadline -gt 0 ]] || fail 'Timeout must be a positive integer'
-    end=$((SECONDS + deadline))
     adb -s "$serial" wait-for-device
+    end=$((SECONDS + deadline))
     while :; do
-        booted=$(adb -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')
+        booted=$(adb -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r') || booted=
         if [[ $booted == 1 ]]; then
             return 0
         fi
@@ -616,7 +619,7 @@ case "${1:-help}" in
         ;;
     *)
         printf '%s\n' 'scripts/mobile/dev host-setup | host-test | setup | perfetto | test | libmpv [x86_64|arm64-v8a|universal] | build [debug|release|screenshots] [x86_64|arm64-v8a|universal]' \
-            'scripts/mobile/dev avd [tablet|tv|phone] | wait SERIAL [TIMEOUT] | orient SERIAL landscape|portrait|auto | screenshot SERIAL PATH' \
+            'scripts/mobile/dev avd [tablet|tv|phone|phone-min] | wait SERIAL [TIMEOUT] | orient SERIAL landscape|portrait|auto | screenshot SERIAL PATH' \
             'scripts/mobile/screenshots [--list] [--signed-in] [--device phone|tablet|all] [GROUP|ID ...]' \
             'scripts/mobile/dev install SERIAL [APK] | instrument SERIAL... | run COMMAND [ARGS...]' \
             'scripts/mobile/dev cargo CARGO_ARGS...'

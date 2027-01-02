@@ -45,10 +45,7 @@ final class PictureTest {
         Files.createDirectories(root);
         var sample = Files.createTempFile(root, "orientation-", ".mp4");
         try {
-            try (var in = runner.getContext().getAssets().open("media/orientation.mp4");
-                 var out = Files.newOutputStream(sample)) {
-                in.transferTo(out);
-            }
+            DeviceTest.copyAsset(runner, "orientation.mp4", sample);
             String uri = Uri.fromFile(sample.toFile()).toString();
             runner.runOnMainSync(() -> {
                 windowColorMode = host.getWindow().getColorMode();

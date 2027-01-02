@@ -57,10 +57,10 @@ index bb63241ba..3b8438a21 100644
              canvas.clipRect(0, 0, vw, vh);
 diff --git a/crates/nsh-platform-android/java/com/longbridge/nsh/ImageRegions.java b/crates/nsh-platform-android/java/com/longbridge/nsh/ImageRegions.java
 new file mode 100644
-index 000000000..604e1d55b
+index 000000000..493cd2fbc
 --- /dev/null
 +++ b/crates/nsh-platform-android/java/com/longbridge/nsh/ImageRegions.java
-@@ -0,0 +1,243 @@
+@@ -0,0 +1,247 @@
 +package com.longbridge.nsh;
 +
 +import android.graphics.Bitmap;
@@ -91,7 +91,7 @@ index 000000000..604e1d55b
 +    private static final Handler main = new Handler(Looper.getMainLooper());
 +
 +    static boolean eligible(int w, int h, int bytes, int requested, int blur) {
-+        return android.os.Build.VERSION.SDK_INT >= 31 && blur == 0 && requested >= 4096
++        return blur == 0 && requested >= 4096
 +                && Math.max(w, h) > CoverDecode.MAX_SIDE && Math.max(w, h) <= 131072
 +                && w > 0 && h > 0 && (long) w * h <= 64L << 20 && bytes <= 12 << 20;
 +    }
@@ -263,7 +263,11 @@ index 000000000..604e1d55b
 +        if (closed) return;
 +        Bitmap result = null;
 +        try {
-+            if (decoder == null) decoder = BitmapRegionDecoder.newInstance(bytes, 0, bytes.length);
++            if (decoder == null) {
++                decoder = android.os.Build.VERSION.SDK_INT >= 31
++                        ? BitmapRegionDecoder.newInstance(bytes, 0, bytes.length)
++                        : BitmapRegionDecoder.newInstance(bytes, 0, bytes.length, false);
++            }
 +            if (!closed && decoder.getWidth() == source.width && decoder.getHeight() == source.height) {
 +                BitmapFactory.Options options = new BitmapFactory.Options();
 +                options.inSampleSize = sample;

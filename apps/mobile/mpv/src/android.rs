@@ -272,6 +272,15 @@ impl Target {
                     set_optional(init, "target-colorspace-hint", "yes")?;
                 }
             } else {
+                #[cfg(target_os = "android")]
+                {
+                    unsafe extern "C" {
+                        fn android_get_device_api_level() -> i32;
+                    }
+                    if unsafe { android_get_device_api_level() } < 31 {
+                        init.set_option("vd-lavc-o", "ndk_codec=1")?;
+                    }
+                }
                 init.set_option("hwdec", hwdec)?;
                 init.set_option("hwdec-codecs", "all")?;
             }

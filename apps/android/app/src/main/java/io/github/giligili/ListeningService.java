@@ -215,7 +215,7 @@ public final class ListeningService extends Service {
 
     private Notification.Builder notification(NotificationSlot.Playback media) {
         boolean playing = media.playing();
-        return new Notification.Builder(this, CHANNEL)
+        return slot.builder()
                 .setSmallIcon(R.drawable.mark)
                 .setLargeIcon(media.artwork())
                 .setContentTitle(media.title())
@@ -225,7 +225,6 @@ public final class ListeningService extends Service {
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setOnlyAlertOnce(true)
                 .setOngoing(playing)
-                .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
                 .setDeleteIntent(control("stop"))
                 .addAction(new Notification.Action.Builder(
                         android.graphics.drawable.Icon.createWithResource(this, playing

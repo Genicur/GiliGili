@@ -226,7 +226,109 @@ impl Browser {
         self.mine_state.refresh.update(|v| *v = v.wrapping_add(1));
     }
 
-    pub(super) fn mine_header(self) -> View {
+    fn library_returns_to_mine(self) -> bool {
+        if self.shell.tv
+            || crate::terminal()
+            || !self
+                .route
+                .with(|r| matches!(r, Browse::History(_) | Browse::Library(..)))
+        {
+            return false;
+        }
+        match self.shell.family {
+            UiFamily::Phone => self.entered_from_mine.get() && !self.can_travel(false),
+            UiFamily::LargeScreen => self.previous.with(|stack| {
+                stack
+                    .front()
+                    .is_some_and(|entry| entry.grid.route == Browse::Mine && entry.video.is_none())
+            }),
+        }
+    }
+
+    fn can_leave_library(self) -> bool {
+        !self.covered()
+            && !self.history.editing.get()
+            && !self.favorites.expanded.get()
+            && !self.favorites.selecting.get()
+            && !self.watch_later_batch.selecting.get()
+            && !self.cloud_history.selecting.get()
+            && !self.follows.selecting.get()
+            && !self
+                .route
+                .with(|r| library::keyword(r).is_some_and(|s| !s.is_empty()))
+    }
+
+    pub(super) fn with_mine(self, content: impl Fn() -> View + 'static) -> View {
+        let ctx = self.shell.ui_ctx;
+        let phone = self.shell.family == UiFamily::Phone;
+        let mine = computed(move || self.route.with(|route| *route == Browse::Mine));
+        let library = computed(move || self.library_returns_to_mine());
+        let mounted = computed(move || mine.get() || library.get());
+        let bottom = move || phone && self.geometry.get().bottom;
+        let preview = move || !self.covered() && kit::back::previewing_page();
+        view()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .child(when(mounted, move || {
+                view()
+                    .absolute()
+                    .inset_0()
+                    .accessibility_elements_hidden(library)
+                    .pointer_events(move || {
+                        if mine.get() {
+                            PointerEvents::Auto
+                        } else {
+                            PointerEvents::None
+                        }
+                    })
+                    .style_when(move || library.get() && !preview(), |s| s.invisible())
+                    .child(phone.then(|| self.mine_header()))
+                    .child(
+                        view()
+                            .flex_1()
+                            .min_h_0()
+                            .pl(move || {
+                                px(if bottom() {
+                                    ctx.get().overscan_padding().left
+                                } else {
+                                    0.
+                                })
+                            })
+                            .pr(move || px(ctx.get().overscan_padding().right))
+                            .pb(move || {
+                                px(if bottom() {
+                                    0.
+                                } else {
+                                    ctx.get().overscan_padding().bottom
+                                })
+                            })
+                            .child(self.mine()),
+                    )
+            }))
+            .child(dynamic(move || {
+                if mine.get() {
+                    return None;
+                }
+                let overlay = library.get();
+                Some(untracked(|| {
+                    if !overlay {
+                        return content();
+                    }
+                    kit::back::sliding_page(
+                        kit::transition::page(ctx)
+                            .flex_1()
+                            .min_h_0()
+                            .min_w_0()
+                            .style_when(preview, |s| s.bg(tokens::BG)),
+                        move || self.can_leave_library(),
+                    )
+                    .child(content())
+                }))
+            }))
+    }
+
+    fn mine_header(self) -> View {
         let ctx = self.shell.ui_ctx;
         view()
             .test_id("mine-header")
@@ -245,7 +347,7 @@ impl Browser {
             ))
     }
 
-    pub(super) fn mine(self) -> View {
+    fn mine(self) -> View {
         let state = self.mine_state;
         state.observe(self);
         if self.shell.family == UiFamily::LargeScreen {
@@ -257,7 +359,7 @@ impl Browser {
             scroll()
                 .element_ref(&viewport)
                 .test_id("media-library")
-                .scrollable(move || !self.covered())
+                .scrollable(move || self.route.get() == Browse::Mine && !self.covered())
                 .flex_1()
                 .content_offset(point(px(0.), px(state.offsets.get()[5])))
                 .on_scroll(move |e: &ScrollEvent| {

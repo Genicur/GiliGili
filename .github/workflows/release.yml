@@ -341,7 +341,7 @@ jobs:
         uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
           path: outputs/mobile/build/libmpv
-          key: android-libmpv-${{ steps.android-mpv.outputs.ndk }}-${{ env.ANDROID_ABI }}-${{ hashFiles('scripts/mobile/build-libmpv', 'scripts/libmpv-sources', 'scripts/desktop/fetch-source') }}
+          key: android-libmpv-${{ steps.android-mpv.outputs.ndk }}-${{ env.ANDROID_ABI }}-${{ hashFiles('apps/android/gradle.properties', 'scripts/mobile/build-libmpv', 'scripts/libmpv-sources', 'scripts/desktop/fetch-source') }}
 
       - name: Install Android libmpv host build tools
         if: steps.android-libmpv.outputs.cache-hit != 'true' && runner.environment == 'github-hosted'
@@ -479,11 +479,7 @@ jobs:
       GILIGILI_APPLE_BUILD_NUMBER: ${{ matrix.platform == 'ios' && needs.plan.outputs.ios_build || needs.plan.outputs.tvos_build }}
     steps:
       - *checkout
-      - &apple-python
-        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
-        if: runner.environment == 'github-hosted'
-        with:
-          python-version: '3.12'
+      - uses: ./.github/actions/setup-packaging-python
       - name: Use persistent Apple build directory
         if: runner.environment == 'self-hosted'
         run: |
@@ -621,9 +617,7 @@ jobs:
 
       - *checkout
 
-      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
-        with:
-          python-version: '3.12'
+      - uses: ./.github/actions/setup-packaging-python
 
       - name: Cache AppImage libxkbcommon
         id: xkbcommon
@@ -903,6 +897,7 @@ jobs:
           "MSYS2_LOCATION=$env:MSYS2_LOCATION" >> $env:GITHUB_ENV
           "MSYSTEM=$env:MSYSTEM" >> $env:GITHUB_ENV
 
+      - uses: ./.github/actions/setup-packaging-python
       - *install-rust
       - *cache-rust
       - uses: ./.github/actions/build-libmpv
@@ -967,7 +962,7 @@ jobs:
       GILIGILI_DESKTOP_BUILD_NUMBER: ${{ needs.plan.outputs.desktop_build }}
     steps:
       - *checkout
-      - *apple-python
+      - uses: ./.github/actions/setup-packaging-python
       - name: Isolate the Intel target from the native runner cache
         if: runner.environment == 'self-hosted' && matrix.cpu == 'x64'
         run: |

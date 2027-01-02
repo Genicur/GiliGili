@@ -26,6 +26,9 @@ class DevTests(unittest.TestCase):
         source = Path(__file__).resolve().parents[3] / "scripts/mobile"
         for name in ("dev", "nsh.rev"):
             shutil.copy(source / name, scripts / name)
+        android = self.root / "apps/android"
+        android.mkdir(parents=True)
+        (android / "gradle.properties").write_text("androidMinSdk=29\n")
         self.dev = scripts / "dev"
         self.mobile = self.root / "outputs/mobile"
         self.tools = self.mobile / "toolchains/sdk/emulator"
@@ -144,6 +147,32 @@ class DevTests(unittest.TestCase):
         self.assertIn("-read-only", options)
         self.assertNotEqual(self.launch("avd", "phone", "readonly").returncode, 0)
 
+    def test_minimum_sdk_phone(self):
+        (self.mobile / "toolchains/sdk/system-images/android-29/default/x86_64").mkdir(
+            parents=True
+        )
+        script(self.tools / "avdmanager", 'printf "%s\\n" "$*"')
+        creation, *options = self.output("avd", "phone-min").splitlines()
+        self.assertIn(
+            "-n GiliGiliPhone29 -k system-images;android-29;default;x86_64", creation
+        )
+        self.assertEqual(options[:3], ["@GiliGiliPhone29", "-port", "5592"])
+        env = self.output("run", "env")
+        for arch in ("aarch64", "x86_64"):
+            self.assertIn(
+                f"CC_{arch}_linux_android={arch}-linux-android29-clang\n", env
+            )
+
+    def test_boot_retries_transient_disconnect(self):
+        script(
+            self.tools / "adb",
+            r"""if [ "$3" = wait-for-device ]; then exit 0; fi
+if [ ! -e connecting ]; then touch connecting; exit 1; fi
+printf "1\r\n"
+""",
+        )
+        self.output("wait", "emulator-5592", "5")
+
     def test_orientation(self):
         script(
             self.tools / "adb",
@@ -199,6 +228,7 @@ esac""",
             return self.launch("instrument", "emulator-5588", PROP=prop, EMU=emu)
 
         self.assertEqual(launch("GiliGiliTablet", "").returncode, 42)
+        self.assertEqual(launch("", "GiliGiliPhone29").returncode, 42)
         self.assertEqual(launch("", "GiliGiliTablet").returncode, 42)
         foreign = launch("Pixel_8_API_35", "")
         self.assertEqual(foreign.returncode, 1)

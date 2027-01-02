@@ -1,12 +1,10 @@
 <resources>
-    <style name="GiliGiliTheme" parent="android:style/Theme.Material.NoActionBar">
+    <style name="GiliGiliBaseTheme" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">#202429</item>
-        <item name="android:windowSplashScreenBackground">#202429</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
         <item name="android:colorAccent">#5AB8FF</item>
         <item name="android:windowNoTitle">true</item>
-        <item name="android:windowLayoutInDisplayCutoutMode">always</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
     </style>
+    <style name="GiliGiliTheme" parent="GiliGiliBaseTheme" />
 </resources>

@@ -224,6 +224,45 @@ jobs:
       - name: Run full mobile tests
         run: scripts/mobile/dev host-ci-full
 
+  android-min:
+    needs: plan
+    if: needs.plan.outputs.mobile == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: '3'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - *checkout
+      - name: Prepare Android emulator and build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends acl ffmpeg nasm ninja-build
+          sudo setfacl -m "u:$USER:rw" /dev/kvm
+          mkdir -p outputs/mobile/toolchains/sdk
+          cp -R "$ANDROID_HOME/licenses" outputs/mobile/toolchains/sdk/
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$PWD/outputs/mobile/toolchains/sdk" >> "$GITHUB_ENV"
+      - uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: outputs/mobile/build/libmpv
+          key: android-min-mpv-${{ hashFiles('apps/android/gradle.properties', 'scripts/mobile/dev', 'scripts/mobile/build-libmpv', 'scripts/libmpv-sources', 'scripts/desktop/fetch-source') }}
+      - name: Build Android client
+        run: |
+          scripts/mobile/dev setup
+          scripts/mobile/dev build debug x86_64
+      - name: Test startup, playback and background audio on the minimum SDK
+        run: |
+          scripts/mobile/dev avd phone-min &
+          emulator=$!
+          trap 'kill "$emulator" 2>/dev/null || true' EXIT
+          timeout 600 scripts/mobile/dev wait emulator-5592 180
+          scripts/mobile/dev install emulator-5592
+          scripts/mobile/dev run adb -s emulator-5592 shell dumpsys activity activities |
+            grep 'mResumedActivity: .*io.github.giligili/com.longbridge.nsh.MainActivity'
+          scripts/mobile/dev instrument emulator-5592
+
   cloud_desktop:
     needs: [plan, linux_cloud]
     if: "!cancelled() && needs.plan.outputs.desktop == 'true' && needs.linux_cloud.outputs.runner != ''"
@@ -340,6 +379,7 @@ jobs:
     timeout-minutes: 90
     steps:
       - *checkout
+      - uses: ./.github/actions/setup-packaging-python
       - *install-rust
       - *cache-rust
 

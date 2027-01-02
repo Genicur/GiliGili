@@ -1106,9 +1106,231 @@ impl Browser {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{space_dm_test::start_harness, tests::sample_page};
+    use super::super::{
+        space_dm_test::{start_harness, start_harness_observed},
+        tests::sample_page,
+    };
     use super::*;
     use crate::policy::{DeviceKind, Inset, UiContext};
+
+    #[test]
+    fn android_home_releases_system_back_after_search() -> Result<(), String> {
+        use nsh_core::{EventKind, MountItem, ROOT_ID};
+        let (send, events) = std::sync::mpsc::channel();
+        let (_dir, mut ui) = start_harness_observed::<crate::App>(
+            nsh_engine::Clock::system(),
+            390.,
+            800.,
+            390,
+            move |_, batch| {
+                for item in &batch.items {
+                    if let MountItem::Events {
+                        id: ROOT_ID,
+                        events,
+                    } = item
+                    {
+                        send.send((
+                            events.contains(EventKind::BackPress),
+                            events.contains(EventKind::BackProgress),
+                        ))
+                        .unwrap();
+                    }
+                }
+            },
+        )?;
+        ui.wait_for("id:search-open")?;
+        assert_eq!(events.try_iter().last().unwrap_or_default(), (false, false));
+        ui.press("id:search-open")?;
+        ui.wait_for("id:search-input")?;
+        assert_eq!(events.try_iter().last(), Some((true, true)));
+        ui.back()?;
+        ui.wait_for("id:search-open")?;
+        assert_eq!(events.try_iter().last(), Some((false, false)));
+        ui.wait_for(CARD)?;
+        ui.scroll("id:videos", px(400.))?;
+        assert_eq!(events.try_iter().last(), Some((true, true)));
+        ui.back()?;
+        assert_eq!(events.try_iter().last(), Some((false, false)));
+        Ok(())
+    }
+
+    fn back_step(ui: &mut nsh_testing::Headless, phase: BackPhase, edge: PanEdge) {
+        ui.engine().control().dispatch_event(
+            nsh_core::ROOT_ID,
+            nsh_core::EventKind::BackProgress,
+            BackProgressEvent::new(
+                phase,
+                Percentage(if phase == BackPhase::Start { 0. } else { 0.65 }),
+                Some(edge),
+            )
+            .payload(),
+        );
+        assert!(ui.settle());
+    }
+
+    #[test]
+    fn library_back_keeps_mine_mounted_and_reveals_it_only_for_the_final_pop() -> Result<(), String>
+    {
+        for (width, mine) in [(390, "id:nav-mine"), (1024, "id:rail-account")] {
+            let (_dir, mut ui) = start_harness::<crate::App>(width as f32, 800., width)?;
+            ui.wait_for(mine)?;
+            ui.press(mine)?;
+            ui.wait_for("id:mine-history")?;
+            let original = ui.screen().id("id:media-library")?;
+            let hidden = |ui: &nsh_testing::Headless| {
+                ui.screen()
+                    .layout_nodes()
+                    .into_iter()
+                    .find(|node| node.id == original)
+                    .expect("the original Mine scroller must stay mounted")
+                    .hidden
+            };
+            for entry in ["id:mine-history", "id:mine-later", "id:mine-favorites"] {
+                if width == 1024 && entry == "id:mine-favorites" {
+                    continue;
+                }
+                ui.press(entry)?;
+                assert!(hidden(&ui));
+                if width == 390 && entry == "id:mine-history" {
+                    ui.press("id:history-find")?;
+                    ui.wait_for("id:search-input")?;
+                    ui.type_text("id:search-input", "Rust")?;
+                    ui.submit("id:search-input")?;
+                    ui.wait_for_gone("id:search-input", Duration::from_secs(1))?;
+                    back_step(&mut ui, BackPhase::Start, PanEdge::Left);
+                    back_step(&mut ui, BackPhase::Move, PanEdge::Left);
+                    assert!(hidden(&ui));
+                    back_step(&mut ui, BackPhase::End, PanEdge::Left);
+                    ui.back()?;
+                    ui.wait_for("id:history-heading")?;
+                    assert!(hidden(&ui));
+                }
+                back_step(&mut ui, BackPhase::Start, PanEdge::Right);
+                back_step(&mut ui, BackPhase::Move, PanEdge::Right);
+                assert!(!hidden(&ui));
+                back_step(&mut ui, BackPhase::Cancel, PanEdge::Right);
+                assert!(hidden(&ui));
+                back_step(&mut ui, BackPhase::Start, PanEdge::Left);
+                back_step(&mut ui, BackPhase::Move, PanEdge::Left);
+                assert!(!hidden(&ui));
+                back_step(&mut ui, BackPhase::End, PanEdge::Left);
+                ui.back()?;
+                ui.wait_for("id:mine-history")?;
+                assert!(!hidden(&ui));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn phone_settings_and_messages_preview_mine_but_nested_settings_stay_put() -> Result<(), String>
+    {
+        let (_dir, mut ui) = start_harness::<crate::App>(390., 800., 390)?;
+        ui.wait_for("id:nav-mine")?;
+        ui.press("id:nav-mine")?;
+        ui.wait_for("id:mine-settings")?;
+        let mine = ui.screen().id("id:mine-header")?;
+        let visible = |ui: &nsh_testing::Headless| {
+            ui.screen()
+                .layout_nodes()
+                .iter()
+                .any(|node| node.id == mine && !node.hidden)
+        };
+        ui.press("id:mine-settings")?;
+        ui.press("id:settings-cat-1")?;
+        ui.press("id:settings-navigation")?;
+        ui.wait_for("id:settings-phone-bar")?;
+        back_step(&mut ui, BackPhase::Start, PanEdge::Left);
+        assert!(!visible(&ui));
+        back_step(&mut ui, BackPhase::End, PanEdge::Left);
+        ui.back()?;
+        ui.wait_for("id:settings-navigation")?;
+        for page in ["id:settings", "id:notifications"] {
+            if page == "id:notifications" {
+                ui.press("id:mine-messages")?;
+            }
+            ui.wait_for(page)?;
+            back_step(&mut ui, BackPhase::Start, PanEdge::Left);
+            back_step(&mut ui, BackPhase::Move, PanEdge::Left);
+            assert!(visible(&ui));
+            back_step(&mut ui, BackPhase::Cancel, PanEdge::Left);
+            assert!(!visible(&ui));
+            ui.back()?;
+            ui.wait_for_gone(page, Duration::from_secs(1))?;
+            assert!(visible(&ui));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn search_returning_to_video_never_previews_the_feed() -> Result<(), String> {
+        let (_dir, mut ui) = start_harness::<crate::App>(1280., 800., 800)?;
+        ui.wait_for(CARD)?;
+        ui.press(CARD)?;
+        ui.wait_for("id:detail-search")?;
+        ui.press("id:detail-search")?;
+        ui.wait_for("id:search-input")?;
+        back_step(&mut ui, BackPhase::Start, PanEdge::Left);
+        back_step(&mut ui, BackPhase::Move, PanEdge::Left);
+        assert!(
+            ui.screen()
+                .layout_nodes()
+                .iter()
+                .any(|node| node.test_id.as_deref() == Some("large-workspace") && node.hidden)
+        );
+        back_step(&mut ui, BackPhase::End, PanEdge::Left);
+        ui.back()?;
+        ui.wait_for("id:detail-search")?;
+        Ok(())
+    }
+
+    #[test]
+    fn predictive_search_back_reveals_the_same_workspace_only_during_the_gesture()
+    -> Result<(), String> {
+        for (width, below) in [(390, "home-tab-0"), (1024, "large-workspace")] {
+            let (_dir, mut ui) = start_harness::<crate::App>(width as f32, 800., width)?;
+            ui.wait_for("id:search-open")?;
+            let original = ui.screen().id(&format!("id:{below}"))?;
+            let visible = |ui: &nsh_testing::Headless| {
+                ui.screen()
+                    .layout_nodes()
+                    .iter()
+                    .any(|node| node.id == original && !node.hidden)
+            };
+            ui.press("id:search-open")?;
+            ui.wait_for("id:search-input")?;
+            if width == 1024 {
+                ui.press("id:search-recording")?;
+                ui.wait_for("text:本机观看和搜索记录")?;
+                back_step(&mut ui, BackPhase::Start, PanEdge::Right);
+                assert!(!visible(&ui));
+                back_step(&mut ui, BackPhase::End, PanEdge::Right);
+                ui.back()?;
+                ui.wait_for_gone("text:本机观看和搜索记录", Duration::from_secs(1))?;
+            }
+            ui.type_text("id:search-input", "Rust")?;
+            assert!(!visible(&ui));
+            ui.set_environment("keyboard", |env| env.keyboard_height = px(260.))?;
+            back_step(&mut ui, BackPhase::Start, PanEdge::Left);
+            assert!(!visible(&ui));
+            back_step(&mut ui, BackPhase::Cancel, PanEdge::Left);
+            ui.set_environment("keyboard hidden", |env| env.keyboard_height = px(0.))?;
+            back_step(&mut ui, BackPhase::Start, PanEdge::Left);
+            back_step(&mut ui, BackPhase::Move, PanEdge::Left);
+            assert!(visible(&ui));
+            back_step(&mut ui, BackPhase::Cancel, PanEdge::Left);
+            assert!(!visible(&ui));
+            assert_eq!(ui.screen().input_text("id:search-input")?, Some("Rust"));
+            back_step(&mut ui, BackPhase::Start, PanEdge::Right);
+            back_step(&mut ui, BackPhase::Move, PanEdge::Right);
+            assert!(visible(&ui));
+            back_step(&mut ui, BackPhase::End, PanEdge::Right);
+            ui.back()?;
+            ui.wait_for_gone("id:search-box", Duration::from_secs(1))?;
+            assert!(visible(&ui));
+        }
+        Ok(())
+    }
 
     #[component]
     fn TimelineNavigation() -> impl IntoElement {
@@ -1214,7 +1436,7 @@ mod tests {
     where
         C::Props: Default,
     {
-        let (dir, mut ui) = super::super::space_dm_test::start_harness_observed::<C>(
+        let (dir, mut ui) = start_harness_observed::<C>(
             nsh_engine::Clock::manual(std::time::SystemTime::UNIX_EPOCH),
             width,
             height,

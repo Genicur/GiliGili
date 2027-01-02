@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.hardware.display.DisplayManager;
 import android.os.Build;
 import android.view.Surface;
+import androidx.annotation.RequiresApi;
 import androidx.media3.common.C;
 import androidx.media3.common.util.UnstableApi;
 import java.lang.ref.WeakReference;
@@ -53,7 +54,7 @@ final class DisplayMatch {
 
     void apply(Activity activity, Surface surface, double fps,
             boolean attached, boolean foreground, boolean video) {
-        if (activity == null || activity.isDestroyed()) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || activity == null || activity.isDestroyed()) {
             restore();
             return;
         }
@@ -115,6 +116,7 @@ final class DisplayMatch {
         }
     }
 
+    @RequiresApi(Build.VERSION_CODES.S)
     private static final class ActivityHost implements Host {
         private final Activity activity;
         private final boolean television;

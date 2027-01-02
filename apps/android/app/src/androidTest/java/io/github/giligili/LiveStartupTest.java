@@ -74,7 +74,7 @@ final class LiveStartupTest {
             long elapsed = SystemClock.elapsedRealtime() - start;
             long switched = retryAt.get() == null ? -1 : retryAt.get() - start;
             android.util.Log.i("GiliGiliStartupTest", "retryMs=" + switched + " waitMs=" + elapsed + " ended=" + ended);
-            if (!ended || switched < 3500 || switched > 6500 || elapsed < 8500 || elapsed > 12500) {
+            if (!ended || switched < 3500 || switched > 6500 || elapsed - switched < 3500 || elapsed > 12500) {
                 throw new AssertionError("missing live startup deadline");
             }
             Map<String, Object> result = finalState.get();

@@ -5,8 +5,12 @@ import android.app.Instrumentation;
 import android.content.Intent;
 import android.os.Bundle;
 import android.util.Base64;
-import java.util.UUID;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.security.KeyStore;
+import java.util.UUID;
 
 public final class DeviceTest extends Instrumentation {
     private static String workerAlias;
@@ -18,6 +22,12 @@ public final class DeviceTest extends Instrumentation {
 
     public static String decrypt(String mid, String field, String value) {
         return CredentialStore.decryptWithAlias(workerAlias, mid, field, value);
+    }
+
+    static void copyAsset(Instrumentation runner, String name, Path target) throws IOException {
+        try (var input = runner.getContext().getAssets().open("media/" + name)) {
+            Files.copy(input, target, StandardCopyOption.REPLACE_EXISTING);
+        }
     }
 
     private static void deleteSynthetic(String alias) throws Exception {

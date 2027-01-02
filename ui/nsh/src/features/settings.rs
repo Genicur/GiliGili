@@ -743,6 +743,14 @@ pub(super) fn page_for(
         });
     }
     editor.observe_accounts();
+    if browser.is_some() {
+        crate::kit::back::stationary(move || {
+            editor.overlay.get().is_some()
+                || editor.busy.get()
+                || editor.rail.focused()
+                || matches!(editor.category.get(), Category::Detail(_))
+        });
+    }
     shell.on_key(move |key| {
         if lifecycle() != Lifecycle::Background && !editor.overlay_delegates_events() {
             editor.key(step_key(key, false), close);

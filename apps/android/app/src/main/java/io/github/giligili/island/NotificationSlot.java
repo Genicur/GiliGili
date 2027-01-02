@@ -5,6 +5,7 @@ import android.app.NotificationManager;
 import android.app.Service;
 import android.graphics.Bitmap;
 import android.media.session.MediaSession;
+import android.os.Build;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -24,6 +25,14 @@ public final class NotificationSlot {
         this.id = id;
         this.type = type;
         this.channel = channel;
+    }
+
+    public Notification.Builder builder() {
+        Notification.Builder builder = new Notification.Builder(service, channel);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
+        }
+        return builder;
     }
 
     public void playback(Playback media, Function<Playback, Notification.Builder> base) {
