@@ -1,6 +1,6 @@
 use super::*;
 use crate::kit::{
-    navigation::{RailItem, RailPlacement, Reselect, destinations},
+    navigation::{RailBadge, RailItem, RailPlacement, Reselect, destinations},
     tabs::{ScrollableTabs, TabItem},
 };
 use nsh_client::preferences::navigation::Navigation;
@@ -903,7 +903,15 @@ impl Browser {
                 RailItem {
                     value,
                     profile: (value == Primary::Mine).then(|| self.mine_state.rail_profile()),
-                    unread: (value == Primary::Notifications).then_some(self.notices.total),
+                    unread: match value {
+                        Primary::Notifications => {
+                            Some(RailBadge::Notifications(self.notices.total))
+                        }
+                        Primary::Social if self.shell.family == UiFamily::Phone => {
+                            Some(RailBadge::Updates(self.updates.count))
+                        }
+                        _ => None,
+                    },
                     reselect: (reselect
                         && matches!(
                             value,
@@ -1101,6 +1109,57 @@ mod tests {
     use super::super::{space_dm_test::start_harness, tests::sample_page};
     use super::*;
     use crate::policy::{DeviceKind, Inset, UiContext};
+
+    #[component]
+    fn TimelineNavigation() -> impl IntoElement {
+        crate::with_shell(|shell| {
+            let b = browser(shell);
+            b.route
+                .set(social::start(true, nsh_client::social::Filter::Video));
+            b.display(sample_page(1).into(), Load::Open);
+            b.scrolled(320.);
+            b.anchor.replace(4);
+            crate::host::on_event(crate::host::KEY, move |value| match value.as_str() {
+                Some("updates") => b.updates.count.set(128),
+                Some("switch") => shell.identity_epoch.update(|epoch| *epoch += 1),
+                _ => {}
+            });
+            view()
+                .size_full()
+                .child(text(move || {
+                    if b.load.with(FeedLoad::needs_sign_in)
+                        && b.anchor.get() == 0
+                        && b.route.with(social::phone_index) == Some(1)
+                    {
+                        "刷新完成"
+                    } else {
+                        "动态列表"
+                    }
+                }))
+                .child(b.rail(true, computed(|| false)))
+        })
+    }
+
+    #[test]
+    fn phone_timeline_reselect_returns_to_top_and_refreshes_the_current_filter()
+    -> Result<(), String> {
+        let (_dir, mut ui) = start_harness::<TimelineNavigation>(320., 720., 320)?;
+        ui.wait_for("id:rail-social")?;
+        ui.send_host_event(crate::host::KEY, json!("updates"))?;
+        ui.wait_for("id:rail-social >> text:99+")?;
+        let badge = ui
+            .screen()
+            .layout("id:rail-unread")?
+            .ok_or("missing badge")?
+            .bounds;
+        assert!(badge.size.height <= px(14.) && badge.size.width <= px(24.));
+        ui.press("id:rail-social")?;
+        ui.wait_for("text:刷新完成")?;
+        ui.screen().id("id:rail-social >> text:99+")?;
+        ui.send_host_event(crate::host::KEY, json!("switch"))?;
+        ui.wait_for_gone("id:rail-unread", Duration::from_secs(1))?;
+        Ok(())
+    }
 
     #[component]
     fn CardPlayback() -> impl IntoElement {

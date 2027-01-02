@@ -482,6 +482,15 @@ pub const fn favorite_page(uid: NonZeroU64, id: NonZeroU64) -> Snapshot<crate::f
     }
 }
 
+pub const fn dynamic_feed_baseline(uid: NonZeroU64) -> Snapshot<String> {
+    Snapshot::new(
+        SnapshotScope::Account(uid),
+        "dynamics-baseline",
+        1,
+        SnapshotPolicy::new(WEEK, WEEK),
+    )
+}
+
 pub fn dynamic_feed(
     uid: NonZeroU64,
     source: crate::dynamics::Source,

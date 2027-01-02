@@ -300,12 +300,12 @@ impl DynamicRead for Api {
         Ok(feed_page(&data, offset, source))
     }
 
-    fn has_dynamic_feed_updates(
+    fn dynamic_feed_update_count(
         &self,
         source: Source,
         baseline: &str,
         cookie: Option<&HeaderValue>,
-    ) -> Result<Option<bool>, RequestError> {
+    ) -> Result<Option<u64>, RequestError> {
         let Some(typ) = feed_type(source) else {
             return Ok(None);
         };
@@ -317,7 +317,7 @@ impl DynamicRead for Api {
                 cookie,
             )?
             .into_data()?;
-        Ok(Some(update.update_num > 0))
+        Ok(Some(update.update_num))
     }
 
     fn dynamic_detail(

@@ -353,12 +353,12 @@ pub trait DynamicRead {
         cookie: Option<&HeaderValue>,
     ) -> Result<FeedPage, RequestError>;
 
-    fn has_dynamic_feed_updates(
+    fn dynamic_feed_update_count(
         &self,
         source: Source,
         baseline: &str,
         cookie: Option<&HeaderValue>,
-    ) -> Result<Option<bool>, RequestError>;
+    ) -> Result<Option<u64>, RequestError>;
 
     fn dynamic_detail(
         &self,

@@ -868,7 +868,7 @@ mod tests {
     use ratatui_core::{backend::TestBackend, buffer::Buffer};
     use ui_nsh::kit::{
         InputContext,
-        navigation::{RailItem, RailPlacement, destinations},
+        navigation::{RailBadge, RailItem, RailPlacement, destinations},
     };
     use ui_nsh::policy::{DeviceKind, InputMode, Inset, UiContext};
 
@@ -1019,7 +1019,7 @@ mod tests {
             RailItem {
                 value: 2,
                 profile: None,
-                unread: Some(unread),
+                unread: Some(RailBadge::Notifications(unread)),
                 reselect: None,
                 id: "nav-msg",
                 glyph: "bell",

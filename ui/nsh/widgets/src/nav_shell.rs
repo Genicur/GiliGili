@@ -66,11 +66,26 @@ pub enum Reselect {
     Loading,
 }
 
-pub fn notification_badge(
+#[derive(Clone, Copy)]
+pub enum RailBadge {
+    Notifications(Memo<u64>),
+    Updates(Signal<u64>),
+}
+
+impl RailBadge {
+    pub fn get(self) -> u64 {
+        match self {
+            Self::Notifications(total) => total.get(),
+            Self::Updates(count) => count.get(),
+        }
+    }
+}
+
+fn notification_badge(
     phone: bool,
     scale: f32,
-    count: Memo<u64>,
-    reveal: Memo<f32>,
+    count: RailBadge,
+    sidebar_reveal: Option<Memo<f32>>,
 ) -> impl IntoElement {
     when(
         move || count.get() > 0,
@@ -80,15 +95,42 @@ pub fn notification_badge(
                 .absolute()
                 .pointer_events(PointerEvents::None);
             if phone {
-                return badge
-                    .top(px(4.))
-                    .right(px(4.))
-                    .size(px(8. * scale))
-                    .rounded(px(5.))
-                    .bg(tokens::status::DANGER);
+                return match count {
+                    RailBadge::Notifications(_) => badge
+                        .top(px(4.))
+                        .right(px(4.))
+                        .size(px(8. * scale))
+                        .rounded(px(5.))
+                        .bg(tokens::status::DANGER),
+                    RailBadge::Updates(total) => {
+                        let height = px(12. * scale);
+                        badge
+                            .top_0()
+                            .when(sidebar_reveal.is_none(), |v| v.left(px(28.)))
+                            .when(sidebar_reveal.is_some(), |v| v.right_0())
+                            .h(height)
+                            .min_w(height)
+                            .px(px(2. * scale))
+                            .rounded_full()
+                            .bg(|| tokens::ACCENT.rgba().opacity(0.88))
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                text(move || badge_text(total.get(), false))
+                                    .text_center()
+                                    .tabular_nums()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(tokens::ON_ACCENT)
+                                    .text_size(px(9.5 * scale))
+                                    .line_height(height)
+                                    .translate_y(px(0.5 * scale))
+                                    .number_of_lines(1),
+                            )
+                    }
+                };
             }
 
-            let compact = move || reveal.get() < 1.;
+            let compact = move || sidebar_reveal.is_some_and(|reveal| reveal.get() < 1.);
             let height = move || px(scale * if compact() { 12. } else { 16. });
             badge
                 .top_0()
@@ -115,7 +157,7 @@ pub fn notification_badge(
 pub struct RailItem<T> {
     pub value: T,
     pub profile: Option<Memo<Option<RailProfile>>>,
-    pub unread: Option<Memo<u64>>,
+    pub unread: Option<RailBadge>,
     pub reselect: Option<Memo<Reselect>>,
     pub id: &'static str,
     pub glyph: &'static str,
@@ -181,12 +223,7 @@ pub fn destinations<T: Copy + 'static>(
                             .rgba()
                         };
                         let badge = unread.map(|count| {
-                            notification_badge(
-                                true,
-                                ctx.get_untracked().scale,
-                                count,
-                                computed(|| 0.),
-                            )
+                            notification_badge(true, ctx.get_untracked().scale, count, None)
                         });
                         let motion = icons::IconMotion::new();
                         let mark = move || dynamic(move || motion.icon(glyph, 23., active(), tint));
@@ -436,8 +473,9 @@ pub fn destinations<T: Copy + 'static>(
                 press(value);
             })
             .child(visual);
-        let base = base
-            .child(unread.map(|count| notification_badge(policy.is_phone(), scale, count, reveal)));
+        let base = base.child(
+            unread.map(|count| notification_badge(policy.is_phone(), scale, count, Some(reveal))),
+        );
         let base = base.child(destination_label(
             label,
             if policy.is_tablet() {
@@ -894,7 +932,7 @@ mod tests {
                 profile: None,
                 reselect: None,
                 glyph: icons::HOME,
-                unread: (i == 1).then(|| computed(|| 108)),
+                unread: (i == 1).then(|| RailBadge::Notifications(computed(|| 108))),
             })
             .collect();
         destinations(

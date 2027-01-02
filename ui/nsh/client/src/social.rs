@@ -104,6 +104,47 @@ pub(crate) fn invalidate_following(app: &Application, uid: NonZeroU64) {
     snapshots::live_following(uid).remove(app.snapshots());
 }
 
+#[derive(Clone, PartialEq)]
+pub struct TimelineHead {
+    uid: NonZeroU64,
+    baseline: String,
+    revision: u64,
+}
+
+impl TimelineHead {
+    pub fn remember(self, app: &Application) -> Result<(), RequestError> {
+        app.verify_reader(Purpose::Main, Identity::Saved(self.uid))?;
+        snapshots::dynamic_feed_baseline(self.uid).write_at(
+            app.snapshots(),
+            self.revision,
+            &self.baseline,
+        );
+        Ok(())
+    }
+
+    pub fn updates(app: &Application, seen: Option<Self>) -> Result<Option<u64>, RequestError> {
+        let account = app.playback_account_for(Purpose::Main)?;
+        let (Some(uid), Some(cookie)) = (account.uid, account.cookie.as_ref()) else {
+            return Ok(None);
+        };
+        let baseline = match seen {
+            Some(head) if head.uid == uid => Some(head.baseline),
+            Some(_) => return Ok(None),
+            None => snapshots::dynamic_feed_baseline(uid)
+                .read(app.snapshots())
+                .into_value(),
+        };
+        let Some(baseline) = baseline else {
+            return Ok(None);
+        };
+        let count =
+            app.dynamic_feed()
+                .dynamic_feed_update_count(Source::All, &baseline, Some(cookie))?;
+        app.verify_reader(Purpose::Main, Identity::Saved(uid))?;
+        Ok(count)
+    }
+}
+
 pub struct Authors {
     uid: NonZeroU64,
     page: dynamics::Page<dynamics::FollowedAuthor>,
@@ -858,6 +899,7 @@ pub fn load_with_mode(
     let mut offset = position.map(|p| p.offset.clone());
     let mut items = vec![];
     let mut stale = false;
+    let mut timeline_head = None;
     for attempt in 0..3 {
         let next =
             match stream {
@@ -923,6 +965,16 @@ pub fn load_with_mode(
                         } else {
                             let page = api.dynamic_feed(source, None, cookie)?;
                             app.verify_reader(Purpose::Main, identity)?;
+                            if source == Source::All
+                                && let Some(uid) = reader
+                                && let Some(baseline) = page.update_baseline.clone()
+                            {
+                                timeline_head = Some(TimelineHead {
+                                    uid,
+                                    baseline,
+                                    revision,
+                                });
+                            }
                             snapshot.write_at(app.snapshots(), revision, &page);
                             page
                         }
@@ -956,15 +1008,9 @@ pub fn load_with_mode(
             break;
         }
     }
-    Ok(loaded(
-        identity,
-        stream,
-        items,
-        order,
-        page_number,
-        offset,
-        stale,
-    ))
+    let mut result = loaded(identity, stream, items, order, page_number, offset, stale);
+    result.timeline_head = timeline_head;
+    Ok(result)
 }
 
 fn post_cards(

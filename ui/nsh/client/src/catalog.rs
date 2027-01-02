@@ -387,6 +387,7 @@ pub struct Loaded {
     pub page: Page,
     pub identity: Option<Identity>,
     pub order: Option<social::Order>,
+    pub timeline_head: Option<social::TimelineHead>,
     pub stale: bool,
 }
 
@@ -404,6 +405,7 @@ impl From<Page> for Loaded {
             issue: None,
             weekly_issues: Vec::new(),
             order: None,
+            timeline_head: None,
             stale: false,
         }
     }

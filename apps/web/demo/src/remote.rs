@@ -1861,13 +1861,13 @@ impl DynamicRead for DemoRemote {
         })
     }
 
-    fn has_dynamic_feed_updates(
+    fn dynamic_feed_update_count(
         &self,
         _source: DynamicSource,
         _baseline: &str,
         _cookie: Option<&HeaderValue>,
-    ) -> Result<Option<bool>, RequestError> {
-        Ok(Some(false))
+    ) -> Result<Option<u64>, RequestError> {
+        Ok(Some(0))
     }
 
     fn dynamic_detail(

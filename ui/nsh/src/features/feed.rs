@@ -666,6 +666,7 @@ pub(in crate::features) struct Browser {
     gallery: gallery::Gallery,
     sheet: Signal<Option<Sheet>>,
     notices: notifications::Badges,
+    updates: social::Updates,
     banner: Signal<Option<String>>,
     banner_timeout: Task,
     anchor: Stored<usize>,
@@ -950,6 +951,7 @@ fn browser(shell: Shell) -> Browser {
         gallery: gallery::Gallery::new(shell),
         sheet: signal(None),
         notices: notifications::Badges::new(shell),
+        updates: social::Updates::new(shell, chrome),
         banner: signal(None),
         banner_timeout: Task::new(),
         anchor: stored(0),
@@ -2581,6 +2583,12 @@ impl Browser {
         {
             return;
         }
+        if !append
+            && self.shell.family == UiFamily::Phone
+            && let Some(head) = loaded.timeline_head.take()
+        {
+            self.updates.displayed(self.shell, head);
+        }
         self.history.identity.replace(loaded.identity);
         if !append && !self.shell.tv {
             self.cloud_history.remember_categories(self, &loaded);
@@ -3027,7 +3035,15 @@ impl Browser {
                 _ => {}
             });
         }
-        if let Some(saved) = saved {
+        if self.shell.family == UiFamily::Phone
+            && social::all_timeline(&route)
+            && self.updates.count.get_untracked() > 0
+        {
+            if let Some(saved) = saved {
+                self.recall(saved);
+            }
+            self.refresh_timeline();
+        } else if let Some(saved) = saved {
             let revalidate_live = self.shell.family == UiFamily::LargeScreen
                 && matches!(route, Browse::Live(..))
                 && saved.rows.live_loaded_at.is_none_or(|loaded| {

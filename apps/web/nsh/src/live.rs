@@ -7213,16 +7213,16 @@ impl DynamicRead for LiveRemote {
         Ok(parse_dynamic_feed_for_source(&self.media_base, data, offset, source))
     }
 
-    fn has_dynamic_feed_updates(
+    fn dynamic_feed_update_count(
         &self,
         _source: DynamicSource,
         baseline: &str,
         cookie: Option<&HeaderValue>,
-    ) -> Result<Option<bool>, RequestError> {
+    ) -> Result<Option<u64>, RequestError> {
         let encoded: String = url::form_urlencoded::byte_serialize(baseline.as_bytes()).collect();
         let path =
             format!("/x/polymer/web-dynamic/v1/feed/all/update?type=all&update_baseline={encoded}");
-        if let Ok(data) = self.bili_json_opts(
+        let data = self.bili_json_opts(
             "api",
             "GET",
             &path,
@@ -7231,11 +7231,12 @@ impl DynamicRead for LiveRemote {
             false,
             false,
             Some("https://t.bilibili.com/"),
-        ) {
-            let count = data.get("update_num").and_then(Value::as_u64).unwrap_or(0);
-            return Ok(Some(count > 0));
-        }
-        Ok(Some(false))
+        )?;
+        let count = data
+            .get("update_num")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| RequestError::InvalidResponse("动态更新数量无效".into()))?;
+        Ok(Some(count))
     }
 
     fn dynamic_detail(

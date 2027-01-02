@@ -472,7 +472,7 @@ impl DynamicsView {
                     let cookie = cookie.clone();
                     executor
                         .spawn_read(Priority::Background, async move {
-                            api.dynamic_feed().has_dynamic_feed_updates(
+                            api.dynamic_feed().dynamic_feed_update_count(
                                 source,
                                 &baseline,
                                 cookie.as_ref(),
@@ -483,7 +483,7 @@ impl DynamicsView {
                     Ok(None)
                 };
                 let result = match updates {
-                    Ok(Some(false)) => Ok(None),
+                    Ok(Some(0)) => Ok(None),
                     Ok(_) => {
                         executor
                             .spawn_read(Priority::Background, async move {

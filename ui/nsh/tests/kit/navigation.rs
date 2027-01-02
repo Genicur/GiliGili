@@ -42,7 +42,9 @@ fn fixture_for_device(device: DeviceKind) -> impl IntoElement {
                 })
             })
         }),
-        unread: (value == 0).then(|| computed(move || if current.get() == 0 { 37 } else { 0 })),
+        unread: (value == 0).then(|| {
+            RailBadge::Notifications(computed(move || if current.get() == 0 { 37 } else { 0 }))
+        }),
         reselect: None,
         value,
         id,
