@@ -176,6 +176,17 @@ impl Category {
                         Quality,
                         CellularQuality,
                         LiveQualityChoice,
+                        AudioQualityChoice,
+                        More(Detail::Engine),
+                        More(Detail::Decoding),
+                    ],
+                );
+                const TABLET_QUALITY: Group = (
+                    "画质与音质",
+                    &[
+                        Quality,
+                        CellularQuality,
+                        LiveQualityChoice,
                         More(Detail::Qualities),
                         AudioQualityChoice,
                         More(Detail::Engine),
@@ -218,7 +229,7 @@ impl Category {
                     ]
                 } else {
                     &[
-                        QUALITY,
+                        TABLET_QUALITY,
                         ("画面增强", &[SuperResolution]),
                         PLAYBACK,
                         (
@@ -2360,7 +2371,7 @@ mod tests {
     }
 
     #[test]
-    fn quality_filter_entry_is_reachable_from_playback_on_every_experience() {
+    fn quality_filter_entry_is_reachable_from_playback_on_phone_and_tablet() {
         let entry = Setting::More(Detail::Qualities);
         let player = Setting::More(Detail::Player);
         assert!(
@@ -2379,7 +2390,7 @@ mod tests {
                 .any(|setting| setting == entry)
         );
         assert!(
-            Category::Playback
+            !Category::Playback
                 .items(Experience::Tv)
                 .any(|setting| setting == entry)
         );
