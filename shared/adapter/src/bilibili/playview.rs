@@ -14,9 +14,9 @@ use prost::Message;
 use uuid::Uuid;
 
 use super::{
-    Api, api_error,
+    Api,
     download::{audio_label, video_label},
-    grpc::{check_status, decode_frame, frame_bytes, sensitive_header},
+    grpc::{decode_frame, frame_bytes, sensitive_header},
     http_error,
     network::ResponseRead,
 };
@@ -532,9 +532,6 @@ impl Api {
             )
             .header(header::AUTHORIZATION, sensitive_header(&format!("identify_v1 {access_key}"))?);
         let mut response = request.send(frame).map_err(http_error)?;
-        if let Err((code, message)) = check_status(response.headers()) {
-            return Err(code.map_or_else(invalid_response, |code| api_error(code, message)));
-        }
         let body = response.read_bytes(PLAYVIEW_LIMIT).map_err(http_error)?;
         decode_frame(&body, PLAYVIEW_LIMIT).ok_or_else(invalid_response)
     }
@@ -551,24 +548,24 @@ impl Api {
             .and_then(|aid| i64::try_from(aid.get()).ok())
             .ok_or_else(invalid_response)?;
         let cid = i64::try_from(cid.get()).map_err(|_| invalid_response())?;
-        let playview = self.playback_rpc::<PlayViewReply>(
-            PLAYVIEW_ENDPOINT,
-            &playview_request(aid, cid),
-            access_key,
-            buvid,
-        );
-        if let Ok(reply) = playview
-            && let Some(catalog) = playback_catalog(reply)
-        {
-            return Ok(Some(catalog));
-        }
         let unite = self.playback_rpc::<PlayViewUniteReply>(
             UNITE_ENDPOINT,
             &unite_request(aid, cid),
             access_key,
             buvid,
+        );
+        if let Ok(reply) = unite
+            && let Some(catalog) = unite_catalog(reply)
+        {
+            return Ok(Some(catalog));
+        }
+        let playview = self.playback_rpc::<PlayViewReply>(
+            PLAYVIEW_ENDPOINT,
+            &playview_request(aid, cid),
+            access_key,
+            buvid,
         )?;
-        Ok(unite_catalog(unite))
+        Ok(playback_catalog(playview))
     }
 }
 
