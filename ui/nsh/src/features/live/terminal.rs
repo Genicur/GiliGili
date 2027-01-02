@@ -314,8 +314,7 @@ impl Room {
                 move || {
                     bar()
                         .child(icon_action(glyph::BACK, "‹", "返回", move || {
-                            self.leave();
-                            self.on_back.with(|f| f());
+                            self.close()
                         }))
                         .child(
                             label(move || self.title.get(), 14., tokens::INK)
@@ -358,8 +357,7 @@ impl Room {
                             .child(action("还原", move || mini.set(false)))
                             .child(action("关闭", move || {
                                 mini.set(false);
-                                self.leave();
-                                self.on_back.with(|f| f());
+                                self.close();
                             }))
                     },
                 )

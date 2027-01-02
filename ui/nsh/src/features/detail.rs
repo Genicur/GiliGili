@@ -42,8 +42,8 @@ use kit::{
     status::Notice,
     tabs::{ScrollableTabs, Swipe, TabItem, swipe_tabs},
 };
-use navigation::{Bookmark, GridLink};
-pub(super) use navigation::{DetailRoute, LaunchMode, Navigation, ReturnPath};
+use navigation::Bookmark;
+pub(super) use navigation::{DetailRoute, GridLink, LaunchMode, Navigation, ReturnPath};
 use player::{FullscreenDrawerTab, Player};
 pub(super) use strip::AudioPreview;
 use tokens::{ControlScale, TypeScale};

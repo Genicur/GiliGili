@@ -741,7 +741,8 @@ impl LiveTouchGesture {
 #[derive(Clone, Copy)]
 struct Room {
     shell: Shell,
-    on_back: Stored<Rc<dyn Fn()>>,
+    nav: detail::Navigation,
+    grid_link: detail::GridLink,
     change: Stored<Rc<dyn Fn(bool)>>,
     room: Signal<NonZeroU64>,
     original: NonZeroU64,
@@ -798,19 +799,20 @@ struct Room {
 
 pub(super) fn page(
     shell: Shell,
-    on_back: impl Fn() + 'static,
-    on_leave: impl FnOnce(Rc<dyn Fn()>),
+    nav: detail::Navigation,
+    grid_link: impl Fn(nsh_client::catalog::Browse, detail::ReturnPath) + 'static,
     room: NonZeroU64,
     has_prev: bool,
     has_next: bool,
     change: impl Fn(bool) + 'static,
 ) -> View {
     let saved = shell.preferences.get_untracked();
-    let on_back: Stored<Rc<dyn Fn()>> = stored(Rc::new(on_back));
+    let grid_link: detail::GridLink = stored(Rc::new(grid_link));
     let overlay = signal(LiveOverlay::None);
     let r = Room {
         shell,
-        on_back,
+        nav,
+        grid_link,
         change: stored(Rc::new(change)),
         room: signal(room),
         original: room,
@@ -981,7 +983,7 @@ pub(super) fn page(
         }
         r.load(saved.autoplay);
     });
-    on_leave(Rc::new(move || r.leave()));
+    nav.on_leave(move || r.leave());
     kit::back::stationary(|| true);
     on_back_press(move || {
         if shell.terminal_mini.get_untracked() {
@@ -2172,11 +2174,15 @@ impl Room {
                         self.switch_room(self.original);
                         return;
                     }
-                    self.leave();
-                    self.on_back.with(|f| f());
+                    self.close();
                 }
             }
         }
+    }
+
+    fn close(self) {
+        self.leave();
+        self.nav.pop();
     }
 
     fn leave(self) {
@@ -4272,13 +4278,24 @@ mod tests {
             let mut status = LiveStatus::initial(1, true);
             status.first_frame = true;
             status.foreground = true;
+            let nav = detail::Navigation::new();
+            nav.start(nsh_client::catalog::Target::Live(room_id));
+            let space = signal(None::<NonZeroU64>);
+            let origin = stored(None);
+            let grid_link: detail::GridLink = stored(Rc::new(move |route, path| {
+                if let nsh_client::catalog::Browse::Creator(query) = route {
+                    space.set(Some(query.at.uid));
+                    origin.replace(Some(path));
+                }
+            }));
             let r = Room {
                 audio_only: signal(false),
                 background_audio: signal(false),
                 trace_target: signal(None),
                 trace_task: Task::new(),
                 shell,
-                on_back: stored(Rc::new(|| {})),
+                nav,
+                grid_link,
                 change: stored(Rc::new(|_| {})),
                 room: signal(room_id),
                 original: room_id,
@@ -4338,6 +4355,7 @@ mod tests {
                 audio_delay_dirty: stored(None),
             };
             r.follow_rotation();
+            nav.on_leave(move || r.leave());
             r.chat.seed_follow(nsh_client::catalog::engagement::Follow {
                 actor: NonZeroU64::MIN,
                 owner: NonZeroU64::new(2).unwrap(),
@@ -4345,7 +4363,12 @@ mod tests {
                 blocked: false,
             });
             on_back_press(move || {
-                r.back();
+                if let Some(path) = origin.replace(None) {
+                    space.set(None);
+                    nav.restore(path);
+                } else {
+                    r.back();
+                }
                 true
             });
             on_host_event("giligili.testLock", move |_| {
@@ -4364,7 +4387,17 @@ mod tests {
             shell.on_key(move |key| {
                 r.key(key);
             });
-            r.render()
+            r.render().child(dynamic(move || {
+                let label = match nav.route.get() {
+                    detail::DetailRoute::Closed => format!("creator-{}", space.get()?),
+                    detail::DetailRoute::Restoring {
+                        target: nsh_client::catalog::Target::Live(room),
+                        ..
+                    } => format!("return-room-{room}"),
+                    _ => return None,
+                };
+                Some(view().absolute().inset_0().child(text(label)))
+            }))
         })
     }
 
@@ -4441,6 +4474,19 @@ mod tests {
     fn reset_live_volume(ui: &mut nsh_testing::Headless) -> Result<(), String> {
         ui.send_host_event("giligili.testResetVolume", json!(true))?;
         wait_live_volume_saved(ui, 100)
+    }
+
+    #[test]
+    fn phone_live_anchor_opens_creator_and_preserves_the_room() -> Result<(), String> {
+        let storage = crate::fixture_root();
+        let (_private, mut ui) = open_live_fixture(&storage, 412)?;
+        ui.press("id:live-fullscreen")?;
+        ui.wait_for("id:live-anchor-avatar")?;
+        ui.press("id:live-anchor-avatar")?;
+        ui.wait_for("text:creator-2")?;
+        ui.back()?;
+        ui.wait_for("text:return-room-42")?;
+        Ok(())
     }
 
     #[test]
@@ -4834,7 +4880,8 @@ mod tests {
                 trace_target: signal(None),
                 trace_task: Task::new(),
                 shell,
-                on_back: stored(Rc::new(|| {})),
+                nav: detail::Navigation::new(),
+                grid_link: stored(Rc::new(|_, _| {})),
                 change: stored(Rc::new(|_| {})),
                 room: signal(room_id),
                 original: room_id,
@@ -5047,7 +5094,8 @@ mod tests {
                 trace_target: signal(None),
                 trace_task: Task::new(),
                 shell,
-                on_back: stored(Rc::new(|| {})),
+                nav: detail::Navigation::new(),
+                grid_link: stored(Rc::new(|_, _| {})),
                 change: stored(Rc::new(|_| {})),
                 room: signal(room_id),
                 original: room_id,

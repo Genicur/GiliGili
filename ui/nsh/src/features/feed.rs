@@ -1316,10 +1316,14 @@ pub(crate) fn page(shell: Shell) -> View {
                     detail::DetailRoute::Open {
                         target: Target::Live(room),
                         ..
+                    }
+                    | detail::DetailRoute::Restoring {
+                        target: Target::Live(room),
+                        ..
                     } => live::page(
                         shell,
-                        move || b.detail.pop(),
-                        |leave| b.detail.on_leave(move || leave()),
+                        b.detail,
+                        move |route, path| b.open_grid(route, Some(path)),
                         room,
                         b.adjacent(room, false).is_some(),
                         b.adjacent(room, true).is_some(),

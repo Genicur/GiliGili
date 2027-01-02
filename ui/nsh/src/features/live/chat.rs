@@ -872,13 +872,11 @@ impl Chat {
                 spawn_in(r.shell.owner, async move { r.notify(answer.await.into()) });
             }
             Action::Space(id) => {
-                r.shell.open_web(
-                    crate::features::web::WebRequest::link(format!(
-                        "https://space.bilibili.com/{id}"
-                    ))
-                    .title("主播主页")
-                    .on_error(move |msg| r.notify(msg.to_owned())),
-                );
+                if self.anchor_uid() == Some(id) {
+                    r.shell.note_touch_input();
+                    r.nav
+                        .follow_live_anchor(r.room.get_untracked(), id, r.grid_link);
+                }
             }
             Action::Browser => {
                 let url = format!("https://live.bilibili.com/{}", r.room.get_untracked());
