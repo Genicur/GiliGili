@@ -379,6 +379,7 @@ jobs:
     timeout-minutes: 90
     steps:
       - *checkout
+      - uses: ./.github/actions/setup-packaging-python
       - *install-rust
       - *cache-rust
 
