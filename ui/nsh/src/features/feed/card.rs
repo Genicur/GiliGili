@@ -372,6 +372,19 @@ impl Browser {
                         self.open(Target::Creator(uid.into()));
                     }
                 };
+                let open_card = move |anchor| {
+                    self.shell.note_touch_input();
+                    self.show(index());
+                    if !preview
+                        && !terminal
+                        && ctx.get_untracked().is_phone()
+                        && let Some(card) = read()
+                        && let Target::Online(link) = &card.target
+                    {
+                        self.detail
+                            .open_from_card(ctx.get_untracked(), anchor, link);
+                    }
+                };
                 when(list_mode, move || {
                     when(is_follow_card, move || {
                         self.anime.row_card(self, index, read, focused)
@@ -393,10 +406,7 @@ impl Browser {
                                 creator: can_open_creator(),
                                 history_actions: history_actions(),
                             },
-                            move || {
-                                self.shell.note_touch_input();
-                                self.show(index())
-                            },
+                            open_card,
                             open_options,
                             open_creator,
                         )
@@ -426,23 +436,7 @@ impl Browser {
                             creator: can_open_creator(),
                             single_line: single.get(),
                         },
-                        move |anchor| {
-                            self.shell.note_touch_input();
-                            self.show(index());
-                            if !preview
-                                && !terminal
-                                && ctx.get_untracked().is_phone()
-                                && let Some(card) = read()
-                                && let Target::Online(link) = &card.target
-                            {
-                                self.detail.open_from_card(
-                                    ctx.get_untracked(),
-                                    anchor,
-                                    self.upload_cover(link),
-                                    link,
-                                );
-                            }
-                        },
+                        open_card,
                         open_options,
                         open_creator,
                         reveal_slot,

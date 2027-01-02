@@ -907,17 +907,19 @@ impl VideoRow {
     pub fn render_with_creator(
         self,
         state: impl Fn() -> RowState + 'static,
-        press: impl Fn() + 'static,
+        press: impl Fn(ElementRef) + 'static,
         options: impl Fn() + Copy + 'static,
         creator: impl Fn() + Copy + 'static,
     ) -> View {
         let state = computed(state);
+        let anchor = element_ref();
         let row = self.render_inner(
             false,
             move || state.get().focused,
             || false,
-            press,
+            move || press(anchor),
             Some(RowCreator {
+                anchor,
                 state,
                 options: Rc::new(options),
                 open: Rc::new(creator),
@@ -962,6 +964,7 @@ impl VideoRow {
         let cover = self
             .cover
             .render(format)
+            .when_some(creator.as_ref(), |v, row| v.element_ref(&row.anchor))
             .w(move || px(self.width.get()))
             .flex_none();
         let stats = compact.then(|| {
@@ -1151,6 +1154,7 @@ impl VideoRow {
 }
 
 struct RowCreator {
+    anchor: ElementRef,
     state: Memo<RowState>,
     options: Rc<dyn Fn()>,
     open: Rc<dyn Fn()>,

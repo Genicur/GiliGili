@@ -267,12 +267,16 @@ pub(super) fn page(
         ) if !crate::terminal() => Some(video),
         _ => None,
     };
-    let cover = opening_video.and_then(|video| browser?.upload_cover(video));
+    let from_card = nav.opening.with_untracked(Option::is_some);
+    let cover = opening_video
+        .filter(|_| !from_card)
+        .and_then(|video| browser?.upload_cover(video));
     let phone_video = opening_video.is_some() && shell.policy_untracked().is_phone();
     let next = match &launch {
         LaunchMode::Transfer(slot) => slot.borrow_mut().as_mut().and_then(|t| t.prepared.take()),
         _ => None,
     };
+    let opened_at = from_card.then(nsh_core::time::now);
     let (prepared, streams) = match (&link, next) {
         (Target::Online(video), Some(catalog::PreparedNext::Upload(upload)))
             if upload.matches(video) =>
@@ -282,10 +286,10 @@ pub(super) fn page(
         (Target::Series(_), Some(catalog::PreparedNext::Streams(streams))) => (None, Some(streams)),
         _ => (browser.and_then(|b| b.take_upload(&link)), None),
     };
-    let opening_aspect = opening_video
+    let cached_aspect = opening_video
         .filter(|_| phone_video)
-        .and_then(|video| prepared.as_ref()?.opening_aspect(video))
-        .unwrap_or(media_core::playback::ASPECT_RATIO);
+        .and_then(|video| prepared.as_ref()?.opening_aspect(video));
+    let opening_aspect = cached_aspect.unwrap_or(media_core::playback::ASPECT_RATIO);
     let prepared = stored((prepared, streams));
     let target = stored(link);
     let follow = match &launch {
@@ -342,6 +346,9 @@ pub(super) fn page(
                 }
             },
             move |result| {
+                if let Some(start) = opened_at {
+                    log::info!(target: "ui_nsh::features::feed", "preload detail_ms={} success={}", start.elapsed().as_millis(), result.is_ok());
+                }
                 if result.is_err() {
                     nav.finish_opening();
                 }
@@ -400,13 +407,16 @@ pub(super) fn page(
     let ctx = shell.ui_ctx;
     #[cfg(feature = "screenshots")]
     let captured = stored(None);
-    let animation = phone_video.then(kit::transition::video_cover).flatten();
+    let animation = (phone_video && !from_card)
+        .then(kit::transition::video_cover)
+        .flatten();
     let pending_cover = (cover.is_some()
         && ctx
             .get_untracked()
             .auto_fullscreen_on_portrait(opening_aspect))
     .then(|| signal(true));
     let entrance = player::Entrance {
+        card_opened: opened_at,
         animation,
         pending_cover,
     };
@@ -419,7 +429,7 @@ pub(super) fn page(
                     url.clone(),
                     player::Entrance {
                         animation,
-                        pending_cover: None,
+                        ..Default::default()
                     },
                 )
                 .left_0()
@@ -544,6 +554,9 @@ pub(super) fn page(
                     )
                     .into_element()
             }
+            None if from_card => {
+                entrance::loading(ctx, cached_aspect, shell.can_rotate, nav, back).into_element()
+            }
             state => view()
                 .size_full()
                 .pt(move || px(ctx.get().overscan_padding().top))
@@ -597,6 +610,7 @@ pub(super) fn page(
                 .into_element(),
         }))
         .child(portrait_cover);
+    let page = nav.card_page(ctx, page);
     #[cfg(feature = "screenshots")]
     if let Some(route) = shell.screenshot_route.get() {
         return feed::screenshots::report(page, move || {
@@ -2616,7 +2630,6 @@ impl Details {
     }
 
     fn render_entering(self, entrance: player::Entrance) -> View {
-        self.bind_card_opening();
         let g = self.layout;
         let ctx = self.shell.ui_ctx;
         let tv_inline_card = move || {

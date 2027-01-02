@@ -192,7 +192,7 @@ impl MediaRail {
         focused: impl Fn() -> bool + Copy + 'static,
         press: impl Fn() + 'static,
     ) -> View {
-        self.item_revealed(id, video, more, focused, press, None)
+        self.item_revealed(id, video, more, focused, move |_| press(), None)
     }
 
     pub(crate) fn item_revealed(
@@ -201,9 +201,11 @@ impl MediaRail {
         video: Video,
         more: Option<impl Fn() + Copy + 'static>,
         focused: impl Fn() -> bool + Copy + 'static,
-        press: impl Fn() + 'static,
+        press: impl Fn(ElementRef) + 'static,
         observed: Option<(RevealSlot, Memo<bool>)>,
     ) -> View {
+        let anchor = element_ref();
+        let press = move || press(anchor);
         let reveal = observed.map(|(slot, _)| slot);
         let visible = observed.map(|(_, visible)| visible);
         let ctx = self.ctx;
@@ -395,6 +397,7 @@ impl MediaRail {
                         Format::Rail(if large { scale.badge } else { 11. }, visible),
                         reveal,
                     )
+                    .element_ref(&anchor)
                     .w_full(),
                 title,
                 owner,
@@ -450,7 +453,7 @@ mod tests {
                 },
                 None::<fn()>,
                 || false,
-                || {},
+                |_| {},
                 Some((
                     reveal.slot(0, i, id.clone(), true),
                     computed(move || covers.with(|window| window.contains(&i))),

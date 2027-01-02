@@ -24,6 +24,10 @@ use super::*;
 use crate::features::output::Channel;
 
 fn sample_upload(with_owner: bool) -> Arc<Detail> {
+    upload_with_aspect(with_owner, None)
+}
+
+fn upload_with_aspect(with_owner: bool, display_aspect: Option<f32>) -> Arc<Detail> {
     let bvid = match Bvid::parse("BV1et411b73Z") {
         Some(v) => v,
         None => unreachable!(),
@@ -58,7 +62,7 @@ fn sample_upload(with_owner: bool) -> Arc<Detail> {
         interactive: false,
         redirected_episode: None,
         parts: vec![VideoPart {
-            display_aspect: None,
+            display_aspect,
             number: NonZeroU32::MIN,
             cid: NonZeroU64::new(7001).unwrap_or(NonZeroU64::MIN),
             title: "第一话".into(),
@@ -79,10 +83,11 @@ pub(in crate::features) fn render_upload(
     shell: Shell,
     nav: Navigation,
     browser: feed::Browser,
+    aspect: Option<f32>,
 ) -> View {
     let details = Details::new(
         shell,
-        sample_upload(true),
+        upload_with_aspect(true, aspect),
         nav,
         stored(Rc::new(|_, _| {})),
         Some(browser),
@@ -93,7 +98,8 @@ pub(in crate::features) fn render_upload(
             watch_later: false,
         },
     );
-    if nav.opening_card() {
+    let from_card = nav.opening_card();
+    if from_card {
         spawn(async move {
             details
                 .player
@@ -104,7 +110,11 @@ pub(in crate::features) fn render_upload(
             .player
             .set_active_for_test(media_core::playback::Mode::Video);
     }
-    details.render()
+    let page = details.render_entering(player::Entrance {
+        card_opened: from_card.then(nsh_core::time::now),
+        ..Default::default()
+    });
+    nav.card_page(shell.ui_ctx, page.test_id("detail").absolute().inset_0())
 }
 
 fn render_fixture(shell: Shell, detail: Arc<Detail>) -> View {
@@ -1879,11 +1889,7 @@ fn render_parts_fixture(shell: Shell, video: VideoDetail) -> View {
 
 #[component]
 fn PhonePortraitUpload() -> impl IntoElement {
-    crate::with_shell(|shell| {
-        let mut video = sample_upload(true).video.clone();
-        video.parts[0].display_aspect = Some(9. / 16.);
-        render_fixture(shell, Arc::new(Detail::upload_fixture(video)))
-    })
+    crate::with_shell(|shell| render_fixture(shell, upload_with_aspect(true, Some(9. / 16.))))
 }
 
 #[test]

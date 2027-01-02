@@ -1435,8 +1435,7 @@ pub(crate) fn page(shell: Shell) -> View {
                 .child(match shell.family {
                     UiFamily::Phone => b.phone_workspace(),
                     UiFamily::LargeScreen => b.large_workspace(),
-                })
-                .map(move |feed| b.detail.card_layer(ctx, feed)),
+                }),
         )
         .child(dynamic(move || {
             if crate::terminal() {

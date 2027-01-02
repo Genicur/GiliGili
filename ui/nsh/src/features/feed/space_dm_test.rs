@@ -102,7 +102,8 @@ fn directory_card(id: u64, name: &str, subtitle: &str) -> Card {
     }
 }
 
-fn start_harness_observed<C: Component>(
+pub(super) fn start_harness_observed<C: Component>(
+    clock: nsh_engine::Clock,
     width: f32,
     height: f32,
     smallest_width_dp: u16,
@@ -116,6 +117,7 @@ where
         .app_id("io.github.giligili.space.test")
         .capabilities_json(r#"{"clipboard":true,"picker":true,"host":["giligili.secure","giligili.environment","giligili.getEnvironment","giligili.key","giligili.keyUp","giligili.shortcut","giligili.codecs","giligili.fullscreen","giligili.rotate","giligili.canRotate","giligili.finish","giligili.canBack","giligili.pip","giligili.pipMode"],"network":{"hosts":["hdslb.com","*.hdslb.com"]}}"#);
     let mut cfg = EngineConfig::new(root);
+    cfg.clock = clock;
     cfg.environment.os = Os::Android;
     cfg.viewport = Size {
         width: px(width),
@@ -169,7 +171,13 @@ pub(super) fn start_harness<C: Component>(
 where
     C::Props: Default,
 {
-    start_harness_observed::<C>(width, height, smallest_width_dp, |_, _| {})
+    start_harness_observed::<C>(
+        nsh_engine::Clock::system(),
+        width,
+        height,
+        smallest_width_dp,
+        |_, _| {},
+    )
 }
 
 #[component]
@@ -1412,8 +1420,12 @@ fn creator_and_own_space_keep_avatar_image_stable_across_route_and_profile_updat
     let pub_removals = Arc::new(Mutex::new(Vec::<nsh_core::NodeId>::new()));
     let ev_log = pub_avatar_events.clone();
     let rm_log = pub_removals.clone();
-    let (_dir, mut pub_ui) =
-        start_harness_observed::<PublicSpaceDmHarness>(360., 800., 360, move |_, batch| {
+    let (_dir, mut pub_ui) = start_harness_observed::<PublicSpaceDmHarness>(
+        nsh_engine::Clock::system(),
+        360.,
+        800.,
+        360,
+        move |_, batch| {
             for item in &batch.items {
                 match item {
                     nsh_core::MountItem::Image {
@@ -1434,7 +1446,8 @@ fn creator_and_own_space_keep_avatar_image_stable_across_route_and_profile_updat
                     _ => {}
                 }
             }
-        })?;
+        },
+    )?;
     pub_ui.wait_for("id:creator-banner")?;
     let banner_id = pub_ui.screen().id("id:creator-banner")?;
     let pub_avatar_id = {

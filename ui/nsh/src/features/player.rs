@@ -229,8 +229,12 @@ impl NativeStatus {
         self.foreground && self.output_ready() && self.state == NativeState::Playing
     }
 
+    fn video_ready(&self) -> bool {
+        self.first_frame || self.rendered_frames > 0
+    }
+
     fn output_ready(&self) -> bool {
-        self.first_frame || self.audio_ready || self.rendered_frames > 0
+        self.video_ready() || self.audio_ready
     }
 
     fn is_ready(&self) -> bool {
@@ -1164,6 +1168,7 @@ pub(super) struct DrawerBookmark {
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Entrance {
+    pub card_opened: Option<Instant>,
     pub animation: Option<AnimatedValue>,
     pub pending_cover: Option<Signal<bool>>,
 }
@@ -1314,9 +1319,7 @@ impl Player {
     pub(super) fn screenshot_status(self) -> &'static str {
         self.session.with_untracked(|state| match state {
             SessionState::Failed { .. } => "error",
-            SessionState::Active { native, .. }
-                if native.is_ready() && (native.first_frame || native.rendered_frames > 0) =>
-            {
+            SessionState::Active { native, .. } if native.is_ready() && native.video_ready() => {
                 "ready"
             }
             _ => "loading",
@@ -1501,22 +1504,44 @@ impl Player {
         }
     }
 
-    pub(in crate::features) fn rendered_aspect(self) -> Option<f32> {
-        self.with_native(|state| {
-            let status = state?;
-            (status.width > 0
-                && status.height > 0
-                && status.output_ready()
-                && !status.is_released())
-            .then(|| self.inline_aspect())
+    fn first_frame_fade(self, start: Instant) -> impl IntoElement {
+        let visible = signal(true);
+        when(visible, move || {
+            let opacity = animated_value(1.);
+            let fading = stored(false);
+            effect(move || {
+                if self.has_error()
+                    || self.audio_only()
+                    || self.showing_story()
+                    || self.shell.in_pip.get()
+                    || self.with_native(|s| {
+                        s.is_some_and(|s| s.is_ended() || s.is_released() || s.is_error())
+                    })
+                {
+                    visible.set(false);
+                } else if self.with_native(|s| s.is_some_and(NativeStatus::video_ready))
+                    && !fading.replace(true)
+                {
+                    log::info!(target: "ui_nsh::features::feed", "preload open_to_frame_ms={}", start.elapsed().as_millis());
+                    if reduce_motion() {
+                        visible.set(false);
+                    } else {
+                        let fade = opacity.timing(0., 110., Easing::EaseOut);
+                        spawn(async move {
+                            fade.await;
+                            visible.set(false);
+                        });
+                    }
+                }
+            });
+            view()
+                .absolute()
+                .inset_0()
+                .test_id("first-frame-fade")
+                .pointer_events(PointerEvents::None)
+                .bg(rgb(tokens::player::CANVAS))
+                .bind_opacity(&opacity)
         })
-    }
-
-    pub(in crate::features) fn opening_stopped(self) -> bool {
-        self.has_error()
-            || self.with_native(|state| {
-                state.is_some_and(|s| s.is_ended() || s.is_released() || s.is_error())
-            })
     }
 
     fn has_error(self) -> bool {
@@ -1597,6 +1622,9 @@ impl Player {
         entrance: Entrance,
         portrait_actions: impl Fn() -> (View, AnyElement) + Copy + 'static,
     ) -> View {
+        if entrance.card_opened.is_some() {
+            self.startup_cover.set(None);
+        }
         if let Some(pending) = entrance.pending_cover {
             effect(move || {
                 if pending.get()
@@ -1717,6 +1745,7 @@ impl Player {
                     .top(move || px(video.get().0))
                     .bottom(move || px(video.get().1)),
             )
+            .child(entrance.card_opened.map(|start| self.first_frame_fade(start)))
             .child(dynamic(move || {
                 self.startup_cover.get().map(|url| {
                     startup_cover(url, entrance)

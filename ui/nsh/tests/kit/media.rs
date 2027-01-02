@@ -296,7 +296,7 @@ fn PhoneCreatorFixture() -> impl IntoElement {
                     creator: true,
                     ..Default::default()
                 },
-                move || action.set("播放列表项"),
+                move |_| action.set("播放列表项"),
                 move || action.set("列表项菜单"),
                 move || action.set("列表项作者"),
             )
@@ -434,7 +434,7 @@ fn HistoryRowFixture() -> impl IntoElement {
                 history_actions: !editing.get(),
                 ..Default::default()
             },
-            move || done.set(true),
+            move |_| done.set(true),
             move || editing.set(true),
             || {},
         )

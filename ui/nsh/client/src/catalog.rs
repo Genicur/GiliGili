@@ -887,10 +887,19 @@ impl PreparedUpload {
     }
 
     pub fn opening_aspect(&self, link: &VideoLink) -> Option<f32> {
-        if !self.matches(link) || (link.part.is_none() && self.video.parts.len() > 1) {
+        if !self.matches(link) {
             return None;
         }
         let part = self.video.part(link.part).ok()?;
+        if link.part.is_none() && self.video.parts.len() > 1 {
+            let aspect = part.display_aspect?;
+            return self
+                .video
+                .parts
+                .iter()
+                .all(|p| p.display_aspect == Some(aspect))
+                .then_some(aspect);
+        }
         part.display_aspect
             .or_else(|| self.streams.aspect(part.cid))
     }
@@ -2178,13 +2187,17 @@ mod tests {
             recording: records::recording(true).unwrap(),
             epoch: crate::snapshots::epoch(),
         };
-        let partial = PreparedUpload {
+        let mut partial = PreparedUpload {
             video: Arc::new(detail.video.clone()),
             streams: Arc::new(prepare()),
         };
         *partial.streams.catalog.lock().unwrap() = None;
         assert!(partial.matches(&detail.requested));
         assert!(!partial.streams_ready());
+        assert_eq!(partial.opening_aspect(&detail.requested), None);
+        Arc::make_mut(&mut partial.video).parts[1].display_aspect = Some(9. / 16.);
+        assert_eq!(partial.opening_aspect(&detail.requested), Some(9. / 16.));
+        Arc::make_mut(&mut partial.video).parts[1].display_aspect = Some(16. / 9.);
         assert_eq!(partial.opening_aspect(&detail.requested), None);
         let mut other_part = detail.requested.clone();
         other_part.part = Some(NonZeroU32::MIN);

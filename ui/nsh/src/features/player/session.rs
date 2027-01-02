@@ -1173,7 +1173,10 @@ impl Player {
             }
         });
         let policy = self.shell.policy_untracked();
-        let fullscreen = ready
+        let portrait_size = matches!(next.state, NativeState::Loading | NativeState::Buffering)
+            && !self.is_fullscreen_untracked()
+            && policy.auto_fullscreen_on_portrait(untracked(|| self.inline_aspect()));
+        let fullscreen = (ready || portrait_size)
             && !released
             && visible
             && (!policy.is_phone() || (next.width > 0 && next.height > 0))

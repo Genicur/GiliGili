@@ -143,7 +143,7 @@ type Departure = Stored<Box<dyn Fn() -> Option<Previous>>>;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Navigation {
-    pub(super) opening: Signal<Option<entrance::CardOpening>>,
+    pub(super) opening: Signal<Option<ElementRef>>,
     departure: Stored<Option<Departure>>,
     pub route: Signal<DetailRoute>,
     pub(super) audio: Signal<Option<strip::Strip>>,

@@ -325,9 +325,17 @@ impl Browser {
                         .is_some()
                         .then_some(move || self.mine_options(rail, i)),
                     move || self.focused(Focus::Mine(entry)),
-                    move || {
+                    move |anchor| {
                         self.shell.note_touch_input();
-                        self.open_mine(entry)
+                        self.open_mine(entry);
+                        let ctx = self.shell.policy_untracked();
+                        if ctx.is_phone() && !crate::terminal() {
+                            state.rows[rail as usize].with_untracked(|rows| {
+                                if let Some(Target::Online(link)) = rows.get(i).map(|c| &c.target) {
+                                    self.detail.open_from_card(ctx, anchor, link);
+                                }
+                            });
+                        }
                     },
                     Some((
                         slot,
