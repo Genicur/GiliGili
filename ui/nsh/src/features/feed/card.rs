@@ -422,7 +422,7 @@ impl Browser {
                             self.show(index());
                             if !preview
                                 && !terminal
-                                && self.in_home_pager()
+                                && ctx.get_untracked().is_phone()
                                 && let Some(card) = read()
                                 && let Target::Online(link) = &card.target
                             {

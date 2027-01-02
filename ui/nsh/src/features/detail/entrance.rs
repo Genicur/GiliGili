@@ -6,7 +6,14 @@ use std::time::Duration;
 pub(super) struct CardOpening {
     anchor: ElementRef,
     cover: Option<String>,
-    aspect: Option<f32>,
+    target: Option<OpeningTarget>,
+}
+
+#[derive(Clone, Copy)]
+struct OpeningTarget {
+    layout: Layout,
+    aspect: f32,
+    fullscreen: bool,
 }
 
 impl Navigation {
@@ -17,7 +24,7 @@ impl Navigation {
         cover: Option<String>,
         link: &app_core::links::VideoLink,
     ) {
-        if ctx.phone_orientation() == Some(PhoneOrientation::Portrait)
+        if ctx.phone_orientation().is_some()
             && !ctx.multi_window
             && self.route.with_untracked(|route| {
                 matches!(route, DetailRoute::Open {
@@ -30,7 +37,7 @@ impl Navigation {
             self.opening.set(Some(CardOpening {
                 anchor,
                 cover,
-                aspect: None,
+                target: None,
             }));
         }
     }
@@ -49,19 +56,24 @@ impl Navigation {
         if !ctx.get_untracked().is_phone() || crate::terminal() {
             return feed;
         }
-        let fade = animated_value(1.);
+        let progress = animated_value(0.);
         view()
             .flex_1()
-            .style_when(move || self.opening_card(), |s| s.z_index(1).bg(tokens::BG))
-            .bind_opacity(&fade)
-            .child(feed)
+            .style_when(move || self.opening_card(), |s| s.z_index(1))
+            .child(
+                view()
+                    .flex_1()
+                    .style_when(move || self.opening_card(), |s| s.bg(tokens::BG))
+                    .bind_opacity(&progress.interpolate(&[0., 0.8], &[1., 0.]))
+                    .child(feed),
+            )
             .child(when(
                 move || self.opening_card(),
-                move || self.card_overlay(ctx, fade),
+                move || self.card_overlay(ctx, progress),
             ))
     }
 
-    fn card_overlay(self, ctx: Memo<UiContext>, fade: AnimatedValue) -> View {
+    fn card_overlay(self, ctx: Memo<UiContext>, progress: AnimatedValue) -> View {
         let policy = ctx.get_untracked();
         let origin = signal(None);
         let show_spinner = signal(false);
@@ -76,11 +88,13 @@ impl Navigation {
                         bounds.page.x.0 + size.width.0 / 2.,
                         bounds.page.y.0 + size.height.0 / 2.,
                         size.width.0,
+                        size.height.0,
                     )
                 });
                 origin.set(Some(position.unwrap_or((
                     policy.viewport.width.0 / 2.,
                     policy.viewport.height.0 / 2.,
+                    0.,
                     0.,
                 ))));
                 timer(Duration::from_millis(140)).await;
@@ -103,12 +117,13 @@ impl Navigation {
             })
             .child(dynamic(move || {
                 let card = self.opening.get()?;
-                let position @ (x, y, width) = origin.get()?;
-                if let Some(aspect) = card.aspect {
+                let position @ (x, y, width, height) = origin.get()?;
+                if let Some(target) = card.target {
                     if width > 0.
+                        && height > 0.
                         && let Some(cover) = card.cover
                     {
-                        return Some(self.expand_card(policy, position, aspect, cover, fade));
+                        return Some(self.expand_card(policy, position, target, cover, progress));
                     }
                     self.finish_opening();
                     return None;
@@ -133,51 +148,62 @@ impl Navigation {
     fn expand_card(
         self,
         ctx: UiContext,
-        (x, y, width): (f32, f32, f32),
-        aspect: f32,
+        (x, y, width, height): (f32, f32, f32, f32),
+        target: OpeningTarget,
         cover: String,
-        fade: AnimatedValue,
+        progress: AnimatedValue,
     ) -> View {
-        let (above, below) = player::opening_insets(ctx, aspect);
-        let w = ctx.viewport.width.0;
-        let room = ctx.viewport.height.0 - above - below;
-        let h = (w / aspect).min(room);
-        let center = above + room / 2.;
-        let progress = animated_value(0.);
-        let scale = (width * 0.62 / w.min(h * aspect)).clamp(0.1, 0.65);
+        let OpeningTarget {
+            layout,
+            aspect,
+            fullscreen,
+        } = target;
+        let portrait = fullscreen && ctx.portrait_player(aspect);
+        let (above, below) = if portrait {
+            player::opening_insets(ctx, aspect)
+        } else {
+            (0., 0.)
+        };
+        let room = layout.player_h - above - below;
+        let (w, h) = if fullscreen {
+            let h = (layout.player_w / aspect).min(room);
+            (h * aspect, h)
+        } else {
+            (layout.player_w, room)
+        };
+        let center_x = layout.x + layout.player_w / 2.;
+        let center_y = layout.y + above + room / 2.;
+        let scale = (width / w).min(height / h).clamp(0.1, 1.);
         let animation = progress.timing(1., 240., Easing::Bezier(0.32, 0., 0.18, 1.));
         spawn(async move {
             animation.await;
-            fade.timing(0., 60., Easing::EaseOut).await;
             self.finish_opening();
         });
         cleanup(move || {
             progress.stop();
-            fade.stop();
-            fade.set(1.);
+            progress.set(0.);
         });
         view()
-            .test_id("opening-portrait")
             .absolute()
             .inset_0()
             .pointer_events(PointerEvents::None)
             .child(
                 view()
+                    .test_id(if portrait {
+                        "opening-portrait"
+                    } else if fullscreen {
+                        "opening-fullscreen"
+                    } else {
+                        "opening-inline"
+                    })
                     .absolute()
-                    .inset_0()
-                    .bg(rgb(tokens::player::CANVAS))
-                    .bind_opacity(&progress.interpolate(&[0., 0.9], &[0., 1.])),
-            )
-            .child(
-                view()
-                    .absolute()
-                    .left(px((w - h * aspect) / 2.))
-                    .top(px(center - h / 2.))
-                    .w(px(h * aspect))
+                    .left(px(center_x - w / 2.))
+                    .top(px(center_y - h / 2.))
+                    .w(px(w))
                     .h(px(h))
-                    .bind_opacity(&progress.interpolate(&[0., 0.14], &[0., 1.]))
-                    .bind_translate_x(&progress.interpolate(&[0., 1.], &[x - w / 2., 0.]))
-                    .bind_translate_y(&progress.interpolate(&[0., 1.], &[y - center, 0.]))
+                    .bind_opacity(&progress.interpolate(&[0., 0.14, 0.8, 1.], &[0., 1., 1., 0.]))
+                    .bind_translate_x(&progress.interpolate(&[0., 1.], &[x - center_x, 0.]))
+                    .bind_translate_y(&progress.interpolate(&[0., 1.], &[y - center_y, 0.]))
                     .child(
                         view()
                             .size_full()
@@ -225,10 +251,16 @@ impl Details {
             let Some(aspect) = player.rendered_aspect().or(known) else {
                 return;
             };
-            if !policy.auto_fullscreen_on_portrait(aspect) || reduce_motion() {
+            if reduce_motion() || !aspect.is_finite() || aspect <= 0. {
                 nav.finish_opening();
-            } else if player.is_fullscreen() && card.aspect.is_none() {
-                card.aspect = Some(aspect);
+            } else if card.target.is_none()
+                && (!policy.auto_fullscreen_on_portrait(aspect) || player.is_fullscreen())
+            {
+                card.target = Some(OpeningTarget {
+                    layout: self.layout.get(),
+                    aspect,
+                    fullscreen: self.player_fills_window(),
+                });
                 nav.opening.set(Some(card));
             }
         });
