@@ -21,7 +21,7 @@ use app_core::{
     download::Episode,
     offline::{Entry, Key, Options, Progress, QueueStore, State},
 };
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
 pub use files::cover_path;
 
@@ -252,6 +252,30 @@ impl ResetDownloads {
 }
 
 impl Queue {
+    pub fn has_entries() -> bool {
+        let Ok(dir) = crate::paths::data_root() else {
+            return true;
+        };
+        Self::has_entries_in(&dir)
+    }
+
+    fn has_entries_in(directory: &Path) -> bool {
+        let path = directory.join(QUEUE_DATABASE);
+        if matches!(path.try_exists(), Ok(false)) {
+            return false;
+        }
+        let Ok(connection) = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY) else {
+            return true;
+        };
+        let _ = connection.busy_timeout(Duration::ZERO);
+        !matches!(
+            connection
+                .query_row("SELECT 1 FROM offline LIMIT 1", [], |_| Ok(()))
+                .optional(),
+            Ok(None)
+        )
+    }
+
     pub fn open(directory: &Path) -> Result<Self, String> {
         Self::open_locked(directory, Self::lock(directory)?)
     }
@@ -862,5 +886,33 @@ mod batch_tests {
 
         let reopened = Queue::open(dir.path()).unwrap();
         assert!(reopened.entries().is_empty());
+    }
+
+    #[test]
+    fn has_entries_in_tracks_missing_empty_populated_and_corrupt_databases() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join(QUEUE_DATABASE);
+        assert!(!Queue::has_entries_in(dir.path()));
+        assert!(!db.exists());
+
+        let mut queue = Queue::open(dir.path()).unwrap();
+        drop(queue);
+        assert!(!Queue::has_entries_in(dir.path()));
+
+        queue = Queue::open(dir.path()).unwrap();
+        let options = Options::Audio { audio_quality: 80 };
+        queue
+            .enqueue(vec![sample_episode(1)], options, Identity::Guest, dir.path())
+            .unwrap();
+        drop(queue);
+        assert!(Queue::has_entries_in(dir.path()));
+
+        let reset = Queue::reset_downloads(dir.path()).unwrap();
+        assert_eq!(reset.error, None);
+        drop(reset);
+        assert!(!Queue::has_entries_in(dir.path()));
+
+        fs::write(&db, b"not a sqlite database").unwrap();
+        assert!(Queue::has_entries_in(dir.path()));
     }
 }

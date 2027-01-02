@@ -66,7 +66,8 @@ final class MpvPlayer extends SimpleBasePlayer implements SurfaceHolder.Callback
             COMMAND_SET_SPEED_AND_PITCH, COMMAND_GET_CURRENT_MEDIA_ITEM,
             COMMAND_GET_TIMELINE, COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM).build();
     private static final Map<Surface, CompletableFuture<Void>> retiring = new WeakHashMap<>();
-    private static volatile Boolean nativeAvailable;
+    private static final CompletableFuture<Boolean> library = new CompletableFuture<>();
+    private static Thread warmup;
     private static CompletableFuture<String> certificates;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable refresh = this::update;
@@ -222,36 +223,35 @@ final class MpvPlayer extends SimpleBasePlayer implements SurfaceHolder.Callback
     private long dropped, videoBitrate = -1, audioBitrate = -1, bufferMs = -1;
     private JSONObject snapshot = new JSONObject();
 
-    static boolean available() {
-        Boolean cached = nativeAvailable;
-        if (cached != null) return cached;
-        synchronized (MpvPlayer.class) {
-            if (nativeAvailable != null) return nativeAvailable;
-            try {
-                System.loadLibrary("gili_mpv");
-                nativeAvailable = true;
-            } catch (UnsatisfiedLinkError missing) {
-                nativeAvailable = false;
-            }
-            return nativeAvailable;
+    static synchronized CompletableFuture<Boolean> warmUp(Context app, boolean playback) {
+        if (warmup != null) {
+            if (playback) warmup.setPriority(Thread.NORM_PRIORITY);
+        } else if (!library.isDone()) {
+            Context application = app.getApplicationContext();
+            certificates = library.thenApply(loaded -> loaded ? installCertificates(application) : null);
+            warmup = new Thread(() -> {
+                try {
+                    System.loadLibrary("gili_mpv");
+                    library.complete(true);
+                } catch (UnsatisfiedLinkError | RuntimeException error) {
+                    library.complete(false);
+                } finally {
+                    synchronized (MpvPlayer.class) {
+                        warmup = null;
+                    }
+                }
+            }, "giligili-mpv-warmup");
+            warmup.setPriority(playback ? Thread.NORM_PRIORITY : Thread.MIN_PRIORITY);
+            warmup.start();
         }
+        return library;
     }
 
-    static void warmUp(Context app) {
-        Context application = app.getApplicationContext();
-        CompletableFuture.runAsync(() -> {
-            if (!available()) return;
-            ensureCertificates(application);
-        });
-    }
-
-    private static CompletableFuture<String> ensureCertificates(Context app) {
-        synchronized (MpvPlayer.class) {
-            if (certificates == null || certificates.isCompletedExceptionally()) {
-                certificates = CompletableFuture.supplyAsync(() -> installCertificates(app));
-            }
-            return certificates;
+    private static synchronized CompletableFuture<String> ensureCertificates(Context app) {
+        if (certificates.isCompletedExceptionally()) {
+            certificates = CompletableFuture.supplyAsync(() -> installCertificates(app));
         }
+        return certificates;
     }
 
     static int clampAudioDelayMs(int ms) {

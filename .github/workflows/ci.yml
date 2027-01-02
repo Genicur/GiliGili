@@ -318,6 +318,7 @@ jobs:
       - *install-rust
       - *cache-rust
 
+      - uses: ./.github/actions/setup-packaging-python
       - *signing
       - name: Check packaging tools
         env: &signing-env
@@ -338,11 +339,7 @@ jobs:
       GILIGILI_TEST_STOCK_LIBMPV: '1'
     steps:
       - *checkout
-      - &macos-python
-        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
-        if: runner.environment == 'github-hosted'
-        with:
-          python-version: '3.12'
+      - uses: ./.github/actions/setup-packaging-python
       - name: Test tvOS media handling
         if: needs.scope.outputs.apple == 'true'
         run: scripts/mobile/tvos media-test
@@ -376,7 +373,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - *checkout
-      - *macos-python
+      - uses: ./.github/actions/setup-packaging-python
       - name: Test bench on macOS
         run: |
           python3 -B -m unittest discover -s tools/bench/tests -t .

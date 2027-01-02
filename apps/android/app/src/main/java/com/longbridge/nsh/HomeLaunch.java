@@ -5,6 +5,7 @@ import android.os.Process;
 import android.os.SystemClock;
 import android.util.Log;
 import android.view.View;
+import io.github.giligili.VideoSurface;
 
 /** One home grid per newly launched Activity. Covers and video arrive separately. */
 final class HomeLaunch {
@@ -41,6 +42,7 @@ final class HomeLaunch {
             committed = true;
             long submitted = SystemClock.uptimeMillis();
             activity.reportFullyDrawn();
+            VideoSurface.warmUp(activity.getApplication());
             Log.i("GiliGiliLaunch", "home boot=" + boot + " source=" + value
                     + " prior=" + (created - Process.getStartUptimeMillis())
                     + " setup=" + (started - created)

@@ -2959,6 +2959,8 @@ fn run_with_input<B: Backend + 'static>(
         receiver
     };
     app.run(move |cx| {
+        #[cfg(target_os = "linux")]
+        diagnostics::install_input_method_log(local.clone(), cx.background_executor());
         #[cfg(not(target_os = "macos"))]
         if background {
             cx.set_activation_policy(gpui::ActivationPolicy::Accessory);

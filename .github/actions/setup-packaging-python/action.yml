@@ -1,0 +1,33 @@
+name: Set up packaging Python
+description: Use a container-compatible CPython on Linux and native CPython on Windows and macOS
+runs:
+  using: composite
+  steps:
+    - if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        source scripts/desktop/fetch-source
+        arch=$(uname -m)
+        case "$arch" in
+          x86_64) sha=482ab7e324d42b0701f9ae88a8a86e9591b84a9a89d69e91d760796474609aad ;;
+          aarch64) sha=377068f63325422b75679c9c1b3f9a73d5630ea545b289cfe4bc6b969dfd1c20 ;;
+          *) echo "Unsupported Linux architecture: $arch" >&2; exit 1 ;;
+        esac
+        release=20261215
+        archive="cpython-3.12.16%2B$release-$arch-unknown-linux-gnu-install_only_stripped.tar.gz"
+        dir="$RUNNER_TEMP/packaging-python"
+        fetch "$dir" "https://github.com/astral-sh/python-build-standalone/releases/download/$release/$archive" "$sha"
+        echo "$dir/bin" >> "$GITHUB_PATH"
+
+    - if: runner.os == 'Windows' || (runner.os == 'macOS' && runner.environment == 'github-hosted')
+      uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+      with:
+        python-version: ${{ runner.os == 'Windows' && '3.14' || '3.12' }}
+
+    - name: Check packaging interpreter
+      shell: bash
+      run: |
+        python=python3
+        if [[ $RUNNER_OS == Windows ]]; then python=python; fi
+        "$python" -c 'import sys, tomllib; print(sys.executable, sys.version)'
+        if [[ $RUNNER_OS != macOS ]]; then "$python" -m pip --version; fi
