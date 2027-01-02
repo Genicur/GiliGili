@@ -94,9 +94,7 @@ impl ControlsOverlay {
     }
 
     fn hovered(&self, window: &Window) -> bool {
-        !window.last_input_was_touch()
-            && window.is_window_active()
-            && (self.strip_hovered || self.header_hovered)
+        !window.last_input_was_touch() && (self.strip_hovered || self.header_hovered)
     }
 
     fn sync<T: PlayerControls>(
@@ -130,7 +128,8 @@ impl ControlsOverlay {
 }
 
 pub struct ControlPolicy {
-    pub held: bool,
+    pub playback_holds: bool,
+    pub interacting: bool,
     pub hide_cursor: bool,
 }
 
@@ -171,7 +170,8 @@ pub trait PlayerControls: Sized + 'static {
         };
         let controls = self.controls_overlay();
         controls.sync(
-            policy.held || controls.hovered(window),
+            policy.playback_holds
+                || window.is_window_active() && (policy.interacting || controls.hovered(window)),
             reveal,
             policy.hide_cursor,
             window,
@@ -301,6 +301,23 @@ mod tests {
     struct ToggleHarness {
         overlay: ControlsOverlay,
         hint: super::super::Hint,
+        focus: gpui_kit::FocusHandle,
+        paused: bool,
+        _activation: gpui_kit::Subscription,
+    }
+
+    impl ToggleHarness {
+        fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+            Self {
+                overlay: ControlsOverlay::default(),
+                hint: super::super::Hint::default(),
+                focus: cx.focus_handle(),
+                paused: false,
+                _activation: cx.observe_window_activation(window, |view, window, cx| {
+                    view.update_controls(false, window, cx);
+                }),
+            }
+        }
     }
 
     impl PlayerControls for ToggleHarness {
@@ -308,8 +325,12 @@ mod tests {
             &mut self.overlay
         }
 
-        fn control_policy(&self, _: &Window, _: &App) -> Option<ControlPolicy> {
-            Some(ControlPolicy { held: false, hide_cursor: false })
+        fn control_policy(&self, window: &Window, cx: &App) -> Option<ControlPolicy> {
+            Some(ControlPolicy {
+                playback_holds: self.paused,
+                interacting: self.focus.contains_focused(window, cx),
+                hide_cursor: false,
+            })
         }
 
         fn toggle_playback(&mut self, _: &mut Window, _: &mut Context<Self>) {}
@@ -329,9 +350,79 @@ mod tests {
     }
 
     impl Render for ToggleHarness {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            self.sync_control_visibility(false, window, cx);
             div()
+                .id("strip")
+                .absolute()
+                .left(px(40.))
+                .size(px(40.))
+                .track_focus(&self.focus)
+                .hover_listener_mode(gpui_kit::HoverListenerMode::InputModalityIndependent)
+                .on_hover(cx.listener(|view, hovered, window, cx| {
+                    view.overlay.strip_hovered = *hovered;
+                    view.update_controls(false, window, cx);
+                }))
         }
+    }
+
+    #[test]
+    fn leaving_the_window_over_controls_starts_one_grace_period_across_redraws() {
+        let clock = TestDispatcher::new(0);
+        let mut app = TestAppContext::build(clock.clone(), None);
+        let (view, cx) = app.add_window_view(ToggleHarness::new);
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        let position = gpui_kit::point(px(50.), px(10.));
+        cx.simulate_mouse_move(position, None, Default::default());
+        clock.advance_clock(Duration::from_secs(3));
+        clock.run_until_parked();
+        assert!(view.read_with(cx, |view, _| view.overlay.shown()));
+
+        cx.simulate_event(gpui_kit::MouseExitEvent { position, ..Default::default() });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        clock.advance_clock(Duration::from_secs(1));
+        clock.run_until_parked();
+        assert!(view.read_with(cx, |view, _| view.overlay.shown()));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        clock.advance_clock(Duration::from_secs(1));
+        clock.run_until_parked();
+        assert!(!view.read_with(cx, |view, _| view.overlay.shown()));
+        cx.simulate_mouse_move(position, None, Default::default());
+        assert!(view.read_with(cx, |view, _| view.overlay.shown()));
+    }
+
+    #[test]
+    fn inactive_window_releases_control_focus_without_overriding_pause() {
+        let clock = TestDispatcher::new(0);
+        let mut app = TestAppContext::build(clock.clone(), None);
+        let (view, cx) = app.add_window_view(ToggleHarness::new);
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        view.update_in(cx, |view, window, cx| {
+            window.focus(&view.focus, cx);
+            view.update_controls(false, window, cx);
+        });
+        clock.advance_clock(Duration::from_secs(3));
+        clock.run_until_parked();
+        assert!(view.read_with(cx, |view, _| view.overlay.shown()));
+
+        cx.deactivate_window();
+        clock.advance_clock(Duration::from_secs(2));
+        clock.run_until_parked();
+        assert!(!view.read_with(cx, |view, _| view.overlay.shown()));
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |view, _| view.overlay.shown()));
+
+        view.update_in(cx, |view, window, cx| {
+            view.paused = true;
+            view.update_controls(false, window, cx);
+        });
+        cx.deactivate_window();
+        clock.advance_clock(Duration::from_secs(3));
+        clock.run_until_parked();
+        assert!(view.read_with(cx, |view, _| view.overlay.shown()));
     }
 
     #[test]
@@ -342,14 +433,7 @@ mod tests {
         let mut app = TestAppContext::build(clock.clone(), None);
         app.update(gpui_kit::init);
         let (root, cx) = app.add_window_view(|window, cx| {
-            Root::new(
-                cx.new(|_| ToggleHarness {
-                    overlay: ControlsOverlay::default(),
-                    hint: super::super::Hint::default(),
-                }),
-                window,
-                cx,
-            )
+            Root::new(cx.new(|cx| ToggleHarness::new(window, cx)), window, cx)
         });
         let view =
             root.read_with(cx, |root, _| root.view().clone().downcast::<ToggleHarness>().unwrap());

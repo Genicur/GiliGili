@@ -161,8 +161,8 @@ impl PlayerControls for LiveView {
             return None;
         }
         let playback = self.active().map(|active| (&active.status.phase, active.paused));
-        let held = stream_holds_controls(self.audio_only, playback)
-            || self.control_menu.active().is_some()
+        let playback_holds = stream_holds_controls(self.audio_only, playback);
+        let interacting = self.control_menu.active().is_some()
             || self.editing_player_chat(window, cx)
             || self.is_player_fullscreen(window) && player::input::editing_input(window)
             || self.controls_focus.contains_focused(window, cx)
@@ -174,7 +174,7 @@ impl PlayerControls for LiveView {
             && !self.expanded_chat_open()
             && !self.details_open
             && self.shortcut_hints.is_empty();
-        Some(ControlPolicy { held, hide_cursor })
+        Some(ControlPolicy { playback_holds, interacting, hide_cursor })
     }
 }
 

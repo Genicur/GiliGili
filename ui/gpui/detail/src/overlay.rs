@@ -270,13 +270,11 @@ impl PlayerControls for DetailView {
         {
             return None;
         }
-        let playing = self.playback.active().is_some_and(|active| {
-            matches!(active.progress, Progress::Following | Progress::Seeking { .. })
-                && active.status.phase == Phase::Playing
-        });
+        let active = self.playback.active();
+        let playback_holds =
+            self.media.audio_only || active.is_none_or(|active| active.status.phase != Phase::Playing);
         let fullscreen = self.is_player_fullscreen(window);
-        let held = !playing
-            || self.media.audio_only
+        let interacting = active.is_some_and(|active| matches!(active.progress, Progress::Dragging(_)))
             || self.controls_focus.contains_focused(window, cx)
             || fullscreen && player::input::editing_input(window)
             || fullscreen
@@ -289,7 +287,7 @@ impl PlayerControls for DetailView {
         let hide_cursor = (fullscreen || self.is_theater(window))
             && !self.player_sidebar_open()
             && self.shortcut_hints.is_empty();
-        Some(ControlPolicy { held, hide_cursor })
+        Some(ControlPolicy { playback_holds, interacting, hide_cursor })
     }
 }
 
