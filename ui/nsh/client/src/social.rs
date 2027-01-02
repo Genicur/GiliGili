@@ -107,6 +107,7 @@ pub(crate) fn invalidate_following(app: &Application, uid: NonZeroU64) {
 pub struct Authors {
     uid: NonZeroU64,
     page: dynamics::Page<dynamics::FollowedAuthor>,
+    rooms: Option<Vec<crate::live::LiveRoomCard>>,
 }
 
 impl Authors {
@@ -117,7 +118,14 @@ impl Authors {
             .ok_or_else(sign_in)?;
         let (cached, refresh) =
             SnapshotLoad::Open.plan(|| snapshots::followed_authors(uid).read(app.snapshots()));
-        Ok((cached.map(|page| Self { uid, page }), refresh))
+        Ok((
+            cached.map(|page| Self {
+                uid,
+                page,
+                rooms: None,
+            }),
+            refresh,
+        ))
     }
 
     pub fn fetch(app: &Application) -> Result<Self, RequestError> {
@@ -125,14 +133,18 @@ impl Authors {
         let uid = account.uid.ok_or_else(sign_in)?;
         let cookie = account.cookie.as_ref().ok_or_else(sign_in)?;
         let revision = app.snapshots().revision();
-        let page = app.dynamic_feed().dynamic_followed(None, Some(cookie))?;
+        let portal = app.dynamic_feed().dynamic_portal(Some(cookie))?;
         app.verify_reader(Purpose::Main, Identity::Saved(uid))?;
-        snapshots::followed_authors(uid).write_at(app.snapshots(), revision, &page);
-        Ok(Self { uid, page })
+        snapshots::followed_authors(uid).write_at(app.snapshots(), revision, &portal.authors);
+        Ok(Self {
+            uid,
+            page: portal.authors,
+            rooms: portal.rooms,
+        })
     }
 
     pub fn preview(&self) -> FollowingStrip {
-        strip_authors(self.page.clone(), &[])
+        strip_authors(self.page.clone(), self.rooms.as_deref().unwrap_or_default())
     }
 
     pub fn with_live(
@@ -143,6 +155,9 @@ impl Authors {
         let account = app.playback_account_for(Purpose::Main)?;
         if account.uid != Some(self.uid) {
             return Err(sign_in());
+        }
+        if let Some(rooms) = self.rooms {
+            return Ok(strip_authors(self.page, &rooms));
         }
         let mode = if refresh {
             SnapshotLoad::Refresh

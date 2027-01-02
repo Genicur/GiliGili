@@ -2,7 +2,8 @@ pub(in crate::bilibili) mod response;
 
 use std::{collections::HashSet, num::NonZeroU64};
 
-use app_core::dynamics::{DynamicRead, FollowedAuthor};
+use app_core::dynamics::{DynamicPortal, DynamicRead, FollowedAuthor};
+use app_core::live_browse::LiveRoomCard;
 use http::{HeaderValue, header};
 use serde::Deserialize;
 use serde_json::Value;
@@ -63,7 +64,52 @@ fn followed_page(data: &Value, offset: Option<&str>) -> Result<Page<FollowedAuth
     })
 }
 
+fn portal_rooms(live: &Value) -> Option<Vec<LiveRoomCard>> {
+    let count = number(&live["count"])?;
+    if flag(&live["has_more"]) {
+        return None;
+    }
+    let items = match &live["items"] {
+        Value::Null if count == 0 => return Some(Vec::new()),
+        Value::Array(items) if items.len() as u64 == count => items,
+        _ => return None,
+    };
+    let mut seen = HashSet::new();
+    items
+        .iter()
+        .map(|item| {
+            let room = ident(&item["room_id"])?;
+            let streamer = person(item)?;
+            if !seen.insert(streamer.id) {
+                return None;
+            }
+            Some(LiveRoomCard {
+                room,
+                title: first_text(&[&item["title"]]).unwrap_or_default().into(),
+                streamer_id: Some(streamer.id),
+                streamer: Some(streamer.name),
+                streamer_avatar: streamer.avatar,
+                area: None,
+                cover: None,
+                first_frame: None,
+                live: true,
+                online: None,
+            })
+        })
+        .collect()
+}
+
 impl Api {
+    fn portal_data(&self, cookie: Option<&HeaderValue>) -> Result<Value, RequestError> {
+        self.get_envelope(
+            "/x/polymer/web-dynamic/v1/portal",
+            REFERER,
+            [("up_list_more", "1"), ("web_location", "333.1365")],
+            cookie,
+        )?
+        .into_data()
+    }
+
     fn dynamic_user(
         &self,
         id: NonZeroU64,
@@ -330,6 +376,14 @@ impl DynamicRead for Api {
         Ok(!post.private)
     }
 
+    fn dynamic_portal(&self, cookie: Option<&HeaderValue>) -> Result<DynamicPortal, RequestError> {
+        let data = self.portal_data(cookie)?;
+        Ok(DynamicPortal {
+            authors: followed_page(&data, None)?,
+            rooms: portal_rooms(&data["live_users"]),
+        })
+    }
+
     fn dynamic_followed(
         &self,
         offset: Option<&str>,
@@ -344,13 +398,7 @@ impl DynamicRead for Api {
             )?
             .into_data()?
         } else {
-            self.get_envelope(
-                "/x/polymer/web-dynamic/v1/portal",
-                REFERER,
-                [("up_list_more", "1"), ("web_location", "333.1365")],
-                cookie,
-            )?
-            .into_data()?
+            self.portal_data(cookie)?
         };
         followed_page(&data, offset)
     }
@@ -487,6 +535,28 @@ impl DynamicRead for Api {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn portal_rooms_only_replace_the_directory_for_complete_lists() {
+        use serde_json::json;
+        let user = json!({"mid": "42", "name": "示例", "room_id": 8, "face": "//i0.hdslb.com/42.jpg"});
+        let rooms = portal_rooms(&json!({"count": "1", "items": [user]})).unwrap();
+        assert_eq!(rooms.len(), 1);
+        assert_eq!(rooms[0].streamer_id, NonZeroU64::new(42));
+        assert_eq!(rooms[0].room.get(), 8);
+        assert_eq!(rooms[0].streamer_avatar.as_deref(), Some("https://i0.hdslb.com/42.jpg"));
+        assert!(portal_rooms(&json!({"count": 0, "items": []})).unwrap().is_empty());
+        for incomplete in [
+            json!(null),
+            json!({"items": [user]}),
+            json!({"count": 2, "items": [user]}),
+            json!({"count": 2, "items": [user, user]}),
+            json!({"count": 1, "items": [user], "has_more": true}),
+            json!({"count": 1, "items": [{"mid": 42, "room_id": 0}]}),
+        ] {
+            assert!(portal_rooms(&incomplete).is_none());
+        }
+    }
 
     #[test]
     fn followed_pages_decode_update_flags_and_cursors() {
