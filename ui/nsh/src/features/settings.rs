@@ -176,6 +176,7 @@ impl Category {
                         Quality,
                         CellularQuality,
                         LiveQualityChoice,
+                        More(Detail::Qualities),
                         AudioQualityChoice,
                         More(Detail::Engine),
                         More(Detail::Decoding),
@@ -2356,6 +2357,32 @@ mod tests {
             assert_eq!(toggled.history_mode, next);
             assert_eq!(fields::remember_setting(mode, false), prefs.remember());
         }
+    }
+
+    #[test]
+    fn quality_filter_entry_is_reachable_from_playback_on_every_experience() {
+        let entry = Setting::More(Detail::Qualities);
+        let player = Setting::More(Detail::Player);
+        assert!(
+            Category::Playback
+                .items(Experience::Phone)
+                .any(|setting| setting == player)
+        );
+        assert!(
+            Category::Detail(Detail::Player)
+                .items(Experience::Phone)
+                .any(|setting| setting == entry)
+        );
+        assert!(
+            Category::Playback
+                .items(Experience::Tablet)
+                .any(|setting| setting == entry)
+        );
+        assert!(
+            Category::Playback
+                .items(Experience::Tv)
+                .any(|setting| setting == entry)
+        );
     }
 
     #[test]
