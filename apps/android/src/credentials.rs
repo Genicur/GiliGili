@@ -1,4 +1,4 @@
-use std::{num::NonZeroU64, sync::Mutex};
+use std::sync::Mutex;
 
 use nsh::{
     jni::{
@@ -7,7 +7,7 @@ use nsh::{
     },
     with_env,
 };
-use storage::accounts::{CredentialCipher, StoreError, install_credential_cipher};
+use storage::credentials::{Credential, CredentialCipher, StoreError, install_credential_cipher};
 
 static INSTALLED: Mutex<bool> = Mutex::new(false);
 
@@ -18,8 +18,7 @@ struct AndroidCipher {
 impl AndroidCipher {
     fn transform(
         &self,
-        mid: NonZeroU64,
-        field: &'static str,
+        credential: Credential,
         value: &str,
         encrypt: bool,
     ) -> Result<String, StoreError> {
@@ -27,7 +26,8 @@ impl AndroidCipher {
             mobile_client::maintenance::enter_diagnostic_scope("android_jni::credential_cipher");
         with_env(|env| {
             let result = (|| {
-                let mid = env.new_string(mid.to_string())?;
+                let (owner, field) = credential.context();
+                let owner = env.new_string(owner)?;
                 let field = env.new_string(field)?;
                 let value = env.new_string(value)?;
                 let class: &JClass<'_> = self.class.as_obj().into();
@@ -35,7 +35,7 @@ impl AndroidCipher {
                     class,
                     if encrypt { "encrypt" } else { "decrypt" },
                     "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
-                    &[JValue::Object(mid.as_ref()), JValue::Object(field.as_ref()), JValue::Object(value.as_ref())],
+                    &[JValue::Object(owner.as_ref()), JValue::Object(field.as_ref()), JValue::Object(value.as_ref())],
                 )?.l()?;
                 let output = JString::from(output);
                 let text: String = env.get_string(&output)?.into();
@@ -58,22 +58,12 @@ impl AndroidCipher {
 }
 
 impl CredentialCipher for AndroidCipher {
-    fn encrypt(
-        &self,
-        mid: NonZeroU64,
-        field: &'static str,
-        value: &str,
-    ) -> Result<String, StoreError> {
-        self.transform(mid, field, value, true)
+    fn encrypt(&self, credential: Credential, value: &str) -> Result<String, StoreError> {
+        self.transform(credential, value, true)
     }
 
-    fn decrypt(
-        &self,
-        mid: NonZeroU64,
-        field: &'static str,
-        value: &str,
-    ) -> Result<String, StoreError> {
-        self.transform(mid, field, value, false)
+    fn decrypt(&self, credential: Credential, value: &str) -> Result<String, StoreError> {
+        self.transform(credential, value, false)
     }
 }
 
@@ -116,14 +106,28 @@ pub extern "system" fn Java_io_github_giligili_DeviceTest_syntheticRoundTrip(
         let class = env.new_global_ref(JObject::from(class)).map_err(|_| ())?;
         let cipher = AndroidCipher { class };
         std::thread::spawn(move || {
-            let mid = NonZeroU64::new(7).ok_or(())?;
+            let mid = std::num::NonZeroU64::new(7).ok_or(())?;
             let data = "synthetic credential for JNI integration";
-            let encrypted = cipher.encrypt(mid, "cookie", data).map_err(|_| ())?;
+            let encrypted = cipher
+                .encrypt(Credential::Cookie(mid), data)
+                .map_err(|_| ())?;
             if encrypted == data || !encrypted.starts_with("g1:") {
                 return Err(());
             }
-            let restored = cipher.decrypt(mid, "cookie", &encrypted).map_err(|_| ())?;
-            if restored != data || cipher.decrypt(mid, "access_key", &encrypted).is_ok() {
+            let restored = cipher
+                .decrypt(Credential::Cookie(mid), &encrypted)
+                .map_err(|_| ())?;
+            if restored != data
+                || cipher
+                    .decrypt(Credential::AccessKey(mid), &encrypted)
+                    .is_ok()
+            {
+                return Err(());
+            }
+            let saved = cipher.encrypt(Credential::WebDav, data).map_err(|_| ())?;
+            if cipher.decrypt(Credential::WebDav, &saved).map_err(|_| ())? != data
+                || cipher.decrypt(Credential::Cookie(mid), &saved).is_ok()
+            {
                 return Err(());
             }
             Ok::<(), ()>(())

@@ -2,6 +2,13 @@ pub mod accounts;
 pub mod backup;
 pub mod cache;
 pub mod cli;
+#[cfg(any(
+    target_os = "android",
+    target_os = "ios",
+    target_os = "tvos",
+    feature = "test-roots"
+))]
+pub mod credentials;
 pub mod error_log;
 pub mod history;
 pub mod offline;

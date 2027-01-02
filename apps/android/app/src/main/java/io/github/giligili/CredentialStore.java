@@ -63,9 +63,11 @@ public final class CredentialStore {
     }
 
     private static byte[] aad(String mid, String field) {
-        if (mid == null || mid.length() == 0 || mid.length() > 20
-                || mid.charAt(0) == '0' || !mid.chars().allMatch(c -> c >= '0' && c <= '9')
-                || !("cookie".equals(field) || "access_key".equals(field))) {
+        boolean webdav = "settings".equals(mid) && "webdav".equals(field);
+        boolean account = mid != null && !mid.isEmpty() && mid.length() <= 20
+                && mid.charAt(0) != '0' && mid.chars().allMatch(c -> c >= '0' && c <= '9')
+                && ("cookie".equals(field) || "access_key".equals(field));
+        if (!webdav && !account) {
             throw new IllegalArgumentException();
         }
         return ("io.github.giligili|credentials|g1|" + mid + "|" + field)

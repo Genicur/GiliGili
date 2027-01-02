@@ -54,36 +54,7 @@ impl fmt::Display for StoreError {
 }
 
 #[cfg(any(target_os = "android", target_os = "ios", target_os = "tvos"))]
-pub trait CredentialCipher: Send + Sync {
-    fn encrypt(&self, mid: NonZeroU64, field: &'static str, value: &str) -> Result<String, StoreError>;
-    fn decrypt(&self, mid: NonZeroU64, field: &'static str, value: &str) -> Result<String, StoreError>;
-}
-
-#[cfg(any(target_os = "android", target_os = "ios", target_os = "tvos"))]
-static CREDENTIAL_CIPHER: std::sync::OnceLock<Box<dyn CredentialCipher>> = std::sync::OnceLock::new();
-
-#[cfg(any(target_os = "android", target_os = "ios", target_os = "tvos"))]
-pub fn install_credential_cipher(cipher: Box<dyn CredentialCipher>) -> Result<(), StoreError> {
-    CREDENTIAL_CIPHER
-        .set(cipher)
-        .map_err(|_| StoreError::CredentialProtection)
-}
-
-#[cfg(any(target_os = "android", target_os = "ios", target_os = "tvos"))]
-fn credential_value(
-    mid: NonZeroU64,
-    field: &'static str,
-    value: &str,
-    encrypt: bool,
-) -> Result<String, StoreError> {
-    let cipher = CREDENTIAL_CIPHER.get().ok_or(StoreError::CredentialProtection)?;
-    (if encrypt {
-        cipher.encrypt(mid, field, value)
-    } else {
-        cipher.decrypt(mid, field, value)
-    })
-    .map_err(|_| StoreError::CredentialProtection)
-}
+use crate::credentials::Credential;
 
 fn allow_account_backup() -> Result<(), StoreError> {
     #[cfg(any(target_os = "android", target_os = "ios", target_os = "tvos"))]
@@ -275,11 +246,11 @@ impl AccountStore {
             .optional()?;
         row.map(|(name, method, cookie, access_key)| {
             #[cfg(any(target_os = "android", target_os = "ios", target_os = "tvos"))]
-            let cookie = credential_value(mid, "cookie", &cookie, false)?;
+            let cookie = Credential::Cookie(mid).decrypt(&cookie)?;
             #[cfg(any(target_os = "android", target_os = "ios", target_os = "tvos"))]
             let access_key = access_key
                 .as_deref()
-                .map(|value| credential_value(mid, "access_key", value, false))
+                .map(|value| Credential::AccessKey(mid).decrypt(value))
                 .transpose()?;
             Ok(Session::new(
                 Account { mid, name, method: decode_method(method)? },
@@ -394,7 +365,7 @@ impl AccountStore {
                 })
                 .optional()?;
             let removed = if let Some(saved) = saved {
-                if credential_value(mid, "cookie", &saved, false)? == session.cookies().encoded(None) {
+                if Credential::Cookie(mid).decrypt(&saved)? == session.cookies().encoded(None) {
                     transaction.execute(
                         "DELETE FROM accounts WHERE mid = ? AND cookie = ?",
                         params![mid.to_string(), saved],
@@ -477,10 +448,10 @@ fn save_session(
     let mid = account.mid.to_string();
     let cookie = cookies.encoded(None);
     #[cfg(any(target_os = "android", target_os = "ios", target_os = "tvos"))]
-    let cookie = credential_value(account.mid, "cookie", &cookie, true)?;
+    let cookie = Credential::Cookie(account.mid).encrypt(&cookie)?;
     #[cfg(any(target_os = "android", target_os = "ios", target_os = "tvos"))]
     let access_key = access_key
-        .map(|value| credential_value(account.mid, "access_key", value, true))
+        .map(|value| Credential::AccessKey(account.mid).encrypt(value))
         .transpose()?;
     connection.execute(
         "INSERT INTO accounts (mid, name, method, cookie)

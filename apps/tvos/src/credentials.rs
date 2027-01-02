@@ -1,9 +1,8 @@
 use std::{
     ffi::{CStr, CString, c_char, c_void},
-    num::NonZeroU64,
     sync::OnceLock,
 };
-use storage::accounts::{CredentialCipher, StoreError, install_credential_cipher};
+use storage::credentials::{Credential, CredentialCipher, StoreError, install_credential_cipher};
 
 pub fn install() -> bool {
     static INSTALLED: OnceLock<bool> = OnceLock::new();
@@ -12,7 +11,7 @@ pub fn install() -> bool {
 
 struct AppleCipher;
 
-fn transform(seal: bool, mid: NonZeroU64, field: &str, value: &str) -> Result<String, StoreError> {
+fn transform(seal: bool, credential: Credential, value: &str) -> Result<String, StoreError> {
     unsafe extern "C" {
         fn giligili_credential(
             seal: bool,
@@ -21,7 +20,8 @@ fn transform(seal: bool, mid: NonZeroU64, field: &str, value: &str) -> Result<St
         ) -> *mut c_char;
         fn free(ptr: *mut c_void);
     }
-    let context = CString::new(format!("{mid}:{field}")).map_err(|_| StoreError::InvalidData)?;
+    let (owner, field) = credential.context();
+    let context = CString::new(format!("{owner}:{field}")).map_err(|_| StoreError::InvalidData)?;
     let input = CString::new(value).map_err(|_| StoreError::InvalidData)?;
     let result = unsafe { giligili_credential(seal, context.as_ptr(), input.as_ptr()) };
     if result.is_null() {
@@ -35,21 +35,11 @@ fn transform(seal: bool, mid: NonZeroU64, field: &str, value: &str) -> Result<St
 }
 
 impl CredentialCipher for AppleCipher {
-    fn encrypt(
-        &self,
-        mid: NonZeroU64,
-        field: &'static str,
-        value: &str,
-    ) -> Result<String, StoreError> {
-        transform(true, mid, field, value)
+    fn encrypt(&self, credential: Credential, value: &str) -> Result<String, StoreError> {
+        transform(true, credential, value)
     }
 
-    fn decrypt(
-        &self,
-        mid: NonZeroU64,
-        field: &'static str,
-        value: &str,
-    ) -> Result<String, StoreError> {
-        transform(false, mid, field, value)
+    fn decrypt(&self, credential: Credential, value: &str) -> Result<String, StoreError> {
+        transform(false, credential, value)
     }
 }

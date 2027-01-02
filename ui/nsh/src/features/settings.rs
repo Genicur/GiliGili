@@ -1634,6 +1634,11 @@ impl Editor {
                 help if help.is_empty() || crate::terminal() => {
                     kit::controls::RowNote::Subtitle(None)
                 }
+                _ if setting == Setting::WebAddress && !self.stores_webdav() => {
+                    kit::controls::RowNote::Subtitle(Some(
+                        "安全存储不可用，离开此页后会清除地址和凭据。".into(),
+                    ))
+                }
                 help if self.shell.tv && setting == Setting::SponsorEnabled => {
                     kit::controls::RowNote::Subtitle(Some(help.into()))
                 }
@@ -1869,6 +1874,9 @@ impl Editor {
                 return self.transfer(setting);
             }
             Setting::WebAddress | Setting::WebUser | Setting::WebPassword => {
+                if self.backup.server.with_untracked(|s| s.address.is_empty()) {
+                    return self.edit_text(Setting::WebAddress);
+                }
                 return self.edit_text(setting);
             }
             Setting::Message(item) => return self.message_item(item),

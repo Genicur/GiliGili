@@ -1,6 +1,42 @@
 use crate::common::*;
-use mobile_client::{backup, preferences::Preferences};
+use mobile_client::{
+    backup,
+    credentials::{Credential, CredentialCipher, StoreError, install_credential_cipher},
+    preferences::Preferences,
+};
 use nsh_core::{ImageData, picker::PickedFile};
+use nsh_testing::Headless;
+use std::{sync::Mutex, time::Duration};
+
+struct TestCipher(Mutex<Vec<String>>);
+
+impl CredentialCipher for TestCipher {
+    fn encrypt(&self, key: Credential, value: &str) -> Result<String, StoreError> {
+        if key != Credential::WebDav || value.contains("unwritable") {
+            return Err(StoreError::CredentialProtection);
+        }
+        let mut values = self
+            .0
+            .lock()
+            .map_err(|_| StoreError::CredentialProtection)?;
+        let token = values.len().to_string();
+        values.push(value.into());
+        Ok(token)
+    }
+
+    fn decrypt(&self, key: Credential, token: &str) -> Result<String, StoreError> {
+        if key != Credential::WebDav {
+            return Err(StoreError::CredentialProtection);
+        }
+        let index: usize = token.parse().map_err(|_| StoreError::InvalidData)?;
+        self.0
+            .lock()
+            .map_err(|_| StoreError::CredentialProtection)?
+            .get(index)
+            .cloned()
+            .ok_or(StoreError::InvalidData)
+    }
+}
 
 fn file(text: String) -> PickedFile {
     PickedFile::new(
@@ -11,7 +47,7 @@ fn file(text: String) -> PickedFile {
 }
 
 #[test]
-fn tablet_backup_validates_files_confirms_changes_and_forgets_credentials() -> Result<(), String> {
+fn tablet_backup_validates_files_and_confirms_changes() -> Result<(), String> {
     let (_root, mut ui) = guest_with_device(false, false, false, true, Some(800))?;
     ui.answer_picks_myself();
     ui.wait_for("id:rail-settings")?;
@@ -75,7 +111,43 @@ fn tablet_backup_validates_files_confirms_changes_and_forgets_credentials() -> R
             .skip_seconds,
         10
     );
+    Ok(())
+}
+
+fn open_webdav(ui: &mut Headless) -> Result<(), String> {
+    ui.wait_for("id:rail-settings")?;
+    ui.press("id:rail-settings")?;
+    ui.wait_for("id:settings-cat-4")?;
+    ui.press("id:settings-cat-4")?;
+    ui.wait_for("id:settings-webdav")?;
     ui.press("id:settings-webdav")?;
+    ui.wait_until("WebDAV ready", Duration::from_secs(5), |s| {
+        s.enabled("id:settings-webdav-address >> text:未配置") == Ok(true)
+    })?;
+    Ok(())
+}
+
+#[test]
+fn webdav_without_secure_storage_only_keeps_fields_in_the_open_page() -> Result<(), String> {
+    let (root, mut ui) = guest_with_device(false, false, false, false, Some(800))?;
+    open_webdav(&mut ui)?;
+    ui.press("id:settings-webdav-address")?;
+    let id = "id:settings-webdav-address-input";
+    ui.type_text(id, "https://example.org")?;
+    ui.submit(id)?;
+    ui.wait_for("id:settings-webdav-address >> text:已填写")?;
+    key(&mut ui, "back")?;
+    ui.press("id:settings-webdav")?;
+    ui.wait_for("id:settings-webdav-address >> text:未配置")?;
+    assert!(!root.files().join("giligili/settings/webdav.enc").exists());
+    Ok(())
+}
+
+#[test]
+fn webdav_restores_secure_fields_and_clears_obsolete_credentials() -> Result<(), String> {
+    let (root, mut ui) = guest_with_device(false, false, false, true, Some(800))?;
+    install_credential_cipher(Box::new(TestCipher(Mutex::default()))).map_err(|e| e.to_string())?;
+    open_webdav(&mut ui)?;
     ui.press("id:settings-webdav-address")?;
     let id = "id:settings-webdav-address-input";
     ui.type_text(id, "https://user:pw@example.org")?;
@@ -85,18 +157,68 @@ fn tablet_backup_validates_files_confirms_changes_and_forgets_credentials() -> R
     ui.type_text(id, "https://example.org")?;
     ui.submit(id)?;
     ui.wait_for("id:settings-webdav-address >> text:已填写")?;
+    ui.press("id:settings-webdav-user")?;
+    let id = "id:settings-webdav-user-input";
+    ui.type_text(id, "test-user")?;
+    ui.submit(id)?;
+    ui.wait_for("id:settings-webdav-user >> text:已填写")?;
     ui.press("id:settings-webdav-password")?;
     let id = "id:settings-webdav-password-input";
     ui.type_text(id, "temporary")?;
     ui.submit(id)?;
     ui.wait_for("id:settings-webdav-password >> text:已填写")?;
     assert!(!ui.shows("temporary"));
+    let settings = root.files().join("giligili/settings");
+    let encrypted = settings.join("webdav.enc");
+    let saved = std::fs::read_to_string(&encrypted).map_err(|e| e.to_string())?;
+    let ordinary = std::fs::read_to_string(settings.join("settings.json")).unwrap_or_default();
+    let exported = backup::export(&mobile_client::load_preferences().map_err(|_| "load")?)
+        .map_err(|_| "export")?;
+    for secret in ["example.org", "temporary", "test-user"] {
+        assert!(
+            !saved.contains(secret) && !ordinary.contains(secret) && !exported.contains(secret)
+        );
+    }
+    ui.press("id:settings-webdav-password")?;
+    ui.type_text(id, "unwritable")?;
+    ui.submit(id)?;
+    ui.wait_for("text:无法更新本机 WebDAV 配置，请重试。")?;
+    assert_eq!(
+        std::fs::read_to_string(&encrypted).map_err(|e| e.to_string())?,
+        saved
+    );
+    key(&mut ui, "back")?;
     ui.press("id:settings-webdav-upload")?;
     ui.wait_for("id:settings-confirm-upload")?;
     key(&mut ui, "back")?;
     key(&mut ui, "back")?;
     ui.press("id:settings-webdav")?;
+    ui.wait_for("id:settings-webdav-address >> text:已填写")?;
+    ui.wait_for("id:settings-webdav-password >> text:已填写")?;
+    ui.wait_for("id:settings-webdav-user >> text:已填写")?;
+    assert!(!ui.shows("temporary"));
+    ui.press("id:settings-webdav-user")?;
+    let id = "id:settings-webdav-user-input";
+    ui.clear(id)?;
+    ui.type_text(id, "different-user")?;
+    ui.submit(id)?;
+    ui.wait_for("id:settings-webdav-password >> text:可选")?;
+    ui.press("id:settings-webdav-address")?;
+    let id = "id:settings-webdav-address-input";
+    ui.clear(id)?;
+    ui.type_text(id, "https://other.example.org")?;
+    ui.submit(id)?;
+    ui.wait_for("id:settings-webdav-user >> text:可选")?;
+    key(&mut ui, "back")?;
+    ui.press("id:settings-webdav")?;
+    ui.wait_for("id:settings-webdav-address >> text:已填写")?;
+    ui.wait_for("id:settings-webdav-user >> text:可选")?;
+    ui.press("id:settings-webdav-address")?;
+    ui.clear(id)?;
+    ui.submit(id)?;
     ui.wait_for("id:settings-webdav-address >> text:未配置")?;
+    assert!(!encrypted.exists());
+    ui.wait_for("id:settings-webdav-user >> text:可选")?;
     ui.wait_for("id:settings-webdav-password >> text:可选")?;
     Ok(())
 }

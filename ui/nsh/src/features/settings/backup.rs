@@ -6,6 +6,7 @@ use crate::{
         sheet::{confirmation_dialog, confirmation_surface},
     },
 };
+use app_core::backup::WebDavPrefs;
 use nsh_client::backup::{self, Operation};
 use nsh_core::picker::{FilePickRequest, PickedStatus};
 
@@ -49,10 +50,8 @@ enum ResetChoice {
 
 #[derive(Clone, Copy)]
 pub(super) struct Panel {
-    pub(super) address: Signal<String>,
-    pub(super) user: Signal<String>,
-    password: Stored<String>,
-    has_password: Signal<bool>,
+    pub(super) server: Signal<WebDavPrefs>,
+    storage: Task,
     candidate: Stored<Option<(Preferences, Preferences)>>,
     reset_choice: Signal<ResetChoice>,
 }
@@ -60,10 +59,8 @@ pub(super) struct Panel {
 impl Panel {
     pub(super) fn new() -> Self {
         Self {
-            address: signal(String::new()),
-            user: signal(String::new()),
-            password: stored(String::new()),
-            has_password: signal(false),
+            server: signal(WebDavPrefs::default()),
+            storage: Task::new(),
             candidate: stored(None),
             reset_choice: signal(ResetChoice::Cancel),
         }
@@ -71,27 +68,20 @@ impl Panel {
 
     pub(super) fn clear(self) {
         self.clear_candidate();
-        self.address.set(String::new());
-        self.user.set(String::new());
-        self.set_password("");
+        self.server.set(WebDavPrefs::default());
     }
 
     pub(super) fn clear_candidate(self) {
         self.candidate.replace(None);
     }
 
-    fn set_password(self, value: &str) {
-        self.password.replace(value.to_owned());
-        self.has_password.set(!value.is_empty());
-    }
-
     pub(super) fn summary(self, setting: Setting) -> String {
-        let filled = match setting {
-            Setting::WebAddress => self.address.with(|s| !s.is_empty()),
-            Setting::WebUser => self.user.with(|s| !s.is_empty()),
-            Setting::WebPassword => self.has_password.get(),
+        let filled = self.server.with(|server| match setting {
+            Setting::WebAddress => !server.address.is_empty(),
+            Setting::WebUser => !server.username.is_empty(),
+            Setting::WebPassword => !server.password.is_empty(),
             _ => false,
-        };
+        });
         if filled {
             "已填写"
         } else if setting == Setting::WebAddress {
@@ -102,35 +92,71 @@ impl Panel {
         .into()
     }
 
-    pub(super) fn input(self, setting: Setting, value: &str) -> Result<(), &'static str> {
+    fn edited(self, setting: Setting, value: &str) -> Result<WebDavPrefs, &'static str> {
+        let mut next = self.server.get_untracked();
         match setting {
-            Setting::WebAddress => {
-                let address = value.trim();
-                if !address.is_empty() {
-                    backup::server(address, "", "")?;
-                }
-                if address != self.address.get_untracked() {
-                    self.clear();
-                    self.address.set(address.into());
-                }
+            Setting::WebAddress if value.trim().is_empty() => return Ok(WebDavPrefs::default()),
+            Setting::WebAddress if value.trim() != next.address => {
+                return backup::server(value, "", "");
             }
-            Setting::WebUser => {
-                if value.contains(':') || value.chars().any(char::is_control) {
-                    return Err("用户名不能包含冒号或控制字符。");
-                }
-                if value.trim() != self.user.get_untracked() {
-                    self.set_password("");
-                    self.user.set(value.trim().into());
-                }
+            Setting::WebUser if value.trim() != next.username => {
+                next.username = value.into();
+                next.password.clear();
             }
-            Setting::WebPassword => self.set_password(value),
+            Setting::WebPassword => next.password = value.into(),
             _ => {}
         }
-        Ok(())
+        backup::server(&next.address, &next.username, &next.password)
     }
 }
 
 impl Editor {
+    pub(super) fn stores_webdav(self) -> bool {
+        self.shell.caps.secure_storage && self.shell.client.get().stores_webdav()
+    }
+
+    pub(super) fn load_webdav(self) {
+        if !self.stores_webdav() {
+            return;
+        }
+        let client = self.shell.client.get();
+        self.busy.set(true);
+        self.backup.storage.start(async move {
+            let result = client.load_webdav().await;
+            self.busy.set(false);
+            match result {
+                Ok(server) => self.backup.server.set(server),
+                Err(error) => self.settings_error(error),
+            }
+        });
+    }
+
+    pub(super) fn edit_webdav(self, setting: Setting, value: &str) {
+        let next = match self.backup.edited(setting, value) {
+            Ok(next) => next,
+            Err(error) => return self.text.error.set(error.into()),
+        };
+        self.message.set(String::new());
+        if !self.stores_webdav() {
+            self.backup.server.set(next);
+            self.close_text();
+            return;
+        }
+        self.busy.set(true);
+        let save = self.shell.client.get().save_webdav(next);
+        self.backup.storage.start(async move {
+            let result = save.await;
+            self.busy.set(false);
+            match result {
+                Ok(server) => {
+                    self.backup.server.set(server);
+                    self.close_text();
+                }
+                Err(error) => self.text.error.set(format_settings_error(error)),
+            }
+        });
+    }
+
     pub(super) fn tv_synced_summary(self) -> View {
         let ctx = self.shell.ui_ctx;
         let rows = move || {
@@ -408,7 +434,7 @@ impl Editor {
     }
 
     pub(super) fn transfer(self, setting: Setting) {
-        if self.backup.address.get_untracked().is_empty() {
+        if self.backup.server.with_untracked(|s| s.address.is_empty()) {
             self.edit_text(Setting::WebAddress);
             return;
         }
@@ -421,15 +447,7 @@ impl Editor {
     }
 
     fn webdav(self, operation: Operation) {
-        let server = backup::server(
-            &self.backup.address.get_untracked(),
-            &self.backup.user.get_untracked(),
-            &self.backup.password.get(),
-        );
-        let server = match server {
-            Ok(server) => server,
-            Err(message) => return self.message.set(message.into()),
-        };
+        let server = self.backup.server.get_untracked();
         self.busy.set(true);
         self.message.set(String::new());
         let client = self.shell.client.get();
