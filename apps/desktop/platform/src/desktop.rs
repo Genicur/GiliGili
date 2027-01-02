@@ -36,7 +36,7 @@ use crate::desktop_id;
 #[cfg(target_os = "linux")]
 use entry::{desktop_entry_path, write_desktop_entry};
 pub use geometry::{PipZoom, Placement, WindowMode};
-use geometry::Screen;
+use geometry::{PlayerSize, Screen};
 #[cfg(target_os = "linux")]
 pub use geometry::{place_x11, x11_has_compositor};
 #[cfg(target_os = "macos")]
@@ -83,6 +83,7 @@ static MIME_ASSOCIATIONS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[serde(default)]
 pub struct WindowPrefs {
     pub system_titlebar: bool,
+    pub separate_player: bool,
     pub toolbar_height: u8,
     pub controls: WindowControls,
     pub sidebar: SidebarPrefs,
@@ -123,6 +124,7 @@ impl Default for WindowPrefs {
     fn default() -> Self {
         Self {
             system_titlebar: false,
+            separate_player: false,
             toolbar_height: Self::DEFAULT_TOOLBAR_HEIGHT,
             controls: WindowControls::Auto,
             sidebar: SidebarPrefs::default(),
@@ -292,6 +294,14 @@ impl MainWindowState {
 
 type WindowRequest = Box<dyn FnOnce(&mut Window, &mut App)>;
 
+type OpenContent<T> = Box<dyn FnOnce(&mut T, &mut Window, &mut Context<T>)>;
+
+enum SharedPlayer<T: DesktopView> {
+    Closed,
+    Opening { replacement: Option<OpenContent<T>> },
+    Open(AnyWindowHandle),
+}
+
 pub struct Desktop<T: DesktopView> {
     prefs: WindowPrefs,
     backdrop: WindowBackdrop,
@@ -301,6 +311,8 @@ pub struct Desktop<T: DesktopView> {
     view: Option<Entity<T>>,
     main: MainWindowState,
     browsers: HashMap<AnyWindowHandle, WeakEntity<T>>,
+    player: SharedPlayer<T>,
+    player_resize: Option<(PlayerSize, Task<()>)>,
     _capture: Option<Task<()>>,
     _displays: Option<Subscription>,
     _quit: Option<Subscription>,
@@ -368,11 +380,14 @@ impl<T: DesktopView> Desktop<T> {
             view: None,
             main: MainWindowState::Uninitialized,
             browsers: HashMap::new(),
+            player: SharedPlayer::Closed,
+            player_resize: None,
             _capture: None,
             _displays: Some(cx.observe_displays(|_, cx| {
                 cx.global_mut::<Self>().screens = Screen::all(cx);
             })),
             _quit: Some(cx.on_app_quit(|cx| {
+                Self::commit_player_size(cx);
                 if let Some(handle) = cx.global::<Self>().main.shown() {
                     let _ = handle.update(cx, |_, window, cx| Self::remember(window, cx));
                 }
@@ -580,15 +595,56 @@ impl<T: DesktopView> Desktop<T> {
         }
     }
 
+    pub fn is_main(window: &Window, cx: &App) -> bool {
+        cx.try_global::<Self>()
+            .is_some_and(|desktop| desktop.main.handle() == Some(window.window_handle()))
+    }
+
     pub fn open_browser(
         origin: &Window,
         mode: WindowMode,
         cx: &mut App,
         build: impl FnOnce(&mut Window, &mut App) -> Entity<T> + 'static,
+        open: impl FnOnce(&mut T, &mut Window, &mut Context<T>) + 'static,
     ) -> Task<Result<()>> {
+        if mode == WindowMode::SharedPlayer {
+            let desktop = cx.global_mut::<Self>();
+            match &mut desktop.player {
+                SharedPlayer::Open(handle) => {
+                    let view = desktop.browsers[handle].clone();
+                    let handle = *handle;
+                    return Task::ready(
+                        handle
+                            .update(cx, |_, window, cx| {
+                                native_window::restore(window, false, cx);
+                                window.activate_window();
+                                view.update(cx, |view, cx| open(view, window, cx))
+                            })
+                            .flatten(),
+                    );
+                }
+                SharedPlayer::Opening { replacement } => {
+                    *replacement = Some(Box::new(open));
+                    return Task::ready(Ok(()));
+                }
+                SharedPlayer::Closed => desktop.player = SharedPlayer::Opening { replacement: None },
+            }
+        }
+        if cx.global::<Self>().placement.is_none() && Self::is_main(origin, cx) {
+            Self::remember(origin, cx);
+        }
+        let player = (mode != WindowMode::Browser).then(|| {
+            let desktop = cx.global::<Self>();
+            let saved = desktop
+                .player_resize
+                .as_ref()
+                .map(|(size, _)| *size)
+                .or_else(|| desktop.placement.as_ref().and_then(|p| p.player));
+            PlayerSize::initial(saved, !origin.is_fullscreen() && origin.is_maximized())
+        });
         let options = Self::window_options(
             cx.global::<Self>(),
-            None,
+            player.map(PlayerSize::placement).as_ref(),
             mode,
             origin.display(cx).map(|screen| screen.id()),
             cx,
@@ -601,15 +657,37 @@ impl<T: DesktopView> Desktop<T> {
             Self::leaving_tray(cx);
             backdrop::apply(window, backdrop, backdrop_dark, cx);
             let view = build(window, cx);
-            view.update(cx, |view, cx| view.attach_window(window, cx));
-            cx.global_mut::<Self>()
-                .browsers
-                .insert(window.window_handle(), view.downgrade());
+            let desktop = cx.global_mut::<Self>();
+            let handle = window.window_handle();
+            desktop.browsers.insert(handle, view.downgrade());
+            let replacement = if mode == WindowMode::SharedPlayer {
+                match std::mem::replace(&mut desktop.player, SharedPlayer::Open(handle)) {
+                    SharedPlayer::Opening { replacement } => replacement,
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            view.update(cx, |view, cx| {
+                view.attach_window(window, cx);
+                if let Some(initial) = player {
+                    Self::observe_player_size(initial, window, cx);
+                }
+                if let Some(replacement) = replacement {
+                    cx.defer_in(window, replacement);
+                } else {
+                    cx.defer_in(window, open);
+                }
+            });
             window.on_window_should_close(cx, Self::should_close);
             view
         });
         cx.spawn(async move |cx| {
-            let (handle, _) = opening.await?;
+            let (handle, _) = opening.await.inspect_err(|_| {
+                if mode == WindowMode::SharedPlayer {
+                    cx.update(|cx| cx.global_mut::<Self>().player = SharedPlayer::Closed);
+                }
+            })?;
             cx.update(|cx| {
                 let _ = handle.update(cx, |_, window, _| window.activate_window());
             });
@@ -953,6 +1031,9 @@ impl<T: DesktopView> Desktop<T> {
                 cx.defer(|cx| cx.quit());
             }
         } else if let Some(view) = cx.global_mut::<Self>().browsers.remove(&handle) {
+            if matches!(cx.global::<Self>().player, SharedPlayer::Open(id) if id == handle) {
+                cx.global_mut::<Self>().player = SharedPlayer::Closed;
+            }
             let _ = view.update(cx, |view, cx| view.prepare_window_close(window, cx));
             window.remove_window();
             let desktop = cx.global::<Self>();
@@ -1016,6 +1097,45 @@ impl<T: DesktopView> Desktop<T> {
             Self::all_windows_hidden(cx);
         }
         Self::refresh_tray(cx);
+    }
+
+    fn observe_player_size(initial: PlayerSize, window: &mut Window, cx: &Context<T>) {
+        let mut last = (window.viewport_size(), window.is_maximized());
+        cx.observe_window_bounds(window, move |_, window, cx| {
+            if window.is_fullscreen()
+                || window.is_simple_fullscreen()
+                || window.is_fullscreen_transitioning()
+                || (!window.is_visible() && native_window::is_minimized(window, cx))
+            {
+                return;
+            }
+            let current = (window.viewport_size(), window.is_maximized());
+            if current == last {
+                return;
+            }
+            last = current;
+            let saved = cx.global::<Self>().placement.as_ref().and_then(|p| p.player);
+            let next = saved.unwrap_or(initial).resized(current.0, current.1);
+            let timer = cx.background_executor().timer(GEOMETRY_SETTLE);
+            let save = cx.spawn(async move |_, cx| {
+                timer.await;
+                cx.update(|cx| {
+                    Self::commit_player_size(cx);
+                    Self::save(cx);
+                });
+            });
+            cx.global_mut::<Self>().player_resize = Some((next, save));
+        })
+        .detach();
+    }
+
+    fn commit_player_size(cx: &mut App) {
+        let desktop = cx.global_mut::<Self>();
+        if let Some((size, _)) = desktop.player_resize.take()
+            && let Some(placement) = &mut desktop.placement
+        {
+            placement.player = Some(size);
+        }
     }
 
     fn capture_after_resize(window: &Window, cx: &mut App) {

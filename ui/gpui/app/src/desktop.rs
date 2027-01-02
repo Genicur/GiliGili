@@ -6,7 +6,10 @@ use gpui_kit::{
 
 use crate::{MainView, Route, Page, detail, live_view, navigation::RouteTransition};
 use platform::desktop::WindowMode;
-use ui_core::playback::{Departure, VideoOpen};
+use ui_core::{
+    content_links::NativePageLink,
+    playback::{Departure, VideoOpen},
+};
 use app_core::links::{LinkTarget, VideoLink};
 
 #[cfg(target_os = "macos")]
@@ -107,17 +110,19 @@ fn open_browser_with(
     open: impl FnOnce(&mut MainView, &mut Window, &mut Context<MainView>) + 'static,
     cx: &mut App,
 ) -> Task<Result<()>> {
-    let accounts = crate::application(cx)
-        .accounts()
-        .and_then(|store| ui_account::SavedAccounts::read(store.as_ref()));
-    let startup = MainView::prepare(None, accounts, cx);
-    Desktop::open_browser(origin, mode, cx, move |window, cx| {
-        cx.new(|cx| {
-            let view = MainView::new(startup, None, false, window, cx);
-            cx.defer_in(window, open);
-            view
-        })
-    })
+    Desktop::open_browser(
+        origin,
+        mode,
+        cx,
+        move |window, cx| {
+            let accounts = crate::application(cx)
+                .accounts()
+                .and_then(|store| ui_account::SavedAccounts::read(store.as_ref()));
+            let startup = MainView::prepare(None, accounts, cx);
+            cx.new(|cx| MainView::new(startup, None, false, window, cx))
+        },
+        open,
+    )
 }
 
 pub(crate) fn titlebar(window: &Window, cx: &App) -> Option<TitleBar> {
@@ -169,7 +174,7 @@ impl MainView {
                 let detail = view.read(cx);
                 let visit = detail.visit(cx);
                 let snapshot = detail.snapshot(cx);
-                self.launch_window(WindowMode::Browser, window, cx, move |view, window, cx| {
+                self.launch_window(WindowMode::Player, window, cx, move |view, window, cx| {
                     view.restore_video_window(window, cx, move |timer, window, cx| {
                         detail::DetailView::restore_with_snapshot(
                             &visit,
@@ -185,7 +190,7 @@ impl MainView {
                 let live = view.read(cx);
                 let visit = live.visit();
                 let snapshot = live.snapshot();
-                self.launch_window(WindowMode::Browser, window, cx, move |view, window, cx| {
+                self.launch_window(WindowMode::Player, window, cx, move |view, window, cx| {
                     view.open_live_window(visit, snapshot, window, cx);
                 });
             }
@@ -251,6 +256,26 @@ impl MainView {
         .detach();
     }
 
+    pub(crate) fn open_playback(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        open: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        if self.settings.window.separate_player
+            && platform::capabilities().multi_window
+            && Desktop::is_main(window, cx)
+        {
+            self.opening_external_target = false;
+            self.cancel_pending_link(cx);
+            self.close_search(window, cx);
+            self.stop_card_previews(Some(window), cx);
+            self.launch_window(WindowMode::SharedPlayer, window, cx, open);
+        } else {
+            open(self, window, cx);
+        }
+    }
+
     pub(crate) fn open_video_window(
         &mut self,
         link: VideoLink,
@@ -262,7 +287,7 @@ impl MainView {
             self.open_detail(link, open, window, cx);
             return;
         }
-        self.launch_window(WindowMode::Browser, window, cx, move |view, window, cx| {
+        self.launch_window(WindowMode::Player, window, cx, move |view, window, cx| {
             view.open_detail(link, open, window, cx);
         });
     }
@@ -277,7 +302,16 @@ impl MainView {
             self.open_link_target(&target, window, cx);
             return;
         }
-        self.launch_window(WindowMode::Browser, window, cx, move |view, window, cx| {
+        let mode = match &target {
+            LinkTarget::Video(..) | LinkTarget::VideoComment(..) => WindowMode::Player,
+            LinkTarget::Page(url)
+                if matches!(NativePageLink::from_url(url), Some(NativePageLink::Playback(_))) =>
+            {
+                WindowMode::Player
+            }
+            _ => WindowMode::Browser,
+        };
+        self.launch_window(mode, window, cx, move |view, window, cx| {
             view.open_link_target(&target, window, cx);
         });
     }

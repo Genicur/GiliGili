@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use app_core::{links::VideoLink, offline::Kind, pgc::SeasonKind};
-use ui_core::preferences::media::{PlaybackLayout, PlaybackLayouts};
+use ui_core::preferences::media::{LayoutTarget, PlaybackLayout, PlaybackLayouts};
 
 use super::{
     DetailView,
@@ -50,11 +50,17 @@ impl LayoutChoice {
 
 impl PlaybackKind {
     fn default_layout(self, layouts: PlaybackLayouts) -> PlaybackLayout {
+        self.layout_target()
+            .map(|target| layouts.get(target))
+            .unwrap_or_default()
+    }
+
+    fn layout_target(self) -> Option<LayoutTarget> {
         match self {
-            Self::Season(SeasonKind::Anime | SeasonKind::Film) => layouts.bangumi,
-            Self::OfflineAudio => PlaybackLayout::Standard,
+            Self::Season(SeasonKind::Anime | SeasonKind::Film) => Some(LayoutTarget::Bangumi),
+            Self::OfflineAudio => None,
             Self::Vod | Self::Season(SeasonKind::Course) | Self::OfflineVideo | Self::LocalFile => {
-                layouts.video
+                Some(LayoutTarget::Video)
             }
         }
     }
@@ -250,6 +256,18 @@ impl PlaybackMode {
 impl DetailView {
     pub(super) fn playback_kind(&self) -> PlaybackKind {
         self.mode.kind()
+    }
+
+    pub(super) fn layout_target(&self, cx: &gpui_kit::Context<Self>) -> Option<LayoutTarget> {
+        let kind = self.playback_kind();
+        if kind == PlaybackKind::OfflineVideo
+            && self
+                .cached_entry(cx)
+                .is_some_and(|entry| entry.episode.episode_id.is_some())
+        {
+            return Some(LayoutTarget::Bangumi);
+        }
+        kind.layout_target()
     }
 
     pub(super) fn external_video_link(&self) -> Option<&VideoLink> {

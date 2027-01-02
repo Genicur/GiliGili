@@ -673,9 +673,8 @@ impl LiveView {
             return;
         }
         if enabled && self.is_theater(window) {
-            self.toggle_theater(window, cx);
-        }
-        if enabled {
+            self.set_theater(false, window, cx);
+        } else if enabled {
             self.theater = false;
         }
         if enabled && self.is_player_fullscreen(window) {

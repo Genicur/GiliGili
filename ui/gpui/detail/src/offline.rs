@@ -185,12 +185,8 @@ impl DetailView {
             cx,
         );
         view.media.audio_only = view.playback_kind() == PlaybackKind::OfflineAudio;
-        if !view.media.audio_only
-            && view
-                .cached_entry(cx)
-                .is_some_and(|entry| entry.episode.episode_id.is_some())
-        {
-            view.layout = super::LayoutChoice::Selected(view.media_prefs.layouts.bangumi);
+        if let Some(target) = view.layout_target(cx) {
+            view.layout = super::LayoutChoice::Selected(view.media_prefs.layouts.get(target));
         }
         view
     }

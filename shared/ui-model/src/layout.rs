@@ -10,7 +10,8 @@ pub enum PlaybackLayout {
     Theater,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PlaybackSurface {
     Video,
     Bangumi,

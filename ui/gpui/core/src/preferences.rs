@@ -1032,6 +1032,8 @@ mod tests {
         use platform::desktop::WindowControls;
         let mut settings: Settings = serde_json::from_str(r#"{"window":{"tray":true}}"#).unwrap();
         assert_eq!(settings.window.toolbar_height, 42);
+        assert!(!settings.window.separate_player);
+        settings.window.separate_player = true;
         assert_eq!(settings.window.controls, WindowControls::Auto);
         settings.window.toolbar_height = 80;
         settings.window.sidebar.hidden = true;
@@ -1043,6 +1045,7 @@ mod tests {
             serde_json::from_value(serde_json::to_value(&settings).unwrap()).unwrap();
         restored.normalize();
         assert_eq!(restored.window.sidebar, settings.window.sidebar);
+        assert!(restored.window.separate_player);
         assert_eq!(restored.window.controls, WindowControls::Hide);
         assert_eq!(restored.window.toolbar_height, 56);
         restored.window.sidebar.width = 240;

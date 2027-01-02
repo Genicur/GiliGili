@@ -37,12 +37,26 @@ use gpui_kit::{
     px, relative, rgb, rgba, white,
 };
 use media_core::playback::Phase;
-use ui_core::{preferences::media::MediaChange, services::CurrentSettings, shortcuts::Shortcut};
+use ui_core::{
+    preferences::media::{LayoutTarget, MediaChange},
+    services::CurrentSettings,
+    shortcuts::Shortcut,
+};
 
 use super::{Palette, numeric, rem, theme::player as color};
 
 pub use panel::CachedPanel;
 pub use fullscreen::{FULLSCREEN_HEADER_HEIGHT, FullscreenHeader};
+
+pub fn remember_layout<V: EventEmitter<MediaChange> + 'static>(
+    target: LayoutTarget,
+    theater: bool,
+    cx: &mut Context<V>,
+) {
+    if let Some(change) = cx.global::<CurrentSettings>().0.media.layout_change(target, theater) {
+        cx.emit(change);
+    }
+}
 
 pub fn apply_audio_delay<V: EventEmitter<MediaChange> + 'static>(
     current_ms: &mut i32,

@@ -1004,7 +1004,7 @@ impl DetailView {
                 self.toggle_fullscreen(window, cx);
             }
             if self.layout.is_theater() {
-                self.toggle_theater(window, cx);
+                self.switch_layout(window, cx);
             }
         }
         if self.media.audio_only

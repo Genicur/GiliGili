@@ -21,6 +21,7 @@ const PIP_WINDOW_STATE: &str = "pip-window.json";
 pub enum WindowMode {
     Browser,
     Player,
+    SharedPlayer,
 }
 
 const DEFAULT_SIZE: Size<Pixels> = Size { width: px(1120.), height: px(820.) };
@@ -31,6 +32,38 @@ pub struct Placement {
     display: Option<String>,
     bounds: Bounds<Pixels>,
     maximized: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) player: Option<PlayerSize>,
+}
+
+#[derive(Clone, Copy, Deserialize, PartialEq, Serialize)]
+pub(super) struct PlayerSize {
+    size: Size<Pixels>,
+    maximized: bool,
+}
+
+impl PlayerSize {
+    const DEFAULT: Size<Pixels> = Size { width: px(960.), height: px(580.) };
+
+    pub(super) fn initial(saved: Option<Self>, maximized: bool) -> Self {
+        saved.unwrap_or(Self { size: Self::DEFAULT, maximized })
+    }
+
+    pub(super) fn placement(self) -> Placement {
+        Placement {
+            display: None,
+            bounds: Bounds::new(Default::default(), self.size),
+            maximized: self.maximized,
+            player: None,
+        }
+    }
+
+    pub(super) fn resized(self, size: Size<Pixels>, maximized: bool) -> Self {
+        Self {
+            size: if maximized { self.size } else { size },
+            maximized,
+        }
+    }
 }
 
 pub(super) struct Screen {
@@ -183,7 +216,12 @@ impl Placement {
                 bounds
             }
         };
-        Self { display, bounds, maximized }
+        Self {
+            display,
+            bounds,
+            maximized,
+            player: previous.and_then(|state| state.player),
+        }
     }
 }
 
@@ -202,7 +240,9 @@ pub(super) fn restore(
     let area = screen.map_or(Bounds::new(point(px(0.), px(0.)), DEFAULT_SIZE), |screen| screen.area);
     let (initial, minimum) = match mode {
         WindowMode::Browser => (DEFAULT_SIZE, MIN_SIZE),
-        WindowMode::Player => (gpui_kit::size(px(960.), px(580.)), gpui_kit::size(px(480.), px(310.))),
+        WindowMode::Player | WindowMode::SharedPlayer => {
+            (PlayerSize::DEFAULT, gpui_kit::size(px(480.), px(310.)))
+        }
     };
     let min_size = minimum.min(&area.size);
     let requested = saved
@@ -438,6 +478,49 @@ fn x11_work_area(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn player_restores_its_own_size_and_maximization_on_the_source_display() {
+        let mut main: Placement = serde_json::from_value(serde_json::json!({
+            "display": "main",
+            "bounds": Bounds::new(point(px(10.), px(20.)), DEFAULT_SIZE),
+            "maximized": true,
+        }))
+        .unwrap();
+        let first = PlayerSize::initial(main.player, main.maximized);
+        assert!(first.maximized);
+        let size = gpui_kit::size(px(800.), px(500.));
+        main.player = Some(first.resized(size, false));
+        let restored: Placement = serde_json::from_value(serde_json::to_value(&main).unwrap()).unwrap();
+        let player = PlayerSize::initial(restored.player, restored.maximized);
+        assert!(!player.maximized);
+        assert_eq!(player.size, size);
+        let screens = [
+            Screen {
+                id: DisplayId::new(1),
+                key: Some("main".into()),
+                primary: true,
+                area: Bounds::new(Default::default(), DEFAULT_SIZE),
+            },
+            Screen {
+                id: DisplayId::new(2),
+                key: Some("other".into()),
+                primary: false,
+                area: Bounds::new(point(px(1120.), px(0.)), DEFAULT_SIZE),
+            },
+        ];
+        let zoomed = player.resized(DEFAULT_SIZE, true);
+        for mode in [WindowMode::Player, WindowMode::SharedPlayer] {
+            let (bounds, display, _) =
+                restore(&screens, Some(&zoomed.placement()), mode, Some(screens[1].id));
+            assert_eq!(display, Some(screens[1].id));
+            assert!(matches!(bounds, WindowBounds::Maximized(_)));
+            assert_eq!(bounds.get_bounds().size, size);
+            assert_eq!(bounds.get_bounds().center(), screens[1].area.center());
+        }
+        assert_eq!(restored.bounds, main.bounds);
+        assert!(restored.maximized);
+    }
 
     #[test]
     fn persists_the_latest_zoom_and_falls_back_for_invalid_state() {

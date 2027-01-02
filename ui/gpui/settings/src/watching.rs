@@ -49,6 +49,8 @@ pub(super) fn matches_setting(card: Card, title: &str, query: &str) -> bool {
     match card {
         Card::PlaybackBehavior => {
             playback::matches_layout(title, query)
+                || title == playback::WINDOW_MODE
+                    && any(&["单窗口", "多窗口", "独立窗口", "新窗口", "视频", "番剧", "直播"])
                 || title == playback::MINI_PLAYER
                     && any(&[
                         playback::HOME_MINI,
@@ -283,6 +285,8 @@ mod tests {
     fn search_can_find_merged_and_conditional_controls() {
         for (card, row, query) in [
             (Card::PlaybackBehavior, playback::MINI_PLAYER, "迷你播放器"),
+            (Card::PlaybackBehavior, playback::WINDOW_MODE, "多窗口"),
+            (Card::PlaybackBehavior, playback::WINDOW_MODE, "新窗口"),
             (Card::PlaybackBehavior, playback::MINI_PLAYER, "返回首页续播"),
             (Card::PlaybackBehavior, playback::MINI_PLAYER, "滚动时悬浮"),
             (Card::PlaybackBehavior, "播完后", "跟随来源"),

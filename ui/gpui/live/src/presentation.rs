@@ -11,7 +11,7 @@ use gpui_kit::{
 
 use ui_core::playback::PlaybackSurface;
 
-use ui_core::preferences::media::PlayerSidebarWidth;
+use ui_core::preferences::media::{LayoutTarget, PlayerSidebarWidth};
 use ui_core::shortcuts::Shortcut;
 use ui_kit::ui::{
     Palette,
@@ -207,9 +207,14 @@ impl LiveView {
         if !self.theater_available(window) {
             return;
         }
+        self.set_theater(!self.theater, window, cx);
+        player::remember_layout(LayoutTarget::Live, self.theater, cx);
+    }
+
+    pub(super) fn set_theater(&mut self, theater: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.close_control_panel();
         self.details_open = false;
-        self.theater = !self.theater;
+        self.theater = theater;
         player::overlay::restore_after_shortcut(window, cx);
         self.controls_locked = false;
         self.expanded_chat.clear();

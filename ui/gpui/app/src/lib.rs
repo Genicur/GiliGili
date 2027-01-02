@@ -1183,7 +1183,9 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_detail_with_presentation(link, open, None, window, cx);
+        self.open_playback(window, cx, move |view, window, cx| {
+            view.open_detail_with_presentation(link, open, None, window, cx);
+        });
     }
 
     fn open_detail_with_presentation(
@@ -1226,14 +1228,21 @@ impl MainView {
             cx.notify();
             return;
         };
-        self.push_detail(Departure::Playback, window, cx, |view, window, cx| {
-            cx.new(|cx| {
-                let mut detail =
-                    DetailView::season(playback, start, open, view.timer.clone(), window, cx);
-                detail.set_danmaku_preferences(view.settings.danmaku.clone(), None, cx);
-                detail
-            })
-        });
+        let show = move |view: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            view.push_detail(Departure::Playback, window, cx, |view, window, cx| {
+                cx.new(|cx| {
+                    let mut detail =
+                        DetailView::season(playback, start, open, view.timer.clone(), window, cx);
+                    detail.set_danmaku_preferences(view.settings.danmaku.clone(), None, cx);
+                    detail
+                })
+            });
+        };
+        if matches!(open, SeasonOpen::Advance) {
+            show(self, window, cx);
+        } else {
+            self.open_playback(window, cx, show);
+        }
     }
 
     fn open_pgc_url(&mut self, url: &url::Url, window: &mut Window, cx: &mut Context<Self>) {
@@ -1241,7 +1250,9 @@ impl MainView {
     }
 
     fn open_live(&mut self, room: NonZeroU64, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_live_window(live_view::LiveVisit::Open(room), None, window, cx);
+        self.open_playback(window, cx, move |view, window, cx| {
+            view.open_live_window(live_view::LiveVisit::Open(room), None, window, cx);
+        });
     }
 
     fn live_route(
@@ -1265,7 +1276,7 @@ impl MainView {
             if matches!(view.playback_route(), Some(Route::Live { view: active, .. }) if active == live)
             {
                 view.edit_settings(window, cx, |settings| change.apply(&mut settings.media));
-                if matches!(change, MediaChange::PreferredCdn(..)) {
+                if matches!(change, MediaChange::PreferredCdn(..) | MediaChange::Layout(..)) {
                     let error = view.settings_panel.error(cx).map(str::to_owned);
                     live.update(cx, |live, cx| match error {
                         Some(error) => live.player_hint(error, window, cx),
@@ -1311,8 +1322,10 @@ impl MainView {
             window.push_notification(format!("无法打开本地视频：{error}"), cx);
             return;
         }
-        self.push_detail(Departure::Playback, window, cx, |view, window, cx| {
-            cx.new(|cx| DetailView::local(path, view.timer.clone(), window, cx))
+        self.open_playback(window, cx, move |view, window, cx| {
+            view.push_detail(Departure::Playback, window, cx, |view, window, cx| {
+                cx.new(|cx| DetailView::local(path, view.timer.clone(), window, cx))
+            });
         });
     }
 
@@ -1334,12 +1347,14 @@ impl MainView {
         let Some(playlist) = Playlist::new(entries, index, media_core::playlist::Order::Forward) else {
             return;
         };
-        self.push_detail(Departure::Playback, window, cx, |view, window, cx| {
-            cx.new(|cx| {
-                let mut detail = DetailView::offline(playlist, view.timer.clone(), window, cx);
-                detail.set_danmaku_preferences(view.settings.danmaku.clone(), None, cx);
-                detail
-            })
+        self.open_playback(window, cx, move |view, window, cx| {
+            view.push_detail(Departure::Playback, window, cx, |view, window, cx| {
+                cx.new(|cx| {
+                    let mut detail = DetailView::offline(playlist, view.timer.clone(), window, cx);
+                    detail.set_danmaku_preferences(view.settings.danmaku.clone(), None, cx);
+                    detail
+                })
+            });
         });
     }
 
@@ -1388,6 +1403,7 @@ impl MainView {
                 if matches!(
                     change,
                     MediaChange::PreferredCdn(..)
+                        | MediaChange::Layout(..)
                         | MediaChange::AnimeRepair(..)
                         | MediaChange::PlayerSidebarWidth(_)
                         | MediaChange::TheaterSidebarOpen(_)

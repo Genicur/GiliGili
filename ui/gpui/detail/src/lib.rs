@@ -2272,6 +2272,13 @@ impl DetailView {
     }
 
     fn toggle_theater(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.switch_layout(window, cx);
+        if let Some(target) = self.layout_target(cx) {
+            player::remember_layout(target, self.layout.is_theater(), cx);
+        }
+    }
+
+    fn switch_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_control_panel();
         if self.tools.panel_open() {
             self.dismiss_video_panel(window, cx);
