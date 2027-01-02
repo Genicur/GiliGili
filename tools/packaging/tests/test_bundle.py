@@ -1,6 +1,7 @@
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
@@ -107,6 +108,35 @@ class BundleTests(unittest.TestCase):
                 self.assertEqual(archive.read("bin/gili.exe"), b"launcher.exe")
                 self.assertEqual(archive.read("bin/giligili.exe"), b"launcher.exe")
                 self.assertEqual(archive.read("giligili.exe"), b"giligili.exe")
+
+    def test_windows_bundle_writes_portable_zip_without_touching_mpv(self):
+        def fake_execute(*args, **kwargs):
+            if args[0] == "rustc":
+                Path(args[args.index("-o") + 1]).write_bytes(b"launcher")
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            binary = root / "giligili.exe"
+            binary.write_bytes(b"app")
+            mpv = root / "mpv"
+            mpv.mkdir()
+            library = mpv / "libmpv-2.dll"
+            library.write_bytes(b"mpv")
+            mingw = root / "mingw"
+            mingw.mkdir()
+            (mingw / "vulkan-1.dll").write_bytes(b"vulkan")
+            target = root / "out" / "giligili-windows-x64.portable.zip"
+            spec = Bundle(binary, target, root, "0.2.0", "0.2.0")
+            with (
+                patch.object(windows, "product", return_value="GiliGili"),
+                patch.object(windows, "execute", side_effect=fake_execute),
+            ):
+                windows.bundle(spec, mpv, mingw)
+            self.assertEqual(library.read_bytes(), b"mpv")
+            with ZipFile(target) as archive:
+                self.assertEqual(archive.read("giligili.exe"), b"app")
+                self.assertEqual(archive.read("libmpv-2.dll"), b"mpv")
+                self.assertEqual(archive.read("bin/gili.exe"), b"launcher")
 
     def test_windows_bundle_accepts_only_portable_zip_output(self):
         for name, message in (

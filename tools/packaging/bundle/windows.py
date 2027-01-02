@@ -65,18 +65,18 @@ def portable_zip(payload, path):
 
 
 def bundle(spec, mpv_dir, mingw):
-    path = output(spec.output, "zip")
+    destination = output(spec.output, "zip")
     ensure(
-        path.name.endswith(".portable.zip"), "Expected .portable.zip output"
+        destination.name.endswith(".portable.zip"), "Expected .portable.zip output"
     )
     product(spec.binary, spec.version)
     scripts = SCRIPTS / "windows"
     with TemporaryDirectory() as tmp:
         payload = Path(tmp)
         shutil.copyfile(spec.binary, payload / "giligili.exe")
-        for path in mpv_dir.iterdir():
-            if path.suffix.lower() == ".dll":
-                shutil.copyfile(path, payload / path.name)
+        for library in mpv_dir.iterdir():
+            if library.suffix.lower() == ".dll":
+                shutil.copyfile(library, payload / library.name)
         shutil.copyfile(mingw / "vulkan-1.dll", payload / "vulkan-1.dll")
         try:
             execute(
@@ -101,4 +101,4 @@ def bundle(spec, mpv_dir, mingw):
             "-o",
             launcher,
         )
-        portable_zip(payload, path)
+        portable_zip(payload, destination)
