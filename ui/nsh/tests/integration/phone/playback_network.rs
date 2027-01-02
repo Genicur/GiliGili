@@ -1,7 +1,7 @@
 use crate::common::*;
 use media_core::playback::Buffer;
 use nsh_core::{
-    Checked,
+    Checked, TextAlign,
     prelude::{Size, px},
 };
 use std::time::Duration;
@@ -32,6 +32,23 @@ fn phone_playback_loudness_buffers_reset_search_and_rotation() -> Result<(), Str
     let live_size = "id:settings-live-buffer-size";
     let live_duration = "id:settings-live-buffer-duration";
     let reset = "id:settings-reset-buffers";
+
+    let nodes = ui.screen().layout_nodes();
+    for id in [
+        "id:settings-audio-delay",
+        vod_size,
+        vod_duration,
+        live_size,
+        live_duration,
+    ] {
+        let value = ui.screen().id(&format!("{id}-value"))?;
+        let label = nodes
+            .iter()
+            .find(|node| node.parent == value)
+            .and_then(|node| node.text.as_ref())
+            .ok_or_else(|| format!("missing value for {id}"))?;
+        assert_eq!(label.text.align, TextAlign::Center, "{id}");
+    }
 
     assert_eq!(
         ui.screen().accessibility_state(volume)?.checked,

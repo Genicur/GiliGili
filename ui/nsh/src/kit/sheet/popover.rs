@@ -193,6 +193,7 @@ pub(crate) fn step_slider(
             settings::numeric_readout(
                 id,
                 label,
+                settings::ReadoutStyle::Trailing,
                 caption,
                 move || numeric_value(&caption()).map_or_else(String::new, |v| v.to_string()),
                 || true,

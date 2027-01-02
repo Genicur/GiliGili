@@ -64,6 +64,11 @@ impl Editor {
         settings::numeric_readout(
             item.id(),
             item.title(),
+            if item.stepper() {
+                settings::ReadoutStyle::Stepper
+            } else {
+                settings::ReadoutStyle::Trailing
+            },
             value,
             move || {
                 item.raw_number(&value())
@@ -264,20 +269,11 @@ impl Editor {
             let (current, count) = index.get();
             settings::destination(current, delta, count)
         };
-        let readout = self
-            .number_input(item, move || self.shell.preferences.with(|p| item.value(p)))
-            .w(move || {
-                if crate::terminal() {
-                    crate::terminal_cell().width * 13.
-                } else {
-                    px(84. * font_scale().max(1.))
-                }
-            });
         settings::stepper(
             self.shell.ui_ctx,
             item.id(),
             item.title(),
-            readout,
+            self.number_input(item, move || self.shell.preferences.with(|p| item.value(p))),
             move |delta| !self.busy.get() && target(delta).is_some(),
             move |delta| {
                 if let Some(i) = target(delta) {

@@ -1385,7 +1385,7 @@ impl Editor {
                 let control_w = setting.slider_style(compact_slider).width();
                 self.row_stacked(setting, title, has_help, control_w)
             } else if stepper {
-                let control_w = 190. * font_scale().max(1.);
+                let control_w = settings::stepper_width(setting == Setting::AudioDelay);
                 self.row_stacked(setting, title, has_help, control_w)
             } else if inline {
                 let labels_now = match &field {

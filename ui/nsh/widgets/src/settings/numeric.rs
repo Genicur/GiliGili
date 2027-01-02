@@ -4,9 +4,27 @@ use crate::{
 };
 use nsh_core::prelude::*;
 
+pub(super) const RESET_WIDTH: f32 = 35.;
+
+#[derive(Clone, Copy)]
+pub enum ReadoutStyle {
+    Trailing,
+    Stepper,
+}
+
+impl ReadoutStyle {
+    fn align<S: Styled>(self, field: S) -> S {
+        match self {
+            Self::Trailing => field.text_right(),
+            Self::Stepper => field.text_center(),
+        }
+    }
+}
+
 pub fn numeric_readout(
     id: &str,
     title: &str,
+    style: ReadoutStyle,
     value: impl Fn() -> String + Copy + 'static,
     raw: impl Fn() -> String + Copy + 'static,
     enabled: impl Fn() -> bool + Copy + 'static,
@@ -31,7 +49,8 @@ pub fn numeric_readout(
         .child(
             when(editing, move || {
                 let initial = untracked(raw);
-                nsh_core::element::input()
+                style
+                    .align(nsh_core::element::input())
                     .test_id(&input_id)
                     .label(input_label.clone())
                     .size_full()
@@ -41,7 +60,6 @@ pub fn numeric_readout(
                     .bg(tokens::INPUT)
                     .when(!terminal, |v| v.border_1().border_color(tokens::FOCUS_RING))
                     .text_size(px(13.))
-                    .text_right()
                     .tabular_nums()
                     .text_color(tokens::ACCENT)
                     .auto_correct(false)
@@ -91,9 +109,9 @@ pub fn numeric_readout(
                         }
                     })
                     .child(
-                        text(value)
+                        style
+                            .align(text(value))
                             .w_full()
-                            .text_right()
                             .tabular_nums()
                             .font_weight(FontWeight::MEDIUM)
                             .text_size(px(13.))
@@ -145,7 +163,7 @@ pub fn numeric_reset(
         .role(AccessibilityRole::Button)
         .label(format!("恢复默认{title}"))
         .flex_none()
-        .w(px(35.))
+        .w(px(RESET_WIDTH))
         .h(px(tokens::MIN_TOUCH_TARGET))
         .items_center()
         .justify_center()
