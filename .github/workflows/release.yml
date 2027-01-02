@@ -98,6 +98,7 @@ jobs:
               case "${item// /}" in
                 desktop) desktop=true; linux=true; windows=true; macos=true ;;
                 android) android=true ;;
+                windows) windows=true ;;
                 ios) ios=true ;;
                 tvos) tvos=true ;;
                 '') ;;
