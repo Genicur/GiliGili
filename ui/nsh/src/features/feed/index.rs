@@ -131,6 +131,7 @@ fn series_page(b: Browser, initial: IndexCategory) -> View {
         IndexCategory::Film(_) => app_core::pgc_browse::BrowseKind::Film,
     };
     let editor = pgc_home::editor::Editor::new(b, kind);
+    kit::back::stationary(move || editor.mode.get() != pgc_home::editor::Mode::Browse);
     let category = signal(initial);
     view()
         .size_full()

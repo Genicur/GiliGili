@@ -128,26 +128,20 @@ impl Browser {
                                         move || !in_subpage.get(),
                                         move || {
                                             when(
-                                                move || route.get() == Browse::Mine,
-                                                move || b.mine_header(),
+                                                move || route.with(Tab::of).is_some(),
+                                                move || b.phone_header(false, pager),
                                             )
                                             .otherwise(
                                                 move || {
                                                     when(
-                                                        move || route.with(Tab::of).is_some(),
-                                                        move || b.phone_header(false, pager),
+                                                        move || {
+                                                            route
+                                                                .with(social::phone_index)
+                                                                .is_some()
+                                                        },
+                                                        move || b.phone_header(true, pager),
                                                     )
-                                                    .otherwise(move || {
-                                                        when(
-                                                            move || {
-                                                                route
-                                                                    .with(social::phone_index)
-                                                                    .is_some()
-                                                            },
-                                                            move || b.phone_header(true, pager),
-                                                        )
-                                                        .otherwise(move || b.phone_subpage_bar())
-                                                    })
+                                                    .otherwise(move || b.phone_subpage_bar())
                                                 },
                                             )
                                         },
@@ -238,17 +232,9 @@ impl Browser {
                                                 }
                                             })
                                             .pr(move || px(ctx.get().overscan_padding().right))
-                                            .child(
-                                                when(
-                                                    move || route.get() == Browse::Mine,
-                                                    move || b.mine(),
-                                                )
-                                                .otherwise(move || {
-                                                    dynamic(move || {
-                                                        b.phone_content(content_kind.get(), pager)
-                                                    })
-                                                }),
-                                            ),
+                                            .child(dynamic(move || {
+                                                b.phone_content(content_kind.get(), pager)
+                                            })),
                                     )
                                     .pb(move || {
                                         if b.geometry.get().bottom
@@ -268,7 +254,6 @@ impl Browser {
                                         },
                                         move || b.favorites.phone_batch(b),
                                     ))
-                                    .child(b.detail.audio_strip(shell))
                             })
                         }),
                     ),
@@ -288,12 +273,13 @@ impl Browser {
     fn with_search(
         self,
         open: impl Fn() -> bool + Copy + 'static,
-        content: impl FnOnce() -> View,
+        content: impl Fn() -> View + 'static,
     ) -> View {
         view()
             .flex_1()
             .child(
-                content()
+                self.with_mine(content)
+                    .child(self.detail.audio_strip(self.shell))
                     .accessibility_elements_hidden(open)
                     .pointer_events(move || {
                         if open() {
@@ -302,7 +288,10 @@ impl Browser {
                             PointerEvents::Auto
                         }
                     })
-                    .style_when(open, |s| s.invisible()),
+                    .style_when(
+                        move || open() && !kit::back::previewing_page(),
+                        |s| s.invisible(),
+                    ),
             )
             .child(when(open, move || {
                 self.global_search().absolute().inset_0()

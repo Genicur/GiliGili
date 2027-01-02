@@ -209,6 +209,15 @@ fn page_inner(
         poll: stored(None),
         active: signal(false),
     };
+    if !embedded {
+        crate::kit::back::stationary(move || {
+            manager.modal.with(ManagerModal::is_open)
+                || manager.selecting.get()
+                || manager.filtered()
+                || manager.rail.focused()
+                || !manager.active.get()
+        });
+    }
     let empty = computed(move || manager.rows.with(Vec::is_empty));
     effect(move || {
         let active = !covered() && lifecycle() != Lifecycle::Background;

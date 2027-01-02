@@ -25,7 +25,13 @@ impl From<SheetPresentation> for Layer {
 #[derive(Clone, Copy, PartialEq)]
 enum Target {
     Stationary(Memo<bool>),
-    Overlay(AnimatedValue),
+    Animated(Preview),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Preview {
+    gate: AnimatedValue,
+    page: Option<Memo<bool>>,
 }
 
 type Handler = Rc<dyn Fn() -> bool>;
@@ -34,8 +40,9 @@ type Handler = Rc<dyn Fn() -> bool>;
 struct Back {
     handlers: Stored<Vec<Handler>>,
     layers: Stored<Vec<Target>>,
-    active: Stored<Option<AnimatedValue>>,
+    active: Signal<Option<Preview>>,
     drag: AnimatedValue,
+    direction: AnimatedValue,
     committing: Stored<bool>,
     returning: Stored<bool>,
 }
@@ -54,14 +61,14 @@ pub(crate) fn root(
     let back = Back {
         handlers: stored(Vec::new()),
         layers: stored(Vec::new()),
-        active: stored(None),
+        active: signal(None),
         drag: animated_value(0.),
+        direction: animated_value(1.),
         committing: stored(false),
         returning: stored(false),
     };
     provide_context(back);
-    nsh_core::prelude::on_back_press(move || back.press());
-    let start = move || back.start(!blocked() && !reduce_motion());
+    let start = move |edge| back.start(!blocked() && !reduce_motion(), edge);
     let window = computed(move || (ctx.get().viewport, lifecycle(), reduce_motion()));
     let previous = stored(window.get_untracked());
     effect(move || {
@@ -70,12 +77,14 @@ pub(crate) fn root(
             back.reset();
         }
     });
-    if try_os() == Some(Os::Ios) {
+    let os = try_os();
+    if os == Some(Os::Ios) {
+        nsh_core::prelude::on_back_press(move || back.press());
         return view
             .pan_enabled(enabled)
             .pan_activation(PanActivation::default().edge(PanEdge::Left))
             .pan_values(Some(&back.drag), None)
-            .on_pan_start(move |_: &PanEvent| start())
+            .on_pan_start(move |_: &PanEvent| start(Some(PanEdge::Left)))
             .on_pan_end(move |event: &PanEvent| {
                 if commits(event.translation.x.0, event.velocity_x, event.cancelled) {
                     back.press();
@@ -84,13 +93,21 @@ pub(crate) fn root(
                 }
             });
     }
-    on_back_progress(move |event| match event.phase {
-        BackPhase::Start => start(),
-        BackPhase::Move if back.active.get().is_some() && !back.committing.get() => {
-            back.drag.set(event.progress.0.clamp(0., 1.) * DISTANCE);
+    let owner = Owner::current();
+    effect(move || {
+        if os == Some(Os::Android) && !enabled() {
+            back.reset();
+            return;
         }
-        BackPhase::Cancel => back.cancel(),
-        _ => {}
+        nsh_core::prelude::on_back_press(move || owner.run(|| back.press()));
+        on_back_progress(move |event| match event.phase {
+            BackPhase::Start => start(event.edge),
+            BackPhase::Move if back.active.get_untracked().is_some() && !back.committing.get() => {
+                back.drag.set(event.progress.0.clamp(0., 1.) * DISTANCE);
+            }
+            BackPhase::Cancel => back.cancel(),
+            _ => {}
+        });
     });
     view
 }
@@ -101,8 +118,9 @@ fn commits(dx: f32, velocity: f32, cancelled: bool) -> bool {
 
 impl Back {
     fn reset(self) {
-        if let Some(gate) = self.active.replace(None) {
-            gate.set(0.);
+        if let Some(target) = self.active.get_untracked() {
+            target.gate.set(0.);
+            self.active.set(None);
         }
         self.committing.replace(false);
         self.drag.set(0.);
@@ -112,37 +130,49 @@ impl Back {
         self.layers.with(|layers| layers.push(target));
         cleanup(move || {
             self.layers.with(|v| v.retain(|t| *t != target));
-            if let Target::Overlay(gate) = target
-                && self.active.get() == Some(gate)
+            if let Target::Animated(preview) = target
+                && self.active.get_untracked() == Some(preview)
             {
                 self.reset();
             }
         });
     }
 
-    fn top(self) -> Option<AnimatedValue> {
+    fn top(self) -> Option<Preview> {
         self.layers.with(|layers| {
             for target in layers.iter().rev() {
                 match target {
                     Target::Stationary(visible) if visible.get_untracked() => break,
                     Target::Stationary(_) => continue,
-                    Target::Overlay(gate) => return Some(*gate),
+                    Target::Animated(preview) => {
+                        return preview
+                            .page
+                            .is_none_or(|enabled| enabled.get_untracked())
+                            .then_some(*preview);
+                    }
                 }
             }
             None
         })
     }
 
-    fn start(self, animate: bool) {
+    fn start(self, animate: bool, edge: Option<PanEdge>) {
         self.reset();
         if animate && let Some(target) = self.top() {
-            target.set(1.);
-            self.active.replace(Some(target));
+            if target.page.is_some() {
+                self.direction.set(if edge == Some(PanEdge::Right) {
+                    -1.
+                } else {
+                    1.
+                });
+            }
+            target.gate.set(1.);
+            self.active.set(Some(target));
         }
     }
 
     fn cancel(self) {
-        if self.active.get().is_none() {
+        if self.active.get_untracked().is_none() {
             self.drag.set(0.);
             return;
         }
@@ -166,7 +196,7 @@ impl Back {
         if self.committing.get() {
             return true;
         }
-        let Some(target) = self.active.get() else {
+        let Some(target) = self.active.get_untracked() else {
             self.drag.set(0.);
             return self.dispatch();
         };
@@ -180,7 +210,7 @@ impl Back {
             .drag
             .timing(DISTANCE * 2., 130., Easing::Bezier(0.2, 0., 0., 1.));
         spawn(async move {
-            if exit.await && self.active.get() == Some(target) {
+            if exit.await && self.active.get_untracked() == Some(target) {
                 self.reset();
                 if lifecycle() != Lifecycle::Background
                     && self.top() == Some(target)
@@ -229,15 +259,36 @@ pub(crate) fn page(view: View) -> View {
     view
 }
 
-fn overlay_progress() -> Option<AnimatedNode> {
-    let back = use_context::<Back>()?;
+pub(crate) fn previewing_page() -> bool {
+    use_context::<Back>().is_some_and(|back| {
+        back.active
+            .get()
+            .is_some_and(|target| target.page.is_some())
+    })
+}
+
+pub(crate) fn sliding_page(view: View, enabled: impl Fn() -> bool + 'static) -> View {
+    let Some(back) = use_context::<Back>() else {
+        return view;
+    };
+    let eligible = computed(move || keyboard_height().0 <= 0. && enabled());
+    let progress = progress(back, Some(eligible));
+    let offset = progress.interpolate(&[0., 1., 2.], &[0., 48., 120.]);
+    view.bind_translate_x(&offset.mul(&back.direction))
+        .bind_scale(&progress.interpolate(&[0., 1., 2.], &[1., 0.96, 0.94]))
+        .bind_opacity(&progress.interpolate(&[0., 1., 2.], &[1., 1., 0.]))
+}
+
+fn progress(back: Back, page: Option<Memo<bool>>) -> AnimatedNode {
     let gate = animated_value(0.);
-    back.register(Target::Overlay(gate));
-    Some(
-        back.drag
-            .mul(&gate)
-            .interpolate(&[-2. * DISTANCE, 0., 2. * DISTANCE], &[2., 0., 2.]),
-    )
+    back.register(Target::Animated(Preview { gate, page }));
+    back.drag
+        .mul(&gate)
+        .interpolate(&[-2. * DISTANCE, 0., 2. * DISTANCE], &[2., 0., 2.])
+}
+
+fn overlay_progress() -> Option<AnimatedNode> {
+    use_context::<Back>().map(|back| progress(back, None))
 }
 
 pub(crate) fn sheet(
@@ -294,9 +345,8 @@ mod tests {
     use nsh_engine::EngineConfig;
     use nsh_testing::{DragOptions, Headless, windowed_root};
 
-    #[component]
-    fn Fixture() -> impl IntoElement {
-        let ctx = computed(|| {
+    fn phone() -> Memo<UiContext> {
+        computed(|| {
             UiContext::from_metrics(
                 DeviceKind::Handheld,
                 InputMode::Touch,
@@ -307,7 +357,12 @@ mod tests {
                 Inset::ZERO,
                 None,
             )
-        });
+        })
+    }
+
+    #[component]
+    fn Fixture() -> impl IntoElement {
+        let ctx = phone();
         let open = signal(true);
         let returned = signal(false);
         let root = root(view().size_full(), ctx, || true, || false);
@@ -412,6 +467,39 @@ mod tests {
         assert!(animations.try_recv().is_ok());
         ui.back()?;
         ui.wait_for("text:returned")?;
+        Ok(())
+    }
+
+    #[test]
+    fn ios_page_preview_follows_the_drag_and_respects_reduced_motion() -> Result<(), String> {
+        #[component]
+        fn Page() -> impl IntoElement {
+            let root = root(view().size_full(), phone(), || true, || false);
+            let open = signal(true);
+            on_back_press(move || {
+                open.set(false);
+                true
+            });
+            root.child(when(open, || {
+                sliding_page(view(), || true)
+                    .size_full()
+                    .child(view().test_id("edge").w(px(12.)).h(px(80.)))
+                    .child(when(previewing_page, || text("preview")))
+            }))
+        }
+        let mut config = EngineConfig::new(windowed_root::<Page>());
+        config.environment.os = Os::Ios;
+        let mut ui = Headless::start(config).map_err(|e| e.to_string())?;
+        ui.first_render()?;
+        ui.drag_and_hold("id:edge", point(px(32.), px(0.)), DragOptions::default())?;
+        ui.wait_for("text:preview")?;
+        ui.drop_held()?;
+        ui.wait_for_gone("text:preview", std::time::Duration::from_secs(1))?;
+        ui.set_environment("reduce motion", |env| env.reduce_motion = true)?;
+        ui.drag_and_hold("id:edge", point(px(142.), px(0.)), DragOptions::default())?;
+        assert!(!ui.screen().matches("text:preview")?);
+        ui.drop_held()?;
+        ui.wait_for_gone("id:edge", std::time::Duration::from_secs(1))?;
         Ok(())
     }
 

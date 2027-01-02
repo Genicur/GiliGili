@@ -411,6 +411,14 @@ pub(super) fn page(
             })
         })
     };
+    kit::back::stationary(move || {
+        p.menu.get()
+            || p.account.get()
+            || p.contacts_open.get()
+            || p.report_target.with(Option::is_some)
+            || p.rail.focused()
+            || (peer.is_none() && (p.selected.get().is_some() || p.nested()))
+    });
     let back = move || {
         if p.menu.get_untracked() {
             p.dismiss_menu();

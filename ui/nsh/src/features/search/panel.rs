@@ -16,7 +16,13 @@ impl Search {
                 .bg(tokens::BG)
         };
         let embedded = self.embedded;
-        crate::kit::back::page(container)
+        let can_preview = move || {
+            !self.confirm.get()
+                && !self.recording_open.get()
+                && !self.listening.get()
+                && !self.pending.get()
+        };
+        crate::kit::back::sliding_page(container, can_preview)
             .child(
                 view()
                     .flex_1()

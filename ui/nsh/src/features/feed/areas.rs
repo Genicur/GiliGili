@@ -28,6 +28,7 @@ pub(super) fn directory(
     fetch: impl Fn() + Copy + 'static,
 ) -> View {
     let editor = editor::Editor::new(b);
+    kit::back::stationary(move || editor.mode.get() != editor::Mode::Browse);
     view()
         .size_full()
         .child(dynamic(move || match editor.mode.get() {
@@ -46,6 +47,7 @@ fn browse(
     let ctx = b.shell.ui_ctx;
     let parent = signal(None::<usize>);
     let query = signal(String::new());
+    kit::back::stationary(move || parent.get().is_some() || !query.with(String::is_empty));
     let input = element_ref();
     let back = move || {
         input.blur();
